@@ -6,9 +6,22 @@ use crate::{
 
 use super::{Failure, RowPhase, RowState, StoppedBy};
 
-fn server(statuses: &[OperationStatus]) -> RowState {
-    let statuses: Vec<_> = statuses.iter().map(|status| (status, true)).collect();
-    super::state(&[], any_machine(), &statuses, None, true, false)
+fn server(statuses: &[OperationStatus], removal: Option<OperationStatus>) -> RowState {
+    let machine_id = any_machine();
+    let mut rows: Vec<OperationRow> = statuses.iter().enumerate().map(|(index,status)| {
+        serde_json::from_value(serde_json::json!({
+            "index":index, "machine_id": machine_id, "service_name":"web", "status":status,
+            "operation": {"type":"run_container","machine_id":machine_id,"skip_health_monitor":false,
+                "spec":{"service_id":"b".repeat(32),"name":"web","mode":{"mode":"replicated","replicas":1},"container":{"image":"web:1","pull_policy":"missing"}}}
+        })).unwrap()
+    }).collect();
+    if let Some(status) = removal {
+        rows.push(serde_json::from_value(serde_json::json!({
+            "index": rows.len(), "machine_id":machine_id, "service_name":"web","status":status,
+            "operation":{"type":"remove_container","machine_id":machine_id,"container_id":"c".repeat(64)}
+        })).unwrap());
+    }
+    super::RowTracker::default().changes(&rows).remove(0).state
 }
 
 #[test]
@@ -29,26 +42,19 @@ fn a_server_waits_for_the_switch_only_once_each_new_container_is_ready() {
         wait: None,
     };
     assert_eq!(
-        server(&[switch.clone(), creating]),
+        server(&[switch.clone(), creating], None),
         running(RowPhase::CreatingContainer)
     );
     assert_eq!(
-        server(&[switch.clone(), OperationStatus::Pending]),
+        server(&[switch.clone(), OperationStatus::Pending], None),
         running(RowPhase::Starting)
     );
     assert_eq!(
-        server(&[switch.clone(), switch.clone()]),
+        server(&[switch.clone(), switch.clone()], None),
         running(RowPhase::WaitingForSwitch)
     );
     assert_eq!(
-        super::state(
-            &[],
-            any_machine(),
-            &[(&switch, true), (&OperationStatus::Pending, false)],
-            None,
-            true,
-            false
-        ),
+        server(&[switch], Some(OperationStatus::Pending)),
         running(RowPhase::WaitingForSwitch),
         "the old copy's removal waits for the switch, not the Server"
     );
@@ -58,19 +64,10 @@ fn a_server_waits_for_the_switch_only_once_each_new_container_is_ready() {
 /// after the new copy switched, which still reads as switched (#3684).
 #[test]
 fn a_server_whose_new_copy_switched_reads_completed_when_only_its_removal_did_not_run() {
-    let read = |start: &OperationStatus| {
-        super::state(
-            &[],
-            any_machine(),
-            &[(start, true), (&OperationStatus::Unexecuted, false)],
-            None,
-            true,
-            false,
-        )
-    };
-    assert_eq!(read(&OperationStatus::Completed), RowState::Completed);
+    let read = |start| server(&[start], Some(OperationStatus::Unexecuted));
+    assert_eq!(read(OperationStatus::Completed), RowState::Completed);
     assert_eq!(
-        read(&OperationStatus::Unexecuted),
+        read(OperationStatus::Unexecuted),
         RowState::NotAttempted,
         "a copy whose switch never landed did not start"
     );
@@ -149,9 +146,14 @@ fn a_run_taken_back_keeps_its_failed_container_and_step() {
         "status": OperationStatus::Failed { error: taken.clone() },
     }]))
     .unwrap();
-    let mut tracker = super::RowTracker::default();
-    let row = tracker.changes(&rows).remove(0);
-    assert_eq!(tracker.container(&row), Some(container_id));
+    let mut failed = None;
+    let row = super::RowTracker::default()
+        .changes_with_logs(&rows, |_, id| {
+            failed = Some(id);
+            None
+        })
+        .remove(0);
+    assert_eq!(failed, Some(container_id));
     let RowState::Failed {
         reason,
         step,
@@ -516,7 +518,7 @@ fn a_step_whose_answer_was_lost_says_so_not_that_the_step_failed() {
     let failed = OperationStatus::Failed { error: create };
     assert!(
         matches!(
-            server(&[failed]),
+            server(&[failed], None),
             RowState::Failed {
                 unanswered: true,
                 ..

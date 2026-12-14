@@ -2084,6 +2084,17 @@ fn planning_ends_when_the_first_image_is_sent() {
     );
 }
 
+fn aborted_deploy() -> crate::sdk::RunningDeploy {
+    let task = tokio::spawn(std::future::pending());
+    task.abort();
+    crate::sdk::RunningDeploy {
+        cancel: CancellationToken::new(),
+        events: tokio::sync::Mutex::new(None),
+        join: tokio::sync::Mutex::new(Some(task)),
+        started: crate::deploy::StartedReplicas::default(),
+    }
+}
+
 #[tokio::test]
 async fn a_join_failure_after_live_keeps_the_applied_result_and_marks_cleanup_unconfirmed() {
     let (run, actor) = run();
@@ -2105,14 +2116,7 @@ async fn a_join_failure_after_live_keeps_the_applied_result_and_marks_cleanup_un
         .unwrap();
     assert_eq!(applied.status, DeploymentStatus::Applied);
 
-    let task = tokio::spawn(std::future::pending());
-    task.abort();
-    let running = crate::sdk::RunningDeploy {
-        cancel: CancellationToken::new(),
-        events: tokio::sync::Mutex::new(None),
-        join: tokio::sync::Mutex::new(Some(task)),
-        started: crate::deploy::StartedReplicas::default(),
-    };
+    let running = aborted_deploy();
 
     let result = run
         .finish_retirement(&running, Ok(applied), Vec::new())
@@ -2145,14 +2149,7 @@ async fn a_join_failure_after_live_keeps_the_applied_result_and_marks_cleanup_un
 async fn a_join_failure_before_the_outcome_is_returned_and_marks_the_run_unknown() {
     let (run, actor) = run();
     prepared(&run).await;
-    let task = tokio::spawn(std::future::pending());
-    task.abort();
-    let running = crate::sdk::RunningDeploy {
-        cancel: CancellationToken::new(),
-        events: tokio::sync::Mutex::new(None),
-        join: tokio::sync::Mutex::new(Some(task)),
-        started: crate::deploy::StartedReplicas::default(),
-    };
+    let running = aborted_deploy();
     let error = running.finished().await.unwrap_err();
 
     let reported = run.runtime_failed(error.clone()).await;
@@ -2311,14 +2308,7 @@ async fn a_join_error_during_a_store_outage(expire: bool) {
         "CREATE TRIGGER reject_writes BEFORE UPDATE ON config_deployment
          BEGIN SELECT RAISE(ABORT, 'temporary outage'); END",
     );
-    let task = tokio::spawn(std::future::pending());
-    task.abort();
-    let running = crate::sdk::RunningDeploy {
-        cancel: CancellationToken::new(),
-        events: tokio::sync::Mutex::new(None),
-        join: tokio::sync::Mutex::new(Some(task)),
-        started: crate::deploy::StartedReplicas::default(),
-    };
+    let running = aborted_deploy();
     let finishing = run.finish_retirement(&running, recorded, Vec::new());
     tokio::pin!(finishing);
     assert!(
@@ -2465,14 +2455,7 @@ async fn the_join_error_returns_when_the_store_is_unreadable_past_the_lease() {
         &url,
         "ALTER TABLE config_deployment RENAME TO offline_deployment",
     );
-    let task = tokio::spawn(std::future::pending());
-    task.abort();
-    let running = crate::sdk::RunningDeploy {
-        cancel: CancellationToken::new(),
-        events: tokio::sync::Mutex::new(None),
-        join: tokio::sync::Mutex::new(Some(task)),
-        started: crate::deploy::StartedReplicas::default(),
-    };
+    let running = aborted_deploy();
     let finishing = run.finish_retirement(&running, recorded, Vec::new());
     tokio::pin!(finishing);
     assert!(
@@ -2537,14 +2520,7 @@ async fn a_join_failure_records_pending_live_at_after_the_store_recovers() {
         .await;
     assert!(recorded.is_err());
     backend::execute(&url, "DROP TRIGGER reject_writes");
-    let task = tokio::spawn(std::future::pending());
-    task.abort();
-    let running = crate::sdk::RunningDeploy {
-        cancel: CancellationToken::new(),
-        events: tokio::sync::Mutex::new(None),
-        join: tokio::sync::Mutex::new(Some(task)),
-        started: crate::deploy::StartedReplicas::default(),
-    };
+    let running = aborted_deploy();
 
     assert!(
         run.finish_retirement(&running, recorded, Vec::new())
@@ -2617,12 +2593,20 @@ async fn executing_behind(
     events: Vec<ployz_core::DeployEvent>,
     ended: Result<DeployOutcome<ExecutionError>, RpcError>,
 ) -> Result<Vec<ployz_store::ServerProgress>, RpcError> {
-    let (session, server, _) = mock_machine().await;
     let (send, queued) = tokio::sync::mpsc::unbounded_channel();
     for event in events {
         send.send(event).unwrap();
     }
     drop(send);
+    executing_stream(run, queued, ended).await
+}
+
+async fn executing_stream(
+    run: &Run,
+    queued: tokio::sync::mpsc::UnboundedReceiver<ployz_core::DeployEvent>,
+    ended: Result<DeployOutcome<ExecutionError>, RpcError>,
+) -> Result<Vec<ployz_store::ServerProgress>, RpcError> {
+    let (session, server, _) = mock_machine().await;
     let running = crate::sdk::RunningDeploy {
         cancel: CancellationToken::new(),
         events: tokio::sync::Mutex::new(Some(queued)),
@@ -2723,9 +2707,7 @@ async fn a_runner_behind_its_events_records_them_before_the_run_ends_without_an_
 
 #[tokio::test]
 async fn rows_held_behind_a_step_are_recorded_while_the_deploy_waits() {
-    use ployz_store::testing::backend;
     let (run, _dir, url) = prepared_in_file().await;
-    let (session, server, _) = mock_machine().await;
     let (send, queued) = tokio::sync::mpsc::unbounded_channel();
     send.send(snapshot(&[completed()])).unwrap();
     send.send(ployz_core::DeployEvent::Step {
@@ -2735,39 +2717,75 @@ async fn rows_held_behind_a_step_are_recorded_while_the_deploy_waits() {
         ended: false,
     })
     .unwrap();
-    let running = crate::sdk::RunningDeploy {
-        cancel: CancellationToken::new(),
-        events: tokio::sync::Mutex::new(Some(queued)),
-        join: tokio::sync::Mutex::new(Some(tokio::spawn(async { success() }))),
-        started: crate::deploy::StartedReplicas::default(),
-    };
-    let scrub = Scrub {
-        environment: environment(),
-        sealed_at_claim: BTreeSet::new(),
-        claim: BTreeSet::new(),
-    };
-    let executing = run.executing(&session, &running, &scrub, None);
-    let recorded = async {
-        loop {
-            let rows = backend::count(
-                &url,
-                "SELECT COUNT(*) FROM config_deployment_row WHERE state LIKE '%completed%'",
-            );
-            if rows == 1 {
-                break;
-            }
-            // real-wait: the runner records in a blocking store call this test can't await.
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    };
+    let executing = executing_stream(&run, queued, success());
+    tokio::pin!(executing);
     tokio::select! {
-        _ = executing => panic!("the Deploy is still waiting, so executing can't end"),
-        waited = tokio::time::timeout(std::time::Duration::from_secs(10), recorded) => {
-            waited.expect("the finished copy is recorded while the Deploy waits");
-        }
+        _ = &mut executing => panic!("a step still holds the Deployment open"),
+        () = wait_for_row(&url, "completed") => {}
     }
     drop(send);
-    server.abort();
+    executing.await.unwrap();
+}
+
+async fn wait_for_row(url: &str, state: &str) {
+    let query = format!("SELECT COUNT(*) FROM config_deployment_row WHERE state LIKE '%{state}%'");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while ployz_store::testing::backend::count(url, &query) == 0 {
+            // real-wait: poll the real SQLite file after the blocking Store call.
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the first change should reach the Store before the Deploy ends");
+}
+
+#[tokio::test]
+async fn the_failure_log_follows_the_selected_copy_when_two_removals_fail_alike() {
+    use crate::global_fixtures::container_id;
+    use ployz_core::{DeployEvent, MachineAction, OperationStatus};
+
+    let (run, _dir, url) = prepared_in_file().await;
+    let (send, queued) = tokio::sync::mpsc::unbounded_channel();
+    let failed = OperationStatus::Failed {
+        error: ExecutionError::Machine {
+            action: MachineAction::RemoveContainer,
+            error: RpcError::unavailable("Docker could not remove this copy"),
+        },
+    };
+    let snapshot_for = |first| {
+        let mut event = snapshot(&[completed(), completed()]);
+        let DeployEvent::Progress { rows, .. } = &mut event else {
+            unreachable!()
+        };
+        for (row, (id, status)) in rows.iter_mut().zip([('e', first), ('d', failed.clone())]) {
+            row.service_name = Some(ServiceName::parse("app").unwrap());
+            let DeployOperation::RemoveContainer {
+                container_id: copy, ..
+            } = &mut row.operation
+            else {
+                unreachable!()
+            };
+            *copy = container_id(id);
+            row.status = status;
+        }
+        event
+    };
+    send.send(snapshot_for(OperationStatus::Pending)).unwrap();
+    let send_second = async {
+        wait_for_row(&url, "shown").await;
+        send.send(snapshot_for(failed.clone())).unwrap();
+        drop(send);
+    };
+    let (result, ()) = tokio::join!(executing_stream(&run, queued, success()), send_second);
+    result.unwrap();
+    assert_eq!(
+        ployz_store::testing::backend::count(
+            &url,
+            "SELECT COUNT(*) FROM config_deployment_row WHERE state LIKE '%no_secret_context%'"
+        ),
+        1,
+        "an unreadable copy must never inherit the first copy's log"
+    );
 }
 
 #[tokio::test]

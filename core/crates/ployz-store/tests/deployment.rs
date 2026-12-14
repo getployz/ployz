@@ -2234,6 +2234,18 @@ fn an_unattempted_row_has_no_start_time() {
     assert!(row.finished_at.is_some());
 }
 
+fn requested_log(
+    tracker: &mut RowTracker,
+    snapshot: &[OperationRow],
+) -> Option<ployz_core::ContainerId> {
+    let mut requested = None;
+    tracker.changes_with_logs(snapshot, |_, id| {
+        requested = Some(id);
+        None
+    });
+    requested
+}
+
 #[test]
 fn failed_rows_use_the_failed_operations_container() {
     let mut tracker = RowTracker::default();
@@ -2242,12 +2254,12 @@ fn failed_rows_use_the_failed_operations_container() {
         ("web", "alpha", json!({"type":"pending"})),
     ]));
     let failed = json!({"type":"failed","error":{"type":"machine","action":"CreateContainer","error":{"code":"internal","message":"create failed","details":{}}}});
-    let changed = tracker.changes(&progress(&[
+    let rows = progress(&[
         ("web", "alpha", json!({"type":"completed"})),
         ("web", "alpha", failed.clone()),
-    ]));
+    ]);
     assert_eq!(
-        tracker.container(&changed[0]),
+        requested_log(&mut tracker, &rows),
         None,
         "the successful hook's Container is unrelated"
     );
@@ -2255,9 +2267,8 @@ fn failed_rows_use_the_failed_operations_container() {
     tracker.changes(&progress(&[("web", "alpha", waiting(0))]));
     let mut inspect_failed = failed;
     inspect_failed["error"]["action"] = json!("InspectContainer");
-    let changed = tracker.changes(&progress(&[("web", "alpha", inspect_failed)]));
     assert_eq!(
-        tracker.container(&changed[0]),
+        requested_log(&mut tracker, &progress(&[("web", "alpha", inspect_failed)])),
         Some("c".repeat(64).parse().unwrap())
     );
 }
@@ -2284,9 +2295,8 @@ fn replacement_failure_logs_follow_the_old_or_new_container_that_failed() {
             serde_json::from_value(json!({"type":"running","phase":{"type":phase}})).unwrap();
         tracker.changes(&snapshot);
         snapshot[0].status = serde_json::from_value(json!({"type":"failed","error":{"type":"machine","action":action,"error":{"code":"internal","message":"failed","details":{}}}})).unwrap();
-        let changed = tracker.changes(&snapshot);
         assert_eq!(
-            tracker.container(&changed[0]),
+            requested_log(&mut tracker, &snapshot),
             expected.map(|id| id.repeat(64).parse().unwrap()),
             "{phase} {action}"
         );

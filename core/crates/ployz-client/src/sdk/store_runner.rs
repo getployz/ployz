@@ -1377,34 +1377,30 @@ impl Run {
         let mut stopped = BTreeMap::new();
         let mut reading = FuturesUnordered::new();
         let mut asked = BTreeSet::new();
-        let mut awaiting: BTreeMap<
-            (ServiceName, MachineId),
-            (ContainerId, ployz_store::ServerProgress),
-        > = BTreeMap::new();
-        let mut latest = (Vec::new(), 0);
+        let mut rows = Vec::new();
+        let mut sent = 0;
         let mut ended = None;
         let mut open = true;
         loop {
-            let wake = tokio::select! {
+            let event = tokio::select! {
                 biased;
                 event = running.next(), if open && ended.is_none() => match event {
-                    Some(event) => Wake::Event(Box::new(event)),
+                    Some(event) => Some(event),
                     None => {
                         open = false;
                         continue;
                     }
                 },
-                Some((container, read)) = reading.next(), if !reading.is_empty() => {
-                    stopped.insert(container, read);
-                    Wake::LogRead
+                Some((copy, read)) = reading.next(), if !reading.is_empty() => {
+                    stopped.insert(copy, read);
+                    None
                 }
                 else => break,
             };
-            let (mut rows, sent) = match wake {
-                Wake::LogRead => latest.clone(),
-                Wake::Event(event) => match *event {
+            if let Some(event) = event {
+                match event {
                     ployz_core::DeployEvent::Progress {
-                        rows,
+                        rows: next,
                         live_at,
                         sent_ms,
                         ..
@@ -1426,7 +1422,8 @@ impl Run {
                                 let _ = acknowledge.send(decision);
                             }
                         }
-                        (rows, sent_ms.unwrap_or_else(now_ms))
+                        rows = next;
+                        sent = sent_ms.unwrap_or_else(now_ms);
                     }
                     ployz_core::DeployEvent::Step {
                         name,
@@ -1457,83 +1454,38 @@ impl Run {
                     }
                     ployz_core::DeployEvent::ImagesPruned { .. }
                     | ployz_core::DeployEvent::Retired { .. } => continue,
-                },
-            };
-            latest = (rows.clone(), sent);
+                }
+            }
             self.record_warnings(&mut warnings).await;
             let client = session.client().ok();
-            let mut unread = Vec::new();
-            if client.is_some() {
-                for row in &mut rows {
-                    if let ployz_core::OperationStatus::Failed { error } = &mut row.status {
-                        fill_last_run(error, &stopped);
-                        if let Some(container) = unread_stop(error, &stopped) {
-                            unread.push((row.machine_id, container));
-                        }
-                    }
+            let mut read = |machine, container| {
+                if let Some(client) = &client
+                    && asked.insert((machine, container))
+                {
+                    let client = client.clone();
+                    reading.push(async move {
+                        let log = self.failed_log(&client, scrub, machine, container).await;
+                        ((machine, container), log)
+                    });
+                }
+                stopped.get(&(machine, container))
+            };
+            for row in &mut rows {
+                if let ployz_core::OperationStatus::Failed { error } = &mut row.status
+                    && let Some((id, last_run)) = stopped_run(error)
+                    && let Some((_, run)) = read(row.machine_id, id)
+                {
+                    fill_last_run(last_run, run);
                 }
             }
-            let changes = tracker.changes(&rows);
-            let at = sent / 1000;
-            for mut row in changes {
-                let container = tracker.container(&row);
-                if let (RowState::Failed { log: Some(log), .. }, Some(container), Some(_)) =
-                    (&mut row.state, container, &client)
-                {
-                    match stopped.get(&container) {
-                        Some((read, _)) => *log = read.clone(),
-                        None => unread.push((row.machine, container)),
-                    }
-                }
-                row.at = Some(at);
+            for mut row in tracker
+                .changes_with_logs(&rows, |machine, id| read(machine, id).map(|(log, _)| log))
+            {
                 seq += 1;
+                row.seq = Some(seq);
                 row.exec = Some(exec.clone());
-                row.seq = Some(seq);
-                awaiting.remove(&(row.service.clone(), row.machine));
-                if let Some(container) = container.filter(|container| {
-                    !stopped.contains_key(container)
-                        && matches!(row.state, RowState::Failed { log: Some(_), .. })
-                }) {
-                    awaiting.insert((row.service.clone(), row.machine), (container, row.clone()));
-                }
+                row.at = Some(sent / 1000);
                 pending.push(row);
-            }
-            let mut filled = Vec::new();
-            for (key, (waits_on, row)) in &mut awaiting {
-                let Some(container) = tracker.container(row) else {
-                    continue;
-                };
-                if container != *waits_on {
-                    *waits_on = container;
-                    unread.push((key.1, container));
-                }
-                if stopped.contains_key(&container) {
-                    filled.push(key.clone());
-                }
-            }
-            for key in filled {
-                let Some((container, mut row)) = awaiting.remove(&key) else {
-                    continue;
-                };
-                if let (RowState::Failed { log: Some(log), .. }, Some((read, _))) =
-                    (&mut row.state, stopped.get(&container))
-                {
-                    *log = read.clone();
-                }
-                seq += 1;
-                row.seq = Some(seq);
-                pending.push(row);
-            }
-            if let Some(client) = &client {
-                for (machine, container) in unread {
-                    if asked.insert(container) {
-                        let client = client.clone();
-                        reading.push(async move {
-                            let read = self.failed_log(&client, scrub, machine, container).await;
-                            (container, read)
-                        });
-                    }
-                }
             }
             let mut completed: BTreeMap<&ServiceName, bool> = BTreeMap::new();
             for row in &rows {
@@ -1564,11 +1516,14 @@ impl Run {
                     operation, error, ..
                 } => (operation.machine_id, error),
             };
-            if let Some(container) = unread_stop(error, &stopped) {
-                let read = self.failed_log(&client, scrub, machine, container).await;
-                stopped.insert(container, read);
+            if let Some((container, last_run)) = stopped_run(error) {
+                if let Some((_, run)) = stopped.get(&(machine, container)) {
+                    fill_last_run(last_run, run);
+                } else {
+                    let (_, run) = self.failed_log(&client, scrub, machine, container).await;
+                    fill_last_run(last_run, &run);
+                }
             }
-            fill_last_run(error, &stopped);
         }
         Ok((outcome, pending, warnings))
     }
@@ -2725,33 +2680,9 @@ pub(super) async fn remove_volumes(
         .unwrap_or_default()
 }
 
-enum Wake {
-    Event(Box<ployz_core::DeployEvent>),
-    LogRead,
-}
-
-fn unread_stop(
-    error: &ExecutionError,
-    stopped: &BTreeMap<ContainerId, (LogText, LastRun)>,
-) -> Option<ContainerId> {
+fn stopped_run(error: &mut ExecutionError) -> Option<(ContainerId, &mut Option<LastRun>)> {
     if let ExecutionError::TakenBack { cause, .. } = error {
-        return unread_stop(cause, stopped);
-    }
-    let ExecutionError::Health {
-        container_id,
-        failure: HealthFailure::Runtime { .. },
-        ..
-    } = error
-    else {
-        return None;
-    };
-    (!stopped.contains_key(container_id)).then_some(*container_id)
-}
-
-fn fill_last_run(error: &mut ExecutionError, stopped: &BTreeMap<ContainerId, (LogText, LastRun)>) {
-    if let ExecutionError::TakenBack { cause, .. } = error {
-        fill_last_run(cause, stopped);
-        return;
+        return stopped_run(cause);
     }
     let ExecutionError::Health {
         container_id,
@@ -2760,11 +2691,12 @@ fn fill_last_run(error: &mut ExecutionError, stopped: &BTreeMap<ContainerId, (Lo
         ..
     } = error
     else {
-        return;
+        return None;
     };
-    let Some((_, run)) = stopped.get(container_id) else {
-        return;
-    };
+    Some((*container_id, last_run))
+}
+
+fn fill_last_run(last_run: &mut Option<LastRun>, run: &LastRun) {
     let seen = last_run.as_ref().and_then(|seen| seen.exit_code);
     *last_run = Some(LastRun {
         exit_code: seen.or(run.exit_code),

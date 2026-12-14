@@ -911,75 +911,81 @@ type Key = (ServiceName, MachineId);
 pub struct RowTracker {
     last: BTreeMap<Key, RowState>,
     containers: BTreeMap<u32, ContainerId>,
-    /// The operation each Server's row failed with, and whether it really failed.
-    failed: BTreeMap<Key, (u32, bool)>,
 }
 
 impl RowTracker {
     /// The rows of `snapshot` whose state changed since the last snapshot.
     pub fn changes(&mut self, snapshot: &[OperationRow]) -> Vec<ServerProgress> {
-        let mut grouped = BTreeMap::<Key, (String, Vec<_>, Option<bool>)>::new();
-        self.failed.clear();
+        self.changes_with_logs(snapshot, |_, _| None)
+    }
+
+    /// The changed rows including each failed copy's scrubbed log, when available.
+    pub fn changes_with_logs<'a>(
+        &mut self,
+        snapshot: &[OperationRow],
+        mut read: impl FnMut(MachineId, ContainerId) -> Option<&'a LogText>,
+    ) -> Vec<ServerProgress> {
+        let mut grouped = BTreeMap::<Key, Vec<_>>::new();
         for row in snapshot {
             let Some(service) = row.service_name() else {
                 continue;
             };
-            let key = (service.clone(), row.machine_id);
+            grouped
+                .entry((service.clone(), row.machine_id))
+                .or_default()
+                .push(row);
             if let Some(container) = container(row, self.containers.get(&row.index).copied()) {
                 self.containers.insert(row.index, container);
             } else {
                 self.containers.remove(&row.index);
             }
-            if let OperationStatus::Failed { error } = &row.status {
-                let real = !error.cancelled();
-                let kept = self.failed.entry(key.clone()).or_insert((row.index, real));
-                if real && !kept.1 {
-                    *kept = (row.index, real);
-                }
-            }
-            let server = row
-                .machine_name
-                .as_ref()
-                .map_or_else(|| row.machine_id.to_string(), ToString::to_string);
-            let (_, statuses, serving) = grouped
-                .entry(key)
-                .or_insert_with(|| (server, Vec::new(), None));
-            statuses.push((&row.status, row.operation.serves_new_spec()));
-            if row.operation.serves_new_spec() {
-                let serves = matches!(row.operation, DeployOperation::UpdateContainer(_))
-                    || matches!(
-                        row.status,
-                        OperationStatus::Completed
-                            | OperationStatus::Running {
-                                phase: OperationPhase::RetiringOld { .. },
-                                ..
-                            }
-                    );
-                *serving = Some(serving.unwrap_or(true) && serves);
-            }
         }
         let mut changes = Vec::new();
-        for (key, (server, statuses, serving)) in grouped {
-            let container = self
-                .failed
-                .get(&key)
-                .is_some_and(|(index, _)| self.containers.contains_key(index));
-            let state = state(
-                snapshot,
-                key.1,
-                &statuses,
-                self.last.get(&key),
-                container,
-                serving.unwrap_or(false),
-            );
-            if self.last.get(&key) == Some(&state) {
+        for (key, rows) in grouped {
+            let machine = key.1;
+            let last = self.last.get(&key);
+            let failure = rows
+                .iter()
+                .filter_map(|row| {
+                    let OperationStatus::Failed { error } = &row.status else {
+                        return None;
+                    };
+                    Some((row.index, error))
+                })
+                .min_by_key(|(_, error)| error.cancelled());
+            let state = match failure {
+                Some((index, error)) => {
+                    let log = self.containers.get(&index).map(|&id| {
+                        read(machine, id).cloned().unwrap_or(LogText::Withheld {
+                            why: Withheld::Unanswered,
+                        })
+                    });
+                    let Failure { reason, cause, .. } = Failure::on(error, snapshot, Some(machine));
+                    RowState::Failed {
+                        reason,
+                        cause,
+                        step: FailedAt::of(error, last),
+                        log,
+                        unanswered: matches!(error, ExecutionError::Machine { error, .. }
+                            if error.target_unanswered() || error.reply_lost()),
+                        out_of_memory: out_of_memory(error),
+                        stopped_by: StoppedBy::Nothing,
+                    }
+                }
+                None => progress(&rows, last),
+            };
+            if last == Some(&state) {
                 continue;
             }
             self.last.insert(key.clone(), state.clone());
-            let stopped = self.failed.get(&key).is_some_and(|(_, real)| !real);
+            let stopped = failure.is_some_and(|(_, error)| error.cancelled());
+            let server = rows
+                .first()
+                .and_then(|row| row.machine_name.as_ref())
+                .map_or_else(|| machine.to_string(), ToString::to_string);
             changes.push(ServerProgress {
                 service: key.0,
-                machine: key.1,
+                machine,
                 server,
                 state,
                 stopped,
@@ -989,15 +995,6 @@ impl RowTracker {
             });
         }
         changes
-    }
-
-    /// The failed operation's Container, when its progress identified one.
-    #[must_use]
-    pub fn container(&self, row: &ServerProgress) -> Option<ContainerId> {
-        self.failed
-            .get(&(row.service.clone(), row.machine))
-            .and_then(|(index, _)| self.containers.get(index))
-            .copied()
     }
 }
 
@@ -1076,103 +1073,83 @@ fn out_of_memory(error: &ExecutionError) -> Option<OutOfMemory> {
     }
 }
 
-/// The state of one Service's rows on `machine`. A failed row's `log` waits as
-/// unanswered until the runner reads its Container's tail.
-fn state(
-    operations: &[OperationRow],
-    machine: MachineId,
-    statuses: &[(&OperationStatus, bool)],
-    last: Option<&RowState>,
-    container: bool,
-    serving: bool,
-) -> RowState {
-    let (mut failed, mut cancelled, mut running, mut switching) = (None, None, None, None);
-    let (mut pending, mut unstarted, mut completed) = (0, 0, 0);
-    for (status, starts) in statuses {
-        match status {
-            OperationStatus::Failed { error } if error.cancelled() => {
-                cancelled = cancelled.or(Some(error));
-            }
-            OperationStatus::Failed { error } => failed = failed.or(Some(error)),
+fn progress(rows: &[&OperationRow], last: Option<&RowState>) -> RowState {
+    let (mut running, mut switching) = (None, false);
+    let mut serving = None;
+    let (mut pending, mut completed) = (0, 0);
+    let (mut start_pending, mut start_skipped) = (false, false);
+    for row in rows {
+        let starts = row.operation.serves_new_spec();
+        if starts {
+            let serves = matches!(row.operation, DeployOperation::UpdateContainer(_))
+                || matches!(
+                    row.status,
+                    OperationStatus::Completed
+                        | OperationStatus::Running {
+                            phase: OperationPhase::RetiringOld { .. },
+                            ..
+                        }
+                );
+            serving = Some(serving.unwrap_or(true) && serves);
+        }
+        match &row.status {
             OperationStatus::Running {
-                phase: phase @ OperationPhase::WaitingForSwitch { .. },
+                phase: OperationPhase::WaitingForSwitch { .. },
                 ..
-            } => switching = switching.or(Some(phase)),
+            } => switching = true,
             OperationStatus::Running { phase, work } => {
-                running = running.or(Some((phase, work.as_ref().and_then(ServerWait::of))));
+                running
+                    .get_or_insert_with(|| (phase.into(), work.as_ref().and_then(ServerWait::of)));
             }
             OperationStatus::Unrecognized => {
-                running = running.or(Some((&OperationPhase::Unrecognized, None)));
+                running.get_or_insert((RowPhase::Unrecognized, None));
             }
             OperationStatus::Pending => {
                 pending += 1;
-                unstarted += usize::from(*starts);
+                start_pending |= starts;
             }
             OperationStatus::Completed => completed += 1,
-            OperationStatus::Unexecuted => {}
+            OperationStatus::Unexecuted => start_skipped |= starts,
+            OperationStatus::Failed { .. } => {
+                unreachable!("a failure takes precedence over progress")
+            }
         }
     }
-    if let Some(error) = failed.or(cancelled) {
-        let Failure { reason, cause, .. } = Failure::on(error, operations, Some(machine));
-        return RowState::Failed {
-            reason,
-            cause,
-            step: FailedAt::of(error, last),
-            log: container.then_some(LogText::Withheld {
-                why: Withheld::Unanswered,
-            }),
-            unanswered: matches!(error, ExecutionError::Machine { error, .. }
-                if error.target_unanswered() || error.reply_lost()),
-            out_of_memory: out_of_memory(error),
-            stopped_by: StoppedBy::Nothing,
-        };
-    }
+    let switched = serving.is_some() && pending == 0 && !start_skipped;
+    let serving = serving.unwrap_or(false);
     if let Some((phase, wait)) = running {
         return RowState::Running {
-            phase: phase.into(),
+            phase,
             serving,
             wait,
         };
     }
-    if let Some(phase) = switching {
-        // A Server is ready for the switch once each of its new Containers is.
+    if switching {
+        let phase = if start_pending {
+            RowPhase::Starting
+        } else {
+            RowPhase::WaitingForSwitch
+        };
         return RowState::Running {
-            phase: if unstarted == 0 {
-                phase.into()
-            } else {
-                RowPhase::Starting
-            },
+            phase,
             serving,
             wait: None,
         };
     }
-    // A new copy completes only once its switch lands, and an in-place update once it
-    // changed the serving copy, so a Server whose old copy's removal a later failure
-    // left unexecuted still switched (#3684).
-    let switched = statuses.iter().any(|(_, starts)| *starts)
-        && statuses.iter().all(|(status, starts)| match status {
-            OperationStatus::Completed => true,
-            OperationStatus::Unexecuted => !starts,
-            OperationStatus::Pending
-            | OperationStatus::Running { .. }
-            | OperationStatus::Failed { .. }
-            | OperationStatus::Unrecognized => false,
-        });
-    if completed == statuses.len() || switched {
+    if completed == rows.len() || switched {
         RowState::Completed
-    } else if pending == statuses.len() {
+    } else if pending == rows.len() {
         RowState::Pending
     } else if pending == 0 {
         RowState::NotAttempted
-    } else if let Some(RowState::Running { phase, .. }) = last {
-        RowState::Running {
-            phase: *phase,
-            serving,
-            wait: None,
-        }
     } else {
+        let phase = if let Some(RowState::Running { phase, .. }) = last {
+            *phase
+        } else {
+            RowPhase::Starting
+        };
         RowState::Running {
-            phase: RowPhase::Starting,
+            phase,
             serving,
             wait: None,
         }
