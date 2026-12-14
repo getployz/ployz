@@ -36,7 +36,7 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     store.publish_local_machine(&duplicate).await.unwrap();
     let incomplete_machine_id = MachineId::random();
     store
-        .api()
+        .api
         .execute([Statement::new(
             "INSERT INTO machines (id) VALUES (?)",
             [incomplete_machine_id.to_string()],
@@ -67,7 +67,7 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
         .unwrap();
     let incomplete_id = ContainerId::parse("a".repeat(64)).unwrap();
     store
-        .api()
+        .api
         .execute([Statement::new(
             "INSERT INTO containers (id) VALUES (?)",
             [incomplete_id.to_string()],
@@ -84,7 +84,7 @@ async fn replicated_store_preserves_partial_and_contradictory_observations() {
     let target = BTreeMap::from([(local.id.to_string(), 2)]);
     let arrives = async {
         store
-            .api()
+            .api
             .execute([Statement::bind(
                 "INSERT INTO versions(owner,revision) VALUES (?,?)",
                 [local.id.to_string().into(), 2.into()],
@@ -305,7 +305,7 @@ async fn replicated_volumes_round_trip_incomplete_additive_and_machine_removal()
         .unwrap()
         .insert("quota_bytes".into(), json!(1073741824));
     store
-        .api()
+        .api
         .execute([Statement::new(
             "UPDATE volumes SET volume = ? WHERE machine_id = ? AND name = ?",
             [
@@ -468,7 +468,7 @@ async fn runtime_rows_match_the_catalog() {
         for _ in 0..60 {
             version += 1;
             let statement = round(&mut next, version);
-            store.api().execute([statement]).await.unwrap();
+            store.api.execute([statement]).await.unwrap();
         }
         let mut last = String::new();
         let mut matched = false;

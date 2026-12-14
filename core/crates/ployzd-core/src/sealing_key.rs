@@ -20,11 +20,8 @@ const FILE_NAME: &str = "sealing.key";
 pub(crate) type Floors =
     std::collections::BTreeMap<ployz_core::QualifiedService, ployz_core::authority::Timestamp>;
 
-/// The trust an admitting Machine seals for a joiner after the floors: exactly the keys it
-/// trusts and the ones it removed. A joiner that claims `join-trust.v1` installs this and
-/// nothing a relayed body lists. Only the Sealing Key's holders can seal it, and the joiner
-/// opens it only from a capsule whose key matches the approval its anchor signed. Readers
-/// ignore unknown fields, so a later field rides along to a newer joiner.
+/// The admitting Machine binds the mesh invitation, approved keys and
+/// removals to the same encrypted handoff. The relay cannot supply them.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct JoinTrust {
     pub mesh: Box<ployz_mesh_lab::catalog::Invitation>,
@@ -634,27 +631,6 @@ impl SealingKey {
         mac.update(&confirmation.0);
         mac.update(&serde_json::to_vec(set).expect("a restriction set serializes"));
         mac
-    }
-
-    /// Open a join seal as a ployzd from before floors: the key, then one approval and
-    /// nothing after it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn open_join_before_floors(
-        sealed: &SealedSealingKey,
-        recipient: &WireGuardPrivateKey,
-    ) -> Result<
-        (
-            Self,
-            ployz_core::authority::Signed<ployz_core::authority::JoinApproval>,
-        ),
-        OpenError,
-    > {
-        let payload = Self::open_bytes(OpenAs::Base, separation::SEALING_KEY, sealed, recipient)?;
-        let (key, body) = Self::split(&payload)?;
-        Ok((
-            key,
-            serde_json::from_slice(body).map_err(|_| OpenError::Malformed)?,
-        ))
     }
 
     /// Open a Share as a ployzd from before floors: the key and nothing after it.

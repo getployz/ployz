@@ -249,7 +249,6 @@ fn switched_registry(kept: &RuleMark, proposed: &RuleMark) -> bool {
 pub(crate) struct JoinResult {
     pub approval: Signed<ployz_core::authority::JoinApproval>,
     pub reply: JoinReply,
-    pub sealed_trust: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -445,25 +444,16 @@ fn raise_mark(
 
 fn stored_join(tx: &Transaction<'_>, machine: MachineId) -> rusqlite::Result<Option<JoinResult>> {
     tx.query_row(
-        "SELECT approval, reply, sealed_trust FROM joins WHERE machine = ?1",
+        "SELECT approval, reply FROM joins WHERE machine = ?1",
         [machine.as_str()],
         |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get(2)?,
-            ))
+            Ok(JoinResult {
+                approval: parsed(&row.get::<_, String>(0)?)?,
+                reply: parsed(&row.get::<_, String>(1)?)?,
+            })
         },
     )
-    .optional()?
-    .map(|(approval, reply, sealed_trust)| {
-        Ok(JoinResult {
-            approval: parsed(&approval)?,
-            reply: parsed(&reply)?,
-            sealed_trust,
-        })
-    })
-    .transpose()
+    .optional()
 }
 
 fn write_join(
@@ -472,16 +462,14 @@ fn write_join(
     result: &JoinResult,
 ) -> rusqlite::Result<()> {
     tx.execute(
-        "INSERT INTO joins (machine, approval, reply, sealed_trust) VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO joins (machine, approval, reply, sealed_trust) VALUES (?1, ?2, ?3, 1)
          ON CONFLICT (machine) DO UPDATE SET
              approval = excluded.approval,
-             reply = excluded.reply,
-             sealed_trust = excluded.sealed_trust",
+             reply = excluded.reply",
         params![
             machine.as_str(),
             json(&result.approval)?,
             json(&result.reply)?,
-            result.sealed_trust
         ],
     )?;
     Ok(())
@@ -969,31 +957,6 @@ impl ConsumptionLog {
         .await?
     }
 
-    /// Replace the stored answer to a join already consumed with `result`, for the same
-    /// approval: a capsule sealed again for a joiner that now opens more of it.
-    ///
-    /// # Errors
-    /// Returns [`Error::JoinRecord`] when the record cannot be read or written, and
-    /// [`Error::JoinConsumed`] when the stored answer is for another approval.
-    pub(crate) async fn replace_join_result(&self, result: JoinResult) -> Result<(), Error> {
-        self.run(move |log| {
-            log.transact(Error::JoinRecord, |tx| {
-                let machine = match result.approval.open() {
-                    Ok(approval) => approval.machine.id,
-                    Err(refusal) => return Ok(Refuse(Error::JoinRefused(refusal))),
-                };
-                match stored_join(tx, machine)? {
-                    Some(stored) if stored.approval == result.approval => {
-                        write_join(tx, machine, &result)?;
-                        Ok(Commit(()))
-                    }
-                    _ => Ok(Refuse(Error::JoinConsumed(machine))),
-                }
-            })
-        })
-        .await?
-    }
-
     pub(crate) async fn join_draft(&self, machine: MachineId) -> Result<Option<JoinDraft>, Error> {
         self.run(move |log| {
             log.read(Error::JoinRecord, |tx| {
@@ -1026,7 +989,7 @@ impl ConsumptionLog {
         self.run(move |log| {
             log.read(Error::JoinRecord, |tx| {
                 let mut statement = tx.prepare(
-                    "SELECT d.body, d.first_key, j.approval, j.reply, j.sealed_trust, d.adding_cli_until
+                    "SELECT d.body, d.first_key, j.approval, j.reply, d.adding_cli_until
                      FROM join_drafts d LEFT JOIN joins j ON j.machine = d.machine
                      WHERE d.approval IS NULL AND d.expires_at >= ?1
                      ORDER BY d.machine",
@@ -1037,18 +1000,16 @@ impl ConsumptionLog {
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, Option<String>>(2)?,
                         row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<bool>>(4)?,
-                        row.get::<_, Option<i64>>(5)?,
+                        row.get::<_, Option<i64>>(4)?,
                     ))
                 })?;
                 let mut unapproved = Vec::new();
                 for row in rows {
-                    let (body, first_key, approval, reply, sealed_trust, adding_cli_until) = row?;
-                    let stored = match (approval, reply, sealed_trust) {
-                        (Some(approval), Some(reply), Some(sealed_trust)) => Some(JoinResult {
+                    let (body, first_key, approval, reply, adding_cli_until) = row?;
+                    let stored = match (approval, reply) {
+                        (Some(approval), Some(reply)) => Some(JoinResult {
                             approval: parsed(&approval)?,
                             reply: parsed(&reply)?,
-                            sealed_trust,
                         }),
                         _ => None,
                     };

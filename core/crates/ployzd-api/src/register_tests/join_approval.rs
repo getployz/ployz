@@ -771,7 +771,14 @@ async fn confirm(
 
 #[tokio::test]
 async fn an_approved_row_is_published_only_once_the_joiner_confirms_its_capsule() {
-    let (entry, raw, _, directory) = participating().await;
+    let (directory, owner, founder) = open_store("ployz-confirm-join");
+    let raw = ReplicatedStore::new(
+        ployzd_core::corrosion::ApiClient::open(&directory.join("mesh"), founder.id).unwrap(),
+    );
+    let entry = LocalMachine::new(owner).with_cluster(Some((
+        raw.clone(),
+        AdminClient::new(directory.join("paths")),
+    )));
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
@@ -879,6 +886,28 @@ async fn an_approved_row_is_published_only_once_the_joiner_confirms_its_capsule(
             .any(|row| row.id == request.machine_id),
         "a confirmed join is published and accepted"
     );
+    let endpoints = |path: &std::path::Path| {
+        let db = rusqlite::Connection::open(path.join("mesh/live/catalog.db")).unwrap();
+        db.prepare("SELECT id, mesh FROM members ORDER BY id")
+            .unwrap()
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    let pair = endpoints(join_dir.path());
+    assert_eq!(pair.len(), 2);
+    assert_eq!(endpoints(&directory), pair);
+    entry
+        .register(ployz_core::RegisterRequest {
+            join_confirmation: Some(confirmation),
+            ..request
+        })
+        .await
+        .unwrap();
+    assert_eq!(endpoints(&directory), pair);
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }

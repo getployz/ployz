@@ -143,6 +143,28 @@ impl ApiClient {
             .map_err(failed)?
     }
 
+    pub(super) async fn admit(
+        &self,
+        machine: ployz_core::Machine,
+        endpoint: iroh::EndpointId,
+    ) -> Result<(), Error> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Handle::Memory(fixture) = &self.0 {
+            return fixture.with(|db| {
+                let tx = db.transaction()?;
+                catalog::admit(&tx, &machine, endpoint).map_err(failed)?;
+                tx.commit()?;
+                Ok(())
+            });
+        }
+        self.run(move |db| {
+            catalog::edit(db, |tx| catalog::admit(tx, &machine, endpoint))
+                .map(drop)
+                .map_err(failed)
+        })
+        .await
+    }
+
     pub(crate) async fn execute(
         &self,
         statements: impl IntoIterator<Item = Statement>,

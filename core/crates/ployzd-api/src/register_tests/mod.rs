@@ -595,38 +595,6 @@ async fn register_keeps_a_row_its_machine_already_published() {
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
-/// A daemon without the `self_published` mark wrote rows that don't show who wrote
-/// them: its own publish, and a Register an older Entry stored with the identity the
-/// request named. A Register replaces such a row even under the same key, so the row
-/// names no identity.
-#[tokio::test]
-async fn register_replaces_a_row_without_the_mark() {
-    use ployzd_core::corrosion::fake_cluster::store_as_an_older_daemon;
-
-    let (local, replicated, data_dir) = sqlite_entry("ployzd-register-unmarked").await;
-
-    let identity = request("joiner", WireGuardPublicKey([41; 32]));
-    let mut older = register_published(&local, &identity)
-        .await
-        .unwrap()
-        .assigned_machine;
-    older.runtime.daemon_version = "0.3.16".into();
-    older.runtime.management_identity =
-        Some(ployzd_core::management::ManagementSecret::generate().public_key());
-    store_as_an_older_daemon(&replicated, &older).await;
-
-    let assigned = register_published(&local, &identity)
-        .await
-        .unwrap()
-        .assigned_machine;
-    assert_eq!(
-        replicated.machine(assigned.id.as_str()).await.unwrap(),
-        Some(assigned)
-    );
-    drop(local);
-    let _ = std::fs::remove_dir_all(data_dir);
-}
-
 #[tokio::test]
 async fn register_requires_a_valid_assignment_and_preserves_the_row_on_refusal() {
     let (data_dir, store, founder) = open_store("ployzd-register-publication");

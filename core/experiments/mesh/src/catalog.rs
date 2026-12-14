@@ -162,6 +162,47 @@ fn insert_member(db: &Connection, machine: &Machine, mesh: iroh::EndpointId) -> 
     Ok(())
 }
 
+/// Install an approved binding once. Repeating the original confirmation
+/// leaves the Machine's own observations untouched.
+pub fn admit(tx: &Transaction<'_>, machine: &Machine, mesh: iroh::EndpointId) -> Result<bool> {
+    let id = machine.id.as_str();
+    if removed(tx, id)? {
+        return Ok(false);
+    }
+    let mut rows = tx.prepare(
+        "SELECT machines.id, machines.info, members.mesh FROM machines LEFT JOIN members USING(id)",
+    )?;
+    for row in rows.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<String>>(2)?,
+        ))
+    })? {
+        let (other, info, bound) = row?;
+        let held: Member = serde_json::from_str(&info)?;
+        if other == id {
+            ensure!(
+                held.public_key == machine.public_key.0
+                    && held.subnet == machine.subnet.to_string()
+                    && bound.is_none_or(|key| key == mesh.to_string()),
+                "cannot replace an admitted Machine"
+            );
+            return Ok(false);
+        }
+        ensure!(
+            held.subnet != machine.subnet.to_string(),
+            "Machine subnet already in use"
+        );
+        ensure!(
+            held.public_key != machine.public_key.0,
+            "Machine key already in use"
+        );
+    }
+    insert_member(tx, machine, mesh)?;
+    Ok(true)
+}
+
 /// Sent only inside the join capsule encrypted for the new Machine.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Invitation {
@@ -935,6 +976,16 @@ pub fn only_local_writes(db: &Connection) -> Result<()> {
             ("UPDATE", "old"),
             ("DELETE", "old"),
         ] {
+            if table == "machines" && verb == "INSERT" {
+                db.execute_batch(
+                    "CREATE TEMP TRIGGER admitted_identity BEFORE INSERT ON main.machines
+                     WHEN new.id IS NOT (SELECT id FROM local)
+                       AND NOT EXISTS (SELECT 1 FROM members WHERE id=new.id AND allocation=new.info
+                         AND NOT EXISTS (SELECT 1 FROM removed WHERE id=new.id))
+                     BEGIN SELECT RAISE(ABORT,'another Machine owns this row'); END;",
+                )?;
+                continue;
+            }
             db.execute_batch(&format!(
                 "CREATE TEMP TRIGGER guard_{table}_{verb}_{row} BEFORE {verb} ON main.{table}
                  WHEN {row}.{column} IS NOT (SELECT id FROM local)

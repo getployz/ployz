@@ -128,70 +128,37 @@ impl LocalMachine {
             .await?;
         assignment.machine.join_approval = Some(approval.clone());
         assignment.machine.runtime.management_identity = None;
-        let seals_trust = claims(&request, ployz_core::JOIN_TRUST_CAPABILITY);
-        let (sealing_key, mesh) =
-            match SealingKey::load(self.owner.data_dir()).map_err(Error::JoinRecord)? {
-                Some(key) => {
-                    let (capsule, endpoint) = self
-                        .seal_capsule(&key, &assignment.machine.public_key, &approval, &request)
-                        .await?;
-                    (Some(capsule), endpoint)
-                }
-                None => (None, None),
-            };
+        let key = SealingKey::load(self.owner.data_dir())
+            .map_err(Error::JoinRecord)?
+            .ok_or(super::SealingError::NotHeld)?;
+        let invitation =
+            ployz_mesh_lab::catalog::Invitation::from_cluster(&self.owner.data_dir().join("mesh"))
+                .map_err(|error| Error::JoinRecord(std::io::Error::other(error)))?;
+        let trust = join_trust(&self.record(), invitation);
+        let floors = self.approvals.floors_in(key.public_key()).await?;
+        let capsule = key.seal_join(
+            &assignment.machine.public_key,
+            &approval,
+            Some(&floors),
+            Some(&trust),
+        )?;
         let registration = consumption::StoredRegistration {
-            mesh,
+            mesh: Some(trust.mesh.endpoint()),
             assigned_machine: assignment.machine,
             target_versions: replicated.version().await?,
-            sealing_key,
-            devices: self.record().devices().collect(),
-            grants: self
-                .record()
-                .grants()
-                .iter()
-                .map(|held| held.grant.clone())
-                .collect(),
+            sealing_key: Some(capsule),
+            devices: trust.devices,
+            grants: trust.grants,
         };
         self.consume_join(
             fresh,
             consumption::JoinResult {
                 approval,
                 reply: consumption::JoinReply::Register(Box::new(registration.clone())),
-                sealed_trust: seals_trust,
             },
         )
         .await?;
         Ok(registration.without_peers())
-    }
-
-    /// The capsule for a joiner: the Sealing Key and `approval`, then this Machine's floors
-    /// for a joiner that opens them, then for one that claims `join-trust.v1` the keys this
-    /// Machine trusts and removed, read from its record under this same admission.
-    async fn seal_capsule(
-        &self,
-        key: &SealingKey,
-        recipient: &ployz_core::WireGuardPublicKey,
-        approval: &ployz_core::authority::Signed<ployz_core::authority::JoinApproval>,
-        request: &RegisterRequest,
-    ) -> Result<(ployz_core::SealedSealingKey, Option<iroh::EndpointId>), Error> {
-        let trust = if claims(request, ployz_core::JOIN_TRUST_CAPABILITY) {
-            let invitation = ployz_mesh_lab::catalog::Invitation::from_cluster(
-                &self.owner.data_dir().join("mesh"),
-            )
-            .map_err(|error| Error::JoinRecord(std::io::Error::other(error)))?;
-            Some(join_trust(&self.record(), invitation))
-        } else {
-            None
-        };
-        let floors = self
-            .floors_for(
-                key,
-                trust.is_some() || claims(request, ployz_core::FORGET_VERSIONS_CAPABILITY),
-            )
-            .await?;
-        let capsule = key.seal_join(recipient, approval, floors.as_ref(), trust.as_ref())?;
-        let endpoint = trust.map(|trust| trust.mesh.endpoint());
-        Ok((capsule, endpoint))
     }
 
     async fn replay_join(
@@ -201,49 +168,24 @@ impl LocalMachine {
         replicated: &ReplicatedStore,
         publication: &crate::corrosion::MachinePublicationGuard<'_>,
     ) -> Result<Registered, Error> {
-        let consumption::JoinReply::Register(registration) = &stored.reply else {
+        let consumption::JoinReply::Register(saved) = stored.reply else {
             return Err(Error::JoinConsumed(request.machine_id));
         };
-        let mut registration = registration.as_ref().clone();
         let Some(confirmation) = &request.join_confirmation else {
-            if stored.sealed_trust || !claims(request, ployz_core::JOIN_TRUST_CAPABILITY) {
-                return Ok(registration.without_peers());
-            }
-            let Some(key) = SealingKey::load(self.owner.data_dir()).map_err(Error::JoinRecord)?
-            else {
-                return Ok(registration.without_peers());
-            };
-            let (capsule, endpoint) = self
-                .seal_capsule(
-                    &key,
-                    &registration.assigned_machine.public_key,
-                    &stored.approval,
-                    request,
-                )
-                .await?;
-            registration.sealing_key = Some(capsule);
-            registration.mesh = endpoint;
-            self.approvals
-                .replace_join_result(consumption::JoinResult {
-                    approval: stored.approval,
-                    reply: consumption::JoinReply::Register(Box::new(registration.clone())),
-                    sealed_trust: true,
-                })
-                .await?;
-            return Ok(registration.without_peers());
+            return Ok(saved.without_peers());
         };
-        let mut registration = registration.without_peers();
-        let key = SealingKey::load(self.owner.data_dir()).map_err(Error::JoinRecord)?;
-        let confirmed = key
-            .as_ref()
-            .is_some_and(|key| key.confirms_join(&stored.approval, confirmation));
-        if !confirmed {
+        let endpoint = saved.mesh.ok_or(Error::JoinConsumed(request.machine_id))?;
+        let mut registration = saved.without_peers();
+        let Some(key) = SealingKey::load(self.owner.data_dir())
+            .map_err(Error::JoinRecord)?
+            .filter(|key| key.confirms_join(&stored.approval, confirmation))
+        else {
             return Err(Error::JoinRefused(
                 ployz_core::authority::AuthorityRefusal::Mismatch {
                     field: MismatchField::JoinConfirmation,
                 },
             ));
-        }
+        };
         replicated.refresh_removed_members().await?;
         // The approval must still hold here: its window on the floored clock, its signer
         // and every key it lists. Once it lapses, a resend of a row already out changes
@@ -274,22 +216,19 @@ impl LocalMachine {
             )
             .await?;
         if verified_at.is_some() {
-            publication.register(machine.clone()).await?;
+            publication.admit(machine.clone(), endpoint).await?;
             if replicated.machine(machine.id.as_str()).await?.is_none() {
                 self.refuse_removed(machine.id, None).await?;
                 return Err(Error::MemberRemoved(machine.id));
             }
         }
-        if let Some(key) = key {
-            let record = self.record();
-            let set = ployz_core::JoinRestrictionSet {
-                removed_keys: record.removed_keys().to_vec(),
-                removed_members: record.removed_members().to_vec(),
-                floors: self.approvals.floors_in(key.public_key()).await?,
-            };
-            registration.restrictions =
-                Some(key.restrict_join(&stored.approval, confirmation, set));
-        }
+        let record = self.record();
+        let set = ployz_core::JoinRestrictionSet {
+            removed_keys: record.removed_keys().to_vec(),
+            removed_members: record.removed_members().to_vec(),
+            floors: self.approvals.floors_in(key.public_key()).await?,
+        };
+        registration.restrictions = Some(key.restrict_join(&stored.approval, confirmation, set));
         Ok(registration)
     }
 }

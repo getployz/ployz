@@ -309,7 +309,7 @@ async fn the_last_cluster_name_written_is_the_one_read() {
         assert_eq!(store.cluster_name().await.unwrap(), Some(name));
     }
     store
-        .api()
+        .api
         .execute([Statement::new(
             "UPDATE cluster SET value = 'Not A Label' WHERE key = 'name'",
             [],
@@ -343,7 +343,7 @@ async fn the_declared_doors_read_back_as_written_and_a_bad_value_reads_unreadabl
     }
     for stored in [r#"'["public","warp"]'"#, "'public'", "'{}'", "NULL"] {
         store
-            .api()
+            .api
             .execute([Statement::new(
                 format!("UPDATE cluster SET value = {stored} WHERE key = 'doors'"),
                 [],
@@ -367,7 +367,7 @@ async fn publishing_a_sealing_public_key_never_replaces_the_clusters() {
         .unwrap();
 
     let rows = store
-        .api()
+        .api
         .query::<(String,)>(Statement::new(
             "SELECT value FROM cluster WHERE key = 'sealing_public_key'",
             [],
@@ -534,7 +534,7 @@ async fn the_cluster_sealing_reads_both_rows_in_one_query() {
         backup: None,
     };
     let write_malformed = |store: &ReplicatedStore, key: &'static str| {
-        let api = store.api().clone();
+        let api = store.api.clone();
         async move {
             api.execute([Statement::new(
                 "INSERT INTO cluster (key, value) VALUES (?, 'not a key')",
@@ -640,7 +640,7 @@ async fn the_sealing_readers_report_the_clusters_key_and_its_recovery_marker() {
     let awaited = ployz_core::SealingPublicKey::from_bytes([4; 32]);
     store.publish_sealing_public_key(published).await.unwrap();
     store
-        .api()
+        .api
         .execute([Statement::new(
             "INSERT INTO cluster (key, value) VALUES ('sealing_awaits_recovery', ?)",
             [awaited.to_string()],
@@ -851,7 +851,7 @@ async fn a_store_has_held_another_machine_once_its_key_arrived() {
     let store = identity_store(db);
     assert!(!store.held_another_machine(&own).await.unwrap());
     store
-        .api()
+        .api
         .execute([Statement::new(
             "INSERT INTO removed (id) VALUES (?)",
             [other.to_string()],
@@ -900,7 +900,7 @@ async fn catch_up_waits_for_a_complete_publication_from_each_owner() {
             .await
             .expect_err("one owner is still behind");
         store
-            .api()
+            .api
             .execute([Statement::bind(
                 "INSERT OR REPLACE INTO versions(owner,revision) VALUES (?,?)",
                 [id.to_owned().into(), version.into()],
@@ -1044,8 +1044,6 @@ async fn forget_of_a_registered_row_keeps_its_id_gone() {
         assert_eq!(store.machine(machine.id.as_str()).await.unwrap(), None);
     }
 }
-
-pub(crate) use super::fake_cluster::store_as_an_older_daemon;
 
 #[tokio::test]
 async fn a_forgotten_registered_id_keeps_only_itself_off_the_list() {
@@ -1771,137 +1769,35 @@ async fn read_back(store: &ReplicatedStore, id: &MachineId) -> Option<((bool, bo
     })
 }
 
-/// Each row written through the store's own statements, and row 10 through an older
-/// daemon's upsert, read back: whether it names no daemon version and whether it is
-/// marked leaving, and the standing that decodes from them. Row 2 is a leaving row
-/// that names no version.
 #[tokio::test]
-async fn each_written_machine_row_decodes_to_its_standing() {
-    use RowStanding::{Leaving, Registered, Versioned};
-
+async fn a_registration_cannot_change_a_published_identity_or_its_standing() {
     let store = identity_store(corrosion_db());
-    // Cloud's Register writes an empty runtime.
-    let (cloud_shaped, local) = participating_record();
-    let id = cloud_shaped.id;
-    // The CLI's own Register, from `ployz server add --standalone`, writes the
-    // joiner's runtime, version included.
-    let mut cli_shaped = cloud_shaped.clone();
-    cli_shaped.runtime.daemon_version = "0.3.17".into();
-    let mut published = publishable_machine(&local, RuntimeOverlay::default()).unwrap();
-    published.runtime.daemon_version = "0.3.17".into();
-    let mut rekeyed = cloud_shaped.clone();
-    rekeyed.public_key = crate::network::WireGuardPrivateKey::from_bytes([1; 32]).public_key();
-
-    let publication = || store.machine_publication();
+    let (machine, local) = participating_record();
+    let id = machine.id;
     let read = || read_back(&store, &id);
-
-    publication()
-        .await
-        .register(cloud_shaped.clone())
-        .await
-        .unwrap();
+    let publication = store.machine_publication().await;
+    publication.register(machine.clone()).await.unwrap();
+    assert_eq!(read().await, Some(((true, false), RowStanding::Registered)));
+    publication.mark_leaving(&id, true).await.unwrap();
     assert_eq!(
         read().await,
-        Some(((true, false), Registered)),
-        "row 1: Cloud's Register"
+        Some(((true, true), RowStanding::Leaving { versioned: false }))
     );
-
-    publication().await.mark_leaving(&id, true).await.unwrap();
+    let mut published = publishable_machine(&local, RuntimeOverlay::default()).unwrap();
+    published.runtime.daemon_version = "1.0.0".into();
+    publication.publish(&published).await.unwrap();
+    publication.mark_leaving(&id, true).await.unwrap();
+    publication.register(machine.clone()).await.unwrap();
     assert_eq!(
         read().await,
-        Some(((true, true), Leaving { versioned: false })),
-        "row 2: marked leaving"
+        Some(((false, true), RowStanding::Leaving { versioned: true }))
     );
-
-    publication().await.mark_leaving(&id, false).await.unwrap();
-    assert_eq!(
-        read().await,
-        Some(((true, false), Registered)),
-        "row 3: leaving mark removed"
-    );
-
-    publication()
-        .await
-        .register(cli_shaped.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        read().await,
-        Some(((false, false), Versioned)),
-        "row 4: the CLI's Register"
-    );
-
-    publication().await.publish(&published).await.unwrap();
-    assert_eq!(
-        read().await,
-        Some(((false, false), Versioned)),
-        "row 5: its own publish"
-    );
-
-    publication()
-        .await
-        .register(cloud_shaped.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        read().await,
-        Some(((false, false), Versioned)),
-        "row 6: Cloud's Register under its key keeps its own publish"
-    );
-
-    publication().await.mark_leaving(&id, true).await.unwrap();
-    publication()
-        .await
-        .register(cloud_shaped.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        read().await,
-        Some(((false, true), Leaving { versioned: true })),
-        "row 7: Cloud's Register under its key keeps its own publish, marked leaving"
-    );
-
-    publication().await.mark_leaving(&id, false).await.unwrap();
-    assert_eq!(
-        read().await,
-        Some(((false, false), Versioned)),
-        "row 8: leaving mark removed"
-    );
-
-    publication().await.register(rekeyed).await.unwrap();
-    assert_eq!(
-        read().await,
-        Some(((true, false), Registered)),
-        "row 9: Cloud's Register under another key replaces its own publish"
-    );
-
-    store_as_an_older_daemon(&store, &cli_shaped).await;
-    assert_eq!(
-        read().await,
-        Some(((false, false), Versioned)),
-        "row 10: an older daemon's upsert, without the `self_published` mark"
-    );
-
-    publication()
-        .await
-        .register(cloud_shaped.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        read().await,
-        Some(((true, false), Registered)),
-        "row 11: Cloud's Register under its key replaces a row without the `self_published` mark"
-    );
-
-    store.forget_machine(&id).await.unwrap();
-    assert_eq!(read().await, None, "row 12: forgotten");
-
-    publication().await.register(cloud_shaped).await.unwrap();
-    assert_eq!(
-        read().await,
-        None,
-        "row 13: Cloud's Register leaves the forget standing"
-    );
+    publication.mark_leaving(&id, false).await.unwrap();
+    let mut rekeyed = machine;
+    rekeyed.public_key = crate::network::WireGuardPrivateKey::from_bytes([1; 32]).public_key();
+    assert!(publication.register(rekeyed).await.is_err());
+    assert_eq!(read().await, Some(((false, false), RowStanding::Versioned)));
+    assert_eq!(store.machine(id.as_str()).await.unwrap(), Some(published));
 }
 
 /// `row`'s read, the one an ACME writer makes before it writes.
@@ -2105,7 +2001,7 @@ async fn a_late_certificate_failure_leaves_newly_issued_material() {
 /// The body text this store's replica holds for `hostname`.
 async fn stored_certificate_body(store: &ReplicatedStore, hostname: &IngressHost) -> String {
     let rows = store
-        .api()
+        .api
         .query::<(String,)>(Statement::new(CERTIFICATE_READ, [hostname.to_string()]))
         .await
         .unwrap();
@@ -2396,7 +2292,7 @@ async fn a_certificate_renewal_failure_lands_over_its_tried_material_and_moves_a
         .unwrap();
     let clock = IssuanceClock::new(1, SystemTime::UNIX_EPOCH, IssuanceFailure::Authority);
     store
-        .api()
+        .api
         .execute([Statement::new(
             "UPDATE certificates SET body = json_set(body, '$.future', json('[1,2]'))",
             [],
@@ -2449,7 +2345,7 @@ async fn certificate_reads_name_an_incomplete_body_and_skip_what_will_not_decode
         .await
         .unwrap();
     store
-        .api()
+        .api
         .execute([
             Statement::new(
                 "INSERT INTO certificates (hostname, body) VALUES ('empty.example.com', '{}')",
@@ -2516,7 +2412,7 @@ async fn service_names_cover_every_row_and_fail_on_one_without_a_name() {
         ["api", "web"].map(str::to_owned).into()
     );
     store
-        .api()
+        .api
         .execute([Statement::new(
             "INSERT INTO containers (id, container) VALUES ('d', '{}')",
             [],

@@ -276,24 +276,3 @@ pub fn held_identity_store(db: Connection) -> (ReplicatedStore, QueryHold) {
     let hold = cluster.hold.clone();
     (FakeCluster::new(cluster).store(), hold)
 }
-const OLDER_GUARDED_UPSERT: &str = "INSERT INTO machines (id, info) SELECT ?1, ?2 \
-     WHERE EXISTS (SELECT 1 FROM machines WHERE id = ?1) \
-     OR NOT EXISTS (SELECT 1 FROM cluster \
-                    WHERE key LIKE 'forgotten:%' AND value = ?1) \
-     ON CONFLICT (id) DO UPDATE SET info = excluded.info";
-
-/// Write `machine`'s row as v0.3.11 to v0.3.16 wrote both a self-publish and a
-/// Register: with [`OLDER_GUARDED_UPSERT`], so without the `self_published` mark.
-pub async fn store_as_an_older_daemon(store: &ReplicatedStore, machine: &ployz_core::Machine) {
-    store
-        .api()
-        .execute([super::api::Statement::new(
-            OLDER_GUARDED_UPSERT,
-            [
-                machine.id.to_string(),
-                serde_json::to_string(machine).unwrap(),
-            ],
-        )])
-        .await
-        .unwrap();
-}

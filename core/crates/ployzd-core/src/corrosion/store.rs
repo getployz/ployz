@@ -87,10 +87,21 @@ impl MachinePublicationGuard<'_> {
         self.store.publish_local_machine_unlocked(machine).await
     }
 
-    pub(crate) async fn register(&self, machine: Machine) -> Result<Machine, Error> {
-        let row = RegisterRow::new(machine);
-        self.store.api.execute([registration_upsert(&row)?]).await?;
-        Ok(row.0)
+    pub(crate) async fn admit(
+        &self,
+        mut machine: Machine,
+        endpoint: iroh::EndpointId,
+    ) -> Result<(), Error> {
+        machine.runtime.management_identity = None;
+        self.store.api.admit(machine, endpoint).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn register(&self, machine: Machine) -> Result<(), Error> {
+        let endpoint =
+            iroh::SecretKey::from_bytes(machine.id.as_str().as_bytes().try_into().unwrap())
+                .public();
+        self.admit(machine, endpoint).await
     }
 
     pub(crate) async fn remove(&self, machine_id: &MachineId) -> Result<(), Error> {
@@ -209,34 +220,9 @@ pub(crate) fn publishable_machine(
 fn machine_upsert(machine: &Machine) -> Result<Statement, Error> {
     Ok(Statement::new(
         "INSERT INTO machines (id, info) \
-         SELECT ?1, json_set(?2,'$.self_published',json('true')) \
+         SELECT ?1, ?2 \
          WHERE NOT EXISTS (SELECT 1 FROM removed WHERE id=?1) \
          ON CONFLICT (id) DO UPDATE SET info=excluded.info",
-        [machine.id.to_string(), serde_json::to_string(machine)?],
-    ))
-}
-
-/// A Machine row as a Register writes it. It names no Management Identity, because a
-/// Register can't vouch for one: [`RegisterRow::new`] drops any the request carried,
-/// and [`MachinePublicationGuard::register`] builds its row only through it. It is only
-/// [`Machine`]'s fields, so it never carries the mark [`machine_upsert`] writes.
-struct RegisterRow(Machine);
-
-impl RegisterRow {
-    fn new(mut machine: Machine) -> Self {
-        machine.runtime.management_identity = None;
-        Self(machine)
-    }
-}
-
-fn registration_upsert(row: &RegisterRow) -> Result<Statement, Error> {
-    let RegisterRow(machine) = row;
-    Ok(Statement::new(
-        "INSERT INTO machines (id, info) SELECT ?1, ?2 \
-         WHERE NOT EXISTS (SELECT 1 FROM removed WHERE id=?1) \
-         ON CONFLICT (id) DO UPDATE SET info=excluded.info \
-         WHERE json_extract(machines.info, '$.self_published') IS NULL \
-            OR json_extract(machines.info, '$.public_key') IS NOT json_extract(excluded.info, '$.public_key')",
         [machine.id.to_string(), serde_json::to_string(machine)?],
     ))
 }
@@ -363,11 +349,6 @@ impl ReplicatedStore {
         self.authority
             .as_ref()
             .is_none_or(|owner| owner.record().accepts_machine(machine))
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn api(&self) -> &ApiClient {
-        &self.api
     }
 
     #[cfg(any(test, feature = "test-support"))]
