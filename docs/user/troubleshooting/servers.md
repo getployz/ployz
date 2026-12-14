@@ -352,12 +352,18 @@ contact Ployz support. On a self-hosted Ployz Cloud, ask whoever runs it.
 
 ## Cloud can't reach the server handling a join
 
+You'll see `Cloud can't reach the Server handling this join. When it's back online, rerun the same command without --reset.`
+
 The existing server that took the request must be online to finish the join. Other servers can
 still be online while the request is missing from **Waiting for approval**.
 
 Bring that server back online. If the command stopped, rerun it with the same options and
 without `--reset`. If it asks you to [approve the join](../servers/add-a-server.md#approve-a-join),
 check that the code on the **Servers** page matches the code from the command.
+
+If two requests start the same join at once, you may see
+`Another request started this join. Rerun the same command without --reset.`
+If one command is still running, let it finish. If both stopped, rerun just one.
 
 ## The server doesn't finish joining
 

@@ -35,7 +35,7 @@ type ReadJoins = { readonly kind: "unanswered" } | { readonly kind: "pending"; r
 const UNANSWERED: ReadJoins = { kind: "unanswered" };
 const answered = (joins: readonly PendingJoin[]): ReadJoins => ({ kind: "pending", joins });
 
-/** The joins waiting for approval on the Servers Cloud could reach. */
+/** Read the drafting Servers for live claims. Use the default entry for claims without a known drafter. */
 export const pendingPasskeyJoins = Effect.fn("PasskeyJoin.pending")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:add");
   const read = yield* readPendingJoins(actor, organization.id);
