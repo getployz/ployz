@@ -19,6 +19,99 @@ fn fresh() -> (tempfile::TempDir, LocalMachineStore) {
     (dir, store)
 }
 
+#[tokio::test]
+async fn a_fresh_founder_reopens_its_catalog_without_a_conversion() {
+    use crate::{
+        corrosion::{ApiClient, ReplicatedStore},
+        sealing_key::SealingKey,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let store = super::test_support::founder(&data, "home");
+    let id = store.record().id();
+    let management = store.record().management_secret().public_key();
+    let cluster = SealingKey::load(&data).unwrap().unwrap().public_key();
+    drop(store);
+    let reopened = LocalMachineStore::open(&data).unwrap();
+    let api = ApiClient::open(&data.join("mesh"), reopened.record().id()).unwrap();
+    let catalog = ReplicatedStore::new(api);
+    assert_eq!(
+        catalog.cluster_network().await.unwrap(),
+        Some("10.210.0.0/16".parse().unwrap())
+    );
+    assert_eq!(catalog.sealing_public_key().await.unwrap(), Some(cluster));
+    let founder = catalog.machine(id.as_str()).await.unwrap().unwrap();
+    assert_eq!(founder.runtime.management_identity, Some(management));
+    assert_eq!(
+        founder.public_key,
+        reopened.record().private_key().public_key()
+    );
+}
+
+#[tokio::test]
+async fn a_recovery_founder_publishes_the_recovered_key_once() {
+    use crate::{
+        corrosion::{ApiClient, ReplicatedStore},
+        sealing_key::SealingKey,
+    };
+
+    let (_dir, mut store) = fresh();
+    let expected = SealingKey::generate().public_key();
+    store
+        .enroll_for_recovery(
+            super::test_support::founding("home"),
+            ployz_core::RecoverySeed {
+                expected_public_key: expected,
+                backup: None,
+            },
+        )
+        .unwrap();
+    let db = ApiClient::open(&store.data_dir().join("mesh"), store.record().id()).unwrap();
+    let catalog = ReplicatedStore::new(db);
+    assert_eq!(
+        catalog.sealing_awaits_recovery().await.unwrap(),
+        Some(expected)
+    );
+    assert_eq!(catalog.sealing_public_key().await.unwrap(), None);
+    catalog.publish_sealing_public_key(expected).await.unwrap();
+    catalog
+        .publish_sealing_public_key(SealingKey::generate().public_key())
+        .await
+        .unwrap();
+    assert_eq!(catalog.sealing_public_key().await.unwrap(), Some(expected));
+}
+
+#[tokio::test]
+async fn only_an_unpublished_enrollment_can_be_restarted_after_an_interruption() {
+    use crate::corrosion::{ApiClient, ReplicatedStore};
+    let (dir, mut store) = fresh();
+    let data = dir.path().join("data");
+    let path = data.join("machine.json");
+    let before = std::fs::read(&path).unwrap();
+    let id = store.record().id();
+    store
+        .enroll(super::test_support::founding("first"))
+        .unwrap();
+    drop(store);
+    std::fs::write(&path, &before).unwrap();
+
+    let mut store = LocalMachineStore::open(&data).unwrap();
+    store
+        .enroll(super::test_support::founding("retry"))
+        .unwrap();
+    let open = || ReplicatedStore::new(ApiClient::open(&data.join("mesh"), id).unwrap());
+    let mut current = open().machine(id.as_str()).await.unwrap().unwrap();
+    assert_eq!(current.name.as_str(), "retry");
+    current.accepts_builds = !current.accepts_builds;
+    open().publish_local_machine(&current).await.unwrap();
+    drop(store);
+    std::fs::write(&path, &before).unwrap();
+    let mut store = LocalMachineStore::open(&data).unwrap();
+    assert!(store.enroll(super::test_support::founding("new")).is_err());
+    assert_eq!(open().machine(id.as_str()).await.unwrap(), Some(current));
+}
+
 fn refused_unsigned(result: Result<EnrollPlan, StoreError>) -> bool {
     matches!(
         result,

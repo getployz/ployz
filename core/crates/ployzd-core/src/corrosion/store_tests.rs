@@ -754,7 +754,6 @@ async fn the_candidate_requires_the_same_members_network_and_key_before_commit()
     let row = publishable_machine(record, RuntimeOverlay::default()).unwrap();
     let held = crate::sealing_key::SealingKey::load(path).unwrap().unwrap();
     let origin = std::fs::read(path.join("machine.json")).unwrap();
-    std::fs::create_dir(path.join("mesh")).unwrap();
     let db = rusqlite::Connection::open(path.join("mesh/legacy.db")).unwrap();
     db.execute_batch(include_str!("schema.sql")).unwrap();
     let insert = |machine: &Machine| {

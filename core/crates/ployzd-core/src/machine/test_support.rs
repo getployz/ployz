@@ -176,21 +176,24 @@ pub fn pin_of(registration: &Registered) -> Option<JoinPin> {
 #[must_use]
 pub fn founder(dir: &std::path::Path, name: &str) -> super::LocalMachineStore {
     let mut store = super::LocalMachineStore::open(dir).unwrap();
+    store.enroll(founding(name)).unwrap();
     store
-        .enroll(EnrollRequest {
-            role: EnrollAs::Founder {
-                initial_policy: Default::default(),
-                name: MachineName::parse(name).unwrap(),
-                cluster_network: "10.210.0.0/16".parse().unwrap(),
-                public_ip: None,
-                advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.1:51820".parse().unwrap())],
-                grant: None,
-            },
-            wireguard_mtu: None,
-            pinned: Default::default(),
-        })
-        .unwrap();
-    store
+}
+
+#[must_use]
+pub fn founding(name: &str) -> EnrollRequest {
+    EnrollRequest {
+        role: EnrollAs::Founder {
+            initial_policy: Default::default(),
+            name: MachineName::parse(name).unwrap(),
+            cluster_network: "10.210.0.0/16".parse().unwrap(),
+            public_ip: None,
+            advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.1:51820".parse().unwrap())],
+            grant: None,
+        },
+        wireguard_mtu: None,
+        pinned: Default::default(),
+    }
 }
 
 /// Trust two Devices in `store` and return the first, whose key also holds Cloud's slot, as

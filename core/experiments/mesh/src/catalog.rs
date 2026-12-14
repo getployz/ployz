@@ -125,6 +125,77 @@ fn initialize(db: &Connection, owner: &str, installation: &str) -> Result<()> {
     Ok(())
 }
 
+fn insert_member(db: &Connection, machine: &Machine, mesh: iroh::EndpointId) -> Result<()> {
+    let id = machine.id.as_str();
+    let info = serde_json::to_string(machine)?;
+    db.execute(
+        "INSERT INTO members VALUES(?1,?2,?3)",
+        (id, mesh.to_string(), &info),
+    )?;
+    db.execute("INSERT INTO machines(id,info) VALUES(?1,?2)", (id, &info))?;
+    Ok(())
+}
+
+pub fn found(
+    dir: &Path,
+    owner: &Machine,
+    network: &str,
+    sealing: ployz_core::Sealing,
+) -> Result<()> {
+    let secret = iroh::SecretKey::generate();
+    let db = Connection::open_in_memory()?;
+    initialize(&db, owner.id.as_str(), &hash(secret.public().as_bytes()))?;
+    insert_member(&db, owner, secret.public())?;
+    let (name, key) = match sealing {
+        ployz_core::Sealing::Held { public_key } => ("sealing_public_key", public_key),
+        ployz_core::Sealing::AwaitsRecovery { public_key } => {
+            ("sealing_awaits_recovery", public_key)
+        }
+        ployz_core::Sealing::NeedsAccess => bail!("a founder must know the Cluster key"),
+    };
+    db.execute(
+        "INSERT INTO cluster VALUES('network',?1),(?2,?3)",
+        (network, name, key.to_string()),
+    )?;
+    install(dir, &db, &secret)
+}
+
+fn install(dir: &Path, db: &Connection, key: &iroh::SecretKey) -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+
+    let path = dir.join(DATABASE);
+    let owner = identity(db)?;
+    let parent = dir.parent().context("missing enrollment directory")?;
+    ensure!(
+        !dir.join("plan.json").try_exists()?,
+        "conversion in progress"
+    );
+    if path.try_exists()? {
+        let old = connect(&path)?;
+        let untouched = old.query_row(
+            "SELECT id=?1 AND advertised IS NULL FROM local",
+            [&owner],
+            |r| r.get::<_, bool>(0),
+        )?;
+        ensure!(
+            untouched && revision(&old)? == 1,
+            "cannot replace a live catalog"
+        );
+    }
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(dir.join("live"))?;
+    cutover::write(&dir.join("identity"), &key.to_bytes())?;
+    cutover::write(&dir.join("provisioned"), binding(db)?.as_bytes())?;
+    cutover::write(&path, &db.serialize(rusqlite::MAIN_DB)?)?;
+    let live = connect(&path)?;
+    live.pragma_update(None, "journal_mode", "WAL")?;
+    ensure!(check_binding(dir, &live)? == owner, "wrong local identity");
+    fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
 /// The decision and its import stay immutable. Never recreate the live
 /// catalog after it has started accepting writes.
 pub(crate) fn provision(dir: &Path, plan: &Plan) -> Result<()> {
@@ -382,6 +453,13 @@ pub fn edit<T>(db: &mut Connection, f: impl FnOnce(&Transaction<'_>) -> Result<T
             let previous = before.get(key);
             let value = after.get(key);
             if previous == value {
+                continue;
+            }
+            if kind == "cluster" && name == "sealing_public_key" {
+                let (None, Some(Value::Text(key))) = (previous, value) else {
+                    bail!("cannot replace the Cluster's published key")
+                };
+                SealingPublicKey::try_from(key.clone())?;
                 continue;
             }
             let reg = Register {

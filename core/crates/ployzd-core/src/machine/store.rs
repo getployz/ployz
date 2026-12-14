@@ -684,6 +684,26 @@ impl LocalMachineStore {
                     ))?;
             ployz_core::authority::join::windows(approval, now).map_err(StoreError::JoinRefused)?;
         }
+        if let Installing::Founding(cluster) = &installation.installing {
+            let mut owner = installation.machine.clone();
+            owner.runtime.management_identity = Some(self.record.management_secret().public_key());
+            let sealing = match (&installation.sealing_key, &cluster.recovery) {
+                (Some(key), _) => ployz_core::Sealing::Held {
+                    public_key: key.public_key(),
+                },
+                (None, Some(seed)) => ployz_core::Sealing::AwaitsRecovery {
+                    public_key: seed.expected_public_key,
+                },
+                (None, None) => return Err(io::Error::other("missing founding key").into()),
+            };
+            ployz_mesh_lab::catalog::found(
+                &self.data_dir.join("mesh"),
+                &owner,
+                &cluster.network.to_string(),
+                sealing,
+            )
+            .map_err(io::Error::other)?;
+        }
         self.set_sealing_key(installation.sealing_key.as_ref())?;
         self.commit(|installed| {
             let (body, pinned) = match installation.installing {
