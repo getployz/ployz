@@ -1156,6 +1156,7 @@ impl ServiceSetting {
             (Self::Image, ServiceSource::Image { .. })
             | (Self::ImageFrom, ServiceSource::ImageFrom { .. }) => {
                 config.source = ServiceSource::empty();
+                config.update = None;
                 Ok(())
             }
             (Self::RegistryCredential, ServiceSource::Image { credentials, .. }) => {

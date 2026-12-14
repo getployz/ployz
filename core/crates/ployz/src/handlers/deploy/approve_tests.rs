@@ -995,6 +995,11 @@ fn only_a_pick_this_device_asked_for_is_signed() {
     assert!(!asked_for(&web_and_worker, &BTreeMap::new()));
     assert!(!asked_for(&web_and_worker, &asked("web", "9c1d0e40")));
     assert!(!asked_for(&web_and_worker, &asked("api", "3f2a91c0")));
+    let staged = ployz_store::Pick {
+        update: true,
+        ..web_and_worker
+    };
+    assert!(asked_for(&staged, &BTreeMap::new()));
 }
 
 #[test]

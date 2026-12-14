@@ -767,6 +767,14 @@ fn pick(
     }
     let stored = deployment::load(tx, &summary.id)?;
     let saved = deployment::held_revision(tx, &stored)?;
+    if admit.at.is_empty()
+        && saved
+            .services
+            .iter()
+            .all(|service| service.config.update.is_none())
+    {
+        return Ok(());
+    }
     let lowered = deployment::lowered(tx, &stored, &saved)?;
     let target = &lowered.intent.target;
     let updates = deployment::update::picked(tx, &environment.summary.id, &saved, |name| {

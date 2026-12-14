@@ -96,6 +96,15 @@ type TapInput = {
   readonly at?: AdmitDeploy["at"];
 };
 
+function splitTag(plan: PlanView, signs: ReadonlySet<string>): string | null {
+  const versions = new Map<string, Set<string>>();
+  for (const spec of (plan.target ?? []).filter((spec) => signs.has(spec.name) && !spec.container.image.includes("@sha256:"))) {
+    const tag = spec.container.image;
+    versions.set(tag, new Set([...versions.get(tag) ?? [], plan.pins?.[spec.name]?.image ?? ""]));
+  }
+  return [...versions].find(([, pinned]) => pinned.size > 1)?.[0] ?? null;
+}
+
 export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor: Actor, input: TapInput) {
   // The Store holds the read to an Environment-bound token's own Environment.
   const access = yield* requireAccess(actor, input.organizationSlug, "changes:deploy", "store");
@@ -118,6 +127,8 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
   const pickedPins = signsEvery ? Object.entries(plan.pins ?? {}).filter(([name]) => signs.has(name)).map(([, pin]) => pin) : [];
   const tagsToLookUp = signsEvery ? (plan.target ?? []).filter((spec) => signs.has(spec.name) && plan.pins?.[spec.name] === undefined)
     .map((spec) => spec.container.image).filter((image) => !image.includes("@sha256:")) : [];
+  const split = signsEvery ? splitTag(plan, signs) : null;
+  if (split !== null) return { kind: "refused", message: `Services on ${split} would run different versions of it. Update each of them, or deploy them one at a time.` } satisfies DeployPlan;
   const signer = input.classify === true ? null : actor.userId;
   const looked = signer === null || tagsToLookUp.length === 0 ? Effect.succeed([])
     : Fiber.join(yield* Effect.forkScoped(pinImageDigests([...new Set(tagsToLookUp)])));

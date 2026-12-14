@@ -11,6 +11,7 @@ use crate::storage::Tx;
 pub(crate) struct Picked {
     pub(crate) pins_by_runtime_name: BTreeMap<ServiceName, TagPin>,
     pub(crate) commits_by_slug: BTreeMap<ServiceName, CommitSha>,
+    pub(crate) commits_by_runtime_name: BTreeMap<ServiceName, CommitSha>,
 }
 
 pub(crate) fn picked(
@@ -44,12 +45,11 @@ pub(crate) fn picked(
                         .map(|(_, digest)| digest.to_owned())
                 });
                 if still_applies(update, running.as_deref()) {
-                    let repository = ployz_core::image_repository(image);
                     picked.pins_by_runtime_name.insert(
                         name.clone(),
                         TagPin {
                             tag: image.clone(),
-                            image: format!("{repository}@{}", update.to),
+                            image: format!("{image}@{}", update.to),
                         },
                     );
                 }
@@ -62,6 +62,9 @@ pub(crate) fn picked(
                         CommitSha::parse(update.to.as_str()),
                     )
                 {
+                    picked
+                        .commits_by_runtime_name
+                        .insert(name.clone(), commit.clone());
                     picked.commits_by_slug.insert(slug, commit);
                 }
             }

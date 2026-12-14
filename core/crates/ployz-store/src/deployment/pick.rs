@@ -42,6 +42,11 @@ pub struct Pick {
     pub refresh: bool,
     /// Whether the builder's Auto-deploy is on: its branch's next push replaces the pick.
     pub auto_deploy: bool,
+    /// Whether it is the commit the builder's `update` Setting picked, not one the Deploy
+    /// named itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub update: bool,
 }
 
 pub(crate) struct Picked {
@@ -121,6 +126,7 @@ pub(crate) fn picks(
                 commit: commit.clone(),
                 run_services,
                 refresh,
+                update: false,
             },
             reuse,
         });

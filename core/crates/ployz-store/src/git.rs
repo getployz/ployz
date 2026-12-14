@@ -335,6 +335,7 @@ impl GitSetting {
                         version: 1,
                         root_dir: root_dir.clone(),
                     };
+                    config.update = None;
                 }
                 Ok(())
             }

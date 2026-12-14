@@ -457,6 +457,7 @@ pub(crate) fn plan(
                 &target,
                 (&frozen.nodes, &lowered),
             )?;
+            let updated = picked.commits_by_runtime_name;
             let mut at = picked.commits_by_slug;
             at.extend(query.at.clone());
             let picks = deployment::pick::picks(
@@ -467,7 +468,11 @@ pub(crate) fn plan(
                 &at,
             )?
             .into_iter()
-            .map(|picked| picked.pick)
+            .map(|picked| {
+                let mut pick = picked.pick;
+                pick.update = updated.get(&pick.builder_service) == Some(&pick.commit);
+                pick
+            })
             .collect();
             (
                 Some(lowered),

@@ -374,7 +374,7 @@ fn a_staged_update_is_a_change_the_next_deploy_runs_as_its_digest() {
     shop(&store);
     set(&store, &who(), "web.update", json!(digest('d')));
     assert!(staged_paths(&store).contains(&"web.update".to_owned()));
-    let runs = format!("ghcr.io/acme/web@{}", digest('d'));
+    let runs = format!("{TAG}@{}", digest('d'));
     let planned = plan(&store);
     assert_eq!(planned.pins[&web()].tag, TAG);
     assert_eq!(planned.pins[&web()].image, runs);

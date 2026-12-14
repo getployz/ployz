@@ -251,15 +251,15 @@ fn sign_asking(
         Probe::Signing(enforcing) => enforcing,
     };
     admit(matches, &enforcing.behind, SIGNED_VERSION_CAPABILITY)?;
-    if !at.is_empty() && !enforcing.cannot_check_picks.is_empty() {
+    let mut plan = plan?;
+    let picks = std::mem::take(&mut plan.picks);
+    if (!at.is_empty() || !picks.is_empty()) && !enforcing.cannot_check_picks.is_empty() {
         return Err(outdated(
             matches,
             &enforcing.cannot_check_picks,
             SELECTED_COMMIT_CAPABILITY,
         ));
     }
-    let mut plan = plan?;
-    let picks = std::mem::take(&mut plan.picks);
     if !at.is_empty() && picks.is_empty() {
         return Err(Error::coded(
             RpcErrorCode::Unsupported,
@@ -721,10 +721,11 @@ fn unruled(pick: &Pick) -> Error {
 /// Whether this Device's own `--at` named `pick`: its commit, for a Service it builds or
 /// runs.
 fn asked_for(pick: &Pick, at: &BTreeMap<ServiceName, CommitSha>) -> bool {
-    at.iter().any(|(service, commit)| {
-        *commit == pick.commit
-            && (pick.builder_service == *service || pick.run_services.contains(service))
-    })
+    pick.update
+        || at.iter().any(|(service, commit)| {
+            *commit == pick.commit
+                && (pick.builder_service == *service || pick.run_services.contains(service))
+        })
 }
 
 pub(super) fn picked(picks: &[Pick]) -> Vec<String> {

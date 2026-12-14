@@ -229,6 +229,9 @@ fn every_setting_round_trips_get_patch_get() {
         if name == "registryCredential" {
             continue; // Needs a stored credential first: see tests/registry.rs.
         }
+        if name == "update" {
+            continue; // A version of what the Service runs: see tests/image_pin.rs.
+        }
         values.insert(name.clone(), setting["examples"][0].clone());
     }
     store
