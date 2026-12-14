@@ -796,28 +796,48 @@ pub fn project(db: &mut Connection, peer: &Member, mut entries: Entries) -> Resu
             learned |= tx.execute("INSERT OR IGNORE INTO removed VALUES(?1)", [id])? != 0;
         }
     }
-    if removed(&tx, owner)? || removed(&tx, &identity(&tx)?)? {
-        bump(&tx)?;
-        tx.commit()?;
-        return Ok(Applied::Published);
+    for (key, value) in &entries {
+        if let Some(id) = key.strip_prefix("f/") {
+            let (kind, name) = id.split_once('/').context("unnamed declaration")?;
+            learned |= retain(&tx, kind, name, &serde_json::from_str(value)?)?;
+        }
     }
-    let info = entries.remove("machine").context("missing Machine")?;
-    let previous: Machine = serde_json::from_str(&machine(&tx, owner)?)?;
-    let updated: Machine = serde_json::from_str(&info)?;
+    if !removed(&tx, owner)? && !removed(&tx, &identity(&tx)?)? {
+        apply_inventory(&tx, peer, &entries)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO versions VALUES(?1,?2,?3)",
+            params![owner, summary.revision, summary.hash],
+        )?;
+    }
+    if learned {
+        bump(&tx)?;
+    }
+    tx.commit()?;
+    Ok(Applied::Published)
+}
+
+fn apply_inventory(tx: &Transaction<'_>, peer: &Member, entries: &Entries) -> Result<()> {
+    let owner = &peer.id;
+    let info = entries.get("machine").context("missing Machine")?;
+    let previous: Machine = serde_json::from_str(&machine(tx, owner)?)?;
+    let updated: Machine = serde_json::from_str(info)?;
     ensure!(
-        serde_json::from_str::<Member>(&info)? == *peer
+        serde_json::from_str::<Member>(info)? == *peer
             && previous.runtime.management_identity == updated.runtime.management_identity
             && previous.join_approval == updated.join_approval,
         "a publication cannot change a binding"
     );
-    tx.execute("UPDATE machines SET info=?2 WHERE id=?1", (owner, &info))?;
+    tx.execute("UPDATE machines SET info=?2 WHERE id=?1", (owner, info))?;
     tx.execute("DELETE FROM containers WHERE machine_id=?1", [owner])?;
     tx.execute("DELETE FROM volumes WHERE machine_id=?1", [owner])?;
     let mut guards = BTreeSet::new();
-    for (key, value) in &entries {
+    for (key, value) in entries {
+        if key == "machine" {
+            continue;
+        }
         let (kind, id) = key.split_once('/').context("unknown row")?;
         match kind {
-            "r" => {}
+            "r" | "f" => {}
             "c" => {
                 if let Some(name) = check_copy(peer, id, value)? {
                     guards.insert(name);
@@ -831,25 +851,13 @@ pub fn project(db: &mut Connection, peer: &Member, mut entries: Entries) -> Resu
                 check_volume(peer, id, value)?;
                 tx.execute("INSERT INTO volumes VALUES(?1,?2,?3)", (owner, id, value))?;
             }
-            "f" => {
-                let (kind, name) = id.split_once('/').context("unnamed declaration")?;
-                learned |= retain(&tx, kind, name, &serde_json::from_str(value)?)?;
-            }
             _ => bail!("unknown topic entry"),
         }
     }
     for guard in guards {
-        require_guard(&tx, &guard)?;
+        require_guard(tx, &guard)?;
     }
-    if learned {
-        bump(&tx)?;
-    }
-    tx.execute(
-        "INSERT OR REPLACE INTO versions VALUES(?1,?2,?3)",
-        params![owner, summary.revision, summary.hash],
-    )?;
-    tx.commit()?;
-    Ok(Applied::Published)
+    Ok(())
 }
 
 /// Limit the daemon connection to its owner. The projection connection can

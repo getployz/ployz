@@ -415,6 +415,36 @@ fn half_a_publication_cannot_move_a_route_or_forget_its_protection() -> Result<(
 }
 
 #[test]
+fn the_last_publication_keeps_a_certificate_when_its_author_leaves() -> Result<()> {
+    let lab = Lab::new()?;
+    let [mut author, mut peer] = install_pair(&lab)?;
+    let plan = Plan::load(&lab.servers[0])?;
+    let member = &plan.own(&lab.servers[0])?.member;
+    catalog::only_local_writes(&author)?;
+    catalog::edit(&mut author, |tx| {
+        tx.execute(
+            "INSERT INTO certificates VALUES('kept.test',json_object('v',1))",
+            [],
+        )?;
+        Ok(())
+    })?;
+    catalog::edit(&mut author, |tx| {
+        tx.execute("INSERT INTO removed VALUES(?1)", [&member.id])?;
+        Ok(())
+    })?;
+    let last = catalog::snapshot(&author, member)?.1;
+    catalog::project(&mut peer, member, last.clone())?;
+    assert!(catalog::project(&mut peer, member, last).is_err());
+    let saved: Option<i64> = peer.query_row(
+        "SELECT max(json_extract(body,'$.v')) FROM certificates WHERE hostname='kept.test'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(saved, Some(1));
+    Ok(())
+}
+
+#[test]
 fn a_delayed_owner_cannot_publish_after_another_server_retired_it() -> Result<()> {
     let lab = Lab::new()?;
     let joined = "44444444444444444444444444444444";
