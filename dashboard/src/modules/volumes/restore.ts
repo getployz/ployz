@@ -1,6 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ConfigCommand, CopyTerms, EnvironmentRef, MachineId, OperationId, RestoreStaged, Signed, VolumeBirth } from "@ployz/sdk";
-import { copyStep } from "@ployz/sdk/authority";
 import { mountSetting, volumeNodePath } from "#/modules/config-store/setting-paths";
 import type { Approval, SessionOwner } from "#/modules/passkeys/browser-session";
 import { type Approved, approvalTerms, approveStep, timedAt } from "#/modules/volumes/approval";
@@ -31,6 +30,7 @@ async function copyTerms(queryClient: QueryClient, organizationSlug: string, ter
 }
 
 export async function approvedRestore(queryClient: QueryClient, organizationSlug: string, owner: SessionOwner | null, terms: RestoreTerms): Promise<Approved<Signed>> {
+  const { copyStep } = await import("@ployz/sdk/authority");
   const copy = await copyTerms(queryClient, organizationSlug, terms);
   return { approval: await approveStep(owner, copy.cluster, (signer, at) => copyStep(timedAt(copy, at), signer)), expiresAt: copy.expires_at };
 }
@@ -65,6 +65,7 @@ export async function approvedBackupRestore(
   machine: MachineId,
   backup: { readonly origin: string; readonly manifest: string; readonly record: string; readonly guid: string; readonly snappedAt: number },
 ): Promise<Approved<Signed>> {
+  const { copyStep } = await import("@ployz/sdk/authority");
   const copy: CopyTerms = {
     ...await copyTerms(queryClient, organizationSlug, {
       namespace: staged.namespace,
@@ -84,6 +85,7 @@ export async function approvedBackupRestore(
 export async function restoreSignedWithProposal(
   queryClient: QueryClient, organizationSlug: string, owner: SessionOwner | null, terms: RestoreTerms, operation: OperationId,
 ): Promise<Approval<Signed>> {
+  const { copyStep } = await import("@ployz/sdk/authority");
   const copy = { ...await copyTerms(queryClient, organizationSlug, terms), operation };
   return approveStep(owner, copy.cluster, (signer, at) => copyStep(timedAt(copy, at), signer));
 }

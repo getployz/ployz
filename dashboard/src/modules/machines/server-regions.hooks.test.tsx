@@ -29,7 +29,7 @@ async function newEnvironmentRegion(unread: { kind: RuntimeRowKind; key: string 
   const shown = renderHook(() => useNewEnvironmentRegion("acme"));
   try {
     await waitFor(() => expect(shown.result.current.settled).toBe(true));
-    return shown.result.current.region;
+    return await shown.result.current.resolveRegion();
   } finally {
     shown.unmount();
     await getDbClient(queryClient).cleanup();

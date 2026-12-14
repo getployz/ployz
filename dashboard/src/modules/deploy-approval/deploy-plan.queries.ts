@@ -35,7 +35,6 @@ export function useDeployPlanAhead(organizationSlug: string, environment: Enviro
   return useCallback(() => {
     if (!hasChangesToDeploy) return;
     warmCloudClock();
-    void import("@ployz/sdk/authority");
     const options = deployPlanQueryOptions(organizationSlug, scope, { environment, services: [] });
     const state = scope.queryClient.getQueryState(options.queryKey);
     const fetching = state?.fetchStatus === "fetching";

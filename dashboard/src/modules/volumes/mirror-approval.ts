@@ -1,6 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { MachineId, Placed } from "@ployz/sdk";
-import { mirrorStopStep } from "@ployz/sdk/authority";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import type { SessionOwner } from "#/modules/passkeys/browser-session";
@@ -12,6 +11,7 @@ export async function approvedMirrorRemoval(queryClient: QueryClient, organizati
   readonly volume: string;
   readonly mirror: Placed;
 }): Promise<Approved<string>> {
+  const { mirrorStopStep } = await import("@ployz/sdk/authority");
   const approval = await approvalTerms(queryClient, organizationSlug);
   const signed = await approveStep(owner, approval.cluster, (signer, at) => mirrorStopStep({
     ...timedAt(approval, at),

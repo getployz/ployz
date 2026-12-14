@@ -1,7 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { Signed } from "@ployz/sdk";
 import { Schema } from "effect";
-import { removalApprovalBody } from "@ployz/sdk/authority";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { type Approval, approve, type SessionOwner } from "#/modules/passkeys/browser-session";
 import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
@@ -17,6 +16,7 @@ export async function signRemovalInOrganization(
   const fresh = await freshSealing(queryClient, organizationSlug, () => new PasskeyDeclined({ message: UNREAD }));
   if (fresh.sealing.state !== "ready") return null;
   const cluster = fresh.sealing.publicKey;
+  const { removalApprovalBody } = await import("@ployz/sdk/authority");
   const id = Schema.decodeUnknownSync(rustMachineIdSchema)(machine);
   return approve({
     owner, cluster, purpose: "workflow",

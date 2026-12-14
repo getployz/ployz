@@ -1,7 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { MachineId, TrashAction, VolumeBirth } from "@ployz/sdk";
 import { Schema } from "effect";
-import { trashApprovalBody, trashIntoApprovalBody } from "@ployz/sdk/authority";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { type Approval, approve, type SessionOwner } from "#/modules/passkeys/browser-session";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
@@ -17,6 +16,7 @@ export async function approvedTrash(
   const fresh = await freshSealing(queryClient, organizationSlug, () => new TrashNotApproved(UNREAD));
   if (fresh.sealing.state !== "ready") throw new TrashNotApproved(UNREAD);
   const cluster = fresh.sealing.publicKey;
+  const { trashApprovalBody } = await import("@ployz/sdk/authority");
   const id = Schema.decodeUnknownSync(rustMachineIdSchema)(machine);
   return approve({
     owner, cluster, purpose: "workflow",
@@ -45,6 +45,7 @@ export async function approvedTrashInto(
   const fresh = await freshSealing(queryClient, organizationSlug, () => new TrashNotApproved(UNREAD));
   if (fresh.sealing.state !== "ready") throw new TrashNotApproved(UNREAD);
   const cluster = fresh.sealing.publicKey;
+  const { trashIntoApprovalBody } = await import("@ployz/sdk/authority");
   const machine = Schema.decodeUnknownSync(rustMachineIdSchema)(terms.machine);
   return approve({
     owner: null,

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { createFileRoute, useLoaderData } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { prefetchStoreResource } from "#/modules/config-store/store.route-data";
@@ -10,9 +11,10 @@ import {
   CanvasInspectorPending,
 } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorRouteStates";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
-import { StoreConfigDrawer } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreConfigDrawer";
 import { StoreVolumeDrawer } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreVolumeDrawer";
 import { volumeSearchSchema } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/volume-pages";
+
+const StoreConfigDrawer = lazy(() => import("./$resourceId/-components/StoreConfigDrawer").then(({ StoreConfigDrawer }) => ({ default: StoreConfigDrawer })));
 
 export const Route = createFileRoute(
   "/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId",
@@ -41,7 +43,11 @@ function RouteComponent() {
   const { store } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const canvas = useStoreView(params.organizationSlug, canvasQuery(store));
   const config = requireView(canvas).configs.configs.find((candidate) => candidate.id === params.resourceId);
-  if (config) return <StoreConfigDrawer params={params} config={config} />;
+  if (config) return (
+    <Suspense fallback={<CanvasInspectorPending />}>
+      <StoreConfigDrawer params={params} config={config} />
+    </Suspense>
+  );
   const mirror = parseMirrorResourceId(params.resourceId);
   return mirror ? <StoreVolumeDrawer params={params} volumeId={mirror.volumeId} copy={mirror.server} /> : <StoreVolumeDrawer params={params} />;
 }

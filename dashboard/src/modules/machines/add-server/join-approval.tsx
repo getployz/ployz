@@ -1,5 +1,4 @@
 import type { JoinApproval, Signed } from "@ployz/sdk";
-import { passkeyJoinStep } from "@ployz/sdk/authority";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { toErrorMessage } from "#/lib/error-message";
@@ -20,6 +19,7 @@ const APPROVAL_WINDOW_MS = 10 * 60_000;
  * written here by the ployz-core code the Servers check them with, so the passkey signs what this page shows.
  */
 async function answerJoin(join: JoinApproval, only?: OnlyPasskey, now = Date.now()): Promise<Signed> {
+  const { passkeyJoinStep } = await import("@ployz/sdk/authority");
   const draft = passkeyJoinStep(join, crypto.randomUUID().replaceAll("-", ""), now, Math.min(join.expires_at, now + APPROVAL_WINDOW_MS));
   const { answer } = await approve({
     owner: null, cluster: join.cluster, purpose: "workflow", signers: "passkey", passkeys: only && [only],

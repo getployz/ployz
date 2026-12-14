@@ -74,6 +74,9 @@ export const Route = createRootRouteWithContext<{
 function RootComponent() {
   const { theme } = Route.useLoaderData();
   useEffect(() => writeTimeZone(), []);
+  useEffect(() => {
+    void import("@ployz/sdk/warm").then(({ warmWasm }) => warmWasm()).catch(() => undefined);
+  }, []);
   return (
     <ThemeProvider theme={theme}>
       <Outlet />
