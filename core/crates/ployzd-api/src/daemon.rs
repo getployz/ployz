@@ -30,9 +30,7 @@ use ployzd_core::{
     dns::DnsService,
     docker::{ContainerRuntime, ImageIngest, LocalDocker, MachineSpecStore, SpecStoreError},
     ingress::{self, caddy::CaddyHost},
-    machine::{
-        LocalMachineBody, LocalMachineStore, Opened, RecordOwner, RecordOwnerStopped, StoreError,
-    },
+    machine::{LocalMachineStore, Opened, RecordOwner, RecordOwnerStopped, StoreError},
     management::{self, ManagementConfig},
     network::{NetworkError, NetworkPlane},
     runtime_unit::UnitSupervision,
@@ -192,11 +190,7 @@ impl Daemon {
     ) -> Result<Self, Error> {
         let queued = socket.listener.try_clone()?;
         let refusal = StartupRefusal::new(&run_dir);
-        let started = async {
-            let (local, store) = Self::open(&config, &run_dir)?;
-            Self::start_planes(config, socket, build_policy, run_dir, local, store).await
-        }
-        .await;
+        let started = Self::start_planes(config, socket, build_policy, run_dir).await;
         if let Err(error) = &started {
             // Recorded before the close, so a client it closes finds the line.
             record_refusal(&refusal, error);
@@ -205,47 +199,31 @@ impl Daemon {
         started
     }
 
-    fn open(
-        config: &DaemonConfig,
-        run_dir: &std::path::Path,
-    ) -> Result<(RecordOwner, ReplicatedStore), Error> {
-        let dir = config.data_dir.join("mesh");
-        if !dir.join("provisioned").is_file() {
-            return Err(io::Error::other(
-                "this pilot needs an installed customer decision and catalog",
-            )
-            .into());
-        }
-        let Opened::Ready(store) =
-            LocalMachineStore::open_with_admission(&config.data_dir, run_dir)?
-        else {
-            return Err(
-                io::Error::other("complete the interrupted reset before using the pilot").into(),
-            );
-        };
-        if !matches!(
-            store.record().body(),
-            LocalMachineBody::Participating { .. }
-        ) {
-            return Err(
-                io::Error::other("all Machines must be participating before the switch").into(),
-            );
-        }
-        let catalog = ReplicatedStore::new(ApiClient::open(&dir, store.record().id())?);
-        Ok((RecordOwner::spawn(store)?, catalog))
-    }
-
     async fn start_planes(
         config: DaemonConfig,
         socket: MachineApiSocket,
         build_policy: ployz_build::HostPolicy,
         run_dir: PathBuf,
-        local: RecordOwner,
-        store: ReplicatedStore,
     ) -> Result<Self, Error> {
+        let dir = config.data_dir.join("mesh");
+        let store = match LocalMachineStore::open_with_admission(&config.data_dir, &run_dir)? {
+            Opened::Ready(store) => store,
+            Opened::Resetting(interrupted) => {
+                let _extend = ployzd_core::systemd_timeout::extend_systemd_start_timeout(
+                    "finishing the interrupted reset",
+                );
+                NetworkPlane::cleanup_retained(interrupted.record()).await?;
+                interrupted.complete()?
+            }
+        };
+        let local = RecordOwner::spawn(store)?;
         let local_record = local.record();
         let local_id = local_record.id();
         let local_phase = local_record.phase();
+        let store = local_record
+            .machine()
+            .map(|_| ApiClient::open(&dir, local_id))
+            .transpose()?;
         let local_machine = local_record.machine().cloned();
         std::fs::create_dir_all(run_dir.join("mesh"))?;
         let dns = DnsService::start(
@@ -304,21 +282,24 @@ impl Daemon {
             }
         };
         let shutdown = CancellationToken::new();
-        let link = ClusterLink::start(
-            store,
-            AdminClient::new(run_dir.join("mesh/paths.json")),
-            local.clone(),
-            shutdown.clone(),
-        );
+        let link = store.map(|api| {
+            ClusterLink::start(
+                ReplicatedStore::new(api),
+                AdminClient::new(run_dir.join("mesh/paths.json")),
+                local.clone(),
+                shutdown.clone(),
+            )
+        });
         let plugin_socket = config
             .volume_plugin_socket
             .clone()
             .unwrap_or_else(|| PathBuf::from(ployzd_core::VOLUME_PLUGIN_SOCKET));
         let plugin = ployzd_core::storage::Plugin::at(plugin_socket.clone());
-        let containers = containers.map(|runtime| {
-            runtime
+        let containers = containers.map(|runtime| match &link {
+            None => runtime,
+            Some(link) => runtime
                 .replicating(link.replicated.clone(), local.clone(), plugin.clone())
-                .with_build_policy(build_policy.clone())
+                .with_build_policy(build_policy.clone()),
         });
         let (route_publishes, published_routes) =
             tokio::sync::watch::channel(ployzd_core::ingress::PublishedRoutes::default());
@@ -326,7 +307,7 @@ impl Daemon {
             local.clone(),
             containers.clone(),
             plugin.clone(),
-            Some(&link),
+            link.as_ref(),
         );
         let serving_local = match config.containers {
             ContainerMode::Absent => serving_local.without_docker_or_volume_plugin(),
@@ -386,27 +367,29 @@ impl Daemon {
             UnixListenerStream::new(UnixListener::from_std(socket.listener)?),
             shutdown.clone().cancelled_owned(),
         );
-        let publisher = run_machine_publisher(
-            link.replicated.clone(),
-            local.clone(),
-            LiveRuntime::new(
-                building,
-                containers.as_ref().map_or_else(
-                    || tokio::sync::watch::channel(None).1,
-                    ContainerRuntime::storage_reading,
+        let publisher = link.as_ref().map(|link| {
+            run_machine_publisher(
+                link.replicated.clone(),
+                local.clone(),
+                LiveRuntime::new(
+                    building,
+                    containers.as_ref().map_or_else(
+                        || tokio::sync::watch::channel(None).1,
+                        ContainerRuntime::storage_reading,
+                    ),
+                    containers.as_ref().map_or_else(
+                        || tokio::sync::watch::channel(None).1,
+                        ContainerRuntime::docker_disk_flags,
+                    ),
+                    containers.as_ref().map_or_else(
+                        || tokio::sync::watch::channel(None).1,
+                        ContainerRuntime::health,
+                    ),
+                    ployzd_core::host_posture::watch(shutdown.clone()),
                 ),
-                containers.as_ref().map_or_else(
-                    || tokio::sync::watch::channel(None).1,
-                    ContainerRuntime::docker_disk_flags,
-                ),
-                containers.as_ref().map_or_else(
-                    || tokio::sync::watch::channel(None).1,
-                    ContainerRuntime::health,
-                ),
-                ployzd_core::host_posture::watch(shutdown.clone()),
-            ),
-            shutdown.clone(),
-        );
+                shutdown.clone(),
+            )
+        });
         let rediscovery = ployzd_core::machine::LocalMachine::new(local.clone());
         let rediscovery_shutdown = shutdown.clone();
         tokio::spawn(async move { rediscovery.rediscover_addresses(rediscovery_shutdown).await });
@@ -485,14 +468,18 @@ impl Daemon {
                 )
                 .map(|_| ())
             };
-            let network_runner = optional_plane(network.as_mut(), &shutdown, |network| {
-                network.run(
-                    link.view.clone(),
-                    local.clone(),
-                    endpoint_choices,
-                    shutdown.clone(),
-                )
-            });
+            let network_runner = optional_plane(
+                network.as_mut().zip(link.as_ref()),
+                &shutdown,
+                |(network, link)| {
+                    network.run(
+                        link.view.clone(),
+                        local.clone(),
+                        endpoint_choices,
+                        shutdown.clone(),
+                    )
+                },
+            );
             let docker = optional_plane(containers.as_ref(), &shutdown, |runtime| async {
                 if shutdown.is_cancelled() {
                     return Ok(());
@@ -508,7 +495,7 @@ impl Daemon {
             });
             let dns = dns_service.run(records, shutdown.clone());
             let participant = async {
-                let Some(machine) = local_machine else {
+                let Some((machine, link)) = local_machine.zip(link.as_ref()) else {
                     return Ok(());
                 };
                 if shutdown.is_cancelled() {
@@ -586,7 +573,7 @@ impl Daemon {
             };
             tokio::try_join!(
                 async { rpc.await.map_err(io::Error::other) },
-                publisher,
+                optional_plane(publisher, &shutdown, std::convert::identity),
                 network_rpc,
                 network_runner,
                 docker,
@@ -695,7 +682,14 @@ impl Daemon {
             errors.push(ployz_core::error_chain::inline(&error));
         }
         if resetting {
-            errors.push("the fixed-roster pilot cannot reset a Machine".to_owned());
+            let reset = async {
+                NetworkPlane::cleanup_retained(&self.local.record()).await?;
+                self.local.complete_reset().await??;
+                Ok::<_, Error>(())
+            };
+            if let Err(error) = reset.await {
+                errors.push(ployz_core::error_chain::inline(&error));
+            }
         }
         // Admitted work is detached from its RPC and outlives the server drain, so it
         // gets the same grace before the next daemon may claim the data directory.
@@ -821,7 +815,7 @@ mod tests {
 
     use super::{
         ContainerMode, Daemon, DaemonConfig, Error, LocalMachineStore, MachineApiSocket,
-        ManagementConfig, NetworkError, RecordOwner, close_queued_if_refused, record_refusal,
+        ManagementConfig, NetworkError, close_queued_if_refused, record_refusal,
     };
     use crate::test_dir::TestDir;
 
@@ -926,16 +920,7 @@ mod tests {
     ) -> Result<Daemon, Error> {
         let socket = MachineApiSocket::claim(&config.socket)?;
         let run_dir = config.socket.parent().unwrap().to_owned();
-        let store = LocalMachineStore::open(&config.data_dir)?;
-        Daemon::start_planes(
-            config,
-            socket,
-            policy,
-            run_dir,
-            RecordOwner::spawn(store)?,
-            ployzd_core::corrosion::fake_cluster::store(),
-        )
-        .await
+        Daemon::start_with_build_policy(config, socket, policy, run_dir).await
     }
 
     async fn start(config: DaemonConfig) -> Result<Daemon, Error> {
@@ -1223,7 +1208,7 @@ exit 0
     }
 
     #[tokio::test]
-    async fn restart_keeps_machine_id_and_the_pilot_refuses_frozen_changes() {
+    async fn restart_keeps_the_unenrolled_identity_without_claiming_cluster_capabilities() {
         let root = TestDir::new("ployzd-daemon-reset");
         let (config, socket) = test_config(&root.0, ContainerMode::Absent);
         let data_dir = config.data_dir.clone();
@@ -1239,7 +1224,10 @@ exit 0
         for path in [op::SetBackupBucket::PATH, op::KeepKeyCopy::PATH] {
             let capability = ployz_core::capability_of(path).unwrap();
             assert!(reported.capabilities.contains(capability));
-            assert!(first.supports(capability));
+            assert!(
+                !first.supports(capability),
+                "unenrolled Server advertised {path}"
+            );
         }
         for path in [
             op::Leave::PATH,
@@ -1291,35 +1279,30 @@ exit 0
     }
 
     #[tokio::test]
-    async fn a_missing_decision_stops_the_pilot_before_it_creates_an_identity() {
-        let root = TestDir::new("ployzd-no-decision");
+    async fn a_missing_record_never_mints_an_identity_over_installed_mesh_state() {
+        let root = TestDir::new("ployzd-no-record");
         let (config, _) = test_config(&root.0, ContainerMode::Absent);
         let id = config.data_dir.join("machine.json");
-        let Err(error) = Daemon::start(config).await else {
-            panic!("started without a decision")
-        };
-        assert!(
-            error.to_string().contains("installed customer decision"),
-            "{error}"
-        );
+        fs::create_dir_all(config.data_dir.join("mesh")).unwrap();
+        fs::write(config.data_dir.join("mesh/identity"), [7; 32]).unwrap();
+        assert!(matches!(
+            Daemon::start(config).await,
+            Err(Error::Store(super::StoreError::UnownedDataDirectory(_)))
+        ));
         assert!(!id.exists());
     }
 
     #[tokio::test]
-    async fn a_reset_interrupted_before_migration_preserves_the_original_identity() {
+    async fn interrupted_reset_finishes_before_the_next_installation() {
         let root = TestDir::new("ployzd-interrupted-reset");
-        let (config, _) = test_config(&root.0, ContainerMode::Absent);
+        let (config, socket) = test_config(&root.0, ContainerMode::Absent);
         let mut store = LocalMachineStore::open(&config.data_dir).unwrap();
+        let previous = store.record().id();
         store.begin_reset().unwrap();
         drop(store);
-        let machine = config.data_dir.join("machine.json");
-        let original = fs::read(&machine).unwrap();
-        fs::create_dir_all(config.data_dir.join("mesh")).unwrap();
-        fs::write(config.data_dir.join("mesh/provisioned"), b"").unwrap();
-        let Err(error) = Daemon::start(config).await else {
-            panic!("started during reset")
-        };
-        assert!(error.to_string().contains("interrupted reset"), "{error}");
-        assert_eq!(fs::read(machine).unwrap(), original);
+        let daemon = Daemon::start(config).await.unwrap();
+        assert_ne!(describe(&socket).await.machine_id, previous);
+        daemon.request_stop();
+        daemon.wait().await.unwrap();
     }
 }
