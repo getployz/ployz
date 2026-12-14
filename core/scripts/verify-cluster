@@ -781,7 +781,7 @@ def host_runs():
 def preflight(args):
     """Refuse a launch the shared host cannot hold, naming the runs that hold it."""
     module = importlib.import_module(args.provider)
-    most = 256 if args.provider == "aws" else 8
+    most = 256 if args.provider == "aws" else 10
     if not 1 <= args.machines <= most:
         raise RuntimeError(f"--machines must be 1 to {most} with --provider {args.provider}")
     if args.provider == "boat":
@@ -789,7 +789,7 @@ def preflight(args):
             raise RuntimeError("--memory and --disk size Incus VMs; every Boat sandbox is the small type, so add --provider incus")
         if not shutil.which(module.cli()[0]):
             raise RuntimeError("The boat CLI is not on PATH; install it, set BOAT_CLI, or add --provider incus")
-        module.preflight(args.machines, CORE)
+        module.preflight(args.machines, use_pool=not args.bare)
         return
     if args.provider == "aws":
         if args.memory or args.disk:
@@ -1071,10 +1071,7 @@ def add(run, commands, backend, roles, region=None):
     if run.get("bridged"):
         raise RuntimeError("add can't enroll a release Machine through the checkout daemon; up a run whose --daemon choices need no bridge")
     if run["provider"] == "boat":
-        # boat.preflight counts parked sandboxes, and add never claims one.
-        problems = boat.shortfalls(1, boat.boat_json("limits"))
-        if problems:
-            raise RuntimeError("Boat cannot start the Machine now.\n" + "\n".join(problems))
+        boat.preflight(1, use_pool=False)
     else:
         state = run["provider_state"]
         preflight(argparse.Namespace(provider=run["provider"], machines=1, memory=state.get("memory"), disk=state.get("disk")))
@@ -1231,7 +1228,7 @@ def main():
     launch = actions.add_parser("up", help="Boot a new disposable cluster")
     launch.add_argument("--provider", choices=PROVIDERS, default="boat",
                         help="Where Machines run: boat sandboxes (default), aws EC2 spot instances, or incus VMs on this host")
-    launch.add_argument("--machines", type=int, default=1, help="1 to 8, or to 256 with --provider aws")
+    launch.add_argument("--machines", type=int, default=1, help="1 to 10, or to 256 with --provider aws")
     daemon_help = ("[MACHINE=]SOURCE, repeatable. SOURCE is checkout, main (main's CI build, stale), stable, beta or an exact release version. "
                    "When every Machine runs one release, that release's CLI drives the run, otherwise this checkout's CLI. "
                    "A bare SOURCE sets every Machine and MACHINE=SOURCE overrides one")

@@ -133,7 +133,7 @@ EPHEMERAL = (32768, 60999)
 TAGS = STASH + ".tags"
 IMAGE_TAGS = "docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' | LC_ALL=C sort -u"
 # Boat restores the bake's containers lazily after boot; until every holder is back, Docker's state is still moving.
-HOLDS = (f"for i in $(seq 240); do [ \"$(docker ps -aq --filter label=ployz.verify.hold=1 | wc -l)\" -ge {len(IMAGES) + 2} ]"
+HOLDS = (f"for i in $(seq 240); do [ \"$(docker ps -aq --filter label=ployz.verify.hold=1 | wc -l)\" -ge {len(IMAGES) + 1} ]"
          " && break; sleep 0.5; done; ")
 RECORD_IMAGES = HOLDS + f"[ -e {TAGS} ] || {{ " + IMAGE_TAGS + f" > {TAGS}.next && mv {TAGS}.next {TAGS}; }}\n"
 # Puts back each tag a run moved, untags what the bake lacks, removes every image the bake did not hold, and empties
@@ -613,12 +613,8 @@ def fingerprints(image):
     return REGISTRY / f"{image}.{script}.fingerprint"
 
 
-def corrosion_image(core):
-    return re.search(r'pub const IMAGE: &str = "([^"]+)"', (core / "crates/ployzd-core/src/corrosion/service.rs").read_text()).group(1)
-
-
-def bake_name(corrosion):
-    recipe = json.dumps([SNAPSHOT, BAKE, SETTLE, IMAGES, corrosion, bootstrap()])
+def bake_name():
+    recipe = json.dumps([SNAPSHOT, BAKE, SETTLE, IMAGES, bootstrap()])
     return BAKED + hashlib.sha256(recipe.encode()).hexdigest()[:10]
 
 
@@ -707,12 +703,12 @@ def shortfalls(machines, limits):
     return problems
 
 
-def preflight(machines, core):
+def preflight(machines, *, use_pool):
     fresh = machines
-    if POOL_SIZE:
+    if use_pool and POOL_SIZE:
         entries = read(POOL) or []
         tidy(entries, sandbox_states(), registered())
-        fresh -= len(pick(entries, bake_name(corrosion_image(core)), machines))
+        fresh -= len(pick(entries, bake_name(), machines))
     problems = shortfalls(fresh, boat_json("limits"))
     if problems:
         raise RuntimeError("Boat cannot start the run now.\n" + "\n".join(problems))
@@ -897,7 +893,7 @@ if [ -n "$(ss -Hlun 'sport = :51820')" ]; then echo "UDP port 51820 is taken" >&
 # Boat turns UFW back on in every clone, so the bake cannot keep it off.
 ufw disable >/dev/null
 {relay_block(not self.run.get("cloud_relay"))}{REOPEN_DOCKER}
-{bake}""", "boot", self.run["corrosion"], *IMAGES], timeout=600)
+{bake}""", "boot", *IMAGES], timeout=600)
         if (POOL_SIZE and not reused and self.run["image"] != SNAPSHOT and not self.run.get("cloud_relay")
                 and not fingerprints(self.run["image"]).exists()):
             # The first fresh clone of a bake records what reset must return every later sandbox to.
@@ -1193,8 +1189,7 @@ systemctl start docker ployz.service $observe
             self.run["image"] = None
             return
         self.run["bootstrap_release"] = SNAPSHOT_RELEASE
-        self.run["corrosion"] = corrosion_image(self.core)
-        self.run["image"] = bake_name(self.run["corrosion"])
+        self.run["image"] = bake_name()
         # One baked snapshot per recipe; simultaneous runs don't bake it twice.
         with (REGISTRY / "bake.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -1212,7 +1207,7 @@ systemctl start docker ployz.service $observe
             write(BAKES, list(dict.fromkeys([*ours, self.run["image"]])))
             print(f"Baking Boat snapshot {self.run['image']} (first run of this recipe only).", file=sys.stderr)
             bake = Provider(dict(id="bake-" + uuid.uuid4().hex[:10], manifest=str(BOOTSTRAP / "bake" / "cluster.json"),
-                                 owner=self.run.get("owner", {}), image=SNAPSHOT, corrosion=self.run["corrosion"]),
+                                 owner=self.run.get("owner", {}), image=SNAPSHOT),
                             self.commands, self.core)
             bake.private = BOOTSTRAP
             node = dict(name="bake")
