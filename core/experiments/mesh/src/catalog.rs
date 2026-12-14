@@ -162,6 +162,67 @@ fn insert_member(db: &Connection, machine: &Machine, mesh: iroh::EndpointId) -> 
     Ok(())
 }
 
+/// Sent only inside the join capsule encrypted for the new Machine.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Invitation {
+    binding: String,
+    issuer: iroh::EndpointId,
+    assigned: iroh::SecretKey,
+}
+
+impl Invitation {
+    pub fn from_cluster(dir: &Path) -> Result<Self> {
+        Ok(Self::new(
+            fs::read_to_string(dir.join("provisioned"))?,
+            cutover::key(dir)?.public(),
+        ))
+    }
+
+    #[must_use]
+    pub fn new(binding: String, issuer: iroh::EndpointId) -> Self {
+        Self {
+            binding,
+            issuer,
+            assigned: iroh::SecretKey::generate(),
+        }
+    }
+
+    #[must_use]
+    pub fn endpoint(&self) -> iroh::EndpointId {
+        self.assigned.public()
+    }
+
+    pub fn install(
+        &self,
+        dir: &Path,
+        owner: &Machine,
+        bootstrap: &[Machine],
+    ) -> Result<ployz_core::MachineId> {
+        let approval = owner
+            .join_approval
+            .as_ref()
+            .context("missing join approval")?
+            .open()?;
+        let [issuer] = approval.admitting_machines.as_slice() else {
+            bail!("expected a single admitting Machine");
+        };
+        let admitting = bootstrap
+            .iter()
+            .find(|peer| peer.id == *issuer)
+            .context("the admitting Machine is absent from the approved bootstrap")?;
+        let db = Connection::open_in_memory()?;
+        initialize(&db, owner.id.as_str(), &self.binding)?;
+        insert_member(&db, owner, self.endpoint())?;
+        insert_member(&db, admitting, self.issuer)?;
+        db.execute(
+            "INSERT INTO cluster VALUES('network',?1),('sealing_public_key',?2)",
+            (approval.network.to_string(), approval.cluster.to_string()),
+        )?;
+        install(dir, &db, &self.assigned)?;
+        Ok(*issuer)
+    }
+}
+
 pub fn found(
     dir: &Path,
     owner: &Machine,

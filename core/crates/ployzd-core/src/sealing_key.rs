@@ -25,8 +25,9 @@ pub(crate) type Floors =
 /// nothing a relayed body lists. Only the Sealing Key's holders can seal it, and the joiner
 /// opens it only from a capsule whose key matches the approval its anchor signed. Readers
 /// ignore unknown fields, so a later field rides along to a newer joiner.
-#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct JoinTrust {
+    pub mesh: Box<ployz_mesh_lab::catalog::Invitation>,
     pub devices: Vec<ployz_core::DeviceKey>,
     pub passkeys: Vec<ployz_core::authority::Passkey>,
     pub grants: Vec<ployz_core::authority::Grant>,

@@ -132,10 +132,16 @@ impl ApprovingCluster {
 #[must_use]
 pub fn trust_of(body: &JoinApproval) -> crate::sealing_key::JoinTrust {
     crate::sealing_key::JoinTrust {
+        mesh: Box::new(ployz_mesh_lab::catalog::Invitation::new(
+            "test".into(),
+            iroh::SecretKey::generate().public(),
+        )),
         devices: body.devices.clone(),
         passkeys: body.passkeys.clone(),
         grants: body.grants.clone(),
-        ..Default::default()
+        removed_keys: vec![],
+        removed_grants: vec![],
+        removed_members: vec![],
     }
 }
 

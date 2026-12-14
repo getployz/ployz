@@ -129,15 +129,18 @@ impl LocalMachine {
         assignment.machine.join_approval = Some(approval.clone());
         assignment.machine.runtime.management_identity = None;
         let seals_trust = claims(&request, ployz_core::JOIN_TRUST_CAPABILITY);
-        let sealing_key =
+        let (sealing_key, mesh) =
             match SealingKey::load(self.owner.data_dir()).map_err(Error::JoinRecord)? {
-                Some(key) => Some(
-                    self.seal_capsule(&key, &assignment.machine.public_key, &approval, &request)
-                        .await?,
-                ),
-                None => None,
+                Some(key) => {
+                    let (capsule, endpoint) = self
+                        .seal_capsule(&key, &assignment.machine.public_key, &approval, &request)
+                        .await?;
+                    (Some(capsule), endpoint)
+                }
+                None => (None, None),
             };
         let registration = consumption::StoredRegistration {
+            mesh,
             assigned_machine: assignment.machine,
             target_versions: replicated.version().await?,
             sealing_key,
@@ -170,17 +173,25 @@ impl LocalMachine {
         recipient: &ployz_core::WireGuardPublicKey,
         approval: &ployz_core::authority::Signed<ployz_core::authority::JoinApproval>,
         request: &RegisterRequest,
-    ) -> Result<ployz_core::SealedSealingKey, Error> {
-        // The joiner's claim, not the row: Cloud's Register carries no runtime.
-        let trust =
-            claims(request, ployz_core::JOIN_TRUST_CAPABILITY).then(|| join_trust(&self.record()));
+    ) -> Result<(ployz_core::SealedSealingKey, Option<iroh::EndpointId>), Error> {
+        let trust = if claims(request, ployz_core::JOIN_TRUST_CAPABILITY) {
+            let invitation = ployz_mesh_lab::catalog::Invitation::from_cluster(
+                &self.owner.data_dir().join("mesh"),
+            )
+            .map_err(|error| Error::JoinRecord(std::io::Error::other(error)))?;
+            Some(join_trust(&self.record(), invitation))
+        } else {
+            None
+        };
         let floors = self
             .floors_for(
                 key,
                 trust.is_some() || claims(request, ployz_core::FORGET_VERSIONS_CAPABILITY),
             )
             .await?;
-        Ok(key.seal_join(recipient, approval, floors.as_ref(), trust.as_ref())?)
+        let capsule = key.seal_join(recipient, approval, floors.as_ref(), trust.as_ref())?;
+        let endpoint = trust.map(|trust| trust.mesh.endpoint());
+        Ok((capsule, endpoint))
     }
 
     async fn replay_join(
@@ -202,15 +213,16 @@ impl LocalMachine {
             else {
                 return Ok(registration.without_peers());
             };
-            registration.sealing_key = Some(
-                self.seal_capsule(
+            let (capsule, endpoint) = self
+                .seal_capsule(
                     &key,
                     &registration.assigned_machine.public_key,
                     &stored.approval,
                     request,
                 )
-                .await?,
-            );
+                .await?;
+            registration.sealing_key = Some(capsule);
+            registration.mesh = endpoint;
             self.approvals
                 .replace_join_result(consumption::JoinResult {
                     approval: stored.approval,
@@ -341,8 +353,12 @@ fn claims(request: &RegisterRequest, capability: &str) -> bool {
 }
 
 /// The trust this Machine seals for a joiner: the keys it trusts and the ones it removed.
-fn join_trust(record: &LocalMachineRecord) -> crate::sealing_key::JoinTrust {
+fn join_trust(
+    record: &LocalMachineRecord,
+    invitation: ployz_mesh_lab::catalog::Invitation,
+) -> crate::sealing_key::JoinTrust {
     crate::sealing_key::JoinTrust {
+        mesh: Box::new(invitation),
         devices: record.devices().collect(),
         passkeys: record
             .passkeys()

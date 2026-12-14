@@ -261,6 +261,8 @@ pub(crate) enum JoinReply {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct StoredRegistration {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<iroh::EndpointId>,
     pub assigned_machine: ployz_core::Machine,
     pub target_versions: std::collections::BTreeMap<String, i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

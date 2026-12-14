@@ -990,7 +990,7 @@ async fn forged_capsule_only_establishes_the_attackers_own_cluster() {
                 &body.machine.public_key,
                 &approval,
                 None,
-                Some(&Default::default()),
+                Some(&ployzd_core::machine::test_support::trust_of(&body)),
             )
             .unwrap(),
     );

@@ -89,7 +89,7 @@ enum Installing {
     Joining {
         bootstrap: Vec<Machine>,
         learned: Vec<Machine>,
-        min_store_version: std::collections::BTreeMap<String, i64>,
+        invitation: Box<ployz_mesh_lab::catalog::Invitation>,
     },
 }
 
@@ -555,7 +555,7 @@ impl LocalMachineStore {
         let Registered {
             assigned_machine: mut machine,
             mut visible_peers,
-            target_versions,
+            target_versions: _,
             sealing_key,
             devices: _,
             grants: _,
@@ -614,7 +614,7 @@ impl LocalMachineStore {
                 ployz_core::authority::PasskeyApprover::Unknown
             }
         };
-        let (keys, removed) = sealed_trust(trust, approved_by)?;
+        let (keys, removed, invitation) = sealed_trust(trust, approved_by)?;
         let offered = std::mem::take(&mut visible_peers);
         visible_peers = body
             .bootstrap
@@ -653,7 +653,7 @@ impl LocalMachineStore {
             installing: Installing::Joining {
                 bootstrap: visible_peers,
                 learned,
-                min_store_version: target_versions,
+                invitation,
             },
             sealing_key: Some(sealing_key),
             floors,
@@ -684,50 +684,51 @@ impl LocalMachineStore {
                     ))?;
             ployz_core::authority::join::windows(approval, now).map_err(StoreError::JoinRefused)?;
         }
-        if let Installing::Founding(cluster) = &installation.installing {
-            let mut owner = installation.machine.clone();
-            owner.runtime.management_identity = Some(self.record.management_secret().public_key());
-            let sealing = match (&installation.sealing_key, &cluster.recovery) {
-                (Some(key), _) => ployz_core::Sealing::Held {
-                    public_key: key.public_key(),
-                },
-                (None, Some(seed)) => ployz_core::Sealing::AwaitsRecovery {
-                    public_key: seed.expected_public_key,
-                },
-                (None, None) => return Err(io::Error::other("missing founding key").into()),
-            };
-            ployz_mesh_lab::catalog::found(
-                &self.data_dir.join("mesh"),
-                &owner,
-                &cluster.network.to_string(),
-                sealing,
-            )
-            .map_err(io::Error::other)?;
-        }
-        self.set_sealing_key(installation.sealing_key.as_ref())?;
-        self.commit(|installed| {
-            let (body, pinned) = match installation.installing {
-                Installing::Founding(cluster) => (
+        let mut owner = installation.machine.clone();
+        owner.runtime.management_identity = Some(self.record.management_secret().public_key());
+        let dir = self.data_dir.join("mesh");
+        let (body, pinned) = match installation.installing {
+            Installing::Founding(cluster) => {
+                let sealing = match (&installation.sealing_key, &cluster.recovery) {
+                    (Some(key), _) => ployz_core::Sealing::Held {
+                        public_key: key.public_key(),
+                    },
+                    (None, Some(seed)) => ployz_core::Sealing::AwaitsRecovery {
+                        public_key: seed.expected_public_key,
+                    },
+                    (None, None) => return Err(io::Error::other("missing founding key").into()),
+                };
+                ployz_mesh_lab::catalog::found(&dir, &owner, &cluster.network.to_string(), sealing)
+                    .map_err(io::Error::other)?;
+                (
                     LocalMachineBody::Participating {
                         machine: installation.machine,
                         origin: ParticipationOrigin::Founder { cluster },
                     },
                     Vec::new(),
-                ),
-                Installing::Joining {
-                    bootstrap,
-                    learned,
-                    min_store_version,
-                } => (
+                )
+            }
+            Installing::Joining {
+                bootstrap,
+                learned,
+                invitation,
+            } => {
+                let issuer = invitation
+                    .install(&dir, &owner, &bootstrap)
+                    .map_err(io::Error::other)?;
+                (
                     LocalMachineBody::Joining {
                         machine: installation.machine,
                         bootstrap: bootstrap.iter().cloned().chain(learned).collect(),
-                        min_store_version,
+                        min_store_version: [(issuer.to_string(), 1)].into(),
                         awaits_restrictions: true,
                     },
                     bootstrap.iter().map(Into::into).collect(),
-                ),
-            };
+                )
+            }
+        };
+        self.set_sealing_key(installation.sealing_key.as_ref())?;
+        self.commit(|installed| {
             installed.body = body;
             installed.filters_peers = true;
             let joins = installed.phase() == LocalMachinePhase::Joining;
@@ -1843,13 +1844,21 @@ fn learned_peers(
 fn sealed_trust(
     trust: crate::sealing_key::JoinTrust,
     approved_by: ployz_core::authority::PasskeyApprover,
-) -> Result<(ployz_core::authority::TrustedKeys, Removed), StoreError> {
+) -> Result<
+    (
+        ployz_core::authority::TrustedKeys,
+        Removed,
+        Box<ployz_mesh_lab::catalog::Invitation>,
+    ),
+    StoreError,
+> {
     let refused = || {
         StoreError::JoinRefused(ployz_core::authority::AuthorityRefusal::Mismatch {
             field: ployz_core::authority::MismatchField::SealedTrust,
         })
     };
     let crate::sealing_key::JoinTrust {
+        mesh,
         mut devices,
         passkeys: listed,
         grants,
@@ -1913,6 +1922,7 @@ fn sealed_trust(
             keys: removed_keys,
             members: removed_members,
         },
+        mesh,
     ))
 }
 

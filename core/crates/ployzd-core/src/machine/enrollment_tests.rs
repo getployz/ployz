@@ -277,7 +277,12 @@ fn a_join_trusts_what_its_admitting_server_sealed_and_not_the_approvals_lists() 
     let record = reopened.record();
     assert_eq!(record.phase(), LocalMachinePhase::Joining);
     assert_eq!(record.bootstrap(), [cluster.admitting.clone()].as_slice());
-    assert_eq!(record.min_store_version().get("actor"), Some(&4));
+    assert_eq!(
+        record
+            .min_store_version()
+            .get(cluster.admitting.id.as_str()),
+        Some(&1)
+    );
     assert_eq!(record.devices().collect::<Vec<_>>(), [cluster.device()]);
     assert_eq!(
         record.management_scope(&cluster.device().into()),
@@ -371,6 +376,53 @@ fn a_replayed_join_keeps_the_devices_it_enrolled_with() {
     assert_eq!(
         store.record().devices().collect::<Vec<_>>(),
         [cluster.device()]
+    );
+}
+
+#[tokio::test]
+async fn the_joining_catalog_takes_its_network_and_peers_from_the_approved_capsule() {
+    use crate::corrosion::{ApiClient, ReplicatedStore};
+    let (dir, mut store) = fresh();
+    let cluster = ApprovingCluster::new(1);
+    let outsider = ApprovingCluster::new(2).admitting;
+    let mut registration = cluster.registration(store.record());
+    registration.visible_peers = vec![outsider.clone()];
+    registration.target_versions = [(outsider.id.to_string(), i64::MAX)].into();
+    let request = member(registration, Some(cluster.pin()));
+    store.enroll(request.clone()).unwrap();
+    let id = store.record().id();
+    drop(store);
+    let data = dir.path().join("data");
+    let mut store = LocalMachineStore::open(&data).unwrap();
+    assert!(matches!(store.enroll(request), Ok(EnrollPlan::Replay(_))));
+    assert_eq!(store.record().phase(), LocalMachinePhase::Joining);
+    let catalog = ReplicatedStore::new(ApiClient::open(&data.join("mesh"), id).unwrap());
+    assert_eq!(
+        catalog.sealing_public_key().await.unwrap(),
+        Some(cluster.sealing_key.public_key())
+    );
+    assert_eq!(
+        catalog.cluster_network().await.unwrap(),
+        Some("10.210.0.0/16".parse().unwrap())
+    );
+    assert!(
+        catalog
+            .machine(outsider.id.as_str())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let admitting = catalog
+        .machine(cluster.admitting.id.as_str())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(admitting.public_key, cluster.admitting.public_key);
+    assert!(
+        !store
+            .record()
+            .min_store_version()
+            .contains_key(outsider.id.as_str())
     );
 }
 
