@@ -3,8 +3,10 @@
 use futures_util::{StreamExt, stream};
 use ployz_core::{
     Claim, DockerVolumeName, InspectVolumeCopyRequest, MachineId, MachineTarget, PoolRead,
-    RpcErrorCode, RuntimeView, TrashId, VOLUME_FLOOR_CAPABILITY, VolumeCopy, op,
+    RpcErrorCode, RuntimeView, TrashId, VOLUME_FLOOR_CAPABILITY, VolumeCopy, VolumeCopyView, op,
 };
+
+use ployz_decide::volume_census::{Answer, Asked, Census, judge};
 
 use crate::cluster::{Call, Deadline};
 use crate::connect::TARGET_RPC_TIMEOUT;
@@ -53,6 +55,10 @@ pub fn answered(volume: &dyn std::fmt::Display, seen: &[Seen]) -> Result<(), Err
             silent.join("; ")
         )));
     }
+    unfenced(volume, seen)
+}
+
+fn unfenced(volume: &dyn std::fmt::Display, seen: &[Seen]) -> Result<(), Error> {
     let unfenced: Vec<&str> = seen
         .iter()
         .filter(|seen| matches!(seen.copy, Err(Unseen::Unfenced)))
@@ -70,6 +76,36 @@ pub fn answered(volume: &dyn std::fmt::Display, seen: &[Seen]) -> Result<(), Err
         ));
     }
     Ok(())
+}
+
+/// Every member's copy, each proven from its own Pool: what any promote to a Writer reads.
+///
+/// # Errors
+/// Returns `unsupported` when a member holding a copy lacks volume fencing, or
+/// `unavailable` naming the first member whose answer proves nothing.
+pub fn census(volume: &dyn std::fmt::Display, seen: &[Seen]) -> Result<Census, Error> {
+    unfenced(volume, seen)?;
+    let asked = seen
+        .iter()
+        .map(|seen| Asked {
+            id: seen.id,
+            server: seen.name.clone(),
+            answer: match &seen.copy {
+                Ok(copy) => Answer::View {
+                    view: Box::new(VolumeCopyView {
+                        copy: copy.clone(),
+                        read: seen.read.clone(),
+                        pinned: seen.pinned.clone(),
+                    }),
+                },
+                Err(Unseen::Silent(why)) => Answer::Silent { why: why.clone() },
+                Err(Unseen::Unfenced) => Answer::Silent {
+                    why: "runs a Ployz too old for Restore".to_owned(),
+                },
+            },
+        })
+        .collect();
+    judge(asked).map_err(|unproven| Error::unavailable(unproven.message(&volume.to_string())))
 }
 
 /// What every member Server in `view` reports for `docker`, sorted by name. A Server that

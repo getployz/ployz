@@ -67,7 +67,7 @@ import type {
   VolumeSwitchRequest,
   WatchOptions,
 } from "@ployz/sdk";
-import { connect as connectSdk, machineUpgradeAttemptId, observeCopies, observePreviewHomes, observeSigners, pinImages, ployzVersion, RuntimeRows, SealedNames, setVolumeCopyRefusal } from "@ployz/sdk";
+import { connect as connectSdk, judgeVolumeCensus, machineUpgradeAttemptId, observeCopies, observePreviewHomes, observeSigners, pinImages, ployzVersion, RuntimeRows, SealedNames, setVolumeCopyRefusal } from "@ployz/sdk";
 import { Context, Data, Effect, Fiber, Layer, Option, Redacted, Schema, type Scope } from "effect";
 import type { JsonValue } from "#/db/tables";
 import { describeFailureCause } from "#/lib/error-message";
@@ -81,7 +81,7 @@ import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-e
 /** The release this SDK speaks; it needs no Machine. */
 export { ployzVersion };
 
-export { machineUpgradeAttemptId, observePreviewHomes, observeSigners, SealedNames, setVolumeCopyRefusal };
+export { judgeVolumeCensus, machineUpgradeAttemptId, observePreviewHomes, observeSigners, SealedNames, setVolumeCopyRefusal };
 
 /** The error an SDK call rejects with when a Machine or the Store refuses it. */
 export { RpcError } from "@ployz/sdk";

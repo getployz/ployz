@@ -9,14 +9,14 @@ import { volumeRunTaken } from "#/modules/volume-run/volume-run.events";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
 import { ClusterOutOfTime, clusterRead, PLAN_CLUSTER_BUDGET_MS, requireClusterTime, RUNTIME_ROWS_TIMEOUT_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { type Requirement, requirementFor, requirements, serverSupports, writerStart } from "#/modules/runtime/daemon-compat";
-import { type PloyzSdkError, RpcError, sdkFailureMessage, setVolumeCopyRefusal } from "#/modules/runtime/ployz.server";
-import { alreadyOn, confirmedCopy, destroyedBy, holdingNewest, type PlanInput, planForwardRelease, planFromCopies, restoreSource, roleOf, upgradeBeforeSend, writerRemovedMessage } from "#/modules/volume-run/plan";
+import { judgeVolumeCensus, type PloyzSdkError, RpcError, sdkFailureMessage, setVolumeCopyRefusal } from "#/modules/runtime/ployz.server";
+import { alreadyOn, confirmedCopy, destroyedBy, holdingNewest, type PlanInput, planForwardRelease, planFromCopies, type Refusal, restoreSource, roleOf, upgradeBeforeSend, writerRemovedMessage } from "#/modules/volume-run/plan";
 import { resizeRequirements, sizeDirection } from "#/modules/volume-run/resize";
 import { isBehind, isCurrent, releaseLine } from "#/modules/server-upgrade/server-upgrade";
 import { channelRelease, organizationReleaseChannel } from "#/modules/server-upgrade/server-upgrade.server";
 import { volumeRun } from "#/modules/volume-run/tables";
 import { checksOrigins, keepsWritten } from "#/modules/runtime/daemon-release";
-import { ACTIVE_VOLUME_RUN_STATES, type AnsweredMember, isDestination, type MachineRef, type Member, needsFloor, RUN_FEATURES, type ServiceSpec, type VolumeLaneInput } from "#/modules/volume-run/volume-run";
+import { ACTIVE_VOLUME_RUN_STATES, type AnsweredMember, copyName, heardFrom, isDestination, type MachineRef, type Member, needsFloor, RUN_FEATURES, type ServiceSpec, type VolumeLaneInput } from "#/modules/volume-run/volume-run";
 import { managementAddress } from "#/modules/runtime/naming";
 import { type VolumeRunKind } from "#/modules/volume-run/volume-run-states";
 import { Database } from "#/server/database.server";
@@ -85,6 +85,10 @@ export const planOnCluster = Effect.fn("VolumeRun.planOnCluster")(function* (
   const deployments = input.kind === "resize" ? Option.getOrUndefined(yield* answered(deploymentsSeen(organizationId, input.environment))) : undefined;
   const members = yield* answered(observeVolumeMembers(organizationId, volume.dockerVolume, input.kind === "resize" ? { ...input, recordedBytes: volume.recordedBytes } : input));
   if (Option.isNone(members)) return { ok: false, refusal: unanswered } satisfies ClusterPlan;
+  if (makesWriter(input)) {
+    const counted = takeCensus(volume.volumeName, members.value);
+    if (!counted.ok) return { ok: false, refusal: storeRefusal(counted.refusal) } satisfies ClusterPlan;
+  }
   if (pending !== null && input.kind === "release") return yield* planForward(volume, input, pending, members.value);
   const resolved = input.kind === "delete_mirror"
     ? { ...input, args: withSlotMachine(input.args, members.value.map((member) => member.machine)) }
@@ -408,7 +412,12 @@ export type CopyAsker = Pick<RunContext, "organizationId" | "dockerVolume" | "vo
  * other Server has. Otherwise it is refused `server_lacks` and never sent. A pull names `adds`, the Writer's snapshot it
  * adds to, to say it can't replace the slot.
  */
-export const askCopy = Effect.fn("VolumeRun.askCopy")(function* (
+export const askCopy = (asker: CopyAsker, machine: MachineRef, expect: ExpectedCopy, want: Unpromoting, adds?: SnapshotGuid) =>
+  sendCopy(asker, machine, expect, want, adds);
+
+export type Unpromoting = Exclude<WantedCopy, { kind: "writer" }>;
+
+const sendCopy = Effect.fn("VolumeRun.askCopy")(function* (
   asker: CopyAsker,
   machine: MachineRef,
   expect: ExpectedCopy,
@@ -459,11 +468,77 @@ export const setVolumeCopy = Effect.fn("VolumeRun.setVolumeCopy")(function* (
   inngestRunId: string,
   machine: MachineRef,
   expect: ExpectedCopy,
-  want: WantedCopy,
+  want: Unpromoting,
   adds?: SnapshotGuid,
 ) {
   yield* requireOwner(ctx.id, inngestRunId);
   return yield* askCopy(ctx, machine, expect, want, adds);
+});
+
+declare const counted: unique symbol;
+
+export type Census = { readonly members: readonly AnsweredMember[]; readonly [counted]: true };
+
+export const makesWriter = (run: { readonly kind: VolumeLaneInput["kind"] } | undefined) =>
+  run?.kind === "restore" || run?.kind === "release" || run?.kind === "move" || run?.kind === "deploy";
+
+export function takeCensus(volumeName: string, members: readonly Member[]): { ok: true; census: Census } | { ok: false; refusal: Refusal } {
+  for (const member of members) {
+    if (!member.answered && member.lack !== undefined) return { ok: false, refusal: { code: "server_lacks", message: member.lack } };
+  }
+  const unproven = judgeVolumeCensus(volumeName, members.map((member) => ({
+    id: member.machine.id,
+    server: member.machine.name,
+    answer: member.answered
+      ? { kind: "view" as const, view: member.view }
+      : { kind: "silent" as const, why: heardFrom(member) === "waiting" ? "hasn't reported to Ployz Cloud yet" : "didn't answer" },
+  })));
+  if (unproven !== null) return { ok: false, refusal: { code: "unanswered", message: unproven.message } };
+  const answered: readonly AnsweredMember[] = members.filter((member): member is AnsweredMember => member.answered);
+  // SAFETY: the judge proved every member answered, so this is the census it counted.
+  const census = { members: answered } as Census;
+  return { ok: true, census };
+}
+
+export const census = (volumeName: string, members: readonly Member[]): Effect.Effect<Census, NonRetriableError> => {
+  const counted = takeCensus(volumeName, members);
+  return counted.ok ? Effect.succeed(counted.census) : Effect.fail(new NonRetriableError(counted.refusal.message));
+};
+
+declare const granted: unique symbol;
+
+export type WriterGrant = {
+  readonly to: MachineRef;
+  readonly expect: ExpectedCopy;
+  readonly at: SnapshotGuid;
+  readonly epoch: number;
+  readonly [granted]: true;
+};
+
+export const grantWriter = (
+  volumeName: string,
+  census: Census,
+  to: MachineRef,
+  write: { readonly expect: ExpectedCopy; readonly at: SnapshotGuid; readonly epoch: number },
+  cutFrom: MachineRef | null = null,
+): Effect.Effect<WriterGrant, NonRetriableError> => {
+  const other = census.members.find((member) =>
+    member.machine.id !== to.id && member.machine.id !== cutFrom?.id && roleOf(member) === "writer");
+  if (other !== undefined) {
+    return Effect.fail(new NonRetriableError(
+      `${copyName(volumeName, other.machine.name)} is still a writer copy, so ${to.name} can't become one too; ployz volume restore ${volumeName} --from ${other.machine.name} keeps ${other.machine.name}'s data`,
+    ));
+  }
+  // SAFETY: the census holds no other writable root.
+  return Effect.succeed({ to, ...write } as WriterGrant);
+};
+
+export const promote = (asker: CopyAsker, grant: WriterGrant, start: CopyStart | null) =>
+  sendCopy(asker, grant.to, grant.expect, { kind: "writer", at: grant.at, epoch: grant.epoch, start });
+
+export const promoteOwned = Effect.fn("VolumeRun.promote")(function* (ctx: RunContext, inngestRunId: string, grant: WriterGrant, start: CopyStart | null) {
+  yield* requireOwner(ctx.id, inngestRunId);
+  return yield* promote(ctx, grant, start);
 });
 
 export const inspectCopy = (ctx: RunContext, inngestRunId: string, machine: MachineRef) =>
@@ -643,7 +718,7 @@ export const startRefusal = Effect.fn("VolumeRun.startRefusal")(function* (
   // A check changes nothing, so the snapshot and epoch it names are never used; a Server still parses the snapshot's number.
   const created = yield* createOn(ctx, found.holder, to, regionOf(to.id), runtimeOf(to.id), "check", false, true);
   if (!created.ok) return created.refusal.message;
-  const checked = yield* askCopy(ctx, to, expect, { kind: "writer", at: "0", epoch: 0, start: { ...created.start, check: true } }).pipe(
+  const checked = yield* sendCopy(ctx, to, expect, { kind: "writer", at: "0", epoch: 0, start: { ...created.start, check: true } }).pipe(
     Effect.catchIf((error) => error instanceof SwitchAttemptError && error.reach === "answered" && error.reason === null, (error) => Effect.succeed<CopyAnswer>({
       ok: false, reason: "refused", copy: null, message: error.message,
     })),
@@ -716,12 +791,9 @@ export const commitMove = Effect.fn("VolumeRun.commit")(function* (
  * one stopped Container on any other Machine. `holder` is the Container the run chose on `from` before its cut, if any.
  */
 type WriterStart = {
-  readonly to: MachineRef;
+  readonly grant: WriterGrant;
   readonly from: MachineRef | null;
   readonly holder?: ContainerId | null;
-  readonly expect: ExpectedCopy;
-  readonly at: SnapshotGuid;
-  readonly epoch: number;
 };
 
 /**
@@ -736,13 +808,14 @@ export const commitAndStart = Effect.fn("VolumeRun.commitAndStart")(function* (
   inngestRunId: string,
   start: WriterStart,
 ) {
-  const { to, from } = start;
+  const { from, grant } = start;
+  const { to } = grant;
   const row = yield* readRow(ctx.id);
   if (from !== null && row?.phase !== "committed") {
-    const refusal = yield* startRefusal(ctx, from, to, start.expect, start.holder ?? null);
+    const refusal = yield* startRefusal(ctx, from, to, grant.expect, start.holder ?? null);
     if (refusal !== null) return { ok: false, reason: "refused", copy: null, message: refusal } satisfies CopyAnswer;
   }
-  if (!(yield* commitMove(ctx, inngestRunId, to.id, start.at, start.epoch))) {
+  if (!(yield* commitMove(ctx, inngestRunId, to.id, grant.at, grant.epoch))) {
     const lost: CopyAnswer = { ok: false, reason: "stale", copy: null, message: `a newer run took ${ctx.volumeName} before ${to.name} started it` };
     return lost;
   }
@@ -757,7 +830,8 @@ export const commitAndStart = Effect.fn("VolumeRun.commitAndStart")(function* (
  * start moved the Service there, or a Deploy's placement removed the source's Container.
  */
 export const startWriter = Effect.fn("VolumeRun.startWriter")(function* (ctx: RunContext, ownedBy: string, start: WriterStart) {
-  const { to, from } = start;
+  const { from, grant } = start;
+  const { to } = grant;
   const { containers: all, regionOf, runtimeOf } = yield* volumeFrame(ctx.organizationId, ctx.dockerVolume);
   const containers = all.filter((container) => container.kind === "service_container");
   const stopped = containers.filter((container) =>
@@ -767,7 +841,7 @@ export const startWriter = Effect.fn("VolumeRun.startWriter")(function* (ctx: Ru
     container.machine_id === to.id && container.runtime.state === "running" && (container.rotation === "in" || !routed))) {
     // The frame may be stale, so B itself says it writes at this commitment's epoch, which it took at the committed snapshot.
     const copy = yield* inspectCopy(ctx, ownedBy, to);
-    if (copy?.kind === "root" && !copy.readonly && copy.epoch === start.epoch) {
+    if (copy?.kind === "root" && !copy.readonly && copy.epoch === grant.epoch) {
       const running: CopyAnswer = { ok: true, copy };
       return running;
     }
@@ -778,7 +852,7 @@ export const startWriter = Effect.fn("VolumeRun.startWriter")(function* (ctx: Ru
   const [holder] = chosen !== null ? stopped.filter((container) => container.container_id === chosen) : from === null ? stopped : newestFirst(stopped);
   if (holder === undefined && containers.some((container) => container.machine_id === to.id)) {
     yield* requireOwner(ctx.id, ownedBy);
-    return yield* askCopy(ctx, to, start.expect, { kind: "writer", at: start.at, epoch: start.epoch, start: null });
+    return yield* promote(ctx, grant, null);
   }
   if (holder === undefined) {
     return yield* Effect.fail(new NonRetriableError(`${ctx.volumeName} has no stopped Service container${from === null ? "" : ` on ${from.name}`} to start on ${to.name}`));
@@ -789,10 +863,10 @@ export const startWriter = Effect.fn("VolumeRun.startWriter")(function* (ctx: Ru
     return yield* Effect.fail(new NonRetriableError(`${ctx.volumeName} has ${stopped.length} stopped Service containers on ${on}; starting it on ${to.name} needs exactly one`));
   }
   // A Move copied the image from `from` before its start; a forward Release, with no `from`, copied none.
-  const created = yield* createOn(ctx, holder, to, regionOf(to.id), runtimeOf(to.id), start.at, true, from !== null);
+  const created = yield* createOn(ctx, holder, to, regionOf(to.id), runtimeOf(to.id), grant.at, true, from !== null);
   if (!created.ok) return yield* Effect.fail(new NonRetriableError(created.refusal.message));
   yield* requireOwner(ctx.id, ownedBy);
-  return yield* askCopy(ctx, to, start.expect, { kind: "writer", at: start.at, epoch: start.epoch, start: created.start });
+  return yield* promote(ctx, grant, created.start);
 });
 
 /**
@@ -874,11 +948,11 @@ const lastRoot = (volumes: readonly DockerVolume[], machineId: MachineId, docker
  * answer and last published a mirror there is marked, for Copies to list as last reported; nothing stages from it.
  * For a run, a Server that holds a copy or receives one and lacks the generation floor is a member that lacks it.
  */
-export const observeVolumeMembers = Effect.fn("VolumeRun.observeMembers")(function* (organizationId: string, dockerVolume: string, run?: ObservedRun) {
+export const observeVolumeMembers = Effect.fn("VolumeRun.observeMembers")(function* (organizationId: string, dockerVolume: string, run?: ObservedRun, prove?: true) {
   const session = yield* openSession(organizationId);
   const frame = yield* session.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS).pipe(clusterRead);
-  // A Docker-only Machine holds no copy and may not serve the verb, so it must not block the run.
-  const managed = frame.machines.filter((observed) => machineStorage(observed) !== "stateless");
+  const proving = prove ?? makesWriter(run);
+  const managed = frame.machines.filter((observed) => proving || machineStorage(observed) !== "stateless");
   // A resize names them, so its record of a Volume no Server holds can't miss a copy a stateless report hides.
   const stateless = run?.kind === "resize"
     ? frame.machines.filter((observed) => machineStorage(observed) === "stateless")
@@ -906,7 +980,7 @@ export const observeVolumeMembers = Effect.fn("VolumeRun.observeMembers")(functi
       ? writerStart.find((requirement) => serverSupports(capabilities, requirement) !== true)
       : undefined;
     if (unstartable !== undefined) return lacks(unstartable.capability, "move");
-    return session.volumeSwitch(machine.id, { command: "inspect_volume_copy", payload: { name: dockerVolume } }).pipe(
+    return session.volumeSwitch(machine.id, { command: "inspect_volume_copy", payload: { name: dockerVolume, ...(proving && { prove: true }) } }).pipe(
       clusterRead,
       Effect.timeout(OBSERVE_TIMEOUT),
       Effect.flatMap((view) => floorless && needsFloor(run, ref, view.copy)

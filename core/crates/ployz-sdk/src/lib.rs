@@ -1761,6 +1761,32 @@ pub fn set_volume_copy_refusal(
         .transpose()
 }
 
+/// Null when every member's answer proves what it holds of `volume`, else the first member
+/// whose answer proves nothing and the refusal that names it.
+///
+/// # Errors
+/// Rejects answers that don't decode.
+#[napi(ts_return_type = "{ server: string; message: string } | null")]
+pub fn judge_volume_census(
+    volume: String,
+    #[napi(
+        ts_arg_type = "Array<{ id: string; server: string; answer: { kind: \"view\"; view: VolumeCopyView } | { kind: \"silent\"; why: string } }>"
+    )]
+    asked: serde_json::Value,
+) -> Result<Option<serde_json::Value>> {
+    let asked: Vec<ployz_decide::volume_census::Asked<String>> =
+        from_js(asked).map_err(invalid_argument)?;
+    ployz_decide::volume_census::judge(asked)
+        .err()
+        .map(|unproven| {
+            to_json(&serde_json::json!({
+                "server": unproven.server(),
+                "message": unproven.message(&volume),
+            }))
+        })
+        .transpose()
+}
+
 /// The daemon's Machine upgrade attempt ID for a UUID.
 ///
 /// # Errors

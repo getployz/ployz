@@ -158,7 +158,8 @@ async fn local_storage_at(
             }
         }
         Some(Err(error)) if error.kind() == io::ErrorKind::NotFound => {
-            Some(MachineStorageObservation::Stateless)
+            (!files.has_held_a_pool(volume_root).ok()?)
+                .then_some(MachineStorageObservation::Stateless)
         }
         Some(Ok(_) | Err(_)) | None => None,
     }
@@ -328,6 +329,12 @@ mod tests {
             local_storage_at(&program, Duration::from_secs(1), &files, &volume_root).await,
             Some(MachineStorageObservation::Stateless)
         );
+        fs::create_dir_all(&volume_root).unwrap();
+        assert_eq!(
+            local_storage_at(&program, Duration::from_secs(1), &files, &volume_root).await,
+            None
+        );
+        fs::remove_dir(&volume_root).unwrap();
 
         for (script, expected) in [
             ("#!/bin/sh\nexit 1\n", None),

@@ -1,10 +1,10 @@
 use ployz_core::{
-    DockerVolumeName, ExpectedCopy, MachineId, MachineName, SlotId, SlotRole, Snapshot,
-    SnapshotGuid, VolumeCopy, WantedCopy, WriterEpoch,
+    DockerVolumeName, ExpectedCopy, MachineId, MachineName, PoolBy, PoolRead, SlotId, SlotRole,
+    Snapshot, SnapshotGuid, VolumeCopy, WantedCopy, WriterEpoch,
 };
 use ployz_store::VolumeName;
 
-use super::{Planned, Seen, Unseen, plan};
+use super::{Planned, Seen, Unseen, census, plan};
 
 fn volume() -> VolumeName {
     VolumeName::parse("data").unwrap()
@@ -23,8 +23,12 @@ fn seen(name: &str, copy: Option<VolumeCopy>) -> Seen {
         id: MachineId::parse(name[name.len() - 1..].repeat(32)).unwrap(),
         name: name.to_owned(),
         copy: Ok(copy),
-        read: None,
-        pinned: None,
+        read: Some(PoolRead::Pool {
+            name: "ployz".to_owned(),
+            health: "ONLINE".to_owned(),
+            by: PoolBy::File,
+        }),
+        pinned: Some(Vec::new()),
     }
 }
 
@@ -63,11 +67,19 @@ fn root(readonly: bool, epoch: u32) -> VolumeCopy {
 }
 
 fn planned(seen: &[Seen], from: &str) -> Planned {
-    plan(&volume(), &docker(), &server(from), seen).unwrap()
+    plan(
+        &volume(),
+        &docker(),
+        &server(from),
+        &census(&volume(), seen).unwrap(),
+    )
+    .unwrap()
 }
 
 fn refused(seen: &[Seen], from: &str) -> String {
-    match plan(&volume(), &docker(), &server(from), seen) {
+    match census(&volume(), seen)
+        .and_then(|census| plan(&volume(), &docker(), &server(from), &census))
+    {
         Ok(planned) => panic!("expected a refusal, planned {planned:?}"),
         Err(error) => error.to_string(),
     }
@@ -114,7 +126,7 @@ fn a_removed_servers_old_copy_becomes_the_writer_in_a_newer_epoch() {
 }
 
 #[test]
-fn a_read_only_root_keeps_its_epoch_and_loses_no_writes() {
+fn a_read_only_root_becomes_the_writer_above_every_epoch_and_loses_no_writes() {
     let Planned::Restore {
         request,
         lost_after,
@@ -134,7 +146,7 @@ fn a_read_only_root_keeps_its_epoch_and_loses_no_writes() {
         request.want,
         WantedCopy::Writer {
             at: SnapshotGuid::new(41),
-            epoch: WriterEpoch::new(3),
+            epoch: WriterEpoch::new(4),
             start: None,
         }
     );
@@ -188,7 +200,7 @@ fn restore_refuses_while_a_server_is_still_arriving_or_cant_fence_it() {
             ],
             "web-1"
         ),
-        "Restore needs every Server to answer, since a copy on one that didn't would become a second writer. bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb is still arriving at the Server this connects through"
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb is still arriving at the Server this connects through, so it can't show whether it holds a copy of data that would become a second writer. Bring bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb back, or run ployz server forget bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb if it's gone for good."
     );
     let unfenced = Seen {
         copy: Err(Unseen::Unfenced),
@@ -226,4 +238,28 @@ fn a_snapshot_named_by_a_run_without_a_round_still_counts_its_epoch() {
         request.want,
         WantedCopy::Writer { epoch, .. } if epoch == WriterEpoch::new(10)
     ));
+}
+
+#[test]
+fn restore_refuses_while_a_server_cant_prove_it_holds_no_copy() {
+    let unproven = |read: Option<PoolRead>| Seen {
+        read,
+        pinned: None,
+        ..seen("web-2", None)
+    };
+    for read in [
+        None,
+        Some(PoolRead::Unproven {
+            why: "it records a Pool but can't list Pools".to_owned(),
+        }),
+    ] {
+        let refusal = refused(
+            &[
+                seen("web-1", Some(old_copy(Some(snapshot("f-2", 9, 1))))),
+                unproven(read),
+            ],
+            "web-1",
+        );
+        assert!(refusal.contains("web-2"), "{refusal}");
+    }
 }

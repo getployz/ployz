@@ -270,6 +270,7 @@ const observePreviewHomes = rpc(native.observePreviewHomes);
 const observeSigners = rpc(native.observeSigners);
 const allocateEnrollment = rpc(native.allocateEnrollment);
 const machineUpgradeAttemptId = rpc(native.machineUpgradeAttemptId);
+const judgeVolumeCensus = rpc(native.judgeVolumeCensus);
 const ployzVersion = rpc(native.ployzVersion);
 const pinImages = rpc(native.pinImages);
 const agentTools = rpc(native.agentTools);
@@ -309,6 +310,7 @@ module.exports = {
   allocateEnrollment,
   setVolumeCopyRefusal,
   machineUpgradeAttemptId,
+  judgeVolumeCensus,
   ployzVersion,
   pinImages,
   agentTools,

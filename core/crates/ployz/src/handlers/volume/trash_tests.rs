@@ -186,6 +186,15 @@ fn a_restore_refuses_an_answer_that_proves_nothing() {
         ..seen("web-2", Ok(None))
     };
     assert_eq!(refused(&with(unproven)), RpcErrorCode::Unavailable);
+    let faulted = Seen {
+        read: Some(PoolRead::Pool {
+            name: "ployz-device".to_owned(),
+            health: "FAULTED".to_owned(),
+            by: PoolBy::Device,
+        }),
+        ..seen("web-2", Ok(None))
+    };
+    assert_eq!(refused(&with(faulted)), RpcErrorCode::Unavailable);
     let degraded = Seen {
         read: Some(PoolRead::Pool {
             name: "ployz-device".to_owned(),
@@ -194,7 +203,7 @@ fn a_restore_refuses_an_answer_that_proves_nothing() {
         }),
         ..seen("web-2", Ok(None))
     };
-    assert_eq!(refused(&with(degraded)), RpcErrorCode::Unavailable);
+    proven(&name(), entry(), id('1'), false, &view(), &with(degraded)).unwrap();
     let unheld = Seen {
         read: Some(PoolRead::Unheld),
         ..seen("web-2", Ok(None))

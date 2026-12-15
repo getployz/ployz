@@ -18,7 +18,7 @@ import {
 } from "#/modules/runtime/runtime-rows.test-fixture";
 import { Database, type DatabaseService } from "#/server/database.server";
 import { noPairingChanges } from "#/test/organization-runtime";
-import { COPIES } from "./volume-run.test-fixture";
+import { COPIES, PROVEN } from "./volume-run.test-fixture";
 import { observeVolumeMembers, planOnCluster } from "#/modules/volume-run/volume-run.cluster.server";
 
 const connections: Connection[] = [{ management: "ployz1:preferred" }];
@@ -108,7 +108,7 @@ const handAnswered = Effect.gen(function* () {
       connect: () => new Promise<Client>((resolve) => {
         Queue.offerUnsafe(dials, () => resolve(asTestDouble<Client>()({
           close: async () => {},
-          volumeSwitch: async () => ({ copy: COPIES.mirror }),
+          volumeSwitch: async () => ({ copy: COPIES.mirror, ...PROVEN }),
           runtime: {
             changes: async function* (): AsyncGenerator<RuntimeChange> {
               await new Promise<void>((frame) => { Queue.offerUnsafe(watches, frame); });
@@ -175,7 +175,7 @@ const lacking = (capabilities: readonly string[] = ["volume_move"], copy: Volume
         volumeSwitch: async () => {
           Queue.offerUnsafe(inspects, undefined);
           await inspected;
-          return { copy };
+          return { copy, ...PROVEN };
         },
         runtime: {
           changes: async function* (): AsyncGenerator<RuntimeChange> {

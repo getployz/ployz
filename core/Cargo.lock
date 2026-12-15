@@ -4928,6 +4928,7 @@ dependencies = [
  "ployz-agent-tools",
  "ployz-client",
  "ployz-core",
+ "ployz-decide",
  "ployz-store",
  "serde",
  "serde_json",

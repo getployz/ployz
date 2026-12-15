@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { EnvironmentRef, ExpectedCopy, MachineId, Snapshot, SnapshotGuid, VolumeCopy, WantedCopy } from "@ployz/sdk";
+import type { EnvironmentRef, ExpectedCopy, MachineId, Snapshot, SnapshotGuid, VolumeCopy } from "@ployz/sdk";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { Effect, Option, Semaphore } from "effect";
 import { ClusterOutOfTime } from "#/modules/runtime/organization-runtime.server";
@@ -11,7 +11,7 @@ import { expectOf, mayReplace, roleOf, upgradeFirst } from "#/modules/volume-run
 import { volumeMirrorStatus } from "#/modules/volume-copies/mirror-sync/tables";
 import { volumeRun } from "#/modules/volume-run/tables";
 import { ACTIVE_VOLUME_RUN_STATES, type AnsweredMember, copyName, type MachineRef, type Member, unheardOf } from "#/modules/volume-run/volume-run";
-import { type CopyAnswer, DRAIN_MS, SwitchAttemptError, VolumeCluster } from "#/modules/volume-run/volume-run.cluster.server";
+import { type CopyAnswer, DRAIN_MS, SwitchAttemptError, type Unpromoting, VolumeCluster } from "#/modules/volume-run/volume-run.cluster.server";
 import { requestVolumeRun, rowlessGen } from "#/modules/volume-run/volume-run.rows.server";
 import { type Held, whileLocked } from "#/server/advisory-lock.server";
 import { Database } from "#/server/database.server";
@@ -249,7 +249,7 @@ const syncOnce = Effect.fn("MirrorSync.sync")(function* (organizationId: string,
     const asker = { organizationId, dockerVolume: volume.dockerVolume, volumeName: volume.name, gen };
     const steps: MirrorStep[] = [];
     const named = (member: Member) => copyName(volume.name, member.machine.name);
-    const setCopy = (machine: MachineRef, expect: ExpectedCopy, want: WantedCopy, adds?: SnapshotGuid) => held.pipe(Effect.andThen(ask(asker, machine, expect, want, adds).pipe(
+    const setCopy = (machine: MachineRef, expect: ExpectedCopy, want: Unpromoting, adds?: SnapshotGuid) => held.pipe(Effect.andThen(ask(asker, machine, expect, want, adds).pipe(
       Effect.catchIf(
         (error) => error instanceof ClusterOutOfTime,
         (error) => Effect.succeed<MirrorAnswer>({ ok: false, reason: error.inFlight ? "unanswered" : "unasked", copy: null, message: "the sync ran out of time" }),

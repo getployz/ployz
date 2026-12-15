@@ -436,7 +436,7 @@ function planCopies(input: PlanInput, observed: readonly Member[]): Planned {
   if (input.kind === "move") return planMove(name, input.args, answered, root ?? null);
 
   if (root === undefined) {
-    if (mirrors.length > 0) return refuse("no_writer", `${name} has no writer; ployz volume release ${name} ends a move cut short`);
+    if (mirrors.length > 0) return refuse("no_writer", `Every Server answered and none writes ${name}. ployz volume release ${name} makes its newest copy, on ${servers(mirrors)}, the writer`);
     if (input.kind === "resize") return planUnheld(name, input.args, { recorded: input.recordedBytes, working: input.refquotaBytes }, hidden, input.deployments);
     return refuse("no_writer", `${name} has no writer; deploy ${name} before mirroring it`);
   }
@@ -518,7 +518,7 @@ function planMove(name: string, args: VolumeRunArgs["move"], answered: readonly 
   const slots = answered.filter((member) => member.view.copy?.kind === "slot");
   if (slots.length === 0) return refuse("no_writer", `${name} has no writer; deploy ${name} before moving it`);
   if (others.length > 1) return refuse("second_mirror", `${name} has copies on ${others.map((member) => copyName(name, member.machine.name)).join(" and ")}; ployz volume release ${name} first`);
-  return refuse("no_writer", `${name} has no writer; ployz volume release ${name} first`);
+  return refuse("no_writer", `Every Server answered and none writes ${name}. ployz volume release ${name} makes its newest copy, on ${servers(slots)}, the writer; then move it`);
 }
 
 /** mirror rm refuses beside a stopped cut, so its step goes first; a step that needs server rm too is no one command. */

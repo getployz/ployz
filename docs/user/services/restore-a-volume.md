@@ -37,6 +37,11 @@ ployz volume restore data --from web-2
 
 Restore needs `web-2` to hold the only copy of the volume. If other servers hold copies, it is
 refused and names them. Remove them with `ployz volume mirror rm`, or remove their server, first.
+Every server must also show what it holds, from its own storage. A server that doesn't answer,
+runs an older Ployz, or can't read its storage pool might still hold a writable copy, so the
+restore is refused and names it: bring it back, run `ployz server forget web-1` if it's gone for
+good, upgrade Ployz on it, or remove it with `ployz server rm web-1`. A move, a release and a
+deploy that picks up a stopped move check the same way before they make a copy the writer.
 A mirror holds the data as of its last refresh, so restoring one loses the writes after it. The
 run says when that was: `data restored on web-2 from <time>; writes after that time are lost`.
 
@@ -48,7 +53,7 @@ agent's waits for a person unless the environment's
 [**Destructive deploys**](../account/permissions.md#choose-what-asks-first) is **Allow**.
 
 Without Ployz Cloud, the CLI runs the restore itself, with the same checks. It refuses while any
-server doesn't answer, and while another server holds a copy. Without Cloud, `ployz server rm` is
+server can't show what it holds, and while another server holds a copy. Without Cloud, `ployz server rm` is
 the way to drop another copy. It prints
 `Restored data on web-2 from <time>; writes after that time are lost.` and exits once the copy is
 the writer. Run again, it says the writer is already there. See

@@ -170,7 +170,9 @@ If the server stays silent, the release fails and your service stays down:
 
 - "web-1 did not answer for 15m; data still finishes on web-2; ployz volume release data tries
   again" when the move belongs to `web-2`.
-- "web-3 did not answer; data's copies are unknown" when it doesn't.
+- "web-3 didn't answer, so it can't show whether it holds a copy of data that would become a
+  second writer" when it doesn't. A server that answers but runs an older Ployz or can't read its
+  storage pool refuses the release the same way, and the message says what to fix there.
 
 Bring the server back and run `ployz volume release data` again. If the server is gone for good,
 [forget it](../servers/manage-servers.md#forget-a-server-that-is-gone) with **Forget server** on
