@@ -218,12 +218,15 @@ async fn an_approved_join_relays_the_joiners_confirmation_through_cloud() {
             String::from_utf8_lossy(&output.stderr)
         );
         let posts = enroll.posts();
-        assert_eq!(posts[0].get("admittingMachineId"), first_route);
-        assert!(posts[0].get("joinConfirmation").is_none());
-        assert_eq!(posts[1]["admittingMachineId"], admitting);
+        let [first, second, ..] = posts.as_slice() else {
+            panic!("expected enrollment and confirmation posts");
+        };
+        assert_eq!(first.get("admittingMachineId"), first_route);
+        assert!(first.get("joinConfirmation").is_none());
+        assert_eq!(second.get("admittingMachineId"), Some(&admitting));
         assert_eq!(
-            posts[1]["joinConfirmation"],
-            json!(JOIN_CONFIRMATION.to_string())
+            second.get("joinConfirmation"),
+            Some(&json!(JOIN_CONFIRMATION.to_string()))
         );
         assert_eq!(
             enroll.paths().get(..2),
