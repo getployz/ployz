@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { inspect } from "node:util";
 import { testConfigEnvironment } from "#/test/config-environment";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
-import { allocateEnrollment } from "@ployz/sdk";
+import { machineFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import type { Client, ConfigCommand, ConfigStore, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, JoinApproval, MachineId, MachineRow, Signed, Row } from "@ployz/sdk";
 import { approvePasskeyJoin, readPendingJoins } from "./add-server/passkey-join.server";
 import { enrollmentIdentitySchema, registerRequestFromEnrollmentIdentity } from "./enrollment";
@@ -2003,7 +2003,16 @@ describe("organization enrollment coordinator", () => {
     await fake.coordinator.completeFounding(second);
     fake.cluster.joins = false;
     const input = { token: await issueToken(), identity: identity(2) };
-    const machineFor = (index: number) => allocateEnrollment(registerRequestFromEnrollmentIdentity(identity(index)), snapshot, []).machine;
+    const machineFor = (index: number) => {
+      const request = registerRequestFromEnrollmentIdentity(identity(index));
+      return machineFixture(request.machine_id, request.name, {
+        subnet: `10.42.${index}.0/24`,
+        public_key: request.public_key,
+        public_ip: request.public_ip,
+        advertised_endpoints: request.advertised_endpoints,
+        runtime: request.runtime,
+      });
+    };
     const draft = asTestDouble<JoinApproval>()({ machine: machineFor(2), admitting_machines: [second.machineId] });
     const approval = { body: JSON.stringify(draft, null, 2), signatures: [], proposal: { body: "signed bundle", signatures: [] } };
     let approved: Signed | undefined;
