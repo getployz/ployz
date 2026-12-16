@@ -16,7 +16,8 @@ use hickory_server::{
     },
 };
 use ployz_core::{
-    ContainerKind, HealthObservation, MachineId, ProxyRoutes, ServiceId, ServiceName,
+    ContainerKind, HealthObservation, MachineId, ServiceId, ServiceName, reach::Reach,
+    service_containers,
 };
 use tokio::net::UdpSocket;
 
@@ -173,14 +174,15 @@ fn free_loopback() -> SocketAddrV4 {
 }
 
 fn daemon(run_dir: &Path, listen: SocketAddrV4) -> DnsService {
-    DnsService::new(
+    let mut service = DnsService::new(
         UnitSupervision::External,
         run_dir,
         &run_dir.join("ployz.sock"),
         Vec::new(),
-        Some(listen),
     )
-    .unwrap()
+    .unwrap();
+    service.loopback = Some(listen);
+    service
 }
 
 #[tokio::test]
@@ -364,17 +366,18 @@ async fn a_machine_that_loses_its_assignments_withdraws_kept_answers() {
     let store = founder(&run_dir.join("data"), "edge");
     let mut record = store.record().clone();
     let own = Binding::of(&record).unwrap();
-    let table = |address| {
-        unfiltered_table(&[observation(
-            1,
-            &own.machine,
-            &ServiceId::parse("b".repeat(32)).unwrap(),
-            &ServiceName::parse("api").unwrap(),
-            ContainerKind::ServiceContainer,
-            running(HealthObservation::Healthy),
-            Some(address),
-        )])
-    };
+    let address = [10, 210, 1, 2];
+    let observations = [observation(
+        1,
+        &own.machine,
+        &ServiceId::parse("b".repeat(32)).unwrap(),
+        &ServiceName::parse("api").unwrap(),
+        ContainerKind::ServiceContainer,
+        running(HealthObservation::Healthy),
+        Some(address),
+    )];
+    let containers = service_containers(observations.iter().cloned());
+    let pass = Reach::new(own.machine).pass(&containers, &Default::default(), &Default::default());
     let answers = Answers::unloaded(own.subnet.into());
     let follower = |answers: &Answers| Follower::new(run_dir, own, answers);
     let (udp, tcp) = bind(listen).unwrap();
@@ -387,10 +390,11 @@ async fn a_machine_that_loses_its_assignments_withdraws_kept_answers() {
     let publisher = daemon(run_dir, listen);
     publisher.follow(&record).await.unwrap();
     publisher
-        .publish_table(own, table([10, 210, 1, 2]))
+        .publish(&record, &observations, &pass, None, &Default::default())
         .unwrap();
     helper.check(&answers);
     assert!(publisher.confirmed().await);
+    assert_eq!(api_answers(listen).await.1, [Ipv4Addr::from(address)]);
     let stale = PublicationFile::in_run_dir(run_dir)
         .read()
         .unwrap()
@@ -407,14 +411,13 @@ async fn a_machine_that_loses_its_assignments_withdraws_kept_answers() {
         (ResponseCode::NXDomain, Vec::new())
     );
     publisher
-        .publish(
-            &record,
-            &[],
-            &ProxyRoutes::default(),
-            None,
-            &Default::default(),
-        )
+        .publish(&record, &observations, &pass, None, &Default::default())
         .unwrap();
+    helper.check(&answers);
+    assert_eq!(
+        api_answers(listen).await,
+        (ResponseCode::NXDomain, Vec::new())
+    );
 
     // A daemon stop preserves the withdrawal through a helper restart beside the
     // stale input.

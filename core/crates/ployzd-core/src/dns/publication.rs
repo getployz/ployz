@@ -18,8 +18,8 @@ use std::{
 };
 
 use ployz_core::{
-    ClusterName, ContainerObservation, MachineId, MachineSubnet, Namespace, ProxyRoutes,
-    QualifiedService, ServiceId, authority::Member,
+    ClusterName, ContainerObservation, MachineId, MachineSubnet, Namespace, QualifiedService,
+    ServiceId, authority::Member, reach::ReachPass,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -34,7 +34,6 @@ const FILE_NAME: &str = "dns.json";
 /// The only directory the helper's unit lets it write.
 const KEPT_DIR: &str = "dns";
 const KEPT_NAME: &str = "served.json";
-/// A larger file is refused unread.
 const MAX_BYTES: u64 = 64 << 20;
 
 /// The installation one helper serves: the unit names it on the command line, and
@@ -89,12 +88,12 @@ pub(super) struct Sources {
 }
 
 impl Sources {
-    pub(super) fn of(record: &LocalMachineRecord, routes: &ProxyRoutes) -> io::Result<Self> {
+    pub(super) fn of(record: &LocalMachineRecord, pass: &ReachPass) -> io::Result<Self> {
         let members: Vec<_> = record.assignments().iter().map(Member::from).collect();
         let ingress = record.machine().is_some_and(|own| own.accepts_ingress);
         let scope = Sha256::digest(serde_json::to_vec(&(members, ingress))?).into();
         let mut owners = BTreeMap::new();
-        for copy in routes.values().flatten() {
+        for copy in pass.reachable.values().flatten() {
             let row = copy.as_observation();
             let hash = owners.entry(row.machine_id).or_insert_with(Sha256::new);
             hash.update(row.container_id.as_str());
@@ -122,18 +121,16 @@ impl Sources {
 }
 
 impl Table {
-    /// The answers for `routes`, which the caller already filtered to the copies it
-    /// may route, and the caller index of every observed container.
     pub(super) fn of(
         observations: &[ContainerObservation],
-        routes: &ProxyRoutes,
+        pass: &ReachPass,
         cluster: Option<ClusterName>,
     ) -> Self {
         let mut table = Self {
             cluster,
             ..Self::default()
         };
-        for serving in routes.values().flatten() {
+        for serving in pass.reachable.values().flatten() {
             let observation = serving.as_observation();
             let address = serving.address().0;
             let identity = observation.identity();
@@ -177,7 +174,6 @@ impl Table {
     }
 }
 
-/// One generation of answers for one installation.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(super) struct Publication {
     pub(super) binding: Binding,
@@ -185,7 +181,6 @@ pub(super) struct Publication {
     pub(super) table: Table,
 }
 
-/// What the helper does with a publication it read.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum Admission {
     Load,
@@ -206,7 +201,6 @@ pub(super) enum Refused {
 }
 
 impl Publication {
-    /// Whether a helper bound to `bound` and serving generation `served` loads this.
     pub(super) fn admission(&self, bound: Binding, served: Option<u64>) -> Admission {
         if self.binding != bound {
             return Admission::Refused(Refused::OtherInstallation {
@@ -248,7 +242,6 @@ impl PublicationFile {
         }
     }
 
-    /// The directory holding the file.
     pub(super) fn dir(&self) -> &Path {
         self.path.parent().unwrap_or(Path::new("/"))
     }

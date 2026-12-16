@@ -11,6 +11,7 @@ mod service;
 pub use process::serve;
 pub use publication::Binding;
 pub use service::DnsService;
+pub(crate) use service::Publish;
 
 pub const PORT: u16 = 53;
 

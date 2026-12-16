@@ -241,7 +241,6 @@ impl Answers {
         }))
     }
 
-    /// Serve `publication` in place of everything served before.
     pub(super) fn install(&self, publication: &Publication) -> io::Result<()> {
         let loaded = Loaded {
             binding: publication.binding,

@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    dns::DnsService,
+    dns::{DnsService, Publish},
     docker::Scans,
     ingress::{PublishedRoutes, Publisher},
     machine::LocalMachineRecord,
@@ -261,8 +261,8 @@ impl Serving {
             .collect();
         let dns = self
             .dns
-            .publish(record, &observations, &pass.reachable, None, &pending);
-        if matches!(dns, Ok(false)) {
+            .publish(record, &observations, &pass, None, &pending);
+        if matches!(dns, Ok(Publish::WaitingForOwner)) {
             return Ok(None);
         }
         let mut routes = self

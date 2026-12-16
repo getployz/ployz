@@ -183,7 +183,6 @@ impl RequestHandler for Handler {
                 .await
             {
                 ResponsePlan::Internal { code, answers } => (code, answers),
-                // No projection named the caller within CALLER_WAIT.
                 ResponsePlan::UnknownCaller => (ResponseCode::NXDomain, Vec::new()),
                 ResponsePlan::Forward => return self.forwarded(request, response_handle).await,
             }

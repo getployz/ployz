@@ -20,7 +20,6 @@ use super::{
     publication::{Admission, Binding, PublicationFile},
 };
 
-/// How soon a new publication, a withdrawal included, is served.
 const POLL: Duration = Duration::from_millis(500);
 const BIND_RETRY: Duration = Duration::from_secs(1);
 const TCP_BACKLOG: i32 = 1024;
@@ -95,7 +94,6 @@ pub async fn serve(run_dir: &Path, binding: Binding, upstreams: &[SocketAddr]) -
     server.block_until_done().await.map_err(io::Error::other)
 }
 
-/// A server answering from `answers` on already bound sockets.
 pub(super) fn serve_on(
     udp: UdpSocket,
     tcp: TcpListener,
@@ -225,7 +223,6 @@ fn keep(udp: &UdpSocket, tcp: &TcpListener, listen: SocketAddrV4) {
     }
 }
 
-/// Loads each new publication for one binding into the answers.
 pub(super) struct Follower {
     file: PublicationFile,
     kept: PublicationFile,

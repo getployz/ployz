@@ -1395,7 +1395,7 @@ impl ProjectionInputs {
         let pass = self
             .reach
             .pass(&containers, &self.incomplete, &BTreeSet::new());
-        let table = Table::of(&self.observations, &pass.reachable, self.cluster.clone());
+        let table = Table::of(&self.observations, &pass, self.cluster.clone());
         self.reach.keep(pass.routes);
         table
     }

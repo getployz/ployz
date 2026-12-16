@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use ployz_core::{ClusterName, ContainerObservation, MachineId, ProxyRoutes};
+use ployz_core::{ClusterName, ContainerObservation, MachineId, reach::ReachPass};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
@@ -26,13 +26,19 @@ use crate::{
     units::Unit,
 };
 
-/// How long a read of the helper's loaded generation waits for its answer.
 const EVIDENCE_BOUND: Duration = Duration::from_millis(500);
 const STOP_BOUND: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct DnsService {
     inner: Arc<Inner>,
+    #[cfg(test)]
+    pub(super) loopback: Option<SocketAddrV4>,
+}
+
+pub(crate) enum Publish {
+    Proceed,
+    WaitingForOwner,
 }
 
 struct Inner {
@@ -43,16 +49,13 @@ struct Inner {
     file: PublicationFile,
     /// The helper's own copy of what it last admitted, which it alone writes.
     kept: PublicationFile,
-    /// Where the helper listens, when not the Machine gateway. Tests only.
-    listen: Option<SocketAddrV4>,
     state: Mutex<State>,
 }
 
 #[derive(Default)]
 struct State {
     binding: Option<Binding>,
-    /// The highest generation written or served for `binding`; the next is above it.
-    floor: u64,
+    highest_generation: u64,
     published: Option<Publication>,
     previous: Option<Sources>,
 }
@@ -74,7 +77,7 @@ impl DnsService {
         upstreams: Vec<SocketAddr>,
         record: &LocalMachineRecord,
     ) -> io::Result<Self> {
-        let service = Self::new(supervision, run_dir, socket, upstreams, None)?;
+        let service = Self::new(supervision, run_dir, socket, upstreams)?;
         service.follow(record).await?;
         Ok(service)
     }
@@ -84,7 +87,6 @@ impl DnsService {
         run_dir: &Path,
         socket: &Path,
         upstreams: Vec<SocketAddr>,
-        listen: Option<SocketAddrV4>,
     ) -> io::Result<Self> {
         Ok(Self {
             inner: Arc::new(Inner {
@@ -94,9 +96,10 @@ impl DnsService {
                 exe: InstalledExe::current()?,
                 file: PublicationFile::in_run_dir(run_dir),
                 kept: PublicationFile::kept_in(run_dir),
-                listen,
                 state: Mutex::new(State::default()),
             }),
+            #[cfg(test)]
+            loopback: None,
         })
     }
 
@@ -137,38 +140,37 @@ impl DnsService {
         }
     }
 
-    /// False while waiting for an owner from the helper's last verified generation.
-    /// A known withdrawal or changed binding takes precedence over that wait.
+    /// A known withdrawal or changed binding takes precedence over waiting for an owner.
     pub(crate) fn publish(
         &self,
         record: &LocalMachineRecord,
         observations: &[ContainerObservation],
-        routes: &ProxyRoutes,
+        pass: &ReachPass,
         cluster: Option<ClusterName>,
         pending: &BTreeSet<MachineId>,
-    ) -> io::Result<bool> {
+    ) -> io::Result<Publish> {
         let Some(binding) = Binding::of(record) else {
-            return Ok(true);
+            return Ok(Publish::Proceed);
         };
         let table = if record.assignments().is_empty() {
             Table::default()
         } else {
-            let sources = Sources::of(record, routes)?;
+            let sources = Sources::of(record, pass)?;
             if self
                 .state()
                 .previous
                 .as_ref()
                 .is_some_and(|prior| prior.waiting(&sources, pending))
             {
-                return Ok(false);
+                return Ok(Publish::WaitingForOwner);
             }
             Table {
                 sources: Some(sources),
-                ..Table::of(observations, routes, cluster)
+                ..Table::of(observations, pass, cluster)
             }
         };
         self.publish_table(binding, table)?;
-        Ok(true)
+        Ok(Publish::Proceed)
     }
 
     pub(super) fn publish_table(&self, binding: Binding, table: Table) -> io::Result<()> {
@@ -185,8 +187,8 @@ impl DnsService {
             return Ok(());
         }
         // A failed write may still have landed, so its generation is never reused.
-        let generation = state.floor + 1;
-        state.floor = generation;
+        let generation = state.highest_generation + 1;
+        state.highest_generation = generation;
         let publication = Publication {
             binding,
             generation,
@@ -216,7 +218,11 @@ impl DnsService {
     }
 
     pub(super) fn listen(&self, binding: Binding) -> SocketAddrV4 {
-        self.inner.listen.unwrap_or_else(|| binding.listen())
+        #[cfg(test)]
+        if let Some(address) = self.loopback {
+            return address;
+        }
+        binding.listen()
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -251,10 +257,10 @@ impl DnsService {
         };
         self.inner.kept.prepare_dir()?;
         if self.state().binding != Some(binding) {
-            let (floor, previous) = self.floor(binding).await?;
+            let (highest_generation, previous) = self.floor(binding).await?;
             *self.state() = State {
                 binding: Some(binding),
-                floor,
+                highest_generation,
                 published: None,
                 previous,
             };
@@ -304,7 +310,6 @@ impl DnsService {
         Ok((floor, previous.filter(|_| kept == floor)))
     }
 
-    /// The unit for `binding`, kept on the binary this daemon started from.
     fn unit(&self, binding: Option<Binding>) -> io::Result<ServingUnit> {
         let own = &self.inner.exe;
         let mut exe = InstalledExe::at(own.path().to_path_buf())?;
