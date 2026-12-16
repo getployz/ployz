@@ -10,14 +10,12 @@ use ployz_core::authority::{
 };
 use ployz_core::{
     DeviceKey, DeviceSet, KeyStepRequest, MachineId, Namespace, OperationId,
-    RecoverWithCopyRequest, RecoveryRecipient, SealedSealingKey, SealingPublicKey,
-    SetDeviceRequest, WireGuardPublicKey, WrapRecoveryCopyRequest, hpke_suite, recovery_copy,
-    separation,
+    RecoverWithCopyRequest, RecoveryRecipient, SealingPublicKey, SetDeviceRequest,
+    WireGuardPublicKey, WrapRecoveryCopyRequest, hpke_suite, recovery_copy, separation,
 };
 use sha2::{Digest as _, Sha256};
 
-use super::harness::participating;
-use super::recovery::awaiting;
+use super::harness::{participating, trust_device};
 use ployzd_core::machine::{LocalMachine, LocalMachineError, RecoveryError};
 use ployzd_core::sealing_key::SealingKey;
 
@@ -74,15 +72,6 @@ impl Authenticator {
     }
 }
 
-async fn trust_device(local: &LocalMachine, device: &Signer) {
-    local
-        .set_device(SetDeviceRequest::Approve {
-            key: device.public().into(),
-        })
-        .await
-        .unwrap();
-}
-
 fn device_declaration(
     device: &Signer,
     recipient: RecoveryRecipient,
@@ -101,11 +90,15 @@ fn device_declaration(
     Signed::sign(&declaration, device).unwrap()
 }
 
-async fn trust(local: &LocalMachine, passkey: &Authenticator) {
-    let trusted = passkey.trusted();
+pub(super) async fn trust_passkey(local: &LocalMachine, passkey: Passkey) {
+    let device = super::join_signer();
+    trust_device(local, &device).await;
+    let key = SealingKey::load(local.owner().data_dir())
+        .unwrap()
+        .unwrap()
+        .public_key();
     local
-        .owner()
-        .mutate(move |store| store.approve_passkey(trusted).unwrap())
+        .key_step(trust_passkey_step(local, &device, passkey, key))
         .await
         .unwrap();
 }
@@ -165,9 +158,9 @@ fn refusal(result: Result<impl std::fmt::Debug, LocalMachineError>) -> Authority
 
 #[tokio::test]
 async fn a_trusted_passkeys_or_devices_declaration_gets_a_copy_only_its_secret_opens() {
-    let (holder, _, _, dir, server) = participating().await;
+    let (holder, _, dir) = participating();
     let passkey = Authenticator::new(7);
-    trust(&holder, &passkey).await;
+    trust_passkey(&holder, passkey.trusted().passkey).await;
     let device = Signer::from_seed(&[11; 32]);
     trust_device(&holder, &device).await;
     let key = SealingKey::load(&dir).unwrap().unwrap();
@@ -211,15 +204,14 @@ async fn a_trusted_passkeys_or_devices_declaration_gets_a_copy_only_its_secret_o
         recipient.open(&copy, &sealing_key).unwrap().as_slice(),
         key.secret()
     );
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]
 async fn wrap_refuses_an_untrusted_passkey_another_key_another_passkey_and_a_bad_window() {
-    let (holder, _, _, dir, server) = participating().await;
+    let (holder, _, dir) = participating();
     let passkey = Authenticator::new(7);
-    trust(&holder, &passkey).await;
+    trust_passkey(&holder, passkey.trusted().passkey).await;
     let stranger = Authenticator::new(9);
     let held = SealingKey::load(&dir).unwrap().unwrap().public_key();
     let other_key = SealingKey::generate().public_key();
@@ -275,15 +267,14 @@ async fn wrap_refuses_an_untrusted_passkey_another_key_another_passkey_and_a_bad
     for (declaration, expected) in refused {
         assert_eq!(refusal(wrap(&holder, declaration).await), expected);
     }
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test]
 async fn wrap_refuses_a_declaration_older_than_the_newest_the_server_kept() {
-    let (holder, _, _, dir, server) = participating().await;
+    let (holder, _, dir) = participating();
     let passkey = Authenticator::new(7);
-    trust(&holder, &passkey).await;
+    trust_passkey(&holder, passkey.trusted().passkey).await;
     let held = SealingKey::load(&dir).unwrap().unwrap().public_key();
     let older = passkey.answer(&declaration(
         &passkey,
@@ -310,7 +301,6 @@ async fn wrap_refuses_a_declaration_older_than_the_newest_the_server_kept() {
     let devices_older =
         device_declaration(&device, recipient, held, window(now() - 30, now() + 300));
     wrap(&holder, devices_older).await.unwrap();
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -329,105 +319,33 @@ fn statement(
     }
 }
 
-async fn recover(
-    local: &LocalMachine,
-    statement: Signed<Recover>,
-    sealed: SealedSealingKey,
-) -> Result<SealingPublicKey, LocalMachineError> {
-    local
-        .recover_with_copy(RecoverWithCopyRequest { statement, sealed })
-        .await
-        .map(|recovered| recovered.public_key)
-}
-
 #[tokio::test]
-async fn recover_keeps_the_handed_key_only_for_its_machine_wireguard_key_and_sealing_key() {
+async fn unavailable_recovery_cannot_install_a_signed_copy() {
     let key = SealingKey::generate();
     let sealing_key = key.public_key();
-    let (founder, replicated, dir, server) = awaiting(sealing_key, None).await;
+    let (founder, _, dir) = participating();
     let passkey = Authenticator::new(7);
-    trust(&founder, &passkey).await;
-    let stranger = Authenticator::new(9);
+    trust_passkey(&founder, passkey.trusted().passkey).await;
+    let held = SealingKey::load(&dir).unwrap().unwrap();
     let record = founder.record();
     let (machine, wireguard) = (record.id(), record.private_key().public_key());
     let handed = recovery_copy::hand_off(key.secret(), &sealing_key, &wireguard).unwrap();
-    let other_key = SealingKey::generate().public_key();
-
-    let refused = [
-        (
-            stranger.answer(&statement(machine, wireguard, sealing_key)),
-            AuthorityRefusal::UnknownPasskey,
-        ),
-        (
-            passkey.answer(&statement(MachineId::random(), wireguard, sealing_key)),
-            AuthorityRefusal::Mismatch {
-                field: MismatchField::ThisMachine,
-            },
-        ),
-        (
-            passkey.answer(&statement(
-                machine,
-                WireGuardPublicKey([5; 32]),
-                sealing_key,
-            )),
-            AuthorityRefusal::Mismatch {
-                field: MismatchField::SealingRecipient,
-            },
-        ),
-        (
-            passkey.answer(&statement(machine, wireguard, other_key)),
-            AuthorityRefusal::Mismatch {
-                field: MismatchField::Cluster,
-            },
-        ),
-    ];
-    for (statement, expected) in refused {
-        assert_eq!(
-            refusal(recover(&founder, statement, handed.clone()).await),
-            expected
-        );
-    }
-    let device = Signer::from_seed(&[11; 32]);
-    trust_device(&founder, &device).await;
-    let another = SealingKey::generate();
-    let forged = recovery_copy::hand_off(another.secret(), &sealing_key, &wireguard).unwrap();
-    let unopenable = recover(
-        &founder,
-        Signed::sign(&statement(machine, wireguard, sealing_key), &device).unwrap(),
-        forged,
-    )
-    .await;
-    assert!(
-        matches!(
-            unopenable,
-            Err(LocalMachineError::Recovery(RecoveryError::HandOffUnopenable(awaited))) if awaited == sealing_key
-        ),
-        "{unopenable:?}"
-    );
-    assert_eq!(SealingKey::load(&dir).unwrap(), None);
-
-    let recovered = recover(
-        &founder,
-        passkey.answer(&statement(machine, wireguard, sealing_key)),
-        handed,
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(recovered, sealing_key);
-    assert_eq!(SealingKey::load(&dir).unwrap(), Some(key));
-    assert_eq!(
-        replicated.sealing_public_key().await.unwrap(),
-        Some(sealing_key)
-    );
-    server.abort();
+    let statement = passkey.answer(&statement(machine, wireguard, sealing_key));
+    let result = founder
+        .recover_with_copy(RecoverWithCopyRequest {
+            statement,
+            sealed: handed,
+        })
+        .await;
+    assert!(matches!(result, Err(LocalMachineError::Unavailable(_))));
+    assert_eq!(SealingKey::load(&dir).unwrap(), Some(held));
     let _ = std::fs::remove_dir_all(dir);
 }
 
 fn trust_passkey_step(
     local: &LocalMachine,
     device: &Signer,
-    passkey: &Authenticator,
+    passkey: Passkey,
     cluster: SealingPublicKey,
 ) -> KeyStepRequest {
     let record = local.record();
@@ -435,9 +353,7 @@ fn trust_passkey_step(
     let step = KeyStep {
         cluster,
         change: KeyChange::Trust {
-            key: Box::new(NewKey::Passkey {
-                passkey: passkey.trusted().passkey,
-            }),
+            key: Box::new(NewKey::Passkey { passkey }),
             members: vec![KeyMember {
                 id: record.id(),
                 public_key: record.private_key().public_key(),
@@ -470,9 +386,9 @@ fn trust_passkey_step(
 }
 
 #[tokio::test]
-async fn a_founder_awaiting_recovery_trusts_a_passkey_a_device_approves_for_the_awaited_key() {
-    let sealing_key = SealingKey::generate().public_key();
-    let (founder, _, dir, server) = awaiting(sealing_key, None).await;
+async fn a_founder_trusts_a_passkey_only_for_its_own_cluster() {
+    let (founder, _, dir) = participating();
+    let sealing_key = SealingKey::load(&dir).unwrap().unwrap().public_key();
     let device = Signer::from_seed(&[11; 32]);
     founder
         .set_device(SetDeviceRequest::Approve {
@@ -484,7 +400,12 @@ async fn a_founder_awaiting_recovery_trusts_a_passkey_a_device_approves_for_the_
     let other_key = SealingKey::generate().public_key();
 
     let refused = founder
-        .key_step(trust_passkey_step(&founder, &device, &passkey, other_key))
+        .key_step(trust_passkey_step(
+            &founder,
+            &device,
+            passkey.trusted().passkey,
+            other_key,
+        ))
         .await;
     assert!(
         matches!(
@@ -498,7 +419,12 @@ async fn a_founder_awaiting_recovery_trusts_a_passkey_a_device_approves_for_the_
     assert_eq!(founder.record().passkeys(), []);
 
     let trusted = founder
-        .key_step(trust_passkey_step(&founder, &device, &passkey, sealing_key))
+        .key_step(trust_passkey_step(
+            &founder,
+            &device,
+            passkey.trusted().passkey,
+            sealing_key,
+        ))
         .await
         .unwrap();
 
@@ -517,7 +443,5 @@ async fn a_founder_awaiting_recovery_trusts_a_passkey_a_device_approves_for_the_
             ..passkey.trusted()
         }]
     );
-    assert_eq!(SealingKey::load(&dir).unwrap(), None);
-    server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -1,11 +1,9 @@
 use ployz_core::{LocalMachinePhase, MachineId, RegisterRequest, RpcErrorCode, WireGuardPublicKey};
 
-use ployzd_core::corrosion::{
-    AdminClient, MachineView, ReplicatedStore, fake_cluster, run_machine_publisher,
-};
 use ployzd_core::machine::{
     EnrollPlan, LocalMachine, LocalMachineError, LocalMachineStore, RecordOwner,
 };
+use ployzd_core::owners::ViewedMachines;
 use ployzd_core::sealing_key::SealingKey;
 
 mod backfill;
@@ -48,31 +46,34 @@ async fn register_rejects_an_uninitialized_machine() {
 }
 
 #[tokio::test]
-async fn register_requires_an_available_directory_even_with_a_published_profile() {
-    let (data_dir, store, founder) = founded_store("ployzd-no-directory");
-    let (replicated, server) = fake_cluster::store().await;
-    replicated.publish_local_machine(&founder).await.unwrap();
-    let owner = RecordOwner::spawn(store).unwrap();
-    let service = machine_service(owner.clone(), replicated, None);
+async fn register_refuses_a_mixed_protocol_before_drafting_or_consuming_a_join() {
+    use ployz_core::{MachineRpc, op};
+    let (data_dir, owner, founder) = open_store("ployzd-register-protocol");
+    let service = machine_service(owner);
     let identity = request("joiner", WireGuardPublicKey([1; 32]));
-    let refused = rpc_register(&service, identity.clone()).await.unwrap_err();
-    assert_eq!(refused.code, RpcErrorCode::Unavailable, "{refused:?}");
-    assert!(owner.record().assignments().is_empty());
-    let _waypost = ployzd_core::machine::waypost::serve_test_directory(&owner);
-    register_published(&service.local(), &identity)
+    let mut old = op::Register::into_request(identity.clone());
+    old.protocol_major = 1;
+    let refused = service
+        .register(tonic::Request::new(old.encode().unwrap()))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), tonic::Code::InvalidArgument);
+    let entry = service.local();
+    assert_eq!(entry.record().assignments(), &[founder]);
+    assert!(entry.pending_joins(None).await.unwrap().joins.is_empty());
+    entry
+        .require_unused_join(identity.machine_id)
         .await
         .unwrap();
-    server.abort();
-    drop(service);
+    register_published(&entry, &identity).await.unwrap();
+    drop((entry, service));
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
 #[tokio::test]
 async fn register_rpc_exact_replay_returns_the_original_joinable_assignment() {
-    let (data_dir, store, founder) = open_entry("ployzd-register-replay");
-    let (replicated, server) = fake_cluster::store().await;
-    replicated.publish_local_machine(&founder).await.unwrap();
-    let service = machine_service(store, replicated.clone(), None);
+    let (data_dir, store, _) = open_store("ployzd-register-replay");
+    let service = machine_service(store);
 
     let target_dir = std::env::temp_dir().join(format!(
         "ployzd-register-replay-target-{}",
@@ -100,13 +101,8 @@ async fn register_rpc_exact_replay_returns_the_original_joinable_assignment() {
             .record()
             .accepts_machine(&first.assigned_machine)
     );
-    assert!(
-        replicated
-            .raw_profile(first.assigned_machine.id.as_str())
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(first.target_versions.is_empty());
+    assert!(replay.target_versions.is_empty());
 
     let target = LocalMachine::new(target_store).with_empty_storage().await;
     target
@@ -122,7 +118,6 @@ async fn register_rpc_exact_replay_returns_the_original_joinable_assignment() {
         .unwrap();
     assert_eq!(target.record().phase(), LocalMachinePhase::Joining);
 
-    server.abort();
     drop(service);
     drop(target);
     let _ = std::fs::remove_dir_all(data_dir);
@@ -131,7 +126,7 @@ async fn register_rpc_exact_replay_returns_the_original_joinable_assignment() {
 
 #[tokio::test]
 async fn register_does_not_reconstruct_membership_while_joining() {
-    let (entry, replicated, _founder, data_dir, server) = participating().await;
+    let (entry, _founder, data_dir) = participating();
     let joiner_dir =
         std::env::temp_dir().join(format!("ployzd-register-joining-{}", MachineId::random()));
     let joiner_store = RecordOwner::spawn(LocalMachineStore::open(&joiner_dir).unwrap()).unwrap();
@@ -140,13 +135,7 @@ async fn register_does_not_reconstruct_membership_while_joining() {
     identity.machine_id = joiner_store.record().id();
     identity.waypost_key = joiner_store.record().waypost_key();
     let registered = register_approved(&entry, &identity).await.unwrap();
-    let joiner = LocalMachine::new(joiner_store)
-        .with_cluster(Some((
-            replicated.clone(),
-            AdminClient::new("/no/such/ployz-admin.sock"),
-        )))
-        .with_empty_storage()
-        .await;
+    let joiner = LocalMachine::new(joiner_store).with_empty_storage().await;
     joiner
         .enroll(ployz_core::EnrollRequest {
             role: ployz_core::EnrollAs::Member {
@@ -166,7 +155,6 @@ async fn register_does_not_reconstruct_membership_while_joining() {
         .unwrap_err();
     assert!(matches!(error, LocalMachineError::NotParticipating));
 
-    server.abort();
     drop(entry);
     drop(joiner);
     let _ = std::fs::remove_dir_all(data_dir);
@@ -175,7 +163,7 @@ async fn register_does_not_reconstruct_membership_while_joining() {
 
 #[tokio::test]
 async fn register_carries_the_entrys_devices_to_the_joiner_in_its_approval() {
-    let (entry, replicated, _founder, data_dir, server) = participating().await;
+    let (entry, _founder, data_dir) = participating();
     let device = ployz_core::DeviceKey::from_bytes([5; 32]);
     entry
         .set_device(ployz_core::SetDeviceRequest::Approve { key: device })
@@ -191,13 +179,7 @@ async fn register_carries_the_entrys_devices_to_the_joiner_in_its_approval() {
     identity.machine_id = joiner_store.record().id();
     identity.waypost_key = joiner_store.record().waypost_key();
     let registered = register_approved(&entry, &identity).await.unwrap();
-    let joiner = LocalMachine::new(joiner_store)
-        .with_cluster(Some((
-            replicated.clone(),
-            AdminClient::new("/no/such/ployz-admin.sock"),
-        )))
-        .with_empty_storage()
-        .await;
+    let joiner = LocalMachine::new(joiner_store).with_empty_storage().await;
     joiner
         .enroll(ployz_core::EnrollRequest {
             role: ployz_core::EnrollAs::Member {
@@ -214,7 +196,6 @@ async fn register_carries_the_entrys_devices_to_the_joiner_in_its_approval() {
         Some(ployz_core::ManagementScope::Full)
     );
 
-    server.abort();
     drop(entry);
     drop(joiner);
     let _ = std::fs::remove_dir_all(data_dir);
@@ -223,7 +204,7 @@ async fn register_carries_the_entrys_devices_to_the_joiner_in_its_approval() {
 
 #[tokio::test]
 async fn client_assignment_publishes_through_entry_and_a_rekeyed_register_is_refused() {
-    let (local, replicated, founder, data_dir, server) = participating().await;
+    let (local, founder, data_dir) = participating();
     let id = MachineId::random();
     let mut identity = request("edge", WireGuardPublicKey([21; 32]));
     identity.machine_id = id;
@@ -232,7 +213,6 @@ async fn client_assignment_publishes_through_entry_and_a_rekeyed_register_is_ref
     assert_eq!(first.assigned_machine.id, id);
     assert!(local.record().accepts_machine(&founder));
     assert!(local.record().accepts_machine(&first.assigned_machine));
-    assert!(replicated.raw_profile(id.as_str()).await.unwrap().is_none());
     let replayed = local.register(identity.clone()).await.unwrap();
     assert_eq!(
         ployz_core::Registered {
@@ -254,14 +234,13 @@ async fn client_assignment_publishes_through_entry_and_a_rekeyed_register_is_ref
         Err(LocalMachineError::JoinConsumed(_))
     ));
     assert!(local.record().accepts_machine(&first.assigned_machine));
-    server.abort();
     drop(local);
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
 #[tokio::test]
 async fn a_resend_keeps_only_the_signed_bootstrap_even_after_later_admissions() {
-    let (entry, replicated, founder, data_dir, server) = participating().await;
+    let (entry, founder, data_dir) = participating();
     let candidate = |name: &str, octet: u8| {
         let mut member = request(name, WireGuardPublicKey([octet; 32]));
         member.assigned_subnet = Some(format!("10.210.{octet}.0/24").parse().unwrap());
@@ -280,16 +259,7 @@ async fn a_resend_keeps_only_the_signed_bootstrap_even_after_later_admissions() 
     let earlier = published("earlier", 2).await;
     let gone = published("gone", 5).await;
     forget(&entry, gone.id).await;
-    replicated.publish_local_machine(&gone).await.unwrap();
-    assert!(
-        entry
-            .replicated()
-            .unwrap()
-            .peer(&gone.id)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(!entry.record().accepts_machine(&gone));
     assert!(entry.record().removes_member(gone.id, None));
 
     let join_dir = tempfile::tempdir().unwrap();
@@ -319,7 +289,6 @@ async fn a_resend_keeps_only_the_signed_bootstrap_even_after_later_admissions() 
     );
     assert!(joiner.record().assignments().is_empty());
 
-    server.abort();
     drop(entry);
     let _ = std::fs::remove_dir_all(data_dir);
 }
@@ -342,28 +311,27 @@ async fn forget(local: &LocalMachine, machine_id: MachineId) {
 /// and a new Server can join.
 #[tokio::test]
 async fn a_register_of_a_forgotten_server_is_refused_whether_it_had_joined_or_not() {
-    let (local, replicated, data_dir, server) = sqlite_entry("ployzd-register-forgotten").await;
+    let (local, _, data_dir) = participating();
 
     let joining = request("joining", WireGuardPublicKey([33; 32]));
     let mut joined = request("joined", WireGuardPublicKey([31; 32]));
     joined.assigned_subnet = Some("10.210.2.0/24".parse().unwrap());
     for (rerun, joins) in [(&joining, false), (&joined, true)] {
-        let mut row = register_published(&local, rerun)
-            .await
-            .unwrap()
-            .assigned_machine;
-        if joins {
-            row.runtime.management_identity =
-                Some(ployzd_core::management::ManagementSecret::generate().public_key());
-            replicated.publish_local_machine(&row).await.unwrap();
+        let row = if joins {
+            register_published(&local, rerun).await
+        } else {
+            register_approved(&local, rerun).await
         }
+        .unwrap()
+        .assigned_machine;
+        assert_eq!(local.record().accepts_machine(&row), joins);
         forget(&local, row.id).await;
 
         assert!(matches!(
             register_published(&local, rerun).await,
             Err(LocalMachineError::MemberRemoved(id)) if id == row.id
         ));
-        assert_eq!(replicated.raw_profile(row.id.as_str()).await.unwrap(), None);
+        assert!(!local.record().accepts_machine(&row));
         assert!(local.record().removes_member(row.id, None));
     }
 
@@ -374,7 +342,6 @@ async fn a_register_of_a_forgotten_server_is_refused_whether_it_had_joined_or_no
         .unwrap()
         .assigned_machine;
     assert!(local.record().accepts_machine(&listed));
-    server.abort();
     drop(local);
     let _ = std::fs::remove_dir_all(data_dir);
 }
@@ -383,9 +350,7 @@ async fn a_register_of_a_forgotten_server_is_refused_whether_it_had_joined_or_no
 async fn a_member_is_removed_by_forget_even_if_its_observation_is_already_gone() {
     use ployz_core::authority::{AuthorityRefusal, MismatchField};
 
-    let (local, store, data_dir, server) = sqlite_entry("ployzd-removed-evidence").await;
-    let replicated = local.replicated().unwrap().clone();
-    let founder = local.record().machine().unwrap().clone();
+    let (local, founder, data_dir) = participating();
     let mut listed = request("listed", WireGuardPublicKey([2; 32]));
     listed.assigned_subnet = Some("10.210.2.0/24".parse().unwrap());
     let listed = register_published(&local, &listed)
@@ -396,13 +361,10 @@ async fn a_member_is_removed_by_forget_even_if_its_observation_is_already_gone()
         .await
         .unwrap()
         .assigned_machine;
-    store.publish_local_machine(&listed).await.unwrap();
-    let before = ployzd_core::corrosion::ViewedMachines::new(replicated.machines().await.unwrap());
+    let before = ViewedMachines::new(vec![listed.clone()], Vec::new());
     assert!(!local.record().removes_member(unarrived.id, None));
     assert!(local.record().accepts_machine(&unarrived));
 
-    store.remove_machine(&listed.id).await.unwrap();
-    assert!(replicated.peer(&listed.id).await.unwrap().is_some());
     assert!(local.record().accepts_machine(&listed));
     assert!(!local.record().removes_member(listed.id, None));
 
@@ -428,16 +390,7 @@ async fn a_member_is_removed_by_forget_even_if_its_observation_is_already_gone()
             .any(|row| row.id == fresh.machine_id)
     );
 
-    let offline = local.clone().with_cluster(None);
-    assert!(matches!(
-        offline
-            .forget(ployz_core::ForgetRequest {
-                machine_id: listed.id,
-                approval: None
-            })
-            .await,
-        Err(LocalMachineError::ClusterStoreUnavailable)
-    ));
+    forget(&local, listed.id).await;
     assert!(
         local
             .record()
@@ -450,15 +403,6 @@ async fn a_member_is_removed_by_forget_even_if_its_observation_is_already_gone()
         .assigned_machine;
     assert_eq!(assigned.subnet, listed.subnet);
     assert!(local.record().accepts_machine(&assigned));
-    replicated.publish_local_machine(&listed).await.unwrap();
-    assert!(
-        store
-            .raw_profile(listed.id.as_str())
-            .await
-            .unwrap()
-            .is_none()
-    );
-    store.publish_local_machine(&listed).await.unwrap();
     let stale = local
         .list_machines(
             Some(std::sync::Arc::new(before)),
@@ -471,42 +415,16 @@ async fn a_member_is_removed_by_forget_even_if_its_observation_is_already_gone()
     assert!(allocation.iter().all(|machine| machine.id != listed.id));
     assert!(allocation.iter().any(|machine| machine.id == assigned.id));
     assert!(allocation.iter().any(|machine| machine.id == unarrived.id));
-    let observed = replicated.machines().await.unwrap().observations;
-    assert!(observed.iter().all(|machine| machine.id != listed.id));
-    assert!(
-        store
-            .raw_profile(listed.id.as_str())
-            .await
-            .unwrap()
-            .is_some()
-    );
     forget(&local, listed.id).await;
-    assert!(
-        store
-            .raw_profile(listed.id.as_str())
-            .await
-            .unwrap()
-            .is_none()
-    );
     assert!(!local.record().accepts_machine(&listed));
     assert!(!local.record().removes_member(unarrived.id, None));
-    server.abort();
     drop(local);
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
 #[tokio::test]
-async fn forget_withdraws_an_in_flight_read_and_denies_the_wireguard_key_of_a_sql_alias() {
-    use ployzd_core::corrosion::fake_cluster::{corrosion_db, held_identity_store};
-
-    let (store, hold, server) = held_identity_store(corrosion_db()).await;
-    let (data_dir, owner, founder) = open_entry("ployzd-member-alias");
-    store.publish_local_machine(&founder).await.unwrap();
-    let local = LocalMachine::new(owner).with_cluster(Some((
-        store.clone(),
-        AdminClient::new("/no/such/ployz-admin.sock"),
-    )));
-    let replicated = local.replicated().unwrap().clone();
+async fn forget_denies_the_wireguard_key_even_under_another_profile_id() {
+    let (local, _, data_dir) = participating();
     let admitted = register_published(&local, &request("admitted", WireGuardPublicKey([9; 32])))
         .await
         .unwrap()
@@ -523,9 +441,13 @@ async fn forget_withdraws_an_in_flight_read_and_denies_the_wireguard_key_of_a_sq
         .await
         .unwrap()
         .assigned_machine;
-    store.publish_local_machine(&admitted).await.unwrap();
-    store.publish_local_machine(&alias).await.unwrap();
-    assert!(replicated.peer(&alias.id).await.unwrap().is_none());
+    let local = with_profiles(local, vec![admitted.clone(), alias.clone()]);
+    assert!(
+        !allocation(&local)
+            .await
+            .iter()
+            .any(|row| row.id == alias.id)
+    );
     assert_eq!(
         local.machine_at(&alias.management_address()),
         Some(admitted.id)
@@ -538,24 +460,18 @@ async fn forget_withdraws_an_in_flight_read_and_denies_the_wireguard_key_of_a_sq
         local.machine_at(&other.management_address()),
         Some(other.id)
     );
-    assert!(replicated.peer(&admitted.id).await.unwrap().is_some());
-
-    let gate = hold.hold("SELECT info FROM machines WHERE id = ?", 1);
-    let read = tokio::spawn({
-        let replicated = replicated.clone();
-        let id = admitted.id;
-        async move { replicated.peer(&id).await }
-    });
-    gate.wait().await;
     forget(&local, admitted.id).await;
-    gate.wait().await;
-    assert_eq!(read.await.unwrap().unwrap(), None);
+    assert!(
+        !allocation(&local)
+            .await
+            .iter()
+            .any(|row| row.id == admitted.id || row.id == alias.id)
+    );
     assert!(
         local
             .record()
             .removes_member(alias.id, Some(alias.public_key))
     );
-    assert_eq!(replicated.peer(&alias.id).await.unwrap(), None);
     assert_eq!(local.machine_at(&admitted.management_address()), None);
     assert_eq!(local.machine_at(&alias.management_address()), None);
     assert_eq!(
@@ -564,77 +480,33 @@ async fn forget_withdraws_an_in_flight_read_and_denies_the_wireguard_key_of_a_sq
     );
     forget(&local, other.id).await;
     assert_eq!(local.machine_at(&other.management_address()), None);
-    server.abort();
     drop(local);
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
-/// An Entry over the SQLite schema Corrosion runs.
-async fn sqlite_entry(
-    prefix: &str,
-) -> (
-    LocalMachine,
-    ReplicatedStore,
-    std::path::PathBuf,
-    tokio::task::JoinHandle<()>,
-) {
-    use ployzd_core::corrosion::fake_cluster::{corrosion_db, identity_store};
-
-    let (replicated, server) = identity_store(corrosion_db()).await;
-    let (data_dir, store, founder) = open_entry(prefix);
-    replicated.publish_local_machine(&founder).await.unwrap();
-    let local = LocalMachine::new(store).with_cluster(Some((
-        replicated.clone(),
-        AdminClient::new("/no/such/ployz-admin.sock"),
-    )));
-    (local, replicated, data_dir, server)
-}
-
-/// A Register that reaches an Entry after its Server joined, from Cloud on a stale
-/// snapshot or a rerun of `ployz server add`, leaves the row that Server published.
 #[tokio::test]
-async fn register_keeps_a_row_its_machine_already_published() {
-    let (local, replicated, data_dir, server) = sqlite_entry("ployzd-register-joined").await;
-
+async fn register_replay_preserves_the_members_current_profile() {
+    let (entry, _, dir) = participating();
     let identity = request("joiner", WireGuardPublicKey([41; 32]));
-    let assigned = register_published(&local, &identity)
+    let assigned = register_published(&entry, &identity)
         .await
         .unwrap()
         .assigned_machine;
-    assert!(local.record().accepts_machine(&assigned));
-    assert!(
-        replicated
-            .raw_profile(assigned.id.as_str())
-            .await
-            .unwrap()
-            .is_none()
-    );
-
     let mut joined = assigned.without_join_approval();
-    joined.runtime.daemon_version = "0.3.0".into();
+    joined.runtime.daemon_version = "1.0.0".into();
     joined.runtime.management_identity =
         Some(ployzd_core::management::ManagementSecret::generate().public_key());
-    replicated.publish_local_machine(&joined).await.unwrap();
-    register_published(&local, &identity).await.unwrap();
-    assert_eq!(
-        replicated.raw_profile(joined.id.as_str()).await.unwrap(),
-        Some(joined.clone())
-    );
-
-    joined.runtime.building = Some(!joined.runtime.is_building());
-    replicated.publish_local_machine(&joined).await.unwrap();
-    assert_eq!(
-        replicated.raw_profile(joined.id.as_str()).await.unwrap(),
-        Some(joined)
-    );
-    server.abort();
+    let local = with_profiles(entry, vec![joined.clone()]);
+    let replay = register_published(&local, &identity).await.unwrap();
+    assert_eq!(replay.assigned_machine, assigned);
+    assert!(allocation(&local).await.contains(&joined));
     drop(local);
-    let _ = std::fs::remove_dir_all(data_dir);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[tokio::test]
 async fn stale_register_never_adopts_an_old_profile_with_a_different_binding() {
-    let (local, raw, data_dir, server) = sqlite_entry("ployzd-register-old-profile").await;
+    let (local, _, data_dir) = participating();
     let identity = request("joiner", WireGuardPublicKey([41; 32]));
     let assigned = register_published(&local, &identity)
         .await
@@ -643,30 +515,24 @@ async fn stale_register_never_adopts_an_old_profile_with_a_different_binding() {
     let mut old = assigned.without_join_approval();
     old.waypost_key = waypost_key();
     old.runtime.daemon_version = "old".into();
-    raw.publish_local_machine(&old).await.unwrap();
+    let local = with_profiles(local, vec![old]);
     let replay = register_published(&local, &identity).await.unwrap();
     assert_eq!(replay.assigned_machine, assigned);
-    assert_eq!(raw.raw_profile(old.id.as_str()).await.unwrap(), Some(old));
-    let projected = local
-        .replicated()
-        .unwrap()
-        .peer(&assigned.id)
+    let projected = allocation(&local)
         .await
-        .unwrap()
+        .into_iter()
+        .find(|row| row.id == assigned.id)
         .unwrap();
     assert_eq!(projected.waypost_key, assigned.waypost_key);
     assert!(projected.runtime.daemon_version.is_empty());
-    server.abort();
     drop(local);
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
 #[tokio::test]
 async fn register_requires_a_valid_assignment_and_preserves_it_on_refusal() {
-    let (data_dir, store, founder) = open_entry("ployzd-register-publication");
-    let (replicated, server) = fake_cluster::store().await;
-    replicated.publish_local_machine(&founder).await.unwrap();
-    let service = machine_service(store, replicated.clone(), None);
+    let (data_dir, store, founder) = open_store("ployzd-register-publication");
+    let service = machine_service(store);
     let mut identity = request("peer", WireGuardPublicKey([1; 32]));
     identity.assigned_subnet = None;
     assert_eq!(
@@ -676,10 +542,7 @@ async fn register_requires_a_valid_assignment_and_preserves_it_on_refusal() {
             .code,
         RpcErrorCode::InvalidArgument
     );
-    assert_eq!(
-        replicated.raw_profiles().await.unwrap().observations,
-        vec![founder]
-    );
+    assert_eq!(service.local().record().assignments(), &[founder]);
     identity.assigned_subnet = Some("10.210.1.0/24".parse().unwrap());
     let first = register_published(&service.local(), &identity)
         .await
@@ -698,7 +561,6 @@ async fn register_requires_a_valid_assignment_and_preserves_it_on_refusal() {
                 .accepts_machine(&first.assigned_machine)
         );
     }
-    server.abort();
     drop(service);
     let _ = std::fs::remove_dir_all(data_dir);
 }
@@ -708,16 +570,7 @@ async fn register_requires_a_valid_assignment_and_preserves_it_on_refusal() {
 /// waits, so no step a removed key asked for still runs once they are in.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_join_confirmation_waits_out_a_volume_step() {
-    let (replicated, server) = fake_cluster::store().await;
-    let cluster = || {
-        Some((
-            replicated.clone(),
-            AdminClient::new("/no/such/ployz-admin.sock"),
-        ))
-    };
-    let (entry_dir, entry_store, founder) = open_entry("ployzd-confirm-waits");
-    replicated.publish_local_machine(&founder).await.unwrap();
-    let entry = LocalMachine::new(entry_store).with_cluster(cluster());
+    let (entry, _, entry_dir) = participating();
     let target_dir = std::env::temp_dir().join(format!(
         "ployzd-confirm-waits-target-{}",
         MachineId::random()
@@ -729,10 +582,7 @@ async fn a_join_confirmation_waits_out_a_volume_step() {
     );
     identity.machine_id = target_store.record().id();
     identity.waypost_key = target_store.record().waypost_key();
-    let target = LocalMachine::new(target_store)
-        .with_cluster(cluster())
-        .with_empty_storage()
-        .await;
+    let target = LocalMachine::new(target_store).with_empty_storage().await;
     let registered = register_published(&entry, &identity).await.unwrap();
     let restrictions = registered.restrictions.clone().unwrap();
     target
@@ -771,151 +621,35 @@ async fn a_join_confirmation_waits_out_a_volume_step() {
     );
     drop(step);
     confirming.await.unwrap().unwrap();
-    server.abort();
     drop((entry, target));
     let _ = std::fs::remove_dir_all(entry_dir);
     let _ = std::fs::remove_dir_all(target_dir);
 }
 
 #[tokio::test]
-async fn replayed_enroll_preserves_the_joiners_published_runtime() {
-    let (replicated, server) = fake_cluster::store_with_subscriptions().await;
-    let cluster = || {
-        Some((
-            replicated.clone(),
-            AdminClient::new("/no/such/ployz-admin.sock"),
-        ))
-    };
-    let (entry_dir, entry_store, founder) = open_entry("ployzd-register-republish");
-    replicated.publish_local_machine(&founder).await.unwrap();
-    let entry = LocalMachine::new(entry_store.clone()).with_cluster(cluster());
-
-    let target_dir = std::env::temp_dir().join(format!(
-        "ployzd-register-republish-target-{}",
-        MachineId::random()
-    ));
-    let target_store = RecordOwner::spawn(LocalMachineStore::open(&target_dir).unwrap()).unwrap();
-    let mut identity = request(
-        "joiner",
-        target_store.record().wireguard_private_key.public_key(),
-    );
-    identity.machine_id = target_store.record().id();
-    identity.waypost_key = target_store.record().waypost_key();
-    let target = LocalMachine::new(target_store.clone())
-        .with_cluster(cluster())
-        .with_empty_storage()
-        .await;
-    let enroll = |registration| ployz_core::EnrollRequest {
-        role: ployz_core::EnrollAs::Member {
-            pin: ployzd_core::machine::test_support::pin_of(&registration),
-            registration,
-        },
-        wireguard_mtu: None,
-        pinned: Default::default(),
-    };
-    let registered = register_published(&entry, &identity).await.unwrap();
+async fn replayed_enroll_after_confirmation_keeps_the_joiners_identity_and_key() {
+    let (entry, entry_dir, joiner) = sealing_entry("ployzd-register-replay-confirmed").await;
+    let registered = register_published(&entry, &joiner.identity).await.unwrap();
     let restrictions = registered.restrictions.clone().unwrap();
-    target.enroll(enroll(registered)).await.unwrap();
-    target
+    joiner.machine.enroll(member(registered)).await.unwrap();
+    joiner
+        .machine
         .confirm_join(ployz_core::ConfirmJoinRequest { restrictions })
         .await
         .unwrap();
-    let pin = (&founder).into();
-    target_store
-        .mutate(move |store| store.trust_members(vec![pin]))
-        .await
-        .unwrap()
-        .unwrap();
-    let shutdown = tokio_util::sync::CancellationToken::new();
-    let view = MachineView::start(target.replicated().unwrap().clone(), shutdown.clone());
-    let publisher = tokio::spawn(run_machine_publisher(
-        Some((replicated.clone(), view.clone())),
-        target_store,
-        ployzd_core::corrosion::LiveRuntime::unobserved(),
-        shutdown.clone(),
+    let before = joiner.machine.record();
+    let key = SealingKey::load(&joiner.dir).unwrap().unwrap();
+    let replay = register_published(&entry, &joiner.identity).await.unwrap();
+    assert!(matches!(
+        joiner.machine.enroll(member(replay)).await.unwrap(),
+        ployz_core::Enrolled::Enrolled { .. }
     ));
-    let served = ployz_core::served_capabilities();
-    assert!(!served.is_empty());
-    let capabilities = || async {
-        replicated
-            .raw_profile(identity.machine_id.as_str())
-            .await
-            .unwrap()
-            .map(|machine| machine.runtime.capabilities)
-    };
-    let republished = || eventually(|| async { capabilities().await.as_ref() == Some(&served) });
-    republished()
-        .await
-        .expect("the joined Machine publishes itself");
-    let published = replicated
-        .raw_profile(identity.machine_id.as_str())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        !published.runtime.daemon_version.is_empty(),
-        "a self-published row names its daemon version"
-    );
-    // Settle the way a live cluster has: the Machines view holds the served row.
-    let mut settled = view.watch();
-    tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        settled.wait_for(|snapshot| {
-            snapshot.as_ref().is_some_and(|snapshot| {
-                snapshot.observations.iter().any(|machine| {
-                    machine.id == identity.machine_id && machine.runtime.capabilities == served
-                })
-            })
-        }),
-    )
-    .await
-    .expect("the Machines view sees the served row")
-    .unwrap();
-    assert_eq!(target.record().phase(), LocalMachinePhase::Participating);
-    assert!(
-        entry.record().accepts_machine(&published),
-        "the entry trusts the joined Machine from the confirmation it answered"
-    );
-
-    // `ployz server add` registers through the entry with an empty runtime,
-    // then resends Enroll to a Machine that already participates.
-    let registration = register_published(&entry, &identity).await.unwrap();
-    assert!(
-        registration
-            .assigned_machine
-            .runtime
-            .capabilities
-            .is_empty()
-    );
-    let replayed = target.enroll(enroll(registration)).await.unwrap();
-    assert!(matches!(replayed, ployz_core::Enrolled::Enrolled { .. }));
-    assert!(
-        republished().await.is_ok(),
-        "the row kept the Register runtime: {:?}",
-        capabilities().await
-    );
-    shutdown.cancel();
-    publisher.await.unwrap().unwrap();
-    server.abort();
-    drop(entry);
-    drop(target);
-    let _ = std::fs::remove_dir_all(entry_dir);
-    let _ = std::fs::remove_dir_all(target_dir);
-}
-
-async fn eventually<F, Fut>(mut done: F) -> Result<(), tokio::time::error::Elapsed>
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = bool>,
-{
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while !done().await {
-            // real-wait: polls the fake Cluster store over its HTTP API, which signals no
-            // row write.
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-    })
-    .await
+    assert_eq!(joiner.machine.record().machine(), before.machine());
+    assert_eq!(joiner.machine.record().phase(), before.phase());
+    assert_eq!(SealingKey::load(&joiner.dir).unwrap(), Some(key));
+    drop((entry, joiner.machine));
+    std::fs::remove_dir_all(entry_dir).unwrap();
+    std::fs::remove_dir_all(joiner.dir).unwrap();
 }
 
 struct Joiner {
@@ -925,25 +659,14 @@ struct Joiner {
 }
 
 async fn sealing_entry(prefix: &str) -> (LocalMachine, std::path::PathBuf, Joiner) {
-    let (replicated, _server) = fake_cluster::store().await;
-    let cluster = || {
-        Some((
-            replicated.clone(),
-            AdminClient::new("/no/such/ployz-admin.sock"),
-        ))
-    };
-    let (entry_dir, entry_store, founder) = open_entry(prefix);
-    replicated.publish_local_machine(&founder).await.unwrap();
-    let entry = LocalMachine::new(entry_store).with_cluster(cluster());
+    let (entry_dir, entry_store, _) = open_store(prefix);
+    let entry = LocalMachine::new(entry_store);
     let dir = std::env::temp_dir().join(format!("{prefix}-joiner-{}", MachineId::random()));
     let store = RecordOwner::spawn(LocalMachineStore::open(&dir).unwrap()).unwrap();
     let mut identity = request("joiner", store.record().wireguard_private_key.public_key());
     identity.machine_id = store.record().id();
     identity.waypost_key = store.record().waypost_key();
-    let machine = LocalMachine::new(store)
-        .with_cluster(cluster())
-        .with_empty_storage()
-        .await;
+    let machine = LocalMachine::new(store).with_empty_storage().await;
     (
         entry,
         entry_dir,
@@ -1061,12 +784,8 @@ async fn register_refuses_a_low_order_wireguard_key_instead_of_sealing_to_it() {
     );
 }
 
-#[test]
-fn enroll_refuses_a_second_founding_and_keeps_the_sealing_key() {
-    let data_dir =
-        std::env::temp_dir().join(format!("ployzd-enroll-refound-{}", MachineId::random()));
-    let mut store = LocalMachineStore::open(&data_dir).unwrap();
-    let found = |name: &str| ployz_core::EnrollRequest {
+fn found(name: &str) -> ployz_core::EnrollRequest {
+    ployz_core::EnrollRequest {
         role: ployz_core::EnrollAs::Founder {
             initial_policy: Default::default(),
             name: ployz_core::MachineName::parse(name).unwrap(),
@@ -1079,7 +798,45 @@ fn enroll_refuses_a_second_founding_and_keeps_the_sealing_key() {
         },
         wireguard_mtu: None,
         pinned: Default::default(),
+    }
+}
+
+#[tokio::test]
+async fn unavailable_recovery_enrollment_leaves_a_fresh_machine_unclaimed() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = RecordOwner::spawn(LocalMachineStore::open(dir.path()).unwrap()).unwrap();
+    let local = LocalMachine::new(owner);
+    let key = SealingKey::generate();
+    let recovery = ployz_core::RecoverySeed {
+        expected_public_key: key.public_key(),
+        backup: Some(ployzd_core::machine::local_machine::back_up(
+            &key,
+            &ployz_core::RecoveryCode::generate(),
+        )),
     };
+    let result = local
+        .enroll_for_recovery(ployz_core::EnrollForRecoveryRequest {
+            enroll: found("edge"),
+            recovery,
+        })
+        .await;
+    assert!(matches!(result, Err(LocalMachineError::Unavailable(_))));
+    drop(local);
+    let mut store = LocalMachineStore::open(dir.path()).unwrap();
+    assert_eq!(store.record().phase(), LocalMachinePhase::Uninitialized);
+    assert_eq!(SealingKey::load(dir.path()).unwrap(), None);
+    assert_eq!(store.enroll(found("edge")).unwrap(), EnrollPlan::Fresh(()));
+    assert_ne!(
+        SealingKey::load(dir.path()).unwrap().unwrap().public_key(),
+        key.public_key()
+    );
+}
+
+#[test]
+fn enroll_refuses_a_second_founding_and_keeps_the_sealing_key() {
+    let data_dir =
+        std::env::temp_dir().join(format!("ployzd-enroll-refound-{}", MachineId::random()));
+    let mut store = LocalMachineStore::open(&data_dir).unwrap();
     assert_eq!(store.enroll(found("edge")).unwrap(), EnrollPlan::Fresh(()));
     let founded = SealingKey::load(&data_dir)
         .unwrap()

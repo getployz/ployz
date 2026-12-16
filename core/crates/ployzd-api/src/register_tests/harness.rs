@@ -5,86 +5,44 @@ use ployz_core::{
 use tonic::Request;
 
 use crate::machine_api::MachineService;
-use ployzd_core::corrosion::{AdminClient, ReplicatedStore, fake_cluster};
 use ployzd_core::machine::{LocalMachine, LocalMachineError, LocalMachineStore, RecordOwner};
+use ployzd_core::owners::{MachineView, ViewedMachines};
 
-pub(super) async fn participating() -> (
-    LocalMachine,
-    ReplicatedStore,
-    Machine,
-    std::path::PathBuf,
-    tokio::task::JoinHandle<()>,
-) {
-    let (data_dir, store, founder) = open_entry("ployzd-register");
-    over_cluster(data_dir, store, founder).await
-}
-
-pub(super) async fn over_cluster(
-    data_dir: std::path::PathBuf,
-    store: RecordOwner,
-    founder: Machine,
-) -> (
-    LocalMachine,
-    ReplicatedStore,
-    Machine,
-    std::path::PathBuf,
-    tokio::task::JoinHandle<()>,
-) {
-    let (replicated, server) = fake_cluster::store().await;
-    replicated.publish_local_machine(&founder).await.unwrap();
-    let local = LocalMachine::new(store).with_cluster(Some((
-        replicated.clone(),
-        AdminClient::new("/no/such/ployz-admin.sock"),
-    )));
-    (local, replicated, founder, data_dir, server)
+pub(super) fn participating() -> (LocalMachine, Machine, std::path::PathBuf) {
+    let (dir, owner, founder) = open_store("ployzd-register");
+    (LocalMachine::new(owner), founder, dir)
 }
 
 pub(super) fn open_store(prefix: &str) -> (std::path::PathBuf, RecordOwner, Machine) {
-    let (data_dir, store, founder) = founded_store(prefix);
+    let data_dir = std::env::temp_dir().join(format!("{prefix}-{}", MachineId::random()));
+    let store = ployzd_core::machine::test_support::founder(&data_dir, "edge");
+    let founder = store.record().machine().unwrap().clone();
     (data_dir, RecordOwner::spawn(store).unwrap(), founder)
 }
 
-pub(super) fn open_entry(prefix: &str) -> (std::path::PathBuf, RecordOwner, Machine) {
-    let (data_dir, owner, founder) = open_store(prefix);
-    let _waypost = ployzd_core::machine::waypost::serve_test_directory(&owner);
-    (data_dir, owner, founder)
+pub(super) fn machine_service(owner: RecordOwner) -> MachineService {
+    let view = MachineView::fixed(ViewedMachines::from_assignments(&owner.record()));
+    MachineService::new(owner).with_machines(view)
 }
 
-/// A founder's store, not yet owned by a running record owner.
-pub(super) fn founded_store(prefix: &str) -> (std::path::PathBuf, LocalMachineStore, Machine) {
-    let data_dir = std::env::temp_dir().join(format!("{prefix}-{}", MachineId::random()));
-    let mut store = LocalMachineStore::open(&data_dir).unwrap();
-    store
-        .enroll(ployz_core::EnrollRequest {
-            role: ployz_core::EnrollAs::Founder {
-                initial_policy: Default::default(),
-                name: MachineName::parse("edge").unwrap(),
-                cluster_network: "10.210.0.0/16".parse().unwrap(),
-                public_ip: None,
-                advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.1:51820".parse().unwrap())],
-                grant: None,
-            },
-            wireguard_mtu: None,
-            pinned: Default::default(),
-        })
-        .unwrap();
-    let founder = store.record().machine().unwrap().clone();
-    (data_dir, store, founder)
+pub(super) fn with_profiles(entry: LocalMachine, profiles: Vec<Machine>) -> LocalMachine {
+    entry.with_machine_view(Some(MachineView::fixed(ViewedMachines::new(
+        profiles,
+        Vec::new(),
+    ))))
 }
 
-pub(super) fn machine_service(
-    store: RecordOwner,
-    replicated: ReplicatedStore,
-    port: Option<u16>,
-) -> MachineService {
-    let service = MachineService::with_cluster(
-        store,
-        Some((replicated, AdminClient::new("/no/such/ployz-admin.sock"))),
-    );
-    match port {
-        Some(port) => service.with_machine_api_port(port),
-        None => service,
-    }
+pub(super) async fn allocation(entry: &LocalMachine) -> Vec<Machine> {
+    entry
+        .list_machines(
+            None,
+            ployz_core::ListMachinesRequest::projected(ployz_core::ListedProjection::Allocation),
+        )
+        .await
+        .unwrap()
+        .enrollment
+        .unwrap()
+        .machines
 }
 
 pub(super) fn waypost_key() -> ployz_core::WaypostPublicKey {
@@ -245,58 +203,6 @@ pub(super) async fn register_published(
             ..request.clone()
         })
         .await
-}
-
-/// A join approval of `recipient`'s published row, admitted by `admitting` and signed by
-/// [`join_signer`], which `admitting` then trusts: what a person signs to share the Sealing
-/// Key with a Member that lacks it.
-pub(super) async fn approve_recipient(
-    admitting: &LocalMachine,
-    recipient: &Machine,
-) -> ployz_core::authority::Signed<ployz_core::authority::JoinApproval> {
-    use ployz_core::authority::{JoinApproval, Signed, Timestamp};
-    let signer = join_signer();
-    trust_device(admitting, &signer).await;
-    let cluster = ployzd_core::sealing_key::SealingKey::load(admitting.owner().data_dir())
-        .unwrap()
-        .expect("the admitting Machine holds the Sealing Key")
-        .public_key();
-    let network = admitting.cluster_network().unwrap();
-    let issued_at = Timestamp::now();
-    let body = JoinApproval {
-        cluster,
-        machine: recipient.into(),
-        network,
-        sealing_recipient: recipient.public_key,
-        devices: admitting.record().devices().collect(),
-        passkeys: Vec::new(),
-        admitting_machines: vec![admitting.record().id()],
-        bootstrap: vec![admitting.record().machine().unwrap().into()],
-        issued_at,
-        expires_at: issued_at.plus(60_000),
-        signer: ployz_core::authority::SignerKey::Device(signer.public().into()),
-        proposal: None,
-        grants: Vec::new(),
-    };
-    Signed::sign(&body, &signer).unwrap()
-}
-
-/// The row a Member that joined before enforcement was the only mode left in the store:
-/// no join approval, so only an activation's starting set could make it trusted.
-pub(super) async fn joined_before_activation(
-    replicated: &ReplicatedStore,
-    founder: &Machine,
-) -> Machine {
-    let late = Machine {
-        id: MachineId::random(),
-        name: MachineName::parse("late").unwrap(),
-        subnet: "10.210.4.0/24".parse().unwrap(),
-        public_key: WireGuardPublicKey([4; 32]),
-        waypost_key: waypost_key(),
-        ..founder.clone()
-    };
-    replicated.publish_local_machine(&late).await.unwrap();
-    late
 }
 
 pub(super) fn signed_bootstrap(

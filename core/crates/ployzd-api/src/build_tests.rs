@@ -11,6 +11,7 @@ use ployz_build::{
 use ployz_core::{MachineId, MachineRpcClient, OpaquePayload};
 use ployzd_core::build::*;
 use ployzd_core::machine::{LocalMachineStore, RecordOwner};
+use ployzd_core::owners::{MachineView, ViewedMachines};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -27,7 +28,6 @@ struct Fixture {
     shutdown: tokio_util::sync::CancellationToken,
     root: PathBuf,
     policy: HostPolicy,
-    cluster: tokio::task::JoinHandle<()>,
     local: ployzd_core::machine::LocalMachine,
     service: MachineService,
     machine: ployz_core::Machine,
@@ -96,18 +96,12 @@ impl Fixture {
             Some(dir) => runtime.with_sealing_key(dir),
             None => runtime,
         };
-        let (replicated, cluster) = ployzd_core::corrosion::fake_cluster::store().await;
-        replicated.publish_local_machine(&machine).await.unwrap();
+        let view = MachineView::fixed(ViewedMachines::from_assignments(store.record()));
         let store = RecordOwner::spawn(store).unwrap();
         let records = store.watch();
-        let mut service = MachineService::with_cluster(
-            store,
-            Some((
-                replicated,
-                ployzd_core::corrosion::AdminClient::new("/no/admin"),
-            )),
-        )
-        .with_optional_containers(Some(runtime));
+        let mut service = MachineService::new(store)
+            .with_machines(view)
+            .with_optional_containers(Some(runtime));
         let mut policy = HostPolicy {
             state_directory: root.clone(),
             docker: root.join("docker"),
@@ -134,7 +128,6 @@ impl Fixture {
             shutdown,
             root,
             policy,
-            cluster,
             local,
             service,
             machine,
@@ -147,12 +140,31 @@ impl Fixture {
     /// Trust a Device whose key also holds Cloud's slot, and serve this Machine to it as its
     /// own connection would: the Device and the `tcp://` address the CLI dials.
     async fn device_in_two_slots(&self) -> (ployz_core::DeviceKey, String) {
-        let device = self
-            .local
-            .owner()
-            .mutate(ployzd_core::machine::test_support::device_in_two_slots)
+        let console = self.local.clone().on_local_socket();
+        let capability = console
+            .set_management_client(ployz_core::SetManagementClientRequest::Set {
+                label: ployz_core::ManagementClientLabel::cloud(),
+            })
+            .await
+            .unwrap()
+            .capability
+            .unwrap();
+        let device = ployz_core::DeviceKey::from(
+            ployz_core::authority::Signer::from_seed(capability.client_secret()).public(),
+        );
+        console
+            .activate_management_client(device.into())
             .await
             .unwrap();
+        let spare = ployz_core::DeviceKey::from(
+            ployz_core::authority::Signer::from_seed(&[9; 32]).public(),
+        );
+        for key in [device, spare] {
+            console
+                .set_device(ployz_core::SetDeviceRequest::Approve { key })
+                .await
+                .unwrap();
+        }
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("tcp://{}", listener.local_addr().unwrap());
         tokio::spawn(
@@ -325,7 +337,6 @@ impl tower_service::Service<http::Uri> for LocalSocket {
 impl Drop for Fixture {
     fn drop(&mut self) {
         self.server.abort();
-        self.cluster.abort();
         let _ = fs::remove_dir_all(&self.root);
     }
 }
