@@ -1,14 +1,19 @@
-//! The serving input ployzd hands `ployzd dns`: `{run_dir}/dns.json`.
+//! The serving input ployzd hands `ployzd dns`: `{run_dir}/dns.json`, and the
+//! helper's own copy of the last one it admitted: `{run_dir}/dns/served.json`.
 //!
-//! The daemon replaces the whole file atomically and never edits it in place. The
-//! helper reads only this file and its own command line, never Docker, Waypost or
-//! the data directory, so it keeps answering from the last publication while the
-//! daemon is stopped.
+//! The daemon replaces the input atomically and never edits it in place; only the
+//! helper writes its copy, and it does so before serving or reporting a generation.
+//! The helper reads only these files and its own command line, never Docker,
+//! Waypost or the data directory, so it keeps answering from the last publication
+//! while the daemon is stopped, and a stale input cannot take it back to answers a
+//! newer generation withdrew.
 
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs::{self, DirBuilder, OpenOptions},
+    io::{self, Read as _},
     net::{Ipv4Addr, SocketAddrV4},
+    os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
 };
 
@@ -25,6 +30,11 @@ use crate::{
 };
 
 const FILE_NAME: &str = "dns.json";
+/// The only directory the helper's unit lets it write.
+const KEPT_DIR: &str = "dns";
+const KEPT_NAME: &str = "served.json";
+/// A larger file is refused unread.
+const MAX_BYTES: u64 = 64 << 20;
 
 /// The installation one helper serves: the unit names it on the command line, and
 /// the helper loads only publications made for it.
@@ -171,16 +181,39 @@ impl Publication {
     }
 }
 
-/// `dns.json` in one run directory.
+/// One publication file: the daemon's `dns.json` or the helper's kept copy.
 #[derive(Clone, Debug)]
 pub(super) struct PublicationFile {
     path: PathBuf,
+    mode: u32,
 }
 
 impl PublicationFile {
     pub(super) fn in_run_dir(run_dir: &Path) -> Self {
         Self {
             path: run_dir.join(FILE_NAME),
+            mode: 0o644,
+        }
+    }
+
+    /// The last publication the helper admitted, which it alone writes.
+    pub(super) fn kept_in(run_dir: &Path) -> Self {
+        Self {
+            path: run_dir.join(KEPT_DIR).join(KEPT_NAME),
+            mode: 0o600,
+        }
+    }
+
+    /// The directory holding the file.
+    pub(super) fn dir(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new("/"))
+    }
+
+    /// Create the directory, readable only by its owner, when it is missing.
+    pub(super) fn prepare_dir(&self) -> io::Result<()> {
+        match DirBuilder::new().mode(0o700).create(self.dir()) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
+            _ => Ok(()),
         }
     }
 
@@ -192,7 +225,7 @@ impl PublicationFile {
     /// Replace the file with `publication` in one rename.
     pub(super) fn write(&self, publication: &Publication) -> io::Result<()> {
         let bytes = serde_json::to_vec(publication)?;
-        atomic_write(&self.path, &bytes, 0o644)
+        atomic_write(&self.path, &bytes, self.mode)
     }
 
     pub(super) fn remove(&self) -> io::Result<()> {
@@ -206,13 +239,39 @@ impl PublicationFile {
         FileStamp::of(&self.path)
     }
 
-    /// The published file, `None` when it is absent.
+    /// The published file, `None` when it is absent. A symlink, a file another
+    /// user owns or others can write, or one over [`MAX_BYTES`] is an error.
     pub(super) fn read(&self) -> io::Result<Option<Publication>> {
-        let bytes = match fs::read(&self.path) {
-            Ok(bytes) => bytes,
+        let file = match OpenOptions::new()
+            .read(true)
+            .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+            .open(&self.path)
+        {
+            Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
+        let metadata = file.metadata()?;
+        if !metadata.is_file()
+            || metadata.uid() != rustix::process::geteuid().as_raw()
+            || metadata.mode() & 0o022 != 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} is not a file only this user can write",
+                    self.path.display()
+                ),
+            ));
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is over {MAX_BYTES} bytes", self.path.display()),
+            ));
+        }
         serde_json::from_slice(&bytes)
             .map(Some)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))

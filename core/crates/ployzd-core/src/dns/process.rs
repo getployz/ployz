@@ -39,7 +39,7 @@ pub async fn serve(run_dir: &Path, binding: Binding, upstreams: &[SocketAddr]) -
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
     let answers = Answers::unloaded(binding.subnet.into());
-    let mut follower = Follower::new(PublicationFile::in_run_dir(run_dir), binding);
+    let mut follower = Follower::new(run_dir, binding, &answers);
     follower.check(&answers);
     let listen = binding.listen();
     let (udp, tcp) = loop {
@@ -125,17 +125,37 @@ pub(super) fn bind(
 /// Loads each new publication for one binding into the answers.
 pub(super) struct Follower {
     file: PublicationFile,
+    kept: PublicationFile,
     binding: Binding,
     seen: Option<FileStamp>,
 }
 
 impl Follower {
-    pub(super) fn new(file: PublicationFile, binding: Binding) -> Self {
-        Self {
-            file,
+    /// A follower serving what an earlier helper for `binding` kept, so an input
+    /// older than that generation is refused. Another installation's copy goes.
+    pub(super) fn new(run_dir: &Path, binding: Binding, answers: &Answers) -> Self {
+        let follower = Self {
+            file: PublicationFile::in_run_dir(run_dir),
+            kept: PublicationFile::kept_in(run_dir),
             binding,
             seen: None,
+        };
+        match follower.kept.read() {
+            Ok(Some(kept)) if kept.binding == binding => match answers.install(&kept) {
+                Ok(()) => status(&format!("serving kept generation {}", kept.generation)),
+                Err(error) => eprintln!("Internal DNS did not load its kept answers: {error}"),
+            },
+            Ok(Some(_)) => {
+                if let Err(error) = follower.kept.remove() {
+                    eprintln!(
+                        "Internal DNS could not discard another installation's answers: {error}"
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("Internal DNS ignores its unreadable kept answers: {error}"),
         }
+        follower
     }
 
     /// Read the file when it changed and serve it when it is admitted. Nothing
@@ -161,10 +181,21 @@ impl Follower {
             Admission::Refused(refused) => {
                 eprintln!("Internal DNS refused a publication: {refused}");
             }
-            Admission::Load => match answers.install(&publication) {
-                Ok(()) => status(&format!("serving generation {}", publication.generation)),
-                Err(error) => eprintln!("Internal DNS did not load a publication: {error}"),
-            },
+            Admission::Load => {
+                // Kept before served, so a generation the daemon saw confirmed
+                // outlives a restart beside a stale input.
+                let loaded = self
+                    .kept
+                    .write(&publication)
+                    .and_then(|()| answers.install(&publication));
+                match loaded {
+                    Ok(()) => status(&format!("serving generation {}", publication.generation)),
+                    Err(error) => {
+                        self.seen = None;
+                        eprintln!("Internal DNS did not load a publication: {error}");
+                    }
+                }
+            }
         }
     }
 }

@@ -40,6 +40,8 @@ struct Inner {
     upstreams: Vec<SocketAddr>,
     exe: InstalledExe,
     file: PublicationFile,
+    /// The helper's own copy of what it last admitted, which it alone writes.
+    kept: PublicationFile,
     /// Where the helper listens, when not the Machine gateway. Tests only.
     listen: Option<SocketAddrV4>,
     state: Mutex<State>,
@@ -56,7 +58,8 @@ struct State {
 impl DnsService {
     /// Converge the helper onto `record` once; idempotent. A publication left by
     /// an earlier daemon for this installation keeps serving until the next
-    /// [`DnsService::publish`]; one for another installation is removed.
+    /// [`DnsService::publish`]; one for another installation is removed. A
+    /// Machine without assignments, disputed or removed, withdraws every answer.
     ///
     /// # Errors
     ///
@@ -70,7 +73,7 @@ impl DnsService {
         record: &LocalMachineRecord,
     ) -> io::Result<Self> {
         let service = Self::new(supervision, run_dir, socket, upstreams, None)?;
-        service.converge(Binding::of(record)).await?;
+        service.follow(record).await?;
         Ok(service)
     }
 
@@ -88,6 +91,7 @@ impl DnsService {
                 upstreams,
                 exe: InstalledExe::current()?,
                 file: PublicationFile::in_run_dir(run_dir),
+                kept: PublicationFile::kept_in(run_dir),
                 listen,
                 state: Mutex::new(State::default()),
             }),
@@ -114,7 +118,7 @@ impl DnsService {
                 () = shutdown.cancelled() => return Ok(()),
             }
             let record = records.borrow_and_update().clone();
-            self.converge(Binding::of(&record)).await?;
+            self.follow(&record).await?;
         }
     }
 
@@ -135,7 +139,7 @@ impl DnsService {
     /// copies the caller already chose to route, the same ones Caddy gets; a row
     /// served before and absent here is withdrawn. Answers equal to the last
     /// publication write nothing. A record that does not participate publishes
-    /// nothing.
+    /// nothing; one without assignments publishes no answers.
     ///
     /// # Errors
     ///
@@ -151,7 +155,12 @@ impl DnsService {
         let Some(binding) = Binding::of(record) else {
             return Ok(());
         };
-        self.publish_table(binding, Table::of(observations, routes, cluster))
+        let table = if record.assignments().is_empty() {
+            Table::default()
+        } else {
+            Table::of(observations, routes, cluster)
+        };
+        self.publish_table(binding, table)
     }
 
     pub(super) fn publish_table(&self, binding: Binding, table: Table) -> io::Result<()> {
@@ -208,15 +217,30 @@ impl DnsService {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Converge onto `record`, withdrawing every answer, a kept generation
+    /// included, once it shows the Machine lost its assignments.
+    pub(super) async fn follow(&self, record: &LocalMachineRecord) -> io::Result<()> {
+        let binding = Binding::of(record);
+        self.converge(binding).await?;
+        match binding {
+            Some(binding) if record.assignments().is_empty() => {
+                self.publish_table(binding, Table::default())
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub(super) async fn converge(&self, binding: Option<Binding>) -> io::Result<()> {
         let Some(binding) = binding else {
             if self.inner.supervision == UnitSupervision::Systemd {
                 self.unit(None)?.retire().await?;
             }
             self.inner.file.remove()?;
+            self.inner.kept.remove()?;
             *self.state() = State::default();
             return Ok(());
         };
+        self.inner.kept.prepare_dir()?;
         if self.state().binding != Some(binding) {
             let floor = self.floor(binding).await?;
             *self.state() = State {
@@ -239,8 +263,8 @@ impl DnsService {
         Ok(())
     }
 
-    /// The highest generation already published or served for `binding`, so the
-    /// next one is never refused as older. Another installation's file goes.
+    /// The highest generation already published, kept or served for `binding`, so
+    /// the next one is never refused as older. Another installation's file goes.
     async fn floor(&self, binding: Binding) -> io::Result<u64> {
         let written = match self.inner.file.read() {
             Ok(Some(publication)) if publication.binding == binding => publication.generation,
@@ -254,11 +278,19 @@ impl DnsService {
                 0
             }
         };
+        let kept = match self.inner.kept.read() {
+            Ok(Some(kept)) if kept.binding == binding => kept.generation,
+            Ok(_) => 0,
+            Err(error) => {
+                eprintln!("Internal DNS ignores the helper's unreadable answers: {error}");
+                0
+            }
+        };
         let served = match served_at(self.listen(binding).into(), EVIDENCE_BOUND).await {
             Some((served_binding, generation)) if served_binding == binding => generation,
             _ => 0,
         };
-        Ok(written.max(served))
+        Ok(written.max(kept).max(served))
     }
 
     /// The unit for `binding`, kept on the binary this daemon started from.
@@ -272,6 +304,7 @@ impl DnsService {
             unit_text(
                 own.path(),
                 &self.inner.socket,
+                self.inner.kept.dir(),
                 binding,
                 &self.inner.upstreams,
             )
@@ -283,7 +316,13 @@ impl DnsService {
 /// `FileDescriptorStoreMax` stays at the value earlier units set, though nothing is
 /// stored: systemd 255 aborts when a reload lowers it under a running unit
 /// (systemd/systemd#35288).
-fn unit_text(exe: &Path, socket: &Path, binding: Binding, upstreams: &[SocketAddr]) -> String {
+fn unit_text(
+    exe: &Path,
+    socket: &Path,
+    kept: &Path,
+    binding: Binding,
+    upstreams: &[SocketAddr],
+) -> String {
     let upstreams: String = upstreams
         .iter()
         .map(|upstream| format!(" --upstream {upstream}"))
@@ -303,6 +342,7 @@ FileDescriptorStoreMax=4
 TimeoutStopSec=10
 NoNewPrivileges=true
 ProtectSystem=strict
+ReadWritePaths={kept}
 ProtectHome=true
 PrivateTmp=true
 ProtectControlGroups=true
@@ -313,6 +353,7 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_DAC_OVERRIDE
 ",
         exe = exe.display(),
         socket = socket.display(),
+        kept = kept.display(),
         machine = binding.machine,
         subnet = binding.subnet,
     )

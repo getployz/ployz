@@ -14,7 +14,9 @@ use hickory_server::{
         rr::{Name, RecordType},
     },
 };
-use ployz_core::{ContainerKind, HealthObservation, MachineId, ServiceId, ServiceName};
+use ployz_core::{
+    ContainerKind, HealthObservation, MachineId, ProxyRoutes, ServiceId, ServiceName,
+};
 use tokio::net::UdpSocket;
 
 use super::{SUBNET, addresses_of, binding, observation, running, unfiltered_table};
@@ -26,6 +28,7 @@ use crate::{
         publication::{Admission, Binding, Publication, PublicationFile, Refused, Table},
         service::DnsService,
     },
+    machine::test_support::founder,
     runtime_unit::UnitSupervision,
 };
 
@@ -42,7 +45,7 @@ impl Helper {
     fn start(listen: SocketAddrV4, run_dir: &Path) -> Self {
         let (udp, tcp) = bind(listen).unwrap();
         let answers = Answers::unloaded(SUBNET.parse().unwrap());
-        let mut follower = Follower::new(PublicationFile::in_run_dir(run_dir), binding());
+        let mut follower = Follower::new(run_dir, binding(), &answers);
         follower.check(&answers);
         let server = serve_on(udp, tcp, answers.clone(), Upstreams::fixed(Vec::new())).unwrap();
         Self {
@@ -94,10 +97,9 @@ async fn ask(listen: SocketAddrV4, name: &str) -> Message {
 
 async fn api_answers(listen: SocketAddrV4) -> (ResponseCode, Vec<Ipv4Addr>) {
     let response = ask(listen, API).await;
-    (
-        response.metadata.response_code,
-        addresses_of(response.answers),
-    )
+    let mut addresses = addresses_of(response.answers);
+    addresses.sort();
+    (response.metadata.response_code, addresses)
 }
 
 /// A loopback port free for both UDP and TCP.
@@ -208,10 +210,213 @@ async fn the_helper_serves_the_last_admitted_publication_through_stops_and_resta
         .unwrap();
     assert!(!file.path().exists());
 
-    // Restarted with nothing trusted, it routes nothing.
+    // Restarted, it serves the answers it kept, not the removed input.
     let helper = Helper::start(listen, run_dir);
-    assert_eq!(api_answers(listen).await, servfail);
+    assert_eq!(api_answers(listen).await, nxdomain);
     helper.stop().await;
+}
+
+fn two_copy_table(copies: &[(u8, char, [u8; 4])]) -> Table {
+    let observations: Vec<_> = copies
+        .iter()
+        .map(|&(suffix, machine, address)| {
+            observation(
+                suffix,
+                &MachineId::parse(machine.to_string().repeat(32)).unwrap(),
+                &ServiceId::parse("b".repeat(32)).unwrap(),
+                &ServiceName::parse("api").unwrap(),
+                ContainerKind::ServiceContainer,
+                running(HealthObservation::Healthy),
+                Some(address),
+            )
+        })
+        .collect();
+    unfiltered_table(&observations)
+}
+
+#[tokio::test]
+async fn a_helper_restarted_alone_keeps_a_confirmed_withdrawal_over_a_stale_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let run_dir = dir.path();
+    let listen = free_loopback();
+    let local = [10, 210, 1, 2];
+    let remote = [10, 210, 2, 3];
+    let withdrawn = [10, 210, 2, 4];
+    let wide = two_copy_table(&[(1, 'a', local), (2, 'c', remote), (3, 'c', withdrawn)]);
+    let narrow = two_copy_table(&[(1, 'a', local), (2, 'c', remote)]);
+    let last_good = (
+        ResponseCode::NoError,
+        vec![Ipv4Addr::from(local), Ipv4Addr::from(remote)],
+    );
+
+    let mut helper = Helper::start(listen, run_dir);
+    let publisher = daemon(run_dir, listen);
+    publisher.converge(Some(binding())).await.unwrap();
+    publisher.publish_table(binding(), wide.clone()).unwrap();
+    helper.poll();
+    assert!(publisher.confirmed().await);
+    let file = PublicationFile::in_run_dir(run_dir);
+    let stale = file.read().unwrap().unwrap();
+    publisher.publish_table(binding(), narrow).unwrap();
+    helper.poll();
+    assert!(
+        publisher.confirmed().await,
+        "the narrower generation is confirmed"
+    );
+    assert_eq!(api_answers(listen).await, last_good);
+
+    // Both stop, the input goes back to the previous generation, and only the
+    // helper comes back.
+    drop(publisher);
+    helper.stop().await;
+    file.write(&stale).unwrap();
+    let helper = Helper::start(listen, run_dir);
+    assert_eq!(api_answers(listen).await, last_good);
+    assert_eq!(
+        served_at(listen.into(), Duration::from_secs(2)).await,
+        Some((binding(), 2))
+    );
+
+    // A daemon starting while the helper is down continues past what the helper
+    // kept, not past the stale input, so its next generation loads.
+    helper.stop().await;
+    let publisher = daemon(run_dir, listen);
+    publisher.converge(Some(binding())).await.unwrap();
+    publisher.publish_table(binding(), wide).unwrap();
+    let mut helper = Helper::start(listen, run_dir);
+    helper.poll();
+    assert!(publisher.confirmed().await);
+    assert_eq!(api_answers(listen).await.1.len(), 3);
+
+    // A reset clears what the helper kept: restarted, it routes nothing.
+    helper.stop().await;
+    publisher.converge(None).await.unwrap();
+    let helper = Helper::start(listen, run_dir);
+    assert_eq!(
+        api_answers(listen).await,
+        (ResponseCode::ServFail, Vec::new())
+    );
+    helper.stop().await;
+}
+
+#[tokio::test]
+async fn a_machine_that_loses_its_assignments_withdraws_kept_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let run_dir = dir.path();
+    let listen = free_loopback();
+    let store = founder(&run_dir.join("data"), "edge");
+    let mut record = store.record().clone();
+    let own = Binding::of(&record).unwrap();
+    let table = |address| {
+        unfiltered_table(&[observation(
+            1,
+            &own.machine,
+            &ServiceId::parse("b".repeat(32)).unwrap(),
+            &ServiceName::parse("api").unwrap(),
+            ContainerKind::ServiceContainer,
+            running(HealthObservation::Healthy),
+            Some(address),
+        )])
+    };
+    let answers = Answers::unloaded(own.subnet.into());
+    let follower = |answers: &Answers| Follower::new(run_dir, own, answers);
+    let (udp, tcp) = bind(listen).unwrap();
+    let mut helper = follower(&answers);
+    let server = serve_on(udp, tcp, answers.clone(), Upstreams::fixed(Vec::new())).unwrap();
+    let stop = |mut server: Server<Handler>| async move {
+        server.shutdown_gracefully().await.unwrap();
+    };
+
+    let publisher = daemon(run_dir, listen);
+    publisher.follow(&record).await.unwrap();
+    publisher
+        .publish_table(own, table([10, 210, 1, 2]))
+        .unwrap();
+    helper.check(&answers);
+    assert!(publisher.confirmed().await);
+    let stale = PublicationFile::in_run_dir(run_dir)
+        .read()
+        .unwrap()
+        .unwrap();
+
+    // Disputed or removed: the next record withdraws every answer, and later
+    // routes the caller still hands over publish none.
+    record.set_assignments_for_test(Vec::new());
+    publisher.follow(&record).await.unwrap();
+    helper.check(&answers);
+    assert!(publisher.confirmed().await);
+    assert_eq!(
+        api_answers(listen).await,
+        (ResponseCode::NXDomain, Vec::new())
+    );
+    publisher
+        .publish(&record, &[], &ProxyRoutes::default(), None)
+        .unwrap();
+
+    // A daemon stop preserves the withdrawal through a helper restart beside the
+    // stale input.
+    publisher.stopping(false).await;
+    drop(publisher);
+    stop(server).await;
+    PublicationFile::in_run_dir(run_dir).write(&stale).unwrap();
+    let answers = Answers::unloaded(own.subnet.into());
+    let (udp, tcp) = bind(listen).unwrap();
+    let mut helper = follower(&answers);
+    helper.check(&answers);
+    let server = serve_on(udp, tcp, answers.clone(), Upstreams::fixed(Vec::new())).unwrap();
+    assert_eq!(
+        api_answers(listen).await,
+        (ResponseCode::NXDomain, Vec::new())
+    );
+    stop(server).await;
+}
+
+#[tokio::test]
+async fn a_helper_discards_answers_another_installation_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let run_dir = dir.path();
+    let listen = free_loopback();
+    let kept = PublicationFile::kept_in(run_dir);
+    kept.prepare_dir().unwrap();
+    kept.write(&Publication {
+        binding: other_binding(),
+        generation: 9,
+        table: api_table(),
+    })
+    .unwrap();
+    let helper = Helper::start(listen, run_dir);
+    assert_eq!(
+        api_answers(listen).await,
+        (ResponseCode::ServFail, Vec::new())
+    );
+    assert_eq!(kept.read().unwrap(), None);
+    helper.stop().await;
+}
+
+#[test]
+fn a_publication_file_is_read_only_when_no_one_else_can_change_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = PublicationFile::in_run_dir(dir.path());
+    let publication = Publication {
+        binding: binding(),
+        generation: 1,
+        table: Table::default(),
+    };
+    file.write(&publication).unwrap();
+    std::fs::set_permissions(file.path(), std::fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(file.read().is_err(), "others can write it");
+
+    let target = dir.path().join("elsewhere.json");
+    std::fs::rename(file.path(), &target).unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::os::unix::fs::symlink(&target, file.path()).unwrap();
+    assert!(file.read().is_err(), "a symlink");
+
+    std::fs::remove_file(file.path()).unwrap();
+    std::fs::write(file.path(), vec![b' '; (64 << 20) + 1]).unwrap();
+    assert!(file.read().is_err(), "over the size bound");
 }
 
 #[test]
