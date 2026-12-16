@@ -67,7 +67,7 @@ impl ViewedMachines {
                     .zip(next.get(id))
                     .is_some_and(|(a, b)| Member::from(a) == Member::from(b))
             };
-            heard.private.retain(unchanged);
+            heard.service_paths.retain(|id, _| unchanged(id));
             heard.answered.retain(|id| {
                 unchanged(id)
                     && next.announced.get(id).map(|r| r.subscription)
@@ -259,7 +259,7 @@ pub(super) async fn run(
         heard_tx,
         runtime_probe::PROBE_INTERVAL,
         |address| dialer.answers(address),
-        crate::network::private_paths,
+        crate::network::service_paths,
     );
     tokio::pin!(probe);
     let mut retry = tokio::time::interval(Duration::from_secs(2));
@@ -277,7 +277,7 @@ pub(super) async fn run(
                     hearing.borrow_and_update();
                     let entry = local.record().id();
                     targets.send_replace(view.observations.iter().filter(|m| m.id != entry)
-                        .map(|m| (m.id, m.management_address())).collect());
+                        .map(runtime_probe::Peer::from).collect());
                 }
             }
             Ok(()) = hearing.changed() => view.heard = hearing.borrow_and_update().clone(),
@@ -385,20 +385,20 @@ mod tests {
         let peer = ApprovingCluster::new(1).admitting;
         let (mut current, scans) = announce(&peer, 1);
         current.heard.answered.push(peer.id);
-        current.heard.private.push(peer.id);
+        current.heard.service_paths.insert(peer.id, true);
         let first = current.request(&peer).unwrap();
         assert!(current.install(first, scans.clone()));
         let (next, _) = announce(&peer, 2);
         assert!(current.reconcile(next));
         assert!(current.heard.answered.is_empty());
-        assert_eq!(current.heard.private, [peer.id]);
+        assert_eq!(current.heard.service_paths.get(&peer.id), Some(&true));
         assert!(!current.containers(&peer).1);
         let read = current.request(&peer).unwrap();
         assert!(current.install(read, scans));
         assert!(current.containers(&peer).1);
         assert!(!current.volumes(&peer).1);
         assert!(current.reconcile(ViewedMachines::new(vec![], vec![])));
-        assert!(current.heard.private.is_empty());
+        assert!(current.heard.service_paths.is_empty());
         assert!(!current.containers(&peer).1);
     }
 }

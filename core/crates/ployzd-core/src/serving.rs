@@ -4,6 +4,7 @@ use std::{collections::BTreeSet, io, sync::Arc, time::Duration};
 
 use ployz_core::{ContainerObservation, Region, Routed, service_containers};
 use ployz_decide::caddy_load::{ProxyProof, RouteEvidence, confirmed};
+use ployz_decide::owner::{self, Route};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -221,16 +222,21 @@ impl Serving {
             complete &= collisions.is_empty();
             for machine in &machines.observations {
                 let (rows, known) = view.containers(machine);
-                if !known || (machine.id == own.id && Some(rows) != inspected) {
-                    stale.insert(machine.id);
-                }
-                if machine.id != own.id && !view.heard.private.contains(&machine.id) {
-                    missing.insert(machine.id);
-                    if !view.heard.unanswered.contains(&machine.id) {
+                let here = machine.id == own.id;
+                let path = if here {
+                    Some(true)
+                } else {
+                    view.heard.service_paths.get(&machine.id).copied()
+                };
+                match owner::route(known && (!here || Some(rows) == inspected), path) {
+                    Route::Current => {}
+                    Route::Stale => {
                         pending.insert(machine.id);
+                        stale.insert(machine.id);
                     }
-                } else if stale.contains(&machine.id) {
-                    pending.insert(machine.id);
+                    Route::Unreachable => {
+                        missing.insert(machine.id);
+                    }
                 }
                 observations.extend(
                     rows.iter()

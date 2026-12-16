@@ -80,7 +80,7 @@ fn sample(record: &LocalMachineRecord, peer: &Machine) -> Sample {
         vec![],
     );
     let heard = runtime_probe::Heard {
-        private: vec![],
+        service_paths: Default::default(),
         answered: vec![peer.id],
         unanswered: vec![],
     };
@@ -166,7 +166,7 @@ fn a_malformed_profile_restricts_the_assignment_until_repair_or_verified_removal
         &record,
         Some(&malformed),
         &runtime_probe::Heard {
-            private: vec![],
+            service_paths: Default::default(),
             answered: vec![peer.id],
             unanswered: vec![],
         },
@@ -220,7 +220,7 @@ fn compact_rows_keep_the_signed_join_date_and_a_silent_daemon_is_unknown() {
         &record,
         Some(&profiles),
         &runtime_probe::Heard {
-            private: vec![],
+            service_paths: Default::default(),
             answered: vec![],
             unanswered: vec![peer.id],
         },
@@ -280,31 +280,36 @@ async fn a_withdrawal_while_the_reader_is_blocked_prevents_a_stale_ready() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_first_missed_probe_stops_inviting_calls_before_naming_a_peer_unanswered() {
+async fn runtime_invitations_and_service_paths_follow_their_own_replies() {
     use std::{
         sync::atomic::{AtomicBool, Ordering},
         time::Duration,
     };
 
     let (record, peer) = cluster();
-    let (_hold, peers) = tokio::sync::watch::channel(vec![(peer.id, peer.management_address())]);
+    let (_hold, peers) = tokio::sync::watch::channel(vec![runtime_probe::Peer::from(&peer)]);
     let (publish, mut heard) = tokio::sync::watch::channel(runtime_probe::Heard::default());
     let responding = AtomicBool::new(true);
+    let services = AtomicBool::new(true);
     let probes = runtime_probe::probe_peers(
         peers,
         publish,
         Duration::from_secs(5),
         |_| async { responding.load(Ordering::Relaxed) },
-        async |_| vec![peer.id],
+        async |gateways| {
+            assert_eq!(gateways, [(peer.id, peer.subnet.gateway().0)]);
+            vec![(peer.id, services.load(Ordering::Relaxed))]
+        },
     );
     let check = async {
         let profiles = ViewedMachines::new(record.assignments().to_vec(), vec![]);
         let mut sample = sample(&record, &peer);
         let mut rows = RuntimeRows::new();
-        for answered in [true, false] {
+        for (answered, reachable) in [(true, true), (true, false), (false, true)] {
+            services.store(reachable, Ordering::Relaxed);
             responding.store(answered, Ordering::Relaxed);
             heard.changed().await.unwrap();
-            assert!(heard.borrow().private.contains(&peer.id));
+            assert_eq!(heard.borrow().service_paths.get(&peer.id), Some(&reachable));
             sample.ops = machine_rows(&record, Some(&profiles), &heard.borrow_and_update());
             sample.changes(&mut rows).unwrap();
             let row = machine_row(&rows, &peer.id);

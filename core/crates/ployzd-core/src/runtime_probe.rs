@@ -1,8 +1,8 @@
-//! The owner feed shares one private daemon probe across its readers.
+//! The owner feed probes the daemon and the private service path independently.
 //! A missed round immediately loses positive evidence. Repeated misses name the
 //! peer unanswered, without inferring that it left the Cluster.
 
-use std::{collections::BTreeMap, future::Future, time::Duration};
+use std::{collections::BTreeMap, future::Future, net::Ipv4Addr, time::Duration};
 
 use ployz_core::{DescribeContractRequest, MachineId, MachineRpcClient, ManagementAddress, op};
 use tokio::{sync::watch, time::Instant};
@@ -21,6 +21,23 @@ const STAGGER: Duration = Duration::from_millis(250);
 /// How long the dialer keeps a channel no probe asks for, as when its peer left the list.
 const CHANNEL_IDLE: Duration = Duration::from_secs(60);
 
+#[derive(Clone, Copy)]
+pub(crate) struct Peer {
+    pub id: MachineId,
+    pub management: ManagementAddress,
+    pub gateway: Ipv4Addr,
+}
+
+impl From<&ployz_core::Machine> for Peer {
+    fn from(machine: &ployz_core::Machine) -> Self {
+        Self {
+            id: machine.id,
+            management: machine.management_address(),
+            gateway: machine.subnet.gateway().0,
+        }
+    }
+}
+
 /// Each probed peer's address and its run of counted misses.
 #[derive(Default)]
 pub(crate) struct Misses(BTreeMap<MachineId, Run>);
@@ -37,8 +54,8 @@ struct Run {
 pub(crate) struct Heard {
     pub answered: Vec<MachineId>,
     pub unanswered: Vec<MachineId>,
-    /// A reply over WireGuard, including a kernel reply while the daemon is stopped.
-    pub private: Vec<MachineId>,
+    /// Replies and timeouts on the assigned service subnets. No entry means unknown.
+    pub service_paths: BTreeMap<MachineId, bool>,
 }
 
 impl Misses {
@@ -77,7 +94,7 @@ impl Misses {
             .filter_map(|(id, _, ok)| ok.then_some(*id))
             .collect();
         Heard {
-            private: answered.clone(),
+            service_paths: BTreeMap::new(),
             answered,
             unanswered: self
                 .0
@@ -91,11 +108,11 @@ impl Misses {
 /// Probe the peers `peers` names every `PROBE_INTERVAL`, publishing what the probes heard
 /// on `heard` each round. Runs until dropped.
 pub(crate) async fn probe_peers<P, F>(
-    mut peers: watch::Receiver<Vec<(MachineId, ManagementAddress)>>,
+    mut peers: watch::Receiver<Vec<Peer>>,
     heard: watch::Sender<Heard>,
     interval: Duration,
     answers: P,
-    paths: impl AsyncFn(Vec<(MachineId, ManagementAddress)>) -> Vec<MachineId>,
+    paths: impl AsyncFn(Vec<(MachineId, Ipv4Addr)>) -> Vec<(MachineId, bool)>,
 ) where
     P: Fn(ManagementAddress) -> F,
     F: Future<Output = bool>,
@@ -115,27 +132,23 @@ pub(crate) async fn probe_peers<P, F>(
         };
         let round = peers.borrow_and_update().clone();
         let peers_in_round = u32::try_from(round.len()).unwrap_or(u32::MAX);
-        let replies = futures_util::future::join_all(round.iter().zip(0_u32..).map(
-            |((machine, address), place)| {
+        let management =
+            futures_util::future::join_all(round.iter().zip(0_u32..).map(|(peer, place)| {
                 let start = STAGGER * place / peers_in_round;
-                let reply = answers(*address);
+                let reply = answers(peer.management);
                 async move {
                     tokio::time::sleep(start).await;
-                    (*machine, *address, reply.await)
+                    (peer.id, peer.management, reply.await)
                 }
-            },
-        ))
-        .await;
-        let mut now = misses.round(&replies, at, interval);
-        let silent = replies
-            .into_iter()
-            .filter_map(|(id, address, ok)| (!ok).then_some((id, address)))
-            .collect();
-        now.private.extend(paths(silent).await);
+            }));
+        let services = paths(round.iter().map(|peer| (peer.id, peer.gateway)).collect());
+        let (replies, service_paths) = tokio::join!(management, services);
         if peers.has_changed().unwrap_or(true) {
             misses = Misses::default();
             continue;
         }
+        let mut now = misses.round(&replies, at, interval);
+        now.service_paths = service_paths.into_iter().collect();
         heard.send_replace(now);
     }
 }
