@@ -17,10 +17,11 @@ use ployz_core::{
 use tower::ServiceExt as _;
 
 use super::{
-    APP_COOKIES_WITHOUT_LOGIN_HEADER, Authority, CLOCK_SKEW_MILLIS, CookieMac, Gate, HOST_HEADER,
-    LOGIN_HEADER, REQUEST_HEADER, Refused, SignInRefused, URI_HEADER, USER_HEADER,
+    APP_COOKIES_WITHOUT_LOGIN_HEADER, Authority, CLOCK_SKEW_MILLIS, CookieMac, Gate, HEALTH_HEADER,
+    HOST_HEADER, LOGIN_HEADER, METHOD_HEADER, PassMac, REQUEST_HEADER, Refused, SignInRefused,
+    UPTIME_PASS_HEADER, URI_HEADER, USER_HEADER,
     cookie::{NAME, Pass, SignedIn},
-    router,
+    mint_uptime_pass, router,
 };
 use crate::{machine::local_machine::rule_grant::tests as passkeys, sealing_key::SealingKey};
 
@@ -41,6 +42,10 @@ impl Authority for Server {
 
     fn cookie_mac(&self) -> Option<CookieMac> {
         Some(self.mac.clone())
+    }
+
+    fn uptime_mac(&self) -> Option<PassMac> {
+        Some(uptime(1))
     }
 
     fn now(&self) -> Timestamp {
@@ -82,6 +87,10 @@ fn host(name: &str) -> IngressHost {
 
 fn mac(seed: u8) -> CookieMac {
     SealingKey::from_secret([seed; 32]).login_cookie()
+}
+
+fn uptime(seed: u8) -> PassMac {
+    SealingKey::from_secret([seed; 32]).uptime_pass()
 }
 
 fn trusting(device: bool, passkey: bool) -> TrustedKeys {
@@ -418,4 +427,43 @@ async fn the_check_refuses_ambiguous_paths_and_forged_users_even_on_open_paths()
         ),
         "{body}"
     );
+}
+
+#[tokio::test]
+async fn ployz_uptime_gets_through_only_to_the_health_path_with_its_hosts_pass() {
+    let gate = router(server(trusting(true, true)));
+    let all = login(&["/webhook/*"], Some("X-WEBAUTH-USER"));
+    let pass = mint_uptime_pass(&uptime(1), &host(HOST));
+    let probe = |method: &str, uri: &str, health: Option<&str>, pass: &str| {
+        let request = check(uri, &all)
+            .header(METHOD_HEADER, method)
+            .header(UPTIME_PASS_HEADER, pass);
+        match health {
+            Some(health) => request.header(HEALTH_HEADER, URL_SAFE_NO_PAD.encode(health)),
+            None => request,
+        }
+        .body(Body::empty())
+        .unwrap()
+    };
+    for method in ["GET", "HEAD"] {
+        let response = send(&gate, probe(method, "/api/health?full=1", Some("/api/health?full=1"), &pass)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{method}");
+        assert_eq!(header_of(&response, USER_HEADER), None);
+    }
+    let elsewhere = mint_uptime_pass(&uptime(1), &host("adminer.acme.com"));
+    let other_cluster = mint_uptime_pass(&uptime(2), &host(HOST));
+    for (method, uri, health, presented) in [
+        ("POST", "/api/health?full=1", Some("/api/health?full=1"), pass.as_str()),
+        ("GET", "/admin", Some("/api/health?full=1"), &pass),
+        ("GET", "/api/health", Some("/api/health?full=1"), &pass),
+        ("GET", "/api/health?full=1&x=1", Some("/api/health?full=1"), &pass),
+        ("GET", "/api/health?full=1", None, &pass),
+        ("GET", "/api/health?full=1", Some("/api/health?full=1"), &elsewhere),
+        ("GET", "/api/health?full=1", Some("/api/health?full=1"), &other_cluster),
+        ("GET", "/api/health?full=1", Some("/api/health?full=1"), &pass[..pass.len() - 2]),
+        ("GET", "/api/health?full=1", Some("/api/health?full=1"), ""),
+    ] {
+        let response = send(&gate, probe(method, uri, health, presented)).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{method} {uri} {health:?}");
+    }
 }

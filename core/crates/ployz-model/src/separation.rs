@@ -70,6 +70,11 @@ pub const LOGIN_COOKIE_KEY: &[u8] = b"ployz-login-cookie-key-v1";
 /// What a Ployz login cookie's MAC input starts with.
 pub const LOGIN_COOKIE: &[u8] = b"ployz-login-cookie/v1\n";
 
+/// HKDF label of the key a domain's uptime pass is a MAC under.
+pub const UPTIME_PASS_KEY: &[u8] = b"ployz-uptime-pass-key-v1";
+/// What an uptime pass's MAC input starts with, followed by the hostname.
+pub const UPTIME_PASS: &[u8] = b"ployz-uptime-pass/v1\n";
+
 /// Digest prefix of the code that names a joining Machine.
 pub const JOIN_CODE: &[u8] = b"ployz-join-v1\n";
 
@@ -123,7 +128,7 @@ pub const BACKUP_RECORD: &[u8] = b"ployz-backup-record/v1\n";
 mod tests {
     use super::*;
 
-    const ALL: [(&str, &[u8]); 41] = [
+    const ALL: [(&str, &[u8]); 43] = [
         ("SEALED_VALUE", SEALED_VALUE),
         ("PLATFORM_SEALED", PLATFORM_SEALED),
         ("REGISTRY_LOGIN", REGISTRY_LOGIN),
@@ -158,6 +163,8 @@ mod tests {
         ("BATON_STAMP", BATON_STAMP),
         ("LOGIN_COOKIE_KEY", LOGIN_COOKIE_KEY),
         ("LOGIN_COOKIE", LOGIN_COOKIE),
+        ("UPTIME_PASS_KEY", UPTIME_PASS_KEY),
+        ("UPTIME_PASS", UPTIME_PASS),
         ("BACKUP_CHUNK_KEY", BACKUP_CHUNK_KEY),
         ("BACKUP_MAC_KEY", BACKUP_MAC_KEY),
         ("BACKUP_CHUNK", BACKUP_CHUNK),
@@ -181,7 +188,7 @@ mod tests {
 
     #[test]
     fn each_string_is_the_bytes_old_machines_and_stored_rows_know() {
-        let expected: [&[u8]; 39] = [
+        let expected: [&[u8]; 41] = [
             b"ployz-sealed-v1",
             b"ployz-platform-sealed-v1",
             b"ployz-registry-login-v1",
@@ -216,6 +223,8 @@ mod tests {
             b"ployz-baton-stamp/v1\n",
             b"ployz-login-cookie-key-v1",
             b"ployz-login-cookie/v1\n",
+            b"ployz-uptime-pass-key-v1",
+            b"ployz-uptime-pass/v1\n",
             b"ployz-backup-chunk-key-v1",
             b"ployz-backup-mac-key-v1",
             b"ployz-backup-chunk/v1\n",

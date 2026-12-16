@@ -307,6 +307,18 @@ impl SealingKey {
         mac
     }
 
+    pub(crate) fn uptime_pass(&self) -> hkdf::hmac::Hmac<sha2_0_10::Sha256> {
+        use hkdf::hmac::Mac as _;
+        let mut key = Zeroizing::new([0; 32]);
+        hkdf::Hkdf::<sha2_0_10::Sha256>::new(None, &self.0)
+            .expand(separation::UPTIME_PASS_KEY, key.as_mut())
+            .expect("32 bytes is a valid HKDF-SHA256 output length");
+        let mut mac = hkdf::hmac::Hmac::<sha2_0_10::Sha256>::new_from_slice(key.as_ref())
+            .expect("HMAC takes a key of any length");
+        mac.update(separation::UPTIME_PASS);
+        mac
+    }
+
     fn baton_mac(&self) -> hkdf::hmac::Hmac<sha2_0_10::Sha256> {
         use hkdf::hmac::Mac as _;
         let mut key = Zeroizing::new([0; 32]);

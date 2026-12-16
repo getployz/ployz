@@ -668,6 +668,7 @@ impl SiteAnswer {
                 let login = LoginSite {
                     host: &site.hostname,
                     login,
+                    health: site.health(),
                 };
                 answer.login = Some(login.reserved());
                 answer.answer.push(json!({"handle": [login.check()]}));

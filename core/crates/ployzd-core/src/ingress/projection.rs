@@ -1,9 +1,10 @@
 //! The observer-local projection of ingress state that Caddy's config is rendered from.
 
 use ployz_core::{
-    CertificateHost, ContainerAddress, ContainerId, HttpProtocol, IngressHost, IngressLogin,
-    LoginPaths, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService, Region,
-    ServiceContainer, UserHeader, hostname_owners, published_hostnames,
+    CertificateHost, ContainerAddress, ContainerId, ContainerObservation, HealthcheckSpec,
+    HttpProtocol, IngressHost, IngressLogin, LoginPaths, Machine, MachineId, PortPublication,
+    ProxyRoutes, QualifiedService, Region, ServiceContainer, UserHeader, hostname_owners,
+    published_hostnames,
 };
 use serde::Serialize;
 use std::{
@@ -52,6 +53,8 @@ pub(crate) struct IngressPublication {
     /// Ordered Serving Container endpoints published over HTTPS.
     pub(super) https: Option<Vec<IngressEndpoint>>,
     pub(super) login: Option<IngressLogin>,
+    /// The HTTP health check path every copy's spec names, which Ployz's uptime check probes.
+    pub(super) health: Option<String>,
     pub(super) user_headers: BTreeSet<UserHeader>,
 }
 
@@ -160,6 +163,11 @@ impl IngressSite {
     }
 
     #[must_use]
+    pub(super) fn health(&self) -> Option<&str> {
+        self.publication.as_ref()?.health.as_deref()
+    }
+
+    #[must_use]
     pub(super) fn challenge(&self) -> Option<&CertificateChallenge> {
         self.certificate
             .as_ref()
@@ -261,6 +269,7 @@ impl IngressProjection {
                         .get_mut(hostname)
                         .expect("published hostname was collected above");
                     site.logins.push(login.clone());
+                    site.healths.push(http_health_path(observation));
                     site.publish(owner.clone(), *http_protocol)
                         .push(IngressEndpoint {
                             address,
@@ -322,6 +331,7 @@ struct SiteBuilder {
     http: Option<Vec<IngressEndpoint>>,
     https: Option<Vec<IngressEndpoint>>,
     logins: Vec<Option<IngressLogin>>,
+    healths: Vec<Option<String>>,
     certificate: Option<ProjectedCertificate>,
 }
 
@@ -359,24 +369,42 @@ impl SiteBuilder {
         })
     }
 
+    fn agreed_health(&self) -> Option<String> {
+        let first = self.healths.first()?;
+        self.healths
+            .iter()
+            .all(|health| health == first)
+            .then(|| first.clone())
+            .flatten()
+    }
+
     fn into_site(
         self,
         hostname: IngressHost,
         user_headers: &BTreeMap<QualifiedService, BTreeSet<UserHeader>>,
     ) -> IngressSite {
         let login = self.strictest_login();
+        let health = self.agreed_health();
         let publication = self.owner.map(|owner| IngressPublication {
             user_headers: user_headers.get(&owner).cloned().unwrap_or_default(),
             owner,
             http: self.http,
             https: self.https,
             login,
+            health,
         });
         IngressSite {
             hostname,
             publication,
             certificate: self.certificate,
         }
+    }
+}
+
+fn http_health_path(observation: &ContainerObservation) -> Option<String> {
+    match &observation.resolved_spec.container.healthcheck {
+        Some(HealthcheckSpec::Http(check)) => Some(check.path.clone()),
+        Some(HealthcheckSpec::Disabled | HealthcheckSpec::Configured(_)) | None => None,
     }
 }
 
@@ -455,6 +483,7 @@ mod tests {
                 http,
                 https,
                 login: None,
+                health: None,
                 user_headers: BTreeSet::new(),
             }),
             certificate: (material || challenge).then(|| ProjectedCertificate {

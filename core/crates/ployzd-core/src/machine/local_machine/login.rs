@@ -4,7 +4,7 @@ use ployz_core::{
 };
 
 use super::{LocalMachine, session_end::ApprovalClock};
-use crate::ingress::login::{Authority, CookieMac, Refused};
+use crate::ingress::login::{Authority, CookieMac, PassMac, Refused};
 
 impl Authority for LocalMachine {
     fn trusted(&self) -> TrustedKeys {
@@ -14,6 +14,11 @@ impl Authority for LocalMachine {
     fn cookie_mac(&self) -> Option<CookieMac> {
         self.held_sealing_key(self.record().phase())
             .map(|key| key.login_cookie())
+    }
+
+    fn uptime_mac(&self) -> Option<PassMac> {
+        self.held_sealing_key(self.record().phase())
+            .map(|key| key.uptime_pass())
     }
 
     fn now(&self) -> Timestamp {
