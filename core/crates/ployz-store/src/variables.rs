@@ -4,8 +4,9 @@
 //! it; a new secret arrives as `{"secret": "…"}` and is sealed before it is stored.
 //! `{"secret": {"generate": true}}` has the Store make a random secret and seal it, so
 //! its value never leaves the Store; a variable that already holds a sealed secret keeps it.
-//! `${{ secret(32, "a-zA-Z") }}` as the whole value has the Store make a plain value,
-//! once per Environment: a copy, Sync or Follow brings only the [`Generator`].
+//! `${{ secret(32, "a-zA-Z") }}` or `${{ uuid() }}` as the whole value has the Store
+//! make a plain value, once per Environment: a copy, Sync or Follow brings only the
+//! [`Generator`].
 //! `exported` marks a variable other Services are meant to reference.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -87,8 +88,9 @@ enum Input {
     /// `{"secret": {"generate": true | "${{ secret(…) }}"}}`: a random secret, unless a
     /// sealed one is stored already.
     Generate(Generator),
-    /// `${{ secret(…) }}`: a plain value the Store makes, unless one is stored already.
-    Generated(Characters),
+    /// `${{ secret(…) }}` or `${{ uuid() }}`: a plain value the Store makes, unless one
+    /// is stored already.
+    Generated(Generator),
     Asked(String),
 }
 
@@ -240,19 +242,18 @@ pub(crate) fn set(
         (Some(Input::Generate(generator @ Generator::Keypair(_))), _) => {
             (VariableValue::Pending { generator }, None)
         }
-        (Some(Input::Generate(generator @ Generator::Characters(_))), _)
+        (Some(Input::Generate(generator)), _)
             if sealer.recipient.is_none() && sealer.awaits_server =>
         {
             (VariableValue::Pending { generator }, None)
         }
-        (Some(Input::Generate(Generator::Characters(characters))), _) => {
+        (Some(Input::Generate(generator)), _) => {
             let sealed = sealer.seal(
                 &environment.summary.id,
                 &environment.service(service)?.id,
                 key.as_str(),
-                &generate(&characters)?,
+                &make_secret(&generator)?.secret,
             )?;
-            let generator = Generator::Characters(characters);
             (
                 VariableValue::Sealed {
                     ciphertext: Some(sealed.value),
@@ -272,13 +273,12 @@ pub(crate) fn set(
         }
         // Asking again for the generator a variable has keeps its value: a retried edit or
         // a re-applied patch must not rotate a password a database already initialized with.
-        (Some(Input::Generated(characters)), Some(current))
-            if current.generator() == Some(&Generator::Characters(characters.clone()))
-                && !current.awaits_value() =>
+        (Some(Input::Generated(generator)), Some(current))
+            if current.generator() == Some(&generator) && !current.awaits_value() =>
         {
             kept(current)
         }
-        (Some(Input::Generated(characters)), _) => (generated_value(characters)?, None),
+        (Some(Input::Generated(generator)), _) => (generated_value(generator)?, None),
         (Some(Input::Text(text)), _) => {
             let old = current.map_or(&[][..], |current| current.value.parts());
             let (labels, removed) = (environment.shown_names(), environment.removed_names());
@@ -1102,7 +1102,9 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
     }
     match value {
         Value::String(text) => match Generator::parse(&text) {
-            Ok(Some(Generator::Characters(characters))) => Ok(Input::Generated(characters)),
+            Ok(Some(generator @ (Generator::Characters(_) | Generator::Uuid(_)))) => {
+                Ok(Input::Generated(generator))
+            }
             Ok(Some(Generator::Keypair(_))) => Err(invalid(
                 key,
                 "keypair(…) makes a private key, which is always sealed, so it is never a plain value",
@@ -1215,13 +1217,13 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
     }
 }
 
-fn generated_value(characters: Characters) -> Result<VariableValue, RpcError> {
-    let value = generate(&characters)?;
+fn generated_value(generator: Generator) -> Result<VariableValue, RpcError> {
+    let value = make_secret(&generator)?.secret.as_str().to_owned();
     let fingerprint = made_fingerprint(plain_fingerprint(&[ValuePart::Text {
         value: value.clone(),
     }]));
     Ok(VariableValue::Generated {
-        generator: Generator::Characters(characters),
+        generator,
         value,
         fingerprint,
     })
@@ -1246,10 +1248,10 @@ pub(crate) fn make_generated(
         .iter_mut()
         .flat_map(|service| service.variables.iter_mut())
     {
-        if let (true, Some(Generator::Characters(characters))) =
+        if let (true, Some(generator @ (Generator::Characters(_) | Generator::Uuid(_)))) =
             (variable.awaits_value(), variable.generator().cloned())
         {
-            variable.value = generated_value(characters)?;
+            variable.value = generated_value(generator)?;
         }
     }
     Ok(())
@@ -1300,6 +1302,16 @@ pub(crate) fn make_secret(generator: &Generator) -> Result<MadeSecret, RpcError>
             Ok(MadeSecret {
                 secret,
                 public: Some(public),
+            })
+        }
+        Generator::Uuid(uuid) => {
+            let mut bytes = [0_u8; 16];
+            SystemRandom::new()
+                .fill(&mut bytes)
+                .map_err(|_| error::unavailable("No randomness to make a UUID from"))?;
+            Ok(MadeSecret {
+                secret: Zeroizing::new(uuid.made_from(bytes)),
+                public: None,
             })
         }
     }

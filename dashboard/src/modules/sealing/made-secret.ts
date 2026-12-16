@@ -3,11 +3,12 @@ export type MadeSecret = { value: string; public?: string };
 /**
  * A value `generator` asks for, made in this browser so Cloud never sees it: `${{ secret(32, "a-zA-Z") }}` gives 32
  * characters drawn uniformly from its charset, as ployz-core's `Generator` reads it. `${{ keypair(…) }}` gives a private
- * key, and `public` its public half for the plain variable the keypair names.
+ * key, and `public` its public half for the plain variable the keypair names. `${{ uuid() }}` gives a version 4 UUID.
  */
 export async function madeSecret(generator: string): Promise<MadeSecret> {
   const { makeKeypair, parseGenerator } = await import("@ployz/sdk/config");
   const parsed = parseGenerator(generator);
+  if ("uuid" in parsed) return { value: crypto.randomUUID() };
   if ("public" in parsed) {
     const made = makeKeypair(generator, crypto.getRandomValues(new Uint8Array(32)));
     return { value: made.secret, public: made.public };

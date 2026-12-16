@@ -302,12 +302,12 @@ impl TemplateLogin {
 pub struct TemplateEnvEntry {
     /// Text with `${{ service.KEY }}` references, `${{ inputs.KEY }}`, or a generated
     /// secret as the whole value: `${{ secret(32, "a-zA-Z0-9") }}` for random
-    /// characters, or `${{ keypair("ed25519", "PUBLIC_KEY") }}` for an Ed25519 private
-    /// key whose public key goes in the plain variable `PUBLIC_KEY` of this Service,
-    /// which other Services can reference. A keypair's optional third argument is the
-    /// encoding of both halves: `"base64url"` (the default, unpadded), `"base64"` or
-    /// `"hex"`. Both are made and the private key sealed where the template is
-    /// installed, never in Ployz Cloud.
+    /// characters, `${{ uuid() }}` for a random version 4 UUID, or
+    /// `${{ keypair("ed25519", "PUBLIC_KEY") }}` for an Ed25519 private key whose
+    /// public key goes in the plain variable `PUBLIC_KEY` of this Service, which other
+    /// Services can reference. A keypair's optional third argument is the encoding of
+    /// both halves: `"base64url"` (the default, unpadded), `"base64"` or `"hex"`. Each
+    /// is made, and sealed, where the template is installed, never in Ployz Cloud.
     pub value: String,
     #[serde(default, skip_serializing_if = "is_false")]
     #[ts(as = "Option<bool>", optional)]
@@ -2140,7 +2140,9 @@ fn resolve_config_file_content(
     ctx: &ResolveContext<'_>,
     tainted_secrets: &BTreeSet<(String, String)>,
 ) -> Result<String, RpcError> {
-    if (file.content.contains("secret(") || file.content.contains("keypair("))
+    if ["secret(", "keypair(", "uuid("]
+        .iter()
+        .any(|call| file.content.contains(call))
         && file.content.contains("${{")
     {
         let trimmed = file.content.trim();

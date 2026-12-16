@@ -701,6 +701,13 @@ fn a_generated_secret_honors_a_custom_generator_and_refuses_an_invalid_one() {
     .unwrap();
     assert_eq!(staged(&edited), ["web.env.HEX_KEY"]);
     assert_eq!(value(&store, "web.env.HEX_KEY"), json!({ "secret": true }));
+    edit_trusted(
+        &store,
+        "web.env.RELAY_ID",
+        json!({ "secret": { "generate": "${{ uuid() }}" } }),
+        &trusted,
+    )
+    .unwrap();
 
     let claimed = claim(&store);
     let web = claimed
@@ -726,8 +733,26 @@ fn a_generated_secret_honors_a_custom_generator_and_refuses_an_invalid_one() {
         "{opened}"
     );
 
+    let EnvValue::Sealed(relay_id) = &web.container.environment["RELAY_ID"] else {
+        panic!("{:?}", web.container.environment);
+    };
+    let opened = keypair
+        .open(
+            &identity,
+            &ClientSealedValue {
+                sealed_for: identity.environment,
+                value: relay_id.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        uuid::Uuid::parse_str(&opened).map(|read| read.get_version_num()),
+        Ok(4)
+    );
+
     for invalid in [
         json!({ "secret": { "generate": "not-a-generator" } }),
+        json!({ "secret": { "generate": "${{ uuid(4) }}" } }),
         json!({ "secret": { "generate": "${{ secret(1) }}" } }),
         json!({ "secret": { "generate": false } }),
     ] {

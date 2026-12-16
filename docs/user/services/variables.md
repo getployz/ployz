@@ -177,6 +177,18 @@ PIN=${{ secret(8, "0-9") }}
 - Before Ployz 0.3.6, a value typed as `${{ secret(32) }}` was saved as that text. Values saved
   then stay as they are; typing it now makes a value.
 
+### Generate a UUID
+
+Write `${{ uuid() }}` for a random version 4 UUID, such as the ID Sentry Relay registers with:
+
+```sh
+RELAY_ID=${{ uuid() }}
+```
+
+- It's lowercase with hyphens, like `3f2b8c1e-9a4d-4e7b-8c21-5d6f0a9b7e34`.
+- Otherwise it works like `secret()`: each environment makes its own, it stays until you change
+  it, and it must be the whole value. A template seals it, like the passwords it generates.
+
 ### Generate a keypair
 
 A [template](../cli/templates.md) can make an Ed25519 keypair for a service, such as the

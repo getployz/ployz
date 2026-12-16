@@ -15,8 +15,8 @@ export function firstServerRegion(servers: ReadonlyArray<{ subnet: string | null
 /** The one rule for a region's display name: 1 to 40 characters on one line. Returns it trimmed; throws an Error whose message says the rule. */
 export function parseRegionName(value: string): string;
 
-/** What `${{ secret(…) }}` or `${{ keypair(…) }}` asks for, as the Store reads it: the length and the distinct characters, in ASCII order, to draw a secret from, or the variable a keypair's public key goes in. Throws an Error whose message says the rule. */
-export function parseGenerator(value: string): { length: number; alphabet: string } | { public: string };
+/** What `${{ secret(…) }}`, `${{ keypair(…) }}` or `${{ uuid() }}` asks for, as the Store reads it: the length and the distinct characters, in ASCII order, to draw a secret from, the variable a keypair's public key goes in, or a version 4 UUID. Throws an Error whose message says the rule. */
+export function parseGenerator(value: string): { length: number; alphabet: string } | { public: string } | { uuid: "v4" };
 
 /** The private and public halves `${{ keypair(…) }}` makes from a 32-byte random `seed`, each in its encoding. */
 export function makeKeypair(value: string, seed: Uint8Array): { secret: string; public: string };
