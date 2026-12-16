@@ -832,8 +832,10 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
         | ConnectError::EntryNotReady
         | ConnectError::SshSessionsInUse
         | ConnectError::Io(_)
-        | ConnectError::Dial(_)
-        | ConnectError::MissingMachineDetails
+        | ConnectError::Dial(_)) => {
+            error_chain::rpc_error(RpcErrorCode::Unavailable, &error).unreached()
+        }
+        error @ (ConnectError::MissingMachineDetails
         | ConnectError::SshClientMissing
         | ConnectError::SshProbe { .. }
         | ConnectError::Join(_)
