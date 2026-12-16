@@ -1855,6 +1855,39 @@ mod tests {
     };
     use ployz_core::PullPolicy;
 
+    #[tokio::test]
+    async fn a_second_forgotten_origin_does_not_authorize_recreating_the_first_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join(MachineSpecStore::FILE);
+        let (fake, _) = fake_runtime_with(FakeDocker::default()).await;
+        let open = || async {
+            crate::docker::ContainerRuntime::new(
+                fake.lifecycle().docker.clone(),
+                MachineSpecStore::open(&db).await.unwrap(),
+            )
+        };
+        let spec = spec_with_sources(vec![crate::docker::test_support::provisioned_source(
+            "data",
+            1_073_741_824,
+        )]);
+        let volume = spec
+            .volume_graph()
+            .mounted_provisioned_volumes()
+            .next()
+            .unwrap();
+        let name = volume.source.docker_volume_name().unwrap();
+        let original = ployz_core::VolumeOrigin::legacy(name);
+        let other = ployz_core::VolumeOrigin::parse(&"a".repeat(64)).unwrap();
+        let runtime = open().await;
+        assert!(!runtime.lifecycle().forgot_here(volume).await.unwrap());
+        for origin in [original, other, other] {
+            runtime.lifecycle().forgot(name, &origin).await.unwrap();
+        }
+        drop(runtime);
+        let reopened = open().await;
+        assert!(reopened.lifecycle().forgot_here(volume).await.unwrap());
+    }
+
     fn inspected(network_mode: &str, networks: serde_json::Value) -> Inspected {
         serde_json::from_value(serde_json::json!({
             "HostConfig": { "NetworkMode": network_mode },

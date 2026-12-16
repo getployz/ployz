@@ -4228,6 +4228,36 @@ fn first_copies_planned(
     )
 }
 
+#[test]
+fn the_approved_first_server_wins_over_free_space_and_a_conflicting_plan_waits() {
+    let mut intent = automatic_provisioned_intent();
+    let service = &mut intent.target[0];
+    service.mount_graph = service.mount_graph.with_births(|name| {
+        Some(ployz_core::VolumeBirth {
+            namespace: intent.namespace.clone(),
+            name: name.to_string(),
+            made_at: ployz_core::authority::Timestamp::from_millis(100).unwrap(),
+            nonce: ployz_core::BirthNonce::from_bytes([32; 16]),
+            adopts: None,
+            first_on: Some(machine_id('1')),
+        })
+    });
+    let mut snapshot = copies_snapshot(&[], vec![]);
+    for peer in &mut snapshot.machines {
+        peer.machine
+            .runtime
+            .capabilities
+            .insert(ployz_core::VOLUME_ORIGIN_CAPABILITY.into());
+    }
+    let (creates, blocked) = first_copies_planned(&intent, &snapshot);
+    assert_eq!(creates, [(machine_id('1'), Some(ployz_core::FirstCopy {}))]);
+    assert!(blocked.is_empty());
+    let other = intent.with_first_copies([(app_volume("data"), machine_id('2'))].into());
+    let (creates, blocked) = first_copies_planned(&other, &snapshot);
+    assert!(creates.is_empty());
+    assert_eq!(blocked.len(), 1);
+}
+
 /// While no Server holds a copy, a Volume an earlier Deployment placed starts only on
 /// that Server, so a late step of that Deployment can't leave a second first copy. A
 /// Writer a Move put elsewhere is registered where it is.
