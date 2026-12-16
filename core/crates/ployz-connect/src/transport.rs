@@ -842,7 +842,6 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
             error_chain::rpc_error(RpcErrorCode::Internal, &error)
                 .with_details(json!({ "answer": UNREADABLE_ANSWER }))
         }
-        // The dial failed before the call went out.
         error @ (ConnectError::EntryNotReady
         | ConnectError::SshSessionsInUse
         | ConnectError::Io(_)
@@ -1563,7 +1562,6 @@ enum Origin {
     /// [`TransportError::to_rpc_error`] marks it for [`on_closed_session`]. It never left
     /// this client, so it is a local failure too.
     SessionClosed,
-    /// The closed stream belonged to a direct route. Its next call dials it again.
     RouteClosed,
 }
 

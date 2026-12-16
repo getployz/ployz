@@ -482,7 +482,9 @@ pub(crate) async fn apply_update(
                 Sent::Unanswered => {
                     format!("{name} didn't answer, so its record may or may not have changed.")
                 }
-                Sent::Nothing => format!("Ployz sent nothing to Server {name}, so its record is unchanged."),
+                Sent::Nothing => {
+                    format!("Ployz sent nothing to Server {name}, so its record is unchanged.")
+                }
                 Sent::Refused => {
                     format!("{name} couldn't take the change; its record is unchanged.")
                 }

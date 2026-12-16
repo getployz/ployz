@@ -44,7 +44,6 @@ use ployz_core::UploadDigest;
 /// How often a running Deployment renews its lease and checks whether it was cancelled.
 const CANCEL_POLL: Duration = Duration::from_secs(2);
 
-/// How long a run waits for the Servers' admission receipts before going on without them.
 const ADMITTED_WAIT: Duration = Duration::from_secs(10);
 
 /// How often a build's new log output is recorded.

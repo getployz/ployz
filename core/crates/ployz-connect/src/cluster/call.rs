@@ -416,8 +416,6 @@ impl Client {
         }
     }
 
-    /// One attempt, after the redial it asks for: of the entry for a call to it, else of the
-    /// target's own route, which the attempt dials again under the same deadline.
     async fn attempt(
         &mut self,
         path: &'static str,

@@ -1,7 +1,6 @@
 //! The connections a Client sends a targeted call over. A call to a named Machine goes over
 //! this client's own connection to that exact Machine ID, never through the entry or any
-//! other Server: see `Client::routed`. The entry stays the last Machine a Device mutation
-//! reaches, as the Machine-local authority of each Server asks.
+//! other Server. See `Client::routed`.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -97,15 +96,12 @@ impl Routes {
         self.single
     }
 
-    /// The connection that names exactly `machine`, with its held client. A name, or an ID
-    /// no connection names, has none.
     pub(super) fn to(&self, machine: &str) -> Option<(&Connection, &Held)> {
         let machine = MachineId::parse(machine).ok()?;
         let (index, held) = self.held.get(&machine)?;
         Some((self.connections.get(*index)?, held))
     }
 
-    /// Drop `machine`'s held client, so its next call dials the same connection again.
     pub(super) async fn redial(&self, machine: &str) {
         if let Some((_, held)) = self.to(machine) {
             held.lock().await.take();

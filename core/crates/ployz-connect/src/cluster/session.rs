@@ -308,13 +308,11 @@ impl Session {
         tokio_stream::StreamExt::take_while(input, move |_| refused.check().is_ok())
     }
 
-    /// Send `payload` on this Session's own channel. `target` only names the Machine in a
-    /// refusal: the request carries no target.
     pub(super) async fn answered_once(
         &self,
         path: &'static str,
         payload: OpaquePayload,
-        target: Option<&MachineTarget>,
+        error_target: Option<&MachineTarget>,
     ) -> Result<RpcResponse, ConnectError> {
         let mut grpc = self.grpc().await?;
         let progress = ployz_core::streams_progress(path);
@@ -331,13 +329,13 @@ impl Session {
                 opened
                     .await
                     .map(tonic::Response::into_inner)
-                    .map_err(|status| status_error(status, path, target))
+                    .map_err(|status| status_error(status, path, error_target))
             })
             .await?
         } else {
             grpc.unary(request, PathAndQuery::from_static(path), codec)
                 .await
-                .map_err(|status| status_error(status, path, target))?
+                .map_err(|status| status_error(status, path, error_target))?
                 .into_inner()
                 .decode_response()?
         };
