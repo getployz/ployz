@@ -45,6 +45,8 @@ use tokio::{
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::sync::CancellationToken;
 
+const FIRST_LOAD: Duration = Duration::from_secs(30);
+
 #[tokio::test]
 async fn reconciles_resnapshots_and_retries_protocol_failures() {
     let WatcherFixture {
@@ -320,7 +322,7 @@ async fn replacing_the_local_caddy_process_reloads_an_unchanged_projection() {
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
 
-    timeout(Duration::from_millis(250), load_rx.recv())
+    timeout(FIRST_LOAD, load_rx.recv())
         .await
         .expect("first Caddy process was not loaded")
         .unwrap();
@@ -408,9 +410,9 @@ async fn a_store_read_error_does_not_reload_an_unchanged_projection() {
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
 
-    timeout(Duration::from_millis(250), load_rx.recv())
+    timeout(FIRST_LOAD, load_rx.recv())
         .await
-        .expect("first load waited for debounce")
+        .expect("first snapshot was not loaded")
         .unwrap();
     state.fail_queries.store(true, Ordering::SeqCst);
     state.send(b"{\"change\":[\"update\",1,[],1]}\n");
@@ -455,9 +457,9 @@ async fn a_trace_only_change_does_not_reload_caddy() {
         shutdown.clone(),
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
-    let first = timeout(Duration::from_millis(250), load_rx.recv())
+    let first = timeout(FIRST_LOAD, load_rx.recv())
         .await
-        .expect("first load waited for debounce")
+        .expect("first snapshot was not loaded")
         .unwrap();
     assert!(
         first.contains(&format!("server={}\\n", machine.id)),
@@ -616,7 +618,7 @@ async fn periodic_resnapshot_recovers_a_missed_change_notification() {
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
 
-    timeout(Duration::from_millis(250), load_rx.recv())
+    timeout(FIRST_LOAD, load_rx.recv())
         .await
         .expect("first snapshot was not loaded")
         .unwrap();

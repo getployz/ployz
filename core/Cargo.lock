@@ -4700,6 +4700,7 @@ dependencies = [
  "flate2",
  "hex",
  "oci-client",
+ "ployz-build",
  "ployz-core",
  "regex",
  "rustix",

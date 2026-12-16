@@ -1442,6 +1442,8 @@ impl Lock {
         slot: usize,
     ) -> Result<Self, BuildError> {
         use rustix::fs::{FlockOperation, flock};
+        #[cfg(test)]
+        crate::test_support::hold_for(slot);
         let file = open_state(directory, &lock_file(slot))?;
         match flock(&file, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => {}
@@ -1462,6 +1464,8 @@ impl Lock {
     /// no live owner, so whoever holds the slot is cleaning it and it frees
     /// once that ends. A Build's mark names its live process.
     pub(crate) fn recovering_in(directory: &std::path::Path, slot: usize) -> bool {
+        #[cfg(test)]
+        crate::test_support::hold_for(slot);
         let Ok(text) = fs::read_to_string(directory.join(lock_file(slot))) else {
             return false;
         };
@@ -1931,6 +1935,7 @@ esac
     }
 
     fn forgetting(stuck: bool) -> (tempfile::TempDir, PathBuf) {
+        crate::test_support::hold_for(0);
         let directory = tempfile::tempdir().unwrap();
         fs::set_permissions(
             directory.path(),
@@ -2048,6 +2053,7 @@ esac
     }
 
     fn quarantined_slot(slot: usize, mark: &str) -> (tempfile::TempDir, PathBuf) {
+        crate::test_support::hold_for(slot);
         let directory = tempfile::tempdir().unwrap();
         fs::set_permissions(
             directory.path(),
@@ -2344,6 +2350,7 @@ esac
     /// user's label (unless `fail-volumes` exists) and `volumes` as all, and
     /// fails removals while `fail-rm` exists.
     fn host_slot() -> tempfile::TempDir {
+        crate::test_support::hold_for(0);
         let directory = tempfile::tempdir().unwrap();
         fs::set_permissions(
             directory.path(),

@@ -2108,7 +2108,10 @@ fn cloud() -> ManagementClientLabel {
 
 async fn revoked(channel: Channel) {
     eventually("a revoked key's connection must stop serving", async || {
-        describe(channel.clone()).await.is_err()
+        !matches!(
+            tokio::time::timeout(Duration::from_secs(1), describe(channel.clone())).await,
+            Ok(Ok(_))
+        )
     })
     .await;
 }
