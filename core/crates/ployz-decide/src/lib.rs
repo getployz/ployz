@@ -23,6 +23,7 @@ pub mod join_consumption;
 pub mod member_removal;
 pub mod move_budget;
 pub mod order;
+pub mod owner;
 pub mod retired_fence;
 pub mod rotation;
 pub mod route_rounds;

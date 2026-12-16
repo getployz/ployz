@@ -81,3 +81,5 @@ mod volume_keep;
 mod volume_marks;
 #[cfg(test)]
 mod volume_runs;
+#[cfg(test)]
+mod watch_gap;

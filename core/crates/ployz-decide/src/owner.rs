@@ -1,0 +1,40 @@
+//! What a reader does with one side (containers or volumes) of one owner's observation.
+//!
+//! `G` is the exact generation the caller builds for that side: the owner, the caught-up
+//! link's subscription and the digest of a complete redacted inspection. A link
+//! replacement changes `G` even when the digest is the same. An unread side has no `G`.
+
+/// What to do with the value held for one side of an owner after reading the watch map.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum Read {
+    /// Ask the owner directly for the announced generation, keeping any held value as stale.
+    Fetch,
+    /// The held value is the announced generation.
+    Current,
+    /// Nothing is announced. Keep the held value, labelled stale.
+    Stale,
+    /// Discard any held value. The caller then reads again with nothing held.
+    Drop,
+}
+
+/// `same_binding` is false when the held value's owner binding is no longer authorized,
+/// after a removal or a key replacement that reuses the owner's ID.
+#[must_use]
+pub fn read<G: Eq>(same_binding: bool, announced: Option<&G>, held: Option<&G>) -> Read {
+    if !same_binding {
+        return Read::Drop;
+    }
+    match (announced, held) {
+        (Some(announced), Some(held)) if announced == held => Read::Current,
+        (Some(_), _) => Read::Fetch,
+        (None, Some(_)) => Read::Stale,
+        (None, None) => Read::Drop,
+    }
+}
+
+/// A reply to the fetch of `requested` installs only when `requested` is still the live,
+/// authorized announcement and `complete` says the whole reply checked out, hash and pin.
+#[must_use]
+pub fn install<G: Eq>(requested: &G, current: Option<&G>, complete: bool) -> bool {
+    complete && current == Some(requested)
+}
