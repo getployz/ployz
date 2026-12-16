@@ -86,7 +86,6 @@ impl Admin {
         Ok(Self { client, socket })
     }
 
-    /// Whether anything listens on the admin socket.
     pub(super) async fn listening(&self) -> io::Result<bool> {
         let dial = tokio::net::UnixStream::connect(&self.socket);
         match tokio::time::timeout(Duration::from_secs(1), dial).await? {
@@ -202,41 +201,20 @@ fn config(projection: &IngressProjection) -> Value {
     let mut tunnel = Listener::new(machine, Door::Tunnel);
     let hostname_verify = verify_handle(HOSTNAME_VERIFY_PATH, machine);
     for site in &sites {
-        let host = site.hostname.as_str();
         if let Some(endpoints) = site.http() {
-            let answer = SiteAnswer::proxied(projection, site, endpoints, Door::Public);
-            http.site(Some(host), answer.with(vec![hostname_verify.clone()]));
+            http.site(projection, site, endpoints, &hostname_verify);
         }
         if let Some(endpoints) = site.door() {
-            let answer = SiteAnswer::proxied(projection, site, endpoints, Door::Tunnel);
-            tunnel.site(Some(host), answer.with(vec![hostname_verify.clone()]));
+            tunnel.site(projection, site, endpoints, &hostname_verify);
         }
     }
     let unpublished = Trace::unpublished(machine);
-    http.site(
-        None,
-        SiteRoutes {
-            log_fields: Vec::new(),
-            handles: vec![
-                verify_handle(INGRESS_VERIFY_PATH, machine),
-                hostname_verify.clone(),
-                unpublished.route(),
-            ],
-            answer: vec![ErrorPage::NotDeployed.route()],
-            logger: Logger::Default,
-        },
-    );
-    // The socket serves nothing else, so a Host header a tunnel's route sets reaches only a
-    // route this Server publishes.
-    tunnel.site(
-        None,
-        SiteRoutes {
-            log_fields: Vec::new(),
-            handles: vec![hostname_verify, unpublished.route()],
-            answer: vec![ErrorPage::NotDeployed.route()],
-            logger: Logger::Default,
-        },
-    );
+    let http_fallback = vec![
+        verify_handle(INGRESS_VERIFY_PATH, machine),
+        hostname_verify.clone(),
+        unpublished.route(),
+    ];
+    let tunnel_fallback = vec![hostname_verify, unpublished.route()];
 
     let errors = json!({"routes": [errors_route(machine)]});
     let cloudflare = json!({"source": "static", "ranges": CLOUDFLARE_RANGES});
@@ -250,7 +228,7 @@ fn config(projection: &IngressProjection) -> Value {
     let servers = json!({
         "srv1": {
             "listen": [":80"],
-            "routes": http.routes(),
+            "routes": http.routes(http_fallback),
             "errors": errors,
             "automatic_https": {"disable": true},
             "trusted_proxies": cloudflare,
@@ -260,7 +238,7 @@ fn config(projection: &IngressProjection) -> Value {
         // The origin socket's only peer is the Tunnel door, which reports the visitor.
         "srv2": {
             "listen": [tunnel_origin_listener()],
-            "routes": tunnel.routes(),
+            "routes": tunnel.routes(tunnel_fallback),
             "errors": errors,
             "automatic_https": tunnel_automatic,
             "trusted_proxies_unix": true,
@@ -283,7 +261,7 @@ fn config(projection: &IngressProjection) -> Value {
             json!({"encoder": visitor_filter(&VISITOR_FIELDS), "include": [logger]}),
         );
     }
-    if !(http.requests.is_empty() && tunnel.requests.is_empty()) {
+    if !(http.hosts.is_empty() && tunnel.hosts.is_empty()) {
         let logger = format!("http.log.access.{REQUESTS_LOGGER}");
         excluded.push(logger.clone());
         logs.insert(
@@ -313,7 +291,6 @@ fn config(projection: &IngressProjection) -> Value {
     })
 }
 
-/// Which listener a site serves on, which decides how it reads the visitor's scheme.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Door {
     Public,
@@ -321,36 +298,19 @@ enum Door {
     Tunnel,
 }
 
-/// Where a site's access log goes.
-enum Logger {
-    /// The listener's own log, which leaves out who the visitor is.
-    Default,
-    /// The request file the daemon reads, which names the Service.
-    Requests,
-}
-
 struct SiteRoutes {
     log_fields: Vec<Value>,
-    /// Mutually exclusive `handle` routes, each matching one path.
     handles: Vec<Value>,
     answer: Vec<Value>,
-    logger: Logger,
 }
 
-struct SiteAnswer {
-    log_fields: Vec<Value>,
-    trace: Value,
-    login: Option<Value>,
-    answer: Vec<Value>,
-}
-
-impl SiteAnswer {
-    /// A routed site that proxies to `endpoints`, or answers NOT_RUNNING without any.
+impl SiteRoutes {
     fn proxied(
         projection: &IngressProjection,
         site: &IngressSite,
         endpoints: &[IngressEndpoint],
         door: Door,
+        hostname_verify: &Value,
     ) -> Self {
         let owner = &site
             .publication
@@ -361,47 +321,35 @@ impl SiteAnswer {
             log_append("namespace", owner.namespace.as_str()),
             log_append("service", owner.name.as_str()),
         ];
-        let trace =
-            Trace::published(&projection.machine.id, projection.trace(owner), endpoints).route();
-        if endpoints.is_empty() {
+        let mut handles = vec![
+            hostname_verify.clone(),
+            Trace::published(&projection.machine.id, projection.trace(owner), endpoints).route(),
+        ];
+        let Some(proxy) = reverse_proxy(endpoints, door) else {
             return Self {
                 log_fields,
-                trace,
-                login: None,
+                handles,
                 answer: vec![ErrorPage::NotRunning.route()],
             };
-        }
+        };
         log_fields.push(log_append(
             "upstream",
             "{http.reverse_proxy.upstream.hostport}",
         ));
         let mut answer: Vec<Value> = strip_user_headers(site).into_iter().collect();
-        let mut login = None;
         if let Some(gate) = site.login() {
             let gate = LoginSite {
                 host: &site.hostname,
                 login: gate,
             };
-            login = Some(gate.reserved());
+            handles.push(gate.reserved());
             answer.push(json!({"handle": [gate.check()]}));
         }
-        answer.push(json!({"handle": [reverse_proxy(endpoints, door)]}));
+        answer.push(json!({"handle": [proxy]}));
         Self {
             log_fields,
-            trace,
-            login,
-            answer,
-        }
-    }
-
-    fn with(self, mut handles: Vec<Value>) -> SiteRoutes {
-        handles.push(self.trace);
-        handles.extend(self.login);
-        SiteRoutes {
-            log_fields: self.log_fields,
             handles,
-            answer: self.answer,
-            logger: Logger::Requests,
+            answer,
         }
     }
 }
@@ -410,13 +358,11 @@ fn plain_http_visitor() -> Value {
     json!({"header": {"X-Forwarded-Proto": ["http"]}})
 }
 
-/// The routes of one listener, and the hostnames that log to the request file.
 struct Listener {
     door: Door,
     shared: Vec<Value>,
     sites: Vec<Value>,
     hosts: Vec<String>,
-    requests: Vec<String>,
 }
 
 impl Listener {
@@ -436,21 +382,39 @@ impl Listener {
             shared,
             sites: Vec::new(),
             hosts: Vec::new(),
-            requests: Vec::new(),
         }
     }
 
-    fn routes(&self) -> Vec<Value> {
-        [&self.shared[..], &self.sites[..]].concat()
+    fn site(
+        &mut self,
+        projection: &IngressProjection,
+        site: &IngressSite,
+        endpoints: &[IngressEndpoint],
+        hostname_verify: &Value,
+    ) {
+        let host = site.hostname.as_str();
+        let routes = SiteRoutes::proxied(projection, site, endpoints, self.door, hostname_verify);
+        self.hosts.push(host.to_owned());
+        self.sites.push(self.route(Some(host), routes));
     }
 
-    /// Add a site for `host`, or the catch-all for `None`, which must come last.
-    fn site(&mut self, host: Option<&str>, site: SiteRoutes) {
+    fn routes(&self, fallback: Vec<Value>) -> Vec<Value> {
+        let catch_all = self.route(
+            None,
+            SiteRoutes {
+                log_fields: Vec::new(),
+                handles: fallback,
+                answer: vec![ErrorPage::NotDeployed.route()],
+            },
+        );
+        [&self.shared[..], &self.sites[..], &[catch_all]].concat()
+    }
+
+    fn route(&self, host: Option<&str>, site: SiteRoutes) -> Value {
         let SiteRoutes {
             log_fields,
             mut handles,
             answer,
-            logger,
         } = site;
         let mut routes = Vec::new();
         if !log_fields.is_empty() {
@@ -476,20 +440,16 @@ impl Listener {
         route.insert("terminal".to_owned(), json!(true));
         if let Some(host) = host {
             route.insert("match".to_owned(), json!([{"host": [host]}]));
-            self.hosts.push(host.to_owned());
-            if matches!(logger, Logger::Requests) {
-                self.requests.push(host.to_owned());
-            }
         }
-        self.sites.push(route.into());
+        route.into()
     }
 
     fn logs(&self, default: &str) -> Value {
-        if self.requests.is_empty() {
+        if self.hosts.is_empty() {
             return json!({"default_logger_name": default});
         }
         let names = self
-            .requests
+            .hosts
             .iter()
             .map(|host| (host.clone(), json!([REQUESTS_LOGGER])))
             .collect::<serde_json::Map<_, _>>();
@@ -505,7 +465,6 @@ fn handle_path_len(handle: &Value) -> usize {
         .map_or(0, str::len)
 }
 
-/// A `handle` route that answers `path` with this Machine's id.
 fn verify_handle(path: &str, machine: &MachineId) -> Value {
     json!({
         "match": [{"path": [path]}],
@@ -517,15 +476,17 @@ fn redirect(location: &str) -> Value {
     json!({"handler": "static_response", "status_code": 308, "headers": {"Location": [location]}})
 }
 
-/// Proxies to `endpoints`, which must not be empty.
-fn reverse_proxy(endpoints: &[IngressEndpoint], door: Door) -> Value {
+fn reverse_proxy(endpoints: &[IngressEndpoint], door: Door) -> Option<Value> {
+    if endpoints.is_empty() {
+        return None;
+    }
     // The app gets only the X-Forwarded-* Caddy vouches for. Through the Tunnel door, the
     // scheme is the one the door reported.
     let scheme = match door {
         Door::Public => "{http.request.scheme}",
         Door::Tunnel => "{http.request.header.X-Forwarded-Proto}",
     };
-    json!({
+    Some(json!({
         "handler": "reverse_proxy",
         "upstreams": endpoints
             .iter()
@@ -537,7 +498,6 @@ fn reverse_proxy(endpoints: &[IngressEndpoint], door: Door) -> Value {
             "X-Forwarded-Host": ["{http.request.hostport}"],
             "X-Forwarded-Proto": [scheme],
         }}},
-        // Prefer same-region upstreams when a Service spans Regions; otherwise least_conn.
         "load_balancing": {"selection_policy": selection_policy(endpoints), "retries": retries(endpoints.len())},
         // An upstream failing max_fails requests within fail_duration is skipped until they
         // expire, so one stray error never ejects a Service's only upstream.
@@ -548,7 +508,7 @@ fn reverse_proxy(endpoints: &[IngressEndpoint], door: Door) -> Value {
             "dial_timeout": nanos(Duration::from_millis(500)),
             "response_header_timeout": nanos(Duration::from_secs(60)),
         },
-    })
+    }))
 }
 
 const MAX_FAILS: usize = 2;
@@ -575,9 +535,11 @@ fn selection_policy(endpoints: &[IngressEndpoint]) -> Value {
     }
 }
 
-/// `d` fenced upstreams fail `MAX_FAILS·d` dials before one reaches a live copy.
 fn retries(upstreams: usize) -> usize {
-    (MAX_FAILS * upstreams.saturating_sub(1)).clamp(3, MAX_FAILS * ployz_core::FENCED_RETIREMENTS)
+    let fenced = upstreams
+        .saturating_sub(1)
+        .min(ployz_core::FENCED_RETIREMENTS);
+    (MAX_FAILS * fenced).max(3)
 }
 
 /// Caddy reads a bare number as nanoseconds.

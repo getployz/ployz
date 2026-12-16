@@ -98,7 +98,6 @@ struct Served {
 type CaddyLoad = load::CaddyLoad<CaddyInput, Served>;
 type PassOutcome = load::PassOutcome<CaddyInput, Served>;
 
-/// Which Caddy an admin answer can be pinned to.
 enum Caddy {
     /// No local Caddy runs, so a restart reads the file.
     None,
@@ -120,7 +119,6 @@ impl Caddy {
     }
 }
 
-/// Renders this Server's ingress config and loads it into the local Caddy.
 pub struct Publisher {
     config_file: PathBuf,
     docker: Option<crate::docker::LocalDocker>,

@@ -12,7 +12,6 @@ const ERROR_PAGE: &str = include_str!("error_page.html");
 /// error route, and the `data-error` and `data-for` selectors of `error_page.html`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ErrorPage {
-    /// Nothing is deployed at the hostname.
     NotDeployed,
     /// The hostname is published but has no endpoint to proxy to.
     NotRunning,
@@ -35,7 +34,6 @@ impl ErrorPage {
         }
     }
 
-    /// The route that answers with this page.
     pub(super) fn route(self) -> Value {
         json!({"handle": [{"handler": "error", "error": self.as_str(), "status_code": self.status()}]})
     }
