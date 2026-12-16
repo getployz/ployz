@@ -258,7 +258,7 @@ async fn a_departure_with_a_failed_volume_forgets_the_demoted_and_fails_with_its
     );
 }
 
-fn fresh_data() -> ployz_core::VolumeSource {
+fn fresh_data(first_on: Option<MachineId>) -> ployz_core::VolumeSource {
     ployz_core::RawVolumeSource::Provisioned {
         name: "data".parse().unwrap(),
         maximum_bytes: ployz_core::ProvisionedVolumeMaximumBytes::new(
@@ -271,7 +271,7 @@ fn fresh_data() -> ployz_core::VolumeSource {
             made_at: ployz_core::authority::Timestamp::now(),
             nonce: ployz_core::BirthNonce::from_bytes([1; 16]),
             adopts: None,
-            first_on: None,
+            first_on,
         }),
     }
     .admit()
@@ -292,7 +292,7 @@ async fn a_plain_deploy_mounts_only_on_the_writer() {
     let slot = json!({"kind": "slot", "slot": "1", "readonly": true, "newest": null});
     let legacy = || provisioned_source("data", 1_073_741_824);
     for (case, source, copy, refusal) in [
-        ("fresh name", fresh_data(), json!(null), None),
+        ("fresh name", fresh_data(None), json!(null), None),
         ("writable root", legacy(), root(false), None),
         (
             "slot held",
@@ -348,6 +348,43 @@ async fn a_plain_deploy_mounts_only_on_the_writer() {
 }
 
 #[tokio::test]
+async fn only_the_first_server_can_make_the_exclusive_root() {
+    let namespace = ployz_core::Namespace::parse("app").unwrap();
+    let test = harness(true).await;
+    let here = test.local.record().id();
+    test.plugin.reply("Volume.Inspect", inspection(json!(null)));
+    for target in [None, Some(MachineId::random()), Some(here)] {
+        let spec = spec_with_sources(vec![fresh_data(target)]);
+        let result = test
+            .local
+            .create_container(
+                ployz_core::ContainerKind::ServiceContainer,
+                &namespace,
+                &spec,
+                None,
+                None,
+                None,
+            )
+            .await;
+        let created = test
+            .docker
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(method, path)| method == "POST" && path.ends_with("/volumes/create"));
+        assert_eq!(
+            created,
+            target == Some(here),
+            "target {target:?}: {result:?}"
+        );
+        if target != Some(here) {
+            assert!(matches!(result, Err(Error::Unavailable(_))), "{result:?}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_unobserved_peer_cannot_be_assumed_to_hold_no_copy() {
     let test = harness(true).await;
     let remote = LocalMachineStore::open(test.data_dir.join("peer")).unwrap();
@@ -363,7 +400,7 @@ async fn an_unobserved_peer_cannot_be_assumed_to_hold_no_copy() {
     test.plugin.reply("Volume.Inspect", inspection(json!(null)));
     test.plugin
         .reply("Storage.Prepare", json!({"Ok": ["app_data"]}));
-    let spec = spec_with_sources(vec![fresh_data()]);
+    let spec = spec_with_sources(vec![fresh_data(None)]);
     let result = test
         .local
         .prepare_volumes(vec![ployz_core::ServiceStorageSpec::from(&spec)])
@@ -383,7 +420,7 @@ async fn every_mount_is_inspected_before_admitting_a_fresh_volume() {
     let root = json!({"kind": "root", "readonly": false, "newest": null});
     for (source, first, second, refusal) in [
         (
-            fresh_data(),
+            fresh_data(None),
             json!(null),
             Some(root.clone()),
             "Volume data was deployed, but no Server in this Cluster holds a copy",
