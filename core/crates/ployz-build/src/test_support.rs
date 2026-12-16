@@ -3,9 +3,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static HELD: AtomicUsize = AtomicUsize::new(0);
 
 /// This user's builder, held by one test at a time across every test process on the host.
-///
-/// A slot stays quarantined while any Buildx process on the host names its builder, and
-/// every test shares this user's builder name, so another test's fake Build would hold it.
 pub struct HostBuilder {
     _file: std::fs::File,
 }
@@ -34,8 +31,6 @@ impl Drop for HostBuilder {
     }
 }
 
-/// Hold this user's builder until the test process exits once it uses slot 0, unless the test
-/// already holds it, so no unit test can forget to.
 #[cfg(test)]
 pub(crate) fn hold_for(slot: usize) {
     static UNTIL_EXIT: std::sync::OnceLock<HostBuilder> = std::sync::OnceLock::new();

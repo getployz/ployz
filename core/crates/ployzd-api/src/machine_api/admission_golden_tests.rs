@@ -65,7 +65,6 @@ impl State {
     }
 }
 
-/// A fake Docker answers within its client's 5 s timeout only while few Machines are set up at once.
 const SETUPS_AT_ONCE: usize = 4;
 
 /// Every case sent as `caller` to a fresh Machine in `state`, one line each.
