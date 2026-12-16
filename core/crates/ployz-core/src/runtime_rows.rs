@@ -164,7 +164,6 @@ pub struct RuntimeChangesRequest {
 }
 
 impl RuntimeChangesRequest {
-    /// `ops` as this request asked for them.
     #[must_use]
     pub fn project(self, mut ops: Vec<RowOp>) -> Vec<RowOp> {
         if self.compact_machines {
@@ -194,14 +193,11 @@ pub struct RuntimeLimits {
 
 /// The limits every production fold uses.
 ///
-/// The default Cluster network, a /16 cut into one /24 per Server, holds 256 Servers.
-/// 65,536 rows give each of them 256 rows: its Machine row, its Containers, its Volumes
-/// and its share of certificates. 64 MiB is [`crate::MACHINE_RPC_MESSAGE_SIZE_LIMIT`],
-/// so a whole view costs a reader no more than the largest message a Machine accepts,
-/// and averages 1 KiB a row, above the 90 to 607 bytes of the frozen rows.
+/// A default /16 holds 256 Server subnets. The shared budget allows an average
+/// of 256 rows per Server and one Machine RPC message of JSON across all pages.
 pub const RUNTIME_LIMITS: RuntimeLimits = RuntimeLimits {
-    rows: 1 << 16,
-    bytes: 64 * 1024 * 1024,
+    rows: 256 * 256,
+    bytes: crate::MACHINE_RPC_MESSAGE_SIZE_LIMIT,
 };
 
 impl Default for RuntimeLimits {
@@ -223,9 +219,7 @@ fn encoded_len(op: &RowOp) -> usize {
         }
     }
     let mut count = Count(1);
-    // A row is plain data, so encoding cannot fail.
-    let _ = serde_json::to_writer(&mut count, op);
-    count.0
+    serde_json::to_writer(&mut count, op).map_or(usize::MAX, |()| count.0)
 }
 
 /// `ops` cut into `Rows` messages of at most `page_bytes` of JSON each. An op larger than
@@ -234,17 +228,17 @@ fn encoded_len(op: &RowOp) -> usize {
 pub fn rows_pages(ops: Vec<RowOp>, at: &str, page_bytes: usize) -> Vec<RuntimeChange> {
     let mut pages = Vec::new();
     let mut page = Vec::new();
-    let mut bytes = 0;
+    let mut bytes = 0_usize;
     for op in ops {
         let size = encoded_len(&op);
-        if !page.is_empty() && bytes + size > page_bytes {
+        if !page.is_empty() && bytes.saturating_add(size) > page_bytes {
             pages.push(RuntimeChange::Rows {
                 ops: std::mem::take(&mut page),
                 at: at.to_owned(),
             });
             bytes = 0;
         }
-        bytes += size;
+        bytes = bytes.saturating_add(size);
         page.push(op);
     }
     if !page.is_empty() {
@@ -486,7 +480,6 @@ impl RuntimeView {
 pub struct RuntimeRows {
     current: RuntimeView,
     staging: Option<RuntimeView>,
-    /// The JSON the open snapshot has staged, as [`encoded_len`] counts it.
     staged_bytes: usize,
     limits: RuntimeLimits,
     ready: bool,
