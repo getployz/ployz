@@ -1,9 +1,8 @@
-//! Two settled grants from different Entries. Waypost's checked active()
-//! projection for this fixture is empty for the pair and keeps a singleton.
-//! Model the consumers of that projection, LocalMachine::watch_denials and
-//! accept_denials. A request stands for one pinned DENIALS snapshot. Only
-//! SignedY represents a complete assertion verified against A's endpoint.
+//! Two settled grants from different entries overlap. X has a private anchor
+//! for A. During quarantine only a verified withdrawal of rival Y may repair X.
 //! The network may lose every attempt. Progress asks for a path once it heals.
+
+use ployz_decide::member_removal::{Standing, standings};
 
 use super::{
     C as X, Checker, ENTRY as A, FRESH_ID, LazyLock, MachineId, Member, Model, Narrated, Property,
@@ -44,7 +43,10 @@ fn disputed(site: &Site) -> bool {
 }
 
 fn active(site: &Site, member: &Member) -> bool {
-    site.pins.contains(member) && !(member.subnet == X.subnet && disputed(site))
+    site.pins
+        .iter()
+        .zip(standings(&site.pins, &site.removed))
+        .any(|(pin, standing)| pin == member && standing == Standing::Active)
 }
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
@@ -54,6 +56,7 @@ enum Pull {
     Armed,
     Requested,
     SignedY,
+    Conflicting,
     Invalid,
 }
 
@@ -80,6 +83,7 @@ enum Action {
     Lose,
     Incomplete,
     InvalidSignature,
+    ConflictingResolutions,
     Receive,
     MembershipTurn,
     RestartX,
@@ -91,6 +95,7 @@ enum Fault {
     MissConflict,
     ServeForgotten,
     TrustInvalid,
+    SelectRivalOnly,
     StaleIssuer,
     ActiveHoldersOnly,
     DropActiveWhenQuarantined,
@@ -193,14 +198,14 @@ impl Model for Conflict {
                 }
             }
             Pull::Requested => {
-                actions.extend([Lose, Incomplete, InvalidSignature]);
+                actions.extend([Lose, Incomplete, InvalidSignature, ConflictingResolutions]);
                 if (active(&s.a, &X) || self.0.proposal() == Some(Fault::ServeForgotten))
                     && denied(&s.a, &Y)
                 {
                     actions.push(Receive);
                 }
             }
-            Pull::SignedY | Pull::Invalid => actions.push(MembershipTurn),
+            Pull::SignedY | Pull::Conflicting | Pull::Invalid => actions.push(MembershipTurn),
         }
     }
 
@@ -238,17 +243,22 @@ impl Model for Conflict {
                     Pull::Armed
                 };
             }
+            ConflictingResolutions => s.pull = Pull::Conflicting,
             InvalidSignature => s.pull = Pull::Invalid,
             Receive => {
                 // A later Forget X cannot recall a reply already on the wire.
-                s.unauthorized = denied(&last.a, &X) || !last.learned_at_a || !denied(&last.a, &Y);
+                s.unauthorized |= denied(&last.a, &X) || !last.learned_at_a || !denied(&last.a, &Y);
                 s.pull = Pull::SignedY;
             }
             MembershipTurn => {
-                let current = active(&s.x, &A) && !denied(&s.x, &A);
-                if (s.pull == Pull::SignedY || self.0.proposal() == Some(Fault::TrustInvalid))
-                    && (current || self.0.proposal() == Some(Fault::StaleIssuer))
-                {
+                let current = active(&s.x, &A) || self.0.proposal() == Some(Fault::StaleIssuer);
+                let resolution = match s.pull {
+                    Pull::SignedY => true,
+                    Pull::Conflicting => self.0.proposal() == Some(Fault::SelectRivalOnly),
+                    Pull::Invalid => self.0.proposal() == Some(Fault::TrustInvalid),
+                    Pull::Idle | Pull::Armed | Pull::Requested => return None,
+                };
+                if resolution && current {
                     s.unauthorized |= denied(&last.x, &A) || last.pull != Pull::SignedY;
                     forget(&mut s.x, &Y);
                     s.accepted = true;
@@ -359,6 +369,7 @@ fn excluded_machine_repairs_only_from_a_current_holder() {
         (Fault::MissConflict, PROGRESS),
         (Fault::ServeForgotten, AUTHORITY),
         (Fault::TrustInvalid, AUTHORITY),
+        (Fault::SelectRivalOnly, AUTHORITY),
         (Fault::StaleIssuer, AUTHORITY),
         (Fault::ActiveHoldersOnly, VOLUMES),
         (Fault::DropActiveWhenQuarantined, QUARANTINE),
@@ -366,4 +377,49 @@ fn excluded_machine_repairs_only_from_a_current_holder() {
     ] {
         harness::breaks(Conflict(Variant::Proposed(fault)), property);
     }
+}
+
+#[test]
+fn denial_reserves_both_historical_keys_but_releases_the_network() {
+    use Standing::*;
+    let denial = RemovedMember {
+        id: X.id,
+        public_key: None,
+    };
+    let endpoint_alias = Member {
+        waypost_key: X.waypost_key,
+        ..B.clone()
+    };
+    let key_alias = Member {
+        public_key: X.public_key,
+        ..A.clone()
+    };
+    let same_id = Member {
+        id: X.id,
+        ..B.clone()
+    };
+    for rival in [&endpoint_alias, &key_alias, &same_id, &Y] {
+        assert_eq!(
+            standings(&[X.clone(), rival.clone()], &[]),
+            [Disputed, Disputed]
+        );
+    }
+    let members = [endpoint_alias, Y.clone(), key_alias, X.clone()];
+    assert_eq!(standings(&members, &[]), [Disputed; 4]);
+    assert_eq!(
+        standings(&members, &[denial]),
+        [Removed, Active, Removed, Removed]
+    );
+    let key_only = RemovedMember {
+        id: MachineId::parse("f".repeat(32)).unwrap(),
+        public_key: Some(X.public_key),
+    };
+    assert_eq!(
+        standings(&members, &[key_only]),
+        [Removed, Active, Removed, Removed]
+    );
+    assert_eq!(
+        standings(&[B.clone(), X.clone(), same_id], &[denial]),
+        [Removed; 3]
+    );
 }

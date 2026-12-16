@@ -1,6 +1,7 @@
 //! Permanent membership restrictions in one Machine's record.
 
 use ployz_core::{MachineId, RemovedMember, WireGuardPublicKey, authority::Member};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[must_use]
 pub fn removes_member(
@@ -14,7 +15,7 @@ pub fn removes_member(
 }
 
 /// After verifying the approval and witness, check the issuer against this
-/// observer's current directory. Waypost projects conflicts between grants.
+/// observer's current directory. Project conflicts with `standings` after admission.
 #[must_use]
 pub fn permits_grant(
     issuer: &Member,
@@ -51,4 +52,82 @@ pub fn merge(removed: &mut Vec<RemovedMember>, pins: &mut Vec<Member>, incoming:
         }
     }
     pins.retain(|pin| !removes_member(removed, pin.id, Some(pin.public_key)));
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Standing {
+    Active,
+    Disputed,
+    Removed,
+}
+
+/// Pass distinct verified bindings, including withdrawn history. A withdrawal
+/// frees the subnet but never the keys of the withdrawn binding.
+#[must_use]
+pub fn standings(members: &[Member], removed: &[RemovedMember]) -> Vec<Standing> {
+    let ids: BTreeSet<_> = removed.iter().map(|r| r.id).collect();
+    let keys: BTreeSet<_> = removed
+        .iter()
+        .filter_map(|r| r.public_key.map(|key| key.0))
+        .collect();
+    let mut endpoints = BTreeSet::new();
+    let mut wireguard = keys.clone();
+    for member in members {
+        if ids.contains(&member.id) || keys.contains(&member.public_key.0) {
+            endpoints.insert(member.waypost_key.0);
+            wireguard.insert(member.public_key.0);
+        }
+    }
+
+    let mut result = Vec::with_capacity(members.len());
+    let mut by_id = BTreeMap::new();
+    let mut by_endpoint = BTreeMap::new();
+    let mut by_key = BTreeMap::new();
+    let mut by_subnet = BTreeMap::new();
+    for (i, member) in members.iter().enumerate() {
+        if endpoints.contains(&member.waypost_key.0) || wireguard.contains(&member.public_key.0) {
+            result.push(Standing::Removed);
+            continue;
+        }
+        let mut standing = Standing::Active;
+        // MachineSubnet is a normalized /24, so overlap is equality.
+        for other in [
+            by_id.insert(member.id, i),
+            by_endpoint.insert(member.waypost_key.0, i),
+            by_key.insert(member.public_key.0, i),
+            by_subnet.insert(member.subnet, i),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            standing = Standing::Disputed;
+            *result.get_mut(other).expect("earlier binding") = Standing::Disputed;
+        }
+        result.push(standing);
+    }
+    result
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Import {
+    Refuse,
+    WithdrawOnly,
+    Complete,
+}
+
+/// Recheck at commit. Even a partial set can carry independently verified withdrawals.
+#[must_use]
+pub fn import(staged: u64, current: u64, sender_current: bool, complete: bool) -> Import {
+    if staged != current || !sender_current {
+        Import::Refuse
+    } else if complete {
+        Import::Complete
+    } else {
+        Import::WithdrawOnly
+    }
+}
+
+#[must_use]
+pub fn ready(restrictions_applied: bool, own_assignment: bool) -> bool {
+    restrictions_applied && own_assignment
 }

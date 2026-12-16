@@ -3,11 +3,11 @@
 //! prefix, B's republication and the effect of knowing different keys.
 //!
 //! Forget, Register, denial import and directory review share the membership
-//! turn. A report or grant may arrive earlier. accept_denials rechecks the
-//! publisher binding, and directory::verify calls permits_grant on review.
+//! turn. A notification only prompts a pull. Each read stages an independently
+//! verified denial, subject to a fresh publisher check at commit.
 //! A profile can enrich an assignment but cannot supply one. ApplyPeer models
 //! selection from the current record, excluding kernel and watch latency.
-//! Offline Forget can leave C in the journal until replay filters the grant.
+//! Original grants remain in members.json even after Forget.
 //! Approval and owner authentication are inputs.
 //!
 //! Explore to a fixed point with one pending read, grant and peer plan each,
@@ -17,7 +17,7 @@
 //! remains eligible. No progress is promised during an indefinite partition.
 
 use ployz_core::RemovedMember;
-use ployz_decide::member_removal::{merge, permits_grant, removes_member};
+use ployz_decide::member_removal::{Standing, merge, permits_grant, removes_member, standings};
 use stateright::{Checker, Model, Property};
 
 use crate::assignment::{C, ENTRY};
@@ -41,7 +41,7 @@ enum Owner {
 enum Feed {
     #[default]
     Connected,
-    Notification(Owner),
+    PromptedPull(Owner),
     Offline,
     Snapshot,
     Replayed,
@@ -68,6 +68,11 @@ impl Record {
 
     fn refuses(self) -> bool {
         removes_member(&self.restrictions(), C.id, Some(C.public_key))
+    }
+
+    fn routes(self) -> bool {
+        self != Self::Unpinned
+            && standings(std::slice::from_ref(&C), &self.restrictions()) == [Standing::Active]
     }
 
     fn deny(&mut self) {
@@ -105,7 +110,6 @@ struct State {
     pending_grant: bool,
     planned_peer: bool,
     applied_denied_peer: bool,
-    journal_stale: bool,
     restarted: bool,
     stream_open: bool,
     // History independent of the record under test.
@@ -121,8 +125,8 @@ struct State {
 enum Action {
     Forget,
     UnsignedForget,
-    MissingRow,
-    ReadNotification(Owner),
+    MissingFact,
+    ReadPromptedPull(Owner),
     ChangePublisher(Publisher),
     Disconnect,
     ReadSnapshot,
@@ -144,7 +148,7 @@ enum Fault {
     TrustOldRoster,
     IgnoreEndpointChange,
     SkipSnapshot,
-    SkipNotification,
+    SkipPromptedPull,
     KeepStream,
     TrustProfile,
     ApplyStalePlan,
@@ -152,7 +156,7 @@ enum Fault {
     SkipGrantRecheck,
     TrustStaleGrant,
     RegisterClearsDenial,
-    RequireWaypost,
+    RequireConnection,
     VolatileDenial,
 }
 
@@ -178,7 +182,7 @@ impl Model for Removal {
 
     fn actions(&self, s: &State, actions: &mut Vec<Action>) {
         use Action::*;
-        actions.extend([UnsignedForget, MissingRow, StaleProfile, Register]);
+        actions.extend([UnsignedForget, MissingFact, StaleProfile, Register]);
         if s.planned_peer {
             actions.push(ApplyPeer);
         } else if s.record == Record::Pinned {
@@ -197,17 +201,17 @@ impl Model for Removal {
             ]);
         }
         match s.feed {
-            Feed::Connected | Feed::Notification(_) => actions.push(Disconnect),
+            Feed::Connected | Feed::PromptedPull(_) => actions.push(Disconnect),
             Feed::Offline => actions.push(ReadSnapshot),
             Feed::Snapshot | Feed::Replayed => {}
         }
         if s.feed == Feed::Connected && s.publisher == Publisher::Pinned {
             actions.extend([
-                ReadNotification(Owner::B),
-                ReadNotification(Owner::Impostor),
+                ReadPromptedPull(Owner::B),
+                ReadPromptedPull(Owner::Impostor),
             ]);
         }
-        if matches!(s.feed, Feed::Notification(_) | Feed::Snapshot) {
+        if matches!(s.feed, Feed::PromptedPull(_) | Feed::Snapshot) {
             actions.push(Apply);
         }
         actions.push(if s.pending_grant {
@@ -229,13 +233,13 @@ impl Model for Removal {
                 commit = true;
             }
             UnsignedForget => commit = fault == Some(AcceptUnsigned),
-            MissingRow => commit = fault == Some(TrustAbsence),
+            MissingFact => commit = fault == Some(TrustAbsence),
             ChangePublisher(publisher) => s.publisher = publisher,
             Disconnect => s.feed = Feed::Offline,
-            ReadNotification(owner) => s.feed = Feed::Notification(owner),
+            ReadPromptedPull(owner) => s.feed = Feed::PromptedPull(owner),
             ReadSnapshot => s.feed = Feed::Snapshot,
             Apply => {
-                let authenticated = s.feed != Feed::Notification(Owner::Impostor);
+                let authenticated = s.feed != Feed::PromptedPull(Owner::Impostor);
                 let snapshot = s.feed == Feed::Snapshot;
                 s.feed = if snapshot {
                     Feed::Replayed
@@ -250,11 +254,11 @@ impl Model for Removal {
                 let skip = if snapshot {
                     SkipSnapshot
                 } else {
-                    SkipNotification
+                    SkipPromptedPull
                 };
-                commit = (authenticated || fault == Some(TrustForgedOwner))
-                    && (current || cached)
-                    && fault != Some(skip);
+                let sender =
+                    (authenticated || fault == Some(TrustForgedOwner)) && (current || cached);
+                commit = sender && fault != Some(skip);
                 s.repaired |= snapshot && commit && !last.committed;
                 s.rejected_delayed |= !snapshot && authenticated && !current && !commit;
             }
@@ -266,7 +270,7 @@ impl Model for Removal {
             PlanPeer => s.planned_peer = true,
             ApplyPeer => {
                 s.planned_peer = false;
-                if !s.record.refuses() || fault == Some(ApplyStalePlan) {
+                if s.record.routes() || fault == Some(ApplyStalePlan) {
                     s.applied_denied_peer |= s.committed;
                 }
             }
@@ -293,7 +297,8 @@ impl Model for Removal {
                 if fault == Some(RegisterClearsDenial) {
                     s.record = Record::Pinned;
                 }
-                if s.record.refuses() && !(s.feed == Feed::Offline && fault == Some(RequireWaypost))
+                if s.record.refuses()
+                    && !(s.feed == Feed::Offline && fault == Some(RequireConnection))
                 {
                     s.refused_offline |= s.feed == Feed::Offline;
                 } else {
@@ -303,12 +308,9 @@ impl Model for Removal {
             CrashAndRestart => {
                 s.restarted = true;
                 s.planned_peer = false;
-                // Offline Forget leaves the old journal intact. Replaying
-                // denials must precede even the first WireGuard application.
-                if s.journal_stale && (fault == Some(ExposeBeforeReplay) || !s.record.refuses()) {
+                if fault == Some(ExposeBeforeReplay) || s.record.routes() {
                     s.applied_denied_peer |= s.committed;
                 }
-                s.journal_stale = false;
                 s.stream_open = false;
                 s.pending_grant = false;
                 s.feed = Feed::Offline;
@@ -320,11 +322,10 @@ impl Model for Removal {
         let authorized = action == Forget
             || (action == Apply
                 && last.publisher == Publisher::Pinned
-                && matches!(last.feed, Feed::Snapshot | Feed::Notification(Owner::B)));
+                && matches!(last.feed, Feed::Snapshot | Feed::PromptedPull(Owner::B)));
         s.committed |= authorized;
         if commit {
             s.unauthorized |= !authorized;
-            s.journal_stale |= !s.record.refuses() && s.feed == Feed::Offline;
             s.record.deny();
             if fault != Some(KeepStream) {
                 s.stream_open = false;
@@ -347,16 +348,13 @@ impl Model for Removal {
                 "B lost eligibility between read and commit",
                 |_, s: &State| s.rejected_delayed && !s.committed,
             ),
-            Property::sometimes(
-                "B's notification alone closes the stream",
-                |_, s: &State| {
-                    s.feed == Feed::Connected
-                        && s.forgets == 0
-                        && !s.restarted
-                        && s.record.refuses()
-                        && !s.stream_open
-                },
-            ),
+            Property::sometimes("a pull prompted by B closes the stream", |_, s: &State| {
+                s.feed == Feed::Connected
+                    && s.forgets == 0
+                    && !s.restarted
+                    && s.record.refuses()
+                    && !s.stream_open
+            }),
             Property::sometimes("only the snapshot supplied the denial", |_, s: &State| {
                 s.repaired && s.record.refuses()
             }),
@@ -419,7 +417,7 @@ fn broken_guards_have_counterexamples() {
         (TrustOldRoster, AUTHORITY),
         (IgnoreEndpointChange, AUTHORITY),
         (SkipSnapshot, REPAIR),
-        (SkipNotification, REFUSAL),
+        (SkipPromptedPull, REFUSAL),
         (KeepStream, REFUSAL),
         (TrustProfile, REFUSAL),
         (ApplyStalePlan, WIREGUARD),
@@ -427,7 +425,7 @@ fn broken_guards_have_counterexamples() {
         (SkipGrantRecheck, REFUSAL),
         (TrustStaleGrant, REFUSAL),
         (RegisterClearsDenial, REFUSAL),
-        (RequireWaypost, REFUSAL),
+        (RequireConnection, REFUSAL),
         (VolatileDenial, REFUSAL),
     ] {
         harness::breaks(Removal(Variant::Proposed(fault)), property);
@@ -436,10 +434,9 @@ fn broken_guards_have_counterexamples() {
 
 mod volume_source {
     //! LocalMachineStore::volume_source_disconnect watches the Machine record
-    //! and Waypost journal. Read abstracts their combined membership view.
+    //! and signed history. Read abstracts their combined membership view.
     //! One permanent withdrawal and at most one unrelated edit can share a
-    //! wake. Assume a wake after commit, omitting the periodic reread that
-    //! covers SQLite waking the plugin before a commit becomes visible.
+    //! wake. Assume a wake after commit.
     //!
     //! Stop::watch_source polls the watch first. The pull can stall in open_stream
     //! or in receive_opened with a child. Assume pending wakes are delivered, local

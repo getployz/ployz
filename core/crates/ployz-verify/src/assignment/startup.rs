@@ -1,89 +1,73 @@
-//! One founder, one Waypost writer and one concurrent LocalMachineStore::open.
-//! Model the durable steps of machine::waypost::{bind, run, serve}. SQLite can
-//! expose an unreadable file before Node::bind_managed commits the initial
-//! batch. Replaying that batch for the same owner is idempotent. Only a stopped
-//! node can lose files here. A later withdrawal gives Checkpoint::verify a
-//! valid but stale prefix to reject.
+//! Enrollment writes a signed empty members.json before installing the Machine
+//! record. Each atomic history replacement precedes the digest/length edit.
+//! One crash per run. Damage replaces a stopped installation's history only.
+//! The record itself and signature verification are trusted inputs.
 
 use super::{Checker, Model, Narrated, Property, Variant, harness};
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
-enum Journal {
+enum History {
     #[default]
     Missing,
-    Creating,
     Empty,
-    Initial,
+    Granted,
     Withdrawn,
+    Foreign,
+    Divergent,
+    Truncated,
 }
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
-enum Node {
+enum Phase {
     #[default]
-    Starting,
-    Bound,
-    Serving,
+    Enrolling,
+    Running,
+    Checkpointing,
     Down,
     Refused,
 }
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
-enum Reader {
-    #[default]
-    Pending,
-    Waiting(Journal),
-    SawInitial,
-    SawWithdrawal,
-    Fatal,
-}
-
-#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 struct State {
-    node: Node,
-    journal: Journal,
-    marked: bool,
-    reader: Reader,
-    crashed_at: Option<Journal>,
+    phase: Phase,
+    history: History,
+    checkpoint: Option<History>,
+    crashed_at: Option<(Phase, History)>,
     damaged: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
-    OpenStore,
-    CreateFile,
-    FinishSchema,
-    CommitInitial,
-    WriteMarker,
-    ServeAdmission,
-    CheckpointWithdrawal,
+    WriteEmpty,
+    Install,
+    Grant,
+    Forget,
+    Checkpoint,
     Crash,
-    LoseMarker,
-    ReplaceJournal(Journal),
+    Replace(History),
     Restart,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
-    FileMeansReady,
-    IgnoreCheckpointWithoutMarker,
-    ServeBeforeMarker,
+    InstallBeforeHistory,
+    AdmitBeforeInstall,
+    ResetMissing,
+    IgnoreRollback,
+    TrustLength,
+    RejectExtension,
+    CheckpointFirst,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Startup(Variant<Fault>);
 
-const AVAILABLE: &str = "opening an intact journal never fails during startup";
-const PRESERVED: &str = "restart refuses a lost or rolled back journal";
-const ADMISSION: &str = "admission requires a marked batch";
-const RECOVERED: &str = "a reader waits through an interrupted SQLite create and the node serves";
-const STALE: &str = "the checkpoint rejects rollback even without the marker";
-const LOST: &str = "the marker alone rejects a missing journal";
-
-impl Reader {
-    fn has_checkpoint(self) -> bool {
-        matches!(self, Self::SawInitial | Self::SawWithdrawal)
-    }
-}
+const AVAILABLE: &str = "intact installations recover including a signed extension";
+const PRESERVED: &str = "restart refuses lost, foreign, truncated or reverted history";
+const ORDER: &str = "installation and checkpoints never precede signed evidence";
+const ADMISSION: &str = "a grant requires an installed identity";
+const RECOVERED: &str = "interrupted fresh enrollment can finish without grants";
+const EXTENDED: &str = "restart checkpoints a withdrawal left ahead of the record";
 
 impl Model for Startup {
     type State = State;
@@ -95,127 +79,131 @@ impl Model for Startup {
 
     fn actions(&self, s: &State, actions: &mut Vec<Action>) {
         use Action::*;
-        if s.node == Node::Down {
-            actions.push(Restart);
-            if s.marked && s.reader.has_checkpoint() {
-                actions.push(LoseMarker);
+        use History::*;
+        use Phase::*;
+        match s.phase {
+            Down => {
+                actions.push(Restart);
+                if let Some(checkpoint) = s.checkpoint
+                    && !s.damaged
+                {
+                    actions.extend([Replace(Missing), Replace(Foreign), Replace(Truncated)]);
+                    if checkpoint != Empty {
+                        actions.extend([Replace(Empty), Replace(Divergent)]);
+                    }
+                    if checkpoint == Withdrawn {
+                        actions.push(Replace(Granted));
+                    }
+                }
+                return;
             }
-            if !s.damaged && (s.marked || s.reader.has_checkpoint()) {
-                actions.extend([
-                    ReplaceJournal(Journal::Missing),
-                    ReplaceJournal(Journal::Empty),
-                ]);
-                if s.journal == Journal::Withdrawn {
-                    actions.push(ReplaceJournal(Journal::Initial));
+            Refused => return,
+            Enrolling => {
+                if s.history == Missing && self.0.proposal() != Some(Fault::InstallBeforeHistory) {
+                    actions.push(WriteEmpty);
+                } else {
+                    actions.push(Install);
+                    if self.0.proposal() == Some(Fault::AdmitBeforeInstall) {
+                        actions.push(Grant);
+                    }
                 }
             }
-            return;
-        }
-        if s.node == Node::Refused || s.reader == Reader::Fatal {
-            return;
-        }
-        if s.reader == Reader::Pending {
-            actions.push(OpenStore);
+            Running => match s.history {
+                Empty => actions.push(Grant),
+                Granted => actions.push(Forget),
+                Missing | Withdrawn | Foreign | Divergent | Truncated => {}
+            },
+            Checkpointing => actions.push(Checkpoint),
         }
         if s.crashed_at.is_none() {
             actions.push(Crash);
-        }
-        match s.node {
-            Node::Starting if s.journal == Journal::Missing => actions.push(CreateFile),
-            Node::Starting if s.journal == Journal::Creating => actions.push(FinishSchema),
-            Node::Starting => actions.push(CommitInitial),
-            Node::Bound if !s.marked && self.0.proposal() != Some(Fault::ServeBeforeMarker) => {
-                actions.push(WriteMarker)
-            }
-            Node::Bound => actions.push(ServeAdmission),
-            Node::Serving if s.journal == Journal::Initial && s.reader != Reader::Pending => {
-                actions.push(CheckpointWithdrawal);
-            }
-            Node::Serving | Node::Down | Node::Refused => {}
         }
     }
 
     fn next_state(&self, last: &State, action: Action) -> Option<State> {
         use Action::*;
-        use Journal::*;
+        use Fault::*;
+        use History::*;
+        use Phase::*;
+        let fault = self.0.proposal();
         let mut s = *last;
         match action {
-            OpenStore | Restart => {
-                // LocalMachineRecord::read_directory runs in both processes.
-                let checkpoint = s.reader.has_checkpoint();
-                let read = match self.0.proposal() {
-                    Some(Fault::FileMeansReady) => s.journal != Missing || checkpoint,
-                    Some(Fault::IgnoreCheckpointWithoutMarker) => s.marked,
-                    Some(Fault::ServeBeforeMarker) | None => s.marked || checkpoint,
-                };
-                let (reader, node) = match s.journal {
-                    Missing if s.marked => (Reader::Fatal, Node::Refused),
-                    _ if !read => (Reader::Waiting(s.journal), Node::Starting),
-                    Withdrawn => (Reader::SawWithdrawal, Node::Bound),
-                    Initial if s.reader != Reader::SawWithdrawal => {
-                        (Reader::SawInitial, Node::Bound)
-                    }
-                    Missing | Creating | Empty | Initial => (Reader::Fatal, Node::Refused),
-                };
-                if action == OpenStore {
-                    s.reader = reader;
+            WriteEmpty => s.history = Empty,
+            Install => {
+                s.checkpoint = Some(Empty);
+                s.phase = Running;
+            }
+            Grant | Forget => {
+                let next = if action == Grant { Granted } else { Withdrawn };
+                if fault == Some(CheckpointFirst) {
+                    s.checkpoint = Some(next);
                 } else {
-                    s.node = node;
+                    s.history = next;
                 }
+                s.phase = Checkpointing;
             }
-            CreateFile => s.journal = Creating,
-            FinishSchema => s.journal = Empty,
-            CommitInitial => {
-                s.journal = Initial;
-                s.node = Node::Bound;
-            }
-            WriteMarker => s.marked = true,
-            ServeAdmission => s.node = Node::Serving,
-            CheckpointWithdrawal => {
-                s.journal = Withdrawn;
-                s.reader = Reader::SawWithdrawal;
+            Checkpoint => {
+                s.checkpoint = Some(s.history);
+                s.phase = Running;
             }
             Crash => {
-                s.crashed_at = Some(s.journal);
-                s.node = Node::Down;
+                s.crashed_at = Some((s.phase, s.history));
+                s.phase = Down;
             }
-            LoseMarker => s.marked = false,
-            ReplaceJournal(journal) => {
+            Replace(history) => {
+                s.history = history;
                 s.damaged = true;
-                s.journal = journal;
+            }
+            Restart => {
+                s.phase = match (s.checkpoint, s.history) {
+                    (None, Missing | Empty) => Enrolling,
+                    (Some(expected), actual) if expected == actual => Running,
+                    (Some(Empty), Granted) | (Some(Granted), Withdrawn)
+                        if fault != Some(RejectExtension) =>
+                    {
+                        Checkpointing
+                    }
+                    (_, Missing) if fault == Some(ResetMissing) => Enrolling,
+                    (_, Empty | Granted) if fault == Some(IgnoreRollback) => Running,
+                    (_, Divergent) if fault == Some(TrustLength) => Running,
+                    _ => Refused,
+                };
             }
         }
         Some(s)
     }
 
     fn properties(&self) -> Vec<Property<Self>> {
+        use History::*;
+        use Phase::*;
         vec![
-            Property::always(AVAILABLE, |_, s: &State| {
-                s.damaged || (s.reader != Reader::Fatal && s.node != Node::Refused)
-            }),
+            Property::always(AVAILABLE, |_, s: &State| s.damaged || s.phase != Refused),
             Property::always(PRESERVED, |_, s: &State| {
-                !s.damaged || matches!(s.node, Node::Down | Node::Refused)
+                !s.damaged || matches!(s.phase, Down | Refused)
+            }),
+            Property::always(ORDER, |_, s: &State| {
+                s.damaged
+                    || match s.checkpoint {
+                        None => true,
+                        Some(Empty) => matches!(s.history, Empty | Granted),
+                        Some(Granted) => matches!(s.history, Granted | Withdrawn),
+                        Some(Withdrawn) => s.history == Withdrawn,
+                        Some(Missing | Foreign | Divergent | Truncated) => false,
+                    }
             }),
             Property::always(ADMISSION, |_, s: &State| {
-                s.node != Node::Serving
-                    || (s.marked && matches!(s.journal, Journal::Initial | Journal::Withdrawn))
+                s.checkpoint.is_some() || matches!(s.history, Missing | Empty)
             }),
-            Property::eventually("an intact first start reaches admission", |_, s: &State| {
-                s.damaged || s.node == Node::Serving
+            Property::eventually("an intact installation reaches service", |_, s: &State| {
+                s.damaged || s.phase == Running
             }),
             Property::sometimes(RECOVERED, |_, s: &State| {
-                s.crashed_at == Some(Journal::Creating)
-                    && s.reader == Reader::Waiting(Journal::Creating)
-                    && s.node == Node::Serving
+                s.crashed_at == Some((Enrolling, Empty)) && s.phase == Running && s.history == Empty
             }),
-            Property::sometimes(STALE, |_, s: &State| {
-                !s.marked && s.journal == Journal::Initial && s.node == Node::Refused
-            }),
-            Property::sometimes(LOST, |_, s: &State| {
-                s.marked
-                    && !s.reader.has_checkpoint()
-                    && s.journal == Journal::Missing
-                    && s.node == Node::Refused
+            Property::sometimes(EXTENDED, |_, s: &State| {
+                s.crashed_at == Some((Checkpointing, Withdrawn))
+                    && s.phase == Running
+                    && s.checkpoint == Some(Withdrawn)
             }),
         ]
     }
@@ -232,6 +220,7 @@ impl Narrated for Startup {
 
 #[test]
 fn first_start_survives_an_interrupted_batch_without_resetting_history() {
+    use Fault::*;
     let model = Startup::default();
     let checker = harness::check(model);
     println!(
@@ -240,13 +229,17 @@ fn first_start_survives_an_interrupted_batch_without_resetting_history() {
         checker.max_depth()
     );
     checker.assert_properties();
-    for witness in [RECOVERED, STALE, LOST] {
+    for witness in [RECOVERED, EXTENDED] {
         harness::breaks(model, witness);
     }
     for (fault, property) in [
-        (Fault::FileMeansReady, AVAILABLE),
-        (Fault::IgnoreCheckpointWithoutMarker, PRESERVED),
-        (Fault::ServeBeforeMarker, ADMISSION),
+        (InstallBeforeHistory, ORDER),
+        (AdmitBeforeInstall, ADMISSION),
+        (ResetMissing, PRESERVED),
+        (IgnoreRollback, PRESERVED),
+        (TrustLength, PRESERVED),
+        (RejectExtension, AVAILABLE),
+        (CheckpointFirst, ORDER),
     ] {
         harness::breaks(Startup(Variant::Proposed(fault)), property);
     }
