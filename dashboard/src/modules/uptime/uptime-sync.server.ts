@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Schedule, Schema } from "effect";
 import { appliedServices, environmentsWithServices, servicesAppliedBy } from "#/modules/config-store/store-places.server";
 import { resolveByResource } from "#/modules/notifications/notifications.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
@@ -70,9 +70,10 @@ const readLoginPasses = Effect.fn("Uptime.readLoginPasses")(function* (organizat
   const runtime = yield* Effect.serviceOption(OrganizationRuntime);
   if (hostnames.length === 0 || Option.isNone(runtime)) return null;
   const session = yield* runtime.value.open(organizationId);
-  if (session.status !== "connected") return null;
+  if (session.status === "no_connection") return null;
+  if (session.status === "unreachable") return yield* Effect.fail(session.error);
   return new Map(Object.entries(yield* session.connected.readUptimePasses(hostnames)));
-}, Effect.scoped, Effect.catch((error) =>
+}, Effect.scoped, Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }), Effect.catch((error) =>
   Effect.logWarning("Read no uptime passes; login domains keep the passes they have.", error).pipe(Effect.as(null))));
 
 /**

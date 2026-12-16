@@ -4,6 +4,7 @@ import { InngestTestEngine } from "@inngest/test";
 import type { JsonValue, SavedServiceIntent } from "@ployz/sdk";
 import { sql, type SQL } from "drizzle-orm";
 import { Deferred, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { Inngest } from "inngest";
 import { expect, vi } from "vitest";
 import { createRunStoreDeployment } from "#/modules/config-store/store-deployment.inngest";
@@ -75,13 +76,18 @@ const setup = Effect.fn(function* () {
       on conflict (environment_id, node_id) do update set deployment_id = excluded.deployment_id, node = excluded.node`);
   };
   const sync = syncUptimeChecks(ORGANIZATION, ENVIRONMENT).pipe(Effect.provide(services));
-  const syncReading = (passes: Record<string, string> | "unreachable") => syncUptimeChecks(ORGANIZATION, ENVIRONMENT).pipe(
+  const syncReading = (...answers: Array<Record<string, string> | "unreachable">) => Effect.gen(function* () {
+    const syncing = yield* Effect.forkChild(readingSync(answers));
+    while (syncing.pollUnsafe() === undefined) yield* TestClock.adjust("1 second");
+    return yield* Fiber.join(syncing);
+  }).pipe(Effect.provide(TestClock.layer()));
+  const readingSync = (answers: Array<Record<string, string> | "unreachable">) => syncUptimeChecks(ORGANIZATION, ENVIRONMENT).pipe(
     Effect.provideService(OrganizationRuntime, withRows({
       cancel: () => Effect.void,
       attach: () => Effect.void,
-      open: () => Effect.succeed(passes === "unreachable"
+      open: () => Effect.sync(() => answers.length > 1 ? answers.shift()! : answers[0]!).pipe(Effect.map((passes) => passes === "unreachable"
         ? { status: "unreachable" as const, error: null }
-        : { status: "connected" as const, connected: asTestDouble<PloyzSession>()({ readUptimePasses: () => Effect.succeed(passes) }) }),
+        : { status: "connected" as const, connected: asTestDouble<PloyzSession>()({ readUptimePasses: () => Effect.succeed(passes) }) })),
     })),
     Effect.provide(services),
   );
@@ -322,7 +328,7 @@ it.live("a login domain's check carries the pass its Servers give, keeps it whil
   const { apply, checks, syncReading } = yield* setup();
   const host = `web-shop.${CLUSTER_DOMAIN}`;
   yield* apply({ prefixes: ["web-shop"], healthcheck: http("/healthz"), login: true });
-  yield* syncReading({ [host]: "first" });
+  yield* syncReading("unreachable", { [host]: "first" });
   expect(yield* checks).toEqual([expect.objectContaining({ url: `https://${host}/healthz`, login_pass: "first", revision: 1 })]);
   yield* syncReading("unreachable");
   expect(yield* checks).toEqual([expect.objectContaining({ login_pass: "first", revision: 1 })]);

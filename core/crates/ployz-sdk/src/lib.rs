@@ -815,7 +815,7 @@ impl Client {
     }
 
     /// The pass Ployz's uptime check shows each login domain's gate, by hostname. A
-    /// hostname that isn't one is left out.
+    /// hostname that doesn't parse is left out.
     ///
     /// # Errors
     ///
