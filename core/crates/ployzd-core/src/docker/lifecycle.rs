@@ -894,38 +894,39 @@ impl Lifecycle {
             spec,
             ..
         } = *creating;
-        let created = self
-            .docker
-            .create_container(
-                Some(
-                    CreateContainerOptionsBuilder::default()
-                        .name(&creation_name(
-                            &machine.id,
-                            namespace,
-                            &spec.name,
-                            kind,
-                            creation_key,
-                        ))
-                        .build(),
-                ),
-                body,
-            )
-            .await;
         let display_name = creation_name(&machine.id, namespace, &spec.name, kind, creation_key);
-        let created = match created {
-            Ok(created) => created,
-            Err(Error::Docker(ref error)) if classify(error) == Status::Conflict => {
-                return self
-                    .matching_creation(
-                        machine,
-                        (namespace, kind, spec),
-                        creation_key,
-                        (creating.admitted.admission(), reused),
-                    )
-                    .await?
-                    .ok_or(Error::SlotNameOccupied(display_name));
+        let mut retried = false;
+        let created = loop {
+            let options = CreateContainerOptionsBuilder::default()
+                .name(&display_name)
+                .build();
+            match self
+                .docker
+                .create_container(Some(options), body.clone())
+                .await
+            {
+                Ok(created) => break created,
+                Err(Error::Docker(ref error)) if classify(error) == Status::Conflict => {
+                    if let Some(existing) = self
+                        .matching_creation(
+                            machine,
+                            (namespace, kind, spec),
+                            creation_key,
+                            (creating.admitted.admission(), reused),
+                        )
+                        .await?
+                    {
+                        return Ok(existing);
+                    }
+                    // Docker reserves the name before an inspect finds the Container, so an
+                    // empty slot under a conflict is a create a dead daemon left running.
+                    if retried {
+                        return Err(Error::SlotNameStillCreating(display_name));
+                    }
+                    retried = true;
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
         };
         let container_id =
             ContainerId::parse(created.id).map_err(|source| Error::InvalidValue {
@@ -2020,6 +2021,69 @@ mod tests {
         );
         let adopted = create(spec, made).await.unwrap();
         assert_eq!(adopted.container_id, first.container_id);
+    }
+
+    /// A daemon that died inside Docker's create leaves the name reserved while no inspect
+    /// finds it. The resend creates again once the name frees, and answers retryable
+    /// while it is still held, never as a slot another spec took.
+    #[tokio::test]
+    async fn a_resend_behind_a_create_docker_has_not_finished_creates_or_waits() {
+        let namespace = Namespace::parse("app").unwrap();
+        let spec = spec_with_sources(Vec::new());
+        let machine = machine();
+        let name = creation_name(
+            &machine.id,
+            &namespace,
+            &spec.name,
+            ContainerKind::ServiceContainer,
+            "plan:0",
+        );
+        for (conflicts, created) in [(1, true), (2, false)] {
+            let containers = std::sync::Arc::default();
+            let (runtime, fake) = fake_runtime_with(FakeDocker {
+                named_containers: Some(std::sync::Arc::clone(&containers)),
+                ..FakeDocker::default()
+            })
+            .await;
+            fake.reserved_names
+                .lock()
+                .unwrap()
+                .insert(name.clone(), conflicts);
+            let answer = runtime
+                .lifecycle()
+                .create_with_admission::<_, _, Error>(
+                    &machine,
+                    ContainerRequest {
+                        creation_key: "plan:0",
+                        ..container_request(
+                            ContainerKind::ServiceContainer,
+                            &namespace,
+                            &spec,
+                            std::future::ready(None),
+                        )
+                    },
+                )
+                .await;
+            if created {
+                let made = answer.unwrap();
+                assert!(
+                    runtime
+                        .specs
+                        .get(&made.container_id)
+                        .await
+                        .unwrap()
+                        .is_some()
+                );
+            } else {
+                let error = answer.expect_err("Docker still holds the name");
+                assert_eq!(
+                    ployz_core::RpcError::from(&error).code,
+                    ployz_core::RpcErrorCode::Unavailable,
+                    "{error:?}"
+                );
+                assert!(containers.lock().unwrap().is_empty());
+            }
+        }
     }
 
     async fn stamped_labels(

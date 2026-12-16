@@ -107,6 +107,9 @@ pub struct FakeDocker {
     /// Named mode: a create under this creation key makes its Container, then waits to
     /// answer while a test holds `create_gate` for writing.
     pub gated_creates: Arc<Mutex<Option<String>>>,
+    /// Named mode: names a create Docker has not finished holds, with how many more
+    /// creates of each answer a conflict while no inspect finds it.
+    pub reserved_names: Arc<Mutex<BTreeMap<String, usize>>>,
     pub create_gate: Arc<tokio::sync::RwLock<()>>,
     pub on_stop: Arc<Mutex<Option<StopHook>>>,
     pub list_warnings: Arc<Mutex<Vec<String>>>,
@@ -354,6 +357,16 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
                 .split('&')
                 .find_map(|part| part.strip_prefix("name="))
                 .unwrap();
+            if let Some(left) = fake.reserved_names.lock().unwrap().get_mut(name)
+                && *left > 0
+            {
+                *left -= 1;
+                return (
+                    StatusCode::CONFLICT,
+                    Json(serde_json::json!({"message":"name in use"})),
+                )
+                    .into_response();
+            }
             if containers.contains_key(name) {
                 return (
                     StatusCode::CONFLICT,
