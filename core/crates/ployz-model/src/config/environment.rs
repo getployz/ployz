@@ -10,7 +10,7 @@ use crate::{ConfigFileName, ConfigName, ContainerPath, Region};
 
 use super::{
     AWAITING_FINGERPRINT, AuthoredServiceConfig, ConfigError, EnvironmentNodeType, Generator,
-    ReviewNodeIdentity, SecretCiphertext, ServiceGitBranch, ServiceSource, ValuePart,
+    InputRules, ReviewNodeIdentity, SecretCiphertext, ServiceGitBranch, ServiceSource, ValuePart,
     ValuePartOwner, parse_service_config,
 };
 
@@ -798,6 +798,7 @@ pub enum VariableValue {
     },
     AwaitsInput {
         input: String,
+        rules: InputRules,
     },
     /// A secret that arrived without its value: Sync never carries one up or across.
     /// A Deployment leaves it out until a value is set.
@@ -1064,6 +1065,9 @@ pub(crate) struct StoredVariable {
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     awaits_input: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    awaits_rules: Option<InputRules>,
 }
 
 impl TryFrom<StoredVariable> for SavedVariableIntent {
@@ -1093,7 +1097,10 @@ impl TryFrom<StoredVariable> for SavedVariableIntent {
             }
             (SavedVariableValue::SecretWithoutValue, None) if fingerprint.is_empty() => {
                 match stored.awaits_input {
-                    Some(input) => VariableValue::AwaitsInput { input },
+                    Some(input) => VariableValue::AwaitsInput {
+                        input,
+                        rules: stored.awaits_rules.unwrap_or_default(),
+                    },
                     None => VariableValue::NotSet,
                 }
             }
@@ -1120,7 +1127,16 @@ impl Serialize for SavedVariableIntent {
             value: self.value.stored(),
             generated: self.value.generator(),
             awaits_input: match &self.value {
-                VariableValue::AwaitsInput { input } => Some(input),
+                VariableValue::AwaitsInput { input, .. } => Some(input),
+                VariableValue::Plain { .. }
+                | VariableValue::Generated { .. }
+                | VariableValue::Arriving { .. }
+                | VariableValue::Sealed { .. }
+                | VariableValue::Pending { .. }
+                | VariableValue::NotSet => None,
+            },
+            awaits_rules: match &self.value {
+                VariableValue::AwaitsInput { rules, .. } => (!rules.is_empty()).then_some(rules),
                 VariableValue::Plain { .. }
                 | VariableValue::Generated { .. }
                 | VariableValue::Arriving { .. }
@@ -1147,6 +1163,8 @@ struct StoredVariableRef<'a> {
     generated: Option<&'a Generator>,
     #[serde(skip_serializing_if = "Option::is_none")]
     awaits_input: Option<&'a String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    awaits_rules: Option<&'a InputRules>,
 }
 
 /// [`SavedVariableValue`], borrowed to write.

@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ployz_core::config::{BuildMethod, ServiceGitAccess, ValuePart, parse_variable_template};
+use ployz_core::config::{
+    BuildMethod, InputFormat, InputRules, ServiceGitAccess, ValuePart, parse_variable_template,
+};
 use ployz_core::{Keypair, RpcErrorCode, SealedIdentity, ServiceName, seal_value};
 use ployz_store::testing::{backend, catalog};
 use ployz_store::{
@@ -12,8 +14,8 @@ use ployz_store::{
     EnvironmentName, EnvironmentQuery, EnvironmentRef, Hostname, OrganizationId, ProjectId,
     ProjectName, SealingRecipient, SettingPath, TemplateBuild, TemplateConfig, TemplateConfigFile,
     TemplateDomain, TemplateDomainChoice, TemplateEnvEntry, TemplateGroup, TemplateInput,
-    TemplateInputFormat, TemplateInputKind, TemplateMount, TemplatePlanQuery, TemplateSecretKind,
-    TemplateService, TemplateSource, TemplateSpec, TemplateVolume, Trusted, template_catalog,
+    TemplateInputKind, TemplateMount, TemplatePlanQuery, TemplateSecretKind, TemplateService,
+    TemplateSource, TemplateSpec, TemplateVolume, Trusted, template_catalog,
     validate_template_spec,
 };
 use serde_json::{Value, json};
@@ -470,10 +472,10 @@ fn a_secret_input_two_services_read_awaits_one_answer_per_install() {
         min: None,
         max: None,
         options: Vec::new(),
-        min_length: None,
-        max_length: None,
-        pattern: None,
-        format: None,
+        rules: InputRules {
+            min_length: Some(12),
+            ..InputRules::default()
+        },
     });
     let awaiting = |spec| {
         let plan = store.read(&who, &TemplatePlanQuery::of(spec)).unwrap();
@@ -486,6 +488,14 @@ fn a_secret_input_two_services_read_awaits_one_answer_per_install() {
             })
             .collect::<Vec<_>>()
     };
+    let plan = store
+        .read(&who, &TemplatePlanQuery::of(spec.clone()))
+        .unwrap();
+    assert!(
+        serde_json::to_string(&plan.batch)
+            .unwrap()
+            .contains(r#""rules":{"minLength":12}"#)
+    );
     let first = awaiting(spec.clone());
     let [app, worker] = first.as_slice() else {
         panic!("{first:?}");
@@ -511,10 +521,7 @@ fn refuses_plaintext_secret_in_plan_query_and_supports_client_slots() {
         min: None,
         max: None,
         options: Vec::new(),
-        min_length: None,
-        max_length: None,
-        pattern: None,
-        format: None,
+        rules: InputRules::default(),
     });
 
     // 1. Plaintext in `inputs` is refused.
@@ -895,10 +902,7 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
                 min: None,
                 max: None,
                 options: Vec::new(),
-                min_length: None,
-                max_length: None,
-                pattern: None,
-                format: None,
+                rules: InputRules::default(),
             },
             TemplateInput {
                 key: "B".to_owned(),
@@ -910,10 +914,7 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
                 min: None,
                 max: None,
                 options: Vec::new(),
-                min_length: None,
-                max_length: None,
-                pattern: None,
-                format: None,
+                rules: InputRules::default(),
             },
         ],
         services: vec![TemplateService {
@@ -1282,10 +1283,7 @@ fn select_input_interpolates_service_image_and_rejects_unapproved_option() {
             min: None,
             max: None,
             options: vec!["18".to_owned(), "17".to_owned()],
-            min_length: None,
-            max_length: None,
-            pattern: None,
-            format: None,
+            rules: InputRules::default(),
         }],
     );
 
@@ -1365,10 +1363,7 @@ fn input_rules_refuse_a_value_that_breaks_them_and_a_spec_whose_rules_cannot_hol
             min: None,
             max: None,
             options: Vec::new(),
-            min_length: None,
-            max_length: None,
-            pattern: None,
-            format: None,
+            rules: InputRules::default(),
         };
         rule(&mut input);
         input
@@ -1384,14 +1379,14 @@ fn input_rules_refuse_a_value_that_breaks_them_and_a_spec_whose_rules_cannot_hol
     };
 
     let password = rules(input(TemplateInputKind::String, |i| {
-        i.min_length = Some(8);
-        i.max_length = Some(12);
+        i.rules.min_length = Some(8);
+        i.rules.max_length = Some(12);
     }));
     let email = rules(input(TemplateInputKind::String, |i| {
-        i.format = Some(TemplateInputFormat::Email);
+        i.rules.format = Some(InputFormat::Email);
     }));
     let slug = rules(input(TemplateInputKind::String, |i| {
-        i.pattern = Some("[a-z]+".to_owned());
+        i.rules.pattern = Some("[a-z]+".to_owned());
     }));
     for (spec, value, refused) in [
         (&password, "short", Some("at least 8 characters")),
@@ -1423,38 +1418,40 @@ fn input_rules_refuse_a_value_that_breaks_them_and_a_spec_whose_rules_cannot_hol
 
     for (spec, why) in [
         (
-            rules(input(TemplateInputKind::Number, |i| i.min_length = Some(1))),
+            rules(input(TemplateInputKind::Number, |i| {
+                i.rules.min_length = Some(1)
+            })),
             "apply only to string and secret inputs",
         ),
         (
             rules(input(TemplateInputKind::Secret, |i| {
-                i.min_length = Some(9);
-                i.max_length = Some(8);
+                i.rules.min_length = Some(9);
+                i.rules.max_length = Some(8);
             })),
             "minLength 9 is more than maxLength 8",
         ),
         (
             rules(input(TemplateInputKind::String, |i| {
-                i.pattern = Some("(".to_owned());
+                i.rules.pattern = Some("(".to_owned());
             })),
             "pattern doesn't compile",
         ),
         (
             rules(input(TemplateInputKind::String, |i| {
-                i.pattern = Some("a)|(?:b".to_owned());
+                i.rules.pattern = Some("a)|(?:b".to_owned());
             })),
             "pattern doesn't compile",
         ),
         (
             rules(input(TemplateInputKind::String, |i| {
-                i.min_length = Some(3);
+                i.rules.min_length = Some(3);
                 i.default = Some(json!(42));
             })),
             "default breaks its rules",
         ),
         (
             rules(input(TemplateInputKind::String, |i| {
-                i.format = Some(TemplateInputFormat::Email);
+                i.rules.format = Some(InputFormat::Email);
                 i.default = Some(json!("nobody"));
             })),
             "default breaks its rules",
@@ -1482,10 +1479,7 @@ fn service_image_interpolation_refuses_unsafe_inputs_and_refs() {
                     min: None,
                     max: None,
                     options: Vec::new(),
-                    min_length: None,
-                    max_length: None,
-                    pattern: None,
-                    format: None,
+                    rules: InputRules::default(),
                 }],
             ),
             "select",
@@ -1504,10 +1498,7 @@ fn service_image_interpolation_refuses_unsafe_inputs_and_refs() {
                     min: None,
                     max: None,
                     options: vec!["18".to_owned(), "17".to_owned()],
-                    min_length: None,
-                    max_length: None,
-                    pattern: None,
-                    format: None,
+                    rules: InputRules::default(),
                 }],
             ),
             "default",
@@ -1541,10 +1532,7 @@ fn service_image_interpolation_refuses_unsafe_inputs_and_refs() {
                     min: None,
                     max: None,
                     options: vec!["18".to_owned(), "17 alpine".to_owned()],
-                    min_length: None,
-                    max_length: None,
-                    pattern: None,
-                    format: None,
+                    rules: InputRules::default(),
                 }],
             ),
             "whitespace",

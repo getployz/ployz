@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use ployz_core::config::Generator;
+use ployz_core::config::{Generator, InputRules};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -60,7 +60,7 @@ pub enum SecretInput {
     Keep,
     Seal(String),
     Generate(Option<Generator>),
-    AwaitInput(String),
+    AwaitInput(String, InputRules),
 }
 
 impl SecretInput {
@@ -71,22 +71,29 @@ impl SecretInput {
         match field {
             Value::Bool(true) => Some(Self::Keep),
             Value::String(text) => Some(Self::Seal(text.clone())),
-            Value::Object(asked) if asked.len() == 1 => match asked.get("generate") {
-                Some(Value::Bool(true)) => Some(Self::Generate(None)),
-                Some(Value::String(spec)) => Generator::parse(spec)
-                    .ok()
-                    .flatten()
-                    .map(|generator| Self::Generate(Some(generator))),
-                _ => match asked.get("awaitInput") {
-                    Some(Value::String(input)) => Some(Self::AwaitInput(input.clone())),
+            Value::Object(asked) if asked.len() == 1 && asked.contains_key("generate") => {
+                match asked.get("generate") {
+                    Some(Value::Bool(true)) => Some(Self::Generate(None)),
+                    Some(Value::String(spec)) => Generator::parse(spec)
+                        .ok()
+                        .flatten()
+                        .map(|generator| Self::Generate(Some(generator))),
                     _ => None,
-                },
+                }
+            }
+            Value::Object(asked) => match (asked.get("awaitInput"), asked.get("rules")) {
+                (Some(Value::String(input)), rules)
+                    if asked.len() == 1 + usize::from(rules.is_some()) =>
+                {
+                    let rules = match rules {
+                        None => InputRules::default(),
+                        Some(rules) => serde_json::from_value(rules.clone()).ok()?,
+                    };
+                    Some(Self::AwaitInput(input.clone(), rules))
+                }
+                _ => None,
             },
-            Value::Null
-            | Value::Bool(false)
-            | Value::Number(_)
-            | Value::Array(_)
-            | Value::Object(_) => None,
+            Value::Null | Value::Bool(false) | Value::Number(_) | Value::Array(_) => None,
         }
     }
 
@@ -124,7 +131,7 @@ impl SecretInput {
     pub fn seal(&self) -> Option<&str> {
         match self {
             Self::Seal(text) => Some(text),
-            Self::Keep | Self::Generate(_) | Self::AwaitInput(_) => None,
+            Self::Keep | Self::Generate(_) | Self::AwaitInput(..) => None,
         }
     }
 
@@ -139,7 +146,12 @@ impl SecretInput {
             Self::Generate(Some(generator)) => {
                 json!({ "secret": { "generate": generator.to_string() } })
             }
-            Self::AwaitInput(input) => json!({ "secret": { "awaitInput": input } }),
+            Self::AwaitInput(input, rules) if rules.is_empty() => {
+                json!({ "secret": { "awaitInput": input } })
+            }
+            Self::AwaitInput(input, rules) => {
+                json!({ "secret": { "awaitInput": input, "rules": rules } })
+            }
         }
     }
 }
@@ -153,7 +165,7 @@ impl fmt::Debug for SecretInput {
             Self::Generate(Some(generator)) => {
                 formatter.debug_tuple("Generate").field(generator).finish()
             }
-            Self::AwaitInput(input) => write!(formatter, "AwaitInput({input})"),
+            Self::AwaitInput(input, _) => write!(formatter, "AwaitInput({input})"),
         }
     }
 }

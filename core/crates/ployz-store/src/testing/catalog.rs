@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use ployz_core::config::InputFormat;
 use ployz_core::{SealedIdentity, SealingPublicKey, seal_value};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -13,8 +14,8 @@ use crate::{
     Actor, Batch, ClusterDomain, ClusterDomainStatus, ConfigStore, CreateProject, DiffQuery,
     DomainEvidence, EnvironmentId, EnvironmentRef, Hostname, MissingTemplateSecret, OrganizationId,
     ProjectId, ProjectName, SealingRecipient, SealingTargetsQuery, SealingTargetsView,
-    TemplateIndex, TemplateIndexEntry, TemplateInput, TemplateInputFormat, TemplateInputKind,
-    TemplatePlanQuery, TemplateSpec, TemplateVariant, Trusted, template_catalog,
+    TemplateIndex, TemplateIndexEntry, TemplateInput, TemplateInputKind, TemplatePlanQuery,
+    TemplateSpec, TemplateVariant, Trusted, template_catalog,
 };
 
 /// The fixture's directory, which holds `index.json`.
@@ -194,12 +195,13 @@ fn filled(input: &TemplateInput) -> Result<Value, String> {
             .map(|option| Value::String(option.clone()))
             .ok_or_else(|| format!("select input {} has no options", input.key)),
         TemplateInputKind::String | TemplateInputKind::Secret => {
-            let shortest = input.min_length.map_or(1, |min| min.max(1) as usize);
+            let shortest = input.rules.min_length.map_or(1, |min| min.max(1) as usize);
             let longest = input
+                .rules
                 .max_length
                 .map_or(usize::MAX, |max| max as usize)
                 .min(shortest + 64);
-            let emails = (input.format == Some(TemplateInputFormat::Email))
+            let emails = (input.rules.format == Some(InputFormat::Email))
                 .then(|| {
                     std::iter::once("admin@example.com".to_owned()).chain(
                         (shortest.max(6)..=longest)

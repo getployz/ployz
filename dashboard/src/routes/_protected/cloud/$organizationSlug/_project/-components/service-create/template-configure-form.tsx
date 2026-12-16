@@ -14,8 +14,8 @@ import {
   SelectValue,
 } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
+import { inputRuleError } from "#/lib/input-rules";
 import { SourcePickerLayout } from "./source-picker-layout";
-import { inputRuleError } from "./template-input-rules";
 
 export type TemplateConfigureSubmission = {
   name?: string;
@@ -111,7 +111,7 @@ export function TemplateConfigureForm({
         continue;
       }
       const ruleError = input.kind === "secret" || input.kind === "string"
-        ? inputRuleError(input, input.kind === "secret" ? raw : text)
+        ? inputRuleError(input.label, input, input.kind === "secret" ? raw : text)
         : null;
       if (ruleError !== null) {
         nextErrors[input.key] = ruleError;

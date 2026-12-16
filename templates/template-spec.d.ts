@@ -10,6 +10,8 @@ export type FileMode = string;
 
 export type Hostname = string;
 
+export type InputFormat = "email";
+
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
 export type Pool = string;
@@ -133,9 +135,7 @@ export type TemplateInput = { key: string, label: string, hint?: string, kind: T
  * A regular expression the whole value must match, in the syntax Rust's `regex` and
  * JavaScript share.
  */
-pattern?: string, format?: TemplateInputFormat, };
-
-export type TemplateInputFormat = "email";
+pattern?: string, format?: InputFormat, };
 
 export type TemplateInputKind = "string" | "number" | "boolean" | "select" | "secret";
 

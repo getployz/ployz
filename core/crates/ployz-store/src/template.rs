@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use ployz_core::config::{
-    BuildMethod, FileMode, Generator, Replicas, ServiceRestartPolicy, ServiceRouteLogin,
-    ServiceStopSignal, ServiceTemplate, ValuePart, ValuePartOwner, VolumeKind,
+    BuildMethod, FileMode, Generator, InputRules, Replicas, ServiceRestartPolicy,
+    ServiceRouteLogin, ServiceStopSignal, ServiceTemplate, ValuePart, ValuePartOwner, VolumeKind,
     parse_variable_template,
 };
 use ployz_core::{
@@ -133,36 +133,12 @@ pub struct TemplateInput {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub options: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub min_length: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub max_length: Option<u32>,
-    /// A regular expression the whole value must match, in the syntax Rust's `regex` and
-    /// JavaScript share.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub pattern: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub format: Option<TemplateInputFormat>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum TemplateInputFormat {
-    Email,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub rules: InputRules,
 }
 
 impl TemplateInput {
-    fn has_rules(&self) -> bool {
-        self.min_length.is_some()
-            || self.max_length.is_some()
-            || self.pattern.is_some()
-            || self.format.is_some()
-    }
-
     /// An optional input left empty passes.
     ///
     /// # Errors
@@ -171,65 +147,13 @@ impl TemplateInput {
         if text.is_empty() && !self.required {
             return Ok(());
         }
-        let key = &self.key;
-        let length = text.chars().count();
-        if let Some(min) = self.min_length
-            && length < min as usize
-        {
-            return Err(error::invalid(
-                format!("Input {key} must be at least {min} characters"),
-                json!({ "input": key, "minLength": min }),
-            ));
-        }
-        if let Some(max) = self.max_length
-            && length > max as usize
-        {
-            return Err(error::invalid(
-                format!("Input {key} must be at most {max} characters"),
-                json!({ "input": key, "maxLength": max }),
-            ));
-        }
-        if self.format == Some(TemplateInputFormat::Email) && !is_email(text) {
-            return Err(error::invalid(
-                format!("Input {key} must be an email address"),
-                json!({ "input": key, "format": "email" }),
-            ));
-        }
-        if let Some(pattern) = &self.pattern {
-            let matches = whole_match(pattern)
-                .map_err(|err| {
-                    error::invalid(
-                        format!("Input {key} has a pattern that doesn't compile: {err}"),
-                        json!({ "input": key, "pattern": pattern }),
-                    )
-                })?
-                .is_match(text);
-            if !matches {
-                return Err(error::invalid(
-                    format!("Input {key} must match {pattern}"),
-                    json!({ "input": key, "pattern": pattern }),
-                ));
-            }
-        }
-        Ok(())
+        self.rules.check(text).map_err(|broken| {
+            error::invalid(
+                format!("Input {} {broken}", self.key),
+                json!({ "input": self.key }),
+            )
+        })
     }
-}
-
-fn whole_match(pattern: &str) -> Result<regex::Regex, regex::Error> {
-    regex::Regex::new(pattern)?;
-    regex::Regex::new(&format!("^(?:{pattern})$"))
-}
-
-fn is_email(text: &str) -> bool {
-    let Some((local, domain)) = text.split_once('@') else {
-        return false;
-    };
-    !local.is_empty()
-        && !text.chars().any(|c| c.is_whitespace() || c.is_control())
-        && domain.contains('.')
-        && domain
-            .split('.')
-            .all(|label| !label.is_empty() && !label.contains('@'))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -1281,9 +1205,17 @@ pub(crate) fn plan_named(
                             });
                         } else {
                             if *required {
-                                let awaiting =
-                                    SecretInput::AwaitInput(format!("{install}:{input_key}"))
-                                        .to_value();
+                                let rules = spec
+                                    .inputs
+                                    .iter()
+                                    .find(|input| input.key == *input_key)
+                                    .map(|input| input.rules.clone())
+                                    .unwrap_or_default();
+                                let awaiting = SecretInput::AwaitInput(
+                                    format!("{install}:{input_key}"),
+                                    rules,
+                                )
+                                .to_value();
                                 env_map.insert(
                                     env_key.clone(),
                                     if *exported {
@@ -1557,7 +1489,7 @@ fn validate_group(
 }
 
 fn validate_input_rules(input: &TemplateInput) -> Result<(), RpcError> {
-    if !input.has_rules() {
+    if input.rules.is_empty() {
         return Ok(());
     }
     let key = &input.key;
@@ -1570,17 +1502,8 @@ fn validate_input_rules(input: &TemplateInput) -> Result<(), RpcError> {
             "Input {key}: minLength, maxLength, pattern and format apply only to string and secret inputs"
         ));
     }
-    if let (Some(min), Some(max)) = (input.min_length, input.max_length)
-        && min > max
-    {
-        return invalid(format!(
-            "Input {key}: minLength {min} is more than maxLength {max}"
-        ));
-    }
-    if let Some(pattern) = &input.pattern
-        && let Err(err) = whole_match(pattern)
-    {
-        return invalid(format!("Input {key}: pattern doesn't compile: {err}"));
+    if let Err(why) = input.rules.validate() {
+        return invalid(format!("Input {key}: {why}"));
     }
     if let Some(default) = &input.default {
         validate_input_value(input, default).map_err(|err| {

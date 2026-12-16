@@ -14,6 +14,7 @@ import type {
 import { getCanvasGroupsCollection, getCanvasPositionsCollection } from "#/collections/collections";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { toErrorMessage } from "#/lib/error-message";
+import { inputRules } from "#/lib/input-rules";
 import {
   createCanvasGroupServerFn,
   removeCanvasGroupServerFn,
@@ -353,7 +354,9 @@ export function useInstallTemplate(organizationSlug: string) {
         return applyTemplateSecrets(plan.batch, typed.map(({ slot }) => slot), new Map(typed.map(({ slot, input }): [string, JsonValue] => {
           const plaintext = secretInputs[input];
           if (plaintext !== undefined) typedSecrets.keep(plan.environment.id, slot.serviceName, slot.envKey, plaintext);
-          return [secretSlotKey(slot), { awaitInput: `${install}:${input}` }];
+          const rules = inputRules(template.inputs?.find((candidate) => candidate.key === input) ?? {});
+          const awaitInput = `${install}:${input}`;
+          return [secretSlotKey(slot), rules === undefined ? { awaitInput } : { awaitInput, rules }];
         })));
       }
       const entries = await Promise.all(plan.secretSlots.map(async (slot): Promise<[string, JsonValue]> => {

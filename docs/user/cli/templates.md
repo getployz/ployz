@@ -69,7 +69,8 @@ environment is refused.
 A template can put rules on a text or secret input: a minimum or maximum length, a pattern the
 whole value must match, or an email address. `ployz template show` lists them beside each input.
 A value that breaks one is refused before anything is staged, by the CLI, the dashboard's form and
-MCP alike, with the rule it broke and never the value.
+MCP alike, with the rule it broke and never the value. A secret that waits for your first deploy
+keeps its rules, and `ployz deploy` and the dashboard's Deploy check them when they ask for it.
 
 Each Service a template installs records the template's ID and version, and the variant when the
 template has variants.
