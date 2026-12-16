@@ -214,6 +214,7 @@ impl Serving {
         let mut missing = BTreeSet::new();
         let mut pending = BTreeSet::new();
         let mut stale = BTreeSet::new();
+        let mut unmeasured = BTreeSet::new();
         let mut complete = machines.incomplete_ids.is_empty()
             && machines
                 .get(&own.id)
@@ -235,6 +236,11 @@ impl Serving {
                         pending.insert(machine.id);
                         stale.insert(machine.id);
                     }
+                    Route::Unmeasured => {
+                        pending.insert(machine.id);
+                        stale.insert(machine.id);
+                        unmeasured.insert(machine.id);
+                    }
                     Route::Unreachable => {
                         missing.insert(machine.id);
                     }
@@ -252,6 +258,7 @@ impl Serving {
         complete &= missing.is_empty() && stale.is_empty();
         reach.bind(record.assignments().iter().map(Member::from));
         reach.update_down(missing);
+        reach.update_unmeasured(unmeasured);
         let containers = service_containers(observations.iter().cloned());
         let pass = reach.pass(&containers, &BTreeSet::new(), &stale);
         let regions = machines

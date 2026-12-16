@@ -44,8 +44,12 @@ pub fn install<G: Eq>(requested: &G, current: Option<&G>, complete: bool) -> boo
 pub enum Route {
     /// A complete scan and a round trip on the service path: its copies may start a route.
     Current,
-    /// An unread or partial scan, or no path result yet: a route it has stays, none starts.
+    /// A round trip on the service path but an unread or partial scan: a route it has stays,
+    /// none starts.
     Stale,
+    /// No path result, as when the probe could not be sent: a route it has stays, none
+    /// starts, and a client reaches it only while no measured copy serves.
+    Unmeasured,
     /// Sent on the service path with no reply: Down, so its copies leave the route.
     Unreachable,
 }
@@ -58,6 +62,7 @@ pub fn route(complete: bool, path: Option<bool>) -> Route {
     match path {
         Some(false) => Route::Unreachable,
         Some(true) if complete => Route::Current,
-        _ => Route::Stale,
+        Some(true) => Route::Stale,
+        None => Route::Unmeasured,
     }
 }
