@@ -68,9 +68,9 @@ impl LocalMachine {
                 (machine.id, status)
             });
         let result = first_skip(asks, birth, (me, own), deadline).await;
-        if self.check_inventory_record(&record).is_err()
-            || (!record.removed_members().is_empty() && matches!(result, PeersSay::NotListed))
-        {
+        // A withdrawal is not evidence that the local holder handed
+        // off its Baton. A newer branch still wins, as does any saved mark.
+        if self.check_inventory_record(&record).is_err() {
             return PeersSay::NoAnswer;
         }
         result

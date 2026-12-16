@@ -272,3 +272,32 @@ async fn a_peer_that_lists_this_server_holds_it_back_while_another_never_answers
         PeersSay::NotListed
     );
 }
+
+#[tokio::test]
+async fn withdrawing_an_unrelated_server_does_not_permanently_stop_a_held_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = crate::machine::test_support::founder(dir.path(), "survivor");
+    store
+        .remove_members(&[ployz_core::RemovedMember {
+            id: MachineId::random(),
+            public_key: None,
+        }])
+        .unwrap();
+    let local = LocalMachine::new(crate::machine::RecordOwner::spawn(store).unwrap());
+    let (passed, boot) = boot_pass_signal();
+    passed.pass();
+    let held = old_copy();
+    let id = birth(42);
+    let gate = BootGate::new(boot);
+    assert!(
+        gate.clear_to_restart(&id, &held, || local.peers_on(&id, &held))
+            .await
+    );
+    // A concrete record of being passed over still wins over an empty census.
+    LocalMachine::hold_back(&id, &held);
+    assert!(
+        !gate
+            .clear_to_restart(&id, &held, || local.peers_on(&id, &held))
+            .await
+    );
+}
