@@ -789,7 +789,7 @@ impl Client {
         let mut answer = self
             .call::<op::AdmittedVersions>(
                 request.clone(),
-                Call::read().within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+                Call::read().budget(TARGET_RPC_TIMEOUT),
             )
             .await?;
         if answer.admitted.len() != request.versions.len() {

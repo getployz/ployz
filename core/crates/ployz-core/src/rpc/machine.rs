@@ -194,7 +194,7 @@ pub struct AdmittedVersionsRequest {
 
 /// A Server's admission of each version asked while its session was live, in order, or
 /// none, and the Members whose receipts it takes now.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct VersionsAdmitted {
     pub admitted: Vec<Option<SessionAdmitted>>,
