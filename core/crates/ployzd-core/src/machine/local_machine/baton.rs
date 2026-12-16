@@ -28,7 +28,7 @@ mod confirm;
 mod hand;
 mod held_back;
 use crate::docker::{
-    ContainerRuntime,
+    ContainerRuntime, Lifecycle,
     baton_gate::{BatonEvent, Governed, named_volumes, naming},
 };
 
@@ -1151,9 +1151,10 @@ impl LocalMachine {
         let kept = {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
-            if batons.iter().any(|kept| names(kept, new)) {
+            if let Some(current) = batons.iter().find(|kept| names(kept, new)) {
+                let keeps = !Self::restart_blocked(lifecycle, current).await;
                 Self::judged(observation, new).await;
-                return Ok(Some(true));
+                return Ok(Some(keeps));
             }
             batons.into_iter().find(|kept| names(kept, &old))
         };
@@ -1175,7 +1176,7 @@ impl LocalMachine {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
             match batons.iter().find(|kept| kept.birth == birth) {
-                _ if Self::held_back(&birth, &record) => keeps = false,
+                Some(now) if Self::restart_blocked(lifecycle, now).await => keeps = false,
                 Some(now) if now.record == record => {
                     match ployz_decide::baton::restored(&now.record, &old, new) {
                         Some(renamed) => lifecycle.keep_baton(&birth, &renamed).await?,
@@ -1209,8 +1210,14 @@ impl LocalMachine {
             let Some(governed) = lifecycle.governed(&id).await? else {
                 return Ok(Restart::Skipped);
             };
-            if !self.names_service_container(containers, &governed).await? {
-                return Ok(Restart::Skipped);
+            {
+                let _records = RECORDS.lock().await;
+                if Self::restart_candidate(lifecycle, &governed)
+                    .await?
+                    .is_none()
+                {
+                    return Ok(Restart::Skipped);
+                }
             }
             let count = {
                 let mut restarts = restarts
@@ -1323,16 +1330,35 @@ impl LocalMachine {
         }
     }
 
-    async fn names_service_container(
-        &self,
-        containers: &ContainerRuntime,
+    async fn restart_blocked(lifecycle: &Lifecycle, kept: &KeptBaton) -> bool {
+        let KeptBaton { birth, record } = kept;
+        let marks = match lifecycle.passed_over(birth).await {
+            Ok(marks) => marks,
+            Err(error) => {
+                tracing::warn!(?birth, error = %inline(&error), "couldn't check whether this Server was passed over");
+                return true;
+            }
+        };
+        Self::held_back(birth, record)
+            || marks
+                .iter()
+                .any(|mark| mark_holds(Some(mark), Some(record)))
+    }
+
+    async fn restart_candidate(
+        lifecycle: &Lifecycle,
         governed: &Governed,
-    ) -> Result<bool, Error> {
-        let _records = RECORDS.lock().await;
-        let batons = containers.lifecycle().batons().await?;
-        Ok(naming(&batons, &governed.origins())
-            .and_then(|kept| kept.record.held())
-            .is_some_and(|held| held.service_container() == Some(&governed.container)))
+    ) -> Result<Option<KeptBaton>, Error> {
+        let batons = lifecycle.batons().await?;
+        let Some(kept) = naming(&batons, &governed.origins()) else {
+            return Ok(None);
+        };
+        if kept.record.held().and_then(Held::service_container) != Some(&governed.container)
+            || Self::restart_blocked(lifecycle, kept).await
+        {
+            return Ok(None);
+        }
+        Ok(Some(kept.clone()))
     }
 
     async fn peers_marking(
@@ -1364,8 +1390,7 @@ impl LocalMachine {
         let named = {
             let lifecycle = self.docker()?.lifecycle();
             let _records = RECORDS.lock().await;
-            let batons = lifecycle.batons().await?;
-            naming(&batons, &governed.origins()).cloned()
+            Self::restart_candidate(lifecycle, governed).await?
         };
         let Some(KeptBaton { birth, record }) = named else {
             return Ok(Restart::Skipped);
@@ -1388,19 +1413,7 @@ impl LocalMachine {
             let Some(now) = lifecycle.governed(&governed.container).await? else {
                 return Ok(Restart::Skipped);
             };
-            if now.running || !local.names_service_container(containers, &now).await? {
-                return Ok(Restart::Skipped);
-            }
-            let held = {
-                let _records = RECORDS.lock().await;
-                let batons = lifecycle.batons().await?;
-                naming(&batons, &now.origins()).cloned()
-            };
-            let Some(current) = held else {
-                return Ok(Restart::Skipped);
-            };
-            local.check_inventory_record(&membership)?;
-            if current.birth != birth || current.record != record || Self::held_back(&birth, &record) {
+            if now.running {
                 return Ok(Restart::Skipped);
             }
             let beside = lifecycle
@@ -1409,6 +1422,14 @@ impl LocalMachine {
                 .into_iter()
                 .next()
                 .map(|(id, _)| id);
+            let _records = RECORDS.lock().await;
+            let Some(current) = Self::restart_candidate(lifecycle, &now).await? else {
+                return Ok(Restart::Skipped);
+            };
+            local.check_inventory_record(&membership)?;
+            if current.birth != birth || current.record != record {
+                return Ok(Restart::Skipped);
+            }
             let start = Start {
                 by: Starter::Supervisor,
                 service: now.service.clone(),

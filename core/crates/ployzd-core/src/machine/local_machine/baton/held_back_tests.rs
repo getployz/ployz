@@ -389,14 +389,21 @@ async fn a_saved_mark_survives_removal_of_the_holder_and_restart() {
             running: false,
             ..governed.clone()
         };
-        let restart = local
-            .names_service_container(&runtime, &stopped)
-            .await
-            .unwrap();
+        let restart = {
+            let _records = super::super::RECORDS.lock().await;
+            LocalMachine::restart_candidate(runtime.lifecycle(), &stopped)
+                .await
+                .unwrap()
+                .is_some()
+        };
         let restored = local.judge_restored(&runtime, &governed).await.unwrap();
         assert_eq!((restart, restored), (keep, Some(keep)));
         assert_eq!(
-            db.batons().await.unwrap()[0]
+            db.batons()
+                .await
+                .unwrap()
+                .first()
+                .unwrap()
                 .record
                 .held()
                 .unwrap()
