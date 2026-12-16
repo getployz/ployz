@@ -65,10 +65,9 @@ impl Watch {
 #[derive(Clone)]
 enum Mode {
     Answers,
-    Unreached,
+    Fails,
     Hangs,
     Gated(Arc<Semaphore>),
-    UnreachedAfter(Arc<Semaphore>),
 }
 
 #[derive(Clone)]
@@ -81,8 +80,6 @@ struct FakeProxy {
 
 #[derive(Clone, Debug)]
 struct Sent {
-    address: SocketAddr,
-    via: Option<MachineId>,
     question: Question,
     wait: Option<WaitForChange>,
     at: Instant,
@@ -91,7 +88,6 @@ struct Sent {
 #[derive(Default)]
 struct FakeState {
     proxies: HashMap<SocketAddr, FakeProxy>,
-    addresses: HashMap<MachineId, SocketAddr>,
     sent: Vec<Sent>,
     in_flight: HashMap<SocketAddr, usize>,
     most_in_flight: usize,
@@ -124,7 +120,6 @@ impl Fake {
                 mode,
             },
         );
-        state.addresses.insert(id, address);
         Proxy { id, address }
     }
 
@@ -169,20 +164,12 @@ impl Drop for InFlight {
 }
 
 impl Transport for Fake {
-    fn ask(
-        &self,
-        address: SocketAddr,
-        via: Option<MachineId>,
-        question: Question,
-        wait: Option<WaitForChange>,
-    ) -> Reading {
+    fn ask(&self, address: SocketAddr, question: Question, wait: Option<WaitForChange>) -> Reading {
         let fake = self.clone();
         Box::pin(async move {
             let proxy = {
                 let mut state = fake.state.lock().unwrap();
                 state.sent.push(Sent {
-                    address,
-                    via,
                     question: question.clone(),
                     wait,
                     at: Instant::now(),
@@ -191,8 +178,7 @@ impl Transport for Fake {
                 *in_flight += 1;
                 let in_flight = *in_flight;
                 state.most_in_flight = state.most_in_flight.max(in_flight);
-                let target = via.map_or(address, |via| state.addresses[&via]);
-                state.proxies[&target].clone()
+                state.proxies[&address].clone()
             };
             fake.asks.send_modify(|asks| *asks += 1);
             let mut guard = InFlight {
@@ -201,18 +187,13 @@ impl Transport for Fake {
                 finished: false,
             };
             match proxy.mode {
-                Mode::Unreached if via.is_none() => {
+                Mode::Fails => {
                     guard.finished = true;
-                    return Err(AskError::Unreached);
-                }
-                Mode::UnreachedAfter(gate) if via.is_none() => {
-                    gate.acquire().await.unwrap().forget();
-                    guard.finished = true;
-                    return Err(AskError::Unreached);
+                    return Err(AskError);
                 }
                 Mode::Hangs => std::future::pending().await,
                 Mode::Gated(gate) => gate.acquire().await.unwrap().forget(),
-                Mode::Answers | Mode::Unreached | Mode::UnreachedAfter(_) => {}
+                Mode::Answers => {}
             }
             guard.finished = true;
             Ok(RoutedCopies {
@@ -661,7 +642,7 @@ async fn a_later_failure_or_another_machine_s_answer_replaces_an_answer() {
         .until(|heard| answered_in(&heard[&proxy.id], &[1]), &cancel)
         .await;
 
-    fake.set(&proxy, |proxy| proxy.mode = Mode::Unreached);
+    fake.set(&proxy, |proxy| proxy.mode = Mode::Fails);
     watch
         .until(|heard| heard[&proxy.id] == Heard::Failed, &cancel)
         .await;
@@ -689,31 +670,60 @@ async fn a_later_failure_or_another_machine_s_answer_replaces_an_answer() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_unreached_proxy_is_read_once_through_a_proxy_this_machine_reached() {
+async fn an_unreached_proxy_stays_failed_beside_one_this_machine_reached() {
     let fake = Fake::new();
     let (live, _, _published) = lanes(&fake);
     let reached = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
-    let cut_off = fake.add(MachineId::random(), 2, Some(routes(&[1])), Mode::Unreached);
+    let cut_off = fake.add(MachineId::random(), 2, Some(routes(&[1])), Mode::Fails);
     let watch = polling(live.watch(
         [reached, cut_off],
         question(&[1]),
         Instant::now() + Duration::from_secs(30),
     ));
     let cancel = CancellationToken::new();
-    let Ended::Done(_) = watch
+    let Ended::TimedOut(heard) = watch
         .until(|heard| answered_in(&heard[&cut_off.id], &[1]), &cancel)
         .await
     else {
-        panic!("the relay reaches the cut-off proxy");
+        panic!("only the cut-off proxy itself can answer for it");
     };
-    let relayed: Vec<_> = fake
-        .sent()
-        .into_iter()
-        .filter(|sent| sent.via.is_some())
-        .collect();
-    assert_eq!(relayed.len(), 1);
-    assert_eq!(relayed[0].address, reached.address);
-    assert_eq!(relayed[0].via, Some(cut_off.id));
+    assert_eq!(heard[&cut_off.id], Heard::Failed);
+    assert!(answered_in(&heard[&reached.id], &[1]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_sent_before_its_proxy_s_address_changed_never_counts() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let gate = Arc::new(Semaphore::new(0));
+    let id = MachineId::random();
+    let first = fake.add(id, 1, Some(routes(&[1])), Mode::Gated(Arc::clone(&gate)));
+    let moved = fake.add(id, 2, Some(routes(&[1])), Mode::Hangs);
+    let mut watch = polling(live.watch(
+        [first],
+        question(&[1]),
+        Instant::now() + Duration::from_secs(30),
+    ));
+    fake.asked(1).await;
+
+    watch.proxies([moved]);
+    watch.proxies([first]);
+    gate.add_permits(1);
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert_eq!(
+        watch.heard()[&id],
+        Heard::Waiting,
+        "a read sent to an address the proxy has since left says nothing"
+    );
+
+    gate.add_permits(1);
+    let cancel = CancellationToken::new();
+    let Ended::Done(_) = watch
+        .until(|heard| answered_in(&heard[&id], &[1]), &cancel)
+        .await
+    else {
+        panic!("a read sent since the change counts");
+    };
 }
 
 #[tokio::test(start_paused = true)]
@@ -821,35 +831,6 @@ async fn an_idle_reader_of_another_service_does_not_keep_a_cancelled_read() {
         "no reader left can count the read"
     );
     drop(idle);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_poll_that_cannot_count_a_read_does_not_relay_it() {
-    let fake = Fake::new();
-    let (live, _, _published) = lanes(&fake);
-    let reached = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
-    let gate = Arc::new(Semaphore::new(0));
-    let cut_off = fake.add(
-        MachineId::random(),
-        2,
-        Some(routes(&[1])),
-        Mode::UnreachedAfter(Arc::clone(&gate)),
-    );
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let mut asked = polling(live.watch([reached, cut_off], question(&[1]), deadline));
-    fake.asked(2).await;
-    asked.polled(false);
-    let unrelated = polling(live.watch([reached, cut_off], another_service(), deadline));
-
-    gate.add_permits(1);
-    tokio::time::sleep(Duration::from_millis(10)).await;
-
-    assert!(
-        fake.sent().iter().all(|sent| sent.via.is_none()),
-        "{:?}",
-        fake.sent()
-    );
-    drop((asked, unrelated));
 }
 
 #[tokio::test(start_paused = true)]

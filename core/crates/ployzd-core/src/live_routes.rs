@@ -11,8 +11,8 @@ use std::{
 };
 
 use ployz_core::{
-    Asked, ContainerId, MachineId, MachineRpcClient, MachineTarget, QualifiedService,
-    ReadRoutedCopiesRequest, RouteQuestion, RouteToken, Routed, RoutedCopies, apply_one_target, op,
+    Asked, ContainerId, MachineId, MachineRpcClient, QualifiedService, ReadRoutedCopiesRequest,
+    RouteQuestion, RouteToken, Routed, RoutedCopies, op,
 };
 use tokio::{
     sync::{Notify, watch},
@@ -71,11 +71,9 @@ impl Heard {
     }
 }
 
+/// The proxy gave no answer of its own: unreached, refused or garbled alike.
 #[derive(Debug)]
-pub enum AskError {
-    Unreached,
-    Unanswered,
-}
+pub struct AskError;
 
 pub(crate) type Reading = Pin<Box<dyn Future<Output = Result<RoutedCopies, AskError>> + Send>>;
 
@@ -85,14 +83,9 @@ pub struct WaitForChange {
     pub after_revision: Option<u64>,
 }
 
+/// Asks the proxy at `address` itself. No other Machine may answer for it.
 pub trait Transport: Send + Sync + 'static {
-    fn ask(
-        &self,
-        address: SocketAddr,
-        via: Option<MachineId>,
-        question: Question,
-        wait: Option<WaitForChange>,
-    ) -> Reading;
+    fn ask(&self, address: SocketAddr, question: Question, wait: Option<WaitForChange>) -> Reading;
 }
 
 #[derive(Clone)]
@@ -106,7 +99,6 @@ struct Shared {
     transport: Arc<dyn Transport>,
     lanes: Mutex<HashMap<MachineId, Arc<Lane>>>,
     readers: AtomicU64,
-    relays: AtomicU64,
 }
 
 struct Lane {
@@ -117,12 +109,13 @@ struct Lane {
 
 struct LaneState {
     address: SocketAddr,
+    /// Bumped whenever `address` changes. Only a read sent to the current target counts.
+    target: u64,
     readers: BTreeMap<u64, Reader>,
     driving: bool,
     sent: Option<Instant>,
     newest: Option<Read>,
     last_waited_revision: Option<u64>,
-    reached_directly: bool,
 }
 
 struct Reader {
@@ -157,7 +150,6 @@ impl LiveRoutes {
                 transport,
                 lanes: Mutex::default(),
                 readers: AtomicU64::new(0),
-                relays: AtomicU64::new(0),
             }),
         }
     }
@@ -226,12 +218,12 @@ impl Watch {
                         proxy: id,
                         state: Mutex::new(LaneState {
                             address,
+                            target: 0,
                             readers: BTreeMap::new(),
                             driving: false,
                             sent: None,
                             newest: None,
                             last_waited_revision: None,
-                            reached_directly: false,
                         }),
                         wake: Notify::new(),
                     })
@@ -240,9 +232,12 @@ impl Watch {
             let mut state = lock(&lane.state);
             if state.address != address {
                 state.address = address;
+                state.target += 1;
                 state.newest = None;
                 state.last_waited_revision = None;
-                state.reached_directly = false;
+                for reader in state.readers.values_mut() {
+                    reader.first_counted = None;
+                }
             }
             state.readers.entry(self.id).or_insert_with(|| Reader {
                 floor,
@@ -375,20 +370,14 @@ impl Reader {
 }
 
 impl Lane {
-    fn wanted(&self, sent: Instant, asked: &Question) -> bool {
+    fn wanted(&self, target: u64, sent: Instant, asked: &Question) -> bool {
         let now = Instant::now();
-        lock(&self.state)
-            .readers
-            .values()
-            .any(|reader| reader.counts(sent, asked, now))
-    }
-
-    fn polled(&self, sent: Instant, asked: &Question) -> bool {
-        let now = Instant::now();
-        lock(&self.state)
-            .readers
-            .values()
-            .any(|reader| reader.polls > 0 && reader.counts(sent, asked, now))
+        let state = lock(&self.state);
+        state.target == target
+            && state
+                .readers
+                .values()
+                .any(|reader| reader.counts(sent, asked, now))
     }
 
     fn heard(&self, reader: u64) -> Heard {
@@ -421,6 +410,7 @@ struct Next {
     at: Instant,
     deadline: Instant,
     address: SocketAddr,
+    target: u64,
     question: Question,
     after_revision: Option<u64>,
 }
@@ -465,33 +455,25 @@ async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
             }
         }
         let finished = {
-            let read = read(
-                &shared,
-                &lane,
-                next.address,
-                &next.question,
-                wait,
-                now,
-                now + bound,
-            );
+            let read = read(&shared, &lane, &next, wait, now + bound);
             let mut read = std::pin::pin!(read);
             loop {
                 let wake = lane.wake.notified();
                 tokio::select! {
                     finished = &mut read => break Some(finished),
                     () = wake => {
-                        if !lane.wanted(now, &next.question) {
+                        if !lane.wanted(next.target, now, &next.question) {
                             break None;
                         }
                     }
                 }
             }
         };
-        let Some((heard, revision, reached)) = finished else {
+        let Some((heard, revision)) = finished else {
             continue;
         };
         let mut state = lock(&lane.state);
-        if state.address != next.address {
+        if state.target != next.target {
             continue;
         }
         state.newest = Some(Read {
@@ -501,7 +483,6 @@ async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
             heard,
             revision,
         });
-        state.reached_directly = reached;
         for reader in state.readers.values_mut() {
             reader.delivered += 1;
             reader.heard.notify_one();
@@ -573,72 +554,30 @@ fn plan_read(state: &LaneState) -> Turn {
         at,
         deadline,
         address: state.address,
+        target: state.target,
         question,
         after_revision,
     })
 }
 
+/// One read of the proxy itself. Anything but its own answer, sent to its current
+/// address, is a failure.
 async fn read(
     shared: &Shared,
     lane: &Lane,
-    address: SocketAddr,
-    question: &Question,
+    next: &Next,
     wait: Option<WaitForChange>,
-    sent: Instant,
     deadline: Instant,
-) -> (Heard, Option<u64>, bool) {
-    let proxy = lane.proxy;
-    let direct = shared.transport.ask(address, None, question.clone(), wait);
-    let relayed = match tokio::time::timeout_at(deadline, direct).await {
-        Ok(Ok(answer)) => {
-            let (heard, revision) = identified(proxy, answer);
-            return (heard, revision, true);
+) -> (Heard, Option<u64>) {
+    let asked = shared
+        .transport
+        .ask(next.address, next.question.clone(), wait);
+    match tokio::time::timeout_at(deadline, asked).await {
+        Ok(Ok(answer)) if answer.machine == lane.proxy => {
+            (Heard::of(answer.routes), answer.revision)
         }
-        Ok(Err(AskError::Unanswered)) | Err(_) => return (Heard::Failed, None, false),
-        Ok(Err(AskError::Unreached)) if !lane.polled(sent, question) => {
-            return (Heard::Failed, None, false);
-        }
-        Ok(Err(AskError::Unreached)) => match relay(shared, proxy) {
-            None => return (Heard::Failed, None, false),
-            Some(relay) => {
-                let relayed = shared
-                    .transport
-                    .ask(relay, Some(proxy), question.clone(), wait);
-                tokio::time::timeout_at(deadline, relayed).await
-            }
-        },
-    };
-    let (heard, revision) = match relayed {
-        Ok(Ok(answer)) => identified(proxy, answer),
-        Ok(Err(_)) | Err(_) => (Heard::Failed, None),
-    };
-    (heard, revision, false)
-}
-
-fn identified(proxy: MachineId, answer: RoutedCopies) -> (Heard, Option<u64>) {
-    if answer.machine == proxy {
-        (Heard::of(answer.routes), answer.revision)
-    } else {
-        (Heard::Failed, None)
+        Ok(Ok(_) | Err(_)) | Err(_) => (Heard::Failed, None),
     }
-}
-
-fn relay(shared: &Shared, proxy: MachineId) -> Option<SocketAddr> {
-    let lanes = lock(&shared.lanes);
-    let mut relays: Vec<_> = lanes
-        .values()
-        .filter(|lane| lane.proxy != proxy)
-        .filter_map(|lane| {
-            let state = lock(&lane.state);
-            state
-                .reached_directly
-                .then_some((lane.proxy, state.address))
-        })
-        .collect();
-    relays.sort_unstable_by_key(|(id, _)| *id);
-    let turn = shared.relays.fetch_add(1, Ordering::Relaxed);
-    let index = usize::try_from(turn).unwrap_or_default() % relays.len().max(1);
-    relays.get(index).map(|(_, address)| *address)
 }
 
 #[derive(Clone)]
@@ -1095,16 +1034,10 @@ impl Drop for EvictUnlessFinished<'_> {
 }
 
 impl Transport for Pool {
-    fn ask(
-        &self,
-        address: SocketAddr,
-        via: Option<MachineId>,
-        question: Question,
-        wait: Option<WaitForChange>,
-    ) -> Reading {
+    fn ask(&self, address: SocketAddr, question: Question, wait: Option<WaitForChange>) -> Reading {
         let pool = self.clone();
         Box::pin(async move {
-            let lease = pool.lease(address).map_err(|_| AskError::Unreached)?;
+            let lease = pool.lease(address).map_err(|_| AskError)?;
             let mut unfinished = EvictUnlessFinished {
                 pool: &pool,
                 address,
@@ -1116,29 +1049,23 @@ impl Transport for Pool {
                 after_revision: wait.and_then(|wait| wait.after_revision),
             })
             .encode()
-            .map_err(|_| AskError::Unanswered)?;
-            let mut request = tonic::Request::new(payload);
-            if let Some(via) = via {
-                apply_one_target(request.metadata_mut(), &MachineTarget::from(&via));
-            }
+            .map_err(|_| AskError)?;
             let mut client = MachineRpcClient::new(lease.channel.clone());
-            let answered = client.read_routed_copies(request).await;
+            let answered = client
+                .read_routed_copies(tonic::Request::new(payload))
+                .await;
             // A status with a source broke here, in the transport; the target sent the rest.
             let broke = answered
                 .as_ref()
                 .is_err_and(|status| std::error::Error::source(status).is_some());
             unfinished.finished = !broke;
             drop(unfinished);
-            let response = match answered {
-                Ok(response) => response,
-                Err(_) if broke => return Err(AskError::Unreached),
-                Err(_) => return Err(AskError::Unanswered),
-            };
-            response
+            answered
+                .map_err(|_| AskError)?
                 .into_inner()
                 .decode_response()
                 .and_then(|response| response.decode::<op::ReadRoutedCopies>())
-                .map_err(|_| AskError::Unanswered)
+                .map_err(|_| AskError)
         })
     }
 }
@@ -1151,7 +1078,6 @@ impl Transport for Published {
     fn ask(
         &self,
         address: SocketAddr,
-        _via: Option<MachineId>,
         question: Question,
         _wait: Option<WaitForChange>,
     ) -> Reading {
@@ -1163,7 +1089,7 @@ impl Transport for Published {
                 routes: published.borrow().evidence.answer(&question),
                 revision: None,
             });
-        Box::pin(async move { answer.ok_or(AskError::Unanswered) })
+        Box::pin(async move { answer.ok_or(AskError) })
     }
 }
 
