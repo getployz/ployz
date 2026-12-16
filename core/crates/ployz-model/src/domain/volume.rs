@@ -923,7 +923,10 @@ mod tests {
         assert_eq!(canonical::to_canonical(&birth).unwrap(), wire);
         birth.adopts = Some(MachineId::parse("1".repeat(32)).unwrap());
         let mut value = serde_json::to_value(&birth).unwrap();
-        value["first_on"] = serde_json::json!("2".repeat(32));
+        value
+            .as_object_mut()
+            .expect("birth object")
+            .insert("first_on".into(), serde_json::json!("2".repeat(32)));
         assert!(serde_json::from_value::<VolumeBirth>(value).is_err());
         birth.first_on = Some(MachineId::parse("2".repeat(32)).unwrap());
         assert!(VolumeOrigin::of(&birth).is_err());

@@ -193,7 +193,7 @@ fn a_birth_cloud_relays_as_new_reads_as_the_data_it_names() {
         target[0].volume_graph().volumes()[0].source.birth(),
         Some(&saved)
     );
-    let mut changed = saved.clone();
+    let mut changed = saved;
     changed.first_on = Some(MachineId::parse("1".repeat(32)).unwrap());
     assert!(matches!(
         reviewed(
