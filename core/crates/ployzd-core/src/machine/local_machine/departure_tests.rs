@@ -271,6 +271,7 @@ fn fresh_data() -> ployz_core::VolumeSource {
             made_at: ployz_core::authority::Timestamp::now(),
             nonce: ployz_core::BirthNonce::from_bytes([1; 16]),
             adopts: None,
+            first_on: None,
         }),
     }
     .admit()

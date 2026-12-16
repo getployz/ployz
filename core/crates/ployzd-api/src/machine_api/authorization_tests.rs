@@ -845,6 +845,7 @@ fn unsigned_copy(machine: &Enforcing) -> Value {
             made_at: Timestamp::now(),
             nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
             adopts: None,
+            first_on: None,
         },
         backup: None,
     };

@@ -1467,6 +1467,7 @@ fn restore_birth(name: &str) -> ployz_core::VolumeBirth {
         made_at: Timestamp::from_millis(1_762_178_640_000).unwrap(),
         nonce: ployz_core::BirthNonce::from_bytes([7; 16]),
         adopts: None,
+        first_on: None,
     }
 }
 
