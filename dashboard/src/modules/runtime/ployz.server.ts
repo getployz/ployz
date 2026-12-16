@@ -17,7 +17,7 @@ import type {
   KeyTrustAnswer,
   SessionEndAnswer,
   SessionSigned,
-  SessionAdmitted,
+  VersionsAdmitted,
   SessionWitnessed,
   MirrorAdded,
   MirrorRemoved,
@@ -176,7 +176,7 @@ export interface PloyzSession {
   readonly trustKey: (step: Signed) => Effect.Effect<KeyTrustAnswer[], PloyzSdkError>;
   readonly removeKey: (step: Signed, machine: MachineId) => Effect.Effect<KeyTrustAnswer, PloyzSdkError>;
   readonly endSession: (end: Signed) => Effect.Effect<SessionEndAnswer[], PloyzSdkError>;
-  readonly admitted: (versions: readonly Signed[]) => Effect.Effect<(SessionAdmitted | null)[], PloyzSdkError>;
+  readonly admitted: (versions: readonly Signed[]) => Effect.Effect<VersionsAdmitted, PloyzSdkError>;
   readonly witnessSession: (signed: SessionSigned) => Effect.Effect<SessionWitnessed, PloyzSdkError>;
   readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
   readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;

@@ -1927,7 +1927,9 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<Asked>) ->
     let asked = decided.recv().ok();
     let (admitted, receipts) = match &asked {
         Some(asked) if !asked.admissions.is_empty() => {
-            let answer = runtime.block_on(client.admitted(asked.admissions.clone()));
+            let answer = runtime
+                .block_on(client.admitted(asked.admissions.clone()))
+                .unwrap_or_default();
             let admitted = (asked.admissions.iter().copied().zip(answer.admitted))
                 .filter_map(|(admission, held)| Some((admission, held?.receipt)))
                 .collect();

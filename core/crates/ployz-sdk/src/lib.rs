@@ -376,7 +376,7 @@ impl Client {
     ///
     /// # Errors
     /// Returns `invalid_argument` for a malformed version, or transport errors.
-    #[napi(ts_return_type = "Promise<(SessionAdmitted | null)[]>")]
+    #[napi(ts_return_type = "Promise<VersionsAdmitted>")]
     pub async fn admitted(
         &self,
         #[napi(ts_arg_type = "Signed[]")] versions: serde_json::Value,

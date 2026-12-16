@@ -370,7 +370,11 @@ pub(super) fn make(
         &typed,
         places,
         (roster.trusted()?, cluster),
-        &mut |asked| runtime.block_on(client.admitted(vec![asked])),
+        &mut |asked| {
+            runtime
+                .block_on(client.admitted(vec![asked]))
+                .unwrap_or_default()
+        },
     )?;
     let seed = device::key::generate();
     let public = SigningPublicKey::from(device::key::public(&seed));
@@ -495,7 +499,9 @@ pub(crate) fn scope(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
                 };
                 let wanted =
                     wanted::wanted(&store, typed, places.clone(), trusted, &mut |asked| {
-                        runtime.block_on(client.admitted(vec![asked]))
+                        runtime
+                            .block_on(client.admitted(vec![asked]))
+                            .unwrap_or_default()
                     })?;
                 resolved = Some(places);
                 wanted
@@ -506,7 +512,11 @@ pub(crate) fn scope(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
                 newest_grant(&roster.members, code)?,
                 volumes,
                 trusted,
-                &mut |asked| runtime.block_on(client.admitted(vec![asked])),
+                &mut |asked| {
+                    runtime
+                        .block_on(client.admitted(vec![asked]))
+                        .unwrap_or_default()
+                },
             )?,
         };
         let held: Vec<(&Member, Option<&Grant>)> = roster

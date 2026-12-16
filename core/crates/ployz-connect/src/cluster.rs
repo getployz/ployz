@@ -777,22 +777,70 @@ impl Client {
             .await
     }
 
-    /// When a Server admitted each of `versions` while its session was live, in order:
-    /// none for one never admitted, and for every one when the entry can't say.
-    pub async fn admitted_at(
+    /// Look up portable proofs at the entry and the directly reachable issuers
+    /// it currently trusts. Only the entry supplies the verification roster.
+    pub async fn admitted(
         &mut self,
         versions: Vec<ployz_core::authority::SessionAdmission>,
-    ) -> Vec<Option<ployz_core::authority::Timestamp>> {
-        let asked = versions.len();
+    ) -> Result<ployz_core::VersionsAdmitted, ConnectError> {
+        use futures_util::{StreamExt, stream};
+
         let request = ployz_core::AdmittedVersionsRequest { versions };
-        let called = self.call::<op::AdmittedVersions>(request, Call::read());
-        let answered = match tokio::time::timeout(TARGET_RPC_TIMEOUT, called).await {
-            Ok(Ok(admitted)) => admitted.admitted_at,
-            Ok(Err(_)) | Err(_) => Vec::new(),
+        let mut answer = self
+            .call::<op::AdmittedVersions>(
+                request.clone(),
+                Call::read().within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+            )
+            .await?;
+        if answer.admitted.len() != request.versions.len() {
+            return Err(tonic::Status::data_loss("incomplete admission reply").into());
+        }
+        let Some(trust) = &answer.trust else {
+            return Ok(answer);
         };
-        (answered.into_iter().chain(std::iter::repeat(None)))
-            .take(asked)
-            .collect()
+        if answer.admitted.iter().all(Option::is_some) {
+            return Ok(answer);
+        }
+        let entry = self.entry_machine();
+        let routes = self.routes.machines(entry);
+        let issuers = trust
+            .issuers
+            .iter()
+            .map(|member| member.id)
+            .filter(|&id| Some(id) != entry && routes.contains(&id));
+        let mut reads = stream::iter(issuers)
+            .map(|id| {
+                let mut client = self.clone();
+                let request = request.clone();
+                async move {
+                    client
+                        .call::<op::AdmittedVersions>(
+                            request,
+                            Call::target_read(&MachineTarget::from(&id)),
+                        )
+                        .await
+                }
+            })
+            .buffer_unordered(8);
+        while let Some(read) = reads.next().await {
+            let Ok(other) = read else { continue };
+            if other.admitted.len() == answer.admitted.len()
+                && other
+                    .trust
+                    .is_some_and(|peer| peer.installation == trust.installation)
+            {
+                for (held, offered) in answer.admitted.iter_mut().zip(other.admitted) {
+                    if held.is_none() {
+                        *held = offered;
+                    }
+                }
+                if answer.admitted.iter().all(Option::is_some) {
+                    break;
+                }
+            }
+        }
+        drop(reads);
+        Ok(answer)
     }
 
     /// Send best-effort routing hints. A serving acknowledgement still requires

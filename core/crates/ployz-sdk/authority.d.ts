@@ -112,7 +112,7 @@ import type {
   SessionTerms,
   Signed,
   SourceNeed,
-  Timestamp,
+  ReceiptTrust,
   TrashIntoTerms,
   TrashTerms,
   MirrorStopDraft,
@@ -361,7 +361,8 @@ export type PushImages = { registry: RegistrySource };
  * mounts of the Namespace's Containers as the Servers that answered list them, and each Server that didn't answer, by name.
  */
 export type Against = {
-  parents?: Readonly<Record<string, Parent & { admitted_at?: Timestamp | null }>>;
+  parents?: Readonly<Record<string, Parent>>;
+  receipts?: ReceiptTrust | null;
   trusted: Pick<MachineDetails, "devices" | "passkeys" | "grants">;
   containers: readonly HeldContainer[];
   unanswered?: readonly string[];

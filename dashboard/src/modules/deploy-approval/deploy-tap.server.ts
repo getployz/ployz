@@ -338,7 +338,7 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
     ...frame.machines.map(({ machine }) => [machine.id, machine.name] as const),
   ]);
   const against: Against = {
-    parents: yield* admitted(organizationId, yield* asked.parents), trusted, containers: listed?.containers ?? [],
+    ...(yield* admitted(organizationId, yield* asked.parents)), trusted, containers: listed?.containers ?? [],
     unanswered: [...roster].filter(([id]) => !answered.has(id)).map(([, name]) => name),
   };
   const members = frame.machines.filter(({ machine }) => machine.runtime.sealing?.kind === "held" && machine.runtime.sealing.public_key === cluster)
@@ -352,12 +352,15 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
 
 const admitted = (organizationId: string, parents: Readonly<Record<string, Parent>>) => Effect.gen(function* () {
   const signed = Object.entries(parents).flatMap(([name, parent]) => parent.parent === "signed" ? [[name, parent] as const] : []);
-  if (signed.length === 0) return parents;
+  if (signed.length === 0) return { parents };
   const session = yield* (yield* OrganizationRuntime).open(organizationId);
-  if (session.status !== "connected") return parents;
-  const admissions = yield* clusterRead(session.connected.admitted(signed.map(([, parent]) => parent.statement)));
-  return { ...parents, ...Object.fromEntries(signed.map(([name, parent], index) => [name, { ...parent, statement: withAdmission(parent.statement, admissions[index]) }])) };
-}).pipe(Effect.scoped, Effect.orElseSucceed(() => parents));
+  if (session.status !== "connected") return { parents };
+  const answer = yield* clusterRead(session.connected.admitted(signed.map(([, parent]) => parent.statement)));
+  return {
+    receipts: answer.trust,
+    parents: { ...parents, ...Object.fromEntries(signed.map(([name, parent], index) => [name, { ...parent, statement: withAdmission(parent.statement, answer.admitted[index]) }])) },
+  };
+}).pipe(Effect.scoped, Effect.orElseSucceed(() => ({ parents })));
 
 /** The Containers of `namespace` that each Server lists itself, or null when Cloud reached none of them. */
 const listContainers = (organizationId: string, namespace: string) => Effect.gen(function* () {
