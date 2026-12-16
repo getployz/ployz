@@ -70,9 +70,8 @@ async fn a_new_endpoint_reaches_every_other_server_when_the_target_is_off_the_me
         stdout.trim(),
         "two, three now dial one at 203.0.113.9:51820."
     );
-    // The CLI dials one itself and was refused, so the change never reached it.
     assert!(
-        stderr.contains("one couldn't take the change; its record is unchanged."),
+        stderr.contains("Ployz sent nothing to Server one, so its record is unchanged."),
         "{stderr}"
     );
     assert!(

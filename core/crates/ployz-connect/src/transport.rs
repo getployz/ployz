@@ -1740,7 +1740,11 @@ impl TransportError {
 
     #[must_use]
     pub fn to_rpc_error(&self) -> RpcError {
-        let error = RpcError::new(rpc_error_code(self.code), self.message.clone())
+        let code = match self.origin {
+            Origin::Local => RpcErrorCode::Unavailable,
+            Origin::Remote | Origin::SessionClosed => rpc_error_code(self.code),
+        };
+        let error = RpcError::new(code, self.message.clone())
             .with_details(if self.origin == Origin::SessionClosed {
                 json!({ "reason": SESSION_CLOSED_REASON })
             } else {
