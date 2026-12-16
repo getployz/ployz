@@ -4320,7 +4320,7 @@ fn a_first_copy_waits_for_the_server_it_was_placed_on() {
         };
     }
     let unlisted_refusal = format!(
-        "Volume data was placed on a Server you removed (id {id}). Check that Server held no data in data before you remove data and add it again.",
+        "Volume data was placed on a Server missing from this view (id {id}). Check that Server held no data in data before you remove data and add it again.",
         id = machine_id('2')
     );
     for (case, snapshot, refusal) in [

@@ -1618,6 +1618,8 @@ fn reconnect_disk_advice(machine: &MachineName) -> String {
 /// Why the Server a Volume's first copy was placed on can't take it now.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unfit {
+    /// The signed birth and the earlier plan name different first Servers.
+    DifferentTarget,
     /// The Cluster as this plan sees it doesn't list the Server.
     Unlisted,
     /// It can't run the Service.
@@ -1629,7 +1631,10 @@ pub enum Unfit {
 impl Unfit {
     fn place(self, machine: &str) -> String {
         match self {
-            Self::Unlisted => format!("a Server you removed (id {machine})"),
+            Self::DifferentTarget => {
+                format!("a different Server (id {machine}) from the one approved")
+            }
+            Self::Unlisted => format!("a Server missing from this view (id {machine})"),
             Self::Excluded => format!("{machine}, which can't run this service"),
             Self::Full => format!("{machine}, which has no room for it"),
         }
@@ -1638,6 +1643,9 @@ impl Unfit {
     fn remedy(self, volume: &str, machine: &str) -> String {
         let reset = format!("remove {volume} and add it again. It holds no data yet.");
         match self {
+            Self::DifferentTarget => {
+                format!("Check the first placement of {volume} before deploying it again.")
+            }
             Self::Unlisted => format!(
                 "Check that Server held no data in {volume} before you remove {volume} and add it again."
             ),

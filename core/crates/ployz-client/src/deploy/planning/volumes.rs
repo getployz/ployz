@@ -1439,9 +1439,23 @@ fn volume_constraints<'spec>(
                         machines.clear();
                         unread.retain(|machine| held(machine.machine.id));
                         first_located.get_or_insert(volume);
-                    } else if let Some(&id) = plan.first_copies.get(name) {
-                        // An earlier Deploy may still make the first copy there. A Server
-                        // this view doesn't list may only be one it hasn't heard of yet.
+                    } else if let Some(id) = volume
+                        .source
+                        .birth()
+                        .and_then(|b| b.first_on)
+                        .or_else(|| plan.first_copies.get(name).copied())
+                    {
+                        // A late step may still act on the earlier plan. The
+                        // Store cannot redirect the approved first copy.
+                        if let Some(&planned) = plan.first_copies.get(name)
+                            && planned != id
+                        {
+                            return Err(PlanError::FirstCopyUnfit {
+                                volume: plan.authored(name).to_owned(),
+                                machine: planned.to_string(),
+                                unfit: Unfit::DifferentTarget,
+                            });
+                        }
                         let Some(pinned) = snapshot.machine(id) else {
                             return Err(PlanError::FirstCopyUnfit {
                                 volume: plan.authored(name).to_owned(),
