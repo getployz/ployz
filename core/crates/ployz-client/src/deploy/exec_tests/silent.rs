@@ -81,6 +81,18 @@ async fn destination_and_holder(image: &'static str, silent: Silent) -> Client {
                         .map(|hex| MachineObservation::new(holder(hex), MembershipObservation::Up))
                         .into(),
                 }),
+                RpcRequestBody::InspectContainer(ask) => {
+                    assert_eq!(target, machine('2'));
+                    RpcResponse::from(ployz_core::ContainerDetails {
+                        container: observation(&target, &ask.container_id, running()),
+                        environment: None,
+                        image_id: Some(format!("sha256:{}", "4".repeat(64))),
+                        last_check: None,
+                        run: None,
+                        last_exit_code: None,
+                        leaving: false,
+                    })
+                }
                 RpcRequestBody::ListImages(_) => {
                     RpcResponse::from(images(image, target == machine('2')))
                 }
@@ -146,6 +158,31 @@ async fn peer_step(silent: Silent) -> RpcError {
     .await
     .expect("a silent Machine ends the peer step")
     .unwrap_err()
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_sdk_copy_names_the_unanswered_source_or_destination() {
+    for (silent, id) in [
+        (Silent::Ingest, machine('2')),
+        (Silent::PeerPull, machine('1')),
+    ] {
+        let client = destination_and_holder("alpine:3.23.3", silent).await;
+        let error = crate::sdk::Session::connected(client)
+            .copy_container_image(
+                machine('2').as_str(),
+                &container('a').to_string(),
+                machine('1').as_str(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, RpcErrorCode::Unavailable, "{error:?}");
+        assert_eq!(
+            error.details.get("machine_id"),
+            Some(&serde_json::json!(id)),
+            "{error:?}"
+        );
+        assert!(error.message.contains(id.as_str()), "{error:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

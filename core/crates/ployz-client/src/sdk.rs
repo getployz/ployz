@@ -501,15 +501,19 @@ async fn dial(
     }
     .naming_ssh(&named)
     .with_routes(routes);
-    Ok(Session {
-        inner: Arc::new(SessionInner {
-            client: std::sync::Mutex::new(Some(client)),
-            cancel: CancellationToken::new(),
-        }),
-    })
+    Ok(Session::connected(client))
 }
 
 impl Session {
+    pub(crate) fn connected(client: Client) -> Self {
+        Self {
+            inner: Arc::new(SessionInner {
+                client: std::sync::Mutex::new(Some(client)),
+                cancel: CancellationToken::new(),
+            }),
+        }
+    }
+
     /// Every call of this Session from now on joins the Deploy run whose root's
     /// `traceparent` is `root`.
     #[must_use]
@@ -1845,7 +1849,7 @@ impl Session {
                 &self.inner.cancel,
             )
             .await
-            .map_err(|error| RpcError::new(crate::coded::Coded::code(&error), error.to_string()))
+            .map_err(RpcError::from)
         })
         .await
     }

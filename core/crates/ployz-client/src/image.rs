@@ -87,6 +87,22 @@ impl Coded for PushError {
     }
 }
 
+impl From<PushError> for RpcError {
+    fn from(error: PushError) -> Self {
+        match error {
+            PushError::Cluster(error) => rpc_error(error),
+            PushError::PeerPull(error) | PushError::ImageIngest(error) => error,
+            PushError::VariantUnavailable { .. }
+            | PushError::BuildIncomplete { .. }
+            | PushError::InvalidReference { .. }
+            | PushError::Cancelled
+            | PushError::InvalidSelector(_)
+            | PushError::Selector(_)
+            | PushError::UnsupportedImageStore => Self::new(error.code(), error.to_string()),
+        }
+    }
+}
+
 struct Cancellation<'token> {
     token: &'token tokio_util::sync::CancellationToken,
 }
@@ -561,13 +577,13 @@ pub async fn copy_running_image(
     };
     let source = PeerSource::open(&mut client, source.id)
         .await
-        .map_err(|error| ingest_error(rpc_error(error)))?;
+        .map_err(|error| ingest_error(answered_by(&source.id, error)))?;
     for pull in pulls {
         tokio::select! {
             biased;
             () = cancellation.cancelled() => return Err(PushError::Cancelled),
             pulled = source.pull_into(&mut client, &dest.id, pull, platform) => {
-                pulled.map_err(|error| PushError::PeerPull(rpc_error(error)))?;
+                pulled.map_err(|error| PushError::PeerPull(answered_by(&dest.id, error)))?;
             }
         }
     }
