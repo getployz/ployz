@@ -445,3 +445,87 @@ async fn a_missed_withdrawal_survives_the_loss_of_its_authors_signing_device() {
         site.router.shutdown().await.unwrap();
     }
 }
+struct Collision {
+    _dir: tempfile::TempDir,
+    a: Embedded,
+    b: Embedded,
+    x: Embedded,
+    y: Embedded,
+}
+
+impl Collision {
+    async fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let a = attached(entry(&root.join("a"))).await;
+        let b = attached(enroll(&a.local, &root.join("b"), 1).await).await;
+        assert!(pull(&b, &a, None).await.unwrap());
+        let x = attached(enroll(&a.local, &root.join("x"), 2).await).await;
+        let y = attached(enroll(&b.local, &root.join("y"), 2).await).await;
+        assert!(pull(&x, &a, None).await.unwrap());
+        assert!(pull(&y, &b, None).await.unwrap());
+        assert!(pull(&b, &a, None).await.unwrap());
+        assert!(pull(&a, &b, None).await.unwrap());
+        assert!(pull(&x, &a, None).await.unwrap());
+        assert!(pull(&y, &b, None).await.unwrap());
+        assert!(x.local.record().assignments().is_empty());
+        assert!(y.local.record().assignments().is_empty());
+        Self {
+            _dir: dir,
+            a,
+            b,
+            x,
+            y,
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_isolated_caller_can_still_learn_that_a_recovery_contact_was_removed() {
+    let Collision { a, b, x, y, _dir } = Collision::new().await;
+    let b_id = b.local.record().id();
+    let rival = y.local.record().id();
+    forget(&a.local, b_id).await;
+    forget(&b.local, rival).await;
+    let _ = pull(&x, &a, Some(rival)).await;
+    let _ = pull(&x, &b, Some(rival)).await;
+    let record = x.local.record();
+    assert!(
+        record.assignments().is_empty(),
+        "a withdrawn contact restored the routes"
+    );
+    assert!(record.removes_member(b_id, None));
+    assert!(!record.removes_member(rival, None));
+    forget(&a.local, rival).await;
+    assert!(pull(&x, &a, Some(rival)).await.unwrap());
+    assert_eq!(x.local.record().assignments().len(), 2);
+    for site in [x, y, a, b] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn opposite_removals_converge_without_reinstalling_the_losing_peers() {
+    let Collision { a, b, x, y, _dir } = Collision::new().await;
+    let x_id = x.local.record().id();
+    let y_id = y.local.record().id();
+    forget(&a.local, y_id).await;
+    forget(&b.local, x_id).await;
+    assert!(pull(&x, &a, Some(y_id)).await.unwrap());
+    assert!(pull(&y, &b, Some(x_id)).await.unwrap());
+    assert!(pull(&a, &b, None).await.unwrap());
+    assert!(pull(&b, &a, None).await.unwrap());
+    for (receiver, source) in [(&x, &a), (&y, &b)] {
+        let _ = pull(receiver, source, None).await;
+        let record = receiver.local.record();
+        assert!(
+            record.assignments().is_empty(),
+            "the removed caller kept ordinary routes"
+        );
+        assert!(record.removes_member(record.id(), None));
+        assert_eq!(record.phase(), LocalMachinePhase::Participating);
+    }
+    for site in [x, y, a, b] {
+        site.router.shutdown().await.unwrap();
+    }
+}
