@@ -22,8 +22,8 @@ use super::{
 };
 use crate::{
     backoff::Doubling,
-    corrosion::{MachineView, ReplicatedStore},
     machine::{LocalMachineBody, LocalMachineRecord, RecordOwner},
+    owners::MachineView,
 };
 
 const NETWORK_MTU: u32 = 1420;
@@ -147,7 +147,7 @@ impl NetworkPlane {
     /// security agent can rewrite iptables at any time.
     pub async fn run(
         &mut self,
-        machines: Option<(ReplicatedStore, MachineView)>,
+        machines: Option<MachineView>,
         local: RecordOwner,
         mut choices: mpsc::Receiver<EndpointChoice>,
         shutdown: CancellationToken,
@@ -161,7 +161,6 @@ impl NetworkPlane {
                 reapplying,
             ));
         }
-        let machines = machines.map(|(_, view)| view);
         let mut topology = machines.as_ref().map(MachineView::topology);
         let mut records = local.watch();
         let mut seen = Arc::clone(&records.borrow_and_update());

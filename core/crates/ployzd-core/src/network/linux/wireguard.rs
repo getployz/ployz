@@ -28,8 +28,8 @@ use crate::network::{
     peers_for, port_held_elsewhere,
 };
 use crate::{
-    corrosion::{MachineView, ViewedMachines},
     machine::LocalMachineRecord,
+    owners::{MachineView, ViewedMachines},
 };
 
 use super::{

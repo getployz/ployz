@@ -1,131 +1,112 @@
 //! Active assignments enriched with profiles, reachability and selected endpoints.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ployz_core::{
-    EnrollmentSnapshot, IngressDoors, ListMachinesRequest, ListedJoinRecords, ListedProjection,
-    Machine, MachineId, MachineList, MachineObservation, SelectedEndpoint, synthesize_membership,
+    EnrollmentSnapshot, ListMachinesRequest, ListedJoinRecords, ListedProjection, Machine,
+    MachineId, MachineList, MachineObservation, MembershipEvidence, MembershipObservation,
+    SelectedEndpoint, authority::Member,
 };
 
-use crate::corrosion::{IO_TIMEOUT, MachinesSnapshot, MembershipStates, ReplicatedStore};
+use crate::owners::{MachinesSnapshot, ViewedMachines};
 
 use super::{Error, LocalMachine};
 
 impl LocalMachine {
-    /// Entry-local membership from the admin socket.
-    ///
-    /// Returns `None` when the admin socket cannot be read, so runtime changes keep
-    /// the replicated rows.
     pub(crate) async fn runtime_telemetry(&self) -> Option<RuntimeTelemetry> {
-        let cluster = self.cluster.as_ref()?;
-        let states = cluster.admin.membership(IO_TIMEOUT).await.ok()?;
+        let local = self.record();
+        if local.assignments().is_empty() {
+            return None;
+        }
+        let probes = local
+            .assignments()
+            .iter()
+            .filter(|row| row.id != local.id())
+            .map(|row| async move {
+                let answers = crate::mesh_peer::answers(
+                    row.management_address(),
+                    std::time::Duration::from_secs(2),
+                )
+                .await;
+                (row, answers)
+            });
+        let replies = futures_util::future::join_all(probes).await;
+        let current = self.record();
+        if current.assignments().is_empty() {
+            return None;
+        }
+        let states = replies
+            .into_iter()
+            .filter(|(_, answered)| *answered)
+            .map(|(row, _)| (Member::from(row), MembershipEvidence::Up))
+            .collect();
         Some(RuntimeTelemetry {
             states,
-            ..RuntimeTelemetry::default()
+            selected_endpoints: current.selected_endpoints.clone(),
         })
     }
 
-    /// Membership Observation of Machines visible from this participating Machine, from
-    /// `viewed`, the daemon's shared Machines view, or from the store before the view's
-    /// first read.
-    ///
     /// # Errors
-    ///
-    /// Returns [`Error::NotParticipating`] when this Machine is not
-    /// participating, [`Error::ClusterStoreUnavailable`] when the Cluster
-    /// store is missing, and [`Error::ClusterNetworkPending`] until the
-    /// Cluster network is installed.
+    /// Requires active local membership and an installed Cluster network.
     pub async fn list_machines(
         &self,
         viewed: MachinesSnapshot,
         request: ListMachinesRequest,
     ) -> Result<MachineList, Error> {
+        self.record().require_participating()?;
+        let telemetry = match request.projection {
+            Some(ListedProjection::Versions | ListedProjection::Allocation) => None,
+            _ => self.runtime_telemetry().await,
+        };
         let local = self.record();
         local.require_participating()?;
-        let replicated = self.replicated()?;
-        let network = local.roster_network().ok_or(Error::ClusterNetworkPending)?;
-        if request.projection == Some(ListedProjection::Versions) {
-            return Ok(MachineList {
-                enrollment: Some(EnrollmentSnapshot {
-                    network,
-                    machines: Vec::new(),
-                    target_versions: replicated.version().await?,
-                    doors: None,
-                }),
-                machines: Vec::new(),
-            });
-        }
-        let latest;
-        let profiles = if let Some(view) = &viewed {
-            view.as_ref()
-        } else {
-            latest = crate::corrosion::ViewedMachines::new(replicated.machines().await?);
-            &latest
-        };
-        let local = self.record();
         if local.assignments().is_empty() {
-            return Err(Error::DirectoryUnavailable);
+            return Err(Error::Unavailable("No active Server assignment"));
         }
-        let view = crate::corrosion::project_machines(&local, Some(profiles));
-        let observed = &view.observations;
-        if request.projection == Some(ListedProjection::Allocation) {
+        let latest = match &self.machines {
+            Some(machines) => machines.current(),
+            None => viewed,
+        };
+        let view = ViewedMachines::reproject(&local, latest.as_deref());
+        let mut snapshot = EnrollmentSnapshot {
+            network: local.roster_network().ok_or(Error::ClusterNetworkPending)?,
+            machines: Vec::new(),
+            target_versions: BTreeMap::new(),
+            doors: None,
+        };
+        if let Some(projection @ (ListedProjection::Allocation | ListedProjection::Versions)) =
+            request.projection
+        {
+            if projection == ListedProjection::Allocation {
+                snapshot.machines = enrollment_machines(local.assignments(), &view)
+                    .map(Machine::without_join_approval)
+                    .collect();
+            }
             return Ok(MachineList {
-                enrollment: Some(EnrollmentSnapshot {
-                    network,
-                    machines: enrollment_machines(local.assignments(), &view)
-                        .map(Machine::without_join_approval)
-                        .collect(),
-                    target_versions: BTreeMap::new(),
-                    doors: None,
-                }),
+                enrollment: Some(snapshot),
                 machines: Vec::new(),
             });
         }
-        let states = self.runtime_telemetry().await.unwrap_or_default().states;
-        let entry_id = local.id();
-        let telemetry = RuntimeTelemetry {
-            states,
-            selected_endpoints: local.selected_endpoints.clone(),
-        };
-        let observe = |machines| {
-            let mut rows = telemetry.overlay(machines, &entry_id);
-            rows.extend(crate::corrosion::disputed_holders(&local));
-            rows
-        };
-        let slim = || {
-            observed
+        let include =
+            request.projection.is_none() && request.enrollment == ListedJoinRecords::Included;
+        let rows = if include {
+            snapshot.machines = enrollment_machines(local.assignments(), &view)
+                .cloned()
+                .collect();
+            view.observations
+        } else {
+            view.observations
                 .iter()
                 .map(Machine::without_join_approval)
                 .collect()
         };
-        if request.projection == Some(ListedProjection::Doors) {
-            return Ok(MachineList {
-                enrollment: Some(EnrollmentSnapshot {
-                    network,
-                    machines: Vec::new(),
-                    target_versions: BTreeMap::new(),
-                    doors: doors_if_readable(replicated).await,
-                }),
-                machines: observe(slim()),
-            });
-        }
-        match request.enrollment {
-            ListedJoinRecords::Omitted => Ok(MachineList {
-                enrollment: None,
-                machines: observe(slim()),
-            }),
-            ListedJoinRecords::Included => Ok(MachineList {
-                enrollment: Some(EnrollmentSnapshot {
-                    network,
-                    machines: enrollment_machines(local.assignments(), &view)
-                        .cloned()
-                        .collect(),
-                    target_versions: replicated.version().await?,
-                    doors: doors_if_readable(replicated).await,
-                }),
-                machines: observe(view.observations),
-            }),
-        }
+        let mut machines = telemetry.unwrap_or_default().overlay(rows, &local.id());
+        machines.extend(view.conflicts);
+        Ok(MachineList {
+            enrollment: (include || request.projection == Some(ListedProjection::Doors))
+                .then_some(snapshot),
+            machines,
+        })
     }
 }
 
@@ -133,7 +114,7 @@ impl LocalMachine {
 // the signed allocation's policy to recognize a retry of the original request.
 fn enrollment_machines<'a>(
     assignments: &'a [Machine],
-    view: &'a crate::corrosion::ReplicatedObservations<Machine, MachineId>,
+    view: &'a ViewedMachines,
 ) -> impl Iterator<Item = &'a Machine> {
     let missing = view.incomplete_ids.iter().collect::<BTreeSet<_>>();
     view.observations.iter().map(move |row| {
@@ -149,44 +130,35 @@ fn enrollment_machines<'a>(
     })
 }
 
-async fn doors_if_readable(replicated: &ReplicatedStore) -> Option<IngressDoors> {
-    match replicated.cluster_doors().await {
-        Ok(declared) => declared.followed(),
-        Err(error) => {
-            tracing::warn!(
-                error = %ployz_core::error_chain::inline(&error),
-                "could not read the Cluster's declared Doors; listing without them"
-            );
-            None
-        }
-    }
-}
-
-/// Entry-local admin membership and selected endpoints.
-///
-/// Projected onto the current replicated Machine snapshot at assemble time.
-/// Missing telemetry is not a delete of the replicated Machine.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RuntimeTelemetry {
-    pub states: MembershipStates,
+    pub states: HashMap<Member, MembershipEvidence>,
     pub selected_endpoints: BTreeMap<MachineId, SelectedEndpoint>,
 }
 
 impl RuntimeTelemetry {
-    /// Membership and selected endpoints for the current replicated Machines.
     pub(crate) fn overlay(
         &self,
         machines: Vec<Machine>,
         entry_id: &MachineId,
     ) -> Vec<MachineObservation> {
-        let mut observations = synthesize_membership(machines, entry_id, &self.states);
-        for observation in &mut observations {
-            observation.selected_endpoint = self
-                .selected_endpoints
-                .get(&observation.machine.id)
-                .copied();
-        }
-        observations
+        machines
+            .into_iter()
+            .map(|machine| {
+                let (membership, evidence) = if machine.id == *entry_id {
+                    (MembershipObservation::Up, None)
+                } else if let Some(state) = self.states.get(&Member::from(&machine)) {
+                    (state.membership(), Some(state.clone()))
+                } else {
+                    (MembershipObservation::Unknown, None)
+                };
+                MachineObservation {
+                    selected_endpoint: self.selected_endpoints.get(&machine.id).copied(),
+                    membership_evidence: evidence,
+                    ..MachineObservation::new(machine, membership)
+                }
+            })
+            .collect()
     }
 }
 
@@ -210,7 +182,7 @@ mod tests {
         let mut record = store.record().clone();
         let peer = crate::machine::test_support::approved(machine("peer", PEER_ID, 2));
         record.set_assignments_for_test(vec![peer.clone(), record.machine().unwrap().clone()]);
-        let view = crate::corrosion::project_machines(&record, None);
+        let view = ViewedMachines::from_assignments(&record);
 
         let observed = view
             .observations
@@ -228,7 +200,7 @@ mod tests {
         let peer = machine("peer", PEER_ID, 2);
         let endpoint = SelectedEndpoint("203.0.113.10:51820".parse().unwrap());
         let observations = RuntimeTelemetry {
-            states: BTreeMap::from([(peer.management_address(), MembershipEvidence::Suspect)]),
+            states: HashMap::from([(Member::from(&peer), MembershipEvidence::Suspect)]),
             selected_endpoints: BTreeMap::from([(entry.id, endpoint)]),
         }
         .overlay(vec![entry.clone(), peer], &entry.id);
@@ -242,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn overlay_reads_a_peer_missing_from_admin_as_unknown() {
+    fn overlay_reads_a_peer_without_a_reply_as_unknown() {
         let entry = machine("edge", ENTRY_ID, 1);
         let peer = machine("peer", PEER_ID, 2);
         let observations =
@@ -254,6 +226,22 @@ mod tests {
         assert_eq!(entry_row.membership, MembershipObservation::Up);
         assert_eq!(peer_row.membership, MembershipObservation::Unknown);
         assert_eq!(peer_row.rtt, None);
+    }
+
+    #[test]
+    fn an_answer_does_not_follow_a_replaced_peer_at_the_same_address() {
+        let entry = machine("edge", ENTRY_ID, 1);
+        let mut peer = machine("peer", PEER_ID, 2);
+        let telemetry = RuntimeTelemetry {
+            states: HashMap::from([(Member::from(&peer), MembershipEvidence::Up)]),
+            ..Default::default()
+        };
+        peer.waypost_key = ployz_core::WaypostPublicKey([9; 32]);
+        let rows = telemetry.overlay(vec![peer], &entry.id);
+        assert_eq!(
+            rows.first().unwrap().membership,
+            MembershipObservation::Unknown
+        );
     }
 
     fn machine(name: &str, id: &str, seed: u8) -> Machine {

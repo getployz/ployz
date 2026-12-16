@@ -23,12 +23,12 @@ use ployz_core::{
 use ployz_decide::bridge::Settle;
 
 use super::{bridge::address::NoAddress, bridge::*, wireguard::*, *};
-use crate::corrosion::ReplicatedObservations;
 use crate::network::{
     DOCKER_NETWORK_NAME, MeshPeer, NetworkError, WIREGUARD_INTERFACE_NAME,
     WIREGUARD_KEEPALIVE_SECONDS, WIREGUARD_PORT, WireGuardPrivateKey, attach_peer_selections,
     docker_firewall::Ipv6Off, peers_for,
 };
+use crate::owners::ViewedMachines;
 
 const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 210, 7, 1);
 
@@ -510,10 +510,7 @@ fn bootstrap_and_stale_profiles_cannot_keep_a_withdrawn_peer() {
     other.waypost_key = ployz_core::WaypostPublicKey([2; 32]);
     let mut record = joining_record();
     let own = record.machine().unwrap().clone();
-    let view = crate::corrosion::ViewedMachines::new(ReplicatedObservations {
-        observations: vec![founder.clone()],
-        incomplete_ids: vec![other.id],
-    });
+    let view = ViewedMachines::new(vec![founder.clone()], vec![other.id]);
     record.set_assignments_for_test(vec![founder.clone()]);
     assert!(assigned_peers(&record, None).is_empty());
     assert!(assigned_peers(&record, Some(&view)).is_empty());
@@ -563,10 +560,7 @@ fn only_a_matching_profile_can_refresh_an_assigned_endpoint() {
         (moved, original),
         (rekeyed, original),
     ] {
-        let view = crate::corrosion::ViewedMachines::new(ReplicatedObservations {
-            observations: vec![profile],
-            incomplete_ids: Vec::new(),
-        });
+        let view = ViewedMachines::new(vec![profile], Vec::new());
         let peers = attach_peer_selections(
             assigned_peers(&record, Some(&view)),
             Vec::new(),
