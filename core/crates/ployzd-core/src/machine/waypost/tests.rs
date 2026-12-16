@@ -382,6 +382,30 @@ async fn an_old_signing_device_cannot_veto_an_independent_join() {
 }
 
 #[tokio::test]
+async fn losing_the_listener_wakes_an_idle_founder_for_restart() {
+    for stopping in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let host = attached(entry(dir.path())).await;
+        let restart = host.local.owner().restart_requested();
+        let endpoint = host.ep.clone();
+        let stop = tokio_util::sync::CancellationToken::new();
+        let mut running = std::pin::pin!(host.run(stop.clone()));
+        assert!(futures_util::poll!(&mut running).is_pending());
+        if stopping {
+            stop.cancel();
+        }
+        endpoint.close().await;
+        if let std::task::Poll::Ready(result) = futures_util::poll!(&mut running) {
+            result.unwrap();
+        } else {
+            stop.cancel();
+            running.await.unwrap();
+        }
+        assert_eq!(*restart.borrow(), !stopping);
+    }
+}
+
+#[tokio::test]
 async fn a_checkpoint_write_failure_forces_reopen_before_serving_more_members() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

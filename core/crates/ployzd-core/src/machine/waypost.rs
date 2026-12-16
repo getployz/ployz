@@ -237,6 +237,11 @@ impl Embedded {
                 changed=records.wait_for(|r|r.directory_checkpoint!=revision || !Self::eligible(r) || r.removed_members()!=record.removed_members() || r.journal_active != record.journal_active)=>{
                     if changed.is_err(){break Ok(());}
                 }
+                () = self.ep.closed() => {
+                    tracing::warn!("Waypost listener closed while the Server is active, requesting a restart");
+                    self.local.owner().request_restart();
+                    break Ok(());
+                }
                 ()=async {
                     loop {
                         self.refresh(&record, &mut reviewed).await;
