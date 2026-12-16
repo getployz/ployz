@@ -19,7 +19,6 @@ flate2 = "1.1.9"
 fs2 = "0.4.3"
 futures-util = { version = "0.3.34", features = ["sink"] }
 hex = "0.4.3"
-hickory-server = "0.26.1"
 hkdf = "0.12.4"
 hpke = { version = "0.13.0", default-features = false, features = ["x25519", "alloc"], optional = true }
 http = "1.4.0"
@@ -27,10 +26,8 @@ http-body = "1.1.0"
 http-body-util = "0.1.5"
 hyper = { version = "1.11.0", features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1.20", features = ["tokio", "service"] }
-instant-acme = { version = "0.8.5", default-features = false, features = ["hyper-rustls", "ring"] }
 ipnet = "2.12.1"
 iroh = { version = "1.2", default-features = false, features = ["tls-ring"] }
-listenfd = "1.0.2"
 nix = { version = "0.29.0", default-features = false, features = ["dir", "fs", "feature"] }
 object_store = { version = "0.14.2", default-features = false, features = ["aws-base", "reqwest", "ring"] }
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
@@ -75,7 +72,6 @@ url = "2.5.8"
 uuid = "1.24.0"
 waypost.workspace = true
 waypost-readers.workspace = true
-x509-parser = "0.18.1"
 zeroize = "1.9.0"
 
 [features]
@@ -95,6 +91,7 @@ test-support = [
 ]
 
 [dev-dependencies]
+hickory-server = "0.26.1"
 axum = { version = "0.8.9", default-features = false, features = ["http2"] }
 ed25519-dalek = "3.0.0"
 hpke = { version = "0.13.0", default-features = false, features = ["x25519", "alloc"] }
