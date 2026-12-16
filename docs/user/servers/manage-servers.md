@@ -158,23 +158,23 @@ ployz device approve mmg42-klgyq-p3w7d-xa5re
 `approve` takes the code with or without dashes, in any case. The device must have run
 `ployz login` in the last 24 hours, and runs it again afterwards to start using the device.
 
-To approve your computer's own device, run this on your computer, connecting to any one of your
-servers:
+To approve your computer's own device over SSH, run this on your computer for each server
+you want to trust the device.
 
 ```sh
 ployz device approve --this-device --connect ssh://root@HOST
 ```
 
-It makes the device key if your computer has none and adds it to every server it reaches through
-that one. With
-`--connect`, the server's first key trusts only your computer and the server's SSH. Run on a
-server's own terminal, it refuses: a device made there would stay trusted after the server is
-gone.
+The CLI creates the device key once and adds it to the server you name. It lists other servers
+it knows about as omitted. With `--connect`, the server's first key trusts only your computer
+and the server's SSH. The CLI refuses to create the device on a server's own terminal because
+the device would stay trusted after the server is gone.
 
 `approve` refuses a key from Ployz Cloud that doesn't hash to the code you typed. It says the
 device gets Full access to every server you approve it on, and asks first. Pass `--yes` to skip
 the question. Take the code from the person who ran `ployz login`, not from a web page.
-It then adds the device to every server and lists what each server did. A server that's down when you approve doesn't get the device.
+It then adds the device to each server it can reach directly and lists what each server did.
+A server that's down when you approve doesn't get the device.
 Run `approve` again once it's back.
 
 ```sh
@@ -690,8 +690,10 @@ server holds port 80, the switch goes back off and the section says why: **Could
 traffic · Port 80 is in use on web-1. Free it, then try again.** Fix the cause and click **Retry**.
 If it still can't start, the section says why again and the switch stays off.
 
-A deploy waits for the new replicas to be routed only on servers that take web traffic or still run
-a web server.
+When you deploy a service with a domain, every server must confirm its private DNS answers.
+A server that takes web traffic must also confirm that its web server loaded the new routes.
+If you turn web traffic off, that server must confirm that its web server has stopped or
+disabled the routes. A server that doesn't answer can hold up the deploy even with web traffic off.
 
 From the CLI, `ployz server set web-1 --accepts-ingress=false` does what the switch does: it turns the
 role off, then removes the web server and says `Removed the web server on web-1.` If the web server

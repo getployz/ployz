@@ -51,9 +51,15 @@ Every server keeps its own copy of where each service runs and answers from it. 
 traffic never passes through Ployz Cloud, so your services keep reaching each other while Ployz
 Cloud is down, and the rest keep working when one server goes offline.
 
-Private DNS keeps answering while Ployz restarts or upgrades on a server, and while the server
-can't reach the others. It answers from the last copy it loaded. After a reboot it starts
-answering once the server has loaded where your services run.
+Private DNS and the web server keep the last routes they loaded while the Ployz daemon is
+stopped. They receive changes again when the daemon starts. If private DNS itself restarts,
+it remembers the last answers it served on that boot. After a server reboot, a lookup for
+a private name returns `SERVFAIL` until the server has loaded where your services run.
+
+A server can still answer management commands when its private network can't carry service
+traffic. Ployz checks the private path separately. If the check fails and another replica is
+available, the other servers stop directing new connections to the unreachable replica.
+Requests can time out before the check finishes.
 
 Two cases still interrupt it briefly. The first upgrade from 0.2.3 or earlier pauses private DNS
 and the server's place in the cluster on each server, while they move out of Ployz into

@@ -59,6 +59,16 @@ With a token or device sign-in, it still suggests `ployz link`. When signed out,
 `ployz login` only when it has no Server route. A selected context, `PLOYZ_CONTEXT`, or `--connect`
 still provides a Server route without Cloud sign-in.
 
+The CLI connects to each server it needs. With `--connect ssh://USER@HOST` or a local socket,
+you can see the other servers in `ployz server ls`, but you can run commands only on the server
+you connected to. To act on several servers, use a context with a connection for each server
+or sign in and use the connections from Ployz Cloud.
+
+If two servers have the same name, use the ID from `ployz server ls --json`. When a command returns
+partial results, check the named servers before retrying. If the CLI had no connection for a
+server, it sent no request there. If a connection closed before the reply, the change may
+already have taken effect.
+
 Signed out, without `--connect` or `--context`, and with a config file that sets no current
 context, commands reach no server, so it shows
 `servers = (none: no current context)` and `next: ployz ctx use '<CONTEXT>'`. With no contexts in the
