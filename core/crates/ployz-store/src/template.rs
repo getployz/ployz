@@ -68,7 +68,16 @@ template_features! {
     Login = "login",
     /// A custom domain behind a Ployz login: its own `login`, or its Service's `public.login`.
     DomainLogin = "domain_login",
+    /// A variable generated with `${{ uuid() }}`.
+    Uuid = "uuid",
+    /// An HTTP health check on its own `port`.
+    HealthcheckPort = "healthcheck_port",
+    /// A health check timeout over [`SHORT_HEALTHCHECK_MAX`] seconds.
+    LongHealthcheck = "long_healthcheck",
 }
+
+/// The longest health check timeout a template may set without `long_healthcheck`.
+const SHORT_HEALTHCHECK_MAX: u16 = 300;
 
 /// The names in `requires` this release doesn't implement.
 #[must_use]
@@ -2545,6 +2554,31 @@ fn validate_service_requires_and_source(
     }
     if service.cpu_limit.is_some() || service.mem_limit.is_some() {
         needs("limits", "sets a CPU or memory limit")?;
+    }
+    if service.env.values().any(|entry| {
+        matches!(
+            Generator::parse(entry.value.trim()),
+            Ok(Some(Generator::Uuid(_)))
+        )
+    }) {
+        needs("uuid", "generates a UUID")?;
+    }
+    let (health_port, health_timeout) = match &service.healthcheck {
+        Some(TemplateHealthcheck::Http(http)) => (http.port, http.timeout_seconds),
+        Some(TemplateHealthcheck::Command(command)) => (None, command.timeout_seconds),
+        None => (None, None),
+    };
+    if health_port.is_some() {
+        needs(
+            "healthcheck_port",
+            "probes its health check on its own port",
+        )?;
+    }
+    if health_timeout.is_some_and(|seconds| seconds > SHORT_HEALTHCHECK_MAX) {
+        needs(
+            "long_healthcheck",
+            &format!("waits more than {SHORT_HEALTHCHECK_MAX} seconds for its health check"),
+        )?;
     }
     match &service.source {
         TemplateSource::Image { image } => {
