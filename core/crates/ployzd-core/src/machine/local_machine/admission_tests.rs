@@ -769,6 +769,8 @@ async fn a_checked_start_of_another_servers_preview_is_refused_before_any_cut() 
     for start in [checking(start.clone()), start] {
         let refused = fixture
             .machine
+            .clone()
+            .with_management_client(ployz_core::DeviceKey::from(fixture.signer.public()).into())
             .admit_volume_start(&volume.parse().unwrap(), &start)
             .await;
         assert!(

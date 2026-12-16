@@ -920,6 +920,13 @@ async fn a_racing_create_that_adopts_an_exited_hook_does_not_start_it() {
     std::fs::remove_dir_all(data_dir).unwrap();
 }
 
+fn as_device(mut store: LocalMachineStore) -> LocalMachine {
+    let signer = ployz_core::authority::Signer::from_seed(&[21; 32]);
+    let key = ployz_core::DeviceKey::from(signer.public());
+    store.approve_device(key).unwrap();
+    LocalMachine::new(RecordOwner::spawn(store).unwrap()).with_management_client(key.into())
+}
+
 mod settled {
     use std::{
         collections::BTreeMap,
@@ -974,13 +981,13 @@ mod settled {
                 pinned: Default::default(),
             })
             .unwrap();
-        let owner = RecordOwner::spawn(store).unwrap();
+
         let (runtime, fake) = fake_runtime_with(fake).await;
         let runtime = match sealing {
             Some(dir) => runtime.with_sealing_key(dir),
             None => runtime,
         };
-        let local = LocalMachine::new(owner)
+        let local = as_device(store)
             .with_containers(Some(runtime))
             .with_zpool("true");
         Settling {
@@ -1781,17 +1788,12 @@ esac
     }
 
     #[tokio::test]
-    async fn a_create_this_servers_socket_admits_reports_free() {
+    async fn the_copy_a_trusted_device_creates_reports_its_signed_admission() {
         let Settling {
             local, data_dir, ..
         } = settling().await;
-        let new = new_container("settled");
-        let admitted =
-            super::super::AdmittedSpec::test_signed(&new.slot.namespace, &new.resolved_spec);
-        assert_eq!(admitted.admission(), ployz_core::Admission::Free);
-
         let reply = local
-            .ensure_container(run(new), Some(admitted))
+            .ensure_full_access(run(new_container("settled")))
             .await
             .unwrap();
 
@@ -1802,7 +1804,7 @@ esac
         else {
             panic!("expected a created Container, got {reply:?}");
         };
-        assert_eq!(copy.admission, Some(ployz_core::Admission::Free));
+        assert_eq!(copy.admission, Some(ployz_core::Admission::Signed));
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
@@ -2261,7 +2263,7 @@ mod stopped_on_request {
                     pinned: Default::default(),
                 })
                 .unwrap();
-            let owner = RecordOwner::spawn(store).unwrap();
+
             let (runtime, fake) = fake_runtime_with(FakeDocker {
                 named_containers: Some(Arc::new(Mutex::new(BTreeMap::new()))),
                 stamp_starts: true,
@@ -2269,7 +2271,7 @@ mod stopped_on_request {
                 ..Default::default()
             })
             .await;
-            let local = LocalMachine::new(owner)
+            let local = as_device(store)
                 .with_containers(Some(runtime.clone()))
                 .with_zpool("true")
                 .with_proc_root(data_dir.join("proc"));
@@ -3404,14 +3406,14 @@ mod anonymous_volumes {
                     pinned: Default::default(),
                 })
                 .unwrap();
-            let owner = RecordOwner::spawn(store).unwrap();
+
             let (runtime, fake) = fake_runtime_with(FakeDocker {
                 named_containers: Some(Arc::new(Mutex::new(BTreeMap::new()))),
                 list_named: true,
                 ..Default::default()
             })
             .await;
-            let local = LocalMachine::new(owner)
+            let local = as_device(store)
                 .with_containers(Some(runtime))
                 .with_zpool("true");
             Self {
