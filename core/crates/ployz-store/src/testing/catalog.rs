@@ -174,8 +174,6 @@ fn install(
     }
 }
 
-/// A value for each required input that has no default, as the person installing it would
-/// type: secrets stay unset, as they're asked for at install or deploy.
 fn filled_inputs(spec: &TemplateSpec) -> Result<BTreeMap<String, Value>, String> {
     spec.inputs
         .iter()

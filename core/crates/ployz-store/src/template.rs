@@ -163,8 +163,7 @@ impl TemplateInput {
             || self.format.is_some()
     }
 
-    /// Checks `text` against this input's `minLength`, `maxLength`, `pattern` and `format`.
-    /// An optional input left empty passes. Secrets are checked by the client that seals them.
+    /// An optional input left empty passes.
     ///
     /// # Errors
     /// Returns `invalid_argument` naming the first rule `text` breaks, never `text` itself.
