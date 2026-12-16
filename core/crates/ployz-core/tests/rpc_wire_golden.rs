@@ -364,10 +364,6 @@ fn the_error_model_keeps_its_wire_text_and_retry_table() {
 
     assert_eq!(ployz_core::NO_SUCH_SERVER_REASON, "no_such_server");
     assert_eq!(ployz_core::DEPARTING_KEY, "departing");
-    assert_eq!(
-        ployz_core::LARGE_PACKETS_DROPPED_REASON,
-        "large_packets_dropped"
-    );
 }
 
 #[derive(Debug, thiserror::Error)]

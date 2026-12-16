@@ -2604,12 +2604,6 @@ fn an_earlier_lost_answer_never_hides_a_silent_target() {
     assert!(crate::connect::keep_lost_call(Some(lost), silent).target_unanswered());
 }
 
-/// What a restart wait reports after a run of attempts, the last of which repeats until the
-/// wait runs out. Every row is what `Client::repeat` reports for the same attempts through
-/// `keep_target_reply` and `keep_lost_call`. The two stay separate folds because one case
-/// differs: a redial the entry refuses ends this wait still saying an earlier send may have
-/// been done (`restart.rs`, `still_lost`), while `keep_lost_call` hands a refusal no retry
-/// fixes back as it is.
 #[tokio::test(start_paused = true)]
 async fn a_restart_wait_reports_what_its_attempts_showed_of_the_machine() {
     let machine = machine('1');

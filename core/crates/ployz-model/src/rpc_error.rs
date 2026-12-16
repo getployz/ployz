@@ -528,10 +528,6 @@ impl Unheard {
     }
 }
 
-/// The `reason` an older entry Machine put in the details of a status for a target whose
-/// path dropped large packets. Read back by `ConnectError::large_packets_dropped`.
-pub const LARGE_PACKETS_DROPPED_REASON: &str = "large_packets_dropped";
-
 /// A gRPC status with `error`'s own sentence as the message and its sources in
 /// the details as `{"cause": [...]}`, read back by [`status_causes`].
 #[cfg(not(target_arch = "wasm32"))]

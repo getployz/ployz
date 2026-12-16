@@ -294,10 +294,7 @@ async fn inspect(
                         .and_then(Result::ok)
                         .unwrap_or_default();
                 let observed = machines.iter().find(|observed| observed.machine.id == id);
-                if !error.large_packets_dropped()
-                    && let Some(observed) =
-                        observed.filter(|observed| drops_large_packets(observed))
-                {
+                if let Some(observed) = observed.filter(|observed| drops_large_packets(observed)) {
                     ui::warn(dropped_path(&observed.machine.name));
                 }
                 let link = crate::deploy::dead_links(&machines, client.entry_machine())

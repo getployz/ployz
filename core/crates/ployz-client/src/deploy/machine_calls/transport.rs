@@ -280,16 +280,9 @@ where
     Redial: Future<Output = Option<Result<(), RedialFailure>>>,
 {
     let deadline = Instant::now() + RESTART_WAIT;
-    // What earlier attempts showed of the Machine. A real answer clears the other two, and
-    // a lost reply and a silence each clear the other. A Machine that answered was not
-    // silent throughout: its answer stands in for a later silence, as `Client::repeat` keeps it.
     let mut answer: Option<RpcError> = None;
     // A send whose answer was lost: the Machine may have done it.
     let mut lost: Option<RpcError> = None;
-    // A Machine that didn't answer: stronger news than an earlier lost reply, as
-    // `keep_lost_call` holds. That fold and `keep_target_reply` are this one's twin for
-    // `Client::repeat`; they differ only in a refused redial, where this wait keeps saying
-    // what the lost send may have done (`still_lost`) and `keep_lost_call` does not.
     let mut silent: Option<RpcError> = None;
     loop {
         let error = match op().await {

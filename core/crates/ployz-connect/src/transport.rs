@@ -1508,13 +1508,6 @@ impl ConnectError {
         self.facts().unreplied
     }
 
-    /// The status names large packets dropped on its path. No Server sends it to a direct call.
-    pub fn large_packets_dropped(&self) -> bool {
-        matches!(self, Self::Rpc(error)
-            if error.details.get("reason").and_then(Value::as_str)
-                == Some(ployz_core::LARGE_PACKETS_DROPPED_REASON))
-    }
-
     /// This client's dial to the target failed before the call went out, so the target never
     /// got it. A connection attempt or setup wait that ran out is not one: either may
     /// follow an earlier send.
