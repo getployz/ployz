@@ -53,7 +53,6 @@ pub enum Listener {
 /// Configure this Machine's Machine API before it becomes servable.
 pub struct MachineApiBuilder {
     service: local::MachineService,
-    machines: Option<ployzd_core::corrosion::MachineView>,
 }
 
 impl MachineApi {
@@ -63,7 +62,6 @@ impl MachineApi {
     pub fn builder(owner: RecordOwner) -> MachineApiBuilder {
         MachineApiBuilder {
             service: local::MachineService::over(LocalMachine::new(owner)),
-            machines: None,
         }
     }
 
@@ -144,9 +142,8 @@ impl MachineApiBuilder {
 
     /// Route calls to other Machines, and list them, by the daemon's shared Machines view.
     #[must_use]
-    pub(crate) fn with_machines(mut self, machines: ployzd_core::corrosion::MachineView) -> Self {
-        self.service.machines = Some(machines.clone());
-        self.machines = Some(machines);
+    pub(crate) fn with_machines(mut self, machines: ployzd_core::owners::MachineView) -> Self {
+        self.service = self.service.with_machines(machines);
         self
     }
 
@@ -159,11 +156,7 @@ impl MachineApiBuilder {
     /// Apply routing and return a servable Machine API.
     #[must_use]
     pub fn build(self) -> MachineApi {
-        let mut api = wrap(self.service);
-        if let Some(machines) = self.machines {
-            api.proxy = api.proxy.with_machines(machines);
-        }
-        api
+        wrap(self.service)
     }
 }
 
@@ -171,9 +164,13 @@ fn wrap(service: local::MachineService) -> MachineApi {
     let local = service.local();
     let machine_id = local.record().id();
     let port = service.machine_api_port();
-    let replicated = local.replicated().ok().cloned();
-    let proxy = MachineProxy::new(routes(service.clone()), local.owner(), port, replicated)
-        .with_paths(service.paths.clone());
+    let proxy = MachineProxy::new(
+        routes(service.clone()),
+        local.owner(),
+        port,
+        service.machines.clone(),
+    )
+    .with_paths(service.paths.clone());
     MachineApi {
         proxy,
         machine_id,

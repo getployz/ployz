@@ -105,7 +105,6 @@ async fn forwarding_preserves_unknown_bytes_until_the_target_is_removed() {
         Routes::new(EchoService::default()),
         remote.id,
         remote_port,
-        None,
         &[],
     );
     let server = tokio::spawn(Server::builder().serve_with_incoming_shutdown(
@@ -145,11 +144,11 @@ async fn forwarding_preserves_unknown_bytes_until_the_target_is_removed() {
         tonic::Status::from_header_map(stale.headers()).map(|status| status.code()),
         Some(tonic::Code::Unavailable)
     );
-    let member = (&remote).into();
+    let own = owner.record().machine().unwrap().clone();
+    let assigned = remote.clone();
     owner
-        .mutate(move |store| store.trust_members(vec![member]))
+        .mutate(move |store| store.set_assignments_for_test(vec![own, assigned]))
         .await
-        .unwrap()
         .unwrap();
     for snapshot in [visible, &[], visible] {
         let response = proxy
@@ -215,7 +214,6 @@ async fn forwarding_keeps_the_cloud_routed_and_operator_marks() {
         Routes::new(EchoService::default()),
         remote.id,
         remote_port,
-        None,
         &[],
     );
     let server = tokio::spawn(Server::builder().serve_with_incoming_shutdown(
@@ -228,7 +226,6 @@ async fn forwarding_keeps_the_cloud_routed_and_operator_marks() {
         Routes::new(EchoService::default()),
         local.id,
         remote_port,
-        None,
         &[&remote],
     );
     proxy.insert_backend(
@@ -357,7 +354,6 @@ async fn a_target_s_own_router_marks_never_reach_the_caller() {
         Routes::new(EchoService::default()),
         local.id,
         port,
-        None,
         &[&remote],
     );
     proxy.insert_backend(
@@ -446,7 +442,6 @@ async fn routed_failure(port: u16, grpc_timeout: Option<&str>) -> tonic::Status 
         Routes::new(EchoService::default()),
         local.id,
         port,
-        None,
         &[&remote],
     );
     proxy.insert_backend(
@@ -518,8 +513,7 @@ async fn legacy_selectors_are_refused_before_dispatch() {
     use tonic::codegen::Service;
 
     let local = machine('1', "local", 1);
-    let mut proxy =
-        MachineProxy::fixture(Routes::new(EchoService::default()), local.id, 1, None, &[]);
+    let mut proxy = MachineProxy::fixture(Routes::new(EchoService::default()), local.id, 1, &[]);
     for (method, header, value) in [
         ("SetDevice", "machines", "*"),
         ("Build", "machines", ""),
@@ -561,7 +555,7 @@ async fn an_operator_is_refused_the_route_no_statement_admits_and_nothing_else()
     assert_eq!(outright, [ployz_core::BUILD_CAPABILITY]);
 
     let local = machine('1', "local", 1);
-    let proxy = MachineProxy::fixture(Routes::new(EchoService::default()), local.id, 1, None, &[]);
+    let proxy = MachineProxy::fixture(Routes::new(EchoService::default()), local.id, 1, &[]);
     let call = |path: &str, operator: bool| {
         let request = http::Request::builder()
             .uri(path)
@@ -638,41 +632,47 @@ async fn an_operator_is_refused_the_route_no_statement_admits_and_nothing_else()
 
 #[tokio::test]
 async fn routing_finds_a_new_assignment_by_id_even_when_profiles_are_offline() {
-    use std::sync::Arc;
-
+    use ployzd_core::owners::{MachineView, ViewedMachines};
     use tonic::codegen::Service;
-
-    use ployzd_core::corrosion::{
-        ApiClient, MachineView, ReplicatedObservations, ReplicatedStore, ViewedMachines,
-    };
-
-    let local = machine('1', "local", 1);
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = ployzd_core::machine::test_support::founder(dir.path(), "local");
+    let local = store.record().machine().unwrap().clone();
     let named_as_local_id = machine('2', local.id.as_str(), 2);
     let hex_named = machine('3', &"a".repeat(32), 3);
     let joined = machine('4', "joined-since", 4);
-    let silent_store = ReplicatedStore::new(
-        ApiClient::new(
-            std::net::TcpListener::bind("127.0.0.1:0")
-                .unwrap()
-                .local_addr()
-                .unwrap(),
-            &"a".repeat(64),
-        )
-        .unwrap(),
-    );
-    let mut proxy = MachineProxy::fixture(
+    let mut renamed = hex_named.clone();
+    renamed.name = MachineName::parse("before-rename").unwrap();
+    store.set_assignments_for_test(vec![
+        local.clone(),
+        named_as_local_id.clone(),
+        renamed,
+        joined.clone(),
+    ]);
+    let mut stale = joined.clone();
+    stale.waypost_key = ployz_core::WaypostPublicKey([99; 32]);
+    stale.name = MachineName::parse("outdated").unwrap();
+    let owner = ployzd_core::machine::RecordOwner::spawn(store).unwrap();
+    let mut proxy = MachineProxy::new(
         Routes::new(EchoService::default()),
-        local.id,
+        &owner,
         1,
-        Some(silent_store),
-        &[&named_as_local_id, &hex_named, &joined],
-    )
-    .with_machines(MachineView::fixed(Some(Arc::new(ViewedMachines::new(
-        ReplicatedObservations {
-            observations: vec![local.clone(), named_as_local_id.clone(), hex_named.clone()],
-            incomplete_ids: Vec::new(),
-        },
-    )))));
+        Some(MachineView::fixed(ViewedMachines::new(
+            vec![
+                local.clone(),
+                named_as_local_id.clone(),
+                hex_named.clone(),
+                stale,
+            ],
+            vec![],
+        ))),
+    );
+    assert_eq!(
+        proxy
+            .route(&RoutingRequest::One(target("outdated")))
+            .unwrap_err()
+            .code(),
+        tonic::Code::NotFound
+    );
     let call = |target: &str| {
         let framed = encode_grpc_frame(b"{}");
         let request = http::Request::builder()
@@ -702,7 +702,6 @@ async fn routing_finds_a_new_assignment_by_id_even_when_profiles_are_offline() {
 
     let route = proxy
         .route(&RoutingRequest::One(target(joined.id.as_str())))
-        .await
         .unwrap();
     assert!(matches!(route, ProxyRoute::One(target) if target.peer == (&joined).into()));
 
@@ -712,10 +711,7 @@ async fn routing_finds_a_new_assignment_by_id_even_when_profiles_are_offline() {
         (hex_named.name.as_str(), &hex_named),
     ] {
         assert_eq!(
-            proxy
-                .route(&RoutingRequest::One(target(selector)))
-                .await
-                .unwrap(),
+            proxy.route(&RoutingRequest::One(target(selector))).unwrap(),
             ProxyRoute::One(machine.into()),
             "{selector}"
         );
@@ -723,10 +719,29 @@ async fn routing_finds_a_new_assignment_by_id_even_when_profiles_are_offline() {
     assert_eq!(
         proxy
             .route(&RoutingRequest::One(target(&"b".repeat(32))))
-            .await
             .unwrap_err()
             .code(),
         tonic::Code::NotFound
+    );
+    let resolved = proxy
+        .route(&RoutingRequest::One(target(local.id.as_str())))
+        .unwrap();
+    owner
+        .mutate(|store| store.set_assignments_for_test(Vec::new()))
+        .await
+        .unwrap();
+    let (request, _) = call(local.id.as_str());
+    let refused = proxy.dispatch(request, resolved).await;
+    assert_eq!(
+        tonic::Status::from_header_map(refused.headers())
+            .unwrap()
+            .code(),
+        tonic::Code::Unavailable
+    );
+    assert!(
+        proxy
+            .route(&RoutingRequest::One(target(hex_named.name.as_str())))
+            .is_err()
     );
 }
 
@@ -779,9 +794,8 @@ async fn removal_ends_held_mesh_calls_and_refuses_reconnects() {
     let removed = machine('2', "removed", 2);
     let other = machine('3', "other", 3);
     let outgoing = machine('4', "keyless", 4);
-    store
-        .trust_members(vec![(&removed).into(), (&other).into(), (&outgoing).into()])
-        .unwrap();
+    let own = store.record().machine().unwrap().clone();
+    store.set_assignments_for_test(vec![own, removed.clone(), other.clone(), outgoing.clone()]);
     let (publish, records) = watch::channel(Arc::new(store.record().clone()));
     let listener = TcpListener::bind("[::1]:0").await.unwrap();
     let address = listener.local_addr().unwrap();

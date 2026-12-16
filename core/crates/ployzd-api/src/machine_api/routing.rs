@@ -26,8 +26,8 @@ use tracing::Instrument as _;
 
 use super::{mesh, provenance::Provenance};
 use ployzd_core::{
-    corrosion::{MachineView, ReplicatedStore},
     machine::{LocalMachineError, RecordOwner},
+    owners::MachineView,
 };
 
 #[derive(Debug, Error)]
@@ -64,23 +64,23 @@ enum ProxyRoute {
 
 fn resolve_route<'a>(
     request: &RoutingRequest,
-    visible: &'a [Machine],
+    visible: impl IntoIterator<Item = &'a Machine> + Clone,
     disputed: impl IntoIterator<Item = &'a Machine>,
 ) -> Result<ProxyRoute, TargetResolutionError> {
-    match request {
-        RoutingRequest::Local => Ok(ProxyRoute::Local),
-        RoutingRequest::One(target) => match target.resolve(visible.iter().chain(disputed)) {
-            NameMatches::One(machine) if visible.iter().any(|row| row.id == machine.id) => {
-                Ok(ProxyRoute::One(machine.into()))
-            }
-            NameMatches::One(_) | NameMatches::None => {
-                Err(TargetResolutionError::NotFound(vec![target.clone()]))
-            }
-            matches @ NameMatches::Ambiguous { .. } => Err(TargetResolutionError::Ambiguous {
-                selector: target.clone(),
-                matches: matches.iter().map(|machine| machine.id).collect(),
-            }),
-        },
+    let RoutingRequest::One(target) = request else {
+        return Ok(ProxyRoute::Local);
+    };
+    match target.resolve(visible.clone().into_iter().chain(disputed)) {
+        NameMatches::One(machine) if visible.into_iter().any(|row| row.id == machine.id) => {
+            Ok(ProxyRoute::One(machine.into()))
+        }
+        NameMatches::One(_) | NameMatches::None => {
+            Err(TargetResolutionError::NotFound(vec![target.clone()]))
+        }
+        matches @ NameMatches::Ambiguous { .. } => Err(TargetResolutionError::Ambiguous {
+            selector: target.clone(),
+            matches: matches.iter().map(|machine| machine.id).collect(),
+        }),
     }
 }
 
@@ -116,7 +116,6 @@ pub struct MachineProxy {
     local: Routes,
     local_id: MachineId,
     remote_port: u16,
-    replicated: Option<ReplicatedStore>,
     machines: Option<MachineView>,
     owner: RecordOwner,
     remote_backends: Arc<Mutex<HashMap<Member, Backend>>>,
@@ -129,15 +128,14 @@ impl MachineProxy {
         local: Routes,
         owner: &RecordOwner,
         remote_port: u16,
-        replicated: Option<ReplicatedStore>,
+        machines: Option<MachineView>,
     ) -> Self {
         Self {
             local,
             local_id: owner.record().id(),
             owner: owner.clone(),
             remote_port,
-            replicated,
-            machines: None,
+            machines,
             remote_backends: Arc::new(Mutex::new(HashMap::new())),
             paths: ployzd_core::network::PathBook::default(),
         }
@@ -150,42 +148,28 @@ impl MachineProxy {
         self
     }
 
-    #[must_use]
-    pub(crate) fn with_machines(mut self, machines: MachineView) -> Self {
-        self.machines = Some(machines);
-        self
-    }
-
-    async fn route(&self, routing: &RoutingRequest) -> Result<ProxyRoute, Status> {
+    fn route(&self, routing: &RoutingRequest) -> Result<ProxyRoute, Status> {
         let RoutingRequest::One(target) = routing else {
             return Ok(ProxyRoute::Local);
         };
-        let visible = match &self.replicated {
-            None => Vec::new(),
-            Some(store) => {
-                if let Some(viewed) = self.machines.as_ref().and_then(MachineView::current) {
-                    if let Ok(id) = MachineId::parse(target.as_str())
-                        && let Some(machine) = viewed.get(&id)
-                    {
-                        return Ok(ProxyRoute::One(machine.into()));
-                    }
-                    if let Ok(route) = resolve_route(
-                        routing,
-                        &viewed.observations,
-                        self.owner.record().conflicts(),
-                    ) {
-                        return Ok(route);
-                    }
-                }
-                store
-                    .machines()
-                    .await
-                    .map_err(|error| ployz_core::caused_status(tonic::Code::Unavailable, &error))?
-                    .observations
-            }
-        };
-        resolve_route(routing, &visible, self.owner.record().conflicts())
-            .map_err(|error| route_status(&error, &visible))
+        let record = self.owner.record();
+        let assignments = record.assignments();
+        if let Ok(id) = MachineId::parse(target.as_str())
+            && let Ok(index) = assignments.binary_search_by_key(&id, |row| row.id)
+            && let Some(assigned) = assignments.get(index)
+        {
+            return Ok(ProxyRoute::One(assigned.into()));
+        }
+        let viewed = self.machines.as_ref().and_then(MachineView::current);
+        let visible = assignments.iter().map(|assigned| {
+            viewed
+                .as_ref()
+                .and_then(|view| view.get(&assigned.id))
+                .filter(|profile| Member::from(*profile) == Member::from(assigned))
+                .unwrap_or(assigned)
+        });
+        resolve_route(routing, visible, record.conflicts())
+            .map_err(|error| route_status(&error, assignments))
     }
 
     pub(super) fn with_local(mut self, local: Routes) -> Self {
@@ -193,8 +177,7 @@ impl MachineProxy {
         self
     }
 
-    /// Routes `request` as [`Service::call`] does, among `visible` instead of the
-    /// replicated store's Machines.
+    /// Dispatch from an earlier snapshot to exercise the record recheck.
     #[cfg(test)]
     async fn dispatch_with_snapshot(
         &self,
@@ -229,9 +212,6 @@ impl MachineProxy {
     ) -> http::Response<Body> {
         clear_routing_headers(request.headers_mut());
         clear_router_marks(request.headers_mut());
-        if target.peer.id == self.local_id {
-            return self.call_local(request).await;
-        }
         let record = self.owner.record();
         if !mesh::admitted(&target.peer, &record) {
             let member = &target.peer;
@@ -251,6 +231,9 @@ impl MachineProxy {
                 &error,
                 serde_json::json!({ "capability": ployz_core::capability_of(request.uri().path()) }),
             ).into_http();
+        }
+        if target.peer.id == self.local_id {
+            return self.call_local(request).await;
         }
         let span = tracing::info_span!(
             target: ployzd_core::trace::TARGET,
@@ -350,23 +333,19 @@ impl MachineProxy {
     }
 
     #[cfg(test)]
-    fn fixture(
-        local: Routes,
-        local_id: MachineId,
-        port: u16,
-        replicated: Option<ReplicatedStore>,
-        peers: &[&Machine],
-    ) -> Self {
+    fn fixture(local: Routes, local_id: MachineId, port: u16, peers: &[&Machine]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut store = ployzd_core::machine::test_support::founder(dir.path(), "entry");
-        store
-            .trust_members(peers.iter().copied().map(Member::from).collect())
-            .unwrap();
+        let own = store.record().machine().unwrap().clone();
+        store.set_assignments_for_test(
+            std::iter::once(own)
+                .chain(peers.iter().copied().cloned())
+                .collect(),
+        );
         let owner = RecordOwner::spawn(store).unwrap();
-        let replicated = replicated.map(|store| store.with_owner(&owner));
         Self {
             local_id,
-            ..Self::new(local, &owner, port, replicated)
+            ..Self::new(local, &owner, port, None)
         }
     }
 
@@ -430,7 +409,7 @@ impl Service<http::Request<Body>> for MachineProxy {
                 Ok(routing) => routing,
                 Err(error) => return Ok(invalid_routing(&error)),
             };
-            match proxy.route(&routing).await {
+            match proxy.route(&routing) {
                 Ok(route) => Ok(proxy.dispatch(request, route).await),
                 Err(status) => Ok(status.into_http()),
             }

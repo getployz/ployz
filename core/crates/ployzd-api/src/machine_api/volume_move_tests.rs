@@ -132,8 +132,8 @@ async fn moved_service_stays_routed() {
 
     let moved = only_container(fleet.node(1));
     assert!(fleet.node(1).running(moved));
-    fleet.published(moved, Some(CopyRotation::In)).await;
-    let row = fleet.store.container(&moved).await.unwrap().unwrap();
+    fleet.check_rotation(moved, Some(CopyRotation::In)).await;
+    let row = fleet.observed(moved).await.unwrap();
     assert_eq!(row.copy_gen(), Gen::new(2));
 
     // The Move's removal of the old holder, as a user remove of an In copy.
@@ -194,7 +194,7 @@ async fn unhealthy_destination_keeps_source_and_fails_run() {
         json!({"Status": "running", "Health": {"Status": "healthy"}}),
     );
     set_copy(&destination, create).await;
-    fleet.published(moved, Some(CopyRotation::In)).await;
+    fleet.check_rotation(moved, Some(CopyRotation::In)).await;
 }
 
 /// A destination that exits right after Docker starts it is not In, so the Move keeps

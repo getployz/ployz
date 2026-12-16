@@ -11,10 +11,9 @@ use std::{
 };
 
 use ployz_core::{
-    CapabilityAdvertisement, CertificateMaterialChange, CertificateMaterialPublished, ClientKey,
-    ClusterDoorsDeclared, ClusterNamed, ContainerId, ContainerList, ContainerObservation,
-    ContractDescription, EndpointSelected, EnvironmentValues, Evidence, Gate, GateReason,
-    LiveLogTarget, LiveRoutesRead, LocalMachinePhase, LogMetadata, LogOrigin, MachineLogService,
+    CapabilityAdvertisement, ClientKey, ClusterNamed, ContainerId, ContainerList,
+    ContainerObservation, ContractDescription, EndpointSelected, EnvironmentValues, Evidence, Gate,
+    GateReason, LiveLogTarget, LiveRoutesRead, LocalMachinePhase, LogMetadata, LogOrigin,
     MachineRpc, OpaquePayload, PROTOCOL_MAJOR, RouteAnswer, RoutedAddresses, RoutedCopies, Rpc,
     RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, SelectEndpointRequest,
     metrics::MetricsLiveReply, op,
@@ -23,7 +22,6 @@ use tonic::{Request, Response, Status};
 
 use super::provenance::Provenance;
 use ployzd_core::{
-    corrosion::{CertificateMaterial, ReplicatedStore},
     docker::{ContainerRuntime, ImageIngest},
     live_routes::Heard,
     logs::{RpcStream, open_journal_logs, serve_logs},
@@ -33,6 +31,7 @@ use ployzd_core::{
     },
     management::build_grant::Minter,
     network::{ChoiceRefused, EndpointChoice, MACHINE_API_PORT},
+    owners::MachineView,
     progress::ProgressStream,
     route_acks::Ackers,
     runtime_changes::{RuntimeChanges, RuntimeChangesStream},
@@ -53,7 +52,7 @@ pub struct MachineService {
     pub(crate) route_hints: ployzd_core::ingress::RouteHints,
     pub(crate) paths: ployzd_core::network::PathBook,
     /// The daemon's shared Machines view, which ListMachines answers from.
-    pub(crate) machines: Option<ployzd_core::corrosion::MachineView>,
+    pub(crate) machines: Option<MachineView>,
     /// GitHub as a test fixes it, in place of `api.github.com` and its issuer.
     #[cfg(test)]
     pub(crate) github: Option<Arc<ployzd_core::machine::local_machine::rule_grant::FixedGithub>>,
@@ -89,11 +88,15 @@ impl MachineService {
 
     #[cfg(test)]
     #[must_use]
-    pub fn with_cluster(
-        owner: ployzd_core::machine::RecordOwner,
-        cluster: Option<(ReplicatedStore, ployzd_core::corrosion::AdminClient)>,
-    ) -> Self {
-        Self::over(LocalMachine::new(owner).with_cluster(cluster))
+    pub fn new(owner: ployzd_core::machine::RecordOwner) -> Self {
+        Self::over(LocalMachine::new(owner))
+    }
+
+    #[must_use]
+    pub(crate) fn with_machines(mut self, machines: MachineView) -> Self {
+        self.local = self.local.with_machine_view(Some(machines.clone()));
+        self.machines = Some(machines);
+        self
     }
 
     /// A Machine API service over `local`, with the defaults a builder starts from.
@@ -151,7 +154,10 @@ impl MachineService {
     /// Serve through `local` itself, so everything else cloned from it shares its state.
     #[must_use]
     pub(super) fn with_local(mut self, local: LocalMachine) -> Self {
-        self.local = local;
+        self.local = match &self.machines {
+            Some(machines) => local.with_machine_view(Some(machines.clone())),
+            None => local,
+        };
         self
     }
 
@@ -176,7 +182,7 @@ impl MachineService {
         self
     }
 
-    /// Local Machine used to construct routing from this Machine's record and store.
+    /// Local Machine used to construct routing from this Machine's record.
     #[must_use]
     pub(crate) fn local(&self) -> LocalMachine {
         self.local.clone()
@@ -197,20 +203,15 @@ impl MachineService {
         self.local.record()
     }
 
-    /// An Operator's request to write an image tag here, refused before anything is
-    /// pulled: a Full creation runs whatever a tag names, with the Service's Sealed
-    /// values and Volumes, so only a caller with Full access here writes one.
-    fn replicated(&self) -> Result<&ReplicatedStore, RpcError> {
-        self.local
-            .replicated()
-            .map_err(|_| RpcError::unavailable("Cluster store is not available"))
-    }
-
-    fn ready_replicated(&self) -> Result<&ReplicatedStore, RpcError> {
-        if self.local_record().phase() != LocalMachinePhase::Participating {
-            return Err(RpcError::unavailable("Machine is not participating"));
+    fn participating(&self) -> Result<Arc<LocalMachineRecord>, LocalMachineError> {
+        let record = self.local_record();
+        if record.phase() != LocalMachinePhase::Participating {
+            return Err(LocalMachineError::NotParticipating);
         }
-        self.replicated()
+        if record.assignments().is_empty() {
+            return Err(LocalMachineError::DirectoryUnavailable);
+        }
+        Ok(record)
     }
 
     /// Hand an operator's endpoint for a peer to this Machine's WireGuard. Only this
@@ -388,7 +389,7 @@ impl MachineRpc for MachineService {
         if self.local.containers().is_some() {
             capabilities.extend(CapabilityAdvertisement::Container.capabilities());
         }
-        if self.local.has_cluster() {
+        if self.machines.is_some() {
             capabilities.extend(CapabilityAdvertisement::Cluster.capabilities());
         }
         respond(ContractDescription {
@@ -457,10 +458,7 @@ impl MachineRpc for MachineService {
     async fn list_machines(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         let request = expect::<op::ListMachines>(request)?;
-        let viewed = self
-            .machines
-            .as_ref()
-            .and_then(ployzd_core::corrosion::MachineView::current);
+        let viewed = self.machines.as_ref().and_then(MachineView::current);
         finish(local.list_machines(viewed, request).await.map(|mut list| {
             for machine in &mut list.machines {
                 machine.path = self.paths.get(&machine.machine.id);
@@ -835,18 +833,7 @@ impl MachineRpc for MachineService {
                     .await?
             }
             LiveLogTarget::Machine(service) => {
-                let source = match service {
-                    MachineLogService::Ployz | MachineLogService::Docker => {
-                        open_journal_logs(service.as_str(), &request.options).await?
-                    }
-                    MachineLogService::Corrosion => self
-                        .containers()
-                        .map_err(|error| Status::unavailable(error.message))?
-                        .raw_logs(
-                            ployzd_core::corrosion::DEFAULT_CONTAINER_NAME,
-                            &request.options,
-                        )?,
-                };
+                let source = open_journal_logs(service.as_str(), &request.options).await?;
                 let metadata = LogMetadata {
                     origin: LogOrigin::Machine { service },
                     machine_id: record.id(),
@@ -864,22 +851,11 @@ impl MachineRpc for MachineService {
     ) -> Result<Response<Self::RuntimeChangesStream>, Status> {
         let request = op::RuntimeChanges::from_request_body(request_body(request)?)
             .map_err(invalid_request)?;
-        let store = self
-            .ready_replicated()
-            .map_err(|error| Status::unavailable(error.message))?
-            .clone();
-        let entry_id = self.local_record().id();
+        let entry_id = self.participating().map_err(local_status)?.id();
         let stream = self
             .runtime_changes
-            .subscribe(
-                store,
-                self.machines.clone(),
-                self.local.clone(),
-                entry_id,
-                request,
-            )
-            .await
-            .map_err(|error| ployz_core::caused_status(tonic::Code::Unavailable, &error))?;
+            .subscribe(self.machines.clone(), self.local.clone(), entry_id, request)
+            .await?;
         Ok(Response::new(stream))
     }
 
@@ -1019,40 +995,13 @@ impl MachineRpc for MachineService {
     }
 
     async fn publish_certificate_material(&self, request: Request<OpaquePayload>) -> Answer {
-        let request = expect::<op::PublishCertificateMaterial>(request)?;
-        let replicated = match self.ready_replicated() {
-            Ok(replicated) => replicated,
-            Err(error) => return respond(error),
-        };
-        let hostname = request.hostname;
-        let result = match request.change {
-            CertificateMaterialChange::Set {
-                certificate_chain_pem,
-                private_key_pem,
-            } => {
-                let material = CertificateMaterial::parse(certificate_chain_pem, private_key_pem)
-                    .and_then(|material| material.covering(&hostname));
-                let material = match material {
-                    Ok(material) => material,
-                    Err(error) => {
-                        return respond(RpcError::invalid_argument(format!(
-                            "refused Certificate Material for {hostname}: {error}",
-                            error = ployz_core::error_chain::inline(&error),
-                        )));
-                    }
-                };
-                replicated
-                    .publish_certificate_material(&hostname, material)
-                    .await
-            }
-            CertificateMaterialChange::Clear => {
-                replicated.clear_published_certificate(&hostname).await
-            }
-        };
-        match result {
-            Ok(()) => respond(CertificateMaterialPublished {}),
-            Err(error) => respond(cluster_store_error(error)),
+        expect::<op::PublishCertificateMaterial>(request)?;
+        if let Err(error) = self.participating() {
+            return local_error(error);
         }
+        local_error(LocalMachineError::Unavailable(
+            "Certificate publication is unavailable.",
+        ))
     }
 
     async fn read_live_routes(&self, request: Request<OpaquePayload>) -> Answer {
@@ -1064,7 +1013,6 @@ impl MachineRpc for MachineService {
         };
         let membership = match self.local.viewed_route_membership().await {
             Ok(membership) => membership,
-            Err(LocalMachineError::Cluster(error)) => return respond(cluster_store_error(error)),
             Err(error) => return local_error(error),
         };
         let roster: BTreeSet<_> = listed(&membership.ackers)
@@ -1155,28 +1103,20 @@ impl MachineRpc for MachineService {
 
     async fn read_cluster_name(&self, request: Request<OpaquePayload>) -> Answer {
         expect::<op::ReadClusterName>(request)?;
-        let replicated = match self.ready_replicated() {
-            Ok(replicated) => replicated,
-            Err(error) => return respond(error),
-        };
-        match replicated.cluster_name().await {
-            Ok(name) => respond(ClusterNamed { name }),
-            Err(error) => respond(cluster_store_error(error)),
+        if let Err(error) = self.participating() {
+            return local_error(error);
         }
+        respond(ClusterNamed { name: None })
     }
 
     async fn set_cluster_name(&self, request: Request<OpaquePayload>) -> Answer {
-        let request = expect::<op::SetClusterName>(request)?;
-        let replicated = match self.ready_replicated() {
-            Ok(replicated) => replicated,
-            Err(error) => return respond(error),
-        };
-        match replicated.publish_cluster_name(&request.name).await {
-            Ok(()) => respond(ClusterNamed {
-                name: Some(request.name),
-            }),
-            Err(error) => respond(cluster_store_error(error)),
+        expect::<op::SetClusterName>(request)?;
+        if let Err(error) = self.participating() {
+            return local_error(error);
         }
+        local_error(LocalMachineError::Unavailable(
+            "Cluster renaming is unavailable.",
+        ))
     }
 
     async fn set_cluster_doors(&self, request: Request<OpaquePayload>) -> Answer {
@@ -1191,16 +1131,12 @@ impl MachineRpc for MachineService {
                 })),
             );
         }
-        let replicated = match self.ready_replicated() {
-            Ok(replicated) => replicated,
-            Err(error) => return respond(error),
-        };
-        match replicated.publish_cluster_doors(&request.doors).await {
-            Ok(()) => respond(ClusterDoorsDeclared {
-                doors: request.doors,
-            }),
-            Err(error) => respond(cluster_store_error(error)),
+        if let Err(error) = self.participating() {
+            return local_error(error);
         }
+        local_error(LocalMachineError::Unavailable(
+            "Cluster Door declarations are unavailable.",
+        ))
     }
 }
 
@@ -1322,24 +1258,12 @@ fn local_error(error: LocalMachineError) -> Answer {
     respond(local_failure(error)?)
 }
 
-/// The status a stream fails with when its caller may not open it: a key this Machine no
-/// longer accepts, or one short of Full scope.
 fn local_status(error: LocalMachineError) -> Status {
     match local_failure(error) {
+        Ok(error) if error.code == RpcErrorCode::Unavailable => Status::unavailable(error.message),
         Ok(error) => Status::internal(error.message),
         Err(status) => status,
     }
-}
-
-fn docker_explains(error: &LocalMachineError) -> bool {
-    matches!(error, LocalMachineError::DockerUnavailable) || corrosion_in_docker_explains(error)
-}
-
-fn corrosion_in_docker_explains(error: &LocalMachineError) -> bool {
-    matches!(
-        error,
-        LocalMachineError::Cluster(_) | LocalMachineError::ClusterStoreUnavailable
-    )
 }
 
 /// The directories a write that ran out of room may have gone to.
@@ -1376,26 +1300,7 @@ fn full_dirs(error: &LocalMachineError) -> Option<Vec<std::path::PathBuf>> {
     None
 }
 
-fn corrosion_out_of_room(error: &ployzd_core::corrosion::Error) -> Option<ployz_core::DiskFull> {
-    if !matches!(error, ployzd_core::corrosion::Error::Http(http) if http.is_connect()) {
-        return None;
-    }
-    let data = ployz_core::MachineLayout::production()
-        .data_dir()
-        .to_path_buf();
-    let (_, free_bytes) = ployzd_core::host_capacity::filesystem_space(&data).ok()?;
-    (free_bytes < ployz_core::DOCKER_ROOT_NEARLY_FULL_BYTES).then(|| ployz_core::DiskFull {
-        dir: data.display().to_string(),
-        free_bytes,
-    })
-}
-
 fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
-    if let LocalMachineError::Cluster(corrosion) = error
-        && let Some(full) = corrosion_out_of_room(corrosion)
-    {
-        return Some(RpcError::caused(RpcErrorCode::Unavailable, error).with_evidence(&full));
-    }
     if let LocalMachineError::Departing { .. }
     | LocalMachineError::Docker(
         ployzd_core::docker::Error::DiskFull { .. }
@@ -1424,7 +1329,9 @@ fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
 
 /// `error` as the [`RpcError`] it answers, or the [`Status`] it fails the call with.
 fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
-    if docker_explains(&error) && ployzd_core::docker::unix_socket_down() {
+    if matches!(error, LocalMachineError::DockerUnavailable)
+        && ployzd_core::docker::unix_socket_down()
+    {
         return Ok(RpcError::docker_down());
     }
     if let Some(full) = disk_full(&error) {
@@ -1603,9 +1510,7 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         LocalMachineError::NotParticipating => {
             Ok(RpcError::unavailable("Machine is not participating"))
         }
-        LocalMachineError::ClusterStoreUnavailable => {
-            Ok(RpcError::unavailable("Cluster store is not available"))
-        }
+        LocalMachineError::Unavailable(reason) => Ok(RpcError::unavailable(reason)),
         LocalMachineError::DirectoryUnavailable | LocalMachineError::ClusterNetworkPending => {
             Ok(RpcError::unavailable(error.to_string()))
         }
@@ -1631,8 +1536,7 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             "capability": ployz_core::SET_CLUSTER_DOORS_CAPABILITY,
             "next": "upgrade ployz where the join runs, then rerun it",
         }))),
-        LocalMachineError::DeclaredDoorsUnread(_)
-        | LocalMachineError::CallerLeft
+        LocalMachineError::CallerLeft
         | LocalMachineError::ApprovalRecordUnavailable(_) => {
             Ok(RpcError::caused(RpcErrorCode::Unavailable, &error))
         }
@@ -1651,10 +1555,6 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             &error,
         )),
         LocalMachineError::OperationTask(error) => Err(ployz_core::caused_status(
-            tonic::Code::Internal,
-            &error,
-        )),
-        LocalMachineError::Cluster(error) => Err(ployz_core::caused_status(
             tonic::Code::Internal,
             &error,
         )),
@@ -1920,21 +1820,6 @@ fn store_error(error: StoreError) -> RpcError {
         | StoreError::OwnershipLost(_)
         | StoreError::ResetPreparationLost(_)
         | StoreError::ResetInterrupted(_) => RpcErrorCode::Internal,
-    };
-    RpcError::caused(code, &error)
-}
-
-fn cluster_store_error(error: ployzd_core::corrosion::Error) -> RpcError {
-    if error.transient() && ployzd_core::docker::unix_socket_down() {
-        return RpcError::docker_down();
-    }
-    if let Some(full) = corrosion_out_of_room(&error) {
-        return RpcError::caused(RpcErrorCode::Unavailable, &error).with_evidence(&full);
-    }
-    let code = if error.transient() {
-        RpcErrorCode::Unavailable
-    } else {
-        RpcErrorCode::Internal
     };
     RpcError::caused(code, &error)
 }

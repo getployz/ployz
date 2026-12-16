@@ -73,3 +73,26 @@ fn a_listener_off_the_mesh_takes_no_relay() {
     let mut relayed = request(op::SetDevice::PATH, false, &[LOCAL_RELAY_HEADER]);
     assert!(refuse_local(&mut relayed, Listener::Open).is_some());
 }
+
+#[tokio::test]
+async fn a_previous_line_service_is_refused_before_target_resolution() {
+    use tonic::codegen::Service as _;
+    let dir = tempfile::tempdir().unwrap();
+    let store = ployzd_core::machine::test_support::founder(dir.path(), "entry");
+    let owner = ployzd_core::machine::RecordOwner::spawn(store).unwrap();
+    let mut api = super::MachineApi::builder(owner).build();
+    for method in ["SetDevice", "Exec", "Build"] {
+        let path = format!("/ployz.rpc.v1.MachineRpc/{method}");
+        let mut asked = request(&path, true, &[]);
+        asked
+            .headers_mut()
+            .insert("machine", http::HeaderValue::from_static("absent"));
+        let response = api.call(asked).await.unwrap();
+        let status = tonic::Status::from_header_map(response.headers()).unwrap();
+        assert_eq!(status.code(), tonic::Code::Unimplemented);
+        assert_eq!(
+            ployz_core::status_details(status.details()),
+            Some(serde_json::json!({"protocol_major": ployz_core::PROTOCOL_MAJOR}))
+        );
+    }
+}
