@@ -171,6 +171,12 @@ impl Session {
         self.entry.current()
     }
 
+    pub(super) fn last_entry_is(&self, target: &MachineTarget) -> bool {
+        self.entry
+            .last()
+            .is_some_and(|id| id.as_str() == target.as_str())
+    }
+
     /// Record that a dial confirmed the channel reaches `machine`, as a test's connection does.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn confirm_at(&mut self, machine: MachineId) {
@@ -346,6 +352,24 @@ impl Session {
             .await?
             .decode::<T>()
             .map_err(ConnectError::Codec)
+    }
+
+    pub(super) async fn reconnect(
+        &mut self,
+        target: Option<&MachineTarget>,
+    ) -> Result<(), ConnectError> {
+        let Some(target) = target else {
+            return self.redial().await;
+        };
+        let expected = self
+            .entry
+            .last()
+            .filter(|id| id.as_str() == target.as_str())
+            .ok_or(ConnectError::EntryNotReady)?;
+        self.entry.lose();
+        self.redial_shared().await?;
+        self.entry.confirm(Some(expected));
+        Ok(())
     }
 
     /// Replace the channel, and the entry it confirmed, with a freshly confirmed one. An

@@ -433,13 +433,14 @@ impl Client {
         redial: bool,
         limit: Limit,
     ) -> Result<RpcResponse, ConnectError> {
-        if redial && let Some(target) = target.filter(|target| !self.is_entry(target)) {
+        if redial && let Some(target) = target.filter(|target| !self.session.last_entry_is(target))
+        {
             self.routes.redial(target.as_str()).await;
         } else if redial {
             match limit {
-                Limit::Unbounded => self.session.redial().await?,
+                Limit::Unbounded => self.session.reconnect(target).await?,
                 Limit::Until(deadline, _) => {
-                    match tokio::time::timeout_at(deadline, self.session.redial()).await {
+                    match tokio::time::timeout_at(deadline, self.session.reconnect(target)).await {
                         Ok(confirmed) => confirmed?,
                         Err(_) => {
                             return Err(tonic::Status::deadline_exceeded(

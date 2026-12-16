@@ -196,22 +196,22 @@ impl Client {
         self.session.use_connector(connector);
     }
 
-    /// Whether `target` is the Machine this client's entry confirmed it reaches.
-    fn is_entry(&self, target: &MachineTarget) -> bool {
-        self.session
-            .entry()
-            .is_some_and(|id| id.as_str() == target.as_str())
-    }
-
     /// The client a call to `target` goes out on: this one for no target or the entry,
     /// else the held client of the route to that exact Machine ID, dialled on first use and
     /// confirmed to describe itself as that ID. A target no route names, a name among them,
     /// is refused before anything is sent: no Server carries a call for another.
     async fn routed(&self, target: Option<&MachineTarget>) -> Result<Option<Self>, ConnectError> {
         self.session.ended()?;
-        let Some(target) = target.filter(|target| !self.is_entry(target)) else {
+        let Some(target) = target else {
             return Ok(None);
         };
+        if self.session.last_entry_is(target) {
+            return self
+                .session
+                .entry()
+                .map(|_| None)
+                .ok_or(ConnectError::EntryNotReady);
+        }
         let Some((connection, held)) = self.routes.to(target.as_str()) else {
             return Err(ConnectError::NoRoute {
                 target: target.as_str().to_owned(),

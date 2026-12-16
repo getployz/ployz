@@ -299,7 +299,7 @@ async fn readiness_ends_at_a_startup_refusal() {
 }
 
 async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
-    use crate::connect::test_support::{unix_client, unix_daemon};
+    use crate::connect::test_support::{unix_client, unix_daemon_describing};
     use ployz_core::{
         MachineList, MachineObservation, MembershipObservation, RpcRequestBody, RpcResponse,
     };
@@ -347,7 +347,15 @@ async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
         let inspecting = Arc::clone(&inspecting);
         let publish = Arc::clone(&publish);
         let following = Arc::clone(&following);
-        unix_daemon(&path, move |body| {
+        let contract = ployz_core::ContractDescription {
+            attest: None,
+            machine_id: machine.id,
+            protocol_major: ployz_core::PROTOCOL_MAJOR,
+            daemon_version: machine.runtime.daemon_version.clone(),
+            capabilities: Default::default(),
+            sealing: None,
+        };
+        unix_daemon_describing(&path, contract, move |body| {
             let machine = machine.clone();
             let details = details.clone();
             let listed = Arc::clone(&listed);
