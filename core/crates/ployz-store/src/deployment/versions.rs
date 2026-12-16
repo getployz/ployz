@@ -422,6 +422,28 @@ fn push_new(presented: &mut Vec<Signed<ServiceVersion>>, statement: Signed<Servi
     }
 }
 
+/// `statements` with each signed statement once, carrying every receipt any of its kept
+/// copies carries. A Server's receipt rides beside the signature, so a copy kept before
+/// it came back must never stand in for one kept after.
+fn merged(statements: Vec<Signed<ServiceVersion>>) -> Vec<Signed<ServiceVersion>> {
+    let bare = |statement: &Signed<ServiceVersion>| {
+        let mut statement = statement.clone();
+        (statement.witness, statement.admission) = (None, None);
+        statement
+    };
+    let mut kept: Vec<Signed<ServiceVersion>> = Vec::with_capacity(statements.len());
+    for statement in statements {
+        match kept.iter_mut().find(|held| bare(held) == bare(&statement)) {
+            Some(held) => {
+                held.witness = held.witness.or(statement.witness);
+                held.admission = held.admission.or(statement.admission);
+            }
+            None => kept.push(statement),
+        }
+    }
+    kept
+}
+
 /// Every signed version kept for `service` in `namespace` at `digest`, newest first, at
 /// most as many as one request carries.
 fn kept(
@@ -473,7 +495,8 @@ fn newest(
     )?
     .iter()
     .map(|row| row.json(0, "Signed version"))
-    .collect()
+    .collect::<Result<_, _>>()
+    .map(merged)
 }
 
 /// The last version a person approved of each of `services`, for a key that signs

@@ -11221,6 +11221,59 @@ fn edits_of_the_same_digest_never_crowd_out_the_version_a_person_approved() {
     );
 }
 
+/// A Server's admission rides beside a version's signature. A copy of the same statement
+/// kept without it, later or in the same second, never stands in for the admitted one, so
+/// a Signer still holds the receipt while the Server that issued it is away.
+#[test]
+fn a_version_keeps_its_admission_past_a_copy_kept_without_it() {
+    let (store, who) = shop();
+    let web = ServiceName::parse("web").unwrap();
+    let bare = posted(&store, &who, "web", P1);
+    // The Store orders rows kept in one second by this hash, so the bare copy sorts first.
+    let admitted = (0u8..)
+        .map(|n| {
+            let mut statement = bare.statement.clone();
+            statement.admission =
+                Some(serde_json::from_value(json!(hex::encode([n; 96]))).unwrap());
+            statement
+        })
+        .find(|statement| kept_hash(statement) > kept_hash(&bare.statement))
+        .unwrap();
+    admit_signed(
+        &store,
+        &who,
+        1,
+        vec![ployz_store::PostedVersion {
+            statement: admitted.clone(),
+            ..bare.clone()
+        }],
+    );
+    apply(&store, 1);
+    admit_signed(&store, &who, 2, vec![bare]);
+
+    let claimed = store.claim(&id(2), &runner("runner-a")).unwrap();
+    assert_eq!(
+        claimed.ran.get(&web).unwrap().versions,
+        vec![admitted.clone()]
+    );
+    let view = store
+        .read(
+            &who,
+            &ployz_store::ParentQuery {
+                environment: EnvironmentRef::default(),
+                services: vec![web.clone()],
+            },
+        )
+        .unwrap();
+    assert!(
+        matches!(
+            view.services.get(&web),
+            Some(ployz_store::Parent::Signed { statement, .. }) if *statement == admitted
+        ),
+        "{view:?}"
+    );
+}
+
 #[test]
 fn a_cancelled_deployment_never_becomes_the_parent_of_an_edit() {
     let (store, who) = shop();

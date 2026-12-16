@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use clap::ArgMatches;
 use ployz_core::authority::{
-    Against, Approved, ApprovedChange, AutoDeployRule, Before, Births, Held, Mounts,
-    ReviewedSource, RuleBodyDigest, RuleId, RuleSummary, RuleTerms, SelectedCommit, ServiceVersion,
-    SessionAdmission, Signed, SignedSource, SignerKey, Timestamp, Unknown, birth,
+    Against, Approved, ApprovedChange, AutoDeployRule, Before, Births, Held, Mounts, ReceiptProof,
+    ReceiptTrust, ReviewedSource, RuleBodyDigest, RuleId, RuleSummary, RuleTerms, SelectedCommit,
+    ServiceVersion, SessionAdmission, Signed, SignedSource, SignerKey, Timestamp, Unknown, birth,
     deploy::{ChangeError, content_addressed},
     rule::Builder,
     rule_draft::{RuleSourceView, renewed_platform},
@@ -1870,7 +1870,10 @@ struct Asked {
 
 struct Evidence {
     entry: Member,
-    admitted: Vec<(SessionAdmission, Timestamp)>,
+    /// The entry's receipt for each version a session got admitted there, and the
+    /// Members whose receipts it takes. Cloud vouches for neither.
+    admitted: Vec<(SessionAdmission, ReceiptProof)>,
+    receipts: Option<ReceiptTrust>,
     answers_for_itself: bool,
     /// Each Server this route knew of, by the name it reports.
     names: BTreeMap<MachineId, String>,
@@ -1922,14 +1925,15 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<Asked>) ->
         .map(|seen| seen.machine.id)
         .collect();
     let asked = decided.recv().ok();
-    let admitted = match &asked {
+    let (admitted, receipts) = match &asked {
         Some(asked) if !asked.admissions.is_empty() => {
-            let at = runtime.block_on(client.admitted_at(asked.admissions.clone()));
-            (asked.admissions.iter().copied().zip(at))
-                .filter_map(|(admission, at)| Some((admission, at?)))
-                .collect()
+            let answer = runtime.block_on(client.admitted(asked.admissions.clone()));
+            let admitted = (asked.admissions.iter().copied().zip(answer.admitted))
+                .filter_map(|(admission, held)| Some((admission, held?.receipt)))
+                .collect();
+            (admitted, answer.trust)
         }
-        Some(_) | None => Vec::new(),
+        Some(_) | None => (Vec::new(), None),
     };
     let listing = if let Some(asked) = asked.filter(|asked| asked.mounts) {
         let (live, down_with_full_disk) = runtime.block_on(async {
@@ -1973,6 +1977,7 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<Asked>) ->
     Some(Evidence {
         entry: Member::of(details),
         admitted,
+        receipts,
         answers_for_itself,
         names,
         listing,
@@ -2010,17 +2015,23 @@ fn bases(
                 } => match evidence {
                     None => Before::Claimed(Unknown::Unread, spec),
                     Some(evidence) => {
-                        let admitted = SessionAdmission::of(&statement).and_then(|asked| {
-                            (evidence.admitted.iter())
-                                .find(|(admission, _)| *admission == asked)
-                                .map(|(_, at)| *at)
-                        });
+                        let mut statement = statement;
+                        // A receipt the version already carries stands: the entry may
+                        // no longer hold one, or not answer.
+                        if statement.admission.is_none() {
+                            statement.admission =
+                                SessionAdmission::of(&statement).and_then(|asked| {
+                                    (evidence.admitted.iter())
+                                        .find(|(admission, _)| *admission == asked)
+                                        .map(|(_, receipt)| *receipt)
+                                });
+                        }
                         Approved::verify(
                             &statement,
                             (*spec).clone(),
                             (&evidence.entry.trusted, cluster),
                             (namespace, &service),
-                            admitted,
+                            evidence.receipts.as_ref(),
                         )
                         .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved)
                     }

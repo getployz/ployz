@@ -150,6 +150,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::EndSessionRequest>();
     declarations.add::<ployz_core::SessionEnded>();
     declarations.add::<ployz_core::VersionsAdmitted>();
+    declarations.add::<ployz_core::SessionAdmitted>();
     declarations.add::<ployz_core::SessionSigned>();
     declarations.add::<ployz_core::SessionWitnessed>();
     declarations.add::<ployz_core::authority::ConfirmationStep>();

@@ -739,15 +739,16 @@ impl Session {
             .await
     }
 
-    /// When a Server admitted each of `versions` while its session was live, in order: none
-    /// for one no session signed or none admitted.
+    /// A Server's receipt for each of `versions` it admitted while its session was live, in
+    /// order: none for one no session signed or none admitted. A receipt stands only where
+    /// a Server verifies it, so the caller attaches it to that version's `admission`.
     ///
     /// # Errors
     /// Returns cancellation or transport errors.
-    pub async fn admitted_at(
+    pub async fn admitted(
         &self,
         versions: &[ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>],
-    ) -> Result<Vec<Option<ployz_core::authority::Timestamp>>, RpcError> {
+    ) -> Result<Vec<Option<ployz_core::SessionAdmitted>>, RpcError> {
         let asked: Vec<_> = (versions.iter())
             .map(ployz_core::authority::SessionAdmission::of)
             .collect();
@@ -760,7 +761,7 @@ impl Session {
                     Call::read(),
                 )
                 .await?
-                .admitted_at
+                .admitted
             }
         }
         .into_iter();
