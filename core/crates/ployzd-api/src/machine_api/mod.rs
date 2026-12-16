@@ -9,8 +9,7 @@ mod routing;
 use std::{convert::Infallible, sync::Arc, task::Context};
 
 use ployz_core::{
-    MACHINE_RPC_MESSAGE_SIZE_LIMIT, MachineId, MachineRpcServer, ManagementScope, RoutingRequest,
-    Rpc, op,
+    MACHINE_RPC_MESSAGE_SIZE_LIMIT, MachineId, MachineRpcServer, ManagementScope, Rpc, op,
 };
 use tonic::{
     body::Body,
@@ -28,26 +27,18 @@ use ployzd_core::{
 };
 
 pub use ends_on_shutdown::EndsOnShutdown;
-pub use routing::MachineProxy;
 
 #[cfg(test)]
 pub(crate) use local::MachineService;
 #[cfg(test)]
 pub(crate) mod test_socket;
 
-/// A servable Machine API. Every request it serves is routed.
+/// A servable Machine API. It serves only calls for this Machine.
 #[derive(Clone)]
 pub struct MachineApi {
-    proxy: MachineProxy,
+    local: Routes,
     machine_id: MachineId,
     service: local::MachineService,
-    listener: Listener,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Listener {
-    Mesh,
-    Open,
 }
 
 /// Configure this Machine's Machine API before it becomes servable.
@@ -131,7 +122,7 @@ impl MachineApiBuilder {
         self
     }
 
-    /// Route calls to other Machines, and list them, by the daemon's shared Machines view.
+    /// List other Machines by the daemon's shared Machines view.
     #[must_use]
     pub(crate) fn with_machines(mut self, machines: ployzd_core::owners::MachineView) -> Self {
         self.service = self.service.with_machines(machines);
@@ -144,7 +135,7 @@ impl MachineApiBuilder {
         self
     }
 
-    /// Apply routing and return a servable Machine API.
+    /// Return a servable Machine API.
     #[must_use]
     pub fn build(self) -> MachineApi {
         wrap(self.service)
@@ -152,21 +143,10 @@ impl MachineApiBuilder {
 }
 
 fn wrap(service: local::MachineService) -> MachineApi {
-    let local = service.local();
-    let machine_id = local.record().id();
-    let port = service.machine_api_port();
-    let proxy = MachineProxy::new(
-        routes(service.clone()),
-        local.owner(),
-        port,
-        service.machines.clone(),
-    )
-    .with_paths(service.paths.clone());
     MachineApi {
-        proxy,
-        machine_id,
+        local: routes(service.clone()),
+        machine_id: service.local().record().id(),
         service,
-        listener: Listener::Mesh,
     }
 }
 
@@ -189,13 +169,15 @@ fn routes(service: local::MachineService) -> Routes {
 impl Service<http::Request<Body>> for MachineApi {
     type Response = http::Response<Body>;
     type Error = Infallible;
-    type Future = <MachineProxy as Service<http::Request<Body>>>::Future;
+    type Future = std::pin::Pin<
+        Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send + 'static>,
+    >;
 
     fn poll_ready(
         &mut self,
-        context: &mut Context<'_>,
+        _context: &mut Context<'_>,
     ) -> std::task::Poll<Result<(), Self::Error>> {
-        self.proxy.poll_ready(context)
+        std::task::Poll::Ready(Ok(()))
     }
 
     fn call(&mut self, request: http::Request<Body>) -> Self::Future {
@@ -219,30 +201,30 @@ impl Service<http::Request<Body>> for MachineApi {
 }
 
 impl MachineApi {
-    #[must_use]
-    pub fn on_listener(mut self, listener: Listener) -> Self {
-        self.listener = listener;
-        self
-    }
-
     fn serve(
         &mut self,
         mut request: http::Request<Body>,
-    ) -> <MachineProxy as Service<http::Request<Body>>>::Future {
+    ) -> <Self as Service<http::Request<Body>>>::Future {
+        if let Some(refused) = routing::refuse_target(&request, self.machine_id) {
+            return Box::pin(async { Ok(refused) });
+        }
         let Some(connection) = request
             .extensions()
             .get::<iroh::endpoint::WeakConnectionHandle>()
         else {
-            return match refuse_local(&mut request, self.listener) {
-                None => self.proxy.call(request),
-                Some(refused) => Box::pin(async { Ok(refused) }),
-            };
+            let refused = refuse_local(&mut request);
+            let local = self.local.clone();
+            return Box::pin(async move {
+                Ok(match refused {
+                    None => routing::serve(local, request).await,
+                    Some(refused) => refused,
+                })
+            });
         };
         let remote = connection
             .upgrade()
             .and(request.extensions().get::<ployz_core::ClientKey>().copied());
         let service = self.service.clone();
-        let proxy = self.proxy.clone();
         Box::pin(async move {
             let Some(remote) = remote else {
                 return Ok(
@@ -253,33 +235,19 @@ impl MachineApi {
                 return Ok(refused);
             }
             // Carry the authenticated key into detached/queued local work as well.
-            let mut proxy = proxy.with_local(routes(service.with_management_client(remote)));
-            proxy.call(request).await
+            Ok(routing::serve(routes(service.with_management_client(remote)), request).await)
         })
     }
 }
 
 /// The refusal of a call that arrived over this Server's local socket or a mesh connection,
 /// or else the call marked with the scope it is served at.
-fn refuse_local(
-    request: &mut http::Request<Body>,
-    listener: Listener,
-) -> Option<http::Response<Body>> {
+fn refuse_local(request: &mut http::Request<Body>) -> Option<http::Response<Body>> {
     let local = request
         .extensions()
         .get::<tonic::transport::server::UdsConnectInfo>()
         .is_some();
-    let set_device = request.uri().path() == op::SetDevice::PATH;
-    let relayed = strip_relay_mark(request, local, listener);
-    let headers = request.headers_mut();
-    let full =
-        relayed || (local && Provenance::of_headers(headers).scope() == ManagementScope::Full);
-    if local && full && set_device {
-        headers.insert(
-            ployz_core::LOCAL_RELAY_HEADER,
-            http::HeaderValue::from_static("1"),
-        );
-    }
+    let full = local && Provenance::of_headers(request.headers()).scope() == ManagementScope::Full;
     let provenance = if full {
         Provenance::new(ManagementScope::Full, false)
     } else {
@@ -296,10 +264,7 @@ fn refuse_local(
         );
     }
     provenance.stamp(request.headers_mut());
-    if !local
-        && !relayed
-        && ployz_core::scope_of(request.uri().path()) == Some(ManagementScope::Full)
-    {
+    if !local && ployz_core::scope_of(request.uri().path()) == Some(ManagementScope::Full) {
         let capability =
             ployz_core::capability_of(request.uri().path()).expect("catalogued Full route");
         return Some(ployz_core::hinted_status(
@@ -312,17 +277,6 @@ fn refuse_local(
     refuse_scope(request.uri().path(), provenance.scope())
 }
 
-fn strip_relay_mark(request: &mut http::Request<Body>, local: bool, listener: Listener) -> bool {
-    let set_device = request.uri().path() == op::SetDevice::PATH;
-    let headers = request.headers_mut();
-    let marked = headers.remove(ployz_core::LOCAL_RELAY_HEADER).is_some();
-    marked
-        && !local
-        && listener == Listener::Mesh
-        && set_device
-        && !headers.contains_key(ployz_core::CLOUD_ROUTED_HEADER)
-}
-
 /// The refusal of a call over a Management connection that `remote` authenticated, or else
 /// the call marked as Cloud routed at the scope its Device slot gives it.
 async fn refuse_remote(
@@ -330,7 +284,6 @@ async fn refuse_remote(
     remote: ployz_core::ClientKey,
     request: &mut http::Request<Body>,
 ) -> Option<http::Response<Body>> {
-    request.headers_mut().remove(ployz_core::LOCAL_RELAY_HEADER);
     let local = service.local();
     let verification = request.uri().path() == op::DescribeContract::PATH;
     // Negotiation is read-only: Cloud must save a verified candidate before
@@ -367,20 +320,6 @@ async fn refuse_remote(
                 ployz_core::caused_status(tonic::Code::PermissionDenied, &error).into_http(),
             );
         }
-        // Forwarding drops the client key, and only a Machine's own `cloud` slot
-        // governs its slots, so a slot change is never routed to another Machine.
-        match routing::routing_of(request) {
-            Ok(RoutingRequest::Local) => {}
-            Ok(RoutingRequest::One(_)) => {
-                return Some(
-                    tonic::Status::invalid_argument(
-                        "slots change only on the Server that holds them",
-                    )
-                    .into_http(),
-                );
-            }
-            Err(error) => return Some(local::invalid_request(error).into_http()),
-        }
     }
     Provenance::new(scope, true).stamp(request.headers_mut());
     None
@@ -396,7 +335,6 @@ async fn verify_activation_envelope(
 
     let route = ployz_core::route_at(request.uri().path())
         .ok_or_else(|| Status::unimplemented("an unknown method cannot activate a client key"))?;
-    routing::routing_of(request).map_err(local::invalid_request)?;
     if route.shape == RouteShape::BidiStreaming {
         return Ok(());
     }

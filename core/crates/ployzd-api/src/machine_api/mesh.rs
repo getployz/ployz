@@ -1,68 +1,26 @@
-//! Mesh HTTP/2 connections follow committed assignments, including while idle.
+//! Mesh connections this Machine accepts follow committed assignments, including while idle.
 use std::{
     io,
-    net::{IpAddr, SocketAddr},
+    net::IpAddr,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
-    time::Duration,
 };
 
 use futures_util::{
     FutureExt,
     future::{BoxFuture, Fuse, FusedFuture},
 };
-use hyper_util::rt::TokioIo;
-use ployz_core::{MESH_PREFIX_BYTES, ManagementAddress, authority::Member, management_address};
+use ployz_core::{MESH_PREFIX_BYTES, ManagementAddress};
 use ployzd_core::machine::{LocalMachineRecord, RecordOwner};
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
     sync::watch,
 };
-use tonic::transport::{Channel, Endpoint, server::Connected};
+use tonic::transport::server::Connected;
 
 pub(super) type Records = watch::Receiver<Arc<LocalMachineRecord>>;
-
-pub(super) fn admitted(peer: &Member, record: &LocalMachineRecord) -> bool {
-    record
-        .mesh_member_at(&management_address(peer.public_key))
-        .as_ref()
-        == Some(peer)
-}
-
-pub(super) fn channel(
-    peer: Member,
-    address: SocketAddr,
-    records: Records,
-) -> Result<Channel, tonic::transport::Error> {
-    let endpoint = Endpoint::from_shared(format!("http://{address}"))?
-        .connect_timeout(Duration::from_secs(10))
-        // A peer that vanishes without closing the connection fails its calls
-        // within 15s instead of waiting out TCP retransmission.
-        .http2_keep_alive_interval(Duration::from_secs(5))
-        .keep_alive_timeout(Duration::from_secs(10));
-    Ok(
-        endpoint.connect_with_connector_lazy(tower::service_fn(move |_| {
-            let records = records.clone();
-            let peer = peer.clone();
-            async move {
-                let mut removed =
-                    RecordOwner::peer_disconnect(records, move |r| !admitted(&peer, r)).boxed();
-                let stream = tokio::select! {
-                    biased;
-                    reason = &mut removed => return Err(io::Error::from(reason)),
-                    stream = TcpStream::connect(address) => stream?,
-                };
-                stream.set_nodelay(true)?;
-                Ok(TokioIo::new(MeshIo {
-                    stream,
-                    removed: removed.fuse(),
-                }))
-            }
-        })),
-    )
-}
 
 pub(crate) struct MeshIo {
     stream: TcpStream,
