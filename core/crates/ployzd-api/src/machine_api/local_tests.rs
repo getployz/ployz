@@ -694,6 +694,7 @@ async fn listed_containers_redact_values_unless_requested() {
     );
     assert_eq!(
         list(ListContainersRequest {
+            observed: None,
             environment: EnvironmentValues::Included,
             namespace: None,
         })

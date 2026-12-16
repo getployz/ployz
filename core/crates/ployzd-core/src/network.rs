@@ -34,6 +34,7 @@ pub use linux::bridge::DOCKER_NETWORK_NAME;
 pub use linux::bridge::retired::Retired;
 pub use linux::{Leftover, NetworkPlane};
 pub use path::PathBook;
+pub(crate) use path::private_paths;
 
 pub const WIREGUARD_INTERFACE_NAME: &str = "ployz-wg";
 pub const WIREGUARD_KEEPALIVE_SECONDS: u16 = 25;

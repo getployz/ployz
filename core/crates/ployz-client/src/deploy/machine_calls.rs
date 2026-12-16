@@ -413,6 +413,7 @@ impl CopyLifecycle for Client {
             .clone()
             .call::<op::ListContainers>(
                 ListContainersRequest {
+                    observed: None,
                     environment: EnvironmentValues::Redacted,
                     namespace: Some(service.namespace.clone()),
                 },
@@ -1279,6 +1280,7 @@ impl MachineCallsExt for Client {
             .clone()
             .call::<op::ListContainers>(
                 ListContainersRequest {
+                    observed: None,
                     environment: EnvironmentValues::Included,
                     namespace: Some(slot.namespace.clone()),
                 },

@@ -40,7 +40,8 @@ use std::{
 
 use futures_util::StreamExt;
 use ployz_core::{
-    LargePackets, MachineId, MachineName, PathObservation, RttStatistics, WireGuardObservation,
+    LargePackets, MachineId, MachineName, ManagementAddress, PathObservation, RttStatistics,
+    WireGuardObservation,
 };
 use rustix::net::{RecvFlags, SendFlags, sockopt::Ipv6PathMtuDiscovery};
 use socket2::{Domain, Protocol, Socket, Type};
@@ -486,6 +487,24 @@ struct Prober {
     sequence: AtomicU16,
     /// Each echo awaiting its reply, by sequence, with the peer it was sent to.
     waiting: Mutex<HashMap<u16, (Ipv6Addr, oneshot::Sender<std::time::Instant>)>>,
+}
+
+pub(crate) async fn private_paths(peers: Vec<(MachineId, ManagementAddress)>) -> Vec<MachineId> {
+    if peers.is_empty() {
+        return Vec::new();
+    }
+    let Ok(prober) = Prober::open() else {
+        return Vec::new();
+    };
+    let checks = futures_util::stream::iter(peers)
+        .map(|(id, address)| {
+            let probe = prober.echo(address.0, SMALL);
+            async move { probe.await.ok().flatten().map(|_| id) }
+        })
+        .buffer_unordered(254)
+        .filter_map(std::future::ready)
+        .collect();
+    prober.while_receiving(checks).await
 }
 
 impl Prober {

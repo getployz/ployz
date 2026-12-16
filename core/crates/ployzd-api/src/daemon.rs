@@ -293,6 +293,10 @@ impl Daemon {
                 embedded.node(),
                 local.clone(),
                 LiveRuntime::new(
+                    containers.as_ref().map_or_else(
+                        || tokio::sync::watch::channel(Default::default()).1,
+                        ContainerRuntime::scans,
+                    ),
                     building,
                     containers.as_ref().map_or_else(
                         || tokio::sync::watch::channel(None).1,

@@ -6,6 +6,7 @@ use tokio::sync::watch;
 /// What this Machine observes of itself live: published in its profile, never held in
 /// its record.
 pub struct LiveRuntime {
+    pub(super) scans: watch::Receiver<crate::docker::Scans>,
     building: watch::Receiver<bool>,
     storage: watch::Receiver<Option<ployz_core::StorageReading>>,
     docker_disk: watch::Receiver<Option<ployz_core::DockerDiskFlags>>,
@@ -16,6 +17,7 @@ pub struct LiveRuntime {
 impl LiveRuntime {
     #[must_use]
     pub fn new(
+        scans: watch::Receiver<crate::docker::Scans>,
         building: watch::Receiver<bool>,
         storage: watch::Receiver<Option<ployz_core::StorageReading>>,
         docker_disk: watch::Receiver<Option<ployz_core::DockerDiskFlags>>,
@@ -23,6 +25,7 @@ impl LiveRuntime {
         host_posture: watch::Receiver<Option<ployz_core::HostPosture>>,
     ) -> Self {
         Self {
+            scans,
             building,
             storage,
             docker_disk,
@@ -35,6 +38,7 @@ impl LiveRuntime {
     #[must_use]
     pub fn unobserved() -> Self {
         Self::new(
+            watch::channel(Default::default()).1,
             watch::channel(false).1,
             watch::channel(None).1,
             watch::channel(None).1,
@@ -81,6 +85,7 @@ impl LiveRuntime {
     pub(super) async fn changed(&mut self) {
         // A closed channel (no Build runner, no storage observer) never changes again.
         tokio::select! {
+            Ok(()) = self.scans.changed() => {}
             Ok(()) = self.building.changed() => {}
             Ok(()) = self.storage.changed() => {}
             Ok(()) = self.docker_disk.changed() => {}

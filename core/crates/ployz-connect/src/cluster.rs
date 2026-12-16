@@ -1849,7 +1849,7 @@ async fn list_volumes_on_machine(
 ) -> Result<VolumeInventory, RpcError> {
     client
         .call::<op::ListVolumes>(
-            ListVolumesRequest {},
+            ListVolumesRequest::default(),
             Call::target_read(&MachineTarget::from(&machine_id)),
         )
         .await
@@ -1893,6 +1893,7 @@ pub async fn list_on_machine(
     client
         .call::<op::ListContainers>(
             ListContainersRequest {
+                observed: None,
                 environment,
                 namespace: None,
             },
@@ -1919,6 +1920,7 @@ pub async fn list_namespace_on(
     let listed = client
         .call::<op::ListContainers>(
             ListContainersRequest {
+                observed: None,
                 environment: EnvironmentValues::Redacted,
                 namespace: Some(namespace.clone()),
             },

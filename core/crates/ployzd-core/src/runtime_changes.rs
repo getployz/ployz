@@ -24,7 +24,6 @@ use crate::{
 };
 
 const BATCH_BYTES: usize = 1024 * 1024;
-const INVENTORY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub type RuntimeChangesStream = Pin<Box<dyn Stream<Item = Result<OpaquePayload, Status>> + Send>>;
 
@@ -40,8 +39,7 @@ struct Producer {
 
 struct Sample {
     record: Arc<LocalMachineRecord>,
-    machines: Vec<RowOp>,
-    inventory: Option<Vec<Row>>,
+    ops: Vec<RowOp>,
     at: String,
 }
 
@@ -102,53 +100,71 @@ async fn produce(
     view: Option<MachineView>,
     publish: &watch::Sender<Option<Arc<Sample>>>,
 ) {
+    let Some(view) = view else { return };
+    let mut updates = view.watch();
     let mut records = local.owner().watch();
     loop {
         let record = records.borrow_and_update().clone();
         if record.assignments().is_empty() {
             return;
         }
-        // A new binding invalidates even a probe of the same ID and address.
-        let peers = record
-            .assignments()
-            .iter()
-            .filter(|m| m.id != record.id())
-            .map(|m| (m.id, m.management_address()))
-            .collect();
-        let (_hold, peers) = watch::channel(peers);
-        let (answers, mut heard) = watch::channel(runtime_probe::Heard::default());
-        let dialer = runtime_probe::Dialer::new(ployz_core::MACHINE_API_PORT);
-        let probes =
-            runtime_probe::probe_peers(peers, answers, runtime_probe::PROBE_INTERVAL, |address| {
-                dialer.answers(address)
-            });
-        let rounds = async {
-            while heard.changed().await.is_ok() {
-                let inventory = tokio::time::timeout(INVENTORY_TIMEOUT, inventory(local, &record))
-                    .await
-                    .ok()
-                    .flatten();
-                let profiles = view.as_ref().and_then(MachineView::current);
-                let machines =
-                    machine_rows(&record, profiles.as_deref(), &heard.borrow_and_update());
-                publish.send_replace(Some(Arc::new(Sample {
-                    record: record.clone(),
-                    machines,
-                    inventory,
-                    at: now(),
-                })));
-            }
-        };
+        let latest = updates.borrow_and_update().clone();
+        if let Some(view) = latest {
+            let mut ops = machine_rows(&record, Some(&view), &view.heard);
+            append_inventory(&mut ops, &record, &view);
+            publish.send_replace(Some(Arc::new(Sample {
+                record: record.clone(),
+                ops,
+                at: now(),
+            })));
+        }
         tokio::select! {
-            biased;
-            changed = records.wait_for(|next| !same_roster(&record, next)) => {
-                if changed.is_err() { return; }
-                publish.send_replace(None);
-            }
-            () = probes => return,
-            () = rounds => return,
+            result = records.wait_for(|new| !same_roster(&record, new)) => if result.is_err() {return},
+            result = updates.changed() => if result.is_err() {return},
         }
     }
+}
+
+fn append_inventory(ops: &mut Vec<RowOp>, record: &LocalMachineRecord, view: &ViewedMachines) {
+    let mut ids = std::collections::BTreeSet::new();
+    let mut collisions = std::collections::BTreeSet::new();
+    for machine in record.assignments() {
+        for row in view.containers(machine).0 {
+            if !ids.insert(row.container_id) {
+                collisions.insert(row.container_id);
+            }
+        }
+    }
+    for machine in record.assignments() {
+        let (containers, current) = view.containers(machine);
+        let (volumes, known) = view.volumes(machine);
+        let mut complete = current && known;
+        for container in containers {
+            if collisions.contains(&container.container_id) {
+                complete = false;
+                continue;
+            }
+            append(ops, Row::Container(container.clone()), current);
+        }
+        for volume in volumes {
+            append(ops, Row::Volume(volume.clone()), known);
+        }
+        if !complete {
+            ops.push(RowOp::Incomplete {
+                kind: RowKind::Machine,
+                key: machine.id.to_string(),
+            });
+        }
+    }
+}
+
+fn append(ops: &mut Vec<RowOp>, row: Row, current: bool) {
+    let incomplete = (!current).then(|| RowOp::Incomplete {
+        kind: row.kind(),
+        key: row.key(),
+    });
+    ops.push(RowOp::Put(row));
+    ops.extend(incomplete);
 }
 
 fn machine_rows(
@@ -197,77 +213,15 @@ fn machine_rows(
     ops
 }
 
-async fn inventory(local: &LocalMachine, record: &LocalMachineRecord) -> Option<Vec<Row>> {
-    if record.conflicts().next().is_some() {
-        return None;
-    }
-    let docker = local.containers()?;
-    let entry = record.id();
-    let (here, volumes, peers, remote_volumes) = tokio::join!(
-        docker.list_containers(&entry),
-        docker.list_volumes(&entry),
-        local.peer_containers(None),
-        local.peer_volumes()
-    );
-    let volumes = volumes.ok()?;
-    if !volumes.failures.is_empty() {
-        return None;
-    }
-    let mut rows = Vec::new();
-    let mut ids = std::collections::BTreeSet::new();
-    for container in here.ok()?.into_iter().chain(peers.ok()?) {
-        if !ids.insert(container.container_id) {
-            return None;
-        }
-        rows.push(Row::Container(crate::docker::redacted_container(
-            &container,
-        )));
-    }
-    for mut volume in volumes.volumes.into_iter().chain(remote_volumes.ok()?) {
-        volume.options.clear();
-        volume.labels.clear();
-        rows.push(Row::Volume(volume));
-    }
-    Some(rows)
-}
-
 impl Sample {
     fn changes(&self, rows: &mut RuntimeRows) -> Result<Vec<RowOp>, Box<Status>> {
-        let mut ops = self.machines.clone();
-        if let Some(inventory) = &self.inventory {
-            ops.extend(inventory.iter().cloned().map(RowOp::Put));
-        } else {
-            // A new snapshot replaces the client's entire view. Without its old
-            // keys there is no way to mark an unknown inventory incomplete.
-            if !rows.ready() {
-                return Err(Status::unavailable("Runtime inventory is incomplete").into());
-            }
-            for row in rows
-                .view()
-                .containers()
-                .cloned()
-                .map(Row::Container)
-                .chain(rows.view().volumes().cloned().map(Row::Volume))
-            {
-                let mark = RowOp::Incomplete {
-                    kind: row.kind(),
-                    key: row.key(),
-                };
-                ops.push(RowOp::Put(row));
-                ops.push(mark);
-            }
-            ops.extend(self.record.assignments().iter().map(|m| RowOp::Incomplete {
-                kind: RowKind::Machine,
-                key: m.id.to_string(),
-            }));
-        }
         let internal = |error: ployz_core::RowsError| Box::new(Status::internal(error.to_string()));
         rows.apply(RuntimeChange::Snapshot {
             entry: self.record.id(),
         })
         .map_err(internal)?;
         rows.apply(RuntimeChange::Rows {
-            ops,
+            ops: self.ops.clone(),
             at: self.at.clone(),
         })
         .map_err(internal)?;

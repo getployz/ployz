@@ -1439,13 +1439,13 @@ fn volume_and_container_commands_keep_machine_local_inputs_exact() {
     assert!(DockerVolumeName::parse("").is_err());
     let name = DockerVolumeName::parse("data").unwrap();
     assert_eq!(
-        op::ListVolumes::into_request(ListVolumesRequest {})
+        op::ListVolumes::into_request(ListVolumesRequest::default())
             .encode()
             .unwrap()
             .decode_request()
             .unwrap()
             .body,
-        RpcRequestBody::ListVolumes(ListVolumesRequest {})
+        RpcRequestBody::ListVolumes(ListVolumesRequest::default())
     );
     assert_eq!(
         op::RemoveVolume::into_request(RemoveVolumeRequest {

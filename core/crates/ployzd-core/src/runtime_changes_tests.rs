@@ -80,30 +80,38 @@ fn sample(record: &LocalMachineRecord, peer: &Machine) -> Sample {
         vec![],
     );
     let heard = runtime_probe::Heard {
+        private: vec![],
         answered: vec![peer.id],
         unanswered: vec![],
     };
     Sample {
         record: Arc::new(record.clone()),
-        machines: machine_rows(record, Some(&profiles), &heard),
-        inventory: Some(vec![]),
+        ops: machine_rows(record, Some(&profiles), &heard),
         at: super::now(),
     }
 }
 
 #[test]
-fn an_omission_cannot_replace_a_snapshot_or_delete_the_last_good_container() {
+fn an_omission_names_only_the_stale_owner_and_keeps_its_last_complete_rows() {
     let (record, peer) = cluster();
-    let mut sample = sample(&record, &peer);
     let mut rows = RuntimeRows::new();
-    sample.inventory = Some(vec![Row::Container(container(peer.id, "api"))]);
-    sample.changes(&mut rows).unwrap();
-    sample.inventory = None;
+    let mut view = ViewedMachines::new(record.assignments().to_vec(), vec![]);
+    let read = |view: &ViewedMachines, rows: &mut RuntimeRows| {
+        let mut current = sample(&record, &peer);
+        super::append_inventory(&mut current.ops, &record, view);
+        current.changes(rows).unwrap()
+    };
+    view.inspect_for_test(record.machine().unwrap(), Some(vec![]));
+    read(&view, &mut rows);
     assert_eq!(
-        sample.changes(&mut RuntimeRows::new()).unwrap_err().code(),
-        tonic::Code::Unavailable
+        rows.view().incomplete_machines().collect::<Vec<_>>(),
+        [peer.id]
     );
-    let changes = sample.changes(&mut rows).unwrap();
+    view.inspect_for_test(&peer, Some(vec![container(peer.id, "api")]));
+    read(&view, &mut rows);
+    assert_eq!(rows.view().incomplete_machines().count(), 0);
+    view.inspect_for_test(&peer, None);
+    let changes = read(&view, &mut rows);
     assert!(!changes.iter().any(|op| matches!(op, RowOp::Del { .. })));
     assert_eq!(rows.view().containers().next().unwrap().display_name, "api");
     assert_eq!(
@@ -112,9 +120,12 @@ fn an_omission_cannot_replace_a_snapshot_or_delete_the_last_good_container() {
             .collect::<Vec<_>>(),
         [FIRST]
     );
-    assert!(rows.view().incomplete_machines().any(|id| id == peer.id));
-    sample.inventory = Some(vec![]);
-    let changes = sample.changes(&mut rows).unwrap();
+    assert_eq!(
+        rows.view().incomplete_machines().collect::<Vec<_>>(),
+        [peer.id]
+    );
+    view.inspect_for_test(&peer, Some(vec![]));
+    let changes = read(&view, &mut rows);
     assert!(changes.contains(&RowOp::Del {
         kind: RowKind::Container,
         key: FIRST.to_owned()
@@ -137,10 +148,11 @@ fn a_malformed_profile_restricts_the_assignment_until_repair_or_verified_removal
         vec![peer.id],
     );
     let mut partial = sample(&record, &peer);
-    partial.machines = machine_rows(
+    partial.ops = machine_rows(
         &record,
         Some(&malformed),
         &runtime_probe::Heard {
+            private: vec![],
             answered: vec![peer.id],
             unanswered: vec![],
         },
@@ -190,10 +202,11 @@ fn compact_rows_keep_the_signed_join_date_and_a_silent_daemon_is_unknown() {
     let (record, peer) = cluster();
     let profiles = ViewedMachines::new(record.assignments().to_vec(), vec![]);
     let mut sample = sample(&record, &peer);
-    sample.machines = machine_rows(
+    sample.ops = machine_rows(
         &record,
         Some(&profiles),
         &runtime_probe::Heard {
+            private: vec![],
             answered: vec![],
             unanswered: vec![peer.id],
         },
@@ -265,9 +278,13 @@ async fn the_first_missed_probe_stops_inviting_calls_before_naming_a_peer_unansw
     let (_hold, peers) = tokio::sync::watch::channel(vec![(peer.id, peer.management_address())]);
     let (publish, mut heard) = tokio::sync::watch::channel(runtime_probe::Heard::default());
     let responding = AtomicBool::new(true);
-    let probes = runtime_probe::probe_peers(peers, publish, Duration::from_secs(5), |_| async {
-        responding.load(Ordering::Relaxed)
-    });
+    let probes = runtime_probe::probe_peers(
+        peers,
+        publish,
+        Duration::from_secs(5),
+        |_| async { responding.load(Ordering::Relaxed) },
+        async |_| vec![peer.id],
+    );
     let check = async {
         let profiles = ViewedMachines::new(record.assignments().to_vec(), vec![]);
         let mut sample = sample(&record, &peer);
@@ -275,7 +292,8 @@ async fn the_first_missed_probe_stops_inviting_calls_before_naming_a_peer_unansw
         for answered in [true, false] {
             responding.store(answered, Ordering::Relaxed);
             heard.changed().await.unwrap();
-            sample.machines = machine_rows(&record, Some(&profiles), &heard.borrow_and_update());
+            assert!(heard.borrow().private.contains(&peer.id));
+            sample.ops = machine_rows(&record, Some(&profiles), &heard.borrow_and_update());
             sample.changes(&mut rows).unwrap();
             let row = machine_row(&rows, &peer.id);
             assert_eq!(row.invites_rpc(), answered);
@@ -292,7 +310,9 @@ async fn the_first_missed_probe_stops_inviting_calls_before_naming_a_peer_unansw
 async fn an_interrupted_replacement_never_exposes_only_its_first_page() {
     let (record, peer) = cluster();
     let mut original = sample(&record, &peer);
-    original.inventory = Some(vec![Row::Container(container(peer.id, "old"))]);
+    original
+        .ops
+        .push(RowOp::Put(Row::Container(container(peer.id, "old"))));
     let (_records, current) = tokio::sync::watch::channel(Arc::new(record.clone()));
     let (updates, samples) = tokio::sync::watch::channel(Some(Arc::new(original)));
     let producer = super::Producer {
@@ -314,15 +334,13 @@ async fn an_interrupted_replacement_never_exposes_only_its_first_page() {
         }
         let mut next = sample(&record, &peer);
         let template = container(peer.id, "new").into_parts();
-        next.inventory = Some(
-            (1..=1400)
-                .map(|id| {
-                    let mut parts = template.clone();
-                    parts.container_id = ContainerId::parse(format!("{id:064x}")).unwrap();
-                    Row::Container(ContainerObservation::try_from(parts).unwrap())
-                })
-                .collect(),
-        );
+        next.ops.extend((1..=1400).map(|id| {
+            let mut parts = template.clone();
+            parts.container_id = ContainerId::parse(format!("{id:064x}")).unwrap();
+            RowOp::Put(Row::Container(
+                ContainerObservation::try_from(parts).unwrap(),
+            ))
+        }));
         updates.send_replace(Some(Arc::new(next)));
         let mut pages = 0;
         loop {

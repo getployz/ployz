@@ -80,10 +80,11 @@ fn a_peer_is_heard_once_it_answers_and_unknown_before() {
         ),
         Heard {
             answered: vec![a],
+            private: vec![a],
             unanswered: Vec::new(),
         }
     );
-    // One miss after an answer still reads answered, as it names no one unanswered.
+    // One miss withdraws the previous answer without naming it unanswered yet.
     assert_eq!(
         misses.round(
             &[(a, address(1), false), (b, address(2), false)],
@@ -91,7 +92,8 @@ fn a_peer_is_heard_once_it_answers_and_unknown_before() {
             EVERY
         ),
         Heard {
-            answered: vec![a],
+            answered: vec![],
+            private: vec![],
             unanswered: vec![b],
         }
     );
@@ -176,6 +178,7 @@ async fn every_peer_of_a_full_cluster_going_silent_is_named_within_ten_seconds()
             tokio::time::sleep(super::PROBE_TIMEOUT).await;
             false
         },
+        async |_| vec![],
     ));
     heard
         .wait_for(|heard| heard.unanswered.len() == peers.len())

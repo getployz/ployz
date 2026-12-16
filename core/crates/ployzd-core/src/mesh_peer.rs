@@ -44,6 +44,46 @@ pub(crate) fn proven_copy(view: VolumeCopyView) -> Result<Option<VolumeCopy>, Er
     Ok(view.copy)
 }
 
+pub(crate) async fn containers_on(
+    owner: MachineId,
+    mut client: MachineRpcClient<Channel>,
+    request: ListContainersRequest,
+) -> Result<Vec<ContainerObservation>, PeerError> {
+    let rows = client
+        .list_containers(op::ListContainers::into_request(request).encode()?)
+        .await?
+        .into_inner()
+        .decode_response()?
+        .decode::<op::ListContainers>()?
+        .containers;
+    if rows.iter().any(|row| row.machine_id != owner) {
+        return Err(PeerError::Inventory);
+    }
+    Ok(rows)
+}
+
+pub(crate) async fn volumes_on(
+    owner: MachineId,
+    mut client: MachineRpcClient<Channel>,
+    observed: Option<[u8; 32]>,
+) -> Result<Vec<DockerVolume>, PeerError> {
+    let inventory = client
+        .list_volumes(op::ListVolumes::into_request(ListVolumesRequest { observed }).encode()?)
+        .await?
+        .into_inner()
+        .decode_response()?
+        .decode::<op::ListVolumes>()?;
+    if !inventory.failures.is_empty()
+        || inventory
+            .volumes
+            .iter()
+            .any(|volume| volume.id.machine_id != owner)
+    {
+        return Err(PeerError::Inventory);
+    }
+    Ok(inventory.volumes)
+}
+
 impl LocalMachine {
     pub(crate) async fn peer_containers(
         &self,
@@ -57,21 +97,16 @@ impl LocalMachine {
             }
             return Ok(rows);
         }
-        self.peer_inventory(|owner, mut client| async move {
-            let request = ListContainersRequest {
-                namespace: service.map(|service| service.namespace.clone()),
-                ..Default::default()
-            };
-            let mut rows = client
-                .list_containers(op::ListContainers::into_request(request).encode()?)
-                .await?
-                .into_inner()
-                .decode_response()?
-                .decode::<op::ListContainers>()?
-                .containers;
-            if rows.iter().any(|row| row.machine_id != owner) {
-                return Err(PeerError::Inventory);
-            }
+        self.peer_inventory(|owner, client| async move {
+            let mut rows = containers_on(
+                owner,
+                client,
+                ListContainersRequest {
+                    namespace: service.map(|service| service.namespace.clone()),
+                    ..Default::default()
+                },
+            )
+            .await?;
             if let Some(service) = service {
                 rows.retain(|row| row.identity() == *service);
             }
@@ -81,24 +116,8 @@ impl LocalMachine {
     }
 
     pub(crate) async fn peer_volumes(&self) -> Result<Vec<DockerVolume>, Error> {
-        self.peer_inventory(|owner, mut client| async move {
-            let inventory = client
-                .list_volumes(op::ListVolumes::into_request(ListVolumesRequest {}).encode()?)
-                .await?
-                .into_inner()
-                .decode_response()?
-                .decode::<op::ListVolumes>()?;
-            if !inventory.failures.is_empty()
-                || inventory
-                    .volumes
-                    .iter()
-                    .any(|volume| volume.id.machine_id != owner)
-            {
-                return Err(PeerError::Inventory);
-            }
-            Ok(inventory.volumes)
-        })
-        .await
+        self.peer_inventory(|owner, client| volumes_on(owner, client, None))
+            .await
     }
 
     // Docker can omit a mirror slot or a writer that has not registered yet.

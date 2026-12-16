@@ -475,6 +475,19 @@ impl MachineRpc for MachineService {
             Ok(containers) => containers,
             Err(error) => return respond(error),
         };
+        if let Some(observed) = request.observed {
+            if request.namespace.is_some() || request.environment != EnvironmentValues::Redacted {
+                return Err(Status::invalid_argument(
+                    "Owner scans are complete and redacted",
+                ));
+            }
+            let rows = containers.scans().borrow().containers.clone();
+            let rows = ployzd_core::owners::matching(rows, observed)
+                .ok_or_else(|| Status::unavailable("Container inspection changed"))?;
+            return respond(ContainerList {
+                containers: rows.as_ref().clone(),
+            });
+        }
         let machine_id = self.local_record().id();
         match containers.lifecycle().list_managed(&machine_id).await {
             Ok(mut observations) => {
@@ -605,12 +618,21 @@ impl MachineRpc for MachineService {
     }
 
     async fn list_volumes(&self, request: Request<OpaquePayload>) -> Answer {
-        expect::<op::ListVolumes>(request)?;
+        let request = expect::<op::ListVolumes>(request)?;
         let machine_id = self.local_record().id();
         let containers = match self.containers() {
             Ok(containers) => containers,
             Err(error) => return respond(error),
         };
+        if let Some(observed) = request.observed {
+            let rows = containers.scans().borrow().volumes.clone();
+            let rows = ployzd_core::owners::matching(rows, observed)
+                .ok_or_else(|| Status::unavailable("Volume inspection changed"))?;
+            return respond(ployz_core::VolumeInventory {
+                volumes: rows.as_ref().clone(),
+                ..Default::default()
+            });
+        }
         match containers.volumes().list_volumes(&machine_id).await {
             Ok(inventory) => respond(inventory),
             Err(error) => respond(RpcError::from(&error)),

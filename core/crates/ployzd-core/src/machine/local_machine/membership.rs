@@ -13,39 +13,6 @@ use crate::owners::{MachinesSnapshot, ViewedMachines};
 use super::{Error, LocalMachine};
 
 impl LocalMachine {
-    pub(crate) async fn runtime_telemetry(&self) -> Option<RuntimeTelemetry> {
-        let local = self.record();
-        if local.assignments().is_empty() {
-            return None;
-        }
-        let probes = local
-            .assignments()
-            .iter()
-            .filter(|row| row.id != local.id())
-            .map(|row| async move {
-                let answers = crate::mesh_peer::answers(
-                    row.management_address(),
-                    std::time::Duration::from_secs(2),
-                )
-                .await;
-                (row, answers)
-            });
-        let replies = futures_util::future::join_all(probes).await;
-        let current = self.record();
-        if current.assignments().is_empty() {
-            return None;
-        }
-        let states = replies
-            .into_iter()
-            .filter(|(_, answered)| *answered)
-            .map(|(row, _)| (Member::from(row), MembershipEvidence::Up))
-            .collect();
-        Some(RuntimeTelemetry {
-            states,
-            selected_endpoints: current.selected_endpoints.clone(),
-        })
-    }
-
     /// # Errors
     /// Requires active local membership and an installed Cluster network.
     pub async fn list_machines(
@@ -53,11 +20,6 @@ impl LocalMachine {
         viewed: MachinesSnapshot,
         request: ListMachinesRequest,
     ) -> Result<MachineList, Error> {
-        self.record().require_participating()?;
-        let telemetry = match request.projection {
-            Some(ListedProjection::Versions | ListedProjection::Allocation) => None,
-            _ => self.runtime_telemetry().await,
-        };
         let local = self.record();
         local.require_participating()?;
         if local.assignments().is_empty() {
@@ -99,7 +61,21 @@ impl LocalMachine {
                 .map(Machine::without_join_approval)
                 .collect()
         };
-        let mut machines = telemetry.unwrap_or_default().overlay(rows, &local.id());
+        let states = rows
+            .iter()
+            .filter(|m| !view.incomplete_ids.contains(&m.id))
+            .filter(|m| {
+                latest
+                    .as_ref()
+                    .is_some_and(|reports| reports.heard.answered.contains(&m.id))
+            })
+            .map(|m| (Member::from(m), MembershipEvidence::Up))
+            .collect();
+        let telemetry = RuntimeTelemetry {
+            states,
+            selected_endpoints: local.selected_endpoints.clone(),
+        };
+        let mut machines = telemetry.overlay(rows, &local.id());
         machines.extend(view.conflicts);
         Ok(MachineList {
             enrollment: (include || request.projection == Some(ListedProjection::Doors))

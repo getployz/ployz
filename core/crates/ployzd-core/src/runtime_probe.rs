@@ -1,4 +1,4 @@
-//! Runtime changes probe private daemon addresses only while a reader is attached.
+//! The owner feed shares one private daemon probe across its readers.
 //! A missed round immediately loses positive evidence. Repeated misses name the
 //! peer unanswered, without inferring that it left the Cluster.
 
@@ -29,8 +29,6 @@ struct Run {
     address: ManagementAddress,
     misses: u32,
     counted: Option<Instant>,
-    /// It answered a probe at `address`.
-    answered: bool,
 }
 
 /// What the probes heard of the peers: those that answered, and those named for their
@@ -39,16 +37,13 @@ struct Run {
 pub(crate) struct Heard {
     pub answered: Vec<MachineId>,
     pub unanswered: Vec<MachineId>,
+    /// A reply over WireGuard, including a kernel reply while the daemon is stopped.
+    pub private: Vec<MachineId>,
 }
 
 impl Misses {
-    /// Record one round of `replies`, each a peer, the address probed and whether it
-    /// answered, made at `at`. Returns what the probes heard: the peers that have now missed
-    /// `MISSES` probes in a row are unanswered, and the others that answered at least once
-    /// are answered, a single miss since included. A miss counts only once `interval` has
-    /// passed since that peer's last counted one, so a round brought forward by a new peer
-    /// list can't hurry a name. A peer not in `replies`, or probed at a new address, starts
-    /// again from zero.
+    /// Only the latest round can prove a reply. Closely spaced misses count
+    /// once, so a topology change cannot hurry a peer into the unanswered set.
     pub(crate) fn round(
         &mut self,
         replies: &[(MachineId, ManagementAddress, bool)],
@@ -65,12 +60,10 @@ impl Misses {
                 address: *address,
                 misses: 0,
                 counted: None,
-                answered: false,
             });
             if *answered {
                 run.misses = 0;
                 run.counted = None;
-                run.answered = true;
             } else if run
                 .counted
                 .is_none_or(|counted| at.saturating_duration_since(counted) >= interval)
@@ -79,15 +72,19 @@ impl Misses {
                 run.counted = Some(at);
             }
         }
-        let mut heard = Heard::default();
-        for (machine, run) in &self.0 {
-            if run.misses >= MISSES {
-                heard.unanswered.push(*machine);
-            } else if run.answered {
-                heard.answered.push(*machine);
-            }
+        let answered: Vec<_> = replies
+            .iter()
+            .filter_map(|(id, _, ok)| ok.then_some(*id))
+            .collect();
+        Heard {
+            private: answered.clone(),
+            answered,
+            unanswered: self
+                .0
+                .iter()
+                .filter_map(|(id, run)| (run.misses >= MISSES).then_some(*id))
+                .collect(),
         }
-        heard
     }
 }
 
@@ -98,6 +95,7 @@ pub(crate) async fn probe_peers<P, F>(
     heard: watch::Sender<Heard>,
     interval: Duration,
     answers: P,
+    paths: impl AsyncFn(Vec<(MachineId, ManagementAddress)>) -> Vec<MachineId>,
 ) where
     P: Fn(ManagementAddress) -> F,
     F: Future<Output = bool>,
@@ -129,11 +127,15 @@ pub(crate) async fn probe_peers<P, F>(
         ))
         .await;
         let mut now = misses.round(&replies, at, interval);
-        // Keep the grace period for naming misses, never for inviting an RPC.
-        now.answered = replies
+        let silent = replies
             .into_iter()
-            .filter_map(|(id, _, ok)| ok.then_some(id))
+            .filter_map(|(id, address, ok)| (!ok).then_some((id, address)))
             .collect();
+        now.private.extend(paths(silent).await);
+        if peers.has_changed().unwrap_or(true) {
+            misses = Misses::default();
+            continue;
+        }
         heard.send_replace(now);
     }
 }
