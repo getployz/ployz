@@ -288,17 +288,27 @@ async fn feed(
         if let Some(sample) = sample {
             let first = !rows.ready();
             let ops = sample.changes(&mut rows).map_err(|status| *status)?;
-            let messages = first
+            let mut messages = rows_messages(projected(ops, request), &sample.at);
+            let replace = first || messages.len() > 1;
+            if replace && !first {
+                messages =
+                    rows_messages(projected(rows.view().snapshot_ops(), request), &sample.at);
+            }
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+            for message in replace
                 .then_some(RuntimeChange::Snapshot {
                     entry: producer.entry,
                 })
                 .into_iter()
-                .chain(rows_messages(projected(ops, request), &sample.at))
-                .chain(first.then_some(RuntimeChange::Ready));
-            for message in messages {
+                .chain(messages)
+                .chain(replace.then_some(RuntimeChange::Ready))
+            {
                 let payload = OpaquePayload::from_json(&message)
                     .map_err(|error| ployz_core::caused_status(tonic::Code::Internal, &error))?;
-                let Ok(permit) = sender.reserve().await else {
+                let Ok(permit) = tokio::time::timeout_at(deadline, sender.reserve())
+                    .await
+                    .map_err(|_| Status::deadline_exceeded("Runtime reader fell behind"))?
+                else {
                     return Ok(());
                 };
                 // A slow reader can span a withdrawal. Never finish that snapshot.

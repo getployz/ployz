@@ -287,3 +287,62 @@ async fn the_first_missed_probe_stops_inviting_calls_before_naming_a_peer_unansw
         () = check => {}
     }
 }
+
+#[tokio::test]
+async fn an_interrupted_replacement_never_exposes_only_its_first_page() {
+    let (record, peer) = cluster();
+    let mut original = sample(&record, &peer);
+    original.inventory = Some(vec![Row::Container(container(peer.id, "old"))]);
+    let (_records, current) = tokio::sync::watch::channel(Arc::new(record.clone()));
+    let (updates, samples) = tokio::sync::watch::channel(Some(Arc::new(original)));
+    let producer = super::Producer {
+        entry: record.id(),
+        samples,
+    };
+    let (sender, mut reader) = tokio::sync::mpsc::channel(1);
+    let serve = super::feed(
+        &producer,
+        current,
+        RuntimeChangesRequest::default(),
+        &sender,
+    );
+    let receive = async {
+        let mut rows = RuntimeRows::new();
+        while !rows.ready() {
+            let item = reader.recv().await.unwrap().unwrap().decode_json().unwrap();
+            rows.apply(item).unwrap();
+        }
+        let mut next = sample(&record, &peer);
+        let template = container(peer.id, "new").into_parts();
+        next.inventory = Some(
+            (1..=1400)
+                .map(|id| {
+                    let mut parts = template.clone();
+                    parts.container_id = ContainerId::parse(format!("{id:064x}")).unwrap();
+                    Row::Container(ContainerObservation::try_from(parts).unwrap())
+                })
+                .collect(),
+        );
+        updates.send_replace(Some(Arc::new(next)));
+        let mut pages = 0;
+        loop {
+            let item = reader.recv().await.unwrap().unwrap().decode_json().unwrap();
+            let ready = matches!(item, ployz_core::RuntimeChange::Ready);
+            if matches!(item, ployz_core::RuntimeChange::Rows { .. }) {
+                pages += 1;
+            }
+            rows.apply(item).unwrap();
+            if ready {
+                break;
+            }
+            assert_eq!(rows.view().containers().count(), 1);
+            assert_eq!(rows.view().containers().next().unwrap().display_name, "old");
+        }
+        assert!(pages > 1);
+        assert_eq!(rows.view().containers().count(), 1400);
+    };
+    tokio::select! {
+        () = receive => {}
+        result = serve => panic!("delivery ended early: {result:?}"),
+    }
+}

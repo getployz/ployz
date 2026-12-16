@@ -141,11 +141,11 @@ pub enum RowOp {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum RuntimeChange {
-    /// First message of every stream. Rows until `Ready` are the entry's whole view.
+    /// Begins a full replacement, at stream start or after a change too large for one message.
     Snapshot { entry: MachineId },
     /// `at` is when the entry applied the newest of these ops, RFC 3339.
     Rows { ops: Vec<RowOp>, at: String },
-    /// The snapshot is complete. Sent once per stream.
+    /// The snapshot is complete. Replace the previous view atomically.
     Ready,
     /// A message from a newer daemon than this Ployz, which this reader skips.
     #[serde(other)]
