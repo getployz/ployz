@@ -12,8 +12,8 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-const TOPIC: &str = "ployz.profile.v1";
-const KEY: &str = "self";
+pub(crate) const TOPIC: &str = "ployz.profile.v1";
+pub(crate) const KEY: &str = "self";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

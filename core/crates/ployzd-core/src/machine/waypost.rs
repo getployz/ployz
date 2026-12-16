@@ -119,8 +119,14 @@ impl Embedded {
     fn attach(local: LocalMachine, ep: Endpoint) -> io::Result<Self> {
         let dir = local.owner().data_dir().join("waypost");
         private_dir(&dir)?;
-        let node = waypost::Node::attach(&dir, local.record().id().as_str(), ep.clone())
-            .map_err(io::Error::other)?;
+        let node = waypost::Node::attach_key(
+            &dir,
+            local.record().id().as_str(),
+            ep.clone(),
+            crate::owners::TOPIC,
+            crate::owners::KEY,
+        )
+        .map_err(io::Error::other)?;
         let server = visit::Server {
             records: local.owner().watch(),
             slots: tokio::sync::Semaphore::new(64),
