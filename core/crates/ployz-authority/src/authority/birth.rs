@@ -13,6 +13,7 @@ use super::{
     canonical::Timestamp,
     deploy::PayloadDigest,
     keys::Signed,
+    receipt::ReceiptTrust,
     session::SessionClock,
     shown::Shown,
     version::{self, ServiceVersion},
@@ -403,25 +404,26 @@ impl Approved {
     /// `spec` as `statement` approved it, when `statement` opens as a root under `trusted`
     /// for `cluster`, names `service` in `namespace`, and `spec` comes to its digest.
     ///
-    /// `admitted` is when a Server admitted this exact statement. A session-signed one
-    /// opens only with it, judged at that time, so a session that has since lapsed or
-    /// ended still vouches for what it got admitted and for nothing else.
+    /// A session-signed one opens only by the admission receipt it carries for itself,
+    /// checked against `receipts`, the Members an authenticated Server trusts now. A
+    /// session that has since lapsed or ended vouches for what it got admitted and for
+    /// nothing else, and no clock is wound back.
     #[must_use]
     pub fn verify(
         statement: &Signed<ServiceVersion>,
         spec: RequestedServiceSpec,
         (trusted, cluster): (&TrustedKeys, SealingPublicKey),
         (namespace, service): (&Namespace, &ServiceName),
-        admitted: Option<Timestamp>,
+        receipts: Option<&ReceiptTrust>,
     ) -> Option<Self> {
         let then;
-        let trusted = match admitted {
-            Some(now) => {
+        let trusted = match receipts {
+            Some(receipts) => {
                 then = trusted.clone().with_session_clock(SessionClock {
                     cluster,
-                    now,
+                    now: Timestamp::now(),
                     ended: Vec::new(),
-                    witnessed: Vec::new(),
+                    receipts: Some(receipts.clone()),
                 });
                 &then
             }

@@ -13,8 +13,8 @@ use crate::{
     AdvertisedEndpoint, CapabilityName, Machine, MachineId, MachineName, MachineRuntime,
     MachineUpdate, PinnedAddresses, SelectedEndpoint, StorageChoice, WireGuardPublicKey,
     authority::{
-        AutoDeployRule, CommitApproval, EndSession, ProposalApproval, RemovalApproval,
-        SessionAdmission, Signed, Timestamp,
+        AutoDeployRule, CommitApproval, EndSession, ProposalApproval, ReceiptProof, ReceiptTrust,
+        RemovalApproval, SessionAdmission, Signed, Timestamp,
     },
 };
 
@@ -176,10 +176,14 @@ pub enum SessionSigned {
     Bundle(Signed<ProposalApproval>),
 }
 
+/// A Server's witness of what a session signed: when it verified it live, and its receipt
+/// to carry as that statement's `witness`, or for a step, its bundle's. A resend answers
+/// the same kept receipt.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SessionWitnessed {
     pub at: Timestamp,
+    pub receipt: ReceiptProof,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -188,10 +192,23 @@ pub struct AdmittedVersionsRequest {
     pub versions: Vec<SessionAdmission>,
 }
 
-/// When a Server admitted each version asked while its session was live, in order, or none.
+/// A Server's admission of each version asked while its session was live, in order, or
+/// none, and the Members whose receipts it takes now.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
 pub struct VersionsAdmitted {
-    pub admitted_at: Vec<Option<Timestamp>>,
+    pub admitted: Vec<Option<SessionAdmitted>>,
+    /// This Server's installation and current Members, `None` while it has no roster.
+    pub trust: Option<ReceiptTrust>,
+}
+
+/// When a Server admitted one version while its session was live, and its receipt to carry
+/// as that version's `admission`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SessionAdmitted {
+    pub at: Timestamp,
+    pub receipt: ReceiptProof,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

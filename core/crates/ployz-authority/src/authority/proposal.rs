@@ -154,7 +154,14 @@ pub(super) fn open_step<T: StepBody>(
         .find(|approver| approver.signs_as(plan.signer));
     first_mismatch([(MismatchField::Signer, by.is_some())])?;
     placed(&plan, step, &body)?;
-    let by = by.expect("the signer check passed");
+    let mut by = by.expect("the signer check passed");
+    // A version stands after its session only by its own admission, never by the
+    // bundle's witness, so witnessing a bundle admits none of its versions.
+    if T::RECEIPT == super::receipt::ReceiptPurpose::Admission
+        && let Approver::Session(held) = &mut by
+    {
+        held.receipt = step.evidence();
+    }
     Ok((body, by, cluster))
 }
 

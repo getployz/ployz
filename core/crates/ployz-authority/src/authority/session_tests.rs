@@ -47,7 +47,7 @@ fn clock(now: u64) -> SessionClock {
         cluster: cluster(),
         now: at(now),
         ended: Vec::new(),
-        witnessed: Vec::new(),
+        receipts: None,
     }
 }
 
@@ -415,7 +415,8 @@ fn a_session_never_restores_the_trash_into_a_new_volume() {
 }
 
 #[test]
-fn what_a_session_signed_stands_after_it_only_where_a_member_saw_it_live() {
+fn what_a_session_signed_stands_after_it_only_by_a_witness_of_that_body() {
+    use crate::{MachineSubnet, WaypostPublicKey, WireGuardPublicKey, authority::Member};
     let passkey = Authenticator::es256(4);
     let signed = Signed::in_session(&removal_at(ISSUED), &browser(), grant(&passkey)).unwrap();
     let other = Signed::in_session(&removal_at(ISSUED + 1), &browser(), grant(&passkey)).unwrap();
@@ -426,68 +427,75 @@ fn what_a_session_signed_stands_after_it_only_where_a_member_saw_it_live() {
     assert_eq!(
         witness(&signed, &trusted, &clock(late)),
         Err(AuthorityRefusal::Expired),
-        "a Member keeps nothing a lapsed session signed"
+        "a Member witnesses nothing a lapsed session signed"
     );
+    let key = Signer::from_seed(&[1; 32]);
+    let issuer = Member {
+        id: leaving(),
+        public_key: WireGuardPublicKey([1; 32]),
+        waypost_key: WaypostPublicKey(*key.public().as_bytes()),
+        subnet: MachineSubnet::parse("10.210.1.0/24").unwrap(),
+    };
+    let installation = receipt::Installation {
+        root: leaving(),
+        network: "10.210.0.0/16".parse().unwrap(),
+        cluster: cluster(),
+    };
+    let roster = ReceiptTrust {
+        installation,
+        issuers: vec![issuer.clone()],
+    };
+    let proof = |when| {
+        receipt::issue(
+            Receipted::Witness(seen),
+            installation,
+            &issuer,
+            &key,
+            at(when),
+        )
+    };
     let covers = |statement: &Signed<RemovalApproval>, clock: SessionClock| {
         let trusted = trusting(&[&passkey]).with_session_clock(clock);
         let by = statement.approvers(&trusted).unwrap().remove(0);
         trusted.covers(&by, Ask::Rule)
     };
-    let witnessed = |witnessed| SessionClock {
-        witnessed,
-        ..clock(late)
+    let carrying = |statement: &Signed<RemovalApproval>, when| {
+        let mut carried = statement.clone();
+        carried.witness = proof(when);
+        carried
+    };
+    let receiving = |now| SessionClock {
+        receipts: Some(roster.clone()),
+        ..clock(now)
     };
     assert_eq!(
-        covers(&signed, witnessed(Vec::new())),
+        covers(&signed, receiving(late)),
         Err(AuthorityRefusal::Expired)
     );
+    assert_eq!(covers(&carrying(&signed, live), receiving(late)), Ok(()));
     assert_eq!(
-        covers(
-            &signed,
-            witnessed(vec![Witnessed {
-                witness: seen,
-                seen_at: at(live)
-            }])
-        ),
-        Ok(())
-    );
-    assert_eq!(
-        covers(
-            &other,
-            witnessed(vec![Witnessed {
-                witness: seen,
-                seen_at: at(live)
-            }])
-        ),
+        covers(&carrying(&other, live), receiving(late)),
         Err(AuthorityRefusal::Expired),
         "a witness vouches for the body it saw and nothing else the session signed"
     );
     assert_eq!(
-        covers(
-            &signed,
-            witnessed(vec![Witnessed {
-                witness: seen,
-                seen_at: at(late)
-            }])
-        ),
+        covers(&carrying(&signed, late), receiving(late)),
         Err(AuthorityRefusal::Expired),
         "a witness after the session vouches for nothing"
     );
+    let mut moved = signed.clone();
+    moved.admission = proof(live);
+    assert_eq!(
+        covers(&moved, receiving(late)),
+        Err(AuthorityRefusal::Expired),
+        "a statement reads only its own purpose's receipt"
+    );
     let ended = SessionClock {
         ended: vec![GrantDigest::of(&grant(&passkey))],
-        ..clock(live)
+        ..receiving(live)
     };
     assert_eq!(
-        covers(
-            &signed,
-            SessionClock {
-                witnessed: vec![Witnessed {
-                    witness: seen,
-                    seen_at: at(live)
-                }],
-                ..ended.clone()
-            }
-        ),
+        covers(&carrying(&signed, live), ended.clone()),
         Ok(()),
         "an End keeps what was seen before it"
     );

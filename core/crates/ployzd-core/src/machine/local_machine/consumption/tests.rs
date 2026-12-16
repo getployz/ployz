@@ -488,3 +488,231 @@ async fn each_service_that_runs_one_build_takes_its_own_hook_place() {
         .unwrap();
     }
 }
+
+mod receipts {
+    use super::super::super::session_end::Issuer;
+    use super::*;
+    use ployz_core::{
+        MachineSubnet, WaypostPublicKey, WireGuardPublicKey,
+        authority::{
+            Installation, Member, ReceiptTrust, SignedBodyDigest, Signer, VersionBodyDigest,
+            receipt,
+        },
+    };
+
+    const ISSUED: u64 = 1_000_000;
+    const MINUTE: u64 = 60_000;
+
+    fn at(millis: u64) -> Timestamp {
+        Timestamp::from_millis(millis).unwrap()
+    }
+
+    fn cluster() -> SealingPublicKey {
+        SealingPublicKey::from_bytes([5; 32])
+    }
+
+    fn member() -> (Member, Signer) {
+        let signer = Signer::from_seed(&[1; 32]);
+        let member = Member {
+            id: MachineId::parse("1".repeat(32)).unwrap(),
+            public_key: WireGuardPublicKey([1; 32]),
+            waypost_key: WaypostPublicKey(*signer.public().as_bytes()),
+            subnet: MachineSubnet::parse("10.210.1.0/24").unwrap(),
+        };
+        (member, signer)
+    }
+
+    fn installation() -> Installation {
+        Installation {
+            root: MachineId::parse("1".repeat(32)).unwrap(),
+            network: "10.210.0.0/16".parse().unwrap(),
+            cluster: cluster(),
+        }
+    }
+
+    fn issuer() -> Issuer {
+        let (member, signer) = member();
+        Issuer::new(installation(), member, signer).unwrap()
+    }
+
+    fn trust() -> ReceiptTrust {
+        ReceiptTrust {
+            installation: installation(),
+            issuers: vec![member().0],
+        }
+    }
+
+    fn witness() -> SessionWitness {
+        SessionWitness {
+            grant: GrantDigest::from_bytes([2; 32]),
+            signed: SignedBodyDigest::of("a bundle"),
+        }
+    }
+
+    fn held(receipted: bool) -> SessionAdmit {
+        SessionAdmit {
+            index: 0,
+            issued_at: at(ISSUED),
+            expires_at: at(ISSUED + 15 * MINUTE),
+            witness: witness(),
+            version: VersionBodyDigest::of_body("a version"),
+            receipted,
+        }
+    }
+
+    fn api() -> QualifiedService {
+        QualifiedService {
+            namespace: Namespace::parse("app").unwrap(),
+            name: ServiceName::parse("api").unwrap(),
+        }
+    }
+
+    async fn admit(
+        log: &ConsumptionLog,
+        now: u64,
+        receipted: bool,
+        admit: Admit,
+    ) -> Result<Vec<(u8, Timestamp)>, AuthorityRefusal> {
+        let signature = Signature {
+            key: 1_u8,
+            at: at(ISSUED + MINUTE),
+            signed: at(ISSUED + MINUTE),
+            forget: false,
+        };
+        log.admit_versions(
+            cluster(),
+            &api(),
+            (vec![signature], vec![held(receipted)]),
+            at(now),
+            (admit, Some(issuer())),
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn kept(log: &ConsumptionLog) -> Option<(Timestamp, ReceiptProof)> {
+        let asked = SessionAdmission {
+            grant: witness().grant,
+            version: VersionBodyDigest::of_body("a version"),
+        };
+        log.session_admissions(vec![asked]).await.unwrap().remove(0)
+    }
+
+    #[tokio::test]
+    async fn only_a_recorded_live_admission_keeps_a_receipt_and_a_resend_keeps_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = ConsumptionLog::spawn(dir.path()).unwrap();
+        let live = ISSUED + 2 * MINUTE;
+        assert!(admit(&log, live, false, Admit::Check).await.is_ok());
+        assert_eq!(
+            kept(&log).await,
+            None,
+            "a check or preview earns no receipt"
+        );
+
+        assert!(admit(&log, live, false, Admit::Record).await.is_ok());
+        let (stamped, proof) = kept(&log).await.expect("a recorded admission");
+        assert_eq!(stamped, at(live));
+        let admitted = receipt::Receipted::Admission {
+            witness: witness(),
+            version: VersionBodyDigest::of_body("a version"),
+        };
+        assert_eq!(receipt::verify(&proof, admitted, &trust()), Some(at(live)));
+
+        assert!(
+            admit(&log, live + MINUTE, false, Admit::Record)
+                .await
+                .is_ok()
+        );
+        assert_eq!(
+            kept(&log).await,
+            Some((at(live), proof)),
+            "the first receipt stands, with its own time"
+        );
+        drop(log);
+        let reopened = ConsumptionLog::spawn(dir.path()).unwrap();
+        assert_eq!(
+            kept(&reopened).await,
+            Some((at(live), proof)),
+            "a lost reply finds the same receipt after a restart"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_admission_whose_session_ended_or_lapsed_before_its_commit_stands_only_by_a_receipt()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let log = ConsumptionLog::spawn(dir.path()).unwrap();
+        let late = ISSUED + 20 * MINUTE;
+        assert_eq!(
+            admit(&log, late, false, Admit::Record).await,
+            Err(AuthorityRefusal::Expired),
+            "a session that lapsed after it was verified admits nothing at commit"
+        );
+        assert!(
+            admit(&log, late, true, Admit::Record).await.is_ok(),
+            "a receipt from inside the window still stands"
+        );
+        assert_eq!(
+            kept(&log).await,
+            None,
+            "a replay by receipt earns no new receipt"
+        );
+
+        let fresh = tempfile::tempdir().unwrap();
+        let log = ConsumptionLog::spawn(fresh.path()).unwrap();
+        log.end_session(witness().grant, at(ISSUED + 15 * MINUTE))
+            .await
+            .unwrap();
+        assert_eq!(
+            admit(&log, ISSUED + 2 * MINUTE, false, Admit::Record).await,
+            Err(AuthorityRefusal::SessionEnded),
+            "an End that lands before the commit refuses it"
+        );
+        assert_eq!(kept(&log).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_witness_is_kept_once_and_a_resend_answers_it_without_checking_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = ConsumptionLog::spawn(dir.path()).unwrap();
+        let live = at(ISSUED + MINUTE);
+        let issue = |clock: &SessionClock| {
+            issuer()
+                .issue(receipt::Receipted::Witness(witness()), clock.now)
+                .ok_or(AuthorityRefusal::Expired)
+        };
+        let first = log
+            .witness_once(cluster(), witness(), move || live, issue)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.0, live);
+        let resent = log
+            .witness_once(
+                cluster(),
+                witness(),
+                || at(ISSUED + 30 * MINUTE),
+                |_: &SessionClock| Err(AuthorityRefusal::Expired),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resent, Ok(first), "no new timestamp for a lost reply");
+        let other = SessionWitness {
+            signed: SignedBodyDigest::of("another bundle"),
+            ..witness()
+        };
+        assert_eq!(
+            log.witness_once(
+                cluster(),
+                other,
+                || at(ISSUED + 30 * MINUTE),
+                |_: &SessionClock| Err(AuthorityRefusal::Expired),
+            )
+            .await
+            .unwrap(),
+            Err(AuthorityRefusal::Expired),
+            "a refused witness keeps nothing"
+        );
+    }
+}

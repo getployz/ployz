@@ -25,6 +25,7 @@ mod open;
 pub mod preview_draft;
 pub mod private_access;
 pub mod proposal;
+pub mod receipt;
 pub mod recovery;
 pub mod refusal;
 pub mod removal;
@@ -79,6 +80,7 @@ pub use private_access::{
     key_approval_challenge,
 };
 pub use proposal::{ProposalApproval, ProposalRef, ProposalStep, StepKind};
+pub use receipt::{Installation, ReceiptProof, ReceiptPurpose, ReceiptTrust, Receipted};
 pub use recovery::{
     Declared, HolderRef, Recover, RecoveryDeclaration, RecoveryFacts, UnixSeconds,
     verify_declaration, verify_recover,
@@ -101,8 +103,8 @@ pub use scope::{
     KeyScope, PlaceService, Reach, TrustedGrant, ValueReach,
 };
 pub use session::{
-    EndSession, Ending, GrantDigest, InSession, SessionAdmission, SessionClock, SessionGrant,
-    SessionTerms, SessionWitness, SignedBodyDigest, VersionBodyDigest, Witnessed,
+    EndSession, Ending, Evidence, GrantDigest, InSession, SessionAdmission, SessionClock,
+    SessionGrant, SessionTerms, SessionWitness, SignedBodyDigest, VersionBodyDigest,
 };
 pub use source::{
     ReviewedSource, SOURCE_IMAGE_PREFIX, SignedSource, SourceBuildMac, SourceBuilt, SourceError,

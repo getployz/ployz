@@ -1130,18 +1130,57 @@ mod session_parent {
         Signed::in_session(&version, &browser, grant.answered(assertion)).unwrap()
     }
 
+    fn roster() -> (
+        crate::authority::Member,
+        Signer,
+        crate::authority::ReceiptTrust,
+    ) {
+        let key = Signer::from_seed(&[1; 32]);
+        let issuer = crate::authority::Member {
+            id: crate::MachineId::parse("1".repeat(32)).unwrap(),
+            public_key: crate::WireGuardPublicKey([1; 32]),
+            waypost_key: crate::WaypostPublicKey(*key.public().as_bytes()),
+            subnet: crate::MachineSubnet::parse("10.210.1.0/24").unwrap(),
+        };
+        let trust = crate::authority::ReceiptTrust {
+            installation: crate::authority::Installation {
+                root: issuer.id,
+                network: "10.210.0.0/16".parse().unwrap(),
+                cluster: cluster(),
+            },
+            issuers: vec![issuer.clone()],
+        };
+        (issuer, key, trust)
+    }
+
+    /// `statement` carrying a Server's admission receipt made at `admitted`.
+    fn admitted(statement: &Signed<ServiceVersion>, admitted: u64) -> Signed<ServiceVersion> {
+        let (issuer, key, trust) = roster();
+        let mut carried = statement.clone();
+        carried.admission = crate::authority::receipt::issue(
+            crate::authority::Receipted::Admission {
+                witness: crate::authority::SessionWitness::of(statement).unwrap(),
+                version: crate::authority::VersionBodyDigest::of_body(&statement.body),
+            },
+            trust.installation,
+            &issuer,
+            &key,
+            at(admitted),
+        );
+        carried
+    }
+
     fn verified(
         passkey: &Authenticator,
         statement: &Signed<ServiceVersion>,
         spec: &RequestedServiceSpec,
-        admitted: Option<u64>,
     ) -> bool {
         Approved::verify(
             statement,
             spec.clone(),
             (&trusting(passkey), cluster()),
             (&namespace(), &spec.name),
-            admitted.map(at),
+            Some(&roster().2),
         )
         .is_some()
     }
@@ -1154,9 +1193,8 @@ mod session_parent {
         let parent = in_session(&passkey, &spec, ISSUED + MINUTE);
         assert!(verified(
             &passkey,
-            &parent,
-            &spec,
-            Some(ISSUED + 2 * MINUTE)
+            &admitted(&parent, ISSUED + 2 * MINUTE),
+            &spec
         ));
     }
 
@@ -1165,7 +1203,18 @@ mod session_parent {
         let passkey = Authenticator::es256(4);
         let spec = files(None);
         let parent = in_session(&passkey, &spec, ISSUED + MINUTE);
-        assert!(!verified(&passkey, &parent, &spec, None));
+        assert!(!verified(&passkey, &parent, &spec));
+        assert!(
+            Approved::verify(
+                &admitted(&parent, ISSUED + 2 * MINUTE),
+                spec.clone(),
+                (&trusting(&passkey), cluster()),
+                (&namespace(), &spec.name),
+                None,
+            )
+            .is_none(),
+            "a receipt with no trusted roster proves nothing"
+        );
     }
 
     #[test]
@@ -1175,17 +1224,19 @@ mod session_parent {
         let parent = in_session(&passkey, &spec, ISSUED + MINUTE);
         assert!(!verified(
             &passkey,
-            &parent,
-            &spec,
-            Some(ISSUED + 16 * MINUTE)
+            &admitted(&parent, ISSUED + 16 * MINUTE),
+            &spec
         ));
         let late = in_session(&passkey, &spec, ISSUED + 16 * MINUTE);
-        assert!(!verified(&passkey, &late, &spec, Some(ISSUED + 2 * MINUTE)));
+        assert!(!verified(
+            &passkey,
+            &admitted(&late, ISSUED + 2 * MINUTE),
+            &spec
+        ));
         assert!(!verified(
             &Authenticator::es256(5),
-            &parent,
-            &spec,
-            Some(ISSUED + 2 * MINUTE)
+            &admitted(&parent, ISSUED + 2 * MINUTE),
+            &spec
         ));
     }
 }

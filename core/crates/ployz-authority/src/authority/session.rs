@@ -8,6 +8,7 @@ use super::{
         Approver, OwnPrompt, OwnSession, Purpose, Signed, SignerKey, SigningPublicKey, Statement,
     },
     open::the_signer,
+    receipt::{self, ReceiptProof, ReceiptTrust, Receipted},
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     trusted_key::TrustedKeys,
     validity::{self, MAX_LIFETIME_MILLIS},
@@ -76,6 +77,13 @@ pub struct SessionAdmission {
     pub version: VersionBodyDigest,
 }
 
+impl VersionBodyDigest {
+    #[must_use]
+    pub fn of_body(body: &str) -> Self {
+        Self(Sha256::digest(body.as_bytes()).into())
+    }
+}
+
 impl SessionAdmission {
     /// `version`'s, when a session signed it or the bundle it rides in.
     #[must_use]
@@ -84,7 +92,7 @@ impl SessionAdmission {
             .or_else(|| version.proposal.as_deref()?.session.as_deref())?;
         Some(Self {
             grant: GrantDigest::of(grant),
-            version: VersionBodyDigest(Sha256::digest(version.body.as_bytes()).into()),
+            version: VersionBodyDigest::of_body(&version.body),
         })
     }
 }
@@ -143,6 +151,19 @@ pub struct InSession {
     /// The time the statement it signed says it was signed, `None` for one that names no
     /// time of its own, such as a step whose bundle's time holds for it.
     pub at: Option<Timestamp>,
+    /// The receipt the statement carries for its own purpose, which stands for it only once
+    /// the session is no longer live.
+    pub receipt: Option<Evidence>,
+}
+
+/// A receipt as a signed statement carries it, with the version an admission names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Evidence {
+    Witness(ReceiptProof),
+    Admission {
+        proof: ReceiptProof,
+        version: VersionBodyDigest,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -150,13 +171,8 @@ pub struct SessionClock {
     pub cluster: SealingPublicKey,
     pub now: Timestamp,
     pub ended: Vec<GrantDigest>,
-    pub witnessed: Vec<Witnessed>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Witnessed {
-    pub witness: SessionWitness,
-    pub seen_at: Timestamp,
+    /// The Members whose receipts this Server takes now. `None` takes none.
+    pub receipts: Option<ReceiptTrust>,
 }
 
 impl SessionClock {
@@ -166,7 +182,7 @@ impl SessionClock {
             cluster,
             now,
             ended: Vec::new(),
-            witnessed: Vec::new(),
+            receipts: None,
         }
     }
 }
@@ -192,6 +208,7 @@ pub(super) fn open_grant(
         signed: SignedBodyDigest::of(&grant.body),
         grant: body,
         at: None,
+        receipt: None,
     })
 }
 
@@ -199,23 +216,10 @@ impl InSession {
     pub(super) fn holds(&self, clock: Option<&SessionClock>) -> Result<(), AuthorityRefusal> {
         let clock = clock.ok_or(AuthorityRefusal::SessionNotTaken)?;
         first_mismatch([(MismatchField::Cluster, self.grant.cluster == clock.cluster)])?;
-        if let Err(refusal) = self.live(clock) {
-            let witness = self.witness();
-            let seen = clock
-                .witnessed
-                .iter()
-                .find(|witnessed| witnessed.witness == witness)
-                .is_some_and(|witnessed| {
-                    validity::verify_strict(
-                        self.grant.issued_at,
-                        self.grant.expires_at,
-                        witnessed.seen_at,
-                    )
-                    .is_ok()
-                });
-            if !seen {
-                return Err(refusal);
-            }
+        if let Err(refusal) = self.live(clock)
+            && !self.receipt_holds(clock)
+        {
+            return Err(refusal);
         }
         first_mismatch([(
             MismatchField::SessionTime,
@@ -226,6 +230,34 @@ impl InSession {
 }
 
 impl InSession {
+    /// When a Member this Server trusts now says it saw this exact signature, or admitted
+    /// this exact version, as the receipt carried for the statement's own purpose proves.
+    /// The receipt answers for this one session's window, never for the clock as a whole.
+    #[must_use]
+    pub fn receipted_at(&self, clock: &SessionClock) -> Option<Timestamp> {
+        let trust = clock.receipts.as_ref()?;
+        if trust.installation.cluster != clock.cluster || self.grant.cluster != clock.cluster {
+            return None;
+        }
+        let witness = self.witness();
+        let (proof, receipted) = match self.receipt? {
+            Evidence::Witness(proof) => (proof, Receipted::Witness(witness)),
+            Evidence::Admission { proof, version } => {
+                (proof, Receipted::Admission { witness, version })
+            }
+        };
+        receipt::verify(&proof, receipted, trust)
+    }
+
+    /// Whether the receipt carried for this statement proves a trusted Member saw it inside
+    /// the session's window.
+    #[must_use]
+    pub fn receipt_holds(&self, clock: &SessionClock) -> bool {
+        self.receipted_at(clock).is_some_and(|at| {
+            validity::verify_strict(self.grant.issued_at, self.grant.expires_at, at).is_ok()
+        })
+    }
+
     #[must_use]
     pub const fn witness(&self) -> SessionWitness {
         SessionWitness {

@@ -7,7 +7,7 @@ use ployz_core::{
     authority::{
         Approver, AuthorityRefusal, Budget, MismatchField, Reach, RuleId, RuleProof,
         ServiceVersion, Signed, SigningPublicKey, SourceBuilt, Timestamp, TrustedKeys, ValueReach,
-        VerifiedBuild, VersionFacts, deploy::Creation, version,
+        VerifiedBuild, VersionBodyDigest, VersionFacts, deploy::Creation, version,
     },
 };
 use ployz_decide::service_floor::{self, Refused, Signature};
@@ -16,7 +16,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::{
     Caller, Checked, ConsumptionLog, Error, FullCaller, LocalMachine, LogUnavailable, RecordOwner,
-    Scope,
+    Scope, consumption::SessionAdmit, session_end::Issuer,
 };
 use crate::docker::ContainerRuntime;
 
@@ -703,15 +703,15 @@ impl LocalMachine {
                 field: MismatchField::SourceBuild,
             }));
         }
-        let trusted = match cluster {
+        let clock = match cluster {
             Some(cluster) if versions.iter().any(Signed::carries_session) => {
-                let clock = self
-                    .approvals
-                    .floor_and_read_session_clock(cluster, Timestamp::now)
-                    .await?;
-                record.trusted_keys().with_session_clock(clock)
+                Some(self.session_clock(&record, cluster, Timestamp::now).await?)
             }
-            _ => record.trusted_keys(),
+            _ => None,
+        };
+        let trusted = match &clock {
+            Some(clock) => record.trusted_keys().with_session_clock(clock.clone()),
+            None => record.trusted_keys(),
         };
         let facts = VersionFacts {
             cluster,
@@ -737,13 +737,35 @@ impl LocalMachine {
                 forget: approved.forget_older,
             })
             .collect();
+        let sessions = (approved.by.iter().enumerate())
+            .filter_map(|(index, approved)| match &approved.by {
+                Approver::Session(held) => Some(SessionAdmit {
+                    index,
+                    issued_at: held.grant.issued_at,
+                    expires_at: held.grant.expires_at,
+                    witness: held.witness(),
+                    version: VersionBodyDigest::from_bytes(approved.body_digest),
+                    receipted: clock
+                        .as_ref()
+                        .is_some_and(|clock| held.receipt_holds(clock)),
+                }),
+                Approver::Signing(_) | Approver::Passkey(_) => None,
+            })
+            .collect();
+        let issuer = Issuer::of(&record, cluster);
         let keys = match self
             .approvals
-            .admit_versions(cluster, service, signatures, Timestamp::now(), admit)
+            .admit_versions(
+                cluster,
+                service,
+                (signatures, sessions),
+                Timestamp::now(),
+                (admit, issuer),
+            )
             .await?
         {
             Ok(keys) => keys,
-            Err(refused) => return Ok(Err(floor_refusal(refused))),
+            Err(refused) => return Ok(Err(refused)),
         };
         tracing::info!(
             kind = %creation.kind,

@@ -1301,8 +1301,19 @@ async fn end(operator: &LocalMachine, grant: &Signed<ployz_core::authority::Sess
     );
 }
 
+async fn admission_receipt(
+    operator: &LocalMachine,
+    version: &Signed<ServiceVersion>,
+) -> ployz_core::VersionsAdmitted {
+    let asked = vec![ployz_core::authority::SessionAdmission::of(version).unwrap()];
+    operator
+        .admitted_versions(ployz_core::AdmittedVersionsRequest { versions: asked })
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
-async fn a_live_admission_never_reopens_an_ended_session() {
+async fn a_live_admission_keeps_a_receipt_and_never_reopens_an_ended_session() {
     let fixture = fixture().await;
     let operator = fixture.machine.clone().at_operator_scope();
     let spec = opening_shared(&fixture);
@@ -1310,44 +1321,170 @@ async fn a_live_admission_never_reopens_an_ended_session() {
     let now = Timestamp::now();
     let grant = session(&fixture, now);
     let versions = [session_version(&fixture, &spec, grant.clone(), now)];
-    let admit = || operator.admit_spec(&wanted, None, &versions, Admit::Record);
-    admit().await.unwrap().unwrap();
-
+    operator
+        .admit_spec(&wanted, None, &versions, Admit::Check)
+        .await
+        .unwrap()
+        .unwrap();
     let [version] = &versions;
-    let asked = vec![ployz_core::authority::SessionAdmission::of(version).unwrap()];
-    assert!(matches!(
-        operator
-            .admitted_versions(ployz_core::AdmittedVersionsRequest { versions: asked })
-            .await,
-        Err(Error::Unavailable(_))
-    ));
+    assert_eq!(
+        admission_receipt(&operator, version).await.admitted,
+        [None],
+        "a check earns no receipt"
+    );
+    let admit = |versions: &[Signed<ServiceVersion>]| {
+        let versions = versions.to_vec();
+        let operator = operator.clone();
+        let wanted = wanted.clone();
+        async move {
+            operator
+                .admit_spec(&wanted, None, &versions, Admit::Record)
+                .await
+        }
+    };
+    admit(&versions).await.unwrap().unwrap();
+
+    let answered = admission_receipt(&operator, version).await;
+    let [Some(admitted)] = answered.admitted.as_slice() else {
+        panic!("{answered:?}");
+    };
+    let trust = answered.trust.expect("a Member answers with its roster");
+    assert_eq!(
+        ployz_core::authority::receipt::verify(
+            &admitted.receipt,
+            ployz_core::authority::Receipted::Admission {
+                witness: ployz_core::authority::SessionWitness::of(version).unwrap(),
+                version: ployz_core::authority::VersionBodyDigest::of_body(&version.body),
+            },
+            &trust,
+        ),
+        Some(admitted.at)
+    );
     end(&operator, &grant).await;
     assert!(matches!(
-        admit().await,
+        admit(&versions).await,
         Err(Error::DeployRefused(AuthorityRefusal::SessionEnded))
     ));
+    let mut carried = version.clone();
+    carried.admission = Some(admitted.receipt);
+    assert!(
+        admit(std::slice::from_ref(&carried))
+            .await
+            .unwrap()
+            .is_some(),
+        "an End keeps what was admitted before it"
+    );
 }
 
 #[tokio::test]
-async fn a_rule_cannot_get_a_session_witness() {
+async fn a_session_version_stands_after_its_session_only_by_its_own_trusted_receipt() {
     let fixture = fixture().await;
-    let mut rule = super::super::rule_grant::tests::rule_for(
-        fixture.cluster,
-        fixture.machine.record().id(),
-        &fixture.signer,
-        &fixture.record,
+    let operator = fixture.machine.clone().at_operator_scope();
+    let spec = opening_shared(&fixture);
+    let wanted = want(&spec);
+    let now = Timestamp::now();
+    let grant = session(&fixture, now);
+    let version = session_version(&fixture, &spec, grant.clone(), now);
+    let sibling = session_version(&fixture, &spec, grant, now.plus(1));
+    let admit = |version: Signed<ServiceVersion>| {
+        let operator = operator.clone();
+        let wanted = wanted.clone();
+        async move {
+            operator
+                .admit_spec(&wanted, None, &[version], Admit::Record)
+                .await
+                .map(|admitted| admitted.is_some())
+        }
+    };
+    assert!(admit(version.clone()).await.unwrap());
+    let [Some(admitted)] = admission_receipt(&operator, &version).await.admitted[..] else {
+        panic!("no receipt");
+    };
+
+    floor_clock(&fixture, now.plus(16 * 60 * 1000)).await;
+    let expired = |result: Result<bool, Error>| {
+        matches!(result, Err(Error::DeployRefused(AuthorityRefusal::Expired)))
+    };
+    assert!(expired(admit(version.clone()).await), "omitted");
+    let mut carried = version.clone();
+    carried.admission = Some(admitted.receipt);
+    assert!(admit(carried.clone()).await.unwrap(), "its own receipt");
+    assert_eq!(
+        admission_receipt(&operator, &version).await.admitted,
+        [Some(admitted)],
+        "a replay leaves the first receipt as it was"
     );
-    rule.signer = SignerKey::Session(ployz_core::authority::OwnSession::Session);
-    rule.issued_at = Timestamp::now();
-    let signed = ployz_core::SessionSigned::Rule(
-        Signed::in_session(&rule, &browser(), session(&fixture, rule.issued_at)).unwrap(),
+    let mut swapped = version.clone();
+    swapped.witness = Some(admitted.receipt);
+    assert!(expired(admit(swapped).await), "under the witness purpose");
+    let mut borrowed = sibling.clone();
+    borrowed.admission = Some(admitted.receipt);
+    assert!(expired(admit(borrowed).await), "on a sibling version");
+    let mut altered = version.clone();
+    let mut bytes = *admitted.receipt.as_bytes();
+    bytes[40] ^= 1;
+    altered.admission = Some(ployz_core::authority::ReceiptProof::from_bytes(bytes));
+    assert!(expired(admit(altered).await), "altered");
+
+    let stranger = ployz_core::authority::Signer::from_seed(&[77; 32]);
+    let record = fixture.machine.record();
+    let mut member = crate::machine::waypost::owner(&record).unwrap();
+    member.waypost_key = ployz_core::WaypostPublicKey(*stranger.public().as_bytes());
+    let installation = ployz_core::authority::Installation {
+        root: record.roster_root().unwrap(),
+        network: record.roster_network().unwrap(),
+        cluster: fixture.cluster,
+    };
+    let mut forged = version.clone();
+    forged.admission = ployz_core::authority::receipt::issue(
+        ployz_core::authority::Receipted::Admission {
+            witness: ployz_core::authority::SessionWitness::of(&version).unwrap(),
+            version: ployz_core::authority::VersionBodyDigest::of_body(&version.body),
+        },
+        installation,
+        &member,
+        &stranger,
+        admitted.at,
     );
-    assert!(matches!(
+    assert!(forged.admission.is_some());
+    assert!(
+        expired(admit(forged).await),
+        "a key outside this Server's roster, such as a removed issuer's, proves nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_live_rule_gets_a_witness_and_a_resend_after_the_session_gets_the_same_one() {
+    let fixture = fixture().await;
+    let signed = |issued_at: Timestamp| {
+        let mut rule = super::super::rule_grant::tests::rule_for(
+            fixture.cluster,
+            fixture.machine.record().id(),
+            &fixture.signer,
+            &fixture.record,
+        );
+        rule.signer = SignerKey::Session(ployz_core::authority::OwnSession::Session);
+        rule.issued_at = issued_at;
+        ployz_core::SessionSigned::Rule(
+            Signed::in_session(&rule, &browser(), session(&fixture, issued_at)).unwrap(),
+        )
+    };
+    let witness = |signed| {
         fixture
             .machine
             .witness_session(ployz_core::WitnessSessionRequest { signed })
-            .await,
-        Err(Error::Unavailable(_))
+    };
+    let now = Timestamp::now();
+    let first = witness(signed(now)).await.unwrap();
+    floor_clock(&fixture, now.plus(16 * 60 * 1000)).await;
+    assert_eq!(
+        witness(signed(now)).await.unwrap(),
+        first,
+        "a lost reply gets the kept receipt, with no new time"
+    );
+    assert!(matches!(
+        witness(signed(now.plus(1))).await,
+        Err(Error::WitnessRefused(AuthorityRefusal::Expired))
     ));
 }
 
