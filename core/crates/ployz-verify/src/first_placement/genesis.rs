@@ -97,7 +97,7 @@ impl Model for Genesis {
             .filter(|a| match self {
                 Self::Signed | Self::AdoptOnA => true,
                 Self::AdoptAnywhere => *a == Disk::Adopted,
-                _ => *a == Disk::Fresh,
+                Self::CensusOnly | Self::UnsignedPrepare | Self::IgnoreTarget => *a == Disk::Fresh,
             })
             .map(|a| State {
                 a,
@@ -142,7 +142,13 @@ impl Model for Genesis {
                 let root = match *disk {
                     Disk::Adopted => InitialRoot::Unstamped,
                     Disk::Fresh => InitialRoot::Missing,
-                    _ => InitialRoot::Matching,
+                    Disk::Forgotten
+                    | Disk::Trashed
+                    | Disk::Unsigned
+                    | Disk::ReplyLost
+                    | Disk::Restarted
+                    | Disk::Reused
+                    | Disk::Replaced => InitialRoot::Matching,
                 };
                 let allowed = match (self, action) {
                     (Self::AdoptAnywhere, _) => true,

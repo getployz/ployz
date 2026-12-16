@@ -4231,7 +4231,7 @@ fn first_copies_planned(
 #[test]
 fn the_approved_first_server_wins_over_free_space_and_a_conflicting_plan_waits() {
     let mut intent = automatic_provisioned_intent();
-    let service = &mut intent.target[0];
+    let service = intent.target.first_mut().expect("provisioned service");
     service.mount_graph = service.mount_graph.with_births(|name| {
         Some(ployz_core::VolumeBirth {
             namespace: intent.namespace.clone(),

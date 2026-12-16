@@ -131,7 +131,7 @@ impl Model for Cp1 {
                 actions.push(ConfirmOffline)
             }
             Boot::Rebooted => actions.extend([RestartL, RetryRunOnL]),
-            _ => {}
+            Boot::Down | Boot::Refused | Boot::Resumed => {}
         }
         if s.forgotten.is_none() {
             actions.push(Forget(C));
@@ -191,7 +191,7 @@ impl Model for Cp1 {
                         end_pass(p, &done)
                     }
                     Record::Passed(_) => s.left.clone(),
-                    _ => return None,
+                    Record::Held(_) | Record::Passing(_) => return None,
                 };
                 let Record::Passed(passed) = ended else {
                     return None;
@@ -269,7 +269,7 @@ impl Model for Cp1 {
                     s.boot = Boot::Refused;
                 }
             }
-            _ => return None,
+            SendReceipt | ConfirmOffline | TakeOnR | WriteOnR => return None,
         }
         Some(s)
     }
