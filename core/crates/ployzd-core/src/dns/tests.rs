@@ -15,8 +15,8 @@ use hickory_server::{
 };
 use ployz_core::{
     Admission, ClusterName, ContainerAddress, ContainerId, ContainerKind, ContainerObservation,
-    ContainerRuntimeObservation, CopyRotation, DeploymentLogId, HealthObservation, KeptNames,
-    MachineId, Namespace, ResolvedServiceSpec, ServiceId, ServiceName, service_containers,
+    ContainerRuntimeObservation, CopyRotation, DeploymentLogId, HealthObservation, MachineId,
+    Namespace, ResolvedServiceSpec, ServiceId, ServiceName, service_containers,
 };
 use serde_json::json;
 use tokio::{
@@ -1013,7 +1013,7 @@ fn only_in_copies_answer() {
 }
 
 #[test]
-fn a_name_that_ran_signed_answers_only_its_signed_copies_in_every_form() {
+fn only_signed_copies_answer_in_every_form() {
     let local = MachineId::parse("a".repeat(32)).unwrap();
     let remote = MachineId::parse("c".repeat(32)).unwrap();
     let id = ServiceId::parse("b".repeat(32)).unwrap();
@@ -1050,12 +1050,8 @@ fn a_name_that_ran_signed_answers_only_its_signed_copies_in_every_form() {
         Some([10, 210, 1, 4]),
     );
     let mut inputs = ProjectionInputs::new(local);
-    inputs.load(Snapshot {
-        observations: vec![signed, free, app],
-        cluster: Some(ClusterName::parse("acme").unwrap()),
-        incomplete: BTreeSet::new(),
-        kept: KeptNames::default(),
-    });
+    inputs.observations = vec![signed, free, app];
+    inputs.cluster = Some(ClusterName::parse("acme").unwrap());
     let projection = inputs.build();
     let caller = Ipv4Addr::new(10, 210, 1, 4);
 
@@ -1084,121 +1080,7 @@ fn a_name_that_ran_signed_answers_only_its_signed_copies_in_every_form() {
 }
 
 #[test]
-fn a_name_stays_kept_after_its_signed_copy_is_gone() {
-    let machine = MachineId::parse("a".repeat(32)).unwrap();
-    let db = ServiceName::parse("db").unwrap();
-    let free = |suffix| {
-        admitted(
-            observation(
-                suffix,
-                &machine,
-                &ServiceId::parse("b".repeat(32)).unwrap(),
-                &db,
-                ContainerKind::ServiceContainer,
-                running(HealthObservation::Healthy),
-                Some([10, 210, 1, suffix]),
-            ),
-            Some(Admission::Free),
-        )
-    };
-
-    // The signed copy disappeared before this observer saw it.
-    let mut kept = KeptNames::default();
-    kept.keep_signed([&admitted(free(1), Some(Admission::Signed))]);
-    let mut from_restriction = ProjectionInputs::new(machine);
-    from_restriction.load(Snapshot {
-        observations: vec![free(2)],
-        cluster: None,
-        incomplete: BTreeSet::new(),
-        kept,
-    });
-    assert_nxdomain(plan(
-        &from_restriction.build(),
-        "db.app.internal.",
-        RecordType::A,
-    ));
-
-    // One that saw the signed copy, then a read with neither it nor the restriction.
-    let mut seen = ProjectionInputs::new(machine);
-    seen.load(Snapshot {
-        observations: vec![observation(
-            1,
-            &machine,
-            &ServiceId::parse("b".repeat(32)).unwrap(),
-            &db,
-            ContainerKind::ServiceContainer,
-            running(HealthObservation::Healthy),
-            Some([10, 210, 1, 1]),
-        )],
-        cluster: None,
-        incomplete: BTreeSet::new(),
-        kept: KeptNames::default(),
-    });
-    seen.load(Snapshot {
-        observations: vec![free(2)],
-        cluster: None,
-        incomplete: BTreeSet::new(),
-        kept: KeptNames::default(),
-    });
-    assert_nxdomain(plan(&seen.build(), "db.app.internal.", RecordType::A));
-}
-
-#[test]
-fn a_route_carried_from_before_a_name_was_kept_drops_its_unsigned_copy() {
-    let machine = MachineId::parse("a".repeat(32)).unwrap();
-    let id = ServiceId::parse("b".repeat(32)).unwrap();
-    let db = ServiceName::parse("db").unwrap();
-    let free = admitted(
-        observation(
-            2,
-            &machine,
-            &id,
-            &db,
-            ContainerKind::ServiceContainer,
-            running(HealthObservation::Healthy),
-            Some([10, 210, 1, 2]),
-        ),
-        Some(Admission::Free),
-    );
-    let mut inputs = ProjectionInputs::new(machine);
-    inputs.load(Snapshot {
-        observations: vec![free.clone()],
-        cluster: None,
-        incomplete: BTreeSet::new(),
-        kept: KeptNames::default(),
-    });
-    assert_eq!(
-        addresses(plan(&inputs.build(), "db.app.internal.", RecordType::A)),
-        vec![Ipv4Addr::new(10, 210, 1, 2)]
-    );
-
-    // The name's restriction lands with a signed copy that isn't serving yet, so no copy the
-    // filter admits is In and the last pass's route would otherwise stand.
-    let mut pending = observation(
-        1,
-        &machine,
-        &id,
-        &db,
-        ContainerKind::ServiceContainer,
-        running(HealthObservation::Starting),
-        Some([10, 210, 1, 1]),
-    );
-    pending
-        .try_update(|parts| parts.rotation = Some(CopyRotation::Pending))
-        .unwrap();
-    let mut kept = KeptNames::default();
-    kept.keep_signed([&pending]);
-    inputs.load(Snapshot {
-        observations: vec![free, pending],
-        cluster: None,
-        incomplete: BTreeSet::new(),
-        kept,
-    });
-    assert_nxdomain(plan(&inputs.build(), "db.app.internal.", RecordType::A));
-}
-
-#[test]
-fn a_name_that_never_ran_signed_answers_unsigned_copies_but_not_by_id() {
+fn an_unsigned_copy_never_answers_even_for_a_name_never_seen_signed() {
     let machine = MachineId::parse("a".repeat(32)).unwrap();
     let id = ServiceId::parse("b".repeat(32)).unwrap();
     let db = ServiceName::parse("db").unwrap();
@@ -1219,17 +1101,153 @@ fn a_name_that_never_ran_signed_answers_unsigned_copies_but_not_by_id() {
     // A copy from a Machine that doesn't report beside one admitted unsigned.
     let projection = unfiltered_projection(&[copy(2, None), copy(3, Some(Admission::Free))]);
 
-    let mut answered = addresses(plan(&projection, "db.app.internal.", RecordType::A));
-    answered.sort();
-    assert_eq!(
-        answered,
-        vec![Ipv4Addr::new(10, 210, 1, 2), Ipv4Addr::new(10, 210, 1, 3)]
+    for name in [
+        "db.app.internal.".to_owned(),
+        "db.internal.".to_owned(),
+        format!("{id}.id.lookup.internal."),
+        format!("db.app.{machine}.machine.internal."),
+    ] {
+        assert_nxdomain(plan(&projection, &name, RecordType::A));
+    }
+}
+
+#[test]
+fn a_route_carried_while_a_signed_copy_is_pending_never_keeps_an_unsigned_one() {
+    let machine = MachineId::parse("a".repeat(32)).unwrap();
+    let id = ServiceId::parse("b".repeat(32)).unwrap();
+    let db = ServiceName::parse("db").unwrap();
+    let free = admitted(
+        observation(
+            2,
+            &machine,
+            &id,
+            &db,
+            ContainerKind::ServiceContainer,
+            running(HealthObservation::Healthy),
+            Some([10, 210, 1, 2]),
+        ),
+        Some(Admission::Free),
     );
-    assert_nxdomain(plan(
-        &projection,
-        &format!("{id}.id.lookup.internal."),
-        RecordType::A,
-    ));
+    let mut inputs = ProjectionInputs::new(machine);
+    inputs.observations = vec![free.clone()];
+    assert_nxdomain(plan(&inputs.build(), "db.app.internal.", RecordType::A));
+
+    let mut pending = observation(
+        1,
+        &machine,
+        &id,
+        &db,
+        ContainerKind::ServiceContainer,
+        running(HealthObservation::Starting),
+        Some([10, 210, 1, 1]),
+    );
+    pending
+        .try_update(|parts| parts.rotation = Some(CopyRotation::Pending))
+        .unwrap();
+    inputs.observations = vec![free, pending];
+    assert_nxdomain(plan(&inputs.build(), "db.app.internal.", RecordType::A));
+}
+
+/// After a restart no route is carried, so a copy whose only path is lost never answers.
+#[test]
+fn a_copy_first_seen_on_a_down_machine_never_answers() {
+    let local = MachineId::parse("a".repeat(32)).unwrap();
+    let remote = MachineId::parse("b".repeat(32)).unwrap();
+    let service = ServiceId::parse("d".repeat(32)).unwrap();
+    let name = ServiceName::parse("api").unwrap();
+    let mut inputs = ProjectionInputs::new(local);
+    inputs.observations = vec![observation(
+        1,
+        &remote,
+        &service,
+        &name,
+        ContainerKind::ServiceContainer,
+        running(HealthObservation::Healthy),
+        Some([10, 210, 2, 2]),
+    )];
+    inputs.reach.update_down(BTreeSet::from([remote]));
+
+    for _ in 0..2 {
+        assert_nxdomain(plan(&inputs.build(), "api.app.internal.", RecordType::A));
+    }
+
+    inputs.reach.update_down(BTreeSet::new());
+    assert_eq!(
+        addresses(plan(&inputs.build(), "api.app.internal.", RecordType::A)),
+        vec![Ipv4Addr::new(10, 210, 2, 2)]
+    );
+}
+
+/// A routed copy that is no longer In keeps answering while a sibling is Pending, but only
+/// at the endpoint it was routed at. The same id reported anywhere else ends the route.
+#[test]
+fn a_reused_container_id_never_inherits_the_route_it_was_carried_on() {
+    let local = MachineId::parse("a".repeat(32)).unwrap();
+    let remote = MachineId::parse("b".repeat(32)).unwrap();
+    let service = ServiceId::parse("d".repeat(32)).unwrap();
+    let name = ServiceName::parse("db").unwrap();
+    let routed = observation(
+        1,
+        &remote,
+        &service,
+        &name,
+        ContainerKind::ServiceContainer,
+        running(HealthObservation::Healthy),
+        Some([10, 210, 2, 2]),
+    );
+    let mut sibling = observation(
+        2,
+        &local,
+        &service,
+        &name,
+        ContainerKind::ServiceContainer,
+        ContainerRuntimeObservation::Created,
+        Some([10, 210, 1, 3]),
+    );
+    sibling
+        .try_update(|parts| parts.rotation = Some(CopyRotation::Pending))
+        .unwrap();
+    let out = |update: &dyn Fn(&mut ployz_core::ContainerObservationParts)| {
+        let mut copy = routed.clone();
+        copy.try_update(|parts| {
+            parts.rotation = Some(CopyRotation::Out);
+            update(parts);
+        })
+        .unwrap();
+        copy
+    };
+    let answers = |copy: ContainerObservation| {
+        let mut inputs = ProjectionInputs::new(local);
+        inputs.observations = vec![routed.clone()];
+        inputs.build();
+        inputs.observations = vec![copy, sibling.clone()];
+        addresses(plan(&inputs.build(), "db.app.internal.", RecordType::A))
+    };
+
+    assert_eq!(answers(out(&|_| {})), vec![Ipv4Addr::new(10, 210, 2, 2)]);
+    for (change, reused) in [
+        ("owner", out(&|parts| parts.machine_id = local)),
+        (
+            "address",
+            out(&|parts| parts.address = Some(ContainerAddress([10, 210, 2, 9].into()))),
+        ),
+        (
+            "service",
+            out(&|parts| parts.resolved_spec.name = ServiceName::parse("web").unwrap()),
+        ),
+        (
+            "service id",
+            out(&|parts| {
+                parts.resolved_spec.service_id = ServiceId::parse("e".repeat(32)).unwrap()
+            }),
+        ),
+        (
+            "admission",
+            out(&|parts| parts.admission = Some(Admission::Free)),
+        ),
+    ] {
+        assert!(answers(reused).is_empty(), "{change}");
+    }
 }
 
 #[tokio::test]
@@ -1360,14 +1378,6 @@ struct ProjectionInputs {
     incomplete: BTreeSet<ContainerId>,
     cluster: Option<ClusterName>,
     reach: Reach,
-    kept: KeptNames,
-}
-
-struct Snapshot {
-    observations: Vec<ContainerObservation>,
-    incomplete: BTreeSet<ContainerId>,
-    cluster: Option<ClusterName>,
-    kept: KeptNames,
 }
 
 impl ProjectionInputs {
@@ -1377,21 +1387,12 @@ impl ProjectionInputs {
             incomplete: BTreeSet::new(),
             cluster: None,
             reach: Reach::new(local_id),
-            kept: KeptNames::default(),
         }
-    }
-
-    fn load(&mut self, snapshot: Snapshot) {
-        self.kept.keep(snapshot.kept);
-        self.kept.keep_signed(&snapshot.observations);
-        self.observations = snapshot.observations;
-        self.incomplete = snapshot.incomplete;
-        self.cluster = snapshot.cluster;
     }
 
     fn table(&mut self) -> Table {
         let containers = service_containers(self.observations.iter().cloned());
-        let pass = self.reach.pass(&containers, &self.incomplete, &self.kept);
+        let pass = self.reach.pass(&containers, &self.incomplete);
         let table = Table::of(&self.observations, &pass.reachable, self.cluster.clone());
         self.reach.keep(pass.routes);
         table

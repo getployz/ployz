@@ -276,9 +276,8 @@ pub(super) fn next_pass(
     incomplete: &BTreeSet<ContainerId>,
     regions: &BTreeMap<MachineId, Region>,
     reach: &crate::reach::Reach,
-    kept: &ployz_core::KeptNames,
 ) -> (ProxyRoutes, IngressProjection) {
-    let pass = reach.pass(containers, incomplete, kept);
+    let pass = reach.pass(containers, incomplete);
     let projection =
         IngressProjection::derive_with_regions(machine, &pass.view, &pass.reachable, regions);
     (pass.routes, projection)

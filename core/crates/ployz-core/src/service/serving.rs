@@ -64,34 +64,66 @@ pub fn serving_containers<'serving>(
 /// The copies one proxy routes, per Qualified Service.
 pub type ProxyRoutes = BTreeMap<QualifiedService, Vec<ServingContainer>>;
 
-/// The carried `routes` without the copies whose rows were deleted.
+/// Only the copies a proxy may route: each one a Machine admitted signed. A door copy
+/// never is one, signed or not. A copy whose Machine doesn't report its admission counts
+/// as not signed.
+#[must_use]
+pub fn signed_view(containers: &[ServiceContainer]) -> Vec<ServiceContainer> {
+    containers
+        .iter()
+        .filter(|container| {
+            let observation = container.as_observation();
+            observation.signed() && !observation.identity().is_ingress_door()
+        })
+        .cloned()
+        .collect()
+}
+
+/// The carried `routes` without each copy `containers` no longer shows at the endpoint
+/// it was routed at.
 ///
-/// A copy neither in `containers` nor among the `incomplete` rows is gone from the
-/// replica. A copy's id is never reused, so it leaves the carried route for good and
-/// a proxy never dials it again. An incomplete row is still carried: its columns can
-/// surface one at a time.
+/// A routed copy stays while `containers` shows its id on the same Machine, under the
+/// same Service, at the same address and ports. One whose id now reads otherwise leaves
+/// for good, so a reused id never inherits a route. A copy neither in `containers` nor
+/// among the `incomplete` rows is gone. An incomplete row is still carried: its columns
+/// can surface one at a time.
 #[must_use]
 pub fn carried_in_view(
     routes: &ProxyRoutes,
     containers: &[ServiceContainer],
     incomplete: &BTreeSet<ContainerId>,
 ) -> ProxyRoutes {
-    let present: BTreeSet<ContainerId> = containers
+    let present: BTreeMap<ContainerId, &ServiceContainer> = containers
         .iter()
-        .map(|container| container.as_observation().container_id)
-        .chain(incomplete.iter().copied())
+        .map(|container| (container.as_observation().container_id, container))
         .collect();
+    let still_there = |routed: &ServingContainer| {
+        let id = routed.as_observation().container_id;
+        match present.get(&id) {
+            Some(container) => same_endpoint(routed, container),
+            None => incomplete.contains(&id),
+        }
+    };
     routes
         .iter()
         .map(|(service, route)| {
             let route = route
                 .iter()
-                .filter(|routed| present.contains(&routed.as_observation().container_id))
+                .filter(|routed| still_there(routed))
                 .cloned()
                 .collect();
             (service.clone(), route)
         })
         .collect()
+}
+
+fn same_endpoint(routed: &ServingContainer, container: &ServiceContainer) -> bool {
+    let (was, is) = (routed.as_observation(), container.as_observation());
+    was.machine_id == is.machine_id
+        && was.identity() == is.identity()
+        && was.service_id() == is.service_id()
+        && is.address == Some(routed.address())
+        && was.resolved_spec.ports == is.resolved_spec.ports
 }
 
 /// What a proxy routes next, for every Service it observes a copy of.
@@ -104,9 +136,9 @@ pub fn carried_in_view(
 /// owner Held, so a stop-first stop withdraws its copy while new copies are
 /// still Pending. It empties once every copy in view is Held or Out. A Service
 /// missing from `current` has never been routed by this proxy, as after a
-/// restart, and routes its Serving Containers on any Machine instead. A Service
-/// with no observed copy has no route, and neither the Ingress Proxy Service nor
-/// its holder ever has one.
+/// restart, and gets no route through a Down Machine: a lost private path never
+/// starts one. A Service with no observed copy has no route, and neither the
+/// Ingress Proxy Service nor its holder ever has one.
 #[must_use]
 pub fn proxy_routes(
     containers: &[ServiceContainer],
@@ -188,14 +220,15 @@ fn next_route(
     is_down: impl Fn(&MachineId) -> bool,
     current: Option<&Vec<ServingContainer>>,
 ) -> Vec<ServingContainer> {
-    let (candidates, on_down): (Vec<_>, Vec<_>) = serving_containers(siblings.iter().copied())
+    let candidates: Vec<_> = serving_containers(siblings.iter().copied())
         .into_iter()
-        .partition(|serving| !is_down(&serving.as_observation().machine_id));
+        .filter(|serving| !is_down(&serving.as_observation().machine_id))
+        .collect();
     if !candidates.is_empty() {
         return candidates;
     }
     let Some(current) = current else {
-        return on_down;
+        return Vec::new();
     };
     let entering = siblings
         .iter()

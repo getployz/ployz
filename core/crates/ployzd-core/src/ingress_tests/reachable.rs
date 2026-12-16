@@ -5,9 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use ployz_core::{
     Admission, ContainerAddress, ContainerId, ContainerKind, ContainerObservation,
     ContainerRuntimeObservation, CopyRotation, DeploymentLogId, HealthObservation, HttpProtocol,
-    IngressHost, KeptNames, Machine, MachineId, MachineName, Namespace, PortPublication,
-    ProxyRoutes, ResolvedServiceSpec, ServiceContainer, WireGuardPublicKey, proxy_routes,
-    service_containers,
+    IngressHost, Machine, MachineId, MachineName, Namespace, PortPublication, ProxyRoutes,
+    ResolvedServiceSpec, ServiceContainer, WireGuardPublicKey, proxy_routes, service_containers,
 };
 use serde_json::json;
 
@@ -71,7 +70,7 @@ pub(super) fn copy(suffix: u8, machine: MachineId, rotation: CopyRotation) -> Co
         stopped: false,
         run: None,
         log_driver: None,
-        admission: None,
+        admission: Some(Admission::Signed),
         replaced_by: None,
         handed_off: None,
     })
@@ -129,14 +128,8 @@ fn pass_beside(
     let mut reach = Reach::new(machine('f'));
     reach.update_down(down.iter().copied().collect());
     reach.keep(routed.clone());
-    let (routes, projection) = next_pass(
-        &local(),
-        &containers,
-        incomplete,
-        &BTreeMap::new(),
-        &reach,
-        &KeptNames::default(),
-    );
+    let (routes, projection) =
+        next_pass(&local(), &containers, incomplete, &BTreeMap::new(), &reach);
     let dialed = projection
         .sites
         .iter()
@@ -360,35 +353,78 @@ fn a_carried_copy_whose_observation_is_deleted_never_comes_back_into_the_route()
 }
 
 #[test]
-fn an_unsigned_copy_of_a_kept_name_publishes_no_hostname_once_its_signed_copies_are_gone() {
-    let mut free = copy(1, machine('a'), CopyRotation::In);
-    free.try_update(|parts| parts.admission = Some(Admission::Free))
-        .unwrap();
-    let mut kept = KeptNames::default();
-    let mut signed = copy(2, machine('b'), CopyRotation::In);
-    signed
-        .try_update(|parts| parts.admission = Some(Admission::Signed))
-        .unwrap();
-    kept.keep_signed([&signed]);
+fn an_unsigned_copy_publishes_no_hostname_and_is_never_acked() {
+    for admission in [None, Some(Admission::Free)] {
+        let mut unsigned = copy(1, machine('a'), CopyRotation::In);
+        unsigned
+            .try_update(|parts| parts.admission = admission)
+            .unwrap();
 
-    let (routes, projection) = next_pass(
-        &local(),
-        &service_containers([free]),
-        &BTreeSet::new(),
-        &BTreeMap::new(),
-        &Reach::new(machine('a')),
-        &kept,
+        let (routes, projection) = next_pass(
+            &local(),
+            &service_containers([unsigned]),
+            &BTreeSet::new(),
+            &BTreeMap::new(),
+            &Reach::new(machine('a')),
+        );
+
+        assert!(routes.is_empty(), "{admission:?} {routes:?}");
+        assert!(acked_copies(&projection, &routes).is_empty());
+        assert!(
+            projection
+                .sites
+                .iter()
+                .all(|site| site.hostname.as_str() != "api.example"),
+            "{admission:?} {:?}",
+            projection.sites
+        );
+    }
+}
+
+#[test]
+fn a_proxy_that_never_routed_a_service_starts_no_route_through_a_down_machine() {
+    let fresh = pass(
+        [copy(1, machine('a'), CopyRotation::In)],
+        &[machine('a')],
+        &ProxyRoutes::new(),
     );
 
-    assert!(routes.is_empty(), "{routes:?}");
-    assert!(
-        projection
-            .sites
-            .iter()
-            .all(|site| site.hostname.as_str() != "api.example"),
-        "{:?}",
-        projection.sites
+    assert_eq!(routed_ids(&fresh.routes), BTreeSet::new());
+    assert_eq!(fresh.dialed, Some(BTreeSet::new()));
+    assert!(fresh.acked.is_empty());
+
+    let still_down = pass(
+        [copy(1, machine('a'), CopyRotation::In)],
+        &[machine('a')],
+        &fresh.routes,
     );
+    assert_eq!(routed_ids(&still_down.routes), BTreeSet::new());
+    assert!(still_down.acked.is_empty());
+}
+
+#[test]
+fn a_carried_copy_whose_id_now_reads_elsewhere_leaves_caddy_and_its_ack() {
+    let entering = copy(2, machine('b'), CopyRotation::Pending);
+    let out = |update: fn(&mut ployz_core::ContainerObservationParts)| {
+        let mut copy = copy(1, machine('a'), CopyRotation::Out);
+        copy.try_update(update).unwrap();
+        copy
+    };
+    let kept = pass([out(|_| {}), entering.clone()], &[], &first_routed());
+    assert_eq!(kept.dialed, Some(BTreeSet::from([1])));
+
+    for reused in [
+        out(|parts| parts.machine_id = machine('c')),
+        out(|parts| parts.address = Some(ContainerAddress([10, 210, 9, 2].into()))),
+        out(|parts| parts.resolved_spec.name = "web".parse().unwrap()),
+        out(|parts| parts.admission = Some(Admission::Free)),
+        out(|parts| parts.resolved_spec.ports.clear()),
+    ] {
+        let next = pass([reused.clone(), entering.clone()], &[], &first_routed());
+        assert_eq!(routed_ids(&next.routes), BTreeSet::new(), "{reused:?}");
+        assert!(next.acked.is_empty(), "{reused:?}");
+        assert_ne!(next.dialed, Some(BTreeSet::from([1])), "{reused:?}");
+    }
 }
 
 /// `next_pass` returns exactly the route [`proxy_routes`] carries, unfiltered, for

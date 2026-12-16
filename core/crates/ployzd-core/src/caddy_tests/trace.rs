@@ -8,8 +8,7 @@ use crate::ingress::{
 use crate::reach::Reach;
 use ployz_core::{
     ContainerKind, ContainerObservation, ContainerRuntimeObservation, CopyRotation,
-    DeploymentLogId, HealthObservation, KeptNames, MachineId, Namespace, labels,
-    service_containers,
+    DeploymentLogId, HealthObservation, MachineId, Namespace, labels, service_containers,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
@@ -46,7 +45,6 @@ fn derive(containers: Vec<ContainerObservation>) -> IngressProjection {
         &BTreeSet::new(),
         &BTreeMap::new(),
         &Reach::new(local.id),
-        &KeptNames::default(),
     )
     .1
 }

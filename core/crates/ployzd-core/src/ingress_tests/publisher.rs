@@ -12,7 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use ployz_core::{
-    ContainerId, ContainerObservation, CopyRotation, HttpProtocol, KeptNames, Machine, Namespace,
+    ContainerId, ContainerObservation, CopyRotation, HttpProtocol, Machine, Namespace,
     PortPublication, QualifiedService, ServiceName, service_containers,
 };
 use ployz_decide::caddy_load::RouteEvidence;
@@ -147,7 +147,7 @@ impl Harness {
         caddies: &[ContainerObservation],
     ) -> std::io::Result<PublishedRoutes> {
         let containers = service_containers(copies);
-        let pass = Reach::new(local.id).pass(&containers, &BTreeSet::new(), &KeptNames::default());
+        let pass = Reach::new(local.id).pass(&containers, &BTreeSet::new());
         self.publisher
             .apply(local, &pass, &BTreeMap::new(), caddies)
             .await

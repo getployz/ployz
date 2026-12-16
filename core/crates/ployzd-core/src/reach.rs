@@ -1,12 +1,12 @@
-//! Which copies of a Service a proxy can reach: the Machines observed Down and the
-//! route kept from the last pass, shared by Internal DNS and the Ingress Proxy so both read one
-//! fallback.
+//! Which copies of a Service a proxy can reach: the Machines whose private path is lost and
+//! the route kept from the last pass, shared by Internal DNS and the Ingress Proxy so both
+//! read one fallback.
 
 use std::collections::BTreeSet;
 
 use ployz_core::{
-    ContainerId, KeptNames, MachineId, ProxyRoutes, ServiceContainer, carried_in_view,
-    proxy_routes, reachable_routes, signed_view,
+    ContainerId, MachineId, ProxyRoutes, ServiceContainer, carried_in_view, proxy_routes,
+    reachable_routes, signed_view,
 };
 
 /// One pass's routes: the route a proxy carries and acks, and the copies a client can reach now.
@@ -19,7 +19,7 @@ pub struct ReachPass {
     pub reachable: ProxyRoutes,
 }
 
-/// The Down Machines and the route a proxy carries between passes.
+/// The Machines whose private path is lost, and the route a proxy carries between passes.
 pub struct Reach {
     local_id: MachineId,
     down: BTreeSet<MachineId>,
@@ -44,28 +44,15 @@ impl Reach {
 
     /// The routes the observed `containers` give, carrying the route kept by [`Self::keep`].
     ///
-    /// `kept` narrows both: a copy it doesn't admit is neither routed now nor carried from
-    /// an earlier pass, so a signed copy that is Pending or on a Down Machine never falls
-    /// back to one. A carried route with only such copies counts as never routed, so its
-    /// signed copies on Down Machines still stand in.
+    /// Only a copy admitted signed is routed now or carried from an earlier pass, so an
+    /// unsigned copy never stands in for a signed one that is Pending or on a Down Machine.
     pub fn pass(
         &self,
         containers: &[ServiceContainer],
         incomplete: &BTreeSet<ContainerId>,
-        kept: &KeptNames,
     ) -> ReachPass {
-        let view = signed_view(containers, kept);
-        let carried: ProxyRoutes = carried_in_view(&self.routed, containers, incomplete)
-            .into_iter()
-            .filter_map(|(service, route)| {
-                let admitted: Vec<_> = route
-                    .iter()
-                    .filter(|serving| kept.admits(serving.as_observation()))
-                    .cloned()
-                    .collect();
-                (route.is_empty() || !admitted.is_empty()).then_some((service, admitted))
-            })
-            .collect();
+        let view = signed_view(containers);
+        let carried = carried_in_view(&self.routed, &view, incomplete);
         let is_down = |machine: &MachineId| self.down.contains(machine);
         let routes = proxy_routes(&view, is_down, &carried);
         let reachable = reachable_routes(
