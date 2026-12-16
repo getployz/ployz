@@ -283,16 +283,21 @@ impl WatchGap {
         use Action::*;
         let mut s = *s;
         for _ in 0..24 {
-            let waiting = |i: usize| s.fetches[i].is_some_and(|f| f.reply == Reply::Waiting);
+            let waiting =
+                |slot: &Option<Fetch>| slot.is_some_and(|fetch| fetch.reply == Reply::Waiting);
             let step = if !s.handler {
                 HandlerUp
             } else if s.member && s.link.is_none() {
                 Reconnect
             } else if s.map != Self::truth(&s) {
                 Deliver
-            } else if let Some(i) = (0..2).find(|&i| s.fetches[i].is_some() && !waiting(i)) {
+            } else if let Some(i) = s
+                .fetches
+                .iter()
+                .position(|slot| slot.is_some() && !waiting(slot))
+            {
                 Receive(i)
-            } else if let Some(i) = (0..2).find(|&i| waiting(i)) {
+            } else if let Some(i) = s.fetches.iter().position(waiting) {
                 Answer(i, true)
             } else {
                 return s;
@@ -403,7 +408,7 @@ impl Model for WatchGap {
                 s.scan = scan;
                 s.edits += 1;
                 if let Some(digest) = scan {
-                    s.scanned[slot(s.key)] |= bit(digest);
+                    *s.scanned.get_mut(slot(s.key))? |= bit(digest);
                 }
             }
             Withdraw => {
@@ -440,7 +445,7 @@ impl Model for WatchGap {
                 self.settle(&mut s);
             }
             Answer(i, complete) => {
-                let fetch = s.fetches[i].as_mut()?;
+                let fetch = s.fetches.get_mut(i)?.as_mut()?;
                 fetch.reply = if s.scan == Some(fetch.asked.digest) {
                     Reply::Scan {
                         key: s.key,
@@ -451,11 +456,11 @@ impl Model for WatchGap {
                 };
             }
             Receive(i) => {
-                let fetch = s.fetches[i].take()?;
+                let fetch = s.fetches.get_mut(i)?.take()?;
                 self.receive(&mut s, fetch);
             }
             Timeout(i) => {
-                s.fetches[i] = None;
+                *s.fetches.get_mut(i)? = None;
                 self.settle(&mut s);
             }
         }
@@ -468,8 +473,11 @@ impl Model for WatchGap {
                 s.held.is_none_or(|h| s.auth == Some(h.key))
             }),
             Property::always(INSPECTED, |_, s: &State| {
-                s.held
-                    .is_none_or(|h| s.scanned[slot(h.key)] & bit(h.digest) != 0)
+                s.held.is_none_or(|h| {
+                    s.scanned
+                        .get(slot(h.key))
+                        .is_some_and(|bits| bits & bit(h.digest) != 0)
+                })
             }),
             Property::always(COMPLETE, |_, s: &State| s.held.is_none_or(|h| h.complete)),
             Property::always(FRESH, |_, s: &State| {
@@ -710,7 +718,7 @@ fn network_progress_alone_never_makes_a_value_current() {
             Receive(0),
         ],
     );
-    let (s, _) = &path[5];
+    let (s, _) = path.get(5).expect("the replacement was delivered");
     assert!(WatchGap::live(s).is_some_and(|e| e.scan == Some(Digest::A)));
     assert_eq!(after(&path, 5), (None, false));
     assert_eq!(after(&path, 8), (held(Key::Old, 2, Digest::A), true));

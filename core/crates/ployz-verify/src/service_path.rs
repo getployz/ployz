@@ -242,9 +242,11 @@ impl ServicePath {
             state.path
         };
         let complete = state.complete || (self.proposes(Mutation::FreshOnStale) && state.rows);
-        match route(complete, path) {
-            Route::Stale if self.proposes(Mutation::UnknownAsDown) => Route::Unreachable,
-            decided => decided,
+        let decided = route(complete, path);
+        if decided == Route::Stale && self.proposes(Mutation::UnknownAsDown) {
+            Route::Unreachable
+        } else {
+            decided
         }
     }
 
