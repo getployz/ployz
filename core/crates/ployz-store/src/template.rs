@@ -72,11 +72,10 @@ template_features! {
     Uuid = "uuid",
     /// An HTTP health check on its own `port`.
     HealthcheckPort = "healthcheck_port",
-    /// A health check timeout over [`SHORT_HEALTHCHECK_MAX`] seconds.
+    /// A health check timeout over 300 seconds.
     LongHealthcheck = "long_healthcheck",
 }
 
-/// The longest health check timeout a template may set without `long_healthcheck`.
 const SHORT_HEALTHCHECK_MAX: u16 = 300;
 
 /// The names in `requires` this release doesn't implement.
