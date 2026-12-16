@@ -41,7 +41,7 @@ async fn forget_restores_only_the_surviving_holder() -> Result<(), Box<dyn std::
     let routes = |i: usize, active: &[usize]| {
         let wg = cluster.wireguard_dump(i).expect("live WireGuard interface");
         assert_eq!(wg.public_key, node(i).public_key.to_string());
-        let mut expected = active.iter().copied().filter(|&j| j != i).map(|j| node(j));
+        let mut expected = active.iter().copied().filter(|&j| j != i).map(&node);
         wg.peers.len() == expected.clone().count()
             && expected.all(|node| {
                 let subnet = node.subnet.to_string();
