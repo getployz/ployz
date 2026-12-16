@@ -29,8 +29,8 @@ ployzd-api = { path = "crates/ployzd-api" }
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
 ts-rs = { version = "12.0.1", features = ["serde-compat", "serde-json-impl", "no-serde-warnings"] }
 wasm-bindgen = "=0.2.127"
-waypost = { git = "https://github.com/nick-potts/waypost", rev = "210ee8f081def1dc132fafdd09498ee2184cd849" }
-waypost-readers = { git = "https://github.com/nick-potts/waypost", rev = "210ee8f081def1dc132fafdd09498ee2184cd849" }
+waypost = { git = "https://github.com/nick-potts/waypost", rev = "4dd29e1edb838d98bca6261785535244eef46bdd" }
+waypost-readers = { git = "https://github.com/nick-potts/waypost", rev = "4dd29e1edb838d98bca6261785535244eef46bdd" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
