@@ -533,16 +533,21 @@ impl Client {
         target: Option<&MachineTarget>,
     ) -> Result<ployz_core::RpcResponse, ConnectError> {
         let routed = self.routed(target).await?;
-        let mut response = routed
+        let answered = routed
             .as_ref()
             .unwrap_or(self)
             .session
-            .answered_once(path, payload, target)
-            .await;
-        if let (Some(route), Err(ConnectError::Rpc(error))) = (&routed, &mut response) {
-            self.release_failed_route(route, error).await;
-        }
-        response
+            .answered_once(path, payload, target);
+        let Some(route) = &routed else {
+            return answered.await;
+        };
+        // Only the error crosses the release, never the far larger response.
+        let mut error = match answered.await {
+            Err(ConnectError::Rpc(error)) => error,
+            response => return response,
+        };
+        self.release_failed_route(route, &mut error).await;
+        Err(ConnectError::Rpc(error))
     }
 
     /// List Docker Volumes on each Machine that invites an RPC.
