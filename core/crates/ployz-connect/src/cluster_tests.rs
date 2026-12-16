@@ -12,18 +12,18 @@ use crate::connect::test_support;
 #[test]
 fn an_unanswered_call_names_the_machine_in_its_deepest_line() {
     let machine = machine_id('a');
-    let lost = ployz_core::target_unanswered_status(&std::io::Error::new(
-        std::io::ErrorKind::TimedOut,
+    let silent = ConnectError::Rpc(crate::transport::TransportError::budget_expired(
         "deadline has elapsed",
     ));
 
-    let error = answered_by(&machine, ConnectError::from(lost));
+    let error = answered_by(&machine, silent);
 
     assert_eq!(error.code, RpcErrorCode::Unavailable);
     assert_eq!(
         error.message,
         format!("Machine {machine} did not answer: deadline has elapsed")
     );
+    assert!(error.timed_out(), "{error:?}");
     assert!(error.cause.is_empty(), "{:?}", error.cause);
     assert!(error.target_unanswered());
     assert_eq!(error.details.get("machine_id"), Some(&json!(machine)));
@@ -735,18 +735,17 @@ async fn a_redial_that_finishes_after_another_clone_is_refused_returns_the_refus
 }
 
 #[test]
-fn an_unanswered_listing_keeps_whether_the_router_could_dial_the_target() {
-    let timed_out = std::io::Error::new(std::io::ErrorKind::TimedOut, "deadline has elapsed");
-    let silent = unanswered_kept(ConnectError::from(ployz_core::target_unanswered_status(
-        &timed_out,
-    )));
+fn an_unanswered_listing_keeps_whether_the_client_could_dial_the_target() {
+    let silent = unanswered_kept(ConnectError::Rpc(
+        crate::transport::TransportError::budget_expired("target Machine RPC timed out"),
+    ));
     assert!(
-        silent.target_unanswered() && !silent.undialed(),
+        silent.target_unanswered() && silent.timed_out() && !silent.undialed(),
         "{silent:?}"
     );
-    let refused = std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "connect refused");
-    let undialed = unanswered_kept(ConnectError::from(ployz_core::target_unreached_status(
-        &refused,
+    let undialed = unanswered_kept(ConnectError::Io(std::io::Error::new(
+        std::io::ErrorKind::ConnectionRefused,
+        "connect refused",
     )));
     assert!(
         undialed.target_unanswered() && undialed.undialed(),

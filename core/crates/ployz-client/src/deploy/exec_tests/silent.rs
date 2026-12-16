@@ -8,9 +8,6 @@ use tonic::{Request, Response, Status};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Silent {
-    Ingest,
-    PeerPull,
-    RegistryPull,
     ClusterDown,
     NeverSettles,
 }
@@ -59,12 +56,6 @@ fn images(image: &str, held: bool) -> MachineImages {
 }
 
 async fn destination_and_holder(image: &'static str, silent: Silent) -> Client {
-    let powered_off = || {
-        ployz_core::target_unanswered_status(&std::io::Error::new(
-            std::io::ErrorKind::TimedOut,
-            "deadline has elapsed",
-        ))
-    };
     // The client enters the destination over SSH: a tag is copied from a peer only there.
     // It holds a route to the holder.
     crate::connect::test_support::fleet_client(
@@ -87,9 +78,6 @@ async fn destination_and_holder(image: &'static str, silent: Silent) -> Client {
                 RpcRequestBody::ListImages(_) => {
                     RpcResponse::from(images(image, target == machine('2')))
                 }
-                RpcRequestBody::EnsureImageIngest(_) if silent == Silent::Ingest => {
-                    return Err(powered_off());
-                }
                 RpcRequestBody::EnsureImageIngest(_) => RpcResponse::from(ImageIngestOpened {
                     destination: ImageIngestDestination {
                         management_address: holder('2').management_address(),
@@ -98,12 +86,6 @@ async fn destination_and_holder(image: &'static str, silent: Silent) -> Client {
                 }),
                 RpcRequestBody::AwaitPeerPullSent(_) => {
                     return Err(Status::unimplemented("an older daemon"));
-                }
-                RpcRequestBody::PullImageFromMachine(_) if silent == Silent::PeerPull => {
-                    return Err(powered_off());
-                }
-                RpcRequestBody::PullImage(_) if silent == Silent::RegistryPull => {
-                    return Err(powered_off());
                 }
                 RpcRequestBody::PullImage(_) if silent == Silent::ClusterDown => {
                     return Err(Status::unavailable("Cluster is not available"));
@@ -123,64 +105,6 @@ async fn destination_and_holder(image: &'static str, silent: Silent) -> Client {
 
 fn silence(machine_id: MachineId, transport: &str) -> String {
     format!("Machine {machine_id} did not answer: {transport}")
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_peer_that_cannot_open_ingest_is_named() {
-    let image = "alpine:3.23.3";
-    let client = destination_and_holder(image, Silent::Ingest).await;
-
-    let error = crate::image::ensure_cluster_image(
-        &client,
-        &crate::image::ImageHolders::default(),
-        &machine('1'),
-        image,
-        ployz_core::PullPolicy::Missing,
-    )
-    .await
-    .unwrap_err();
-
-    assert_eq!(error.code, RpcErrorCode::Unavailable);
-    assert_eq!(error.message, silence(machine('2'), "deadline has elapsed"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_destination_silent_during_a_peer_pull_is_named() {
-    let image = "alpine:3.23.3";
-    let client = destination_and_holder(image, Silent::PeerPull).await;
-
-    let error = crate::image::ensure_cluster_image(
-        &client,
-        &crate::image::ImageHolders::default(),
-        &machine('1'),
-        image,
-        ployz_core::PullPolicy::Missing,
-    )
-    .await
-    .unwrap_err();
-
-    assert_eq!(error.code, RpcErrorCode::Unavailable);
-    assert_eq!(error.message, silence(machine('1'), "deadline has elapsed"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_destination_silent_during_its_registry_pull_is_named() {
-    let client = destination_and_holder("alpine:3.23.3", Silent::RegistryPull).await;
-    let mut service = spec(None, None, None);
-    service.container.pull_policy = ployz_core::PullPolicy::Always;
-
-    let error = DeployOperations::ensure_image(
-        &client,
-        &machine('1'),
-        &service,
-        None,
-        &crate::image::ImageHolders::default(),
-    )
-    .await
-    .unwrap_err();
-
-    assert_eq!(error.code, RpcErrorCode::Unavailable);
-    assert_eq!(error.message, silence(machine('1'), "deadline has elapsed"));
 }
 
 #[tokio::test(start_paused = true)]

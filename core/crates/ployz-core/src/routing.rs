@@ -7,19 +7,12 @@ const RETIRED_TARGET_HEADERS: [&str; 2] = ["machines", "machines-bin"];
 
 pub const ONE_TARGET_HEADER: &str = "machine";
 pub const ONE_TARGET_BINARY_HEADER: &str = "machine-bin";
-/// Marks a request that entered the mesh through the Ployz Cloud management tunnel.
-///
-/// The entry Machine sets it and forwarding keeps it, so the target Machine can apply
-/// Cloud's restrictions even though it never sees the tunnel. It grants no authority.
+/// Marks a request that came in through the Ployz Cloud management tunnel. The Machine's
+/// edge sets it so the call is held to Cloud's restrictions. It grants no authority.
 pub const CLOUD_ROUTED_HEADER: &str = "ployz-cloud-routed";
-/// Marks a request from an `Operator` Management Client. The entry Machine sets it
-/// from the caller's slot and forwarding keeps it, so the target refuses what the
-/// entry would. Like [`CLOUD_ROUTED_HEADER`] it only ever narrows.
+/// Marks a request from an `Operator` Management Client. The Machine's edge sets it from
+/// the caller's slot. Like [`CLOUD_ROUTED_HEADER`] it only ever narrows.
 pub const OPERATOR_SCOPE_HEADER: &str = "ployz-operator-scope";
-/// Marks a `SetDevice` call the entry Machine took on its own local socket at Full scope,
-/// as it forwards it over the mesh. A target takes it at Full scope only from a mesh peer
-/// and never with [`CLOUD_ROUTED_HEADER`]; every other ingress drops it.
-pub const LOCAL_RELAY_HEADER: &str = "ployz-local-relay";
 pub const CLIENT_USER_AGENT: &str = concat!("ployz/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Clone, Debug, Eq, PartialEq)]

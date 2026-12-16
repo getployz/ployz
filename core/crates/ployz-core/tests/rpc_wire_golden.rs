@@ -362,8 +362,6 @@ fn the_error_model_keeps_its_wire_text_and_retry_table() {
         "Server lc-3 needs a newer Ployz. It cannot serve ployz.x.v1."
     );
 
-    assert_eq!(ployz_core::TARGET_UNANSWERED_KEY, "ployz-target-unanswered");
-    assert_eq!(ployz_core::TARGET_UNREACHED_KEY, "ployz-target-unreached");
     assert_eq!(ployz_core::NO_SUCH_SERVER_REASON, "no_such_server");
     assert_eq!(ployz_core::DEPARTING_KEY, "departing");
     assert_eq!(
@@ -412,33 +410,6 @@ fn status_helpers_keep_their_details_wire() {
     assert_eq!(
         ployz_core::status_details(hinted.details()),
         Some(json!({ "next": ["ployz status"] }))
-    );
-
-    let unanswered = ployz_core::target_unanswered_status(&wrapped);
-    assert_eq!(unanswered.code(), tonic::Code::Unavailable);
-    assert_eq!(
-        unanswered
-            .metadata()
-            .get(ployz_core::TARGET_UNANSWERED_KEY)
-            .unwrap(),
-        "1"
-    );
-    let unreached = ployz_core::target_unreached_status(&wrapped);
-    assert_eq!(
-        unreached
-            .metadata()
-            .get(ployz_core::TARGET_UNREACHED_KEY)
-            .unwrap(),
-        "1"
-    );
-    let dropped = ployz_core::large_packets_dropped_status(unanswered, "mtu".into());
-    assert_eq!(
-        ployz_core::status_details(dropped.details()),
-        Some(json!({ "reason": "large_packets_dropped" }))
-    );
-    assert_eq!(
-        ployz_core::status_causes(dropped.details()),
-        Some(vec!["disk".to_owned(), "mtu".to_owned()])
     );
 }
 

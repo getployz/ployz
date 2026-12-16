@@ -481,27 +481,6 @@ async fn a_refusal_after_a_lost_reply_still_says_the_create_may_have_happened() 
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_refusal_after_a_silence_still_says_the_create_may_have_happened() {
-    let machine = machine('1');
-    let silent = crate::cluster::answered_by(
-        &machine,
-        crate::connect::ConnectError::from(ployz_core::target_unanswered_status(
-            &std::io::Error::other("connection reset"),
-        )),
-    );
-    assert!(silent.target_unanswered(), "{silent:?}");
-    for refusal in refusals(machine) {
-        for refused in [Refused::OnRedial, Refused::AtTheGate] {
-            let error = refused_after(machine, silent.clone(), &refusal, refused).await;
-            assert!(
-                still_may_have_happened(&error, &refusal, machine),
-                "{refused:?}: {error:?}"
-            );
-        }
-    }
-}
-
 fn resent(machine: MachineId, id: &ContainerId) -> [Step; 2] {
     [
         failed_unavailable(

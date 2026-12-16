@@ -1,4 +1,4 @@
-use ployz_core::{CLOUD_ROUTED_HEADER, LOCAL_RELAY_HEADER, OPERATOR_SCOPE_HEADER, Rpc, op};
+use ployz_core::{CLOUD_ROUTED_HEADER, OPERATOR_SCOPE_HEADER, Rpc, op};
 use tonic::{body::Body, codegen::http};
 
 use super::refuse_local;
@@ -32,9 +32,10 @@ fn full(request: &http::Request<Body>) -> bool {
 /// lifts nothing now: a mesh caller that sends it stays an Operator.
 #[test]
 fn a_relay_mark_lifts_nothing() {
+    const RETIRED_RELAY_MARK: &str = "ployz-local-relay";
     for marks in [
-        &[LOCAL_RELAY_HEADER][..],
-        &[LOCAL_RELAY_HEADER, CLOUD_ROUTED_HEADER],
+        &[RETIRED_RELAY_MARK][..],
+        &[RETIRED_RELAY_MARK, CLOUD_ROUTED_HEADER],
     ] {
         let mut relayed = request(op::SetDevice::PATH, false, marks);
         let refused = refuse_local(&mut relayed).expect("a mesh SetDevice is refused");

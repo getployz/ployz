@@ -305,7 +305,7 @@ impl Session {
     }
 
     /// Send `payload` on this Session's own channel. `target` only names the Machine in a
-    /// refusal: the request carries no target, so no daemon forwards it.
+    /// refusal: the request carries no target.
     pub(super) async fn answered_once(
         &self,
         path: &'static str,

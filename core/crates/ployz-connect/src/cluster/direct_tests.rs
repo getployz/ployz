@@ -42,7 +42,7 @@ enum Answer {
 }
 
 /// Every call a fake Machine got after its confirmation: which Machine, and whether the
-/// request named a target for it to forward to.
+/// request still named a target, which a direct call never does.
 type Log = Arc<Mutex<Vec<(MachineId, bool)>>>;
 
 /// Fake Machines dialled by the Machine ID their connection names, counting each dial.
@@ -296,4 +296,34 @@ async fn an_unrouted_server_is_never_read_as_dead() {
         "{reply:?}"
     );
     assert!(!matches!(reply, Ok(Reply::Dead)));
+}
+
+/// A stream to a Server this client can't reach fails as a missing route or dial does,
+/// `Unavailable` and never reached, while a Server that shows the wrong identity is denied.
+#[tokio::test]
+async fn a_stream_with_no_route_is_unavailable_and_a_denial_stays_denied() {
+    let (a, b, c, d) = (id('a'), id('b'), id('c'), id('d'));
+    let (fleet, log) = fleet(&[(a, Answer::Lists), (c, Answer::Lists)], &[(c, d)]).await;
+    let client = client(&fleet, a, &[c]).await;
+    let stream = |target: MachineId| {
+        let client = client.clone();
+        async move {
+            client
+                .runtime_changes(
+                    ployz_core::RuntimeChangesRequest::default(),
+                    Some(&MachineTarget::from(&target)),
+                )
+                .await
+                .map(drop)
+                .unwrap_err()
+        }
+    };
+
+    let unrouted = stream(b).await;
+    assert_eq!(unrouted.code, RpcErrorCode::Unavailable, "{unrouted:?}");
+    assert!(unrouted.never_reached(), "{unrouted:?}");
+
+    let swapped = stream(c).await;
+    assert_eq!(swapped.code, RpcErrorCode::Unauthenticated, "{swapped:?}");
+    assert!(log.lock().unwrap().is_empty(), "nothing was sent");
 }

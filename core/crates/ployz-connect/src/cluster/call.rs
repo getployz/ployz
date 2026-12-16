@@ -14,9 +14,7 @@ use tokio::time::Instant;
 use super::Client;
 use crate::{
     setup_retry::{self, Expected},
-    transport::{
-        ConnectError, TransportError, UNARY_RETRY_DELAYS, keep_lost_call, keep_target_reply,
-    },
+    transport::{ConnectError, TransportError, UNARY_RETRY_DELAYS, keep_lost_call},
 };
 
 /// What a call site lets the engine send again.
@@ -378,7 +376,7 @@ impl Client {
         let mut delays = UNARY_RETRY_DELAYS.iter().copied();
         let mut redial = false;
         // A reply on an earlier attempt means the target was not silent throughout.
-        let mut reply: Option<ConnectError> = None;
+        let mut replied = false;
         // An earlier attempt that went out and lost its answer may have been done.
         let mut lost: Option<ConnectError> = None;
         loop {
@@ -389,17 +387,14 @@ impl Client {
                 Ok(response) => return Ok(response),
                 Err(error) => error,
             };
-            // The entry's router made this failure, so the channel to the entry works.
-            let entry_answered = error.routed_by_entry();
             if error.timed_out() {
-                return Err(match (error, &reply) {
-                    (ConnectError::Rpc(timeout), Some(_)) => {
+                return Err(match error {
+                    ConnectError::Rpc(timeout) if replied => {
                         ConnectError::Rpc(timeout.after_a_reply())
                     }
-                    (error, _) => error,
+                    error => error,
                 });
             }
-            let error = keep_target_reply(&mut reply, error);
             if error.retry() != Retry::Now {
                 return Err(keep_lost_call(lost, error));
             }
@@ -412,11 +407,11 @@ impl Client {
                 return Err(keep_lost_call(lost, error));
             }
             tokio::time::sleep(delay).await;
-            redial = !entry_answered;
+            redial = true;
             if error.target_replied() {
                 // The target answered after the loss: that answer is the news now.
                 lost = None;
-                reply = Some(error);
+                replied = true;
             } else if error.unreplied() {
                 lost = Some(error);
             }

@@ -827,9 +827,8 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
             error_chain::rpc_error(RpcErrorCode::Internal, &error)
                 .with_details(json!({ "answer": UNREADABLE_ANSWER }))
         }
-        error @ (ConnectError::Attempt(_)
-        | ConnectError::Exhausted(_)
-        | ConnectError::EntryNotReady
+        // The dial failed before the call went out.
+        error @ (ConnectError::EntryNotReady
         | ConnectError::SshSessionsInUse
         | ConnectError::Io(_)
         | ConnectError::Dial(_)) => {
@@ -838,6 +837,18 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
                 .with_causes(failure.cause)
                 .undialed_target()
                 .unreached()
+        }
+        // No reply, but the call may have gone out: a setup wait can run out after an
+        // earlier attempt sent, and a redial can fail after it.
+        error @ (ConnectError::Attempt(_) | ConnectError::Exhausted(_)) => {
+            let failure = error_chain::rpc_error(RpcErrorCode::Unavailable, &error);
+            match last_reply(error) {
+                Some(last) => rpc_error(last)
+                    .with_message(failure.message)
+                    .with_causes(failure.cause),
+                None => RpcError::unanswered_target(failure.code, failure.message)
+                    .with_causes(failure.cause),
+            }
         }
         error @ (ConnectError::MissingMachineDetails
         | ConnectError::SshClientMissing
@@ -852,6 +863,27 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
         | ConnectError::AllFailed { .. }
         | ConnectError::Codec(_)
         | ConnectError::Value(_)) => error_chain::rpc_error(RpcErrorCode::Internal, &error),
+    }
+}
+
+/// The reply that ended a setup wait, when nothing was still in flight: the target
+/// answered, so its answer stands.
+fn last_reply(error: ConnectError) -> Option<ConnectError> {
+    let ConnectError::Exhausted(exhausted) = error else {
+        return None;
+    };
+    match *exhausted
+        .downcast::<crate::setup_retry::Error<ConnectError>>()
+        .ok()?
+    {
+        crate::setup_retry::Error::Exhausted {
+            last: Some(last),
+            in_flight: false,
+            ..
+        } if last.target_replied() || matches!(last, ConnectError::Remote(_)) => Some(last),
+        crate::setup_retry::Error::Exhausted { .. } | crate::setup_retry::Error::Permanent(_) => {
+            None
+        }
     }
 }
 
@@ -1279,7 +1311,6 @@ pub struct Facts {
     pub retry: Retry,
     pub unreachable: bool,
     pub unreached: bool,
-    pub routed_by_entry: bool,
     pub target_unanswered: bool,
     pub target_replied: bool,
     pub unreplied: bool,
@@ -1302,17 +1333,23 @@ impl ConnectError {
             retry: Retry::Never,
             unreachable: false,
             unreached: false,
-            routed_by_entry: false,
             target_unanswered: false,
             target_replied: false,
             unreplied: false,
             target_unreached: false,
         };
         match self {
-            Self::Attempt(_) | Self::Exhausted(_) | Self::Dial(_) => Facts {
+            Self::Attempt(_) | Self::Exhausted(_) => Facts {
                 retry: Retry::Now,
                 unreachable: true,
                 unreached: true,
+                ..none
+            },
+            Self::Dial(_) => Facts {
+                retry: Retry::Now,
+                unreachable: true,
+                unreached: true,
+                target_unreached: true,
                 ..none
             },
             Self::Join(_) => Facts {
@@ -1327,6 +1364,7 @@ impl ConnectError {
                 },
                 unreachable: true,
                 unreached: true,
+                target_unreached: true,
                 ..none
             },
             Self::SshProbe { failure, .. } => Facts {
@@ -1344,12 +1382,14 @@ impl ConnectError {
                 retry: Retry::Now,
                 unreachable: true,
                 unreached: true,
+                target_unreached: true,
                 ..none
             },
             Self::EntryNotReady => Facts {
                 retry: Retry::AfterRestart,
                 unreachable: true,
                 unreached: true,
+                target_unreached: true,
                 ..none
             },
             Self::AllFailed { retry, reached, .. } => Facts {
@@ -1433,16 +1473,8 @@ impl ConnectError {
         self.facts().unreached
     }
 
-    /// The entry's router made this status for a target that didn't answer, and it came back
-    /// over a working channel: the entry itself answered.
-    #[must_use]
-    pub fn routed_by_entry(&self) -> bool {
-        self.facts().routed_by_entry
-    }
-
-    /// The read's whole budget ran out without a reply, or the entry's router could not
-    /// get one from the target. A status a daemon sent, or a failure reaching the entry,
-    /// says nothing about whether the target lives.
+    /// The read's whole budget ran out without a reply. A status a daemon sent, or a
+    /// failed dial, says nothing about whether the target lives.
     #[must_use]
     pub fn target_unanswered(&self) -> bool {
         self.facts().target_unanswered
@@ -1469,38 +1501,26 @@ impl ConnectError {
         self.facts().target_replied
     }
 
-    /// The call went out and no status came back: the client's connection dropped, its
-    /// deadline elapsed, or the entry's router heard nothing from the target. Whether the
-    /// target acted on it is unknown.
+    /// The call went out and no status came back: the client's connection dropped or its
+    /// deadline elapsed. Whether the target acted on it is unknown.
     #[must_use]
     pub fn unreplied(&self) -> bool {
         self.facts().unreplied
     }
 
-    /// The entry's router said its path to the target drops large packets.
+    /// The status names large packets dropped on its path. No Server sends it to a direct call.
     pub fn large_packets_dropped(&self) -> bool {
         matches!(self, Self::Rpc(error)
             if error.details.get("reason").and_then(Value::as_str)
                 == Some(ployz_core::LARGE_PACKETS_DROPPED_REASON))
     }
 
-    /// The entry's router could not dial the target, so the target never got the call.
-    /// An entry Machine too old to say so leaves this false.
+    /// This client's dial to the target failed before the call went out, so the target never
+    /// got it. A connection attempt or setup wait that ran out is not one: either may
+    /// follow an earlier send.
     #[must_use]
     pub fn target_unreached(&self) -> bool {
         self.facts().target_unreached
-    }
-}
-
-/// A target that replied on an earlier attempt was not silent: its reply stands in for a
-/// later silence. The caller stores only failures where `target_replied` holds.
-pub fn keep_target_reply(reply: &mut Option<ConnectError>, error: ConnectError) -> ConnectError {
-    match reply.take() {
-        Some(earlier) if error.target_unanswered() => earlier,
-        kept => {
-            *reply = kept;
-            error
-        }
     }
 }
 
@@ -1537,17 +1557,6 @@ enum Origin {
     SessionClosed,
 }
 
-/// What the entry's router marked a status with.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Routed {
-    /// The target did not answer.
-    Unanswered,
-    /// The router's dial to the target failed, so the target never got the call. It rides
-    /// on an unanswered status, and is never read off a local failure, whose metadata may
-    /// be headers that came back before the stream broke.
-    Unreached,
-}
-
 /// A gRPC transport failure. Display is the status message, not Status Debug.
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 #[error("{message}")]
@@ -1558,8 +1567,6 @@ pub struct TransportError {
     /// Worth retrying as a silence: the client produced this status, or it is Cancelled.
     unanswered: bool,
     origin: Origin,
-    /// What the entry's router marked this status with, if it did.
-    routed: Option<Routed>,
     /// The client's own deadline for the whole call elapsed.
     budget_expired: bool,
     stalled: Option<ployz_core::Stalled>,
@@ -1589,17 +1596,16 @@ impl TransportError {
         !(self.unanswered
             || self.origin != Origin::Remote
             || self.budget_expired
-            || self.routed.is_some()
             || self.message.is_empty()
             || !self.detailed)
     }
 
     /// The call's path to its target went away: the client's connection or stream broke, the
-    /// call was cancelled, its session closed, or the entry marked the target silent or unreached.
-    /// A status tonic or the daemon made, such as a decode failure, is not one.
+    /// call was cancelled, or its session closed. A status tonic or the daemon made, such as
+    /// a decode failure, is not one.
     #[must_use]
     pub fn connection_lost(&self) -> bool {
-        self.unanswered || self.origin == Origin::SessionClosed || self.routed.is_some()
+        self.unanswered || self.origin == Origin::SessionClosed
     }
 
     fn is_local(&self) -> bool {
@@ -1607,7 +1613,7 @@ impl TransportError {
     }
 
     fn facts(&self) -> Facts {
-        let unreplied = self.unanswered || self.budget_expired || self.routed.is_some();
+        let unreplied = self.unanswered || self.budget_expired;
         Facts {
             retry: match rpc_error_code(self.code).retry() {
                 // A restarting daemon drops the connection without answering.
@@ -1616,21 +1622,27 @@ impl TransportError {
             },
             unreachable: self.is_unavailable(),
             unreached: self.is_local() || self.budget_expired,
-            routed_by_entry: self.routed.is_some() && self.origin == Origin::Remote,
-            target_unanswered: (self.budget_expired && !self.answered_earlier)
-                || self.routed.is_some(),
+            target_unanswered: self.budget_expired && !self.answered_earlier,
             target_replied: self.origin != Origin::SessionClosed && !unreplied,
             unreplied,
-            target_unreached: self.routed == Some(Routed::Unreached),
+            target_unreached: false,
         }
     }
 
-    /// `error`, which ended the client before the stream opened, as [`rpc_error`] gives it.
+    /// `error`, which ended the client before the stream opened, as [`rpc_error`] gives it:
+    /// a missing route or failed dial stays `Unavailable` with its marks, and anything
+    /// else, such as a refused client, is `Unauthenticated`.
     #[must_use]
     pub fn client_ended(error: ConnectError) -> Self {
-        let status = tonic::Status::unauthenticated(error.to_string());
+        let message = error.to_string();
+        let error = rpc_error(error);
+        let status = if error.code == RpcErrorCode::Unavailable {
+            tonic::Status::unavailable(message)
+        } else {
+            tonic::Status::unauthenticated(message)
+        };
         Self {
-            details: rpc_error(error).details,
+            details: error.details,
             ..Self::from(status)
         }
     }
@@ -1776,15 +1788,6 @@ impl From<tonic::Status> for TransportError {
             }
             None => sent.and_then(ployz_core::error_chain::JoinedChain::of),
         };
-        // Tonic merges the response headers into a local failure's metadata.
-        let marked = |key| status.metadata().contains_key(key);
-        let routed = if !local && marked(ployz_core::TARGET_UNREACHED_KEY) {
-            Some(Routed::Unreached)
-        } else if marked(ployz_core::TARGET_UNANSWERED_KEY) {
-            Some(Routed::Unanswered)
-        } else {
-            None
-        };
         Self {
             unanswered,
             origin: if session_closed {
@@ -1797,7 +1800,6 @@ impl From<tonic::Status> for TransportError {
             budget_expired: false,
             stalled: None,
             answered_earlier: false,
-            routed,
             detailed: !status.details().is_empty(),
             cause,
             code: status.code(),

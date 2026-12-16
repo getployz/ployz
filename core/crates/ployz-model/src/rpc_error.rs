@@ -227,8 +227,8 @@ impl RpcError {
         self.mark(&Unreached)
     }
 
-    /// `self`, an [`Self::unanswered_target`] error from a router that couldn't dial the
-    /// target, so only small packets went its way. Read back by [`Self::undialed`].
+    /// `self`, an [`Self::unanswered_target`] error from a caller whose dial to the target
+    /// failed before the call went out. Read back by [`Self::undialed`].
     #[must_use]
     pub fn undialed_target(self) -> Self {
         self.mark(&Undialed)
@@ -266,7 +266,7 @@ impl RpcError {
         self.marked::<TimedOut>().is_some()
     }
 
-    /// Whether the router couldn't dial the unanswered target.
+    /// Whether the caller's dial to the unanswered target failed before the call went out.
     #[must_use]
     pub fn undialed(&self) -> bool {
         self.marked::<Undialed>().is_some()
@@ -463,10 +463,6 @@ impl fmt::Display for CapabilityRefusal {
     }
 }
 
-/// Metadata an entry Machine's router puts on a status it made because the target
-/// Machine did not answer the forwarded call. A status the target sent never has it.
-pub const TARGET_UNANSWERED_KEY: &str = "ployz-target-unanswered";
-
 const TARGET_UNANSWERED_REASON: &str = "target_unanswered";
 /// The `reason` an entry Machine's routing gives its not-found refusal of a Machine
 /// Target it does not list, beside the `targets` it looked up. Read back by
@@ -532,64 +528,9 @@ impl Unheard {
     }
 }
 
-/// [`caused_status`] as `Unavailable`, marked [`TARGET_UNANSWERED_KEY`].
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn target_unanswered_status(error: &(dyn std::error::Error + 'static)) -> tonic::Status {
-    let mut status = caused_status(tonic::Code::Unavailable, error);
-    status.metadata_mut().insert(
-        TARGET_UNANSWERED_KEY,
-        tonic::metadata::MetadataValue::from_static("1"),
-    );
-    status
-}
-
-/// Metadata an entry Machine's router adds to a [`TARGET_UNANSWERED_KEY`] status when its
-/// dial to the target failed, so the target never got the call. Its absence says nothing.
-pub const TARGET_UNREACHED_KEY: &str = "ployz-target-unreached";
-
-/// [`target_unanswered_status`], also marked [`TARGET_UNREACHED_KEY`].
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn target_unreached_status(error: &(dyn std::error::Error + 'static)) -> tonic::Status {
-    let mut status = target_unanswered_status(error);
-    status.metadata_mut().insert(
-        TARGET_UNREACHED_KEY,
-        tonic::metadata::MetadataValue::from_static("1"),
-    );
-    status
-}
-
-/// The `reason` an entry Machine's router puts in the details of a status it made for a
-/// target that did not answer, when its own path probes found that large packets to that
-/// target are dropped. Read back by `ConnectError::large_packets_dropped` in the CLI.
+/// The `reason` an older entry Machine put in the details of a status for a target whose
+/// path dropped large packets. Read back by `ConnectError::large_packets_dropped`.
 pub const LARGE_PACKETS_DROPPED_REASON: &str = "large_packets_dropped";
-
-/// `status`, a router's [`target_unanswered_status`], marked
-/// [`LARGE_PACKETS_DROPPED_REASON`] with `sentence` as its deepest cause. Code, message
-/// and metadata stay.
-#[cfg(not(target_arch = "wasm32"))]
-#[must_use]
-pub fn large_packets_dropped_status(status: tonic::Status, sentence: String) -> tonic::Status {
-    let mut details = match serde_json::from_slice::<Value>(status.details()) {
-        Ok(Value::Object(details)) => details,
-        _ => serde_json::Map::new(),
-    };
-    details.insert("reason".into(), LARGE_PACKETS_DROPPED_REASON.into());
-    match details.get_mut(STATUS_CAUSE) {
-        Some(Value::Array(causes)) => causes.push(sentence.into()),
-        _ => {
-            details.insert(STATUS_CAUSE.into(), Value::Array(vec![sentence.into()]));
-        }
-    }
-    let details = serde_json::to_vec(&details).expect("a JSON object serializes");
-    tonic::Status::with_details_and_metadata(
-        status.code(),
-        status.message(),
-        details.into(),
-        status.metadata().clone(),
-    )
-}
 
 /// A gRPC status with `error`'s own sentence as the message and its sources in
 /// the details as `{"cause": [...]}`, read back by [`status_causes`].

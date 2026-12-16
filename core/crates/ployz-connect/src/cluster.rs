@@ -1107,7 +1107,7 @@ impl Client {
     }
 }
 
-/// A call the router or this client's own deadline shows went unanswered names the
+/// A call this client's own deadline shows went unanswered names the
 /// Machine in the deepest line, which is the one progress shows. Every other error
 /// keeps its own words.
 #[must_use]
@@ -1131,7 +1131,7 @@ pub fn answered_by(machine_id: &MachineId, error: ConnectError) -> RpcError {
     }
     // Named in the details too, as a lost reply is, so a refusal after it can still say
     // which Machine may have done the call.
-    let (timed_out, stalled) = (error.timed_out(), error.stalled());
+    let stalled = error.stalled();
     let mut silent = match stalled {
         Some(stalled) => {
             let error = rpc_error(error);
@@ -1142,8 +1142,7 @@ pub fn answered_by(machine_id: &MachineId, error: ConnectError) -> RpcError {
             .with_causes(error.cause)
             .stalled_call(stalled.0)
         }
-        None if timed_out => unanswered_by(machine_id, rpc_error(error)).timed_out_call(),
-        None => unanswered_by(machine_id, rpc_error(error)),
+        None => unanswered_by(machine_id, rpc_error(error)).timed_out_call(),
     };
     if let serde_json::Value::Object(details) = &mut silent.details {
         details.insert("machine_id".into(), machine_id.to_string().into());
@@ -1920,23 +1919,19 @@ fn only_this_namespace_from(
         .collect())
 }
 
-/// [`rpc_error`] in its own words, marked unanswered when the router or this client's
-/// deadline shows the target never answered, and undialed as well when the router
-/// couldn't dial it.
+/// [`rpc_error`] in its own words, marked unanswered when this client's deadline shows
+/// the target never answered.
 #[must_use]
 pub fn unanswered_kept(error: ConnectError) -> RpcError {
     if !error.target_unanswered() {
         return rpc_error(error);
     }
-    let (unreached, timed_out, stalled) =
-        (error.target_unreached(), error.timed_out(), error.stalled());
+    let stalled = error.stalled();
     let error = rpc_error(error);
     let kept = RpcError::unanswered_target(error.code, error.message).with_causes(error.cause);
-    match (unreached, stalled, timed_out) {
-        (true, _, _) => kept.undialed_target(),
-        (false, Some(ployz_core::Stalled(step)), _) => kept.stalled_call(step),
-        (false, None, true) => kept.timed_out_call(),
-        (false, None, false) => kept,
+    match stalled {
+        Some(ployz_core::Stalled(step)) => kept.stalled_call(step),
+        None => kept.timed_out_call(),
     }
 }
 
