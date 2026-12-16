@@ -11,7 +11,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::Stream;
 use ployz_core::{
     Heard, MachineId, MachineRow, MembershipObservation, OpaquePayload, ROWS_PAGE_BYTES, Row,
-    RowKind, RowOp, RuntimeChangesRequest, RuntimeRows,
+    RowKind, RowOp, RowsError, RuntimeChangesRequest, RuntimeRows,
 };
 use tokio::sync::{mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
@@ -22,6 +22,9 @@ use crate::{
     owners::{MachineView, ViewedMachines},
     runtime_probe,
 };
+
+/// How long one delivery, every message of it, may wait on its reader.
+const DELIVERY_DEADLINE: Duration = Duration::from_secs(30);
 
 pub type RuntimeChangesStream = Pin<Box<dyn Stream<Item = Result<OpaquePayload, Status>> + Send>>;
 
@@ -79,8 +82,11 @@ impl RuntimeChanges {
             tokio::select! {
                 () = sender.closed() => {}
                 result = feed(&producer, records, request, &sender) => {
+                    // A reader that stopped taking messages must not hold this task, and
+                    // the producer with it, past one more deadline.
                     if let Err(status) = result {
-                        let _ = sender.send(Err(status)).await;
+                        let _ = tokio::time::timeout(DELIVERY_DEADLINE, sender.send(Err(status)))
+                            .await;
                     }
                 }
             }
@@ -222,8 +228,20 @@ async fn feed(
                     request,
                     ROWS_PAGE_BYTES,
                 )
-                .map_err(|error| Status::internal(error.to_string()))?;
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+                .map_err(|error| match error {
+                    RowsError::TooLarge { .. } => Status::resource_exhausted(error.to_string()),
+                    RowsError::RowsBeforeSnapshot | RowsError::ReadyWithoutSnapshot => {
+                        Status::internal(error.to_string())
+                    }
+                })?;
+            // One deadline covers the whole delivery: it starts once the sample is cut
+            // into messages and bounds the wait for channel room before each of them,
+            // `Snapshot` through `Ready` included. Room comes only as the reader takes
+            // messages, so a reader that stalls mid-delivery ends the stream within
+            // DELIVERY_DEADLINE, and it keeps the rows it showed before the `Snapshot`.
+            // Nothing else awaits inside a delivery: a newer sample waits for the next
+            // one, and a roster change ends it at the next message.
+            let deadline = tokio::time::Instant::now() + DELIVERY_DEADLINE;
             for message in messages {
                 let payload = OpaquePayload::from_json(&message)
                     .map_err(|error| ployz_core::caused_status(tonic::Code::Internal, &error))?;

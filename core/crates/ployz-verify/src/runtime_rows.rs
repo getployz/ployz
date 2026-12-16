@@ -8,14 +8,17 @@
 //!   no row.
 //! - **The stream** takes the newest snapshot and calls the real
 //!   `RuntimeRows::publish` on the rows its reader was sent, with one op per page, so a
-//!   change to two keys needs two pages. It sends one message at a time through a
-//!   one-slot channel, and before each it fails if the owner's roster changed. It is cut
-//!   or times out at any point. A new stream starts from a new fold.
+//!   change to two keys needs two pages. A snapshot over its `RuntimeLimits` is refused
+//!   and the stream ends. It sends one message at a time through a one-slot channel, and
+//!   before each it fails if the owner's roster changed. It is cut or times out at any
+//!   point. A new stream starts from a new fold.
 //! - **The reader** keeps one `RuntimeRows` across every stream, as the SDK and Cloud do,
-//!   applies each message it receives, and mirrors the ops the fold returns.
+//!   with the same limits, applies each message it receives, and mirrors the ops the fold
+//!   returns.
 //!
 //! The daemon's feed in `ployzd-core/src/runtime_changes.rs` is the stream. Only the
-//! one-slot channel, the roster check and the cut are copied here.
+//! one-slot channel, the roster check, the refusal ending the stream and the cut are
+//! copied here.
 
 use std::{
     collections::BTreeMap,
@@ -24,8 +27,9 @@ use std::{
 };
 
 use ployz_core::{
-    CertificateAvailability, CertificateHost, CertificateObservation, MachineId, Row, RowKind,
-    RowOp, RuntimeChange, RuntimeChangesRequest, RuntimeRows, rows_pages,
+    CertificateAvailability, CertificateHost, CertificateObservation, MachineId, RUNTIME_LIMITS,
+    Row, RowKind, RowOp, RowsError, RuntimeChange, RuntimeChangesRequest, RuntimeLimits,
+    RuntimeRows, rows_pages,
 };
 use stateright::{Model, Property};
 
@@ -233,6 +237,8 @@ enum Framing {
     Change,
     /// A change over several pages, as a full replacement.
     Replacement,
+    /// A snapshot over the limits, refused before any message.
+    TooLarge,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -291,6 +297,8 @@ struct State {
     /// The reader has shown a snapshot.
     shown: bool,
     refused: bool,
+    /// The stream refused a snapshot over its limits.
+    too_large: bool,
     /// The owner published while a replacement was on its way.
     overtaken: bool,
     /// A cut dropped messages before the reader had them.
@@ -343,6 +351,8 @@ struct Broken {
     resume_sent: bool,
     /// The reader starts a new fold on each connect.
     fresh_fold: bool,
+    /// The stream folds with no limits; only the reader keeps them.
+    unlimited_entry: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -351,6 +361,7 @@ struct RuntimeChanges {
     writes: u8,
     rehomes: u8,
     cuts: u8,
+    limits: RuntimeLimits,
     broken: Broken,
 }
 
@@ -360,13 +371,32 @@ impl RuntimeChanges {
         writes: 2,
         rehomes: 1,
         cuts: 1,
+        limits: RUNTIME_LIMITS,
         broken: Broken {
             delta_pages: false,
             commit_partial: false,
             resume_sent: false,
             fresh_fold: false,
+            unlimited_entry: false,
         },
     };
+
+    /// A budget of one row, so any write that adds a second key outgrows it.
+    const ONE_ROW: RuntimeLimits = RuntimeLimits {
+        rows: 1,
+        bytes: usize::MAX,
+    };
+
+    fn sent_fold(&self) -> RuntimeRows {
+        RuntimeRows::with_limits(if self.broken.unlimited_entry {
+            RuntimeLimits {
+                rows: usize::MAX,
+                bytes: usize::MAX,
+            }
+        } else {
+            self.limits
+        })
+    }
 
     fn entry() -> MachineId {
         MachineId::parse(format!("{:032x}", 1)).expect("a Machine id")
@@ -383,7 +413,7 @@ impl RuntimeChanges {
         &self,
         sent: &mut RuntimeRows,
         snapshot: &Snapshot,
-    ) -> (Framing, Result<Vec<RuntimeChange>, ployz_core::RowsError>) {
+    ) -> (Framing, Result<Vec<RuntimeChange>, RowsError>) {
         let first = !sent.ready();
         let frames = if self.broken.delta_pages && !first {
             Self::delta_pages(sent, snapshot)
@@ -397,6 +427,7 @@ impl RuntimeChanges {
             )
         };
         let framing = match &frames {
+            Err(RowsError::TooLarge { .. }) => Framing::TooLarge,
             _ if first => Framing::First,
             Ok(frames)
                 if frames
@@ -413,7 +444,7 @@ impl RuntimeChanges {
     fn delta_pages(
         sent: &mut RuntimeRows,
         snapshot: &Snapshot,
-    ) -> Result<Vec<RuntimeChange>, ployz_core::RowsError> {
+    ) -> Result<Vec<RuntimeChange>, RowsError> {
         sent.apply(RuntimeChange::Snapshot {
             entry: Self::entry(),
         })?;
@@ -452,10 +483,10 @@ impl RuntimeChanges {
                     failed: false,
                 });
                 if !self.broken.resume_sent {
-                    state.sent = Real(RuntimeRows::new());
+                    state.sent = Real(self.sent_fold());
                 }
                 if self.broken.fresh_fold {
-                    state.reader = Real(RuntimeRows::new());
+                    state.reader = Real(RuntimeRows::with_limits(self.limits));
                     state.mirror.clear();
                     state.staging = false;
                 }
@@ -464,13 +495,16 @@ impl RuntimeChanges {
                 let index = state.published.len() - 1;
                 let snapshot = state.latest().clone();
                 let (_, frames) = self.frame(&mut state.sent.0, &snapshot);
+                let too_large = matches!(frames, Err(RowsError::TooLarge { .. }));
+                state.too_large |= too_large;
                 let frames = frames.unwrap_or_else(|_| {
-                    state.refused = true;
+                    state.refused |= !too_large;
                     Vec::new()
                 });
                 if let Some(stream) = &mut state.stream {
                     stream.taken = Some(index);
                     stream.outgoing = Real(frames);
+                    stream.failed |= too_large;
                 }
             }
             Action::Send => {
@@ -524,13 +558,14 @@ impl Model for RuntimeChanges {
             writes: self.writes,
             rehomes: self.rehomes,
             cuts: self.cuts,
-            sent: Real(RuntimeRows::new()),
+            sent: Real(self.sent_fold()),
             stream: None,
-            reader: Real(RuntimeRows::new()),
+            reader: Real(RuntimeRows::with_limits(self.limits)),
             mirror: Held::new(),
             staging: false,
             shown: false,
             refused: false,
+            too_large: false,
             overtaken: false,
             lost: false,
             last: None,
@@ -603,6 +638,9 @@ impl Model for RuntimeChanges {
                 state.mirror == held(&state.reader.0)
             }),
             Property::always(NOT_REFUSED, |_, state: &State| !state.refused),
+            Property::always(BOUNDED, |model: &Self, state: &State| {
+                held(&state.reader.0).len() <= model.limits.rows
+            }),
             Property::always(DRAINS, |model: &Self, state: &State| {
                 !model.at_rest(state) || state.drained()
             }),
@@ -660,6 +698,18 @@ impl Model for RuntimeChanges {
                 |_, state: &State| state.drained() && state.mirror.is_empty(),
             ),
         ];
+        if self.limits.rows < usize::from(self.keys) {
+            properties.push(Property::sometimes(
+                "a snapshot over the limits ends the stream and the reader keeps its last view",
+                |_, state: &State| {
+                    state.too_large
+                        && state.last == Some(Action::End)
+                        && state.reader.0.ready()
+                        && !state.staging
+                        && !held(&state.reader.0).is_empty()
+                },
+            ));
+        }
         if self.rehomes > 0 {
             properties.extend([
                 Property::sometimes(
@@ -679,6 +729,7 @@ const WHOLE: &str = "a reader that has shown rows shows only a whole owner snaps
 const CONVERGED: &str = "once everything drains, the reader's view is the owner's newest snapshot";
 const MIRRORED: &str = "the mirror of the returned ops equals the reader's view";
 const NOT_REFUSED: &str = "no fold refuses its stream";
+const BOUNDED: &str = "the reader never holds more rows than its limits";
 const DRAINS: &str = "a state with nothing left to do is drained";
 
 /// A view as `{k0=A k1=-?}`: `?` marks an incomplete key, `-` one with no row.
@@ -804,6 +855,43 @@ mod tests {
         });
         println!("{} states", checker.unique_state_count());
         checker.assert_properties();
+    }
+
+    /// With a budget of one row, a write that adds a second key is refused at the stream
+    /// and ends it. The reader never refuses, never holds two rows, and shows only whole
+    /// owner snapshots, keeping the last one it showed.
+    #[test]
+    fn a_snapshot_over_the_limits_ends_the_stream_and_keeps_the_last_view() {
+        let checker = check(RuntimeChanges {
+            limits: RuntimeChanges::ONE_ROW,
+            ..RuntimeChanges::BOUNDS
+        });
+        println!("{} states", checker.unique_state_count());
+        for property in [WHOLE, MIRRORED, NOT_REFUSED, BOUNDED, CONVERGED] {
+            checker.assert_no_discovery(property);
+        }
+        checker.assert_any_discovery(
+            "a snapshot over the limits ends the stream and the reader keeps its last view",
+        );
+    }
+
+    /// An entry that does not refuse an oversized view sends the new key as a one-page
+    /// change, which the reader applies live and never stages, so it holds two rows.
+    #[test]
+    fn the_entry_must_refuse_an_oversized_view() {
+        let path = breaks(
+            RuntimeChanges {
+                limits: RuntimeChanges::ONE_ROW,
+                broken: Broken {
+                    unlimited_entry: true,
+                    ..Broken::default()
+                },
+                ..RuntimeChanges::BOUNDS
+            },
+            BOUNDED,
+        );
+        assert_eq!(last(&path).last, Some(Action::Receive));
+        assert!(!last(&path).staging);
     }
 
     /// Paging a change into several `Rows` shows the reader the first page alone.

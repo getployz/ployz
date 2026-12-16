@@ -5,7 +5,7 @@
 //! the CLI alike, so the snapshot cut, the diff after a reconnect and the rule that an
 //! incomplete row is never a delete live in one place.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -181,6 +181,53 @@ impl RuntimeChangesRequest {
 /// How much JSON one `Rows` message carries before the next one starts.
 pub const ROWS_PAGE_BYTES: usize = 1024 * 1024;
 
+/// The most one snapshot may stage, on the entry that publishes it and on every reader
+/// that folds it.
+///
+/// `rows` counts the keys the snapshot holds. `bytes` counts the JSON of each op it
+/// stages, as [`rows_pages`] measures it, whether the op arrives on one page or many.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RuntimeLimits {
+    pub rows: usize,
+    pub bytes: usize,
+}
+
+/// The limits every production fold uses.
+///
+/// The default Cluster network, a /16 cut into one /24 per Server, holds 256 Servers.
+/// 65,536 rows give each of them 256 rows: its Machine row, its Containers, its Volumes
+/// and its share of certificates. 64 MiB is [`crate::MACHINE_RPC_MESSAGE_SIZE_LIMIT`],
+/// so a whole view costs a reader no more than the largest message a Machine accepts,
+/// and averages 1 KiB a row, above the 90 to 607 bytes of the frozen rows.
+pub const RUNTIME_LIMITS: RuntimeLimits = RuntimeLimits {
+    rows: 1 << 16,
+    bytes: 64 * 1024 * 1024,
+};
+
+impl Default for RuntimeLimits {
+    fn default() -> Self {
+        RUNTIME_LIMITS
+    }
+}
+
+/// The length of `op` as JSON plus one, without building it.
+fn encoded_len(op: &RowOp) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(1);
+    // A row is plain data, so encoding cannot fail.
+    let _ = serde_json::to_writer(&mut count, op);
+    count.0
+}
+
 /// `ops` cut into `Rows` messages of at most `page_bytes` of JSON each. An op larger than
 /// that goes alone.
 #[must_use]
@@ -189,7 +236,7 @@ pub fn rows_pages(ops: Vec<RowOp>, at: &str, page_bytes: usize) -> Vec<RuntimeCh
     let mut page = Vec::new();
     let mut bytes = 0;
     for op in ops {
-        let size = serde_json::to_vec(&op).map_or(0, |encoded| encoded.len()) + 1;
+        let size = encoded_len(&op);
         if !page.is_empty() && bytes + size > page_bytes {
             pages.push(RuntimeChange::Rows {
                 ops: std::mem::take(&mut page),
@@ -216,6 +263,14 @@ pub enum RowsError {
     RowsBeforeSnapshot,
     #[error("Runtime changes said ready without a snapshot to finish")]
     ReadyWithoutSnapshot,
+    /// The snapshot outgrew [`RuntimeLimits`]. The fold drops it and keeps the rows it
+    /// showed last.
+    #[error(
+        "The runtime snapshot is larger than {} rows or {} bytes",
+        limits.rows,
+        limits.bytes
+    )]
+    TooLarge { limits: RuntimeLimits },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -313,19 +368,6 @@ impl RuntimeView {
             .keys()
             .filter(move |(slot_kind, _)| *slot_kind == kind)
             .map(|(_, key)| key.as_str())
-    }
-
-    /// Deletes for the keys of `kind` this view holds that a fresh read of the table
-    /// did not list: the sweep after a source re-reads one table.
-    #[must_use]
-    pub fn unlisted(&self, kind: RowKind, listed: &BTreeSet<String>) -> Vec<RowOp> {
-        self.keys(kind)
-            .filter(|key| !listed.contains(*key))
-            .map(|key| RowOp::Del {
-                kind,
-                key: key.to_owned(),
-            })
-            .collect()
     }
 
     /// Services derived from the Containers.
@@ -436,17 +478,34 @@ impl RuntimeView {
 /// entry's whole view: an incomplete key keeps the last good row the entry holds, which
 /// the snapshot sends before the mark, so every reader that finished one agrees with
 /// the entry.
+///
+/// A snapshot stages at most [`RuntimeLimits`]. One that outgrows them is dropped whole
+/// and the fold keeps showing its last rows, so a reader never shows part of a snapshot
+/// and never loses the view it had.
 #[derive(Clone, Debug, Default)]
 pub struct RuntimeRows {
     current: RuntimeView,
     staging: Option<RuntimeView>,
+    /// The JSON the open snapshot has staged, as [`encoded_len`] counts it.
+    staged_bytes: usize,
+    limits: RuntimeLimits,
     ready: bool,
 }
 
 impl RuntimeRows {
+    /// A fold that stages at most [`RUNTIME_LIMITS`].
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A fold that stages at most `limits`.
+    #[must_use]
+    pub fn with_limits(limits: RuntimeLimits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
     }
 
     /// Fold one message. Returns the ops a reader of [`Self::view`] applies to stay
@@ -455,8 +514,9 @@ impl RuntimeRows {
     ///
     /// # Errors
     ///
-    /// Returns when rows or `Ready` arrive with no snapshot open, or rows arrive before
-    /// the first snapshot. The fold keeps its rows; the reader reconnects.
+    /// Returns when rows or `Ready` arrive with no snapshot open, rows arrive before
+    /// the first snapshot, or the open snapshot outgrows [`RuntimeLimits`], which drops
+    /// it. The fold keeps its rows; the reader reconnects.
     pub fn apply(&mut self, change: RuntimeChange) -> Result<Vec<RowOp>, RowsError> {
         match change {
             RuntimeChange::Snapshot { entry } => {
@@ -465,14 +525,24 @@ impl RuntimeRows {
                     at: None,
                     slots: BTreeMap::new(),
                 });
+                self.staged_bytes = 0;
                 Ok(Vec::new())
             }
             RuntimeChange::Rows { ops, at } => {
-                if let Some(staging) = &mut self.staging {
+                if let Some(mut staging) = self.staging.take() {
                     for op in ops {
+                        self.staged_bytes = self.staged_bytes.saturating_add(encoded_len(&op));
                         staging.apply(op);
+                        if self.staged_bytes > self.limits.bytes
+                            || staging.slots.len() > self.limits.rows
+                        {
+                            return Err(RowsError::TooLarge {
+                                limits: self.limits,
+                            });
+                        }
                     }
                     staging.at = Some(at);
+                    self.staging = Some(staging);
                     return Ok(Vec::new());
                 }
                 if !self.ready {
@@ -509,7 +579,11 @@ impl RuntimeRows {
     ///
     /// # Errors
     ///
-    /// Never for a fold fed only through this method.
+    /// [`RowsError::TooLarge`] when `snapshot` outgrows this fold's limits, before
+    /// anything is cut into messages. The fold keeps the rows its reader was sent; end
+    /// the stream. The count runs over `snapshot` before projection, so a snapshot this
+    /// accepts never outgrows a reader with the same limits. Never any other error for
+    /// a fold fed only through this method.
     pub fn publish(
         &mut self,
         entry: MachineId,
@@ -549,50 +623,6 @@ impl RuntimeRows {
     #[must_use]
     pub fn view(&self) -> &RuntimeView {
         &self.current
-    }
-}
-
-/// The ops one slow reader still has to receive, at most two per key.
-///
-/// A put or a delete replaces whatever the key had waiting; an incomplete mark follows
-/// the row it marks. Memory is bounded by the number of rows, not the rate of change,
-/// and a reader that falls behind gets each key's newest state, never a skipped change.
-#[derive(Clone, Debug, Default)]
-pub struct RuntimeOutbox {
-    waiting: BTreeMap<(RowKind, String), Vec<RowOp>>,
-}
-
-impl RuntimeOutbox {
-    pub fn push(&mut self, ops: impl IntoIterator<Item = RowOp>) {
-        for op in ops {
-            let key = match &op {
-                RowOp::Put(row) => (row.kind(), row.key()),
-                RowOp::Del { kind, key } | RowOp::Incomplete { kind, key } => (*kind, key.clone()),
-                RowOp::Unrecognized => continue,
-            };
-            let waiting = self.waiting.entry(key).or_default();
-            match op {
-                RowOp::Incomplete { .. } => {
-                    if !matches!(waiting.last(), Some(RowOp::Incomplete { .. })) {
-                        waiting.push(op);
-                    }
-                }
-                RowOp::Put(_) | RowOp::Del { .. } | RowOp::Unrecognized => *waiting = vec![op],
-            }
-        }
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.waiting.is_empty()
-    }
-
-    /// Everything waiting, oldest key first, leaving the outbox empty.
-    pub fn take(&mut self) -> Vec<RowOp> {
-        std::mem::take(&mut self.waiting)
-            .into_values()
-            .flatten()
-            .collect()
     }
 }
 
