@@ -41,7 +41,7 @@ class OverdueDrains(unittest.TestCase):
         ps = {"containers": [{"machine_id": "m1", "container_id": DRAINING, "draining": True,
                               "resolved_spec": {"name": "web"}}]}
         saved = cluster.cli
-        cluster.cli = lambda run, commands, args: subprocess.CompletedProcess(args, 0, json.dumps(ps))
+        cluster.cli = lambda run, commands, args, **kwargs: subprocess.CompletedProcess(args, 0, json.dumps(ps))
         self.addCleanup(setattr, cluster, "cli", saved)
 
     def overdue(self, *lines):
@@ -50,6 +50,27 @@ class OverdueDrains(unittest.TestCase):
     def test_a_forced_current_episode_fails(self):
         self.assertEqual(self.overdue(STARTED, FORCED),
                          ["machine-1: web Container aaaaaaaaaaaa still drains past 300 s; see journalctl -u ployz"])
+
+    def test_a_retirement_on_a_second_ssh_target_is_checked_at_its_owner(self):
+        self.run_["machines"].append({"name": "machine-2", "machine_id": "m2", "ssh": "root@machine-2"})
+        def direct(run, commands, args, **kwargs):
+            owner, peer = ("m1", "m2") if "ssh://root@machine-1" in args else ("m2", "m1")
+            rows = [{"machine_id": owner, "container_id": DRAINING, "draining": True,
+                     "resolved_spec": {"name": "web"}}] if owner == "m2" else []
+            failure = {"machine_id": peer, "error": {"code": "unavailable",
+                       "details": {"route": "none", "target": peer, "reached": False}}}
+            return subprocess.CompletedProcess(args, 3, json.dumps({"containers": rows, "failures": [failure], "omitted": []}))
+        cluster.cli = direct
+        self.assertEqual(self.overdue(STARTED, FORCED),
+                         ["machine-2: web Container aaaaaaaaaaaa still drains past 300 s; see journalctl -u ployz"])
+
+    def test_a_local_inspection_failure_is_never_an_empty_list(self):
+        def refused(run, commands, args, **kwargs):
+            failure = {"machine_id": "m1", "error": {"code": "unavailable"}}
+            return subprocess.CompletedProcess(args, 3, json.dumps({"containers": [], "failures": [failure]}))
+        cluster.cli = refused
+        with self.assertRaisesRegex(RuntimeError, "machine-1"):
+            self.overdue()
 
     def test_a_failed_force_then_rollback_does_not_fail_a_fresh_retirement(self):
         self.assertEqual(self.overdue(STARTED, FORCED, FAILED, STARTED), [])

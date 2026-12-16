@@ -652,22 +652,30 @@ wg show ployz-wg peers
 
 
 def overdue_drains(run, commands, backend):
-    node = run["machines"][0]
-    containers = json.loads(cli(run, commands, ["--json", "--connect", "ssh://" + node["ssh"], "ps"]).stdout)["containers"]
-    draining = {}
-    for container in containers:
-        if container.get("draining"):
-            draining.setdefault(container["machine_id"], []).append(container)
-    lines = []
-    for holder in run["machines"]:
-        if holder["machine_id"] not in draining:
-            continue
+    ids = {node["machine_id"] for node in run["machines"]}
+
+    def inspect(holder):
+        owner = holder["machine_id"]
+        result = cli(run, commands, ["--json", "--connect", "ssh://" + holder["ssh"], "ps"], check=False)
+        if result.returncode not in (0, 3):
+            raise RuntimeError(f"{holder['name']}: ps failed with status {result.returncode}")
+        report = json.loads(result.stdout)
+        failures = report.get("failures", [])
+        unrouted = {failure["machine_id"] for failure in failures
+                    if failure["error"].get("details", {}).get("route") == "none"}
+        expected = ids - {owner} if result.returncode == 3 else set()
+        if report.get("omitted") or len(failures) != len(expected) or unrouted != expected:
+            raise RuntimeError(f"{holder['name']}: incomplete local Container inspection")
+        draining = [row for row in report["containers"] if row["machine_id"] == owner and row.get("draining")]
+        if not draining:
+            return []
         log = backend.exec(holder, ["bash", "-c", "journalctl -u ployz --no-pager -o cat | grep -F -e 'retire clock started' -e 'forcing retire' || true"]).stdout.decode()
         forced = forced_retirements(log)
-        lines += [f"{holder['name']}: {container['resolved_spec']['name']} Container {container['container_id'][:12]} "
-                  f"still drains past 300 s; see journalctl -u ployz"
-                  for container in draining[holder["machine_id"]] if container["container_id"] in forced]
-    return lines
+        return [f"{holder['name']}: {container['resolved_spec']['name']} Container {container['container_id'][:12]} "
+                f"still drains past 300 s; see journalctl -u ployz"
+                for container in draining if container["container_id"] in forced]
+
+    return [line for lines in parallel(inspect, run["machines"]) for line in lines]
 
 
 def forced_retirements(log):
