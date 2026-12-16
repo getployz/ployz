@@ -857,7 +857,7 @@ impl PublishedAcks {
         }
         let new = container_id(NEW);
         self.read(state, reader)
-            .unacked(|routed| routed.get(&new) == Some(&Routed::In))
+            .unacked(|routed| routed.get(&new).is_some_and(Routed::confirmed))
             .next()
             .is_none()
     }
@@ -1567,6 +1567,7 @@ fn known_as(known: Known) -> String {
         .filter_map(|(copy, routed)| {
             Some(match routed? {
                 Routed::In => format!("C{}", copy.index()),
+                Routed::DnsOnly => format!("DNS C{}", copy.index()),
                 Routed::PossiblyIn => format!("C{}?", copy.index()),
             })
         })

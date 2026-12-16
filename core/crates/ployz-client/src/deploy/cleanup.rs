@@ -811,14 +811,14 @@ async fn routed_elsewhere<C: CopyLifecycle>(
                     routed.as_ref().is_some_and(|routed| {
                         siblings
                             .iter()
-                            .any(|sibling| routed.get(sibling) == Some(&Routed::In))
+                            .any(|sibling| routed.get(sibling).is_some_and(Routed::confirmed))
                     })
                 })
                 .map(|(machine, _)| *machine)
                 .collect();
             if read.complete
                 && siblings.iter().any(|sibling| {
-                    read.unacked(|routed| routed.get(sibling) == Some(&Routed::In))
+                    read.unacked(|routed| routed.get(sibling).is_some_and(Routed::confirmed))
                         .next()
                         .is_none()
                 })

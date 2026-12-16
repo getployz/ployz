@@ -153,7 +153,7 @@ async fn real_caddy_serves_the_confirmed_load_and_keeps_serving_without_the_daem
     };
     let caddy_one = [caddy_container(0xc)];
 
-    let mut publisher = Publisher::new(&data.0, Path::new(RUN_DIR)).unwrap();
+    let mut publisher = Publisher::new(&data.0, Path::new(RUN_DIR), None).unwrap();
     // No Caddy yet: the file is written, and nothing is acked from it.
     let unloaded = apply(&mut publisher, &local(), copies(), &[])
         .await
@@ -219,12 +219,15 @@ async fn real_caddy_serves_the_confirmed_load_and_keeps_serving_without_the_daem
     let mut process = spawn_caddy(&data.0, &binary);
     until_admin_answers().await;
     assert_eq!(get("api.example", "/").await.0, StatusCode::OK);
-    let mut publisher = Publisher::new(&data.0, Path::new(RUN_DIR)).unwrap();
+    let mut publisher = Publisher::new(&data.0, Path::new(RUN_DIR), None).unwrap();
     let confirmed = apply(&mut publisher, &local(), copies(), &caddy_one)
         .await
         .unwrap();
     assert!(confirmed.addresses.is_some());
-    assert!(publisher.recheck(&machine('a'), &caddy_one).await);
+    assert_eq!(
+        publisher.recheck(&machine('a'), &caddy_one).await,
+        ployz_decide::caddy_load::ProxyProof::Serving
+    );
 
     // A withdrawal: once loaded, the copy is out of Caddy and out of the evidence.
     let withdrawn = apply(&mut publisher, &local(), vec![], &caddy_one)

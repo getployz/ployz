@@ -15,7 +15,7 @@ use ployz_core::{
     ContainerId, ContainerObservation, CopyRotation, HttpProtocol, Machine, Namespace,
     PortPublication, QualifiedService, ServiceName, service_containers,
 };
-use ployz_decide::caddy_load::RouteEvidence;
+use ployz_decide::caddy_load::{ProxyProof, RouteEvidence};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -88,7 +88,7 @@ struct Harness {
 impl Harness {
     fn new() -> Self {
         let dir = TestDir::new("ingress-publisher");
-        let publisher = Publisher::new(&dir.0.join("data"), &dir.0.join("run")).unwrap();
+        let publisher = Publisher::new(&dir.0.join("data"), &dir.0.join("run"), None).unwrap();
         Self {
             dir,
             publisher,
@@ -223,7 +223,10 @@ async fn only_a_load_the_one_running_caddy_reports_acks_its_routes() {
     assert_eq!(dialed(&routes), Some(BTreeSet::from([id(1)])));
     // A restart reads the same load.
     assert_eq!(marker(&harness.file()), harness.live_marker());
-    assert!(harness.publisher.recheck(&machine('a'), &caddy).await);
+    assert_eq!(
+        harness.publisher.recheck(&machine('a'), &caddy).await,
+        ProxyProof::Serving
+    );
 }
 
 #[tokio::test]
@@ -334,7 +337,10 @@ async fn a_changed_caddy_or_a_foreign_load_drops_the_ack_until_loaded_again() {
 
     // A replacement Caddy took the socket: the old load names another Container.
     let replaced = [caddy_container(0xd)];
-    assert!(!harness.publisher.recheck(&machine('a'), &replaced).await);
+    assert_eq!(
+        harness.publisher.recheck(&machine('a'), &replaced).await,
+        ProxyProof::Unknown
+    );
     assert_eq!(
         harness.publisher.subscribe().borrow().evidence,
         RouteEvidence::Unknown
@@ -344,15 +350,20 @@ async fn a_changed_caddy_or_a_foreign_load_drops_the_ack_until_loaded_again() {
 
     // Something else loaded Caddy.
     harness.admin.lock().unwrap().config = r#"{"apps":{"http":{"@id":"other"}}}"#.to_owned();
-    assert!(!harness.publisher.recheck(&machine('a'), &replaced).await);
+    assert_eq!(
+        harness.publisher.recheck(&machine('a'), &replaced).await,
+        ProxyProof::Unknown
+    );
     let routes = harness.publisher.subscribe().borrow().clone();
     assert_eq!(routes.evidence, RouteEvidence::Unknown);
     assert_eq!(routes.addresses, None);
 }
 
 #[tokio::test]
-async fn a_server_taking_no_ingress_acks_empty_routes_only_once_caddy_loaded_them() {
+async fn a_server_taking_no_ingress_must_confirm_that_no_web_listener_remains() {
     let mut harness = Harness::new();
+    let (runtime, _) = crate::docker::test_support::fake_runtime_with(Default::default()).await;
+    harness.publisher.docker = Some(runtime.local_docker());
     let off = Machine {
         accepts_ingress: false,
         ..local()
@@ -360,8 +371,25 @@ async fn a_server_taking_no_ingress_acks_empty_routes_only_once_caddy_loaded_the
     let copies = || vec![copy(1, machine('a'), CopyRotation::In)];
 
     let unloaded = harness.apply(&off, copies(), &[]).await.unwrap();
-    assert_eq!(unloaded.addresses, None);
+    assert_eq!(unloaded.addresses, Some(BTreeMap::new()));
+    assert_eq!(
+        harness.publisher.recheck(&off.id, &[]).await,
+        ProxyProof::Retired
+    );
+    std::fs::write(harness.config_file(), "{}").unwrap();
+    assert_eq!(
+        harness.publisher.recheck(&off.id, &[]).await,
+        ProxyProof::Unknown
+    );
+    let restored = harness.apply(&off, copies(), &[]).await.unwrap();
+    assert_eq!(restored.addresses, Some(BTreeMap::new()));
     harness.start_caddy("{}");
+    assert_eq!(
+        harness.publisher.recheck(&off.id, &[]).await,
+        ProxyProof::Unknown
+    );
+    let unpinned = harness.apply(&off, copies(), &[]).await.unwrap();
+    assert_eq!(unpinned.addresses, None);
     let loaded = harness
         .apply(&off, copies(), &[caddy_container(0xc)])
         .await
@@ -374,6 +402,75 @@ async fn a_server_taking_no_ingress_acks_empty_routes_only_once_caddy_loaded_the
         file.pointer("/apps/http/servers"),
         Some(&serde_json::json!({}))
     );
+}
+
+#[tokio::test]
+async fn a_retired_proxy_can_confirm_only_the_copies_its_dns_helper_loaded() {
+    use crate::{dns, docker::Scans, owners::ViewedMachines, serving::Serving};
+    use tokio::sync::watch;
+
+    let mut harness = Harness::new();
+    let (runtime, docker) =
+        crate::docker::test_support::fake_runtime_with(Default::default()).await;
+    harness.publisher.docker = Some(runtime.local_docker());
+    let run = harness.dir.0.join("run");
+    let store = crate::machine::test_support::founder(&harness.dir.0.join("store"), "edge");
+    let mut record = store.record().clone();
+    let mut machine = record.machine().unwrap().clone();
+    machine.accepts_ingress = false;
+    record.set_assignments_for_test(vec![machine.clone()]);
+    let mut user = copy(1, machine.id, CopyRotation::In);
+    user.try_update(|parts| {
+        parts.address = Some(ployz_core::ContainerAddress(
+            machine.subnet.container_hosts().next().unwrap(),
+        ));
+    })
+    .unwrap();
+    let rows = vec![user];
+    let mut view = ViewedMachines::new(vec![machine.clone()], Vec::new());
+    view.inspect_for_test(&machine, Some(rows.clone()));
+    let (dns, mut helper) = dns::TestHelper::paired(&run, dns::Binding::of(&record).unwrap()).await;
+    let (serving, routes) = Serving::new(dns, harness.publisher);
+    let (_record, records) = watch::channel(Arc::new(record));
+    let (_owner, views) = watch::channel(Some(Arc::new(view)));
+    let (scan, scans) = watch::channel(Scans {
+        containers: Some(Arc::new(rows)),
+        volumes: None,
+    });
+    let stop = CancellationToken::new();
+    let handle = tokio::spawn(serving.run(records, views, scans, stop.clone()));
+    let read = || routes.read(None, None);
+    assert_eq!(read().await.evidence, RouteEvidence::Unknown);
+    helper.poll();
+    let loaded = read().await;
+    let RouteEvidence::Bounded(answer) = loaded.evidence else {
+        panic!("no proxy runs here and DNS loaded the healthy copy");
+    };
+    assert!(ployz_core::routes_all(
+        answer.get(&api()).unwrap(),
+        &BTreeSet::from([id(1)])
+    ));
+    assert_eq!(
+        answer.get(&api()).and_then(|routes| routes.get(&id(1))),
+        Some(&ployz_core::Routed::DnsOnly)
+    );
+    assert_eq!(loaded.addresses, Some(BTreeMap::new()));
+    *docker.existing_container.lock().unwrap() = Some(serde_json::json!({"Id": "c".repeat(64)}));
+    assert_eq!(
+        read().await.evidence,
+        RouteEvidence::Unknown,
+        "Docker saw a new proxy before the owner presented its next scan"
+    );
+    docker.existing_container.lock().unwrap().take();
+    assert!(matches!(read().await.evidence, RouteEvidence::Bounded(_)));
+    let prior = scan.send_replace(Scans::default());
+    assert_eq!(read().await.evidence, RouteEvidence::Unknown);
+    scan.send_replace(prior);
+    assert!(matches!(read().await.evidence, RouteEvidence::Bounded(_)));
+    helper.stop().await;
+    assert_eq!(read().await.evidence, RouteEvidence::Unknown);
+    stop.cancel();
+    handle.await.unwrap().unwrap();
 }
 
 #[tokio::test]
@@ -423,7 +520,7 @@ async fn a_proxy_ack_waits_for_dns_and_rechecks_both_running_consumers() {
     machine.accepts_ingress = true;
     record.set_assignments_for_test(vec![machine.clone()]);
     let (dns, mut helper) = dns::TestHelper::paired(&run, dns::Binding::of(&record).unwrap()).await;
-    let publisher = Publisher::new(&harness.dir.0.join("data"), &run).unwrap();
+    let publisher = Publisher::new(&harness.dir.0.join("data"), &run, None).unwrap();
     let (serving, routes) = Serving::new(dns, publisher);
     let mut caddy = caddy_container(0xc);
     caddy

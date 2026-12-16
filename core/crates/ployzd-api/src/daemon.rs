@@ -322,7 +322,11 @@ impl Daemon {
         .await?;
         let (serving, published_routes) = ployzd_core::serving::Serving::new(
             dns.clone(),
-            ingress::Publisher::new(&config.data_dir, &run_dir)?,
+            ingress::Publisher::new(
+                &config.data_dir,
+                &run_dir,
+                containers.as_ref().map(ContainerRuntime::local_docker),
+            )?,
         );
         let serving_local = planes::serving_local(
             local.clone(),
@@ -364,8 +368,7 @@ impl Daemon {
             machine_api = machine_api.with_machines(link.clone());
         }
         let machine_api = machine_api.build();
-        let tcp_machine_api =
-            EndsOnShutdown::new(machine_api.clone(), shutdown.clone());
+        let tcp_machine_api = EndsOnShutdown::new(machine_api.clone(), shutdown.clone());
         let machine_api = EndsOnShutdown::new(machine_api, shutdown.clone());
 
         let rpc = rpc_server().serve_with_incoming_shutdown(

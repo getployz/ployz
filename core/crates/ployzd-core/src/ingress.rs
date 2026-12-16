@@ -11,11 +11,13 @@ use ployz_core::{
     Region,
 };
 use ployz_decide::caddy_load::{
-    self as load, Applied, CaddyFile, Input, Probe, RouteEvidence, Through,
+    self as load, Applied, CaddyFile, Input, Probe, ProxyProof, ProxySeen, RouteEvidence, Through,
+    proxy_proof,
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io,
+    io::{self, Read},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
@@ -121,6 +123,8 @@ impl Caddy {
 /// Renders this Server's ingress config and loads it into the local Caddy.
 pub struct Publisher {
     config_file: PathBuf,
+    docker: Option<crate::docker::LocalDocker>,
+    saved: Option<(u64, [u8; 32])>,
     admin: Admin,
     load: CaddyLoad,
     routes: watch::Sender<PublishedRoutes>,
@@ -133,7 +137,11 @@ impl Publisher {
     /// # Errors
     ///
     /// Returns when a runtime directory can't be made.
-    pub fn new(data_dir: &Path, run_dir: &Path) -> io::Result<Self> {
+    pub fn new(
+        data_dir: &Path,
+        run_dir: &Path,
+        docker: Option<crate::docker::LocalDocker>,
+    ) -> io::Result<Self> {
         let socket = run_dir.join(caddy::ADMIN_SOCKET);
         prepare_directory(
             socket
@@ -150,6 +158,8 @@ impl Publisher {
         }
         Ok(Self {
             config_file,
+            docker,
+            saved: None,
             admin: Admin::new(socket)?,
             load: CaddyLoad::Unapplied,
             routes: watch::Sender::new(PublishedRoutes::default()),
@@ -202,7 +212,10 @@ impl Publisher {
             },
             marker: Marker::fresh(),
         };
-        let pinned = matches!(caddy, Caddy::One(_)) && self.admin.answers().await;
+        let listener = self.admin.listening().await;
+        let pinned = matches!(caddy, Caddy::One(_)) && matches!(listener, Ok(true));
+        let retired =
+            !local.accepts_ingress && matches!(listener, Ok(false)) && matches!(caddy, Caddy::None);
         let result = if pinned {
             self.through_admin(input, &acked, served).await
         } else {
@@ -215,9 +228,12 @@ impl Publisher {
                 )),
             })
         };
+        if retired && result.is_ok() {
+            self.settle(&acked);
+        }
         let (public, with_door) = self
             .load
-            .claim(pinned, false)
+            .claim(pinned, retired && result.is_ok())
             .map(|served| (Some(served.public), Some(served.with_door)))
             .unwrap_or_default();
         self.routes.send_if_modified(|routes| {
@@ -231,19 +247,36 @@ impl Publisher {
         Ok(self.routes.borrow().clone())
     }
 
-    /// Whether the one running local Caddy in `caddies` still serves the last confirmed
-    /// load. Read it just before answering live from [`Self::subscribe`]. A Caddy that took
-    /// another config leaves the routes unknown until the next [`Self::apply`].
-    pub async fn recheck(&mut self, local: &MachineId, caddies: &[ContainerObservation]) -> bool {
-        let loaded = match &self.load {
-            load::CaddyLoad::Loaded { input, .. } | load::CaddyLoad::Served { input, .. } => input,
-            load::CaddyLoad::Unapplied | load::CaddyLoad::Written { .. } => return false,
+    /// Confirm the restart file and either the live load or a retired listener.
+    pub(crate) async fn recheck(
+        &mut self,
+        local: &MachineId,
+        caddies: &[ContainerObservation],
+    ) -> ProxyProof {
+        let (role, seen) = match (&self.load, Caddy::of(local, caddies)) {
+            (CaddyLoad::Loaded { input, .. }, Caddy::One(id))
+                if input.caddy() == Some(&id)
+                    && self.admin.marker().await.ok().flatten().as_ref()
+                        == Some(input.marker()) =>
+            {
+                (input.projection.is_some(), ProxySeen::Loaded)
+            }
+            (CaddyLoad::Written { input }, Caddy::None)
+                if input.projection.is_none()
+                    && input.caddy.is_none()
+                    && matches!(self.admin.listening().await, Ok(false))
+                    && let Some(docker) = &self.docker
+                    && matches!(docker.runs_ingress_proxy().await, Ok(false)) =>
+            {
+                (false, ProxySeen::Absent)
+            }
+            _ => (false, ProxySeen::Unknown),
         };
-        let same_caddy =
-            matches!(Caddy::of(local, caddies), Caddy::One(id) if Some(&id) == loaded.caddy());
-        if same_caddy && self.admin.marker().await.ok().flatten().as_ref() == Some(loaded.marker())
-        {
-            return true;
+        if seen != ProxySeen::Unknown && self.restart_matches().await {
+            let proof = proxy_proof(role, seen, !role);
+            if proof != ProxyProof::Unknown {
+                return proof;
+            }
         }
         self.load = CaddyLoad::Unapplied;
         self.routes.send_modify(|routes| {
@@ -251,7 +284,34 @@ impl Publisher {
             routes.addresses = None;
             routes.with_door = None;
         });
-        false
+        ProxyProof::Unknown
+    }
+
+    async fn save(&mut self, config: String) -> io::Result<()> {
+        let path = self.config_file.clone();
+        self.saved = None;
+        let saved = off_runtime(move || {
+            caddy::write_config(&path, &config)?;
+            Ok((config.len() as u64, Sha256::digest(config).into()))
+        })
+        .await?;
+        self.saved = Some(saved);
+        Ok(())
+    }
+
+    async fn restart_matches(&self) -> bool {
+        let Some((length, digest)) = self.saved else {
+            return false;
+        };
+        let path = self.config_file.clone();
+        off_runtime(move || {
+            let file = std::fs::File::open(path)?;
+            let mut bytes = Vec::new();
+            file.take(length + 1).read_to_end(&mut bytes)?;
+            Ok(bytes.len() as u64 == length && <[u8; 32]>::from(Sha256::digest(bytes)) == digest)
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// Write the file a starting Caddy reads. No route counts as served from it.
@@ -262,11 +322,7 @@ impl Publisher {
         }
         self.widen(acked);
         let config = caddy::render(input.projection.as_ref(), &input.marker);
-        let written = off_runtime({
-            let path = self.config_file.clone();
-            move || caddy::write_config(&path, &config)
-        })
-        .await;
+        let written = self.save(config).await;
         let pass = match written {
             Ok(()) => PassOutcome::Written { input },
             Err(_) => PassOutcome::WriteFailed,
@@ -302,11 +358,7 @@ impl Publisher {
         let config = caddy::render(input.projection.as_ref(), &input.marker);
         let (applied, result) = match self.admin.load(&config).await {
             Ok(()) => {
-                let written = off_runtime({
-                    let path = self.config_file.clone();
-                    move || caddy::write_config(&path, &config)
-                })
-                .await;
+                let written = self.save(config).await;
                 match written {
                     Ok(()) => (Applied::Ok, Ok(())),
                     Err(error) => (Applied::AfterServing(CaddyFile::Stale), Err(error)),
@@ -367,7 +419,9 @@ impl Publisher {
 }
 
 /// File work that fsyncs runs on a blocking thread, so a slow disk never stalls the runtime.
-async fn off_runtime(work: impl FnOnce() -> io::Result<()> + Send + 'static) -> io::Result<()> {
+async fn off_runtime<T: Send + 'static>(
+    work: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
     tokio::task::spawn_blocking(work)
         .await
         .map_err(io::Error::other)?

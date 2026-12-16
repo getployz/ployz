@@ -2,7 +2,8 @@
 
 use std::{collections::BTreeSet, io, sync::Arc, time::Duration};
 
-use ployz_core::{ContainerObservation, Machine, Region, service_containers};
+use ployz_core::{ContainerObservation, Machine, Region, Routed, service_containers};
+use ployz_decide::caddy_load::{ProxyProof, RouteEvidence, confirmed};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -152,18 +153,14 @@ impl Serving {
                     }
                 };
             }
-            let mut answer = None;
-            if let (Some(routes), Some(caddies)) = (&loaded, &inspected) {
-                let (dns, http) = tokio::join!(
+            let (dns, http) = if let (Some(_), Some(caddies)) = (&loaded, &inspected) {
+                tokio::join!(
                     self.dns.confirmed(),
                     self.publisher.recheck(&local, caddies)
-                );
-                if !http {
-                    dirty = true;
-                } else if dns {
-                    answer = Some(routes.clone());
-                }
-            }
+                )
+            } else {
+                (false, ProxyProof::Unknown)
+            };
             let (Ok(record_changed), Ok(view_changed), Ok(scan_changed)) = (
                 records.has_changed(),
                 views.has_changed(),
@@ -172,10 +169,11 @@ impl Serving {
                 break;
             };
             let obsolete = record_changed || view_changed || scan_changed;
-            if obsolete {
-                answer = None;
-                dirty = true;
-            }
+            dirty |= obsolete || (loaded.is_some() && http == ProxyProof::Unknown);
+            let answer = loaded
+                .as_ref()
+                .filter(|_| confirmed(http, dns, !obsolete))
+                .cloned();
             let retry = dirty || (loaded.is_some() && answer.is_none());
             self.update(answer.unwrap_or_default());
             if let Some(reply) = pending.take() {
@@ -261,12 +259,25 @@ impl Serving {
         let dns = self
             .dns
             .publish(record, &observations, &pass.reachable, None);
-        let routes = self
+        let mut routes = self
             .publisher
             .apply(&local, &pass, &regions, inspected.unwrap_or_default())
             .await?;
         dns?;
         reach.keep(pass.routes);
-        Ok((complete && routes.addresses.is_some()).then_some(routes))
+        if !complete || routes.addresses.is_none() {
+            return Ok(None);
+        }
+        if !local.accepts_ingress {
+            let answers = pass.reachable.into_iter().map(|(service, copies)| {
+                let listed = copies
+                    .into_iter()
+                    .map(|copy| (copy.as_observation().container_id, Routed::DnsOnly))
+                    .collect();
+                (service, listed)
+            });
+            routes.evidence = RouteEvidence::Bounded(answers.collect());
+        }
+        Ok(Some(routes))
     }
 }

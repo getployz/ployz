@@ -87,15 +87,20 @@ impl Admin {
     }
 
     /// Whether anything listens on the admin socket.
-    pub(super) async fn answers(&self) -> bool {
-        matches!(
-            tokio::time::timeout(
-                Duration::from_secs(1),
-                tokio::net::UnixStream::connect(&self.socket)
-            )
-            .await,
-            Ok(Ok(_))
-        )
+    pub(super) async fn listening(&self) -> io::Result<bool> {
+        let dial = tokio::net::UnixStream::connect(&self.socket);
+        match tokio::time::timeout(Duration::from_secs(1), dial).await? {
+            Ok(_) => Ok(true),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Posts to `/config/` with the running config's ETag in `If-Match`, so a load whose

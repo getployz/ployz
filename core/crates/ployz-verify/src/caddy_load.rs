@@ -496,6 +496,7 @@ impl State {
             .all(|copy| match answer.get(&copy) {
                 Some(Routed::In) => may_run.iter().all(|config| config.copies() == copy),
                 Some(Routed::PossiblyIn) => true,
+                Some(Routed::DnsOnly) => false,
                 None => may_run.iter().all(|config| config.copies() != copy),
             })
     }

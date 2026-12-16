@@ -66,7 +66,7 @@ impl Heard {
         matches!(
             self,
             Self::Answered(answer)
-                if answer.get(service).and_then(|copies| copies.get(copy)) == Some(&Routed::In)
+                if answer.get(service).and_then(|copies| copies.get(copy)).is_some_and(Routed::confirmed)
         )
     }
 }

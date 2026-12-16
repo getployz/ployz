@@ -182,12 +182,12 @@ impl LiveRoutesRead {
     }
 }
 
-/// Every copy of `copies` is In, so each config Caddy may serve routes it.
+/// Every requested copy is confirmed by the serving processes required on this Server.
 #[must_use]
 pub fn routes_all(routed: &BTreeMap<ContainerId, Routed>, copies: &BTreeSet<ContainerId>) -> bool {
     copies
         .iter()
-        .all(|copy| routed.get(copy) == Some(&Routed::In))
+        .all(|copy| routed.get(copy).is_some_and(Routed::confirmed))
 }
 
 /// No config Caddy may serve routes any copy of `copies`.
@@ -246,8 +246,17 @@ pub struct RoutedCopies {
 pub enum Routed {
     /// Every config Caddy may serve, and the Caddyfile a restart reads, route it.
     In,
+    /// DNS serves the copy and the Server has confirmed that web traffic is off.
+    DnsOnly,
     /// A load, write or probe in doubt may have left Caddy routing it or not.
     PossiblyIn,
+}
+
+impl Routed {
+    #[must_use]
+    pub fn confirmed(&self) -> bool {
+        matches!(self, Self::In | Self::DnsOnly)
+    }
 }
 
 /// One way into a Machine's Ingress Proxy. An unknown Door from a newer client
