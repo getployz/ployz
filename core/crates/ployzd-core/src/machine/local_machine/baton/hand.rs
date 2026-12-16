@@ -53,7 +53,9 @@ impl LocalMachine {
                 .await
             }
             BatonAsk::Take { receipt, lands } => self.hand_take(&key, receipt, lands).await,
-            BatonAsk::Confirm { step } => self.hand_confirm(&key, &step).await,
+            BatonAsk::Confirm { .. } => Err(Error::Unavailable(
+                "The previous Volume writer has not been proven stopped.",
+            )),
             BatonAsk::Retire { step } => self.hand_retire(&step).await,
             BatonAsk::Recheck { birth } => Ok(BatonHanded::Rechecked {
                 left: self.recheck_marks(&birth).await?,
@@ -439,6 +441,24 @@ mod tests {
     use serde_json::json;
 
     use super::moved_as_signed;
+
+    #[tokio::test]
+    async fn confirmation_is_unavailable_before_opening_the_signed_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::machine::test_support::founder(dir.path(), "local");
+        let owner = crate::machine::RecordOwner::spawn(store).unwrap();
+        let machine = super::LocalMachine::new(owner.clone());
+        let request = super::BatonHandRequest {
+            ask: super::BatonAsk::Confirm {
+                step: serde_json::from_value(json!({"body": "{}", "signatures": []})).unwrap(),
+            },
+        };
+        assert!(matches!(
+            machine.baton_hand(request).await,
+            Err(super::Error::Unavailable(_))
+        ));
+        owner.close().await.unwrap();
+    }
 
     fn birth(nonce: BirthNonce) -> VolumeBirth {
         serde_json::from_value(json!({"namespace": "app", "name": "data",

@@ -1,21 +1,13 @@
-//! Which Machines' Ingress Proxies must ack a route change, sampled from the
-//! replicated Machine rows and Corrosion membership.
-
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io,
     net::{IpAddr, SocketAddr},
 };
 
 use ployz_core::{
-    MACHINE_API_PORT, Machine, MachineId, MachineName, ManagementAddress, MembershipEvidence,
-    ResolvedServiceSpec,
+    MACHINE_API_PORT, MachineId, MachineName, ManagementAddress, ResolvedServiceSpec,
 };
 
-use crate::{
-    corrosion::{AdminClient, Error as CorrosionError, MachineView, ReplicatedObservations},
-    live_routes::Proxy,
-};
+use crate::{live_routes::Proxy, owners::ViewedMachines};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Ackers {
@@ -63,8 +55,6 @@ impl Ackers {
     }
 }
 
-/// One round's membership: the Machines that must ack, and the Machines the
-/// sample reported Down, whose ingress routes no longer count.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Membership {
     pub ackers: Ackers,
@@ -85,109 +75,41 @@ impl Membership {
     }
 }
 
-pub(crate) async fn sample_ackers(
-    machines: &ReplicatedObservations<Machine, MachineId>,
-    disabled: &BTreeSet<MachineId>,
-    local: &MachineId,
-    admin: &AdminClient,
-) -> Membership {
-    let states = admin
-        .sample_membership()
-        .await
-        .inspect_err(|error| {
-            tracing::warn!(
-                error = %ployz_core::error_chain::inline(error),
-                "membership sample failed; every Machine must ack"
-            );
-        })
-        .ok();
-    required_ackers(machines, disabled, local, states.as_ref())
-}
-
-pub async fn load_down(
-    machines: &MachineView,
-    admin: &AdminClient,
-    local: &MachineId,
-) -> Result<BTreeSet<MachineId>, CorrosionError> {
-    let machines = machines.current().ok_or_else(|| {
-        CorrosionError::Io(io::Error::new(
-            io::ErrorKind::NotConnected,
-            "the Machine view has not observed the store yet",
-        ))
-    })?;
-    let states = admin.sample_membership().await?;
-    Ok(reported_down_at(
-        machines
-            .observations
-            .iter()
-            .map(|machine| (machine.id, machine.management_address())),
-        local,
-        &states,
-    ))
-}
-
-pub(crate) fn reported_down_at(
-    addresses: impl IntoIterator<Item = (MachineId, ManagementAddress)>,
-    local: &MachineId,
-    states: &BTreeMap<ManagementAddress, MembershipEvidence>,
-) -> BTreeSet<MachineId> {
-    addresses
-        .into_iter()
-        .filter(|(machine, address)| reported_down(machine, *address, local, Some(states)))
-        .map(|(machine, _)| machine)
-        .collect()
-}
-
+/// No assignment or profile proves that a proxy has stopped serving.
 #[must_use]
-pub fn required_ackers(
-    machines: &ReplicatedObservations<Machine, MachineId>,
-    disabled: &BTreeSet<MachineId>,
-    local: &MachineId,
-    states: Option<&BTreeMap<ManagementAddress, MembershipEvidence>>,
-) -> Membership {
-    let (down, up): (Vec<&Machine>, Vec<&Machine>) =
-        machines.observations.iter().partition(|machine| {
-            reported_down(&machine.id, machine.management_address(), local, states)
-        });
-    let any_up = !up.is_empty();
-    let acking = up
-        .into_iter()
-        .filter(|machine| machine.accepts_ingress || !disabled.contains(&machine.id))
-        .collect::<Vec<_>>();
-    let addresses = acking
+pub fn required_ackers(machines: &ViewedMachines) -> Membership {
+    let named = machines
+        .observations
         .iter()
-        .map(|machine| (machine.id, machine.management_address()))
-        .collect();
-    let named = acking
-        .into_iter()
         .map(|machine| (machine.id, machine.name.clone()))
         .collect::<BTreeMap<_, _>>();
-    let ackers = if !machines.incomplete_ids.is_empty() {
+    let ackers = if named.is_empty()
+        || !machines.conflicts.is_empty()
+        || named.len() != machines.observations.len()
+    {
+        Ackers::Unread
+    } else if machines.incomplete_ids.is_empty() {
+        Ackers::Known(named)
+    } else {
         Ackers::Incomplete {
             named,
             unnamed: machines.incomplete_ids.clone(),
         }
-    } else if named.is_empty() && any_up {
-        Ackers::NoneMustAck
+    };
+    let addresses = if ackers == Ackers::Unread {
+        BTreeMap::new()
     } else {
-        Ackers::Known(named)
+        machines
+            .observations
+            .iter()
+            .map(|machine| (machine.id, machine.management_address()))
+            .collect()
     };
     Membership {
         ackers,
-        down: down.into_iter().map(|machine| machine.id).collect(),
+        down: BTreeSet::new(),
         addresses,
     }
-}
-
-/// Only explicit Down evidence counts: a Machine with no evidence is unknown, not Down.
-fn reported_down(
-    machine: &MachineId,
-    address: ManagementAddress,
-    local: &MachineId,
-    states: Option<&BTreeMap<ManagementAddress, MembershipEvidence>>,
-) -> bool {
-    machine != local
-        && states.is_some_and(|states| states.get(&address) == Some(&MembershipEvidence::Down))
 }
 
 #[cfg(test)]
