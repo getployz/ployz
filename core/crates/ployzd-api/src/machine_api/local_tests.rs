@@ -1626,11 +1626,41 @@ mod set_volume_copy {
     use ployzd_core::{
         docker::test_support::{FakeDocker, provisioned_source, spec_with_sources},
         storage::test_support::FakePlugin,
-        volume_copy::{CUT_ROUTE, INSPECT_ROUTE, WRITER_ROUTE},
+        volume_copy::{CUT_ROUTE, INSPECT_ROUTE, VOLUME_INSPECT_ROUTE, WRITER_ROUTE},
     };
     use serde_json::{Value, json};
 
     const VOLUME: &str = "app_data";
+
+    fn inspection(copy: &Value) -> Value {
+        json!({"copy": copy, "pinned": [],
+            "read": {"kind":"pool", "name":"ployz", "health":"ONLINE", "by":"file"}})
+    }
+
+    /// The direct read sees the same copy as the switch, including after a cut or raise.
+    fn copy_plugin() -> FakePlugin {
+        let plugin = FakePlugin::default();
+        let replies = plugin.replies.clone();
+        plugin.on(VOLUME_INSPECT_ROUTE, move || {
+            let mut replies = replies.lock().unwrap();
+            let copy = replies.get(INSPECT_ROUTE).unwrap().get("Ok").unwrap();
+            let view = inspection(copy);
+            replies.insert(VOLUME_INSPECT_ROUTE.into(), json!({"Ok":view}));
+        });
+        plugin
+    }
+
+    async fn full_access(service: MachineService, store: &RecordOwner) -> MachineService {
+        let device = ployz_core::DeviceKey::from(
+            ployz_core::authority::Signer::from_seed(&[7; 32]).public(),
+        );
+        store
+            .mutate(move |store| store.approve_device(device).unwrap())
+            .await
+            .unwrap();
+        service.with_management_client(device.into())
+    }
+
     /// The plugin routes that changed a copy, in order. Reads are left out: how often the
     /// daemon reads a copy follows the code, and what a test checks is what changed.
     fn effects(plugin: &FakePlugin) -> Vec<String> {
@@ -1638,7 +1668,9 @@ mod set_volume_copy {
             .routes_called()
             .into_iter()
             .filter(|route| {
-                route != INSPECT_ROUTE && route != ployzd_core::volume_copy::ARRIVED_ROUTE
+                route != INSPECT_ROUTE
+                    && route != VOLUME_INSPECT_ROUTE
+                    && route != ployzd_core::volume_copy::ARRIVED_ROUTE
             })
             .collect()
     }
@@ -1755,14 +1787,26 @@ mod set_volume_copy {
         service: &MachineService,
         fake: &ployzd_core::docker::test_support::FakeDocker,
     ) -> ContainerId {
-        let created = stopped_container(service).await;
+        holder_for(service, fake, serde_json::from_value(spec()).unwrap()).await
+    }
+
+    async fn holder_for(
+        service: &MachineService,
+        fake: &FakeDocker,
+        spec: ResolvedServiceSpec,
+    ) -> ContainerId {
+        let created = create_service_container(service, spec).await.container_id;
+        list_holder(fake, &created);
+        created
+    }
+
+    fn list_holder(fake: &FakeDocker, created: &ContainerId) {
         fake.volume_users
             .lock()
             .unwrap()
             .entry(VOLUME.into())
             .or_default()
             .push(json!({"Id": created.to_string()}));
-        created
     }
 
     /// The holders of the Volume in the order Docker lists them, which is the order the cut
@@ -1861,10 +1905,40 @@ mod set_volume_copy {
     #[tokio::test]
     async fn an_operator_start_of_a_holder_keeps_the_switch_lock_after_its_caller_hangs_up() {
         let started = Arc::new(tokio::sync::Barrier::new(2));
-        let (data_dir, _store, service, fake, _) =
+        let (data_dir, store, service, fake, _) =
             fake_docker_service_built("ployzd-holder-start-dropped", None, Some(started.clone()))
                 .await;
-        let kept = kept_holder(&service, &fake).await;
+        let plugin = copy_plugin();
+        let (spec, origin) = first_spec(&service, "data");
+        plugin.reply(INSPECT_ROUTE, root_carrying(Some(origin)));
+        let (socket, server) = plugin.serve(&data_dir);
+        let service = service.with_volume_plugin(socket);
+        // The Operator's restart rechecks the Device that admitted the kept Container.
+        let device = full_access(service.clone(), &store).await;
+        let want = serde_json::from_value(json!({"state":"running", "rotation":"pending",
+            "container":{"new":{"slot":{"namespace":"app", "service":spec.name,
+                "kind":"service_container", "creation_key":"kept-1"},
+                "resolved_spec":spec, "gen":1}}}))
+        .unwrap();
+        let local = device.at(&Request::new(()));
+        let admitted = local
+            .admit_spec(&want, None, &[], ployzd_core::machine::Admit::Record)
+            .await
+            .unwrap()
+            .unwrap();
+        let kept = local
+            .create_container_for_test(
+                ContainerKind::ServiceContainer,
+                &Namespace::parse("app").unwrap(),
+                &spec,
+                Some("kept-1".into()),
+                admitted,
+                (None, None),
+            )
+            .await
+            .unwrap()
+            .container_id;
+        list_holder(&fake, &kept);
         for container in fake
             .named_containers
             .as_ref()
@@ -1887,12 +1961,15 @@ mod set_volume_copy {
         request
             .metadata_mut()
             .insert(ployz_core::OPERATOR_SCOPE_HEADER, "1".parse().unwrap());
-        let ensuring = tokio::spawn({
+        let mut ensuring = tokio::spawn({
             let service = service.clone();
             async move { service.ensure_container(request).answered().await }
         });
 
-        started.wait().await;
+        tokio::select! {
+            _ = started.wait() => {}
+            result = &mut ensuring => panic!("start ended before reaching Docker: {result:?}"),
+        }
         ensuring.abort();
         assert!(ensuring.await.unwrap_err().is_cancelled());
         assert!(
@@ -1909,6 +1986,7 @@ mod set_volume_copy {
         )
         .await
         .expect("the start ended and freed the switch lock");
+        server.abort();
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
@@ -1919,19 +1997,36 @@ mod set_volume_copy {
             .count()
     }
 
-    /// A root at epoch 1 that the Writer route raises to epoch 2. With `stop`, every
-    /// running holder exits while the route runs, and the `gone` Container is removed.
-    fn raising_plugin(stop: Option<&FakeDocker>, gone: Option<ContainerId>) -> FakePlugin {
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, writer_root(1, Some(snapshot("f-1", 7))));
-        plugin.reply(WRITER_ROUTE, writer_root(2, Some(snapshot("f-1", 7))));
+    /// A root at epoch 1 that the Writer route raises to epoch 2.
+    fn raising_plugin(stop: Option<(&FakeDocker, ployz_core::VolumeOrigin)>) -> FakePlugin {
+        let plugin = copy_plugin();
+        let root = writer_root(1, Some(snapshot("f-1", 7)));
+        let root = match stop {
+            Some((_, origin)) => carrying(root, origin),
+            None => root,
+        };
+        plugin.reply(INSPECT_ROUTE, root);
+        raise_on_writer(&plugin, stop.map(|(fake, _)| fake), None);
+        plugin
+    }
+
+    fn raise_on_writer(plugin: &FakePlugin, stop: Option<&FakeDocker>, gone: Option<ContainerId>) {
+        let mut raised = plugin
+            .replies
+            .lock()
+            .unwrap()
+            .get(INSPECT_ROUTE)
+            .unwrap()
+            .clone();
+        *raised.pointer_mut("/Ok/epoch").unwrap() = json!(2);
+        plugin.reply(WRITER_ROUTE, raised.clone());
         let replies = plugin.replies.clone();
         let holders = stop.and_then(|fake| fake.named_containers.clone());
         plugin.on(WRITER_ROUTE, move || {
-            replies.lock().unwrap().insert(
-                INSPECT_ROUTE.into(),
-                writer_root(2, Some(snapshot("f-1", 7))),
-            );
+            replies
+                .lock()
+                .unwrap()
+                .insert(INSPECT_ROUTE.into(), raised.clone());
             if let Some(holders) = &holders {
                 let mut holders = holders.lock().unwrap();
                 for container in holders.values_mut() {
@@ -1944,7 +2039,6 @@ mod set_volume_copy {
                 }
             }
         });
-        plugin
     }
 
     /// A spec mounting `data` born in `namespace`.
@@ -1958,7 +2052,7 @@ mod set_volume_copy {
         let birth: ployz_core::VolumeBirth = serde_json::from_value(birth).unwrap();
         let origin = ployz_core::VolumeOrigin::of(&birth).unwrap();
         let mut source = ployz_core::RawVolumeSource::Provisioned {
-            name: "data".parse().unwrap(),
+            name: birth.name.parse().unwrap(),
             maximum_bytes: ployz_core::ProvisionedVolumeMaximumBytes::new(
                 std::num::NonZeroU64::new(1_073_741_824).unwrap(),
             ),
@@ -1971,6 +2065,41 @@ mod set_volume_copy {
         (spec_with_sources(vec![source]), origin)
     }
 
+    fn first_spec(
+        service: &MachineService,
+        name: &str,
+    ) -> (ResolvedServiceSpec, ployz_core::VolumeOrigin) {
+        born_spec_of(json!({
+            "namespace": "app", "name": name, "made_at": 1_762_178_640_000_u64,
+            "nonce": "00112233445566778899aabbccddeeff", "first_on": service.local.record().id()}))
+    }
+
+    fn carrying(mut reply: Value, origin: ployz_core::VolumeOrigin) -> Value {
+        reply
+            .get_mut("Ok")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("origin".into(), json!(origin));
+        reply
+    }
+
+    fn promotion(origin: ployz_core::VolumeOrigin) -> FakePlugin {
+        let plugin = copy_plugin();
+        let newest = Some(snapshot("f-1", 900));
+        plugin.reply(INSPECT_ROUTE, carrying(slot(newest.clone()), origin));
+        let root = carrying(writer_root(1, newest), origin);
+        plugin.reply(WRITER_ROUTE, root.clone());
+        let replies = plugin.replies.clone();
+        plugin.on(WRITER_ROUTE, move || {
+            replies
+                .lock()
+                .unwrap()
+                .insert(INSPECT_ROUTE.into(), root.clone());
+        });
+        plugin
+    }
+
     fn root_carrying(origin: Option<ployz_core::VolumeOrigin>) -> Value {
         json!({"Ok": {"kind":"root", "readonly":false, "newest":null, "epoch":1,
             "seed":false, "origin":origin}})
@@ -1981,7 +2110,7 @@ mod set_volume_copy {
     #[tokio::test]
     async fn a_holder_is_created_only_over_the_data_its_spec_names() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-origin-create").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
         let (spec, born) = born_spec("app");
@@ -2028,8 +2157,8 @@ mod set_volume_copy {
             assert!(
                 matches!(
                     refused,
-                    ployzd_core::machine::LocalMachineError::Docker(
-                        ployzd_core::docker::Error::ForeignVolume { .. }
+                    ployzd_core::machine::LocalMachineError::Unavailable(
+                        "local Volume holds a different origin"
                     )
                 ),
                 "{refused:?}"
@@ -2053,7 +2182,7 @@ mod set_volume_copy {
     #[tokio::test]
     async fn an_adopting_birth_stamps_legacy_data_only_on_the_server_it_names() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-origin-adopt").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
         let adopting = |machine: MachineId| {
@@ -2084,8 +2213,8 @@ mod set_volume_copy {
         assert!(
             matches!(
                 refused,
-                ployzd_core::machine::LocalMachineError::Docker(
-                    ployzd_core::docker::Error::ForeignVolume { .. }
+                ployzd_core::machine::LocalMachineError::Unavailable(
+                    "local Volume holds a different origin"
                 )
             ),
             "{refused:?}"
@@ -2234,30 +2363,44 @@ mod set_volume_copy {
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
-    /// A Provisioned Volume with no root here, absent or held only in a slot, is not
-    /// prepared on this Machine. It holds no other data, so it is not refused as foreign.
     #[tokio::test]
-    async fn a_provisioned_volume_with_no_writable_copy_is_refused_as_unprepared() {
-        let (data_dir, _store, service, _fake) =
+    async fn an_absent_volume_without_first_placement_and_a_slot_allow_no_create() {
+        let (data_dir, _store, service, fake) =
             fake_docker_service("ployzd-origin-unwritable").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
         let (spec, _) = born_spec("app");
 
-        for copy in [json!({"Ok": null}), slot(None)] {
-            plugin.reply(INSPECT_ROUTE, copy.clone());
-            let refused = create_api(&service, &spec).await.unwrap_err();
-            assert!(
-                matches!(
-                    refused,
-                    ployzd_core::machine::LocalMachineError::Docker(
-                        ployzd_core::docker::Error::VolumeNotWritable(_)
-                    )
-                ),
-                "{copy}: {refused:?}"
-            );
-        }
+        plugin.reply(INSPECT_ROUTE, json!({"Ok": null}));
+        let absent = create_api(&service, &spec).await.unwrap_err();
+        assert!(
+            matches!(
+                absent,
+                ployzd_core::machine::LocalMachineError::Unavailable(
+                    "this Server is not the Volume's first writer"
+                )
+            ),
+            "{absent:?}"
+        );
+
+        plugin.reply(INSPECT_ROUTE, slot(None));
+        let held = create_api(&service, &spec).await.unwrap_err();
+        let ployzd_core::machine::LocalMachineError::StoragePreparation(error) = held else {
+            panic!("{held:?}");
+        };
+        assert_eq!(error.code, RpcErrorCode::Conflict);
+        assert_eq!(error.details, json!({"reason":"no_writer"}));
+        assert!(effects(&plugin).is_empty());
+        assert!(
+            !fake
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, path)| path.ends_with("/volumes/create")
+                    || path.ends_with("/containers/create"))
+        );
         server.abort();
         std::fs::remove_dir_all(data_dir).unwrap();
     }
@@ -2267,17 +2410,17 @@ mod set_volume_copy {
     #[tokio::test]
     async fn a_fresh_volume_the_plugin_holds_for_other_data_is_refused_as_foreign() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-origin-held").await;
+        let plugin = copy_plugin();
+        plugin.reply(INSPECT_ROUTE, json!({"Ok": null}));
+        let (socket, server) = plugin.serve(&data_dir);
+        let service = service.with_volume_plugin(socket);
+        let (spec, _) = first_spec(&service, "fresh");
         *fake.refuse_volume_create.lock().unwrap() = Some(format!(
             "create fresh: VolumeDriver.Create: Volume fresh {}, so no new data is made under its name until that Container is removed",
             ployzd_core::volume_copy::HELD_FOR_OTHER_DATA
         ));
 
-        let refused = create_api(
-            &service,
-            &spec_with_sources(vec![provisioned_source("fresh", 1_073_741_824)]),
-        )
-        .await
-        .unwrap_err();
+        let refused = create_api(&service, &spec).await.unwrap_err();
 
         assert!(
             matches!(
@@ -2288,6 +2431,7 @@ mod set_volume_copy {
             ),
             "{refused:?}"
         );
+        server.abort();
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
@@ -2296,17 +2440,17 @@ mod set_volume_copy {
     #[tokio::test]
     async fn a_fresh_volume_docker_did_not_list_the_holders_of_is_unavailable() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-origin-unlisted").await;
+        let plugin = copy_plugin();
+        plugin.reply(INSPECT_ROUTE, json!({"Ok": null}));
+        let (socket, server) = plugin.serve(&data_dir);
+        let service = service.with_volume_plugin(socket);
+        let (spec, _) = first_spec(&service, "fresh");
         *fake.refuse_volume_create.lock().unwrap() = Some(format!(
             "create fresh: VolumeDriver.Create: {}, so no new data is made under Volume fresh until it does: no list within 3 s",
             ployzd_core::volume_copy::DOCKER_NOT_ANSWERING
         ));
 
-        let refused = create_api(
-            &service,
-            &spec_with_sources(vec![provisioned_source("fresh", 1_073_741_824)]),
-        )
-        .await
-        .unwrap_err();
+        let refused = create_api(&service, &spec).await.unwrap_err();
 
         let ployzd_core::machine::LocalMachineError::Docker(refused) = refused else {
             panic!("{refused:?}");
@@ -2316,13 +2460,14 @@ mod set_volume_copy {
             ployz_core::RpcErrorCode::Unavailable,
             "{refused}"
         );
+        server.abort();
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
     #[tokio::test]
     async fn a_raise_whose_kept_start_another_holder_superseded_starts_nothing() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-kept-held").await;
-        let plugin = raising_plugin(None, None);
+        let plugin = raising_plugin(None);
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
         let kept = stopped_container(&service).await;
@@ -2345,11 +2490,10 @@ mod set_volume_copy {
 
     #[tokio::test]
     async fn a_raise_whose_create_start_another_holder_superseded_creates_nothing() {
-        let (data_dir, _store, service, fake) =
-            fake_docker_service("ployzd-copy-create-held").await;
-        let plugin = raising_plugin(None, None);
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-copy-create-held").await;
+        let plugin = raising_plugin(None);
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         running_holder(&service, &fake).await;
         let raise = json!({"name":VOLUME, "expect":{"kind":"writer", "epoch":1},
             "want":{"kind":"writer", "at":"7", "epoch":2, "start":{
@@ -2380,11 +2524,15 @@ mod set_volume_copy {
     async fn a_raise_whose_holder_exited_during_the_raise_starts_the_kept_container() {
         let (data_dir, _store, service, fake) =
             fake_docker_service("ployzd-copy-kept-exited").await;
-        let plugin = raising_plugin(Some(&fake), None);
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = raising_plugin(Some((&fake, origin)));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
-        let kept = stopped_container(&service).await;
-        running_holder(&service, &fake).await;
+        let kept = create_service_container(&service, spec.clone())
+            .await
+            .container_id;
+        let old = holder_for(&service, &fake, spec).await;
+        start_holder(&fake, &old);
         let raise = json!({"name":VOLUME, "expect":{"kind":"writer", "epoch":1},
             "want":{"kind":"writer", "at":"7", "epoch":2,
                 "start":{"kind":"kept", "container_id":kept.to_string()}}});
@@ -2415,10 +2563,12 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_raise_whose_kept_container_went_during_the_raise_refuses_no_transition() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-kept-gone").await;
-        let kept = stopped_container(&service).await;
-        let plugin = raising_plugin(Some(&fake), Some(kept));
+        let plugin = copy_plugin();
+        plugin.reply(INSPECT_ROUTE, writer_root(1, Some(snapshot("f-1", 7))));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
+        let kept = stopped_container(&service).await;
+        raise_on_writer(&plugin, Some(&fake), Some(kept));
         running_holder(&service, &fake).await;
         let raise = json!({"name":VOLUME, "expect":{"kind":"writer", "epoch":1},
             "want":{"kind":"writer", "at":"7", "epoch":2,
@@ -2437,15 +2587,17 @@ mod set_volume_copy {
 
     #[tokio::test]
     async fn a_raise_whose_holder_exited_during_the_raise_creates_and_starts_its_container() {
-        let (data_dir, _store, service, fake) =
+        let (data_dir, store, service, fake) =
             fake_docker_service("ployzd-copy-create-exited").await;
-        let plugin = raising_plugin(Some(&fake), None);
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = raising_plugin(Some((&fake, origin)));
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
-        running_holder(&service, &fake).await;
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
+        let old = holder_for(&service, &fake, spec.clone()).await;
+        start_holder(&fake, &old);
         let raise = json!({"name":VOLUME, "expect":{"kind":"writer", "epoch":1},
             "want":{"kind":"writer", "at":"7", "epoch":2, "start":{
-                "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                "kind":"create", "namespace":"app", "resolved_spec":spec,
                 "creation_key":"move-1", "gen":1, "rotation":"pending"}}});
 
         reply(&set_copy(&service, raise).await);
@@ -2467,12 +2619,12 @@ mod set_volume_copy {
     /// so the Move refuses before its cut rather than after it.
     #[tokio::test]
     async fn a_checked_start_refuses_a_copy_of_other_data() {
-        let (data_dir, _store, mut service, _fake) =
+        let (data_dir, store, mut service, _fake) =
             fake_docker_service("ployzd-copy-check-origin").await;
         service.local = service.local.with_zpool("true");
         let plugin = FakePlugin::default();
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         let (spec, born) = born_spec("app");
         let (_, other) = born_spec("other-env");
         let check = json!({"name":VOLUME, "expect":{"kind":"mirror", "newest":"7", "slot":"1"},
@@ -2501,12 +2653,12 @@ mod set_volume_copy {
     #[tokio::test]
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_checked_start_answers_the_copy_and_changes_nothing() {
-        let (data_dir, _store, mut service, fake) = fake_docker_service("ployzd-copy-check").await;
+        let (data_dir, store, mut service, fake) = fake_docker_service("ployzd-copy-check").await;
         service.local = service.local.with_zpool("true");
         let plugin = FakePlugin::default();
         plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 7))));
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         let check = json!({"name":VOLUME, "expect":{"kind":"mirror", "newest":"7", "slot":"1"},
             "want":{"kind":"writer", "at":"7", "epoch":2, "start":{
                 "kind":"create", "namespace":"app", "resolved_spec":spec(),
@@ -2537,12 +2689,14 @@ mod set_volume_copy {
     #[tokio::test]
     async fn no_holder_is_created_or_started_beside_a_running_one() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-one-holder").await;
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, writer_root(1, None));
+        let plugin = copy_plugin();
+        let (spec, origin) = first_spec(&service, "data");
+        plugin.reply(INSPECT_ROUTE, root_carrying(Some(origin)));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
-        let kept = kept_holder(&service, &fake).await;
-        let writer = running_holder(&service, &fake).await;
+        let kept = holder_for(&service, &fake, spec.clone()).await;
+        let writer = holder_for(&service, &fake, spec.clone()).await;
+        start_holder(&fake, &writer);
         // A stopped helper Ployz didn't make, left on the root, never matters.
         helper_on_root(&fake, "exited");
         let held = |error: ployzd_core::machine::LocalMachineError| {
@@ -2559,8 +2713,12 @@ mod set_volume_copy {
         };
 
         // A new Service mounting the Volume elsewhere hears where the holder mounts it.
-        let elsewhere =
-            serde_json::from_str(&spec().to_string().replace("/data/0", "/elsewhere")).unwrap();
+        let elsewhere = serde_json::from_str(
+            &serde_json::to_string(&spec)
+                .unwrap()
+                .replace("/data/0", "/elsewhere"),
+        )
+        .unwrap();
         held(
             service
                 .local
@@ -2606,7 +2764,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_holder_that_shares_the_volume_runs_beside_the_writer() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-shared-holder").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(1, None));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
@@ -2713,7 +2871,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn the_cut_stops_the_holder_and_keeps_it_once_the_root_is_parked() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-cut").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         plugin.reply(CUT_ROUTE, slot(Some(snapshot("f-1", 7))));
         let replies = plugin.replies.clone();
@@ -2751,7 +2909,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn an_undo_sent_after_the_cut_caller_hung_up_waits_for_the_cut_then_refuses() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-hangup").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, Some(snapshot("w-1-1", 7))));
         plugin.reply(CUT_ROUTE, slot(Some(snapshot("f-1", 8))));
         plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("w-1-1", 7))));
@@ -2793,7 +2951,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_holder_started_during_the_drain_refuses_busy_until_the_resend() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-late").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         plugin.reply(CUT_ROUTE, slot(Some(snapshot("f-1", 7))));
         let replies = plugin.replies.clone();
@@ -2846,7 +3004,7 @@ mod set_volume_copy {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-stop").await;
         fake.refuse_stop
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
@@ -2875,7 +3033,7 @@ mod set_volume_copy {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-busy").await;
         fake.restart_after_stop
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
@@ -2897,7 +3055,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_mismatched_expect_refuses_before_any_effect() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-mismatch").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
@@ -2916,7 +3074,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_raised_epoch_refuses_a_cut_that_expected_the_old_one() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-epoch").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(1, Some(snapshot("f-1", 7))));
         plugin.reply(WRITER_ROUTE, writer_root(2, Some(snapshot("f-1", 7))));
         let replies = plugin.replies.clone();
@@ -2976,7 +3134,7 @@ mod set_volume_copy {
 
     /// A Writer root whose cut parks it in a slot holding `f-1`.
     fn cutting_plugin() -> FakePlugin {
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         plugin.reply(CUT_ROUTE, slot(Some(snapshot("f-1", 7))));
         let replies = plugin.replies.clone();
@@ -3464,7 +3622,7 @@ mod set_volume_copy {
     async fn a_floor_raised_during_a_raise_refuses_its_start_stale() {
         let (data_dir, _store, service, fake) =
             fake_docker_service("ployzd-copy-raise-fenced").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(1, Some(snapshot("f-1", 7))));
         plugin.reply(WRITER_ROUTE, writer_root(2, Some(snapshot("f-1", 7))));
         let replies = plugin.replies.clone();
@@ -3533,7 +3691,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_floor_want_sent_during_the_flip_waits_for_it_and_answers_the_slot() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-flip").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         plugin.reply(CUT_ROUTE, slot(Some(snapshot("f-1", 7))));
         let replies = plugin.replies.clone();
@@ -3586,10 +3744,6 @@ mod set_volume_copy {
         let (data_dir, _store, mut service, fake) =
             fake_docker_service("ployzd-copy-inspect-drain").await;
         let plugin = cutting_plugin();
-        plugin.reply(
-            "Volume.Inspect",
-            json!({"Ok": {"copy": writer_root(0, None)["Ok"]}}),
-        );
         let (socket, server) = plugin.serve(&data_dir);
         service.local = service.local.with_proc_root(data_dir.join("proc"));
         let service = service.with_volume_plugin(socket);
@@ -3630,7 +3784,7 @@ mod set_volume_copy {
             });
         assert_eq!(
             serde_json::to_value(during).unwrap(),
-            json!({"copy": writer_root(0, None)["Ok"]})
+            inspection(&writer_root(0, None)["Ok"])
         );
         assert_eq!(
             serde_json::to_value(reply(&cut)).unwrap(),
@@ -3644,23 +3798,15 @@ mod set_volume_copy {
     #[tokio::test]
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_late_writer_create_after_the_service_moved_on_starts_nothing() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-moved").await;
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));
-        plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("f-1", 900))));
-        let replies = plugin.replies.clone();
-        plugin.on(WRITER_ROUTE, move || {
-            replies.lock().unwrap().insert(
-                INSPECT_ROUTE.into(),
-                writer_root(1, Some(snapshot("f-1", 900))),
-            );
-        });
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-copy-moved").await;
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = promotion(origin);
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         let step_five = json!({"name":VOLUME,
             "expect":{"kind":"mirror", "newest":"900", "slot":"1"},
             "want":{"kind":"writer", "at":"900", "epoch":1, "start":{
-                "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                "kind":"create", "namespace":"app", "resolved_spec":spec,
                 "creation_key":"move-1", "gen":1, "rotation":"pending"}}});
         reply(&set_copy(&service, step_five.clone()).await);
         fake.named_containers
@@ -3669,13 +3815,14 @@ mod set_volume_copy {
             .lock()
             .unwrap()
             .clear();
-        running_holder(&service, &fake).await;
+        let newer = holder_for(&service, &fake, spec).await;
+        start_holder(&fake, &newer);
 
         let late = reply(&set_copy(&service, step_five).await);
 
         assert_eq!(
             unplaced(&late),
-            json!({"copy": writer_root(1, Some(snapshot("f-1", 900)))["Ok"]})
+            json!({"copy": carrying(writer_root(1, Some(snapshot("f-1", 900))), origin)["Ok"]})
         );
         assert_eq!(holder_status(&fake), vec![json!("running")]);
         let creates = fake
@@ -3698,7 +3845,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_kept_start_docker_no_longer_has_refuses_no_transition() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-gone").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(1, Some(snapshot("f-1", 7))));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
@@ -3725,20 +3872,12 @@ mod set_volume_copy {
 
     #[tokio::test]
     async fn a_first_start_on_a_copy_promoted_outside_a_move_is_refused() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-arrived").await;
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));
-        plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("f-1", 900))));
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-copy-arrived").await;
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = promotion(origin);
         plugin.reply(ployzd_core::volume_copy::ARRIVED_ROUTE, json!({"Ok": true}));
-        let replies = plugin.replies.clone();
-        plugin.on(WRITER_ROUTE, move || {
-            replies.lock().unwrap().insert(
-                INSPECT_ROUTE.into(),
-                writer_root(1, Some(snapshot("f-1", 900))),
-            );
-        });
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
 
         let refused = refusal(
             &set_copy(
@@ -3746,7 +3885,7 @@ mod set_volume_copy {
                 json!({"name":VOLUME,
                     "expect":{"kind":"mirror", "newest":"900", "slot":"1"},
                     "want":{"kind":"writer", "at":"900", "epoch":1, "start":{
-                        "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                        "kind":"create", "namespace":"app", "resolved_spec":spec,
                         "creation_key":"move-1", "gen":1, "rotation":"pending"}}}),
             )
             .await,
@@ -3769,26 +3908,18 @@ mod set_volume_copy {
 
     #[tokio::test]
     async fn a_start_the_baton_admits_settles_the_volume_it_runs_on() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-settled").await;
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));
-        plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("f-1", 900))));
-        let replies = plugin.replies.clone();
-        plugin.on(WRITER_ROUTE, move || {
-            replies.lock().unwrap().insert(
-                INSPECT_ROUTE.into(),
-                writer_root(1, Some(snapshot("f-1", 900))),
-            );
-        });
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-copy-settled").await;
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = promotion(origin);
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         reply(
             &set_copy(
                 &service,
                 json!({"name":VOLUME,
                     "expect":{"kind":"mirror", "newest":"900", "slot":"1"},
                     "want":{"kind":"writer", "at":"900", "epoch":1, "start":{
-                        "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                        "kind":"create", "namespace":"app", "resolved_spec":spec,
                         "creation_key":"move-1", "gen":1, "rotation":"pending"}}}),
             )
             .await,
@@ -3808,26 +3939,18 @@ mod set_volume_copy {
 
     #[tokio::test]
     async fn a_cut_of_a_writer_a_baton_names_is_refused() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-baton-cut").await;
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));
-        plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("f-1", 900))));
-        let replies = plugin.replies.clone();
-        plugin.on(WRITER_ROUTE, move || {
-            replies.lock().unwrap().insert(
-                INSPECT_ROUTE.into(),
-                writer_root(1, Some(snapshot("f-1", 900))),
-            );
-        });
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-copy-baton-cut").await;
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = promotion(origin);
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         reply(
             &set_copy(
                 &service,
                 json!({"name":VOLUME,
                     "expect":{"kind":"mirror", "newest":"900", "slot":"1"},
                     "want":{"kind":"writer", "at":"900", "epoch":1, "start":{
-                        "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                        "kind":"create", "namespace":"app", "resolved_spec":spec,
                         "creation_key":"move-1", "gen":1, "rotation":"pending"}}}),
             )
             .await,
@@ -3850,22 +3973,14 @@ mod set_volume_copy {
     #[tokio::test]
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_replayed_writer_create_finds_the_same_container_by_its_key() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-create").await;
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));
-        plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("f-1", 900))));
-        let replies = plugin.replies.clone();
-        plugin.on(WRITER_ROUTE, move || {
-            replies.lock().unwrap().insert(
-                INSPECT_ROUTE.into(),
-                writer_root(1, Some(snapshot("f-1", 900))),
-            );
-        });
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-copy-create").await;
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = promotion(origin);
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         let request = json!({"name":VOLUME, "expect":{"kind":"mirror", "newest":"900", "slot":"1"},
             "want":{"kind":"writer", "at":"900", "epoch":1, "start":{
-                "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                "kind":"create", "namespace":"app", "resolved_spec":spec,
                 "creation_key":"move-1", "gen":1, "rotation":"pending"}}});
 
         let first = reply(&set_copy(&service, request.clone()).await);
