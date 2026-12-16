@@ -10,8 +10,8 @@ use std::{
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::Stream;
 use ployz_core::{
-    Heard, MachineId, MachineRow, MembershipObservation, OpaquePayload, Row, RowKind, RowOp,
-    RuntimeChange, RuntimeChangesRequest, RuntimeRows,
+    Heard, MachineId, MachineRow, MembershipObservation, OpaquePayload, ROWS_PAGE_BYTES, Row,
+    RowKind, RowOp, RuntimeChangesRequest, RuntimeRows,
 };
 use tokio::sync::{mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
@@ -22,8 +22,6 @@ use crate::{
     owners::{MachineView, ViewedMachines},
     runtime_probe,
 };
-
-const BATCH_BYTES: usize = 1024 * 1024;
 
 pub type RuntimeChangesStream = Pin<Box<dyn Stream<Item = Result<OpaquePayload, Status>> + Send>>;
 
@@ -205,22 +203,6 @@ fn machine_rows(
     ops
 }
 
-impl Sample {
-    fn changes(&self, rows: &mut RuntimeRows) -> Result<Vec<RowOp>, Box<Status>> {
-        let internal = |error: ployz_core::RowsError| Box::new(Status::internal(error.to_string()));
-        rows.apply(RuntimeChange::Snapshot {
-            entry: self.record.id(),
-        })
-        .map_err(internal)?;
-        rows.apply(RuntimeChange::Rows {
-            ops: self.ops.clone(),
-            at: self.at.clone(),
-        })
-        .map_err(internal)?;
-        rows.apply(RuntimeChange::Ready).map_err(internal)
-    }
-}
-
 async fn feed(
     producer: &Producer,
     records: watch::Receiver<Arc<LocalMachineRecord>>,
@@ -232,23 +214,17 @@ async fn feed(
     loop {
         let sample = samples.borrow_and_update().clone();
         if let Some(sample) = sample {
-            let first = !rows.ready();
-            let ops = sample.changes(&mut rows).map_err(|status| *status)?;
-            let mut messages = rows_messages(projected(ops, request), &sample.at);
-            let replace = first || messages.len() > 1;
-            if replace && !first {
-                messages =
-                    rows_messages(projected(rows.view().snapshot_ops(), request), &sample.at);
-            }
+            let messages = rows
+                .publish(
+                    producer.entry,
+                    sample.ops.clone(),
+                    &sample.at,
+                    request,
+                    ROWS_PAGE_BYTES,
+                )
+                .map_err(|error| Status::internal(error.to_string()))?;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-            for message in replace
-                .then_some(RuntimeChange::Snapshot {
-                    entry: producer.entry,
-                })
-                .into_iter()
-                .chain(messages)
-                .chain(replace.then_some(RuntimeChange::Ready))
-            {
+            for message in messages {
                 let payload = OpaquePayload::from_json(&message)
                     .map_err(|error| ployz_core::caused_status(tonic::Code::Internal, &error))?;
                 let Ok(permit) = tokio::time::timeout_at(deadline, sender.reserve())
@@ -272,44 +248,6 @@ async fn feed(
             .await
             .map_err(|_| Status::unavailable("Runtime changes stopped"))?;
     }
-}
-
-fn projected(mut ops: Vec<RowOp>, request: RuntimeChangesRequest) -> Vec<RowOp> {
-    if !request.compact_machines {
-        return ops;
-    }
-    for op in &mut ops {
-        if let RowOp::Put(Row::Machine(row)) = op {
-            row.machine.join_approval = None;
-        }
-    }
-    ops
-}
-
-/// `ops` cut into `Rows` messages of at most [`BATCH_BYTES`] of JSON each.
-fn rows_messages(ops: Vec<RowOp>, at: &str) -> Vec<RuntimeChange> {
-    let mut messages = Vec::new();
-    let mut batch = Vec::new();
-    let mut bytes = 0;
-    for op in ops {
-        let size = serde_json::to_vec(&op).map_or(0, |encoded| encoded.len()) + 1;
-        if !batch.is_empty() && bytes + size > BATCH_BYTES {
-            messages.push(RuntimeChange::Rows {
-                ops: std::mem::take(&mut batch),
-                at: at.to_owned(),
-            });
-            bytes = 0;
-        }
-        bytes += size;
-        batch.push(op);
-    }
-    if !batch.is_empty() {
-        messages.push(RuntimeChange::Rows {
-            ops: batch,
-            at: at.to_owned(),
-        });
-    }
-    messages
 }
 
 fn now() -> String {

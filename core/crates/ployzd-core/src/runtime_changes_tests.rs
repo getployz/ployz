@@ -3,12 +3,12 @@ use std::sync::Arc;
 use ployz_core::{
     ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation,
     HealthObservation, Heard, Machine, MachineId, MachineName, MembershipObservation, Namespace,
-    ResolvedServiceSpec, Row, RowKind, RowOp, RuntimeChangesRequest, RuntimeRows, ServiceId,
-    ServiceName,
+    ResolvedServiceSpec, Row, RowKind, RowOp, RowsError, RuntimeChange, RuntimeChangesRequest,
+    RuntimeRows, ServiceId, ServiceName,
 };
 use serde_json::json;
 
-use super::{Sample, machine_rows, projected};
+use super::{Sample, machine_rows};
 use crate::{
     machine::{
         LocalMachineRecord,
@@ -88,6 +88,20 @@ fn sample(record: &LocalMachineRecord, peer: &Machine) -> Sample {
         record: Arc::new(record.clone()),
         ops: machine_rows(record, Some(&profiles), &heard),
         at: super::now(),
+    }
+}
+
+impl Sample {
+    /// Folds this sample as one complete owner snapshot, returning what changed.
+    fn changes(&self, rows: &mut RuntimeRows) -> Result<Vec<RowOp>, RowsError> {
+        rows.apply(RuntimeChange::Snapshot {
+            entry: self.record.id(),
+        })?;
+        rows.apply(RuntimeChange::Rows {
+            ops: self.ops.clone(),
+            at: self.at.clone(),
+        })?;
+        rows.apply(RuntimeChange::Ready)
     }
 }
 
@@ -212,12 +226,10 @@ fn compact_rows_keep_the_signed_join_date_and_a_silent_daemon_is_unknown() {
         },
     );
     let mut rows = RuntimeRows::new();
-    let compact = projected(
-        sample.changes(&mut rows).unwrap(),
-        RuntimeChangesRequest {
-            compact_machines: true,
-        },
-    );
+    let compact = RuntimeChangesRequest {
+        compact_machines: true,
+    }
+    .project(sample.changes(&mut rows).unwrap());
     let row = machine_row(&rows, &peer.id);
     assert_eq!(row.machine.join_approval, peer.join_approval);
     assert_eq!(row.heard, Some(Heard::Unanswered));

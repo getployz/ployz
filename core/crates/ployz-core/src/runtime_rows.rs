@@ -163,6 +163,52 @@ pub struct RuntimeChangesRequest {
     pub compact_machines: bool,
 }
 
+impl RuntimeChangesRequest {
+    /// `ops` as this request asked for them.
+    #[must_use]
+    pub fn project(self, mut ops: Vec<RowOp>) -> Vec<RowOp> {
+        if self.compact_machines {
+            for op in &mut ops {
+                if let RowOp::Put(Row::Machine(row)) = op {
+                    row.machine.join_approval = None;
+                }
+            }
+        }
+        ops
+    }
+}
+
+/// How much JSON one `Rows` message carries before the next one starts.
+pub const ROWS_PAGE_BYTES: usize = 1024 * 1024;
+
+/// `ops` cut into `Rows` messages of at most `page_bytes` of JSON each. An op larger than
+/// that goes alone.
+#[must_use]
+pub fn rows_pages(ops: Vec<RowOp>, at: &str, page_bytes: usize) -> Vec<RuntimeChange> {
+    let mut pages = Vec::new();
+    let mut page = Vec::new();
+    let mut bytes = 0;
+    for op in ops {
+        let size = serde_json::to_vec(&op).map_or(0, |encoded| encoded.len()) + 1;
+        if !page.is_empty() && bytes + size > page_bytes {
+            pages.push(RuntimeChange::Rows {
+                ops: std::mem::take(&mut page),
+                at: at.to_owned(),
+            });
+            bytes = 0;
+        }
+        bytes += size;
+        page.push(op);
+    }
+    if !page.is_empty() {
+        pages.push(RuntimeChange::Rows {
+            ops: page,
+            at: at.to_owned(),
+        });
+    }
+    pages
+}
+
 /// A changes stream that broke its own order. The reader drops the stream and reconnects.
 #[derive(Debug, Error, Eq, PartialEq)]
 pub enum RowsError {
@@ -450,6 +496,47 @@ impl RuntimeRows {
                 Ok(ops)
             }
         }
+    }
+
+    /// Fold `snapshot`, the owner's complete rows, into the rows one reader was sent,
+    /// and return the messages that carry that reader there.
+    ///
+    /// A change that fits one page goes as one `Rows`, which a reader applies whole.
+    /// The first delivery, and a change that needs more pages, goes as a full
+    /// replacement the reader shows only at its `Ready`, so no reader ever holds half
+    /// of a change. A delivery cut short leaves this fold ahead of its reader: end the
+    /// stream, and serve the next one from a new fold.
+    ///
+    /// # Errors
+    ///
+    /// Never for a fold fed only through this method.
+    pub fn publish(
+        &mut self,
+        entry: MachineId,
+        snapshot: Vec<RowOp>,
+        at: &str,
+        request: RuntimeChangesRequest,
+        page_bytes: usize,
+    ) -> Result<Vec<RuntimeChange>, RowsError> {
+        let first = !self.ready;
+        self.apply(RuntimeChange::Snapshot { entry })?;
+        self.apply(RuntimeChange::Rows {
+            ops: snapshot,
+            at: at.to_owned(),
+        })?;
+        let change = rows_pages(
+            request.project(self.apply(RuntimeChange::Ready)?),
+            at,
+            page_bytes,
+        );
+        if !first && change.len() <= 1 {
+            return Ok(change);
+        }
+        let pages = rows_pages(request.project(self.current.snapshot_ops()), at, page_bytes);
+        Ok(std::iter::once(RuntimeChange::Snapshot { entry })
+            .chain(pages)
+            .chain([RuntimeChange::Ready])
+            .collect())
     }
 
     /// Whether a snapshot has completed since this fold was made.
