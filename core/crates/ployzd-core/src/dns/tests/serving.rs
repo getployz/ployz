@@ -88,6 +88,17 @@ impl Helper {
         }
     }
 
+    pub(crate) async fn reopen(
+        daemon_before: &DnsService,
+        run_dir: &Path,
+        binding: Binding,
+    ) -> DnsService {
+        let listen = daemon_before.listen(binding);
+        let service = daemon(run_dir, listen);
+        service.converge(Some(binding)).await.unwrap();
+        service
+    }
+
     pub(crate) fn poll(&mut self) {
         self.follower.check(&self.answers);
     }
@@ -396,7 +407,13 @@ async fn a_machine_that_loses_its_assignments_withdraws_kept_answers() {
         (ResponseCode::NXDomain, Vec::new())
     );
     publisher
-        .publish(&record, &[], &ProxyRoutes::default(), None)
+        .publish(
+            &record,
+            &[],
+            &ProxyRoutes::default(),
+            None,
+            &Default::default(),
+        )
         .unwrap();
 
     // A daemon stop preserves the withdrawal through a helper restart beside the

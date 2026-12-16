@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, io, sync::Arc, time::Duration};
 
-use ployz_core::{ContainerObservation, Machine, Region, Routed, service_containers};
+use ployz_core::{ContainerObservation, Region, Routed, service_containers};
 use ployz_decide::caddy_load::{ProxyProof, RouteEvidence, confirmed};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
@@ -118,23 +118,11 @@ impl Serving {
         let mut loaded = None;
         let mut dirty = true;
         let mut pending: Option<Check> = None;
-        let warm = tokio::time::Instant::now() + crate::runtime_probe::PROBE_INTERVAL;
-        let mut first = true;
         loop {
             let record = records.borrow_and_update().clone();
             let view = views.borrow_and_update().clone();
             let inspected = scans.borrow_and_update().containers.clone();
-            let warming = first
-                && tokio::time::Instant::now() < warm
-                && !record.assignments().is_empty()
-                && !view.as_ref().is_some_and(|view| {
-                    record.assignments().iter().all(|machine| {
-                        view.containers(machine).1
-                            && (machine.id == local || view.heard.private.contains(&machine.id))
-                    })
-                });
-            if dirty && !warming {
-                first = false;
+            if dirty {
                 dirty = false;
                 loaded = match self
                     .apply(
@@ -218,14 +206,16 @@ impl Serving {
             return Ok(None);
         };
         let machines = ViewedMachines::reproject(record, view);
-        let mut local = machines.get(&own.id).cloned().unwrap_or_else(|| Machine {
-            accepts_ingress: false,
-            ..own.clone()
-        });
+        let mut local = own.without_join_approval();
+        local.accepts_ingress &= !record.assignments().is_empty();
         let mut observations = Vec::new();
         let mut missing = BTreeSet::new();
+        let mut pending = BTreeSet::new();
         let mut stale = BTreeSet::new();
-        let mut complete = !machines.observations.is_empty() && machines.incomplete_ids.is_empty();
+        let mut complete = machines.incomplete_ids.is_empty()
+            && machines
+                .get(&own.id)
+                .is_some_and(|machine| machine.accepts_ingress == local.accepts_ingress);
         if let Some(view) = view {
             let collisions = view.collisions(record);
             complete &= collisions.is_empty();
@@ -236,6 +226,11 @@ impl Serving {
                 }
                 if machine.id != own.id && !view.heard.private.contains(&machine.id) {
                     missing.insert(machine.id);
+                    if !view.heard.unanswered.contains(&machine.id) {
+                        pending.insert(machine.id);
+                    }
+                } else if stale.contains(&machine.id) {
+                    pending.insert(machine.id);
                 }
                 observations.extend(
                     rows.iter()
@@ -244,7 +239,7 @@ impl Serving {
                 );
             }
         } else {
-            local.accepts_ingress = false;
+            pending.extend(machines.observations.iter().map(|m| m.id));
             complete = false;
         }
         complete &= missing.is_empty() && stale.is_empty();
@@ -258,7 +253,10 @@ impl Serving {
             .collect();
         let dns = self
             .dns
-            .publish(record, &observations, &pass.reachable, None);
+            .publish(record, &observations, &pass.reachable, None, &pending);
+        if matches!(dns, Ok(false)) {
+            return Ok(None);
+        }
         let mut routes = self
             .publisher
             .apply(&local, &pass, &regions, inspected.unwrap_or_default())

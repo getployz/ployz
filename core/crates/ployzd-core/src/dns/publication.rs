@@ -19,9 +19,10 @@ use std::{
 
 use ployz_core::{
     ClusterName, ContainerObservation, MachineId, MachineSubnet, Namespace, ProxyRoutes,
-    QualifiedService, ServiceId,
+    QualifiedService, ServiceId, authority::Member,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{PORT, forward::FileStamp};
 use crate::{
@@ -75,6 +76,49 @@ pub(super) struct Table {
     /// The Namespace of each container address that belongs to exactly one.
     pub(super) callers: BTreeMap<Ipv4Addr, Namespace>,
     pub(super) cluster: Option<ClusterName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) sources: Option<Sources>,
+}
+
+/// The exact bindings and routed copies on which a warm start can wait.
+/// This can only postpone a replacement. It supplies no routes or acknowledgements.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(super) struct Sources {
+    scope: [u8; 32],
+    owners: BTreeMap<MachineId, [u8; 32]>,
+}
+
+impl Sources {
+    pub(super) fn of(record: &LocalMachineRecord, routes: &ProxyRoutes) -> io::Result<Self> {
+        let members: Vec<_> = record.assignments().iter().map(Member::from).collect();
+        let ingress = record.machine().is_some_and(|own| own.accepts_ingress);
+        let scope = Sha256::digest(serde_json::to_vec(&(members, ingress))?).into();
+        let mut owners = BTreeMap::new();
+        for copy in routes.values().flatten() {
+            let row = copy.as_observation();
+            let hash = owners.entry(row.machine_id).or_insert_with(Sha256::new);
+            hash.update(row.container_id.as_str());
+            hash.update(copy.address().0.octets());
+        }
+        let owners = owners
+            .into_iter()
+            .map(|(id, hash)| (id, hash.finalize().into()))
+            .collect();
+        Ok(Self { scope, owners })
+    }
+
+    pub(super) fn waiting(
+        &self,
+        next: &Self,
+        missing: &std::collections::BTreeSet<MachineId>,
+    ) -> bool {
+        self.scope == next.scope
+            && self.owners.keys().any(|id| missing.contains(id))
+            && self
+                .owners
+                .iter()
+                .all(|(id, hash)| missing.contains(id) || next.owners.get(id) == Some(hash))
+    }
 }
 
 impl Table {

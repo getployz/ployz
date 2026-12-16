@@ -414,10 +414,18 @@ async fn a_retired_proxy_can_confirm_only_the_copies_its_dns_helper_loaded() {
         crate::docker::test_support::fake_runtime_with(Default::default()).await;
     harness.publisher.docker = Some(runtime.local_docker());
     let run = harness.dir.0.join("run");
-    let store = crate::machine::test_support::founder(&harness.dir.0.join("store"), "edge");
+    let mut store = crate::machine::test_support::founder(&harness.dir.0.join("store"), "edge");
+    let active = store.record().clone();
+    let machine = store
+        .update(
+            ployz_core::MachineUpdate {
+                accepts_ingress: Some(false),
+                ..Default::default()
+            },
+            &[],
+        )
+        .unwrap();
     let mut record = store.record().clone();
-    let mut machine = record.machine().unwrap().clone();
-    machine.accepts_ingress = false;
     record.set_assignments_for_test(vec![machine.clone()]);
     let mut user = copy(1, machine.id, CopyRotation::In);
     user.try_update(|parts| {
@@ -431,7 +439,7 @@ async fn a_retired_proxy_can_confirm_only_the_copies_its_dns_helper_loaded() {
     view.inspect_for_test(&machine, Some(rows.clone()));
     let (dns, mut helper) = dns::TestHelper::paired(&run, dns::Binding::of(&record).unwrap()).await;
     let (serving, routes) = Serving::new(dns, harness.publisher);
-    let (_record, records) = watch::channel(Arc::new(record));
+    let (role, records) = watch::channel(Arc::new(record));
     let (_owner, views) = watch::channel(Some(Arc::new(view)));
     let (scan, scans) = watch::channel(Scans {
         containers: Some(Arc::new(rows)),
@@ -467,6 +475,14 @@ async fn a_retired_proxy_can_confirm_only_the_copies_its_dns_helper_loaded() {
     assert_eq!(read().await.evidence, RouteEvidence::Unknown);
     scan.send_replace(prior);
     assert!(matches!(read().await.evidence, RouteEvidence::Bounded(_)));
+    role.send_replace(Arc::new(active));
+    let _ = read().await;
+    helper.poll();
+    assert_eq!(
+        read().await.evidence,
+        RouteEvidence::Unknown,
+        "an old profile cannot keep claiming retirement after the ingress role is enabled"
+    );
     helper.stop().await;
     assert_eq!(read().await.evidence, RouteEvidence::Unknown);
     stop.cancel();
@@ -521,7 +537,7 @@ async fn a_proxy_ack_waits_for_dns_and_rechecks_both_running_consumers() {
     record.set_assignments_for_test(vec![machine.clone()]);
     let (dns, mut helper) = dns::TestHelper::paired(&run, dns::Binding::of(&record).unwrap()).await;
     let publisher = Publisher::new(&harness.dir.0.join("data"), &run, None).unwrap();
-    let (serving, routes) = Serving::new(dns, publisher);
+    let (serving, routes) = Serving::new(dns.clone(), publisher);
     let mut caddy = caddy_container(0xc);
     caddy
         .try_update(|parts| {
@@ -539,8 +555,9 @@ async fn a_proxy_ack_waits_for_dns_and_rechecks_both_running_consumers() {
     let rows = vec![caddy, user];
     let mut view = ViewedMachines::new(vec![machine.clone()], Vec::new());
     view.inspect_for_test(&machine, Some(rows.clone()));
-    let (_record, records) = watch::channel(Arc::new(record));
-    let (_owner, views) = watch::channel(Some(Arc::new(view)));
+    let binding = dns::Binding::of(&record).unwrap();
+    let (active, records) = watch::channel(Arc::new(record));
+    let (owner, views) = watch::channel(Some(Arc::new(view)));
     let (scan, scans) = watch::channel(Scans {
         containers: Some(Arc::new(rows)),
         volumes: None,
@@ -567,6 +584,41 @@ async fn a_proxy_ack_waits_for_dns_and_rechecks_both_running_consumers() {
     assert_eq!(read().await.evidence, settled(&[1]));
     harness.admin.lock().unwrap().config = "{}".to_owned();
     assert_eq!(read().await.evidence, RouteEvidence::Unknown);
+    assert_eq!(read().await.evidence, settled(&[1]));
+    stop.cancel();
+    handle.await.unwrap().unwrap();
+
+    let marker = harness.live_marker().unwrap();
+    let answers = std::fs::read(run.join("dns.json")).unwrap();
+    let previous = owner.send_replace(None);
+    let daemon = dns::TestHelper::reopen(&dns, &run, binding).await;
+    let publisher = Publisher::new(&harness.dir.0.join("data"), &run, None).unwrap();
+    let (new, routes) = Serving::new(daemon, publisher);
+    let stop = CancellationToken::new();
+    let handle = tokio::spawn(new.run(
+        active.subscribe(),
+        owner.subscribe(),
+        scan.subscribe(),
+        stop.clone(),
+    ));
+    let read = || routes.read(None, None);
+    assert_eq!(read().await.evidence, RouteEvidence::Unknown);
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(30)).await;
+    tokio::time::resume();
+    assert_eq!(read().await.evidence, RouteEvidence::Unknown);
+    assert_eq!(
+        harness.live_marker().as_ref(),
+        Some(&marker),
+        "a missing view withdrew live HTTP on restart"
+    );
+    assert!(
+        std::fs::read(run.join("dns.json")).unwrap() == answers,
+        "a missing view withdrew live DNS on restart"
+    );
+    owner.send_replace(previous);
+    assert_eq!(read().await.evidence, RouteEvidence::Unknown);
+    helper.poll();
     assert_eq!(read().await.evidence, settled(&[1]));
     helper.stop().await;
     assert_eq!(read().await.evidence, RouteEvidence::Unknown);

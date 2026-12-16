@@ -2,6 +2,7 @@
 //! publications it serves.
 
 use std::{
+    collections::BTreeSet,
     io,
     net::{SocketAddr, SocketAddrV4},
     path::Path,
@@ -9,13 +10,13 @@ use std::{
     time::Duration,
 };
 
-use ployz_core::{ClusterName, ContainerObservation, ProxyRoutes};
+use ployz_core::{ClusterName, ContainerObservation, MachineId, ProxyRoutes};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use super::{
     forward::served_at,
-    publication::{Binding, Publication, PublicationFile, Table},
+    publication::{Binding, Publication, PublicationFile, Sources, Table},
 };
 use crate::{
     machine::LocalMachineRecord,
@@ -53,6 +54,7 @@ struct State {
     /// The highest generation written or served for `binding`; the next is above it.
     floor: u64,
     published: Option<Publication>,
+    previous: Option<Sources>,
 }
 
 impl DnsService {
@@ -135,32 +137,38 @@ impl DnsService {
         }
     }
 
-    /// Publish exactly these answers as the next generation. `routes` are the
-    /// copies the caller already chose to route, the same ones Caddy gets; a row
-    /// served before and absent here is withdrawn. Answers equal to the last
-    /// publication write nothing. A record that does not participate publishes
-    /// nothing; one without assignments publishes no answers.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the publication cannot be written; the helper keeps
-    /// the previous one.
-    pub fn publish(
+    /// False while waiting for an owner from the helper's last verified generation.
+    /// A known withdrawal or changed binding takes precedence over that wait.
+    pub(crate) fn publish(
         &self,
         record: &LocalMachineRecord,
         observations: &[ContainerObservation],
         routes: &ProxyRoutes,
         cluster: Option<ClusterName>,
-    ) -> io::Result<()> {
+        pending: &BTreeSet<MachineId>,
+    ) -> io::Result<bool> {
         let Some(binding) = Binding::of(record) else {
-            return Ok(());
+            return Ok(true);
         };
         let table = if record.assignments().is_empty() {
             Table::default()
         } else {
-            Table::of(observations, routes, cluster)
+            let sources = Sources::of(record, routes)?;
+            if self
+                .state()
+                .previous
+                .as_ref()
+                .is_some_and(|prior| prior.waiting(&sources, pending))
+            {
+                return Ok(false);
+            }
+            Table {
+                sources: Some(sources),
+                ..Table::of(observations, routes, cluster)
+            }
         };
-        self.publish_table(binding, table)
+        self.publish_table(binding, table)?;
+        Ok(true)
     }
 
     pub(super) fn publish_table(&self, binding: Binding, table: Table) -> io::Result<()> {
@@ -185,6 +193,7 @@ impl DnsService {
             table,
         };
         self.inner.file.write(&publication)?;
+        state.previous = None;
         state.published = Some(publication);
         Ok(())
     }
@@ -206,7 +215,7 @@ impl DnsService {
         served_at(listen.into(), EVIDENCE_BOUND).await == Some(expected)
     }
 
-    fn listen(&self, binding: Binding) -> SocketAddrV4 {
+    pub(super) fn listen(&self, binding: Binding) -> SocketAddrV4 {
         self.inner.listen.unwrap_or_else(|| binding.listen())
     }
 
@@ -242,11 +251,12 @@ impl DnsService {
         };
         self.inner.kept.prepare_dir()?;
         if self.state().binding != Some(binding) {
-            let floor = self.floor(binding).await?;
+            let (floor, previous) = self.floor(binding).await?;
             *self.state() = State {
                 binding: Some(binding),
                 floor,
                 published: None,
+                previous,
             };
         }
         if self.inner.supervision == UnitSupervision::Systemd {
@@ -265,7 +275,7 @@ impl DnsService {
 
     /// The highest generation already published, kept or served for `binding`, so
     /// the next one is never refused as older. Another installation's file goes.
-    async fn floor(&self, binding: Binding) -> io::Result<u64> {
+    async fn floor(&self, binding: Binding) -> io::Result<(u64, Option<Sources>)> {
         let written = match self.inner.file.read() {
             Ok(Some(publication)) if publication.binding == binding => publication.generation,
             Ok(Some(_)) => {
@@ -278,19 +288,20 @@ impl DnsService {
                 0
             }
         };
-        let kept = match self.inner.kept.read() {
-            Ok(Some(kept)) if kept.binding == binding => kept.generation,
-            Ok(_) => 0,
+        let (kept, previous) = match self.inner.kept.read() {
+            Ok(Some(kept)) if kept.binding == binding => (kept.generation, kept.table.sources),
+            Ok(_) => (0, None),
             Err(error) => {
                 eprintln!("Internal DNS ignores the helper's unreadable answers: {error}");
-                0
+                (0, None)
             }
         };
         let served = match served_at(self.listen(binding).into(), EVIDENCE_BOUND).await {
             Some((served_binding, generation)) if served_binding == binding => generation,
             _ => 0,
         };
-        Ok(written.max(kept).max(served))
+        let floor = written.max(kept).max(served);
+        Ok((floor, previous.filter(|_| kept == floor)))
     }
 
     /// The unit for `binding`, kept on the binary this daemon started from.
