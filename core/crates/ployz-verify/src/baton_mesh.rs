@@ -1,3 +1,5 @@
+mod cp1;
+
 use std::fmt::Write as _;
 
 use ployz_core::baton::{
