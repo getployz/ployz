@@ -133,6 +133,103 @@ pub struct TemplateInput {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub min_length: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_length: Option<u32>,
+    /// A regular expression the whole value must match, in the syntax Rust's `regex` and
+    /// JavaScript share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub format: Option<TemplateInputFormat>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateInputFormat {
+    Email,
+}
+
+impl TemplateInput {
+    fn has_rules(&self) -> bool {
+        self.min_length.is_some()
+            || self.max_length.is_some()
+            || self.pattern.is_some()
+            || self.format.is_some()
+    }
+
+    /// Checks `text` against this input's `minLength`, `maxLength`, `pattern` and `format`.
+    /// An optional input left empty passes. Secrets are checked by the client that seals them.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` naming the first rule `text` breaks, never `text` itself.
+    pub fn check_text(&self, text: &str) -> Result<(), RpcError> {
+        if text.is_empty() && !self.required {
+            return Ok(());
+        }
+        let key = &self.key;
+        let length = text.chars().count();
+        if let Some(min) = self.min_length
+            && length < min as usize
+        {
+            return Err(error::invalid(
+                format!("Input {key} must be at least {min} characters"),
+                json!({ "input": key, "minLength": min }),
+            ));
+        }
+        if let Some(max) = self.max_length
+            && length > max as usize
+        {
+            return Err(error::invalid(
+                format!("Input {key} must be at most {max} characters"),
+                json!({ "input": key, "maxLength": max }),
+            ));
+        }
+        if self.format == Some(TemplateInputFormat::Email) && !is_email(text) {
+            return Err(error::invalid(
+                format!("Input {key} must be an email address"),
+                json!({ "input": key, "format": "email" }),
+            ));
+        }
+        if let Some(pattern) = &self.pattern {
+            let matches = whole_match(pattern)
+                .map_err(|err| {
+                    error::invalid(
+                        format!("Input {key} has a pattern that doesn't compile: {err}"),
+                        json!({ "input": key, "pattern": pattern }),
+                    )
+                })?
+                .is_match(text);
+            if !matches {
+                return Err(error::invalid(
+                    format!("Input {key} must match {pattern}"),
+                    json!({ "input": key, "pattern": pattern }),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn whole_match(pattern: &str) -> Result<regex::Regex, regex::Error> {
+    regex::Regex::new(&format!("^(?:{pattern})$"))
+}
+
+fn is_email(text: &str) -> bool {
+    let Some((local, domain)) = text.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && !text.chars().any(|c| c.is_whitespace() || c.is_control())
+        && domain.contains('.')
+        && domain
+            .split('.')
+            .all(|label| !label.is_empty() && !label.contains('@'))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -1310,6 +1407,7 @@ fn validate(spec: &TemplateSpec, naming: Naming) -> Result<(), RpcError> {
                 json!({ "input": input.key }),
             ));
         }
+        validate_input_rules(input)?;
     }
 
     let mut service_keys = BTreeSet::new();
@@ -1458,6 +1556,43 @@ fn validate_group(
     Ok(())
 }
 
+fn validate_input_rules(input: &TemplateInput) -> Result<(), RpcError> {
+    if !input.has_rules() {
+        return Ok(());
+    }
+    let key = &input.key;
+    let invalid = |message: String| Err(error::invalid(message, json!({ "input": key })));
+    if !matches!(
+        input.kind,
+        TemplateInputKind::String | TemplateInputKind::Secret
+    ) {
+        return invalid(format!(
+            "Input {key}: minLength, maxLength, pattern and format apply only to string and secret inputs"
+        ));
+    }
+    if let (Some(min), Some(max)) = (input.min_length, input.max_length)
+        && min > max
+    {
+        return invalid(format!(
+            "Input {key}: minLength {min} is more than maxLength {max}"
+        ));
+    }
+    if let Some(pattern) = &input.pattern
+        && let Err(err) = whole_match(pattern)
+    {
+        return invalid(format!("Input {key}: pattern doesn't compile: {err}"));
+    }
+    if let Some(Value::String(default)) = &input.default {
+        input.check_text(default).map_err(|err| {
+            error::invalid(
+                format!("Input {key}'s default breaks its rules: {}", err.message),
+                err.details,
+            )
+        })?;
+    }
+    Ok(())
+}
+
 fn resolve_inputs(
     spec: &TemplateSpec,
     defs: &BTreeMap<&str, &TemplateInput>,
@@ -1531,6 +1666,7 @@ fn validate_input_value(def: &TemplateInput, value: &Value) -> Result<String, Rp
                     json!({ "input": def.key }),
                 ));
             }
+            def.check_text(text)?;
             Ok(text.to_owned())
         }
         TemplateInputKind::Number => {

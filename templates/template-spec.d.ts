@@ -128,7 +128,14 @@ icon: string,
  */
 variants?: Array<TemplateVariant>, };
 
-export type TemplateInput = { key: string, label: string, hint?: string, kind: TemplateInputKind, required: boolean, default?: JsonValue, min?: number, max?: number, options?: Array<string>, };
+export type TemplateInput = { key: string, label: string, hint?: string, kind: TemplateInputKind, required: boolean, default?: JsonValue, min?: number, max?: number, options?: Array<string>, minLength?: number, maxLength?: number,
+/**
+ * A regular expression the whole value must match, in the syntax Rust's `regex` and
+ * JavaScript share.
+ */
+pattern?: string, format?: TemplateInputFormat, };
+
+export type TemplateInputFormat = "email";
 
 export type TemplateInputKind = "string" | "number" | "boolean" | "select" | "secret";
 
