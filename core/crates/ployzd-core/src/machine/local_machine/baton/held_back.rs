@@ -1,4 +1,4 @@
-use std::{collections::HashSet, future::Future, time::Duration};
+use std::{future::Future, time::Duration};
 
 use futures_util::{StreamExt as _, stream::FuturesUnordered};
 use ployz_core::{
@@ -19,15 +19,11 @@ static HELD_BACK: std::sync::Mutex<Vec<Hold>> = std::sync::Mutex::new(Vec::new()
 
 pub(crate) struct BootGate {
     boot: BootPassWait,
-    asked: tokio::sync::Mutex<HashSet<ServiceBirth>>,
 }
 
 impl BootGate {
     pub(crate) fn new(boot: BootPassWait) -> Self {
-        Self {
-            boot,
-            asked: tokio::sync::Mutex::new(HashSet::new()),
-        }
+        Self { boot }
     }
 
     pub(super) async fn clear_to_restart<F: Future<Output = PeersSay<MachineIds>>>(
@@ -37,15 +33,17 @@ impl BootGate {
         ask: impl FnOnce() -> F,
     ) -> bool {
         self.boot.passed().await;
-        let mut asked = self.asked.lock().await;
         if LocalMachine::held_back(birth, own) {
             return false;
         }
-        if asked.insert(birth.clone()) && matches!(ask().await, PeersSay::Skipped(_)) {
-            LocalMachine::hold_back(birth, own);
-            return false;
+        match ask().await {
+            PeersSay::NotListed => !LocalMachine::held_back(birth, own),
+            PeersSay::NoAnswer => false,
+            PeersSay::Skipped(_) => {
+                LocalMachine::hold_back(birth, own);
+                false
+            }
         }
-        true
     }
 }
 
@@ -55,38 +53,38 @@ impl LocalMachine {
         birth: &ServiceBirth,
         own: &Record<MachineIds>,
     ) -> PeersSay<MachineIds> {
-        let me = self.record().id();
+        let Ok(record) = self.inventory_record() else {
+            return PeersSay::NoAnswer;
+        };
+        let me = record.id();
         let deadline = Instant::now() + PEER_ASK;
-        let Ok(replicated) = self.replicated() else {
-            return PeersSay::NoAnswer;
-        };
-        let Ok(Ok(machines)) = tokio::time::timeout_at(deadline, replicated.machines()).await
-        else {
-            return PeersSay::NoAnswer;
-        };
-        let asks = machines
-            .observations
-            .into_iter()
+        let asks = record
+            .assignments()
+            .iter()
             .filter(|machine| machine.id != me)
             .map(|machine| async move {
                 let status =
                     crate::mesh_peer::baton_status(machine.management_address(), PEER_ASK).await;
                 (machine.id, status)
             });
-        first_skip(asks, birth, (me, own), deadline).await
+        let result = first_skip(asks, birth, (me, own), deadline).await;
+        if self.check_inventory_record(&record).is_err()
+            || (!record.removed_members().is_empty() && matches!(result, PeersSay::NotListed))
+        {
+            return PeersSay::NoAnswer;
+        }
+        result
     }
 
     pub(super) async fn answers(&self, machine: MachineId) -> bool {
-        let Ok(replicated) = self.replicated() else {
+        let Ok(record) = self.inventory_record() else {
             return false;
         };
-        let asked = async {
-            let Ok(Some(peer)) = replicated.peer(&machine).await else {
-                return false;
-            };
-            crate::mesh_peer::answers(peer.management_address(), PEER_ASK).await
+        let Some(peer) = record.assignments().iter().find(|peer| peer.id == machine) else {
+            return false;
         };
-        tokio::time::timeout(PEER_ASK, asked).await.unwrap_or(false)
+        crate::mesh_peer::answers(peer.management_address(), PEER_ASK).await
+            && self.check_inventory_record(&record).is_ok()
     }
 
     pub(super) async fn record_on(
@@ -94,18 +92,19 @@ impl LocalMachine {
         machine: MachineId,
         birth: &ServiceBirth,
     ) -> Option<Record<MachineIds>> {
-        let replicated = self.replicated().ok()?;
-        let asked = async {
-            let peer = replicated.peer(&machine).await.ok()??;
-            crate::mesh_peer::baton_status(peer.management_address(), PEER_ASK).await
-        };
-        tokio::time::timeout(PEER_ASK, asked)
-            .await
-            .ok()??
+        let record = self.inventory_record().ok()?;
+        let peer = record
+            .assignments()
+            .iter()
+            .find(|peer| peer.id == machine)?;
+        let answer = crate::mesh_peer::baton_status(peer.management_address(), PEER_ASK).await?;
+        self.check_inventory_record(&record).ok()?;
+        let mut matching = answer
             .batons
             .into_iter()
-            .find(|kept| kept.birth == *birth)
-            .map(|kept| kept.record)
+            .filter(|kept| kept.birth == *birth);
+        let kept = matching.next()?;
+        matching.next().is_none().then_some(kept.record)
     }
 
     pub(super) fn hold_back(birth: &ServiceBirth, own: &Record<MachineIds>) {
@@ -146,28 +145,32 @@ pub(super) async fn first_skip<F: Future<Output = (MachineId, Option<BatonStatus
     deadline: Instant,
 ) -> PeersSay<MachineIds> {
     let mut pending: FuturesUnordered<F> = asks.into_iter().collect();
-    let mut heard = false;
+    let mut complete = true;
     let mut listings = Vec::new();
     let until = tokio::time::sleep_until(deadline);
     tokio::pin!(until);
     loop {
         tokio::select! {
-            () = &mut until => break,
+            () = &mut until => { complete = false; break; },
             next = pending.next() => match next {
                 None => break,
                 Some((holder, Some(status))) => {
-                    heard = true;
                     if let Some(line) = listing(&status, birth, me, own) {
                         listings.push(Listing { holder, line });
+                    } else if status.running.contains(birth) || status.batons.iter().any(|kept| {
+                        kept.birth == *birth && (!matches!(kept.record, Record::Passed(_))
+                            || kept.record.number() >= own.number())
+                    }) {
+                        complete = false;
                     }
                 }
-                Some((_, None)) => {}
+                Some((_, None)) => complete = false,
             },
         }
     }
     if !listings.is_empty() {
         PeersSay::Skipped(listings)
-    } else if heard {
+    } else if complete {
         PeersSay::NotListed
     } else {
         PeersSay::NoAnswer

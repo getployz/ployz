@@ -196,7 +196,17 @@ async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_firs
     assert!(!again);
     let other = birth(22);
     assert!(
-        gate.clear_to_restart(&other, &old_copy(), || async { PeersSay::NoAnswer })
+        !gate
+            .clear_to_restart(&other, &old_copy(), || async { PeersSay::NoAnswer })
+            .await
+    );
+    assert!(
+        gate.clear_to_restart(&other, &old_copy(), || async { PeersSay::NotListed })
+            .await
+    );
+    assert!(
+        !gate
+            .clear_to_restart(&other, &old_copy(), || async { PeersSay::NoAnswer })
             .await
     );
 }
@@ -246,7 +256,19 @@ async fn a_peer_that_lists_this_server_holds_it_back_while_another_never_answers
     ];
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     assert_eq!(
-        first_skip(quiet, &birth(4), (me, &old_copy()), deadline).await,
+        first_skip(quiet, &birth(5), (me, &old_copy()), deadline).await,
+        PeersSay::NoAnswer
+    );
+    let newer: Vec<Ask> = vec![Box::pin(async { (machine('b'), Some(holding(None, 'a'))) })];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    assert_eq!(
+        first_skip(newer, &birth(4), (me, &old_copy()), deadline).await,
+        PeersSay::NoAnswer
+    );
+    let answered: Vec<Ask> = vec![Box::pin(async { (machine('b'), Some(holding(None, 'a'))) })];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    assert_eq!(
+        first_skip(answered, &birth(5), (me, &old_copy()), deadline).await,
         PeersSay::NotListed
     );
 }

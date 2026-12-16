@@ -5,7 +5,7 @@
 //! ineligible or unknown. Starting, stopping and removing existing Containers stay
 //! available, and editing Machine Labels evicts nothing.
 
-use crate::machine::has_cluster_identity;
+use crate::machine::{LocalMachineRecord, has_cluster_identity};
 use ployz_core::ServerPhase;
 use ployz_core::authority::MismatchField;
 use std::sync::Arc;
@@ -173,9 +173,54 @@ struct HeldCopy {
     copy: Option<ployz_core::VolumeCopy>,
     /// This Machine forgot a copy, so the data lives elsewhere however late the view.
     forgot: bool,
+    birth: Option<ployz_core::VolumeBirth>,
 }
 
 impl LocalMachine {
+    pub(crate) fn inventory_record(&self) -> Result<Arc<LocalMachineRecord>, Error> {
+        let record = self.record();
+        let assignments = record.assignments();
+        if record.phase() != LocalMachinePhase::Participating
+            || !assignments.iter().any(|machine| machine.id == record.id())
+            || record.conflicts().next().is_some()
+            || (assignments.len() == 1
+                && record.ever_had_peers()
+                && record.removed_members().is_empty())
+        {
+            return Err(Error::Unavailable("no undisputed active membership"));
+        }
+        if assignments.len() > 1 {
+            let view = self
+                .machines
+                .as_ref()
+                .and_then(crate::owners::MachineView::current)
+                .ok_or(Error::Unavailable("peer profiles unavailable"))?;
+            if !view.incomplete_ids.is_empty()
+                || !view.conflicts.is_empty()
+                || assignments.iter().any(|member| {
+                    view.get(&member.id).is_none_or(|profile| {
+                        profile.id != member.id || !record.accepts_machine(profile)
+                    })
+                })
+            {
+                return Err(Error::Unavailable("incomplete peer profiles"));
+            }
+        }
+        Ok(record)
+    }
+
+    pub(crate) fn check_inventory_record(&self, before: &LocalMachineRecord) -> Result<(), Error> {
+        let now = self.inventory_record()?;
+        if now.assignments() != before.assignments()
+            || now.removed_members() != before.removed_members()
+        {
+            return Err(Error::Unavailable(
+                "membership changed during peer inspection",
+            ));
+        }
+        Ok(())
+    }
+
     /// Return fresh local storage evidence for container admission and Global reconciliation.
     pub(crate) async fn observe_storage(&self) -> Option<MachineStorageObservation> {
         local_storage(&self.zpool, STORAGE_OBSERVATION_TIMEOUT).await
@@ -245,7 +290,9 @@ impl LocalMachine {
                 .validate_provisioned_volumes(&machine.id, &specs)
                 .await?;
             let inspection = local.inspect_mounts(containers, &mounted).await;
-            local.admit_plain_mounts(&machine.id, inspection).await?;
+            local
+                .admit_plain_mounts(&machine.id, inspection, None)
+                .await?;
             let names: Vec<ployz_core::DockerVolumeName> = local
                 .plugin()
                 .call(crate::volume_copy::STORAGE_PREPARE_ROUTE, &requested)
@@ -287,20 +334,28 @@ impl LocalMachine {
         volume: &ployz_core::ServiceVolume,
     ) -> Result<HeldCopy, Error> {
         let forgot = containers.lifecycle().forgot_here(volume).await?;
+        Ok(HeldCopy {
+            copy: self.local_copy(name).await?,
+            forgot,
+            birth: volume.source.birth().cloned(),
+        })
+    }
+
+    pub(super) async fn local_copy(
+        &self,
+        name: &DockerVolumeName,
+    ) -> Result<Option<ployz_core::VolumeCopy>, Error> {
         let held: ployz_core::VolumeCopyView = self
             .plugin()
             .call(
                 crate::volume_copy::VOLUME_INSPECT_ROUTE,
                 &ployz_core::InspectVolumeCopyRequest {
                     name: name.clone(),
-                    prove: false,
+                    prove: true,
                 },
             )
             .await?;
-        Ok(HeldCopy {
-            copy: held.copy,
-            forgot,
-        })
+        crate::mesh_peer::proven_copy(held)
     }
 
     /// A plain Deploy mounts each name only on its writer: this Machine's writable root,
@@ -310,52 +365,99 @@ impl LocalMachine {
         &self,
         me: &ployz_core::MachineId,
         MountInspection { held, unread }: MountInspection<'_>,
+        admitted_by: Option<&super::AdmittedBy>,
     ) -> Result<(), Error> {
-        use ployz_core::{CopyRole, DockerVolumeStorageObservation, KnownCopy, SwitchError};
-        let names = held.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-        if names.is_empty() {
+        use ployz_core::{CopyRole, KnownCopy, SwitchError, VolumeCopy};
+        if held.is_empty() {
             return unread.map_or(Ok(()), Err);
         }
-        let volumes = self.replicated()?.named_volumes(&names).await?.observations;
-        let viewed = self
-            .machines
-            .as_ref()
-            .and_then(crate::corrosion::MachineView::current);
-        let machine_name =
-            |id: &ployz_core::MachineId| match viewed.as_ref().and_then(|viewed| viewed.get(id)) {
-                Some(machine) => Some(machine.name.clone()),
-                None => ployz_core::MachineName::parse(id.as_str()).ok(),
-            };
-        for (name, HeldCopy { copy, forgot }) in held {
-            let elsewhere: Vec<KnownCopy> = volumes
+        let record = self.inventory_record()?;
+        let machine_name = |id: &ployz_core::MachineId| {
+            record
+                .assignments()
                 .iter()
-                .filter(|volume| volume.id.machine_id != *me && volume.id.name == *name)
-                .filter_map(|volume| {
-                    let DockerVolumeStorageObservation::Provisioned { role, .. } = volume.storage
-                    else {
-                        return None;
-                    };
-                    Some(KnownCopy {
-                        machine: machine_name(&volume.id.machine_id)?,
-                        role: role.unwrap_or(CopyRole::Writer),
-                    })
+                .find(|machine| machine.id == *id)
+                .map(|machine| machine.name.clone())
+                .ok_or(Error::Unavailable("unknown Volume owner"))
+        };
+        for (name, held) in held {
+            let HeldCopy {
+                copy,
+                forgot,
+                birth,
+            } = held;
+            let expected = ployz_core::VolumeOrigin::expected(birth.as_ref(), name)
+                .map_err(|_| Error::Unavailable("invalid Volume birth"))?;
+            if let Some(VolumeCopy::Root { origin, .. }) = &copy
+                && origin.unwrap_or_else(|| ployz_core::VolumeOrigin::legacy(name)) != expected
+            {
+                return Err(Error::Unavailable("local Volume holds a different origin"));
+            }
+            let mut elsewhere = Vec::new();
+            for (owner, other) in self.peer_copies(name).await? {
+                let role = match other {
+                    VolumeCopy::Root {
+                        readonly: false, ..
+                    } => CopyRole::Writer,
+                    VolumeCopy::Root { readonly: true, .. } => CopyRole::Switching,
+                    VolumeCopy::Slot {
+                        readonly: true,
+                        origin,
+                        ..
+                    } if origin.unwrap_or_else(|| ployz_core::VolumeOrigin::legacy(name))
+                        == expected =>
+                    {
+                        CopyRole::Slot
+                    }
+                    VolumeCopy::Slot { readonly: true, .. } => {
+                        return Err(Error::Unavailable("a remote slot holds a different origin"));
+                    }
+                    VolumeCopy::Slot {
+                        readonly: false, ..
+                    } => return Err(Error::Unavailable("a remote slot may still be writable")),
+                };
+                elsewhere.push(KnownCopy {
+                    machine: machine_name(&owner)?,
+                    role,
+                });
+            }
+            self.check_inventory_record(&record)?;
+            if matches!(
+                copy,
+                Some(VolumeCopy::Root {
+                    readonly: false,
+                    ..
                 })
-                .collect();
-            let admitted = if forgot && copy.is_none() {
+            ) && elsewhere.iter().any(|other| other.role != CopyRole::Slot)
+            {
+                return Err(Error::Unavailable(
+                    "another Server may still write this Volume",
+                ));
+            }
+            let admitted = if copy.is_none() && (forgot || !record.removed_members().is_empty()) {
                 Err(SwitchError::NoWriter)
             } else {
                 ployz_core::admit_plain_mount(copy.as_ref(), &elsewhere)
             };
             match admitted {
+                Ok(()) if copy.is_none() => {
+                    if birth.is_none_or(|birth| birth.adopts.is_some()) {
+                        return Err(Error::Unavailable(
+                            "a new Volume needs an approved fresh birth",
+                        ));
+                    }
+                    if admitted_by.is_none_or(|by| by.admission() != ployz_core::Admission::Signed)
+                    {
+                        self.scope_now()?.full()?;
+                    }
+                }
                 Ok(()) => {}
                 Err(SwitchError::NoWriter) => {
                     // This Server's own slot is a copy Restore can name, beside any elsewhere.
                     let mut copies = elsewhere;
-                    if let Some(ployz_core::VolumeCopy::Slot { .. }) = copy
-                        && let Some(machine) = machine_name(me)
-                    {
+                    if let Some(ployz_core::VolumeCopy::Slot { .. }) = copy {
                         copies.push(KnownCopy {
-                            machine,
+                            machine: machine_name(me)?,
                             role: CopyRole::Slot,
                         });
                     }
@@ -1273,16 +1375,24 @@ impl LocalMachine {
     }
 
     async fn cluster_services(&self) -> ClusterServices {
-        if !matches!(
-            self.record().body(),
-            crate::machine::LocalMachineBody::Participating { .. }
-        ) {
-            return ClusterServices::Unknown;
-        }
-        let Ok(replicated) = self.replicated() else {
-            return ClusterServices::Unknown;
+        let names = async {
+            let record = self.inventory_record()?;
+            let local = self
+                .docker()?
+                .lifecycle()
+                .list_managed(&record.id())
+                .await?;
+            let remote = self.peer_containers(None).await?;
+            self.check_inventory_record(&record)?;
+            Ok::<_, Error>(
+                local
+                    .iter()
+                    .chain(&remote)
+                    .map(|row| row.service_name().to_string())
+                    .collect(),
+            )
         };
-        match replicated.service_names().await {
+        match names.await {
             Ok(names) => ClusterServices::Known(names),
             Err(error) => {
                 tracing::warn!(
@@ -2557,10 +2667,14 @@ impl LocalMachine {
                 .await?
                 .map_err(Error::PreviewRefused)?;
         }
-        let keeps_name = admitted.admission() == ployz_core::Admission::Signed
-            && kind == ContainerKind::ServiceContainer
-            && *namespace != Namespace::system();
         let by = admitted.by().clone();
+        let mounted = spec
+            .volume_graph()
+            .mounted_provisioned_volumes()
+            .filter_map(|volume| Some((volume.source.docker_volume_name()?.clone(), volume)))
+            .collect();
+        let inspection = self.inspect_mounts(containers, &mounted).await;
+        Box::pin(self.admit_plain_mounts(&machine.id, inspection, Some(&by))).await?;
         let hook = admitted.hook().cloned();
         containers
             .lifecycle()
@@ -2614,16 +2728,6 @@ impl LocalMachine {
                         )
                         .await?;
                         Box::pin(self.refuse_second_holder(kind, spec)).await?;
-                        // Before Docker makes it, so no signed copy exists whose name its
-                        // own replica doesn't keep, even one removed before a scan sees it.
-                        // A create that fails later leaves the name kept, and a failed write
-                        // refuses the create. A Machine with no replica attached has no
-                        // Internal DNS to keep the name for.
-                        if keeps_name && let Ok(replicated) = self.replicated() {
-                            replicated.keep_signed_service(&identity).await?;
-                        }
-                        // Read again in this turn: a signed create may have kept the name
-                        // since the request's admission read it.
                         if self.name_refuses(&by, kind, &identity).await? {
                             return Err(Error::DeployRefused(
                                 ployz_core::authority::AuthorityRefusal::SignedName {

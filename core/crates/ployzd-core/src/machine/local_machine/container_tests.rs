@@ -334,11 +334,8 @@ async fn joining_admits_direct_create() {
 }
 
 #[tokio::test]
-async fn removal_warning_restarts_and_keeps_recovery_available_without_container_admission() {
-    use crate::{
-        corrosion::{AdminClient, fake_cluster},
-        docker::test_support::{FakeDocker, fake_runtime_with},
-    };
+async fn reset_restarts_and_keeps_recovery_available_without_container_admission() {
+    use crate::docker::test_support::{FakeDocker, fake_runtime_with};
     use ployz_core::{
         AdvertisedEndpoint, ContainerKind, LeaveRequest, Left, LocalMachinePhase, MachineName,
     };
@@ -359,9 +356,7 @@ async fn removal_warning_restarts_and_keeps_recovery_available_without_container
             pinned: Default::default(),
         })
         .unwrap();
-    let (replicated, server) = fake_cluster::store().await;
-    server.abort();
-    let _ = server.await;
+    store.trust_members(Vec::new()).unwrap();
     let (runtime, _) = fake_runtime_with(FakeDocker::default()).await;
     let owner = RecordOwner::spawn(store).unwrap();
     let restarting = owner.restart_requested();
@@ -373,14 +368,18 @@ async fn removal_warning_restarts_and_keeps_recovery_available_without_container
     let (plugin, _plugin_server) = plugin.serve(&data_dir);
     let local = LocalMachine::new(owner)
         .with_containers(Some(runtime))
-        .with_cluster(Some((replicated, AdminClient::new("/no/such/admin.sock"))))
         .with_plugin(plugin);
+    assert!(local.peer_volumes().await.unwrap().is_empty());
     let left = local.leave(LeaveRequest {}).await.unwrap();
+    assert!(matches!(
+        local.peer_volumes().await,
+        Err(LocalMachineError::Unavailable(_))
+    ));
     assert!(
         matches!(
             left,
             Left::Left {
-                reset_warning: Some(_),
+                reset_warning: None,
                 ..
             }
         ),
@@ -989,14 +988,6 @@ mod settled {
             fake,
             data_dir,
         }
-    }
-
-    /// `local` with a replica of its own, where an Operator's unsigned create looks up
-    /// the names kept signed.
-    async fn with_replica(local: LocalMachine) -> (LocalMachine, tokio::task::JoinHandle<()>) {
-        let (replicated, server) = crate::corrosion::fake_cluster::store().await;
-        let admin = crate::corrosion::AdminClient::new("/no/such/admin.sock");
-        (local.with_cluster(Some((replicated, admin))), server)
     }
 
     fn new_container(answer: &str) -> NewContainer {
@@ -1789,15 +1780,11 @@ esac
             .count()
     }
 
-    /// Ployz Cloud never learns of a create this Server's own socket admitted, so it keeps
-    /// no name a later Cloud deploy of the Service would be refused under, and reports
-    /// free like one.
     #[tokio::test]
-    async fn a_create_this_servers_socket_admits_keeps_no_name() {
+    async fn a_create_this_servers_socket_admits_reports_free() {
         let Settling {
             local, data_dir, ..
         } = settling().await;
-        let (local, _replica) = with_replica(local).await;
         let new = new_container("settled");
         let admitted =
             super::super::AdmittedSpec::test_signed(&new.slot.namespace, &new.resolved_spec);
@@ -1808,18 +1795,14 @@ esac
             .await
             .unwrap();
 
-        assert!(
-            matches!(reply, EnsuredContainer::Ensured { .. }),
-            "{reply:?}"
-        );
-        assert!(
-            !local
-                .replicated()
-                .unwrap()
-                .signed_service_kept(&ployz_core::QualifiedService::parse("app/api").unwrap())
-                .await
-                .unwrap()
-        );
+        let EnsuredContainer::Ensured {
+            now: ContainerNow::Present(copy),
+            ..
+        } = reply
+        else {
+            panic!("expected a created Container, got {reply:?}");
+        };
+        assert_eq!(copy.admission, Some(ployz_core::Admission::Free));
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
@@ -3500,8 +3483,7 @@ mod anonymous_volumes {
             }
         }
 
-        /// Record `id` at `rotation`, the write an In, Held or Out want ends with. An In
-        /// want also reads the Cluster's replicated copies, which this Machine has none of.
+        /// Record `id` at `rotation`, the write an In, Held or Out want ends with.
         async fn rotate(&self, id: ContainerId, rotation: CopyRotation) {
             let lifecycle = self.local.docker().unwrap().lifecycle();
             let turn = lifecycle.rotation_turn(&id).await.unwrap();
