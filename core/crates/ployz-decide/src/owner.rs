@@ -38,3 +38,26 @@ pub fn read<G: Eq>(same_binding: bool, announced: Option<&G>, held: Option<&G>) 
 pub fn install<G: Eq>(requested: &G, current: Option<&G>, complete: bool) -> bool {
     complete && current == Some(requested)
 }
+
+/// What a pass makes of one remote Machine's copies, from its scan and its service path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Route {
+    /// A complete scan and a round trip on the service path: its copies may start a route.
+    Current,
+    /// An unread or partial scan, or no path result yet: a route it has stays, none starts.
+    Stale,
+    /// Sent on the service path with no reply: Down, so its copies leave the route.
+    Unreachable,
+}
+
+/// `complete` says the Machine's scan was read whole. `path` is the last round trip on the
+/// service path: `Some(false)` was sent with no reply, `None` has no result yet. Control
+/// and management links never stand in for it.
+#[must_use]
+pub fn route(complete: bool, path: Option<bool>) -> Route {
+    match path {
+        Some(false) => Route::Unreachable,
+        Some(true) if complete => Route::Current,
+        _ => Route::Stale,
+    }
+}
