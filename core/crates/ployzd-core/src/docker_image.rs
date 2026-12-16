@@ -192,20 +192,24 @@ async fn pull_image(
             crate::progress::moved();
             return outcome.map_err(|error| flight::lossy_copy(&error));
         }
-        loop {
-            tokio::select! {
-                changed = pulled.changed() => {
-                    if changed.is_err() {
-                        return Err(Error::DockerStreamError {
-                            error: "the image pull stopped before it finished".into(),
-                        });
-                    }
-                    break;
-                }
-                Ok(()) = any_pull_moved.changed() => {
-                    if pulled.borrow().on_registry {
-                        crate::progress::moved();
-                    }
+        next_change(&mut pulled, &mut any_pull_moved).await?;
+    }
+}
+
+async fn next_change(
+    pulled: &mut tokio::sync::watch::Receiver<flight::Pulled>,
+    any_pull_moved: &mut tokio::sync::watch::Receiver<u64>,
+) -> Result<(), Error> {
+    loop {
+        tokio::select! {
+            changed = pulled.changed() => {
+                return changed.map_err(|_| Error::DockerStreamError {
+                    error: "the image pull stopped before it finished".into(),
+                });
+            }
+            Ok(()) = any_pull_moved.changed() => {
+                if pulled.borrow().on_registry {
+                    crate::progress::moved();
                 }
             }
         }
@@ -259,9 +263,12 @@ mod flight {
     type Key = (String, Option<(Option<String>, String)>);
 
     #[derive(Clone, Default)]
-    pub(crate) struct Flights {
-        table: Arc<Mutex<Table>>,
-        any_pull_moved: Arc<watch::Sender<u64>>,
+    pub(crate) struct Flights(Arc<Shared>);
+
+    #[derive(Default)]
+    struct Shared {
+        table: Mutex<Table>,
+        any_pull_moved: watch::Sender<u64>,
     }
 
     #[derive(Default)]
@@ -272,11 +279,11 @@ mod flight {
 
     impl Flights {
         fn lock(&self) -> MutexGuard<'_, Table> {
-            self.table.lock().unwrap_or_else(PoisonError::into_inner)
+            self.0.table.lock().unwrap_or_else(PoisonError::into_inner)
         }
 
         pub(super) fn any_pull_moved(&self) -> watch::Receiver<u64> {
-            self.any_pull_moved.subscribe()
+            self.0.any_pull_moved.subscribe()
         }
 
         pub(super) fn join(
@@ -314,7 +321,7 @@ mod flight {
                         &name,
                         auth.as_ref(),
                         &sender,
-                        &table.any_pull_moved,
+                        &table.0.any_pull_moved,
                     )
                     .await;
                     let mut flights = table.lock();
