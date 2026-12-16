@@ -8,6 +8,12 @@ use tonic::{Request, Response, Status};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Silent {
+    /// The source never answers the open of its image ingest.
+    Ingest,
+    /// The destination never answers its peer pull.
+    PeerPull,
+    /// The destination never answers its registry pull.
+    RegistryPull,
     ClusterDown,
     NeverSettles,
 }
@@ -78,6 +84,9 @@ async fn destination_and_holder(image: &'static str, silent: Silent) -> Client {
                 RpcRequestBody::ListImages(_) => {
                     RpcResponse::from(images(image, target == machine('2')))
                 }
+                RpcRequestBody::EnsureImageIngest(_) if silent == Silent::Ingest => {
+                    return std::future::pending().await;
+                }
                 RpcRequestBody::EnsureImageIngest(_) => RpcResponse::from(ImageIngestOpened {
                     destination: ImageIngestDestination {
                         management_address: holder('2').management_address(),
@@ -86,6 +95,17 @@ async fn destination_and_holder(image: &'static str, silent: Silent) -> Client {
                 }),
                 RpcRequestBody::AwaitPeerPullSent(_) => {
                     return Err(Status::unimplemented("an older daemon"));
+                }
+                RpcRequestBody::PullImageFromMachine(_) if silent == Silent::PeerPull => {
+                    return std::future::pending().await;
+                }
+                RpcRequestBody::PullImage(_) if silent == Silent::RegistryPull => {
+                    return std::future::pending().await;
+                }
+                RpcRequestBody::PullImage(asked)
+                    if asked.policy == ployz_core::PullPolicy::Never =>
+                {
+                    RpcResponse::from(ployz_core::ImagePulled::default())
                 }
                 RpcRequestBody::PullImage(_) if silent == Silent::ClusterDown => {
                     return Err(Status::unavailable("Cluster is not available"));
@@ -105,6 +125,91 @@ async fn destination_and_holder(image: &'static str, silent: Silent) -> Client {
 
 fn silence(machine_id: MachineId, transport: &str) -> String {
     format!("Machine {machine_id} did not answer: {transport}")
+}
+
+/// Longer than any wait a silent Machine may cost an image step.
+const NEVER: std::time::Duration = std::time::Duration::from_secs(3600);
+
+async fn peer_step(silent: Silent) -> RpcError {
+    let image = "alpine:3.23.3";
+    let client = destination_and_holder(image, silent).await;
+    tokio::time::timeout(
+        NEVER,
+        crate::image::ensure_cluster_image(
+            &client,
+            &crate::image::ImageHolders::default(),
+            &machine('1'),
+            image,
+            ployz_core::PullPolicy::Missing,
+        ),
+    )
+    .await
+    .expect("a silent Machine ends the peer step")
+    .unwrap_err()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_that_never_opens_ingest_is_named() {
+    let error = peer_step(Silent::Ingest).await;
+
+    assert_eq!(error.code, RpcErrorCode::Unavailable, "{error:?}");
+    assert_eq!(
+        error.details.get("machine_id"),
+        Some(&serde_json::json!(machine('2'))),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.message,
+        silence(machine('2'), "target Machine RPC timed out")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_destination_silent_during_a_peer_pull_is_named() {
+    let error = peer_step(Silent::PeerPull).await;
+
+    assert_eq!(error.code, RpcErrorCode::Unavailable, "{error:?}");
+    assert_eq!(
+        error.details.get("machine_id"),
+        Some(&serde_json::json!(machine('1'))),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.message,
+        format!("Machine {} stopped making progress", machine('1'))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_destination_silent_during_its_registry_pull_is_named() {
+    let client = destination_and_holder("alpine:3.23.3", Silent::RegistryPull).await;
+    let mut service = spec(None, None, None);
+    service.container.pull_policy = ployz_core::PullPolicy::Always;
+
+    let error = tokio::time::timeout(
+        NEVER,
+        DeployOperations::ensure_image(
+            &client,
+            &machine('1'),
+            &service,
+            None,
+            &crate::image::ImageHolders::default(),
+        ),
+    )
+    .await
+    .expect("a silent destination ends its registry pull")
+    .unwrap_err();
+
+    assert_eq!(error.code, RpcErrorCode::Unavailable, "{error:?}");
+    assert_eq!(
+        error.details.get("machine_id"),
+        Some(&serde_json::json!(machine('1'))),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.message,
+        format!("Machine {} stopped making progress", machine('1'))
+    );
 }
 
 #[tokio::test(start_paused = true)]
