@@ -61,7 +61,7 @@ pub enum ReceiptPurpose {
 }
 
 /// What a receipt is about, rebuilt from the signed work in hand.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum Receipted {
     Witness(SessionWitness),
     Admission {

@@ -73,7 +73,7 @@ hex_newtype!(
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SessionAdmission {
-    pub grant: GrantDigest,
+    pub witness: SessionWitness,
     pub version: VersionBodyDigest,
 }
 
@@ -88,10 +88,8 @@ impl SessionAdmission {
     /// `version`'s, when a session signed it or the bundle it rides in.
     #[must_use]
     pub fn of(version: &Signed<ServiceVersion>) -> Option<Self> {
-        let grant = (version.session.as_deref())
-            .or_else(|| version.proposal.as_deref()?.session.as_deref())?;
         Some(Self {
-            grant: GrantDigest::of(grant),
+            witness: SessionWitness::of(version)?,
             version: VersionBodyDigest::of_body(&version.body),
         })
     }

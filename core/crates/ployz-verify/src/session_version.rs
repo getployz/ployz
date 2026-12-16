@@ -8,8 +8,7 @@
 //! is a real one: `receipt::issue` signs each fixture once, and the receiver's answer is
 //! `Signed::evidence` and `InSession::receipt_holds` on a real `Signed` with the proof the
 //! adversary placed in it, computed once per model for each placement and roster. The
-//! receipt a version step reads mirrors `open_step` in ployz-authority's `proposal.rs`, the
-//! branch on `ServiceVersion::RECEIPT`, which no public function exposes.
+//! choice of receipt for each step goes through the same function as admission.
 //!
 //! Bounds: one session grant; one bundle with two version steps, V and its sibling S; one
 //! issuer A whose clock is inside the window or past it and can be rolled back once; one
@@ -22,9 +21,9 @@ use ployz_core::{
     DeviceCode, MachineId, MachineSubnet, SealingPublicKey, WaypostPublicKey, WireGuardPublicKey,
     authority::{
         Evidence, GrantDigest, InSession, Installation, Member, OwnPrompt, ProposalApproval,
-        ReceiptProof, ReceiptPurpose, ReceiptTrust, Receipted, ServiceVersion, SessionClock,
-        SessionGrant, SessionWitness, Signed, SignedBodyDigest, Signer, SigningPublicKey,
-        Statement, Timestamp, VersionBodyDigest, receipt,
+        ReceiptProof, ReceiptTrust, Receipted, ServiceVersion, SessionClock, SessionGrant,
+        SessionWitness, Signed, SignedBodyDigest, Signer, SigningPublicKey, Timestamp,
+        VersionBodyDigest, proposal::step_evidence, receipt,
     },
 };
 use ployz_decide::session_version::{self, Window};
@@ -303,11 +302,8 @@ impl Fixture {
         }
         let receipt = match target {
             Subject::Bundle => bundle.evidence(),
-            Subject::V | Subject::S
-                if ServiceVersion::RECEIPT == ReceiptPurpose::Admission
-                    && broken != Some(Broken::BundleWitnessStands) =>
-            {
-                step.evidence()
+            Subject::V | Subject::S if broken != Some(Broken::BundleWitnessStands) => {
+                step_evidence(&bundle, &step)
             }
             Subject::V | Subject::S => bundle.evidence(),
         };

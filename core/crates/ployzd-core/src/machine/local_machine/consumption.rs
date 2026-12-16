@@ -21,6 +21,7 @@ use ployz_core::{
 use ployz_decide::{
     rule_mark::Mark,
     service_floor::{self, Raise, Refused, Signature},
+    session_version::{self, Window},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -112,19 +113,10 @@ CREATE TABLE IF NOT EXISTS ended_sessions (
     grant_digest TEXT PRIMARY KEY,
     expires_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS session_witnesses (
-    grant_digest TEXT NOT NULL,
-    signed TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS session_receipts (
+    subject TEXT PRIMARY KEY,
     at INTEGER NOT NULL,
-    receipt TEXT NOT NULL,
-    PRIMARY KEY (grant_digest, signed)
-);
-CREATE TABLE IF NOT EXISTS session_admissions (
-    grant_digest TEXT NOT NULL,
-    version TEXT NOT NULL,
-    at INTEGER NOT NULL,
-    receipt TEXT NOT NULL,
-    PRIMARY KEY (grant_digest, version)
+    receipt TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS holder_declarations (
     holder TEXT NOT NULL,
@@ -389,22 +381,31 @@ fn session_clock(
 
 fn kept_receipt(
     tx: &Transaction<'_>,
-    query: &str,
-    grant: &GrantDigest,
-    subject: &str,
+    subject: Receipted,
 ) -> rusqlite::Result<Option<(Timestamp, ReceiptProof)>> {
-    tx.query_row(query, params![json(grant)?, subject], |row| {
-        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-    })
+    tx.query_row(
+        "SELECT at, receipt FROM session_receipts WHERE subject = ?1",
+        [json(&subject)?],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+    )
     .optional()?
     .map(|(at, receipt)| Ok((timestamp(at)?, parsed(&receipt)?)))
     .transpose()
 }
 
-const KEPT_WITNESS: &str =
-    "SELECT at, receipt FROM session_witnesses WHERE grant_digest = ?1 AND signed = ?2";
-const KEPT_ADMISSION: &str =
-    "SELECT at, receipt FROM session_admissions WHERE grant_digest = ?1 AND version = ?2";
+fn save_receipt(
+    tx: &Transaction<'_>,
+    subject: Receipted,
+    at: Timestamp,
+    receipt: ReceiptProof,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO session_receipts (subject, at, receipt) VALUES (?1, ?2, ?3)
+         ON CONFLICT (subject) DO NOTHING",
+        params![json(&subject)?, millis(at)?, json(&receipt)?],
+    )?;
+    Ok(())
+}
 
 /// A session signature a version admission rests on, checked again when it commits.
 pub(crate) struct SessionAdmit {
@@ -420,9 +421,11 @@ pub(crate) struct SessionAdmit {
 }
 
 impl SessionAdmit {
-    fn live(&self, ended: &[GrantDigest], now: Timestamp) -> bool {
-        !ended.contains(&self.witness.grant)
-            && validity::verify_strict(self.issued_at, self.expires_at, now).is_ok()
+    fn window(&self, clock: &SessionClock) -> Window {
+        Window::of(
+            clock.ended.contains(&self.witness.grant),
+            validity::verify_strict(self.issued_at, self.expires_at, clock.now).is_ok(),
+        )
     }
 }
 
@@ -788,7 +791,7 @@ impl ConsumptionLog {
                 let clock = session_clock(tx, cluster, now)?;
                 let lapsed: Vec<usize> = sessions
                     .iter()
-                    .filter(|held| !held.receipted && !held.live(&clock.ended, clock.now))
+                    .filter(|held| !session_version::stands(held.window(&clock), held.receipted))
                     .map(|held| held.index)
                     .collect();
                 let standing: Vec<_> = signatures
@@ -812,38 +815,30 @@ impl ConsumptionLog {
                     Ok(admitted) => admitted,
                     Err(refused) => return Ok(Commit(Err(floor_refusal(refused)))),
                 };
-                if admit == Admit::Record {
-                    if let Some(raised) = admitted.floor
-                        && admitted.floor != floor
+                let records = admit == Admit::Record;
+                if records
+                    && let Some(raised) = admitted.floor
+                    && admitted.floor != floor
+                {
+                    set_service_floor(tx, &key, raised)?;
+                }
+                for held in sessions {
+                    if !session_version::keeps_receipt(held.window(&clock), records)
+                        || !signatures
+                            .get(held.index)
+                            .is_some_and(|sig| sig.check(admitted.floor, clock.now).is_ok())
                     {
-                        set_service_floor(tx, &key, raised)?;
+                        continue;
                     }
-                    let live = sessions
-                        .iter()
-                        .filter(|held| held.live(&clock.ended, clock.now));
-                    for held in live {
-                        let Some(receipt) = issuer.as_ref().and_then(|issuer| {
-                            issuer.issue(
-                                Receipted::Admission {
-                                    witness: held.witness,
-                                    version: held.version,
-                                },
-                                clock.now,
-                            )
-                        }) else {
-                            continue;
-                        };
-                        tx.execute(
-                            "INSERT INTO session_admissions (grant_digest, version, at, receipt)
-                             VALUES (?1, ?2, ?3, ?4)
-                             ON CONFLICT (grant_digest, version) DO NOTHING",
-                            params![
-                                json(&held.witness.grant)?,
-                                held.version.to_string(),
-                                millis(clock.now)?,
-                                json(&receipt)?
-                            ],
-                        )?;
+                    let subject = Receipted::Admission {
+                        witness: held.witness,
+                        version: held.version,
+                    };
+                    if let Some(receipt) = issuer
+                        .as_ref()
+                        .and_then(|issuer| issuer.issue(subject, clock.now))
+                    {
+                        save_receipt(tx, subject, clock.now, receipt)?;
                     }
                 }
                 Ok(Commit(Ok(admitted.keys)))
@@ -1387,8 +1382,8 @@ impl ConsumptionLog {
     ) -> Result<Result<(Timestamp, ReceiptProof), AuthorityRefusal>, Error> {
         self.run(move |log| {
             log.transact(Error::ApprovalRecord, |tx| {
-                let signed = witness.signed.to_string();
-                if let Some(kept) = kept_receipt(tx, KEPT_WITNESS, &witness.grant, &signed)? {
+                let subject = Receipted::Witness(witness);
+                if let Some(kept) = kept_receipt(tx, subject)? {
                     return Ok(Commit(Ok(kept)));
                 }
                 let clock = session_clock(tx, cluster, read())?;
@@ -1396,16 +1391,7 @@ impl ConsumptionLog {
                     Ok(receipt) => receipt,
                     Err(refusal) => return Ok(Commit(Err(refusal))),
                 };
-                tx.execute(
-                    "INSERT INTO session_witnesses (grant_digest, signed, at, receipt)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        json(&witness.grant)?,
-                        signed,
-                        millis(clock.now)?,
-                        json(&receipt)?
-                    ],
-                )?;
+                save_receipt(tx, subject, clock.now, receipt)?;
                 Ok(Commit(Ok((clock.now, receipt))))
             })
         })
@@ -1426,7 +1412,13 @@ impl ConsumptionLog {
                 versions
                     .iter()
                     .map(|asked| {
-                        kept_receipt(tx, KEPT_ADMISSION, &asked.grant, &asked.version.to_string())
+                        kept_receipt(
+                            tx,
+                            Receipted::Admission {
+                                witness: asked.witness,
+                                version: asked.version,
+                            },
+                        )
                     })
                     .collect()
             })

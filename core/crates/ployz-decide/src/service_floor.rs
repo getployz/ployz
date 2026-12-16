@@ -47,6 +47,17 @@ pub struct Signature<K> {
     pub forget: bool,
 }
 
+impl<K> Signature<K> {
+    /// Check this signature against the floor after all the forgets in the request.
+    ///
+    /// # Errors
+    /// Returns the time or floor refusal for this signature.
+    pub fn check(&self, floor: Option<Timestamp>, now: Timestamp) -> Result<(), Refused> {
+        admits(self.signed, None, now)?;
+        admits(self.at, floor, now)
+    }
+}
+
 /// The signatures that admit a creation, and the floor once its forgets are taken.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Admitted<K> {
@@ -78,8 +89,7 @@ pub fn admit<K: Copy + PartialEq>(
     let mut keys: Vec<(K, Timestamp)> = Vec::new();
     let mut first = None;
     for signature in signatures {
-        let checked = admits(signature.signed, None, now).and(admits(signature.at, floor, now));
-        if let Err(refused) = checked {
+        if let Err(refused) = signature.check(floor, now) {
             first.get_or_insert(refused);
             continue;
         }

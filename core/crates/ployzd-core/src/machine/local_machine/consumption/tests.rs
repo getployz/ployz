@@ -592,10 +592,40 @@ mod receipts {
 
     async fn kept(log: &ConsumptionLog) -> Option<(Timestamp, ReceiptProof)> {
         let asked = SessionAdmission {
-            grant: witness().grant,
+            witness: witness(),
             version: VersionBodyDigest::of_body("a version"),
         };
         log.session_admissions(vec![asked]).await.unwrap().remove(0)
+    }
+
+    #[tokio::test]
+    async fn another_signature_cannot_earn_a_receipt_for_a_forgotten_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = ConsumptionLog::spawn(dir.path()).unwrap();
+        let sig = |t, forget| Signature {
+            key: 1_u8,
+            at: at(t),
+            signed: at(t),
+            forget,
+        };
+        let latest = ISSUED + 2 * MINUTE;
+        let signatures = vec![sig(ISSUED + MINUTE, false), sig(latest, true)];
+        let admitted = log
+            .admit_versions(
+                cluster(),
+                &api(),
+                (signatures, vec![held(false)]),
+                at(latest),
+                (Admit::Record, Some(issuer())),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(admitted, [(1, at(latest))]);
+        assert!(
+            kept(&log).await.is_none(),
+            "the earlier version was refused at this commit"
+        );
     }
 
     #[tokio::test]
@@ -611,6 +641,14 @@ mod receipts {
         );
 
         assert!(admit(&log, live, false, Admit::Record).await.is_ok());
+        let another = SessionAdmission {
+            witness: SessionWitness {
+                signed: SignedBodyDigest::of("a different bundle"),
+                ..witness()
+            },
+            version: VersionBodyDigest::of_body("a version"),
+        };
+        assert_eq!(log.session_admissions(vec![another]).await.unwrap(), [None]);
         let (stamped, proof) = kept(&log).await.expect("a recorded admission");
         assert_eq!(stamped, at(live));
         let admitted = receipt::Receipted::Admission {
