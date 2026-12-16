@@ -51,7 +51,19 @@ pub enum Refused {
     OtherStep,
 }
 
-/// Whether a Create, or Prepare, may make the root of a birth tagged `tag`.
+/// Only the Server named by the signed birth may create its first Writer.
+/// Adoption and a forgotten copy both rule out a fresh start.
+#[must_use]
+pub fn first_writer(
+    first_on: Option<ployz_core::MachineId>,
+    here: ployz_core::MachineId,
+    adopted: bool,
+    forgotten: bool,
+) -> bool {
+    first_on == Some(here) && !adopted && !forgotten
+}
+
+/// Whether a Create may make the root of a birth tagged `tag`.
 ///
 /// # Errors
 /// [`Refused::Ended`] once the ledger says it ended, [`Refused::Restored`] for a birth only
