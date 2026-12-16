@@ -151,8 +151,12 @@ impl Directory {
     }
 
     pub(in crate::machine) fn digest(&self) -> Id {
+        Self::inventory(self.index.keys())
+    }
+
+    pub(super) fn inventory<'a>(ids: impl Iterator<Item = &'a Id>) -> Id {
         let mut digest = Sha256::new();
-        for id in self.index.keys() {
+        for id in ids {
             digest.update(id);
         }
         digest.finalize().into()

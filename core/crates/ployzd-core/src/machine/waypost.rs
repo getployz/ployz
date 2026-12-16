@@ -163,7 +163,7 @@ impl Embedded {
         self.node.set_peers(peers).map_err(io::Error::other)
     }
 
-    async fn refresh(&self, record: &LocalMachineRecord) {
+    async fn refresh(&self, record: &LocalMachineRecord, reviewed: &mut [Option<directory::Id>]) {
         let active = !record.assignments().is_empty();
         let disputed = record.conflicts.iter().any(|row| row.id == record.id());
         let targets: Vec<_> = if disputed {
@@ -171,16 +171,12 @@ impl Embedded {
         } else {
             vec![None]
         };
-        let visits =
-            (0..record.journal_active.len()).flat_map(|i| (0..targets.len()).map(move |j| (i, j)));
         let targets = &targets;
-        stream::iter(visits)
-            .for_each_concurrent(8, |(i, j)| async move {
-                let row = &record.journal_active[i];
+        stream::iter(record.journal_active.iter().zip(reviewed))
+            .for_each_concurrent(8, |(row, hint)| async move {
                 if row.id == record.id() {
                     return;
                 }
-                let target = targets[j];
                 let source = Member::from(row);
                 let Some(pin) = binding(&source) else {
                     return;
@@ -196,13 +192,23 @@ impl Embedded {
                         address = address.with_ip_addr(addr);
                     }
                 }
-                let pull = visit::pull(&self.local, record, &self.ep, source, address, target);
-                match tokio::time::timeout(Duration::from_secs(90), pull).await {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(error)) => {
-                        tracing::debug!(%error, peer=%row.id,"could not refresh membership")
+                for &target in targets {
+                    let pull = visit::pull(
+                        &self.local,
+                        record,
+                        &self.ep,
+                        source.clone(),
+                        address.clone(),
+                        target,
+                        hint,
+                    );
+                    match tokio::time::timeout(Duration::from_secs(90), pull).await {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(error)) => {
+                            tracing::debug!(%error, peer=%row.id,"could not refresh membership")
+                        }
+                        Err(_) => tracing::debug!(peer=%row.id,"membership visit timed out"),
                     }
-                    Err(_) => tracing::debug!(peer=%row.id,"membership visit timed out"),
                 }
             })
             .await;
@@ -221,15 +227,18 @@ impl Embedded {
                 break Err(error);
             }
             let revision = record.directory_checkpoint;
+            let mut reviewed = vec![None; record.journal_active.len()];
             tokio::select! {
                 biased;
                 ()=shutdown.cancelled()=>break Ok(()),
-                changed=records.wait_for(|r|r.directory_checkpoint!=revision || !Self::eligible(r) || r.removed_members()!=record.removed_members())=>{
+                changed=records.wait_for(|r|r.directory_checkpoint!=revision || !Self::eligible(r) || r.removed_members()!=record.removed_members() || r.journal_active != record.journal_active)=>{
                     if changed.is_err(){break Ok(());}
                 }
                 ()=async {
-                    self.refresh(&record).await;
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    loop {
+                        self.refresh(&record, &mut reviewed).await;
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
                 }, if !record.journal_active.is_empty() && (record.journal_active.len()>1 || record.assignments().is_empty())=>{}
             }
         };

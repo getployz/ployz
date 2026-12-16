@@ -16,7 +16,7 @@ use tokio::{
 };
 
 use super::{
-    directory::{Fact, Id, MAX_BYTES, MAX_ITEM, MAX_ITEMS, binding, invalid},
+    directory::{Directory, Fact, Id, MAX_BYTES, MAX_ITEM, MAX_ITEMS, binding, invalid},
     owner,
 };
 use crate::machine::{LocalMachine, LocalMachineRecord, RosterIdentity};
@@ -179,6 +179,7 @@ pub(super) async fn pull(
     source: Member,
     addr: EndpointAddr,
     resolution: Option<MachineId>,
+    reviewed: &mut Option<Id>,
 ) -> io::Result<bool> {
     if !record.contact(&source, resolution) || binding(&source) != Some(addr.id) {
         return Err(invalid());
@@ -194,13 +195,17 @@ pub(super) async fn pull(
         caller: owner(record).ok_or_else(invalid)?,
         recipient: source.clone(),
         resolution,
-        digest: record.history.digest(),
+        // Wait on the source's last complete offer. A declined old proof
+        // can leave two healthy peers with permanently different histories.
+        digest: reviewed.unwrap_or_else(|| record.history.digest()),
     };
     send(&mut tx, &request, 4096).await?;
     let ids: Vec<Id> = read(&mut rx, INVENTORY, HOLD + IDLE).await?;
     if !ordered(&ids) {
         return Err(invalid());
     }
+    let offered =
+        (resolution.is_none() && !ids.is_empty()).then(|| Directory::inventory(ids.iter()));
     let wanted: Vec<_> = ids
         .into_iter()
         .filter(|id| !record.history.index.contains_key(id))
@@ -226,14 +231,16 @@ pub(super) async fn pull(
         Ok::<_, io::Error>(())
     }
     .await;
-    if items.is_empty() {
-        return received.map(|()| false);
-    }
     let before = record.history.revision();
-    local
-        .receive_facts(source, before, resolution, items, received.is_ok())
-        .await
-        .map_err(io::Error::other)?;
+    if !items.is_empty() {
+        local
+            .receive_facts(source, before, resolution, items, received.is_ok())
+            .await
+            .map_err(io::Error::other)?;
+    }
     received?;
+    // A held request with no changes clears the hint. The next visit
+    // rechecks any omitted prerequisites even without a new announcement.
+    *reviewed = offered;
     Ok(local.record().history.revision() != before)
 }
