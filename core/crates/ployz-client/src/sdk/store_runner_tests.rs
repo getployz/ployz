@@ -2988,10 +2988,6 @@ async fn deploy_signed(
     (run, claimed)
 }
 
-// Catches a run that only stores the receipt it recovers: once the session that signed a
-// version has expired, a Server admits it only with a receipt, so the run must present the
-// receipt another Server answered on this very attempt, on that version alone, and keep it
-// for later runs.
 #[tokio::test]
 async fn a_run_presents_the_admission_receipt_it_recovers_and_keeps_it() {
     use crate::sdk::test_support as support;
@@ -3128,13 +3124,15 @@ async fn a_run_presents_the_admission_receipt_it_recovers_and_keeps_it() {
     expected.sort_by_key(|versions| versions.first().map(|version| version.body.clone()));
     assert_eq!(presented, expected);
 
-    // A later Deployment of the same versions carries the kept receipt from the Store.
     let (_, later) = deploy_signed(&store, &actor, 61, vec![web.clone(), api.clone()]).await;
     let kept = |service: &str| {
-        later.ran[&ServiceName::parse(service).unwrap()]
+        later
+            .ran
+            .get(&ServiceName::parse(service).unwrap())
+            .unwrap()
             .versions
-            .clone()
+            .as_slice()
     };
-    assert_eq!(kept("api"), vec![admitted(&api.statement)]);
-    assert_eq!(kept("web"), vec![web.statement]);
+    assert_eq!(kept("api"), [admitted(&api.statement)]);
+    assert_eq!(kept("web"), [web.statement]);
 }
