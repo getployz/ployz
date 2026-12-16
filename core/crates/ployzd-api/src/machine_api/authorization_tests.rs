@@ -1190,7 +1190,6 @@ async fn answer(case: &'static Case, machine: &Enforcing) -> Outcome {
             | ployz_core::BACKUP_NOW_CAPABILITY
             | ployz_core::PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY
             | ployz_core::SET_INGRESS_DOORS_CAPABILITY
-            | ployz_core::WITNESS_SESSION_CAPABILITY
             | ployz_core::SET_CLUSTER_NAME_CAPABILITY
             | ployz_core::SET_CLUSTER_DOORS_CAPABILITY
     ) {
