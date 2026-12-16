@@ -225,10 +225,11 @@ impl LocalMachine {
         local_storage(&self.zpool, STORAGE_OBSERVATION_TIMEOUT).await
     }
 
-    /// Recheck the complete local placement and secure all provisioned Volumes before applications start.
+    /// Check placement and reserve pool capacity. Only an admitted Create
+    /// can ask Docker to create a writable root.
     ///
     /// Holds the switch lock, as a Forget does, from before its claims through
-    /// provisioning, so no Forget lands between the read of the forgotten record and
+    /// reservation, so no Forget lands between the read of the forgotten record and
     /// the read of the copy.
     pub async fn prepare_volumes(
         &self,
@@ -295,10 +296,6 @@ impl LocalMachine {
             let names: Vec<ployz_core::DockerVolumeName> = local
                 .plugin()
                 .call(crate::volume_copy::STORAGE_PREPARE_ROUTE, &requested)
-                .await?;
-            containers
-                .volumes()
-                .ensure_provisioned_volumes(&machine.id, &specs)
                 .await?;
             Ok(ployz_core::PreparedVolumes { names })
         })
@@ -445,9 +442,11 @@ impl LocalMachine {
                             "a new Volume needs an approved fresh birth",
                         ));
                     }
-                    if admitted_by.is_none_or(|by| by.admission() != ployz_core::Admission::Signed)
+                    if admitted_by.is_some_and(|by| by.admission() != ployz_core::Admission::Signed)
                     {
-                        self.scope_now()?.full()?;
+                        return Err(Error::Unavailable(
+                            "an initial Volume requires signed creation",
+                        ));
                     }
                 }
                 Ok(()) => {}

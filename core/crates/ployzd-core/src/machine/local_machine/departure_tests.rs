@@ -310,6 +310,16 @@ async fn a_plain_deploy_mounts_only_on_the_writer() {
             .local
             .prepare_volumes(vec![ployz_core::ServiceStorageSpec::from(&spec)])
             .await;
+        assert!(
+            !test
+                .docker
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(method, path)| method == "POST" && path.ends_with("/volumes/create")),
+            "{case}: checking capacity created a writable root without an authorized Create"
+        );
         let prepared = test
             .plugin
             .routes_called()

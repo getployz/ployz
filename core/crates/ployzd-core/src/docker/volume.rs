@@ -344,21 +344,6 @@ impl Volumes {
         Ok(())
     }
 
-    /// Finish Docker metadata for storage already secured by the volume plugin.
-    pub(crate) async fn ensure_provisioned_volumes(
-        &self,
-        machine_id: &MachineId,
-        specs: &[ployz_core::ServiceStorageSpec],
-    ) -> Result<(), Error> {
-        for spec in specs {
-            for volume in spec.volume_graph().mounted_provisioned_volumes() {
-                self.ensure_volume_source(machine_id, &volume.source)
-                    .await?;
-            }
-        }
-        Ok(())
-    }
-
     /// Create a Docker Volume and verify its observable state when possible.
     ///
     /// # Errors
