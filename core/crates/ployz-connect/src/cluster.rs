@@ -787,10 +787,7 @@ impl Client {
 
         let request = ployz_core::AdmittedVersionsRequest { versions };
         let mut answer = self
-            .call::<op::AdmittedVersions>(
-                request.clone(),
-                Call::read().budget(TARGET_RPC_TIMEOUT),
-            )
+            .call::<op::AdmittedVersions>(request.clone(), Call::read().budget(TARGET_RPC_TIMEOUT))
             .await?;
         if answer.admitted.len() != request.versions.len() {
             return Err(tonic::Status::data_loss("incomplete admission reply").into());
@@ -803,11 +800,12 @@ impl Client {
         }
         let entry = self.entry_machine();
         let routes = self.routes.machines(entry);
-        let issuers = trust
+        let issuers: Vec<_> = trust
             .issuers
             .iter()
             .map(|member| member.id)
-            .filter(|&id| Some(id) != entry && routes.contains(&id));
+            .filter(|&id| Some(id) != entry && routes.contains(&id))
+            .collect();
         let mut reads = stream::iter(issuers)
             .map(|id| {
                 let mut client = self.clone();

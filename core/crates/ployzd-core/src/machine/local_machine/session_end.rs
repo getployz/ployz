@@ -9,7 +9,7 @@ use ployz_core::{
 };
 
 use super::{Error, LocalMachine};
-use crate::machine::{LocalMachineRecord, waypost};
+use crate::machine::LocalMachineRecord;
 
 pub(super) struct ApprovalClock {
     pub(super) cluster: Option<SealingPublicKey>,
@@ -30,7 +30,7 @@ impl Issuer {
     pub(super) fn of(record: &LocalMachineRecord, cluster: SealingPublicKey) -> Option<Self> {
         Self::new(
             installation(record, cluster)?,
-            waypost::owner(record)?,
+            Member::from(record.machine()?),
             Signer::from_seed(&record.waypost_secret.0),
         )
     }
@@ -50,6 +50,7 @@ impl Issuer {
 }
 
 fn installation(record: &LocalMachineRecord, cluster: SealingPublicKey) -> Option<Installation> {
+    record.require_participating().ok()?;
     let roster = record.roster()?;
     Some(Installation {
         root: roster.root,
@@ -58,29 +59,13 @@ fn installation(record: &LocalMachineRecord, cluster: SealingPublicKey) -> Optio
     })
 }
 
-/// The Members whose receipts this Server takes now: itself while it is a Member, and its
-/// active assignments, less disputed or isolated holders and removed Members. A Member
-/// removed before a receipt reaches this Server is absent, so its receipt is refused
-/// rather than trusted as backdated.
 pub(super) fn receipt_trust(
     record: &LocalMachineRecord,
     cluster: SealingPublicKey,
 ) -> Option<ReceiptTrust> {
-    let installation = installation(record, cluster)?;
-    let unroutable: Vec<_> = record.unroutable_members().collect();
-    let mut issuers: Vec<Member> = waypost::owner(record).into_iter().collect();
-    let others = record.assignments().iter().filter(|machine| {
-        !unroutable.contains(&machine.id)
-            && !record.removes_member(machine.id, Some(machine.public_key))
-    });
-    for member in others.map(Member::from) {
-        if !issuers.contains(&member) {
-            issuers.push(member);
-        }
-    }
     Some(ReceiptTrust {
-        installation,
-        issuers,
+        installation: installation(record, cluster)?,
+        issuers: record.assignments().iter().map(Member::from).collect(),
     })
 }
 
@@ -214,5 +199,30 @@ impl LocalMachine {
             .map(|kept| kept.map(|(at, receipt)| SessionAdmitted { at, receipt }))
             .collect();
         Ok(VersionsAdmitted { admitted, trust })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::local_machine::rule_grant::tests::fixture;
+
+    #[tokio::test]
+    async fn a_server_without_its_own_assignment_cannot_issue_or_accept_receipts() {
+        let fixture = fixture().await;
+        let mut record = (*fixture.machine.record()).clone();
+        let founder = record.machine().unwrap().clone();
+        record.set_assignments_for_test(vec![founder]);
+        assert!(Issuer::of(&record, fixture.cluster).is_some());
+        assert_eq!(
+            receipt_trust(&record, fixture.cluster)
+                .unwrap()
+                .issuers
+                .len(),
+            1
+        );
+        record.set_assignments_for_test(Vec::new());
+        assert!(Issuer::of(&record, fixture.cluster).is_none());
+        assert!(receipt_trust(&record, fixture.cluster).is_none());
     }
 }
