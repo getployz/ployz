@@ -9,6 +9,7 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler},
 };
 use ployz_core::{MachineId, authority::Member};
+use ployz_decide::member_removal::{self, Standing, Visit};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{
     sync::{Semaphore, watch},
@@ -16,7 +17,7 @@ use tokio::{
 };
 
 use super::{
-    directory::{Directory, Fact, Id, MAX_BYTES, MAX_ITEM, MAX_ITEMS, binding, invalid},
+    directory::{Directory, Dispute, Fact, Id, MAX_BYTES, MAX_ITEM, MAX_ITEMS, binding, invalid},
     owner,
 };
 use crate::machine::{LocalMachine, LocalMachineRecord, RosterIdentity};
@@ -43,13 +44,32 @@ struct Request {
 }
 
 impl Request {
-    fn authorized(&self, record: &LocalMachineRecord) -> bool {
-        record.roster() == Some(self.installation)
-            && owner(record).as_ref() == Some(&self.recipient)
-            && record
-                .assignments()
-                .iter()
-                .any(|row| Member::from(row) == self.caller)
+    fn scope(&self, record: &LocalMachineRecord) -> Option<Visit> {
+        if record.roster() != Some(self.installation)
+            || owner(record).as_ref() != Some(&self.recipient)
+        {
+            return None;
+        }
+        let matches = |row: &ployz_core::Machine| Member::from(row) == self.caller;
+        let standing = if record.assignments().iter().any(matches) {
+            Standing::Active
+        } else if record.conflicts.iter().any(matches) {
+            Standing::Disputed
+        } else {
+            Standing::Removed
+        };
+        member_removal::visit(!record.assignments().is_empty(), standing, self.resolution)
+    }
+
+    fn warnings(&self, record: &LocalMachineRecord) -> io::Result<Directory> {
+        let mut warnings = Directory::default();
+        for rival in record.conflicts.iter().map(Member::from) {
+            if member_removal::rivals(&self.caller, &rival) {
+                let report = Dispute::issue(record, self.caller.clone(), rival)?;
+                warnings.push(Fact::Dispute(Box::new(report)))?;
+            }
+        }
+        Ok(warnings)
     }
 
     fn includes(&self, fact: &Fact) -> bool {
@@ -101,35 +121,39 @@ impl Server {
         let request: Request = read(&mut rx, 4096, IDLE).await?;
         let mut records = self.records.clone();
         let initial = records.borrow_and_update().clone();
-        if binding(&request.caller) != Some(conn.remote_id()) || !request.authorized(&initial) {
+        if binding(&request.caller) != Some(conn.remote_id()) {
             return Err(invalid());
         }
         // A held request wakes on publication. Reconnecting repairs a missed final update.
-        if request.resolution.is_none() && initial.history.digest() == request.digest {
+        let initial_scope = request.scope(&initial).ok_or_else(invalid)?;
+        if initial_scope == Visit::Inventory && initial.history.digest() == request.digest {
             let _ = timeout(
                 HOLD,
                 records.wait_for(|r| {
-                    r.directory_checkpoint != initial.directory_checkpoint || !request.authorized(r)
+                    r.directory_checkpoint != initial.directory_checkpoint
+                        || request.scope(r) != Some(initial_scope)
                 }),
             )
             .await;
         }
         let record = records.borrow_and_update().clone();
-        if !request.authorized(&record) {
-            return Err(invalid());
-        }
-        let history = &record.history;
+        let scope = request.scope(&record).ok_or_else(invalid)?;
+        let warnings;
+        let history = if scope == Visit::Conflict {
+            warnings = request.warnings(&record)?;
+            &warnings
+        } else {
+            record.history.as_ref()
+        };
         let offer = async {
-            let ids: Vec<Id> = if request.resolution.is_none() && history.digest() == request.digest
-            {
-                Vec::new()
-            } else {
-                history
-                    .index
-                    .iter()
-                    .filter(|(_, i)| request.includes(&history.facts[**i]))
+            let ids: Vec<Id> = match scope {
+                Visit::Conflict => history.index.keys().copied().collect(),
+                Visit::Inventory if history.digest() == request.digest => Vec::new(),
+                Visit::Inventory | Visit::Resolution(_) => history
+                    .public()
+                    .filter(|(_, item)| request.includes(item))
                     .map(|(id, _)| *id)
-                    .collect()
+                    .collect(),
             };
             send(&mut tx, &ids, INVENTORY).await?;
             let wanted: Vec<Id> = read(&mut rx, INVENTORY, IDLE).await?;
@@ -140,7 +164,14 @@ impl Server {
                 if ids.binary_search(&id).is_err() {
                     return Err(invalid());
                 }
-                send(&mut tx, &history.facts[history.index[&id]], MAX_ITEM).await?;
+                let item = &history.facts[history.index[&id]];
+                let signature = match item {
+                    Fact::Deny(report) if report.author != request.recipient => {
+                        Some(super::key(&record).sign(&report.reaffirmation(&request.recipient)?))
+                    }
+                    _ => None,
+                };
+                send(&mut tx, &(item, signature), MAX_ITEM).await?;
             }
             tx.finish().map_err(io::Error::other)?;
             timeout(IDLE, tx.stopped())
@@ -150,7 +181,7 @@ impl Server {
         };
         tokio::select! {
             biased;
-            _=records.wait_for(|r|!request.authorized(r))=>Err(invalid()),
+            _ = records.wait_for(|r| request.scope(r) != Some(scope)) => Err(invalid()),
             result=offer=>result,
         }
     }
@@ -216,14 +247,15 @@ pub(super) async fn pull(
     let received = async {
         let mut remaining = MAX_BYTES;
         for id in wanted {
-            let item: Fact = read(&mut rx, MAX_ITEM.min(remaining), IDLE).await?;
+            let (item, signature): (Fact, Option<iroh::Signature>) =
+                read(&mut rx, MAX_ITEM.min(remaining), IDLE).await?;
             if item.digest()? != id || !request.includes(&item) {
                 return Err(invalid());
             }
             remaining = remaining
-                .checked_sub(serde_json::to_vec(&item)?.len())
+                .checked_sub(serde_json::to_vec(&(&item, signature))?.len())
                 .ok_or_else(invalid)?;
-            items.push(item);
+            items.push((item, signature));
         }
         timeout(IDLE, rx.read_to_end(0))
             .await?

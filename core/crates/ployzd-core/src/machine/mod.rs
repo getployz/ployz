@@ -388,7 +388,10 @@ impl LocalMachineRecord {
         } else {
             &[]
         };
-        self.conflicts().chain(isolated).map(|row| row.id)
+        self.conflicts()
+            .chain(isolated)
+            .map(|row| row.id)
+            .chain(self.warned_rivals())
     }
 
     /// Disputed holders remain visible for name disambiguation and Volume accounting.

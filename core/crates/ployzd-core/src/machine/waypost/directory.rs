@@ -87,10 +87,93 @@ impl Withdrawal {
         })
     }
 
+    // A surviving Server can explicitly reaffirm a removal it has committed,
+    // even when a late observer cannot verify the original author's admission.
+    // The original, independently signed withdrawal keeps its stable digest.
+    pub(in crate::machine) fn reaffirmation(&self, source: &Member) -> io::Result<Vec<u8>> {
+        Ok(serde_json::to_vec(&(
+            "ployz.withdraw.reaffirm.v1",
+            source,
+            self,
+        ))?)
+    }
+
+    pub(in crate::machine) fn confirmed_by(
+        &self,
+        source: &Member,
+        signature: Option<&Signature>,
+    ) -> bool {
+        &self.author == source
+            || signature.is_some_and(|signature| {
+                binding(source).is_some_and(|id| {
+                    self.reaffirmation(source)
+                        .is_ok_and(|msg| id.verify(&msg, signature).is_ok())
+                })
+            })
+    }
+
     pub(in crate::machine) fn verified(&self, record: &LocalMachineRecord) -> bool {
         self.target.id != self.author.id
             && binding(&self.author).is_some_and(|id| {
                 Self::message(record, &self.author, self.target, self.endpoint)
+                    .is_ok_and(|msg| id.verify(&msg, &self.signature).is_ok())
+            })
+    }
+}
+
+/// A private warning to one contender. It names no contacts, credentials or grants.
+/// Like a withdrawal, it can only subtract. It is never offered to another peer.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::machine) struct Dispute {
+    pub author: Member,
+    pub subject: Member,
+    pub rival: Member,
+    signature: Signature,
+}
+
+impl Dispute {
+    fn message(
+        record: &LocalMachineRecord,
+        author: &Member,
+        subject: &Member,
+        rival: &Member,
+    ) -> io::Result<Vec<u8>> {
+        Ok(serde_json::to_vec(&(
+            "ployz.members.dispute.v1",
+            record.roster().ok_or_else(invalid)?,
+            record.membership_cluster,
+            author,
+            subject,
+            rival,
+        ))?)
+    }
+
+    pub(super) fn issue(
+        record: &LocalMachineRecord,
+        subject: Member,
+        rival: Member,
+    ) -> io::Result<Self> {
+        let author = super::owner(record).ok_or_else(invalid)?;
+        let signature = key(record).sign(&Self::message(record, &author, &subject, &rival)?);
+        Ok(Self {
+            author,
+            subject,
+            rival,
+            signature,
+        })
+    }
+
+    pub(in crate::machine) fn verified(
+        &self,
+        record: &LocalMachineRecord,
+        source: &Member,
+    ) -> bool {
+        &self.author == source
+            && super::owner(record).as_ref() == Some(&self.subject)
+            && ployz_decide::member_removal::rivals(&self.subject, &self.rival)
+            && binding(source).is_some_and(|id| {
+                Self::message(record, source, &self.subject, &self.rival)
                     .is_ok_and(|msg| id.verify(&msg, &self.signature).is_ok())
             })
     }
@@ -101,6 +184,7 @@ impl Withdrawal {
 pub(in crate::machine) enum Fact {
     Join(Box<Grant>),
     Deny(Withdrawal),
+    Dispute(Box<Dispute>),
 }
 
 impl Fact {
@@ -151,7 +235,14 @@ impl Directory {
     }
 
     pub(in crate::machine) fn digest(&self) -> Id {
-        Self::inventory(self.index.keys())
+        Self::inventory(self.public().map(|(id, _)| id))
+    }
+
+    pub(super) fn public(&self) -> impl Iterator<Item = (&Id, &Fact)> {
+        self.index.iter().filter_map(|(id, i)| {
+            let item = &self.facts[*i];
+            (!matches!(item, Fact::Dispute(_))).then_some((id, item))
+        })
     }
 
     pub(super) fn inventory<'a>(ids: impl Iterator<Item = &'a Id>) -> Id {
@@ -307,6 +398,7 @@ impl LocalMachineRecord {
         let mut bindings = BTreeMap::new();
         let mut withdrawn = Vec::new();
         let mut endpoints = BTreeSet::new();
+        let mut disputes = Vec::new();
         let mut add = |row: Machine| {
             bindings.insert(
                 (row.id, row.public_key.0, row.waypost_key.0, row.subnet),
@@ -324,6 +416,7 @@ impl LocalMachineRecord {
                     row.join_approval = Some(grant.approval.clone());
                     add(row);
                 }
+                Fact::Dispute(warning) => disputes.push(warning),
                 Fact::Deny(report) => {
                     withdrawn.push(report.target);
                     if let Some(pin) = report.endpoint {
@@ -350,9 +443,13 @@ impl LocalMachineRecord {
         );
         self.journal_active.clear();
         self.conflicts.clear();
+        let held = disputes
+            .iter()
+            .any(|d| !self.removes_member(d.rival.id, Some(d.rival.public_key)));
         let status = standings(&members, self.removed_members());
         for (row, standing) in bindings.into_values().zip(status) {
             match standing {
+                Standing::Active if held && row.id == self.id() => self.conflicts.push(row),
                 Standing::Active => self.journal_active.push(row),
                 Standing::Disputed => self.conflicts.push(row),
                 Standing::Removed => {}

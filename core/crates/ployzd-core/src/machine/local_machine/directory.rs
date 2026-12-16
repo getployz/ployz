@@ -120,7 +120,7 @@ impl LocalMachine {
         source: Member,
         revision: u64,
         resolution: Option<MachineId>,
-        facts: Vec<Fact>,
+        facts: Vec<(Fact, Option<iroh::Signature>)>,
         complete: bool,
     ) -> Result<(), Error> {
         self.finish_members(move |local| async move {
@@ -138,7 +138,7 @@ impl LocalMachine {
                         return Err(Error::DirectoryUnavailable);
                     }
                     let accepted = record
-                        .review(facts, mode, resolution)
+                        .review(&source, facts, mode, resolution)
                         .map_err(Error::JoinRecord)?;
                     if !accepted.is_empty() {
                         store.commit_facts(accepted)?;
@@ -157,13 +157,23 @@ impl LocalMachine {
 impl LocalMachineRecord {
     pub(in crate::machine) fn rivals(&self) -> impl Iterator<Item = MachineId> + '_ {
         let own = owner(self);
-        self.conflicts().filter_map(move |row| {
-            let own = own.as_ref()?;
-            (row.id != own.id
-                && (row.subnet == own.subnet
-                    || row.public_key == own.public_key
-                    || row.waypost_key == own.waypost_key))
-                .then_some(row.id)
+        self.conflicts()
+            .filter_map(move |row| {
+                ployz_decide::member_removal::rivals(own.as_ref()?, &Member::from(row))
+                    .then_some(row.id)
+            })
+            .chain(self.warned_rivals())
+    }
+
+    pub(in crate::machine) fn warned_rivals(&self) -> impl Iterator<Item = MachineId> + '_ {
+        self.history.facts.iter().filter_map(|fact| match fact {
+            Fact::Dispute(d)
+                if !self.removes_member(d.rival.id, Some(d.rival.public_key))
+                    && !self.conflicts.iter().any(|row| row.id == d.rival.id) =>
+            {
+                Some(d.rival.id)
+            }
+            _ => None,
         })
     }
 
@@ -221,22 +231,35 @@ impl LocalMachineRecord {
 
     fn review(
         &self,
-        facts: Vec<Fact>,
+        source: &Member,
+        facts: Vec<(Fact, Option<iroh::Signature>)>,
         mode: Import,
         resolution: Option<MachineId>,
     ) -> io::Result<Vec<Fact>> {
+        if resolution.is_some() && mode != Import::Complete {
+            return Ok(Vec::new());
+        }
         let complete = mode == Import::Complete && resolution.is_none();
         let mut withdrawals = Vec::new();
         let mut grants = Vec::new();
         let pins: HashSet<Member> = self.journal_active.iter().map(Member::from).collect();
-        for item in facts {
+        for (item, signature) in facts {
             if self.history.index.contains_key(&item.digest()?) {
                 continue;
             }
             match &item {
                 Fact::Deny(report)
                     if report.verified(self)
+                        && report.confirmed_by(source, signature.as_ref())
                         && resolution.is_none_or(|id| id == report.target.id) =>
+                {
+                    withdrawals.push(item);
+                }
+                Fact::Dispute(warning)
+                    if resolution.is_none()
+                        && warning.verified(self, source)
+                        && !self
+                            .removes_member(warning.rival.id, Some(warning.rival.public_key)) =>
                 {
                     withdrawals.push(item);
                 }
@@ -266,7 +289,6 @@ impl LocalMachineRecord {
                 break;
             }
         }
-        withdrawals.retain(|item| matches!(item,Fact::Deny(r) if known.contains(&r.author)));
         grants.retain(|(issuer, _, _)| known.contains(issuer));
         if grants.is_empty() {
             return Ok(withdrawals);

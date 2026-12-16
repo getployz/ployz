@@ -193,10 +193,12 @@ impl Embedded {
                         row.management_address().0.into(),
                         WAYPOST_PORT,
                     ));
-                } else {
-                    for addr in contact_addresses(row.public_ip, &row.advertised_endpoints) {
-                        address = address.with_ip_addr(addr);
-                    }
+                }
+                // An entry can learn a conflict and withdraw its WireGuard route
+                // before either contender hears about it. The pinned control visit
+                // must still reach that entry independently of its private route.
+                for addr in contact_addresses(row.public_ip, &row.advertised_endpoints) {
+                    address = address.with_ip_addr(addr);
                 }
                 for &target in targets {
                     let pull = visit::pull(

@@ -61,6 +61,33 @@ pub enum Standing {
     Removed,
 }
 
+/// The one reply an exact, authenticated binding can receive on a membership visit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Visit {
+    Inventory,
+    Conflict,
+    Resolution(MachineId),
+}
+
+#[must_use]
+pub fn visit(serving: bool, caller: Standing, resolution: Option<MachineId>) -> Option<Visit> {
+    match (serving, caller, resolution) {
+        (true, Standing::Active, None) => Some(Visit::Inventory),
+        (true, Standing::Active, Some(id)) => Some(Visit::Resolution(id)),
+        (true, Standing::Disputed, None) => Some(Visit::Conflict),
+        _ => None,
+    }
+}
+
+/// A conflict report may only hold its recipient back. It cannot grant a route.
+#[must_use]
+pub fn rivals(one: &Member, other: &Member) -> bool {
+    one.id != other.id
+        && (one.subnet == other.subnet
+            || one.public_key == other.public_key
+            || one.waypost_key == other.waypost_key)
+}
+
 /// Pass distinct verified bindings, including withdrawn history. A withdrawal
 /// frees the subnet but never the keys of the withdrawn binding.
 #[must_use]

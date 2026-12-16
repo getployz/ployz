@@ -196,22 +196,26 @@ async fn a_stale_or_partial_offer_cannot_activate_a_joiner_even_with_a_real_sign
     let a = entry(&root.join("a"));
     let b = enroll(&a, &root.join("b"), 1).await;
     let source = owner(&a.record()).unwrap();
-    let facts = a.record().history.facts.clone();
+    let offer = |machine: &LocalMachine| {
+        machine
+            .record()
+            .history
+            .facts
+            .iter()
+            .cloned()
+            .map(|f| (f, None))
+            .collect::<Vec<_>>()
+    };
+    let facts = offer(&a);
     b.receive_facts(source.clone(), 0, None, facts.clone(), false)
         .await
         .unwrap();
     assert!(b.record().assignments().is_empty());
     let unrelated = MachineId::random();
     forget(&a, unrelated).await;
-    b.receive_facts(
-        source.clone(),
-        0,
-        None,
-        a.record().history.facts.clone(),
-        false,
-    )
-    .await
-    .unwrap();
+    b.receive_facts(source.clone(), 0, None, offer(&a), false)
+        .await
+        .unwrap();
     assert!(b.record().removes_member(unrelated, None));
     assert!(b.record().assignments().is_empty());
     assert!(
