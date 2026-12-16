@@ -93,8 +93,8 @@ impl Page<'_> {
         }
         let status = shown.status.as_u16();
         let mut body = format!(
-            "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"robots\" content=\"noindex\">\n<title>{status} · {host}</title>\n{}\n</head>\n<body data-error=\"{code}\">\n<main>\n  <div class=\"code\"><span class=\"dot\"></span>{status} · {code}</div>\n  <h1>{title}</h1>\n  <p class=\"lede\">{lede}</p>\n",
-            crate::ingress::error_page::stylesheet(),
+            "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"robots\" content=\"noindex\">\n<title>{status} · {host}</title>\n<style>\n{}</style>\n</head>\n<body data-error=\"{code}\">\n<main>\n  <div class=\"code\"><span class=\"dot\"></span>{status} · {code}</div>\n  <h1>{title}</h1>\n  <p class=\"lede\">{lede}</p>\n",
+            include_str!("page.css"),
             code = shown.code,
             title = shown.title,
             lede = shown.lede,

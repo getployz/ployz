@@ -1830,7 +1830,7 @@ mod tests {
         let mut system = event("die", T0, &[]);
         system.actor.as_mut().unwrap().attributes = Some(HashMap::from([
             ("ployzd.managed".to_owned(), "true".to_owned()),
-            ("name".to_owned(), "ployz-corrosion".to_owned()),
+            ("name".to_owned(), "ployz-ingress".to_owned()),
         ]));
         running.harvester.on_docker_event(system);
         running.harvester.on_docker_event(event(

@@ -1,4 +1,4 @@
-//! Which copies of a Service a proxy can reach: the Machines membership reports Down and the
+//! Which copies of a Service a proxy can reach: the Machines observed Down and the
 //! route kept from the last pass, shared by Internal DNS and the Ingress Proxy so both read one
 //! fallback.
 
@@ -8,8 +8,6 @@ use ployz_core::{
     ContainerId, KeptNames, MachineId, ProxyRoutes, ServiceContainer, carried_in_view,
     proxy_routes, reachable_routes, signed_view,
 };
-
-use crate::corrosion::Error as CorrosionError;
 
 /// One pass's routes: the route a proxy carries and acks, and the copies a client can reach now.
 pub struct ReachPass {
@@ -23,7 +21,8 @@ pub struct ReachPass {
 
 /// The Down Machines and the route a proxy carries between passes.
 pub struct Reach {
-    down: DownMachines,
+    local_id: MachineId,
+    down: BTreeSet<MachineId>,
     /// Kept while no copy of a Service is reachable.
     routed: ProxyRoutes,
 }
@@ -32,23 +31,15 @@ impl Reach {
     #[must_use]
     pub fn new(local_id: MachineId) -> Self {
         Self {
-            down: DownMachines::new(local_id),
+            local_id,
+            down: BTreeSet::new(),
             routed: ProxyRoutes::new(),
         }
     }
 
-    pub(crate) fn local_id(&self) -> MachineId {
-        self.down.local_id
-    }
-
-    /// Whether the Down set changed, so the routes may have.
-    pub fn update_down(&mut self, loaded: Result<BTreeSet<MachineId>, CorrosionError>) -> bool {
-        self.down.update(loaded)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_down(&self, machine: &MachineId) -> bool {
-        self.down.contains(machine)
+    pub fn update_down(&mut self, mut down: BTreeSet<MachineId>) {
+        down.remove(&self.local_id);
+        self.down = down;
     }
 
     /// The routes the observed `containers` give, carrying the route kept by [`Self::keep`].
@@ -94,46 +85,3 @@ impl Reach {
         self.routed = routes;
     }
 }
-
-struct DownMachines {
-    local_id: MachineId,
-    down: Option<BTreeSet<MachineId>>,
-}
-
-impl DownMachines {
-    fn new(local_id: MachineId) -> Self {
-        Self {
-            local_id,
-            down: None,
-        }
-    }
-
-    fn contains(&self, machine: &MachineId) -> bool {
-        *machine != self.local_id
-            && self
-                .down
-                .as_ref()
-                .is_some_and(|down| down.contains(machine))
-    }
-
-    fn update(&mut self, loaded: Result<BTreeSet<MachineId>, CorrosionError>) -> bool {
-        match loaded {
-            Ok(down) if self.down.as_ref() == Some(&down) => false,
-            Ok(down) => {
-                self.down = Some(down);
-                true
-            }
-            Err(error) => {
-                eprintln!(
-                    "failed to load membership for routing; routing every Machine: {error}",
-                    error = ployz_core::error_chain::inline(&error),
-                );
-                self.down.take().is_some_and(|down| !down.is_empty())
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-#[path = "reach_tests.rs"]
-mod tests;

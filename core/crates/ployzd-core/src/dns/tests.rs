@@ -1,7 +1,5 @@
 //! Projection tests for Internal DNS answers.
 
-#![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -16,10 +14,9 @@ use hickory_server::{
     },
 };
 use ployz_core::{
-    Admission, AdvertisedEndpoint, ClusterName, ContainerAddress, ContainerId, ContainerKind,
-    ContainerObservation, ContainerRuntimeObservation, CopyRotation, DeploymentLogId,
-    HealthObservation, KeptNames, Machine, MachineId, MachineName, MachineRuntime, Namespace,
-    ResolvedServiceSpec, ServiceId, ServiceName, WireGuardPublicKey,
+    Admission, ClusterName, ContainerAddress, ContainerId, ContainerKind, ContainerObservation,
+    ContainerRuntimeObservation, CopyRotation, DeploymentLogId, HealthObservation, KeptNames,
+    MachineId, Namespace, ResolvedServiceSpec, ServiceId, ServiceName,
 };
 use serde_json::json;
 use tokio::{
@@ -28,11 +25,12 @@ use tokio::{
 };
 
 use super::{
-    TCP_REQUEST_TIMEOUT, TCP_RESPONSE_BUFFER,
     forward::{Handler, Upstreams, nameservers_from_resolv_conf},
     projection::{Answers, CALLER_WAIT, Projection, ProjectionInputs, ResponsePlan, Snapshot},
 };
-use crate::corrosion::Error as CorrosionError;
+
+const TCP_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const TCP_RESPONSE_BUFFER: usize = 32;
 
 const SUBNET: &str = "10.210.1.0/24";
 
@@ -439,7 +437,7 @@ fn caller_service_from_an_unprojected_bridge_address_waits_for_its_caller() {
 }
 
 /// A pre-deploy hook asks for `api.internal` as it starts, before its own
-/// observation reaches Corrosion (#3379).
+/// observation reaches DNS (#3379).
 #[tokio::test(start_paused = true)]
 async fn hook_query_before_its_observation_lands_answers_once_it_does() {
     let [api, hook] = api_and_migrate_hook();
@@ -667,9 +665,9 @@ options ndots:1
 }
 
 #[test]
-fn membership_filter_excludes_down_keeps_suspect_local_and_fails_open() {
+fn only_remote_machines_marked_down_leave_the_answers() {
     let local = MachineId::parse("a".repeat(32)).unwrap();
-    let suspect = MachineId::parse("b".repeat(32)).unwrap();
+    let other = MachineId::parse("b".repeat(32)).unwrap();
     let down = MachineId::parse("c".repeat(32)).unwrap();
     let service = ServiceId::parse("d".repeat(32)).unwrap();
     let name = ServiceName::parse("api").unwrap();
@@ -684,53 +682,18 @@ fn membership_filter_excludes_down_keeps_suspect_local_and_fails_open() {
             Some([10, 210, octet, 2]),
         )
     };
-    let observations = vec![copy(1, &local, 1), copy(2, &suspect, 2), copy(3, &down, 3)];
+    let observations = vec![copy(1, &local, 1), copy(2, &other, 2), copy(3, &down, 3)];
     let down_machines = BTreeSet::from([local, down]);
     let answers = |inputs: &mut ProjectionInputs| {
         addresses(plan(&inputs.build(), "api.app.internal.", RecordType::A))
     };
 
-    let mut unloaded = ProjectionInputs::new(local);
-    unloaded.observations = observations.clone();
-    assert!(
-        !unloaded
-            .reach
-            .update_down(Err(CorrosionError::Protocol("not loaded".into())))
-    );
-    assert_eq!(
-        answers(&mut unloaded),
-        vec![
-            Ipv4Addr::new(10, 210, 1, 2),
-            Ipv4Addr::new(10, 210, 2, 2),
-            Ipv4Addr::new(10, 210, 3, 2),
-        ]
-    );
-
     let mut inputs = ProjectionInputs::new(local);
     inputs.observations = observations;
-    assert!(inputs.reach.update_down(Ok(down_machines.clone())));
-    assert!(!inputs.reach.update_down(Ok(down_machines)));
-    assert!(inputs.reach.is_down(&down));
-    assert!(!inputs.reach.is_down(&local));
+    inputs.reach.update_down(down_machines);
     assert_eq!(
         answers(&mut inputs),
         vec![Ipv4Addr::new(10, 210, 1, 2), Ipv4Addr::new(10, 210, 2, 2)]
-    );
-
-    // A failed sample is unknown evidence, so the stale Down set does not stay.
-    assert!(
-        inputs
-            .reach
-            .update_down(Err(CorrosionError::Protocol("unavailable".into())))
-    );
-    assert!(!inputs.reach.is_down(&down));
-    assert_eq!(
-        answers(&mut inputs),
-        vec![
-            Ipv4Addr::new(10, 210, 1, 2),
-            Ipv4Addr::new(10, 210, 2, 2),
-            Ipv4Addr::new(10, 210, 3, 2),
-        ]
     );
 }
 
@@ -755,7 +718,7 @@ fn a_down_machine_keeps_its_answers_while_no_other_copy_serves() {
     };
     assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 2, 2)]);
 
-    inputs.reach.update_down(Ok(BTreeSet::from([remote])));
+    inputs.reach.update_down(BTreeSet::from([remote]));
 
     assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 2, 2)]);
 }
@@ -794,7 +757,7 @@ fn a_running_copy_set_out_keeps_answering_while_its_replacement_owner_is_down() 
     old.try_update(|parts| parts.rotation = Some(CopyRotation::Out))
         .unwrap();
     inputs.observations = vec![old, replacement];
-    inputs.reach.update_down(Ok(BTreeSet::from([remote])));
+    inputs.reach.update_down(BTreeSet::from([remote]));
 
     assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 1, 2)]);
 }
@@ -931,7 +894,7 @@ fn a_routed_copy_withdrawn_for_its_stop_does_not_answer() {
 }
 
 #[test]
-fn a_routed_copy_whose_row_is_incomplete_keeps_answering_until_it_is_deleted() {
+fn a_routed_copy_whose_observation_is_incomplete_keeps_answering_until_it_is_deleted() {
     let local = MachineId::parse("a".repeat(32)).unwrap();
     let remote = MachineId::parse("b".repeat(32)).unwrap();
     let service = ServiceId::parse("d".repeat(32)).unwrap();
@@ -1000,7 +963,7 @@ fn a_routed_copy_last_seen_stopped_on_a_down_machine_keeps_answering() {
     copy.try_update(|parts| parts.runtime = ContainerRuntimeObservation::Restarting)
         .unwrap();
     inputs.observations = vec![copy];
-    inputs.reach.update_down(Ok(BTreeSet::from([remote])));
+    inputs.reach.update_down(BTreeSet::from([remote]));
 
     assert_eq!(answers(&mut inputs), vec![Ipv4Addr::new(10, 210, 2, 2)]);
 }
@@ -1135,19 +1098,23 @@ fn a_name_stays_kept_after_its_signed_copy_is_gone() {
         )
     };
 
-    // A replica that only has the row, from a copy made and removed before it looked.
+    // The signed copy disappeared before this observer saw it.
     let mut kept = KeptNames::default();
-    kept.keep_keys(["signed-service:app/db"]);
-    let mut from_row = ProjectionInputs::new(machine);
-    from_row.load(Snapshot {
+    kept.keep_signed([&admitted(free(1), Some(Admission::Signed))]);
+    let mut from_restriction = ProjectionInputs::new(machine);
+    from_restriction.load(Snapshot {
         observations: vec![free(2)],
         cluster: None,
         incomplete: BTreeSet::new(),
         kept,
     });
-    assert_nxdomain(plan(&from_row.build(), "db.app.internal.", RecordType::A));
+    assert_nxdomain(plan(
+        &from_restriction.build(),
+        "db.app.internal.",
+        RecordType::A,
+    ));
 
-    // One that saw the signed copy, then a read with neither it nor the row.
+    // One that saw the signed copy, then a read with neither it nor the restriction.
     let mut seen = ProjectionInputs::new(machine);
     seen.load(Snapshot {
         observations: vec![observation(
@@ -1201,7 +1168,7 @@ fn a_route_carried_from_before_a_name_was_kept_drops_its_unsigned_copy() {
         vec![Ipv4Addr::new(10, 210, 1, 2)]
     );
 
-    // The name's row lands with a signed copy that isn't serving yet, so no copy the
+    // The name's restriction lands with a signed copy that isn't serving yet, so no copy the
     // filter admits is In and the last pass's route would otherwise stand.
     let mut pending = observation(
         1,
@@ -1216,7 +1183,7 @@ fn a_route_carried_from_before_a_name_was_kept_drops_its_unsigned_copy() {
         .try_update(|parts| parts.rotation = Some(CopyRotation::Pending))
         .unwrap();
     let mut kept = KeptNames::default();
-    kept.keep_keys(["signed-service:app/db"]);
+    kept.keep_signed([&pending]);
     inputs.load(Snapshot {
         observations: vec![free, pending],
         cluster: None,
@@ -1359,7 +1326,7 @@ fn a_query(edns_payload: Option<u16>) -> Vec<u8> {
     message.to_vec().unwrap()
 }
 
-pub(super) fn replica_observations(count: u16) -> Vec<ContainerObservation> {
+fn replica_observations(count: u16) -> Vec<ContainerObservation> {
     let machine = MachineId::parse("a".repeat(32)).unwrap();
     let service = ServiceId::parse("b".repeat(32)).unwrap();
     let name = ServiceName::parse("api").unwrap();
@@ -1383,45 +1350,6 @@ pub(super) fn replica_observations(count: u16) -> Vec<ContainerObservation> {
             observation
         })
         .collect()
-}
-
-pub(super) fn machine(key: u8) -> Machine {
-    Machine {
-        labels: BTreeMap::new(),
-        accepts_builds: true,
-        accepts_services: true,
-        accepts_ingress: true,
-        id: MachineId::random(),
-        name: MachineName::parse(format!("machine-{key}")).unwrap(),
-        subnet: format!("10.210.{key}.0/24").parse().unwrap(),
-        public_key: WireGuardPublicKey([key; 32]),
-        public_ip: None,
-        advertised_endpoints: vec![AdvertisedEndpoint(
-            format!("192.0.2.{key}:51820").parse().unwrap(),
-        )],
-        runtime: MachineRuntime::default(),
-        join_approval: None,
-        build_concurrency: None,
-    }
-}
-
-/// Writes an executable `#!/bin/sh` script from a child process. A file this
-/// process held open for writing leaks into any child a concurrent test forks
-/// before that child execs, and exec'ing the script then fails with ETXTBSY.
-pub(super) fn write_script(path: &std::path::Path, body: &str) {
-    let status = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(r#"printf '#!/bin/sh\n%s\n' "$1" > "$2" && chmod 755 "$2""#)
-        .arg("sh")
-        .arg(body)
-        .arg(path)
-        .status()
-        .unwrap();
-    assert!(
-        status.success(),
-        "writing {} failed: {status}",
-        path.display()
-    );
 }
 
 fn unfiltered_projection(observations: &[ContainerObservation]) -> Projection {

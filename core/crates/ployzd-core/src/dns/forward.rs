@@ -1,12 +1,13 @@
 //! Internal DNS on the wire: the request handler, forwarding of every other name to
-//! the upstream resolvers, and the bounded drain at shutdown.
+//! the upstream resolvers.
 
 use std::{
     fs, io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use async_trait::async_trait;
@@ -16,7 +17,6 @@ use hickory_server::proto::{
     serialize::binary::BinEncoder,
 };
 use hickory_server::{
-    Server,
     net::{runtime::Time, xfer::Protocol},
     server::{Request, RequestHandler, ResponseHandler, ResponseInfo},
     zone_handler::MessageResponseBuilder,
@@ -24,18 +24,33 @@ use hickory_server::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpStream, UdpSocket},
-    sync::watch,
 };
-use tokio_util::sync::CancellationToken;
 
 use super::{
     PORT,
     projection::{Answers, ResponsePlan},
-    spec::FileStamp,
 };
 
 const FORWARD_TIMEOUT: Duration = Duration::from_secs(3);
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    inode: u64,
+}
+
+impl FileStamp {
+    /// `None` when the file can't be stat'ed, such as when it is absent.
+    fn of(path: &Path) -> Option<Self> {
+        let metadata = fs::metadata(path).ok()?;
+        Some(Self {
+            modified: metadata.modified().ok(),
+            len: metadata.len(),
+            inode: metadata.ino(),
+        })
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Upstreams(Arc<UpstreamSource>);
@@ -129,49 +144,14 @@ impl Upstreams {
     }
 }
 
-#[derive(Clone)]
-pub(super) struct InFlight(watch::Sender<usize>);
-
-impl InFlight {
-    fn new() -> Self {
-        Self(watch::Sender::new(0))
-    }
-
-    fn enter(&self) -> InFlightGuard {
-        self.0.send_modify(|count| *count += 1);
-        InFlightGuard(self.0.clone())
-    }
-
-    async fn drained(&self) {
-        let _ = self.0.subscribe().wait_for(|count| *count == 0).await;
-    }
-}
-
-struct InFlightGuard(watch::Sender<usize>);
-
-impl Drop for InFlightGuard {
-    fn drop(&mut self) {
-        self.0.send_modify(|count| *count -= 1);
-    }
-}
-
 pub(super) struct Handler {
     answers: Answers,
     upstreams: Upstreams,
-    in_flight: InFlight,
 }
 
 impl Handler {
     pub(super) fn new(answers: Answers, upstreams: Upstreams) -> Self {
-        Self {
-            answers,
-            upstreams,
-            in_flight: InFlight::new(),
-        }
-    }
-
-    pub(super) fn in_flight(&self) -> InFlight {
-        self.in_flight.clone()
+        Self { answers, upstreams }
     }
 }
 
@@ -182,7 +162,6 @@ impl RequestHandler for Handler {
         request: &Request,
         mut response_handle: R,
     ) -> ResponseInfo {
-        let _guard = self.in_flight.enter();
         let Ok(info) = request.request_info() else {
             return send_error(request, response_handle, ResponseCode::FormErr).await;
         };
@@ -278,44 +257,6 @@ impl Handler {
         }
         Err(last_error)
     }
-}
-
-/// Hickory aborts request tasks when its loops stop, so the loops keep
-/// accepting during the bounded drain; arrivals in that window are answered too.
-pub(super) async fn run_server(
-    mut server: Server<Handler>,
-    in_flight: InFlight,
-    listen: SocketAddr,
-    shutdown: CancellationToken,
-) -> io::Result<()> {
-    tokio::select! {
-        result = server.block_until_done() => result.map_err(io::Error::other),
-        () = shutdown.cancelled() => {
-            let drained = async {
-                in_flight.drained().await;
-                flush_udp(listen).await
-            };
-            match tokio::time::timeout(DRAIN_TIMEOUT, drained).await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => eprintln!("failed to flush Internal DNS UDP responses: {error}"),
-                Err(_) => eprintln!("stopping Internal DNS with responses still undelivered after {DRAIN_TIMEOUT:?}"),
-            }
-            server.shutdown_gracefully().await.map_err(io::Error::other)
-        }
-    }
-}
-
-/// A finished handler has only queued its UDP response; Hickory's receive loop
-/// sends it later, and shutdown can stop that loop first. The loop sends its
-/// queue in order before reading the next datagram, and Hickory answers a
-/// header-only query itself, so that answer arriving proves the queue sent.
-async fn flush_udp(listen: SocketAddr) -> io::Result<()> {
-    const HEADER_ONLY_QUERY: [u8; 12] = [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
-    let socket = UdpSocket::bind(SocketAddr::new(listen.ip(), 0)).await?;
-    socket.connect(listen).await?;
-    socket.send(&HEADER_ONLY_QUERY).await?;
-    socket.recv(&mut [0; 512]).await?;
-    Ok(())
 }
 
 pub(super) fn nameservers_from_resolv_conf(text: &str, listen: Ipv4Addr) -> Vec<SocketAddr> {

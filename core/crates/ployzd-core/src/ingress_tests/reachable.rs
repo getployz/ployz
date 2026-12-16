@@ -12,7 +12,7 @@ use ployz_core::{
 use serde_json::json;
 
 use crate::{
-    ingress::{acked_copies, next_pass},
+    ingress::projection::{acked_copies, next_pass},
     reach::Reach,
 };
 
@@ -102,7 +102,7 @@ fn observed(
     copy
 }
 
-/// One proxy pass carrying `routed`, as `watch_caddy` runs it.
+/// One proxy pass carrying `routed`.
 struct Pass {
     routes: ProxyRoutes,
     dialed: Option<BTreeSet<u8>>,
@@ -126,13 +126,12 @@ fn pass_beside(
     let containers: Vec<ServiceContainer> = service_containers(copies);
     // The helper marks any Machine Down, even the projection's own, which `Reach` never does.
     let mut reach = Reach::new(machine('f'));
-    reach.update_down(Ok(down.iter().copied().collect()));
+    reach.update_down(down.iter().copied().collect());
     reach.keep(routed.clone());
     let (routes, projection) = next_pass(
         &local(),
         &containers,
         incomplete,
-        &BTreeMap::new(),
         &BTreeMap::new(),
         &reach,
         &KeptNames::default(),
@@ -141,7 +140,7 @@ fn pass_beside(
         .sites
         .iter()
         .find(|site| site.hostname.as_str() == "api.example")
-        .and_then(|site| site.proxied(HttpProtocol::Http))
+        .and_then(|site| site.route(HttpProtocol::Http))
         .map(|endpoints| {
             endpoints
                 .iter()
@@ -328,7 +327,7 @@ fn a_stopped_copy_on_a_down_machine_stays_in_caddy() {
 }
 
 #[test]
-fn a_routed_copy_whose_row_is_incomplete_stays_in_caddy() {
+fn a_routed_copy_whose_observation_is_incomplete_stays_in_caddy() {
     let routed = copy(1, machine('a'), CopyRotation::In).container_id;
     let next = pass_beside(
         [copy(2, machine('b'), CopyRotation::Pending)],
@@ -341,7 +340,7 @@ fn a_routed_copy_whose_row_is_incomplete_stays_in_caddy() {
 }
 
 #[test]
-fn a_carried_copy_whose_row_is_deleted_never_comes_back_into_the_route() {
+fn a_carried_copy_whose_observation_is_deleted_never_comes_back_into_the_route() {
     let entering = copy(2, machine('b'), CopyRotation::Pending);
     let carried = pass(
         [copy(1, machine('a'), CopyRotation::In), entering.clone()],
@@ -359,21 +358,22 @@ fn a_carried_copy_whose_row_is_deleted_never_comes_back_into_the_route() {
     }
 }
 
-/// A name kept by its row alone, after every signed copy of it is gone, still keeps an
-/// unsigned copy off its hostname.
 #[test]
 fn an_unsigned_copy_of_a_kept_name_publishes_no_hostname_once_its_signed_copies_are_gone() {
     let mut free = copy(1, machine('a'), CopyRotation::In);
     free.try_update(|parts| parts.admission = Some(Admission::Free))
         .unwrap();
     let mut kept = KeptNames::default();
-    kept.keep_keys(["signed-service:app/api"]);
+    let mut signed = copy(2, machine('b'), CopyRotation::In);
+    signed
+        .try_update(|parts| parts.admission = Some(Admission::Signed))
+        .unwrap();
+    kept.keep_signed([&signed]);
 
     let (routes, projection) = next_pass(
         &local(),
         &service_containers([free]),
         &BTreeSet::new(),
-        &BTreeMap::new(),
         &BTreeMap::new(),
         &Reach::new(machine('a')),
         &kept,
@@ -391,8 +391,7 @@ fn an_unsigned_copy_of_a_kept_name_publishes_no_hostname_once_its_signed_copies_
 }
 
 /// `next_pass` returns exactly the route [`proxy_routes`] carries, unfiltered, for
-/// every rotation and runtime of two copies across passes. That `watch_caddy` acks
-/// and carries this route is pinned by the watcher's withdrawn-copy test.
+/// every rotation and runtime of two copies across passes.
 #[test]
 fn caddys_filter_never_changes_the_carried_route_or_its_acks() {
     let rotations = [
@@ -456,3 +455,6 @@ fn caddys_filter_never_changes_the_carried_route_or_its_acks() {
         }
     }
 }
+
+#[path = "../caddy_tests/trace.rs"]
+mod trace;

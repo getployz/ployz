@@ -1,4 +1,4 @@
-//! The answers Internal DNS gives: a projection of the replicated Containers and
+//! The answers Internal DNS gives: a projection of observed Containers and
 //! the plan for each query against it.
 
 use std::{
@@ -28,7 +28,7 @@ use crate::reach::Reach;
 
 /// How long a caller-relative query from an unknown bridge address waits for a
 /// projection that names its caller. A container asks as soon as it starts, before
-/// its own observation reaches Corrosion (#3379); a resolver retries after 5 s.
+/// its own observation reaches DNS (#3379); a resolver retries after 5 s.
 pub(super) const CALLER_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, PartialEq)]
@@ -55,9 +55,7 @@ pub(super) struct ProjectionInputs {
     pub(super) incomplete: BTreeSet<ContainerId>,
     pub(super) cluster: Option<ClusterName>,
     pub(super) reach: Reach,
-    /// Every name this process has seen run signed, from the replica's rows and the
-    /// observations it loaded. Never shrinks, so a row or copy missing from one read
-    /// frees no name.
+    /// A missing observation never releases a name that ran signed.
     kept: KeptNames,
 }
 
