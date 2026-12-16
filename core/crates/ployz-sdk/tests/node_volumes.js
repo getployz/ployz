@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const fleetConnections = require("./fleet-connections");
 const expectRpcError = require("./expect-rpc-error");
 
 const addon = process.env.PLOYZ_SDK_ADDON;
@@ -59,7 +60,7 @@ function volume(machine, name) {
     throw new Error("Client.removeVolumes must be a method");
   }
 
-  const client = await sdk.connect({ connections: connectionsFor(machineId) });
+  const client = await sdk.connect({ connections: fleetConnections(socketDirectory, machineId) });
 
   const destroyed = await client.removeVolumes({
     volumes: [volume(machineA, "data")],
