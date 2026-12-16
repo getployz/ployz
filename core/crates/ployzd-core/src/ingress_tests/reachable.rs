@@ -10,10 +10,8 @@ use ployz_core::{
 };
 use serde_json::json;
 
-use crate::{
-    ingress::projection::{acked_copies, next_pass},
-    reach::Reach,
-};
+use crate::ingress::projection::{acked_copies, next_pass};
+use ployz_core::reach::Reach;
 
 pub(super) fn machine(id: char) -> MachineId {
     MachineId::parse(id.to_string().repeat(32)).unwrap()

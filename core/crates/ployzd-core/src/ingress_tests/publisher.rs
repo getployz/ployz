@@ -22,9 +22,9 @@ use tokio_util::sync::CancellationToken;
 use super::reachable::{copy, local, machine};
 use crate::{
     ingress::{PublishedRoutes, Publisher, caddy},
-    reach::Reach,
     test_dir::TestDir,
 };
+use ployz_core::reach::Reach;
 
 /// The parts of Caddy's admin the Publisher talks to: the config under an ETag, and the
 /// HTTP app's `@id`.

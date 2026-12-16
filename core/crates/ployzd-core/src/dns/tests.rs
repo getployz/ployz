@@ -29,7 +29,7 @@ use super::{
     projection::{Answers, CALLER_WAIT, Projection, ResponsePlan},
     publication::{Binding, Publication, Table},
 };
-use crate::reach::Reach;
+use ployz_core::reach::Reach;
 
 pub(super) mod serving;
 

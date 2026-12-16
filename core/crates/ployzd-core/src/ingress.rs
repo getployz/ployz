@@ -183,7 +183,7 @@ impl Publisher {
     pub async fn apply(
         &mut self,
         local: &Machine,
-        pass: &crate::reach::ReachPass,
+        pass: &ployz_core::reach::ReachPass,
         regions: &BTreeMap<MachineId, Region>,
         caddies: &[ContainerObservation],
     ) -> io::Result<PublishedRoutes> {

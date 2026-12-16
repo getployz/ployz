@@ -2,11 +2,11 @@
 //! the route kept from the last pass, shared by Internal DNS and the Ingress Proxy so both
 //! read one fallback.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use ployz_core::{
-    ContainerId, MachineId, ProxyRoutes, ServiceContainer, carried_in_view, proxy_routes,
-    reachable_routes, signed_view,
+use crate::{
+    ContainerId, MachineId, ProxyRoutes, ServiceContainer, authority::Member, carried_in_view,
+    proxy_routes, reachable_routes, signed_view,
 };
 
 /// One pass's routes: the route a proxy carries and acks, and the copies a client can reach now.
@@ -22,6 +22,7 @@ pub struct ReachPass {
 /// The Machines whose private path is lost, and the route a proxy carries between passes.
 pub struct Reach {
     local_id: MachineId,
+    owners: BTreeMap<MachineId, Member>,
     down: BTreeSet<MachineId>,
     /// Kept while no copy of a Service is reachable.
     routed: ProxyRoutes,
@@ -32,9 +33,29 @@ impl Reach {
     pub fn new(local_id: MachineId) -> Self {
         Self {
             local_id,
+            owners: BTreeMap::new(),
             down: BTreeSet::new(),
             routed: ProxyRoutes::new(),
         }
+    }
+
+    /// Previously loaded copies may only be carried under the same assignment.
+    pub fn bind(&mut self, assignments: impl IntoIterator<Item = Member>) {
+        let next: BTreeMap<_, _> = assignments
+            .into_iter()
+            .map(|member| (member.id, member))
+            .collect();
+        if self.owners == next {
+            return;
+        }
+        for copies in self.routed.values_mut() {
+            copies.retain(|copy| {
+                let id = &copy.as_observation().machine_id;
+                next.get(id)
+                    .is_some_and(|member| self.owners.get(id) == Some(member))
+            });
+        }
+        self.owners = next;
     }
 
     pub fn update_down(&mut self, mut down: BTreeSet<MachineId>) {

@@ -5,7 +5,7 @@ use crate::ingress::{
     projection::{IngressProjection, next_pass},
     publication_trace::PublicationTrace,
 };
-use crate::reach::Reach;
+use ployz_core::reach::Reach;
 use ployz_core::{
     ContainerKind, ContainerObservation, ContainerRuntimeObservation, CopyRotation,
     DeploymentLogId, HealthObservation, MachineId, Namespace, labels, service_containers,

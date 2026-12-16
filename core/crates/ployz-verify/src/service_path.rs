@@ -3,15 +3,13 @@
 //! link, its daemon's answer and each direction of the service path go up and down on their
 //! own, so a one-way failure leaves control answering while the service path drops.
 //!
-//! A pass decides Remote with `ployz_decide::owner::route` from the last scan's completeness
-//! and the last service path round trip, then runs the body of `ployzd_core::reach::Reach`
-//! (`update_down`, `pass`, `keep`) over the `ployz_core` functions it calls. ployz-verify does
-//! not depend on ployzd-core, so `reach_pass` restates `Reach::pass` line for line.
+//! Each pass calls the same owner decision and routing code as the daemon. Rebuild
+//! the carried routes from the two bits in the state and their previous assignment.
 //!
 //! A probe is sent on the service path and its result arrives later, or never. A scan needs
 //! control and the daemon, and may read whole or partial. A control link or daemon that
 //! stops leaves the last scan held until the feed marks it unread. A binding change
-//! (removal or key replacement reusing Remote's ID, or a replaced link) discards the path
+//! (removal or key replacement reusing Remote's ID) discards the path
 //! result, the scan and Remote's copies, both seen and carried, and a late probe or scan for
 //! the old binding is dropped. The proxy acks a pass's routes only when Remote is Current,
 //! and any new observation makes that ack obsolete, as `Serving::run` does.
@@ -30,8 +28,9 @@ use std::{
 use ployz_core::{
     Admission, ContainerAddress, ContainerId, ContainerKind, ContainerObservation,
     ContainerObservationParts, ContainerRuntimeObservation, CopyRotation, HealthObservation,
-    MachineId, Namespace, ProxyRoutes, ResolvedServiceSpec, ServiceContainer, carried_in_view,
-    proxy_routes, reachable_routes, service_containers, serving_containers, signed_view,
+    MachineId, MachineSubnet, Namespace, ProxyRoutes, ResolvedServiceSpec, ServiceContainer,
+    WaypostPublicKey, WireGuardPublicKey, authority::Member, reach::Reach, service_containers,
+    serving_containers,
 };
 use ployz_decide::owner::{Route, route};
 use stateright::{Model, Property};
@@ -222,35 +221,13 @@ fn copies_of(routes: &ProxyRoutes) -> Copies {
     }
 }
 
-/// `Reach::update_down`, `Reach::pass` and the route `Reach::keep` carries, over the
-/// copies in view, whether Remote is Down or stale, and the route carried from the last pass.
-fn reach_pass(seen: Copies, down: bool, stale: bool, routed: Copies) -> (Copies, Copies) {
-    let local = machine(LOCAL);
-    let mut down: BTreeSet<_> = down.then(|| machine(REMOTE)).into_iter().collect();
-    down.remove(&local);
-    let stale: BTreeSet<_> = stale.then(|| machine(REMOTE)).into_iter().collect();
-    let containers = containers(seen);
-    let view = signed_view(&containers);
-    let carried = carried_in_view(&routes_of(routed), &view, &BTreeSet::new());
-    let is_down = |machine: &MachineId| down.contains(machine);
-    let kept: BTreeSet<_> = carried
-        .values()
-        .flatten()
-        .map(|routed| routed.as_observation())
-        .filter(|row| stale.contains(&row.machine_id))
-        .map(|row| (row.machine_id, row.container_id))
-        .collect();
-    let eligible = view.iter().filter(|copy| {
-        let row = copy.as_observation();
-        !stale.contains(&row.machine_id) || kept.contains(&(row.machine_id, row.container_id))
-    });
-    let routes = proxy_routes(eligible, is_down, &carried);
-    let reachable = reachable_routes(
-        &routes,
-        view.iter().map(ServiceContainer::as_observation),
-        is_down,
-    );
-    (copies_of(&routes), copies_of(&reachable))
+fn assignments(binding: u8) -> [Member; 2] {
+    [LOCAL, REMOTE].map(|at| Member {
+        id: machine(at),
+        public_key: WireGuardPublicKey([at; 32]),
+        waypost_key: WaypostPublicKey([if at == LOCAL { at } else { at + binding }; 32]),
+        subnet: MachineSubnet::parse(format!("10.210.{at}.0/24")).expect("a Machine subnet"),
+    })
 }
 
 impl ServicePath {
@@ -278,12 +255,22 @@ impl ServicePath {
             local: true,
             remote: state.rows,
         };
-        let (routes, reachable) = reach_pass(
-            seen,
-            decided == Route::Unreachable,
-            decided == Route::Stale,
-            state.routed,
-        );
+        let mut reach = Reach::new(machine(LOCAL));
+        reach.bind(assignments(state.routed_binding));
+        reach.keep(routes_of(state.routed));
+        if !self.proposes(Mutation::CarryAcrossBinding) {
+            reach.bind(assignments(state.binding));
+        }
+        let remote = |rule| {
+            (decided == rule)
+                .then(|| machine(REMOTE))
+                .into_iter()
+                .collect()
+        };
+        reach.update_down(remote(Route::Unreachable));
+        let pass = reach.pass(&containers(seen), &BTreeSet::new(), &remote(Route::Stale));
+        let routes = copies_of(&pass.routes);
+        let reachable = copies_of(&pass.reachable);
         state.last = Some(Pass {
             complete: state.complete,
             path: state.path,
@@ -384,7 +371,11 @@ impl Model for ServicePath {
                 }
             }
             Action::Lose => {
-                state.probe = None;
+                let probe = state.probe.take()?;
+                if probe.binding == state.binding {
+                    state.path = None;
+                    state.ack = None;
+                }
                 state.lost = true;
             }
             Action::Rebind => {
@@ -393,9 +384,6 @@ impl Model for ServicePath {
                 state.complete = false;
                 state.path = None;
                 state.ack = None;
-                if !self.proposes(Mutation::CarryAcrossBinding) {
-                    state.routed.remote = false;
-                }
             }
             Action::Pass => self.pass(&mut state),
         }

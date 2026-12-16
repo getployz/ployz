@@ -25,9 +25,9 @@ use super::{api, caddy_container, id, settled};
 use crate::{
     ingress::tests::reachable::{copy, local, machine},
     ingress::{Publisher, caddy},
-    reach::Reach,
     test_dir::TestDir,
 };
+use ployz_core::reach::Reach;
 
 const RUN_DIR: &str = "/run";
 

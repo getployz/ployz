@@ -11,6 +11,7 @@ use crate::{
 };
 
 mod eligibility;
+pub mod reach;
 mod serving;
 
 pub use eligibility::{

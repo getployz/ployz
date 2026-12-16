@@ -2,7 +2,9 @@
 
 use std::{collections::BTreeSet, io, sync::Arc, time::Duration};
 
-use ployz_core::{ContainerObservation, Region, Routed, service_containers};
+use ployz_core::{
+    ContainerObservation, Region, Routed, authority::Member, reach::Reach, service_containers,
+};
 use ployz_decide::caddy_load::{ProxyProof, RouteEvidence, confirmed};
 use ployz_decide::owner::{self, Route};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -14,7 +16,6 @@ use crate::{
     ingress::{PublishedRoutes, Publisher},
     machine::LocalMachineRecord,
     owners::{MachinesSnapshot, ViewedMachines},
-    reach::Reach,
 };
 
 type Check = oneshot::Sender<PublishedRoutes>;
@@ -249,6 +250,7 @@ impl Serving {
             complete = false;
         }
         complete &= missing.is_empty() && stale.is_empty();
+        reach.bind(record.assignments().iter().map(Member::from));
         reach.update_down(missing);
         let containers = service_containers(observations.iter().cloned());
         let pass = reach.pass(&containers, &BTreeSet::new(), &stale);
