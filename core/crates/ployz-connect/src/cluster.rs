@@ -865,10 +865,7 @@ impl Client {
     ) -> std::collections::BTreeSet<MachineId> {
         let probes = machines
             .iter()
-            .filter(|observed| {
-                observed.membership == ployz_core::MembershipObservation::Down
-                    && !observed.unarrived()
-            })
+            .filter(|observed| observed.membership == ployz_core::MembershipObservation::Down)
             .map(|observed| async move {
                 let target = MachineTarget::from(&observed.machine.id);
                 let asked = self.call_shared::<op::Inspect>(

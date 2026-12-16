@@ -2124,6 +2124,7 @@ fn machine_record(id: MachineId) -> ployz_core::Machine {
             .parse()
             .unwrap(),
         public_key: ployz_core::WireGuardPublicKey([hex as u8; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         labels: Default::default(),
         accepts_builds: true,

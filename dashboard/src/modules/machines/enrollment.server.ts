@@ -57,6 +57,11 @@ export const CLUSTER_UNREACHABLE = ENROLLMENT_REFUSALS.servers_unreachable;
 
 const unreachable = () => refuse("servers_unreachable");
 
+const admittingServerUnavailable = () => new Unavailable({
+  message: "Cloud can't reach the Server handling this join. When it's back online, rerun the same command without --reset.",
+  userFacing: true,
+});
+
 /** The capability whose refusal says a joiner's Ployz can't keep a Cluster's declared Doors. */
 const DOORS_CAPABILITY = "ployz.cluster.doors.v1";
 
@@ -319,6 +324,7 @@ const loadEnrollmentToken = Effect.fn("MachineEnrollment.loadToken")(
         claimedMachineId: schemaMachineEnrollmentToken.claimedMachineId,
         claimedPublicKey: schemaMachineEnrollmentToken.claimedPublicKey,
         claimedName: schemaMachineEnrollmentToken.claimedName,
+        joinDrafter: schemaMachineEnrollmentToken.joinDrafter,
         joinedMachineId: schemaMachineEnrollmentToken.joinedMachineId,
       })
       .from(schemaMachineEnrollmentToken)
@@ -348,6 +354,7 @@ const requireTokenClaimedBy = Effect.fn("MachineEnrollment.requireTokenClaim")(
       claimedPublicKey: row.claimedPublicKey,
       claimedName: row.claimedName,
       spent: row.joinedMachineId !== null,
+      joinDrafter: row.joinDrafter,
     };
   },
 );
@@ -361,20 +368,23 @@ const requireUnspentClaim = Effect.fn("MachineEnrollment.requireUnspentClaim")(
   },
 );
 
+export const enrollmentPublicKeys = (keys: Pick<RegisterRequest, "public_key" | "waypost_key">) =>
+  Buffer.from([...keys.public_key, ...keys.waypost_key]).toString("base64");
+
 /**
  * Binds the token to one Machine identity before it hands out the Pairing secret. The same identity
  * may claim again to resume until enrollment completes; a failed enrollment keeps the token spent.
  * It locks the token first, so the expiry check follows any wait, even behind a release that locked it and changed nothing.
  */
 const claimEnrollmentToken = Effect.fn("MachineEnrollment.claimToken")(
-  function* (token: string, identity: { readonly machineId: MachineId; readonly publicKey: string; readonly name: MachineName }) {
+  function* (token: string, identity: { readonly machineId: MachineId; readonly publicKeys: string; readonly name: MachineName }) {
     const { drizzle } = yield* Database;
     const scope = eq(schemaMachineEnrollmentToken.tokenHash, hashEnrollmentToken(token));
     yield* drizzle.select({ tokenHash: schemaMachineEnrollmentToken.tokenHash }).from(schemaMachineEnrollmentToken).where(scope).for("update");
     const [claimed] = yield* drizzle.update(schemaMachineEnrollmentToken)
       .set({
         claimedMachineId: identity.machineId,
-        claimedPublicKey: identity.publicKey,
+        claimedPublicKey: identity.publicKeys,
         claimedName: identity.name,
         claimedAt: sql`coalesce(${schemaMachineEnrollmentToken.claimedAt}, now())`,
         updatedAt: sql`now()`,
@@ -387,7 +397,7 @@ const claimEnrollmentToken = Effect.fn("MachineEnrollment.claimToken")(
           isNull(schemaMachineEnrollmentToken.claimedMachineId),
           and(
             eq(schemaMachineEnrollmentToken.claimedMachineId, identity.machineId),
-            eq(schemaMachineEnrollmentToken.claimedPublicKey, identity.publicKey),
+            eq(schemaMachineEnrollmentToken.claimedPublicKey, identity.publicKeys),
           ),
         ),
       ))
@@ -447,14 +457,17 @@ export const reserveEnrollmentAssignment = Effect.fn(
     if (!history) return yield* Effect.die("Enrollment allocation history disappeared");
     const id = input.identity.machine_id;
     const saved = history.assignments.find((assignment) => assignment.machine.id === id);
-    const joined = input.snapshot.machines.some((machine) => machine.id === id && machine.runtime.daemon_version !== "");
+    const joined = input.snapshot.machines.some((machine) => machine.id === id);
     const conflict = refuse(joined ? "already_joined" : "allocation_conflict");
-    // A rerun under the same WireGuard key whose Machine never ran its daemon in the Cluster may change its inputs:
-    // the earlier attempt's saved assignment and registered row give way, keeping its subnet. Register overwrites the row.
-    const retry = () => saved !== undefined && !joined && isDeepStrictEqual(saved.request.public_key, input.identity.public_key)
+    const publicKeys = enrollmentPublicKeys(input.identity);
+    if ((saved && enrollmentPublicKeys(saved.request) !== publicKeys)
+      || input.snapshot.machines.some((machine) => machine.id === id && enrollmentPublicKeys(machine) !== publicKeys)) {
+      return yield* conflict;
+    }
+    const retryBeforeJoining = () => saved !== undefined && !joined
       ? allocateEnrollment(
         { ...input.identity, assigned_subnet: saved.machine.subnet },
-        { ...input.snapshot, machines: input.snapshot.machines.filter((machine) => machine.id !== id) },
+        input.snapshot,
         history.assignments.filter((other) => other !== saved),
       )
       : undefined;
@@ -463,7 +476,7 @@ export const reserveEnrollmentAssignment = Effect.fn(
         try {
           return allocateEnrollment(input.identity, input.snapshot, history.assignments);
         } catch (error) {
-          const replaced = retry();
+          const replaced = retryBeforeJoining();
           if (replaced === undefined) throw error;
           return replaced;
         }
@@ -522,7 +535,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
   function* (input: {
     token: string;
     organizationId: string;
-    publicKey: string;
+    publicKeys: string;
     machineId: MachineId;
     name: MachineName;
   }) {
@@ -538,7 +551,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
           .values({
             organizationId: input.organizationId,
             encryptedPairingSecret: encryption.encrypt(secret),
-            founderPublicKey: input.publicKey,
+            founderPublicKey: input.publicKeys,
             founderClaimMachineId: input.machineId,
             founderClaimTokenHash: hashEnrollmentToken(input.token),
           })
@@ -571,8 +584,9 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
           secret: yield* decryptPairingSecret(current.encryptedPairingSecret),
         };
         // A founder that Cloud dropped since it founded was forgotten: it joins again like any other Server.
-        if (current.founderPublicKey === input.publicKey && current.founderClaimMachineId === input.machineId
+        if (current.founderClaimMachineId === input.machineId
           && (current.founderMachineId === null || (yield* enrolledInPairing(input.organizationId, current.founderMachineId, pairing.secret)))) {
+          if (current.founderPublicKey !== input.publicKeys) return yield* refuse("other_server");
           yield* claimEnrollmentToken(input.token, input);
           return {
             kind: "initialize" as const,
@@ -592,12 +606,12 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
 );
 
 /**
- * A session to the Organization's Cluster and its enrollment snapshot. Its Cluster time is bounded well inside the CLI's
- * request timeout, so a Cluster that never answers is reported, not waited on. Only a connection that fails or doesn't
- * come in time reads unreachable; anything else fails as itself.
+ * Open a session and read its enrollment snapshot within the CLI's request timeout.
+ * A join in progress must use the named Server even when another Server answers.
  */
-export const observeClusterEnrollment = Effect.fn("MachineEnrollment.observeCluster")(function* (organizationId: string) {
-  const opened = yield* (yield* OrganizationRuntime).open(organizationId, undefined, { shared: true });
+export const observeClusterEnrollment = Effect.fn("MachineEnrollment.observeCluster")(function* (organizationId: string, admittingMachineId?: MachineId) {
+  const entry = admittingMachineId === undefined ? undefined : { only: admittingMachineId };
+  const opened = yield* (yield* OrganizationRuntime).open(organizationId, entry, { shared: true });
   if (opened.status === "unreachable") return { kind: "unreachable" as const };
   if (opened.status === "no_connection") return { kind: "no_connection" as const };
   return { kind: "joined" as const, session: opened.connected, snapshot: yield* opened.connected.observeEnrollment().pipe(clusterRead) };
@@ -607,15 +621,16 @@ withClusterBudget(SERVER_REACH_TIMEOUT_MS));
 export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
   function* (input: { token: string; identity: EnrollmentIdentity }) {
     const request = registerRequestFromEnrollmentIdentity(input.identity);
+    const publicKeys = enrollmentPublicKeys(request);
     const token = yield* loadEnrollmentToken(input.token);
     if (token.joinedMachineId !== null || (token.claimedMachineId !== null
-      && (token.claimedMachineId !== input.identity.machineId || token.claimedPublicKey !== input.identity.publicKey))) {
+      && (token.claimedMachineId !== input.identity.machineId || token.claimedPublicKey !== publicKeys))) {
       return yield* new Unauthorized();
     }
     const claim = {
       token: input.token,
       organizationId: token.organizationId,
-      publicKey: input.identity.publicKey,
+      publicKeys,
       machineId: input.identity.machineId,
       name: input.identity.name,
     };
@@ -641,12 +656,20 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
       if (access.generation !== hashEnrollmentToken(pairing.secret)) {
         return yield* refuse("attempt_replaced");
       }
-      const observed = yield* observeClusterEnrollment(token.organizationId);
-      // The pairing went while connecting: Cloud access was removed.
-      if (observed.kind === "no_connection") return yield* refuse("attempt_replaced");
-      if (observed.kind === "unreachable") return yield* unreachable();
+      if (token.joinDrafter && token.joinDrafter.generation !== access.generation) return yield* refuse("attempt_replaced");
+      const admittingMachineId = input.identity.admittingMachineId ?? token.joinDrafter?.machineId;
+      if (admittingMachineId !== undefined && !access.connections.some((connection) => connection.machine_id === admittingMachineId)) {
+        return yield* admittingServerUnavailable();
+      }
+      const observed = yield* observeClusterEnrollment(token.organizationId, admittingMachineId);
+      if (observed.kind !== "joined") {
+        if (admittingMachineId !== undefined) return yield* admittingServerUnavailable();
+        return yield* (observed.kind === "no_connection" ? refuse("attempt_replaced") : unreachable());
+      }
       const { session, snapshot } = observed;
       yield* checkCluster(snapshot);
+      const drafter = admittingMachineId ?? session.entryMachine();
+      if (!drafter || !access.connections.some((connection) => connection.machine_id === drafter)) return yield* unreachable();
       const database = yield* Database;
       const assignment = yield* database.transaction(Effect.gen(function* () {
         const { drizzle } = yield* Database;
@@ -655,17 +678,29 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
         if (!current || current.removalStartedAt !== null || !credentialsMatch(yield* decryptPairingSecret(current.encryptedPairingSecret), pairing.secret)) {
           return yield* refuse("attempt_replaced");
         }
-        yield* requireUnspentClaim(input.token, input.identity.machineId);
+        const live = yield* requireUnspentClaim(input.token, input.identity.machineId);
+        if (live.organizationId !== token.organizationId || live.claimedPublicKey !== publicKeys) return yield* new Unauthorized();
+        if (live.joinDrafter && live.joinDrafter.generation !== access.generation) return yield* refuse("attempt_replaced");
+        if (!input.identity.admittingMachineId && live.joinDrafter && live.joinDrafter.machineId !== drafter) {
+          return yield* new Unavailable({
+            message: "Another request started this join. Rerun the same command without --reset.",
+            userFacing: true,
+          });
+        }
+        if (!live.joinDrafter) {
+          yield* drizzle.update(schemaMachineEnrollmentToken)
+            .set({ joinDrafter: { generation: access.generation, machineId: drafter } })
+            .where(eq(schemaMachineEnrollmentToken.tokenHash, hashEnrollmentToken(input.token)));
+        }
         return yield* reserveEnrollmentAssignment({
           organizationId: token.organizationId, pairing: pairing.secret,
           identity: request, snapshot,
         });
       }));
-      // A row with a daemon version was published by the Machine itself: it joined, and a Register would blank it.
-      const joined = snapshot.machines.find((machine) => machine.id === assignment.machine.id && machine.runtime.daemon_version !== "");
-      // The assignment commits before dispatch; a lost response is never replayed.
-      const registration = joined
-        ? { assigned_machine: joined, visible_peers: snapshot.machines.filter((machine) => machine !== joined), target_versions: snapshot.target_versions }
+      // A confirmation reply can be lost after admission. Only the admitting Server can return its restrictions.
+      const joined = snapshot.machines.find((machine) => machine.id === assignment.machine.id);
+      const registration = joined && input.identity.joinConfirmation === undefined
+        ? { assigned_machine: joined, target_versions: snapshot.target_versions }
         : yield* session.register(dispatched(assignment, input.identity)).pipe(Effect.catchTag("PloyzProviderError", (error) => {
           const needsApproval = Schema.is(Schema.Struct({
             code: Schema.Literal("forbidden"),
@@ -693,7 +728,7 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
             ? refuse("join_already_admitted")
             : needsApproval
               ? new JoinApprovalRequired({
-                message: approveWith(input.identity.firstKey, joinCode(assignment.machine.id, assignment.machine.public_key)),
+                message: approveWith(input.identity.firstKey, joinCode(assignment.machine.id, assignment.machine.public_key, assignment.machine.waypost_key)),
               })
               : error);
         }));
@@ -715,10 +750,9 @@ const dispatched = (assignment: EnrollmentAssignment, identity: EnrollmentIdenti
   return { ...assignment, request };
 };
 
-/** The Organization's Cluster lists this Machine under the key it registered with, running its daemon: it joined. */
-const joinedOrganizationCluster = (snapshot: EnrollmentSnapshot, machineId: MachineId, claimedPublicKey: string) =>
-  snapshot.machines.some((machine) => machine.id === machineId && machine.runtime.daemon_version !== ""
-    && Buffer.from(machine.public_key).toString("base64") === claimedPublicKey);
+/** The Cluster lists verified assignments even before their Server profiles arrive. */
+const joinedOrganizationCluster = (snapshot: EnrollmentSnapshot, machineId: MachineId, claimedPublicKeys: string) =>
+  snapshot.machines.some((machine) => machine.id === machineId && enrollmentPublicKeys(machine) === claimedPublicKeys);
 
 /** A joiner the Organization's Cluster doesn't list as joined yet, or can't be asked about; the CLI retries a 503. */
 const notJoinedYet = () => new Unavailable({
@@ -749,19 +783,17 @@ const readCluster = Effect.fn("MachineEnrollment.readCluster")(function* (sessio
   return { details, snapshot };
 });
 
-/**
- * Whether a founder's Cluster is new: the Server is its only Machine, and only Cloud manages it. Once Cloud holds a
- * connection to the Server, the `cli-` and `device-` slots Cloud fills through it count as Cloud's too.
- */
 const isFreshCluster = (
-  { details, snapshot }: Effect.Success<ReturnType<typeof readCluster>>, machineId: MachineId, connected: boolean,
+  { details, snapshot }: Effect.Success<ReturnType<typeof readCluster>>, machineId: MachineId, claimedPublicKeys: string, connected: boolean,
 ) => {
   // A founder trusts the Device its First Key names as a `device-` slot from its founding, and its own operator can approve
   // another; on a Server that is its Cluster's only Machine, that's theirs to do.
   const cloudFilled = (label: string) => label === "cloud" || label.startsWith("device-") || (connected && label.startsWith("cli-"));
   return details.id === machineId
     && details.management_clients.every(cloudFilled)
-    && snapshot.machines.every((machine) => machine.id === machineId);
+    && snapshot.machines.length === 1
+    && snapshot.machines[0]?.id === machineId
+    && enrollmentPublicKeys(snapshot.machines[0]) === claimedPublicKeys;
 };
 
 /**
@@ -814,13 +846,13 @@ const endPublicationTurn = (organizationId: string, turn: string) => Effect.gen(
 /** A founder publication that found another's turn running; the CLI retries a 503. */
 const publicationBusy = () => new Unavailable({ message: "Another enrollment step is verifying this Server. Retrying.", userFacing: true });
 
-/** `machineId` enrolled in this attempt under the WireGuard key that claimed the token. */
+/** `machineId` enrolled in this attempt under the public keys that claimed the token. */
 const requireEnrollmentMachine = Effect.fn("MachineEnrollment.requireMachine")(function* (
-  organizationId: string, pairing: PairingRow, secret: string, machineId: MachineId, claimedPublicKey: string,
+  organizationId: string, pairing: PairingRow, secret: string, machineId: MachineId, claimedPublicKeys: string,
 ) {
   const notOwned = refuse("other_server");
   if (pairing.founderClaimMachineId === machineId) {
-    if (pairing.founderPublicKey !== claimedPublicKey) return yield* notOwned;
+    if (pairing.founderPublicKey !== claimedPublicKeys) return yield* notOwned;
     return undefined;
   }
   const { drizzle } = yield* Database;
@@ -830,7 +862,7 @@ const requireEnrollmentMachine = Effect.fn("MachineEnrollment.requireMachine")(f
   ));
   const assignment = allocation?.assignments.find((saved) => saved.machine.id === machineId);
   if (!pairing.founderMachineId || !assignment
-    || Buffer.from(assignment.machine.public_key).toString("base64") !== claimedPublicKey) {
+    || enrollmentPublicKeys(assignment.machine) !== claimedPublicKeys) {
     return yield* notOwned;
   }
   return assignment.machine;
@@ -992,7 +1024,7 @@ export const publishMachineEnrollment = Effect.fn("MachineEnrollment.publishCand
             ? publish(saving).pipe(Effect.ignoreCause({ log: true, message: "Founder's credential not saved after a failed read" }))
             : Effect.void),
         );
-        if (isFreshCluster(cluster, input.machineId, connected)) {
+        if (isFreshCluster(cluster, input.machineId, token.claimedPublicKey, connected)) {
           yield* publish(saving);
           return false;
         }
@@ -1003,7 +1035,7 @@ export const publishMachineEnrollment = Effect.fn("MachineEnrollment.publishCand
         }
         const release = yield* releaseRefusedClaim(token.organizationId, input.machineId, verify.encryptedPairingSecret, input.token);
         // A racing publication saved Cloud's connection since: the slots Cloud fills through it are Cloud's.
-        if (release === "connected" && isFreshCluster(cluster, input.machineId, true)) {
+        if (release === "connected" && isFreshCluster(cluster, input.machineId, token.claimedPublicKey, true)) {
           yield* publish(saving);
           return false;
         }
@@ -1069,7 +1101,7 @@ export const completeMachineEnrollment = Effect.fn(
       }
       if (opened.status !== "connected") return yield* cantReachServer(opened);
       if (isFounding(row, machineId)
-        && !isFreshCluster(yield* readCluster(opened.connected).pipe(withClusterBudget(FRESHNESS_CLUSTER_MS)), machineId, true)) {
+        && !isFreshCluster(yield* readCluster(opened.connected).pipe(withClusterBudget(FRESHNESS_CLUSTER_MS)), machineId, token.claimedPublicKey, true)) {
         // A racing completion may have committed this founder since `row` was read; its Cluster may grow from then on.
         // Otherwise Cloud keeps its connection, for resetting the attempt to revoke.
         const [current] = yield* loadPairingRow(token.organizationId);

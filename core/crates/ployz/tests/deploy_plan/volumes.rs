@@ -2357,24 +2357,64 @@ fn a_deployed_docker_volume_whose_server_listing_failed_is_not_attempted() {
     assert_holder_unknown(&preview);
 }
 
-/// A Docker Volume no Deploy applied yet has no copy on any unread Server, and an
-/// Unarrived Server never held one.
+fn missing_profile(holder: &mut MachineObservation, volumes: &mut VolumeSnapshot) {
+    unknown(holder, volumes);
+    holder.machine.runtime = Default::default();
+    holder.machine.accepts_services = false;
+}
+
+#[test]
+fn a_deployed_docker_volume_waits_for_an_unread_server_without_a_profile() {
+    let (intent, _) = lowered_echo_in(serde_json::json!({"kind": "docker"}), true);
+
+    for membership in [
+        MembershipObservation::Unknown,
+        MembershipObservation::Conflict,
+    ] {
+        let snapshot = unread_holder_snapshot(|holder, volumes| {
+            missing_profile(holder, volumes);
+            holder.membership = membership;
+        });
+        assert_holder_unknown(&runner_preview(&intent, &snapshot).unwrap());
+    }
+}
+
+#[test]
+fn a_deployed_docker_volume_waits_when_the_entry_does_not_list_its_holder() {
+    let (intent, _) = lowered_echo_in(serde_json::json!({"kind": "docker"}), true);
+    let snapshot = DeploySnapshot {
+        machines: vec![machine('1', "live")],
+        ..Default::default()
+    };
+
+    let preview = runner_preview(&intent, &snapshot).unwrap();
+
+    assert!(
+        preview.volumes_to_create.is_empty(),
+        "{:?}",
+        preview.volumes_to_create
+    );
+    assert_eq!(only_blocked(&preview).code, RpcErrorCode::Unavailable);
+}
+
+#[test]
+fn a_deployed_docker_volume_waits_for_an_unasked_server() {
+    let (intent, _) = lowered_echo_in(serde_json::json!({"kind": "docker"}), true);
+    let mut snapshot = unread_holder_snapshot(|holder, _| {
+        holder.machine.runtime = Default::default();
+        holder.machine.accepts_services = false;
+    });
+    snapshot.unasked.insert(machine_id('3'));
+
+    assert_holder_unknown(&runner_preview(&intent, &snapshot).unwrap());
+}
+
 #[test]
 fn a_new_docker_volume_is_created_beside_an_unread_server() {
     let (new, _) = lowered_echo_in(serde_json::json!({"kind": "docker"}), false);
-    let (deployed, _) = lowered_echo_in(serde_json::json!({"kind": "docker"}), true);
-    let unarrived = |holder: &mut MachineObservation, volumes: &mut VolumeSnapshot| {
-        unknown(holder, volumes);
-        holder.machine.runtime.daemon_version = String::new();
-    };
 
-    for (intent, snapshot) in [
-        (&new, unread_holder_snapshot(unrecognized)),
-        (&new, unread_holder_snapshot(unknown)),
-        (&new, unread_holder_snapshot(listing_failed)),
-        (&deployed, unread_holder_snapshot(unarrived)),
-    ] {
-        let preview = runner_preview(intent, &snapshot).unwrap();
+    for unread in [unrecognized, unknown, listing_failed, missing_profile] {
+        let preview = runner_preview(&new, &unread_holder_snapshot(unread)).unwrap();
 
         assert!(preview.blocked.is_empty(), "{:?}", preview.blocked);
         assert_eq!(

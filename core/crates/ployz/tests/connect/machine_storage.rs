@@ -144,22 +144,24 @@ async fn machine_ls_warns_without_failing_when_one_daemon_version_differs() {
 }
 
 #[tokio::test]
-async fn machine_ls_does_not_warn_when_every_daemon_matches() {
-    let mut service = storage_service(true);
-    service
-        .machines
-        .first_mut()
-        .unwrap()
-        .machine
-        .runtime
-        .daemon_version = env!("CARGO_PKG_VERSION").into();
-    let (address, server) = serve_discovery(service).await;
+async fn machine_ls_does_not_report_skew_for_a_matching_or_unknown_version() {
+    for version in [env!("CARGO_PKG_VERSION"), ""] {
+        let mut service = storage_service(true);
+        service
+            .machines
+            .first_mut()
+            .unwrap()
+            .machine
+            .runtime
+            .daemon_version = version.into();
+        let (address, server) = serve_discovery(service).await;
 
-    let output = run_ployz(address, &["server", "ls"]).await;
+        let output = run_ployz(address, &["server", "ls"]).await;
 
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stderr, b"");
-    server.abort();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stderr, b"");
+        server.abort();
+    }
 }
 
 #[tokio::test]

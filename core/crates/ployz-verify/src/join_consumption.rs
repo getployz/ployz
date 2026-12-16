@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 use ployz_core::authority::{Timestamp, validity};
+use ployz_decide::join_consumption::{Confirmation, confirm};
 use stateright::{Model, Property};
 
 use crate::harness::Variant;
@@ -64,7 +65,10 @@ struct State {
     floor: Option<usize>,
     join: Option<(Approval, Answer)>,
     draft: Draft,
-    confirmed: bool,
+    published: bool,
+    settled: bool,
+    publishing: bool,
+    recovered: bool,
     confirmed_answer: Option<(Approval, Answer)>,
     register: Flight,
     share: Flight,
@@ -136,7 +140,8 @@ enum Action {
     ShareAdmit(Approval),
     ShareConsume,
     ShareFinish,
-    Confirm,
+    Confirm(bool),
+    Publish,
     RowArrives,
     Tick,
     RollBack,
@@ -145,6 +150,7 @@ enum Action {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Mutation {
+    ForgetSettlement,
     TwoFiles,
     ReplyBeforeRecord,
     NoFloorOnRefusal,
@@ -153,7 +159,7 @@ enum Mutation {
 const ONE_ANSWER: &str = "an approval answers once until a fresh one releases it";
 const ONE_LIVE: &str = "no answer is minted while another stands";
 const DURABLE: &str = "every answer handed out is on record or released";
-const CONFIRMED_KEPT: &str = "a confirmed answer is never released";
+const CONFIRMED_KEPT: &str = "a confirmed answer survives a crash and is never released";
 const NO_REOPEN: &str = "no approval passes after its window was seen closed";
 const DRAFT_AGREES: &str = "no answer sits beside a draft still approved with it";
 
@@ -233,7 +239,10 @@ impl Model for JoinConsumption {
             floor: None,
             join: None,
             draft: Draft::None,
-            confirmed: false,
+            published: false,
+            settled: false,
+            publishing: false,
+            recovered: false,
             confirmed_answer: None,
             register: Flight::Idle,
             share: Flight::Idle,
@@ -252,11 +261,18 @@ impl Model for JoinConsumption {
         if state.minted.len() > 2 {
             return;
         }
+        if state.publishing {
+            actions.push(Action::Publish);
+            if !state.crashed {
+                actions.push(Action::Crash);
+            }
+            return;
+        }
         for approval in [Approval::OtherKey, Approval::WaitedKey] {
             if state.draft != Draft::None && state.draft != Draft::Approved(approval) {
                 actions.push(Action::Approve(approval));
             }
-            if state.share == Flight::Idle && state.register == Flight::Idle && state.confirmed {
+            if state.share == Flight::Idle && state.register == Flight::Idle && state.published {
                 actions.push(Action::ShareAdmit(approval));
             }
         }
@@ -271,10 +287,11 @@ impl Model for JoinConsumption {
             Flight::Admitted(_) => actions.push(Action::ShareConsume),
             Flight::Recorded(_) | Flight::Replied(_) => actions.push(Action::ShareFinish),
         }
-        if state.join == Some((Approval::WaitedKey, Answer::Register)) && !state.confirmed {
-            actions.push(Action::Confirm);
+        if matches!(state.join, Some((_, Answer::Register))) {
+            actions.push(Action::Confirm(true));
+            actions.push(Action::Confirm(false));
         }
-        if !state.confirmed && state.join.is_none() {
+        if !state.published && state.join.is_none() {
             actions.push(Action::RowArrives);
         }
         if state.clock + 1 < MINUTES.len() {
@@ -298,7 +315,8 @@ impl Model for JoinConsumption {
                 }
                 if let Some((stored, _)) = state.join
                     && !(stored == Approval::OtherKey
-                        && !state.confirmed
+                        && !state.published
+                        && !state.settled
                         && approval == Approval::WaitedKey)
                 {
                     return Some(state);
@@ -307,7 +325,8 @@ impl Model for JoinConsumption {
                 state.draft = Draft::Approved(approval);
             }
             Action::RegisterAdmit => {
-                if !state.confirmed
+                if !state.published
+                    && !state.settled
                     && let Draft::Approved(fresh) = state.draft
                     && state.check(fresh, keeps)
                     && let Some((stored, _)) = state.join
@@ -319,7 +338,8 @@ impl Model for JoinConsumption {
                 match state.join {
                     Some((stored, Answer::Register)) => {
                         state.replayed = true;
-                        if !state.confirmed
+                        if !state.published
+                            && !state.settled
                             && stored == Approval::OtherKey
                             && state.draft != Draft::Unapproved
                         {
@@ -366,16 +386,31 @@ impl Model for JoinConsumption {
                 let flight = std::mem::replace(&mut state.share, Flight::Idle);
                 self.finish(&mut state, flight, Answer::Share);
             }
-            Action::Confirm => {
-                if !state.check(Approval::WaitedKey, keeps) {
-                    return Some(state);
+            Action::Confirm(valid) => {
+                let (approval, _) = state.join?;
+                let decision = confirm(state.settled, valid);
+                if decision == Confirmation::Refuse {
+                    return None;
                 }
-                state.confirmed = true;
-                state.confirmed_answer = state.join;
-                state.keep_floor(state.floored());
-                state.draft = Draft::None;
+                assert!(valid, "even an exact retry requires the MAC");
+                if decision == Confirmation::Settle {
+                    if !state.check(approval, keeps) {
+                        return Some(state);
+                    }
+                    state.confirmed_answer = state.join;
+                    state.keep_floor(state.floored());
+                    state.draft = Draft::None;
+                    state.settled = true;
+                } else if state.crashed && !state.published && !approval.open_at(state.floored()) {
+                    state.recovered = true;
+                }
+                state.publishing = true;
             }
-            Action::RowArrives => state.confirmed = true,
+            Action::Publish => {
+                state.publishing = false;
+                state.published = true;
+            }
+            Action::RowArrives => state.published = true,
             Action::Tick => state.clock += 1,
             Action::RollBack => {
                 state.clock = 0;
@@ -384,6 +419,10 @@ impl Model for JoinConsumption {
             Action::Crash => {
                 state.register = Flight::Idle;
                 state.share = Flight::Idle;
+                if state.publishing && self.has(Mutation::ForgetSettlement) {
+                    state.settled = false;
+                }
+                state.publishing = false;
                 state.crashed = true;
             }
         }
@@ -402,8 +441,12 @@ impl Model for JoinConsumption {
             Property::always(CONFIRMED_KEPT, |_, state: &State| {
                 state
                     .confirmed_answer
-                    .is_none_or(|confirmed| state.join == Some(confirmed))
+                    .is_none_or(|confirmed| state.join == Some(confirmed) && state.settled)
             }),
+            Property::sometimes(
+                "a retry after a crash publishes a settled, expired approval",
+                |_, state: &State| state.recovered && state.published,
+            ),
             Property::always(NO_REOPEN, |_, state: &State| !state.reopened),
             Property::always(DRAFT_AGREES, |_, state: &State| {
                 state
@@ -444,12 +487,13 @@ fn story(path: &[(State, Option<Action>)]) -> String {
         led_by = *action;
         let _ = writeln!(
             story,
-            "{n:2}. {what}\n    minute={} floor={:?} join={:?} draft={:?} confirmed={} register={:?} share={:?} minted={:?} released={:?}",
+            "{n:2}. {what}\n    minute={} floor={:?} join={:?} draft={:?} published={} settled={} register={:?} share={:?} minted={:?} released={:?}",
             MINUTES.get(state.clock).expect("a minute"),
             state.floor.map(|at| MINUTES.get(at).expect("a minute")),
             state.join,
             state.draft,
-            state.confirmed,
+            state.published,
+            state.settled,
             state.register,
             state.share,
             state.minted,
@@ -468,9 +512,9 @@ fn reads_as(action: Action) -> String {
         Action::ShareAdmit(approval) => format!("Share with {approval:?}: enter and verify"),
         Action::ShareConsume => "Share: consume_join, then the reply".to_owned(),
         Action::ShareFinish => "Share: the second write".to_owned(),
-        Action::Confirm => {
-            "X confirms; its row goes out and settle_join drops the draft".to_owned()
-        }
+        Action::Confirm(false) => "the confirmation MAC is wrong".to_owned(),
+        Action::Confirm(true) => "X confirms and settle_join drops the draft".to_owned(),
+        Action::Publish => "publish the settled join".to_owned(),
         Action::RowArrives => "X's row arrives from another entry".to_owned(),
         Action::Tick => "the clock moves on".to_owned(),
         Action::RollBack => "the clock is turned back to 0".to_owned(),
@@ -501,8 +545,17 @@ mod tests {
         let checker = check(JoinConsumption {
             variant: Variant::Shipped,
         });
-        println!("as shipped: {} states", checker.unique_state_count());
+        println!(
+            "as shipped: {} states, depth {}",
+            checker.unique_state_count(),
+            checker.max_depth()
+        );
         checker.assert_properties();
+    }
+
+    #[test]
+    fn settlement_survives_a_crash_before_publication() {
+        breaks(mutated(Mutation::ForgetSettlement), CONFIRMED_KEPT);
     }
 
     #[test]

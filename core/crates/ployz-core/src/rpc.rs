@@ -643,6 +643,7 @@ mod set_management_client_wire {
             name: MachineName::parse("first").unwrap(),
             subnet: crate::MachineSubnet::parse("10.210.0.0/24").unwrap(),
             public_key: WireGuardPublicKey([1; 32]),
+            waypost_key: crate::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.1:51820".parse().unwrap())],
             runtime: Default::default(),
@@ -733,7 +734,6 @@ mod set_management_client_wire {
                 pin: None,
                 registration: Registered {
                     assigned_machine: machine(),
-                    visible_peers: vec![machine()],
                     target_versions: BTreeMap::new(),
                     sealing_key: None,
                     devices: Vec::new(),
@@ -748,6 +748,10 @@ mod set_management_client_wire {
         assert_eq!(founder.pointer("/as/kind"), Some(&json!("founder")));
         assert_eq!(member.pointer("/as/kind"), Some(&json!("member")));
         assert_eq!(member.get("wireguard_mtu"), Some(&json!(1380)));
+        assert_eq!(
+            member.pointer("/as/registration"),
+            Some(&json!({"assigned_machine": machine(), "target_versions": {}}))
+        );
         for request in [founder, member] {
             assert!(request.get("cloud_pairing").is_none(), "{request}");
             assert!(!request.to_string().contains("secret"), "{request}");

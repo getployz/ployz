@@ -215,6 +215,7 @@ pub struct RegisterRequest {
     pub name: MachineName,
     pub storage: StorageChoice,
     pub public_key: WireGuardPublicKey,
+    pub waypost_key: crate::WaypostPublicKey,
     #[serde(default)]
     pub public_ip: Option<IpAddr>,
     pub advertised_endpoints: Vec<AdvertisedEndpoint>,
@@ -409,9 +410,8 @@ pub struct UpdateMachineRequest {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct Registered {
     pub assigned_machine: Machine,
-    pub visible_peers: Vec<Machine>,
     pub target_versions: BTreeMap<String, i64>,
-    /// Absent from an issuer that holds no Sealing Key, or predates it.
+    /// Cloud omits the capsule when returning an existing directory member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub sealing_key: Option<crate::SealedSealingKey>,
@@ -583,6 +583,7 @@ impl RegisterRequest {
                 .assigned_subnet
                 .is_none_or(|subnet| allocation.subnet == subnet)
             && allocation.public_key == self.public_key
+            && allocation.waypost_key == self.waypost_key
             && allocation.public_ip == self.public_ip
             && allocation.advertised_endpoints == self.advertised_endpoints
             && allocation.policy == self.initial_policy

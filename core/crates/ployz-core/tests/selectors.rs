@@ -383,6 +383,7 @@ fn machine(id: char, name: &str, seed: u8) -> Machine {
         name: MachineName::parse(name).unwrap(),
         subnet: format!("10.210.{seed}.0/24").parse().unwrap(),
         public_key: WireGuardPublicKey([seed; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: Some(IpAddr::from([192, 0, 2, seed])),
         advertised_endpoints: vec![AdvertisedEndpoint(
             format!("192.0.2.{seed}:51820").parse().unwrap(),

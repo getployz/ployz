@@ -7,7 +7,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { PostHog, type PostHogService } from "#/modules/analytics/posthog.server";
 import { member } from "#/modules/organization/tables";
 import { PloyzLive } from "#/modules/runtime/ployz.server";
-import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
+import { enrollmentPublicKeys, hashEnrollmentToken } from "#/modules/machines/enrollment.server";
 import { machineEnrollmentToken } from "#/modules/machines/tables";
 import {
   handleMachineEnrollmentCallback,
@@ -25,7 +25,8 @@ const identity = {
   machineId: "c".repeat(32),
   initialPolicy: { labels: {}, accepts_builds: true, accepts_services: true, accepts_ingress: true },
   name: "node-1",
-  publicKey: "XQhwYRG/2fpuX4+RlNuIsE5SfhGdsGpMVVvwu1y2Ak0=",
+  publicKey: Array.from({ length: 32 }, () => 1),
+  waypostKey: Array.from({ length: 32 }, () => 3),
   advertisedEndpoints: ["10.0.0.1:51820"],
   publicIp: "203.0.113.10",
   requestedStorage: "zfs" as const,
@@ -56,7 +57,7 @@ const issueToken = Effect.fn(function* (claimed?: { readonly joined: boolean }) 
     tokenHash: hashEnrollmentToken(token),
     expiresAt: new Date(Date.now() + 86_400_000),
     claimedMachineId: claimed ? claimant : null,
-    claimedPublicKey: claimed ? identity.publicKey : null,
+    claimedPublicKey: claimed ? enrollmentPublicKeys({ public_key: identity.publicKey, waypost_key: identity.waypostKey }) : null,
     claimedAt: claimed ? new Date() : null,
     joinedMachineId: claimed?.joined ? claimant : null,
   });
@@ -154,7 +155,7 @@ it.live("answers a token claimed by another Machine as an unknown one", () =>
     const response = yield* handleMachineEnrollmentJoin(post("", {
       ...identity,
       machineId: "d".repeat(32),
-      publicKey: "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+      publicKey: Array.from({ length: 32 }, () => 2),
     }));
     expect(response.status).toBe(401);
     expect(response.headers.get("Ployz-Error-Code")).toBeNull();

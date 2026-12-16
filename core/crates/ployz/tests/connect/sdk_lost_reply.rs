@@ -71,6 +71,7 @@ fn assignment(snapshot: &ployz_core::EnrollmentSnapshot) -> ployz_core::Enrollme
         name: ployz_core::MachineName::parse("joiner").unwrap(),
         storage: ployz_core::StorageChoice::Zfs,
         public_key: ployz_core::WireGuardPublicKey([1; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         advertised_endpoints: vec![ployz_core::AdvertisedEndpoint(
             "192.0.2.9:51820".parse().unwrap(),

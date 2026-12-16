@@ -299,20 +299,19 @@ impl<'snapshot> VolumePlan<'snapshot> {
             if let Some(machine) = unheard {
                 return Err(self.holder_unknown(volume, machine));
             }
-        } else if let Some(name) = managed_volume_name(volume)
-            && let Some(away) = self.snapshot.machines.iter().find(|machine| {
-                self.snapshot.silent(machine)
-                    || (self.deployed_volumes.contains(name) && self.unread(machine, name))
-            })
-        {
-            // Absence from a listing a Machine left unanswered would create the Volume
-            // empty beside the copy that Machine may hold. A Machine this Deploy did not
-            // read may hold only a Volume an earlier Deploy applied.
-            return Err(PlanError::VolumeHolderUnknown {
-                name: self.authored(name).to_owned(),
-                machine: away.machine.name.clone(),
-                unheard: self.unheard_on(away),
-            });
+        } else if let Some(name) = managed_volume_name(volume) {
+            let deployed = self.deployed_volumes.contains(name);
+            if let Some(away) = self.snapshot.machines.iter().find(|machine| {
+                self.snapshot.silent(machine) || (deployed && self.unread(machine, name))
+            }) {
+                return Err(self.holder_unknown(volume, away));
+            }
+            // Even when every listed Server answered, the Entry may not know the holder yet.
+            if deployed {
+                return Err(PlanError::DockerVolumeUnseen {
+                    name: self.authored(name).to_owned(),
+                });
+            }
         }
         Ok(VolumeLocality::Absent)
     }
@@ -349,15 +348,14 @@ impl<'snapshot> VolumePlan<'snapshot> {
     }
 
     /// Whether this Deploy cannot tell if `machine` holds Docker Volume `name`: it was
-    /// asked nothing (Down, Unknown, or Unrecognized), or its listing of `name` failed.
-    /// An Unarrived Machine never held a Service, so it holds no copy.
+    /// outside the scope of the read, not answering, or missing a successful listing.
     fn unread(&self, machine: &MachineObservation, name: &DockerVolumeName) -> bool {
         let volumes = &self.snapshot.volume_snapshot;
-        !machine.unarrived()
-            && (machine.membership == ployz_core::MembershipObservation::Down
-                || !machine.invites_rpc()
-                || volumes.machine_gap(machine.machine.id).is_some()
-                || volumes.named_gap(machine.machine.id, name).is_some())
+        self.snapshot.unasked.contains(&machine.machine.id)
+            || machine.membership == ployz_core::MembershipObservation::Down
+            || !machine.invites_rpc()
+            || volumes.machine_gap(machine.machine.id).is_some()
+            || volumes.named_gap(machine.machine.id, name).is_some()
     }
 
     /// The refusal for a Service whose `volume` may sit on `machine`, which this Deploy
@@ -641,6 +639,7 @@ impl VolumePlan<'_> {
                     PlanError::NoWriter { .. }
                     | PlanError::CopiesUnknown { .. }
                     | PlanError::VolumeHolderUnknown { .. }
+                    | PlanError::DockerVolumeUnseen { .. }
                     | PlanError::VolumeServerTakesNoServices { .. }
                     | PlanError::FirstCopyUnfit { .. }
                     | PlanError::RegionUnmatched { .. }
@@ -1015,6 +1014,7 @@ fn unmountable(
         PlanError::NoWriter { .. }
             | PlanError::CopiesUnknown { .. }
             | PlanError::VolumeHolderUnknown { .. }
+            | PlanError::DockerVolumeUnseen { .. }
             | PlanError::FirstCopyUnfit { .. }
             | PlanError::RegionUnmatched { .. }
             | PlanError::VolumeOutsideRegion { .. }

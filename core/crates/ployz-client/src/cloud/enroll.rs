@@ -7,7 +7,7 @@ use ployz_core::{
     ManagementCapability, RecoverySeed, Registered, RpcErrorCode, SealingKeyBackup,
     SealingPublicKey, StorageChoice, WireGuardPublicKey,
 };
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::coded::Coded;
@@ -229,9 +229,8 @@ pub struct EnrollIdentity {
     machine_id: MachineId,
     protocol_version: u8,
     name: MachineName,
-    // Cloud enroll HTTP expects Display/base64, not the RPC `number[]` wire.
-    #[serde(serialize_with = "serialize_as_wireguard_base64")]
     public_key: WireGuardPublicKey,
+    waypost_key: ployz_core::WaypostPublicKey,
     advertised_endpoints: Vec<AdvertisedEndpoint>,
     public_ip: Option<IpAddr>,
     requested_storage: StorageChoice,
@@ -240,6 +239,9 @@ pub struct EnrollIdentity {
     disk_total_bytes: Option<u64>,
     disk_available_bytes: Option<u64>,
     recovery_support: u8,
+    /// Routes a retry or confirmation to the Server holding the approved join.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    admitting_machine_id: Option<MachineId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     join_confirmation: Option<ployz_core::authority::join::JoinConfirmation>,
     /// What this client honors when it runs the joiner's catch-up. Cloud relays it in
@@ -252,16 +254,6 @@ pub struct EnrollIdentity {
     first_key: Option<ployz_core::first_key::FirstKeyHint>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     approves_join: bool,
-}
-
-fn serialize_as_wireguard_base64<S>(
-    key: &WireGuardPublicKey,
-    serializer: S,
-) -> Result<S::Ok, S::Error>
-where
-    S: Serializer,
-{
-    serializer.serialize_str(&key.to_string())
 }
 
 impl EnrollIdentity {
@@ -277,6 +269,7 @@ impl EnrollIdentity {
             protocol_version: PROTOCOL_VERSION,
             name,
             public_key: token.public_key,
+            waypost_key: token.waypost_key,
             advertised_endpoints: token.advertised_endpoints.clone(),
             public_ip: token.public_ip,
             requested_storage,
@@ -285,11 +278,19 @@ impl EnrollIdentity {
             disk_total_bytes: token.disk_total_bytes,
             disk_available_bytes: token.disk_available_bytes,
             recovery_support: RECOVERY_SUPPORT,
+            admitting_machine_id: None,
             join_confirmation: None,
             capabilities: crate::enrollment::claims(&token.runtime),
             first_key: token.first_key,
             approves_join: false,
         }
+    }
+
+    /// Ask Cloud to use only this Server for the join.
+    #[must_use]
+    pub fn via(mut self, admitting: MachineId) -> Self {
+        self.admitting_machine_id = Some(admitting);
+        self
     }
 
     #[must_use]
@@ -1371,13 +1372,13 @@ mod tests {
                 name: MachineName::parse("joiner").unwrap(),
                 subnet: "10.210.1.0/24".parse().unwrap(),
                 public_key: WireGuardPublicKey([1; 32]),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: None,
                 advertised_endpoints: Vec::new(),
                 runtime: Default::default(),
                 join_approval: None,
                 build_concurrency: None,
             },
-            visible_peers: Vec::new(),
             target_versions: Default::default(),
             sealing_key: None,
             devices: Vec::new(),
@@ -1581,6 +1582,7 @@ mod tests {
             MachineName::parse("joiner").unwrap(),
             &MachineToken {
                 id: MachineId::random(),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_key: WireGuardPublicKey([1; 32]),
                 public_ip: None,
                 advertised_endpoints: Vec::new(),
@@ -2467,11 +2469,12 @@ mod tests {
     }
 
     #[test]
-    fn enroll_identity_public_key_is_wireguard_base64_string() {
+    fn enrollment_carries_both_public_keys_as_bytes() {
         let identity = EnrollIdentity::from_machine_token(
             MachineName::parse("ployz-c1").unwrap(),
             &MachineToken {
                 id: MachineId::random(),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_key: WireGuardPublicKey([
                     93, 8, 112, 97, 17, 191, 217, 250, 110, 95, 143, 145, 148, 219, 136, 176, 78,
                     82, 126, 17, 157, 176, 106, 76, 85, 91, 240, 187, 92, 182, 2, 77,
@@ -2492,10 +2495,12 @@ mod tests {
         let json = serde_json::to_value(&identity).unwrap();
         assert_eq!(json.get("protocolVersion"), Some(&serde_json::json!(2)));
         assert_eq!(
+            json.get("waypostKey"),
+            Some(&serde_json::json!(vec![8; 32]))
+        );
+        assert_eq!(
             json.get("publicKey"),
-            Some(&serde_json::json!(
-                "XQhwYRG/2fpuX4+RlNuIsE5SfhGdsGpMVVvwu1y2Ak0="
-            ))
+            Some(&serde_json::json!(identity.public_key.0))
         );
         assert_eq!(
             json.get("requestedStorage"),

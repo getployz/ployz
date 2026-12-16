@@ -47,7 +47,6 @@ pub fn claims(joiner: &ployz_core::MachineRuntime) -> Vec<&'static str> {
     for capability in [
         ployz_core::FORGET_VERSIONS_CAPABILITY,
         ployz_core::JOIN_TRUST_CAPABILITY,
-        ployz_core::JOIN_PEERS_CAPABILITY,
     ] {
         if joiner.claim(capability) == ployz_core::Claim::Advertises {
             claimed.push(capability);
@@ -218,6 +217,7 @@ mod tests {
                 name: name.clone(),
                 storage: ployz_core::StorageChoice::None,
                 public_key,
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: None,
                 advertised_endpoints: vec![ployz_core::AdvertisedEndpoint(
                     "192.0.2.2:51820".parse().unwrap(),
@@ -237,6 +237,7 @@ mod tests {
                 name,
                 subnet: "10.210.1.0/24".parse().unwrap(),
                 public_key,
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: None,
                 advertised_endpoints: vec![ployz_core::AdvertisedEndpoint(
                     "192.0.2.2:51820".parse().unwrap(),

@@ -774,10 +774,9 @@ impl VolumeStorage {
         let spawned = self
             .receives
             .spawn(&scope.held, name, &request.target, |stop| async move {
-                let result = match storage
-                    .pull_stream(from, stream, (&parent, &fs, &pulled), bound, r#gen, &stop)
-                    .await
-                {
+                let pull =
+                    storage.pull_stream(from, stream, (&parent, &fs, &pulled), bound, r#gen, &stop);
+                let result = match stop.watch_source((storage.disconnected)(from), pull).await {
                     Ok(()) => match storage.mark_pulled(&parent, &fs).await {
                         Ok(()) => storage
                             .complete(&parent, &fs)
@@ -855,6 +854,7 @@ impl VolumeStorage {
         self.admit_origin(parent, fs, &opened)
             .await
             .map_err(|failure| failure.to_string())?;
+        stop.check()?;
         if resumed {
             self.zfs(&["receive", "-A", fs])
                 .await
@@ -862,6 +862,7 @@ impl VolumeStorage {
         }
         // The old copy moves to the Trash; an interrupted first receive goes outright.
         if self.exists(fs).await.map_err(|error| error.to_string())? {
+            stop.check()?;
             self.discard_copy(parent, fs, name, Some(stop))
                 .await
                 .map_err(|error| error.to_string())?;
@@ -889,7 +890,14 @@ impl VolumeStorage {
                 target: request.target.clone(),
             },
         };
-        match self.sends_as(request.from, &stream, guid).await {
+        let proof = tokio::select! {
+            biased;
+            reason = (self.disconnected)(request.from) => Err(ReceiveFailure::Failed(format!(
+                "the request to {} was stopped ({reason})", request.from.0
+            ))),
+            proof = self.sends_as(request.from, &stream, guid) => proof,
+        };
+        match proof {
             Ok(Proof::Sent) => {
                 self.mark_pulled(parent, fs)
                     .await
@@ -967,6 +975,20 @@ impl VolumeStorage {
 
     /// The writer's bound for the Volume, from its send port.
     pub(super) async fn fetch_bound(
+        &self,
+        name: &WireName,
+        from: ployz_core::ManagementAddress,
+    ) -> Result<u64, RpcError> {
+        tokio::select! {
+            biased;
+            reason = (self.disconnected)(from) => Err(RpcError::unavailable(format!(
+                "the request to {} was stopped ({reason})", from.0
+            ))),
+            bound = self.request_bound(name, from) => bound,
+        }
+    }
+
+    async fn request_bound(
         &self,
         name: &WireName,
         from: ployz_core::ManagementAddress,

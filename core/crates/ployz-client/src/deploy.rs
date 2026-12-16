@@ -1359,6 +1359,10 @@ pub enum PlanError {
         volume: String,
         hold: Box<FailoverHold>,
     },
+    #[error(
+        "Docker volume {name} was deployed, but none of the listed Servers reported it. Deploy again when the Server that holds it is visible."
+    )]
+    DockerVolumeUnseen { name: String },
     /// A Docker Volume this Deploy would create, which a Machine that did not answer
     /// its listing may already hold.
     #[error("{}", holder_unknown(.name, .machine, *.unheard))]
@@ -1754,9 +1758,9 @@ impl PlanError {
             | Self::VolumeOutsideRows { .. }
             | Self::VolumesApart { .. }
             | Self::VolumeSharedAcrossRegions { .. } => row(Conflict, Conflict, Invalid, false),
-            Self::CopiesUnknown { .. } | Self::VolumeHolderUnknown { .. } => {
-                row(Unavailable, Unavailable, Internal, false)
-            }
+            Self::CopiesUnknown { .. }
+            | Self::VolumeHolderUnknown { .. }
+            | Self::DockerVolumeUnseen { .. } => row(Unavailable, Unavailable, Internal, false),
         }
     }
 
@@ -1809,6 +1813,7 @@ impl PlanError {
             | Self::CapacityUnknown
             | Self::ProvisionedVolumeStorageUnknown { .. }
             | Self::CopiesUnknown { .. }
+            | Self::DockerVolumeUnseen { .. }
             | Self::VolumeHolderUnknown { .. }
             | Self::VolumeServerTakesNoServices { .. }
             | Self::StatefulVolumeCount { .. }
@@ -1944,6 +1949,7 @@ impl PlanError {
             | Self::CapacityUnknown
             | Self::ProvisionedVolumeStorageUnknown { .. }
             | Self::CopiesUnknown { .. }
+            | Self::DockerVolumeUnseen { .. }
             | Self::VolumeHolderUnknown { .. } => return None,
         })
     }

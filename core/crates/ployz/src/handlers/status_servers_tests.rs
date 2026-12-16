@@ -1425,55 +1425,16 @@ fn draining_beside(omitted: MachineObservation) -> Check {
 }
 
 #[test]
-fn a_server_that_never_arrived_does_not_hide_a_draining_copy() {
-    let unarrived = MachineObservation::new(machine('d', "machine-4"), MembershipObservation::Down);
-    assert!(unarrived.unarrived());
-
-    let check = draining_beside(unarrived);
-
-    assert!(
-        messages(&check).contains(&"Serving 2 of 3 copies. machine-3 draining."),
-        "{:?}",
-        messages(&check)
-    );
-    assert!(warned(&check).is_empty());
-    assert!(
-        !check.partial(),
-        "a Server that never arrived holds no copies to miss"
-    );
-}
-
-#[test]
-fn a_server_that_has_not_joined_names_how_to_forget_it_by_id() {
-    let [one, two, _] = machines();
-    let never = machine('d', "machine-4");
-    let mut observed = listed(&[&one], &[&two]);
-    observed.push(MachineObservation::new(
-        never.clone(),
+fn a_down_server_without_a_profile_may_hold_unseen_copies() {
+    let check = draining_beside(MachineObservation::new(
+        machine('d', "machine-4"),
         MembershipObservation::Down,
     ));
 
-    let check = checked(observed, Vec::new());
-
-    assert_eq!(
-        serde_json::to_value(&check.attention).unwrap(),
-        json!([
-            {
-                "reason": "machine_down",
-                "message": "Down. Its copies serve again once it's back.",
-                "machine": "machine-2",
-            },
-            {
-                "reason": "machine_joining",
-                "message": format!(
-                    "Hasn't joined and may still be joining. Once that Server is deleted or won't \
-                     join, take it out with `ployz server forget {}`.",
-                    never.id.as_str()
-                ),
-                "machine": "machine-4",
-            },
-        ])
-    );
+    assert!(check.partial());
+    let reasons: Vec<_> = check.attention.iter().map(|row| row.reason()).collect();
+    assert_eq!(reasons, ["machine_down"]);
+    assert!(warned(&check).is_empty());
 }
 
 #[test]
@@ -1487,7 +1448,6 @@ fn a_live_server_left_unasked_hides_a_draining_copy_behind_its_warning() {
             MembershipObservation::Unrecognized("paused".to_owned()),
         )
     };
-    assert!(!unrecognized.unarrived());
 
     let check = draining_beside(unrecognized);
 

@@ -50,8 +50,6 @@ impl std::fmt::Display for CatchUpError {
 /// What the Servers that answered run, with each Server's name.
 pub struct Observed {
     live: Live,
-    /// The listed Servers catch-up may hear from: every one but the Unarrived Machines,
-    /// which hold nothing.
     servers: Vec<Machine>,
     /// The Doors the Cluster declares, as the entry Machine's replica holds them.
     declared: Option<IngressDoors>,
@@ -98,7 +96,6 @@ impl CatchUpClient for Client {
             },
             servers: machines
                 .iter()
-                .filter(|observed| !observed.unarrived())
                 .map(|observed| observed.machine.clone())
                 .collect(),
             declared,

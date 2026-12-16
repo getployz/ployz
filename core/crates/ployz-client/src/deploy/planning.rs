@@ -2229,6 +2229,7 @@ fn assemble_plan(
                 error @ (PlanError::NoWriter { .. }
                 | PlanError::CopiesUnknown { .. }
                 | PlanError::VolumeHolderUnknown { .. }
+                | PlanError::DockerVolumeUnseen { .. }
                 | PlanError::VolumeServerTakesNoServices { .. }
                 | PlanError::StatefulVolumeCount { .. }
                 | PlanError::CannotMove { .. }

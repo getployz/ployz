@@ -78,8 +78,12 @@ pub(in crate::handlers) fn add(
         let joining = (details.phase == LocalMachinePhase::Joining)
             .then_some(details.machine.as_ref())
             .flatten()
-            .filter(|machine| machine.id == token.id && machine.public_key == token.public_key);
-        let listed = listed(&snapshot, token.id, token.public_key);
+            .filter(|machine| {
+                machine.id == token.id
+                    && machine.public_key == token.public_key
+                    && machine.waypost_key == token.waypost_key
+            });
+        let listed = listed(&snapshot, token.id, token.public_key, token.waypost_key);
         if details.phase != LocalMachinePhase::Uninitialized
             && joining.is_none()
             && listed.is_none()
@@ -111,6 +115,7 @@ pub(in crate::handlers) fn add(
                 name,
                 storage: storage.choice(),
                 public_key: token.public_key,
+                waypost_key: token.waypost_key,
                 public_ip: token.public_ip,
                 advertised_endpoints: token.advertised_endpoints,
                 runtime: token.runtime,
@@ -138,7 +143,11 @@ pub(in crate::handlers) fn add(
                 }) =>
             {
                 let refused_after_draft = tokio::time::Instant::now();
-                let code = ployz_core::authority::join::code(assigned.id, assigned.public_key);
+                let code = ployz_core::authority::join::code(
+                    assigned.id,
+                    assigned.public_key,
+                    assigned.waypost_key,
+                );
                 let expected = ployz_core::RegisterRequest {
                     assigned_subnet: Some(assigned.subnet),
                     ..assignment.request.clone()
@@ -196,7 +205,7 @@ pub(in crate::handlers) fn add(
             confirmed.request.join_confirmation =
                 Some(join_confirmation.ok_or_else(machine::confirmation_missing)?);
             let answered = crate::enrollment::publish_enrollment(&mut entry, &confirmed).await?;
-            // The daemon restarts after it enrolls, so this dials the same connection again.
+            // A retry can straddle the joiner's restart into private replication.
             crate::enrollment::confirm_join(
                 async || helpers::connect_direct(matches, &connection).await,
                 confirmed
@@ -322,11 +331,11 @@ fn listed(
     snapshot: &EnrollmentSnapshot,
     id: MachineId,
     public_key: WireGuardPublicKey,
+    waypost_key: ployz_core::WaypostPublicKey,
 ) -> Option<&Machine> {
-    snapshot
-        .machines
-        .iter()
-        .find(|machine| machine.id == id && machine.public_key == public_key)
+    snapshot.machines.iter().find(|machine| {
+        machine.id == id && machine.public_key == public_key && machine.waypost_key == waypost_key
+    })
 }
 
 #[cfg(test)]
@@ -403,6 +412,7 @@ mod tests {
                 name: returning.name.clone(),
                 storage: ployz_core::StorageChoice::None,
                 public_key: returning.public_key,
+                waypost_key: returning.waypost_key,
                 public_ip: None,
                 advertised_endpoints: vec![ployz_core::AdvertisedEndpoint(
                     "192.0.2.3:51820".parse().unwrap(),
@@ -417,7 +427,13 @@ mod tests {
         .unwrap();
         joined.machines.push(saved.machine);
         assert!(
-            listed(&joined, returning.id, returning.public_key).is_some(),
+            listed(
+                &joined,
+                returning.id,
+                returning.public_key,
+                returning.waypost_key
+            )
+            .is_some(),
             "a Server the Cluster lists resumes its join"
         );
 
@@ -426,7 +442,13 @@ mod tests {
             ..joined
         };
         assert!(
-            listed(&forgotten, returning.id, returning.public_key).is_none(),
+            listed(
+                &forgotten,
+                returning.id,
+                returning.public_key,
+                returning.waypost_key
+            )
+            .is_none(),
             "a forgotten Server is reset, whatever this computer once assigned it"
         );
     }
@@ -510,6 +532,7 @@ mod tests {
             name: MachineName::parse(name).unwrap(),
             subnet: "10.210.1.0/24".parse().unwrap(),
             public_key: WireGuardPublicKey([seed as u8; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([(seed as u8).wrapping_add(10); 32]),
             public_ip: None,
             advertised_endpoints: Vec::new(),
             runtime: Default::default(),

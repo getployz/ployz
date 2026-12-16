@@ -1052,6 +1052,7 @@ pub(super) fn machine_observation(seed: u8, name: &str) -> MachineObservation {
             name: MachineName::parse(name).unwrap(),
             subnet: format!("10.210.{seed}.0/24").parse().unwrap(),
             public_key: ployz_core::WireGuardPublicKey([seed; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: Vec::new(),
             runtime: Default::default(),

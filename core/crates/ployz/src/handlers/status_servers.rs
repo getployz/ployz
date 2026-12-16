@@ -537,9 +537,7 @@ fn judge(
                 away_attention(observed, down_with_full_disk.contains(&observed.machine.id))
             })
             .collect(),
-        away_may_hold_copies: machines
-            .iter()
-            .any(|observed| away.contains(&observed.machine.id) && !observed.unarrived()),
+        away_may_hold_copies: !away.is_empty(),
         unseen: Vec::new(),
         names: machines
             .iter()
@@ -577,12 +575,7 @@ fn judge(
         .chain(live.containers.omissions.iter().copied())
         .filter(|machine| !away.contains(machine))
         .collect();
-    let complete = live.containers.failures.is_empty()
-        && live.containers.omissions.iter().all(|omitted| {
-            machines
-                .iter()
-                .any(|observed| observed.machine.id == *omitted && observed.unarrived())
-        });
+    let complete = live.containers.all_targets_succeeded();
     let services: Vec<ServiceObservation> = live
         .services()
         .into_iter()
@@ -870,18 +863,7 @@ fn stale_address(
 }
 
 fn away_attention(observed: &MachineObservation, full: bool) -> Attention {
-    let (reason, message) = if observed.unarrived() {
-        (
-            "machine_joining",
-            format!(
-                "Hasn't joined and may still be joining. Once that Server is deleted or won't join, \
-                 take it out with `{}`.",
-                crate::ui::pasteable(&crate::enrollment::output::forget_unarrived(
-                    observed.machine.id
-                ))
-            ),
-        )
-    } else if observed.membership == MembershipObservation::Down
+    let (reason, message) = if observed.membership == MembershipObservation::Down
         && let Some(remedy) = full_remedy(observed, full)
     {
         return Attention::new(

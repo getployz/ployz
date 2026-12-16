@@ -156,11 +156,15 @@ pub async fn run(
     listener: StdUnixListener,
     data_dir: &std::path::Path,
     run_dir: &std::path::Path,
+    disconnected: impl Fn(ployz_core::ManagementAddress) -> crate::volume_send::Removal
+    + Send
+    + Sync
+    + 'static,
 ) -> io::Result<()> {
     listener.set_nonblocking(true)?;
     serve(
         UnixListener::from_std(listener)?,
-        VolumeStorage::new(data_dir, run_dir),
+        VolumeStorage::new(data_dir, run_dir, std::sync::Arc::new(disconnected)),
     )
     .await
 }

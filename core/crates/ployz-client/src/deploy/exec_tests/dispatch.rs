@@ -1078,6 +1078,7 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
         name: MachineName::parse("one").unwrap(),
         subnet: "10.210.1.0/24".parse().unwrap(),
         public_key: WireGuardPublicKey([1; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         labels: Default::default(),
         accepts_builds: true,

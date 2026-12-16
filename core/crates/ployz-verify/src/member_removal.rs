@@ -1,651 +1,664 @@
-//! A Server S removed from a Cluster of three Members, and the one-way record each Member
-//! keeps of it.
+//! One receiver, one live stream to C and one surviving publisher B. A has
+//! stopped after B committed C's denial. The assignment model checks that
+//! prefix, B's republication and the effect of knowing different keys.
 //!
-//! Each Member holds its own Corrosion replica of S's `machines` row and its own record
-//! (`machine.json`): whether it pins S (`trusted_machines`) and whether it holds S removed
-//! (`removed_members`). The record survives a crash; an observation in flight does not.
-//! M1 admits joins, M2 is any other Member, and M3 joined before S's row reached it, so
-//! it trusts S from its join while its replica holds no row.
+//! Forget, Register, denial import and directory review share the membership
+//! turn. A report or grant may arrive earlier. accept_denials rechecks the
+//! publisher binding, and directory::verify calls permits_grant on review.
+//! A profile can enrich an assignment but cannot supply one. ApplyPeer models
+//! selection from the current record, excluding kernel and watch latency.
+//! Offline Forget can leave C in the journal until replay filters the grant.
+//! Approval and owner authentication are inputs.
 //!
-//! The actors, each step one `RecordOwner::mutate` or one store read of the code it copies:
-//!
-//! - Forget (`LocalMachine::forget`, local_machine/departure.rs): the denial, `remove_members`, then
-//!   `forget_machine`'s delete, which may fail and leave the row. Forget may run again.
-//! - An observation (`ReplicatedStore::machines`, corrosion/store.rs): the row read, then
-//!   `record_removed`, which records S only on `removed_machines`' deletion evidence, then
-//!   the accept filter (`accepts_machine`) and the pin commit (`pin_machines`), which runs
-//!   the filter again inside the record write.
-//! - A Register resent to M1, as Cloud or a rerun of `ployz server add` sends it after a
-//!   Forget, in two steps (`publish_assignment`): `refuse_removed` (join_approval.rs)
-//!   checks the local denial, then the deletion evidence; then `register` writes the row,
-//!   with gossip free to land in between. The write (`registration_upsert`,
-//!   corrosion/store.rs) inserts no row over one its replica deleted, and a write that
-//!   left no row refuses and records S removed. A Forget at M1 can't run between the two:
-//!   both are membership work, which takes M1's membership lock (`Work::Members`).
-//! - Gossip between replicas, and a crash of any Member.
-//!
-//! A row carries cr-sqlite's causal length: odd while it exists, even once deleted. A
-//! merge keeps the longer one, so a Register that upserts a row it still holds never
-//! outlives a delete; only an insert over a deleted row would, which is why the write
-//! refuses one.
-//!
-//! The properties: a Member that recorded S removed keeps the record, and never pins or
-//! accepts S again; no Member records S removed unless someone forgot S; a Member that
-//! read the deletion evidence records it before its observation applies; and a replica
-//! that held S's row deleted never holds it again.
-//!
-//! Out of scope: a Server other than S, the WireGuard peers an observation applies (the
-//! filter's answer stands for them), Leave, and a Register at a Member other than M1.
+//! Explore to a fixed point with one pending read, grant and peer plan each,
+//! up to two approved Forgets, one disconnect and one receiver restart.
+//! Restart also disconnects the feed. Replays can repeat.
+//! Safety needs no fairness. Repair requires a full read and apply while B
+//! remains eligible. No progress is promised during an indefinite partition.
 
-use std::fmt::Write as _;
+use ployz_core::RemovedMember;
+use ployz_decide::member_removal::{merge, permits_grant, removes_member};
+use stateright::{Checker, Model, Property};
 
-use stateright::{Model, Property};
+use crate::assignment::{C, ENTRY};
+use crate::harness::{self, Narrated, Variant};
 
-use crate::harness::Variant;
-
-const MEMBERS: usize = 3;
-const NAMES: [&str; MEMBERS] = ["M1", "M2", "M3"];
-/// M1 admits joins.
-const ADMITTER: usize = 0;
-/// Forgets and resent Registers each run at most this often, which is enough to rerun a
-/// Forget whose delete failed and to resend a Register after it.
-const ATTEMPTS: u8 = 2;
-
-/// S's `machines` row in one replica.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-enum Row {
-    Absent,
-    Present(u8),
-    Deleted(u8),
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+enum Publisher {
+    #[default]
+    Pinned,
+    Removed,
+    EndpointChanged,
 }
 
-impl Row {
-    fn length(self) -> u8 {
-        match self {
-            Self::Absent => 0,
-            Self::Present(length) | Self::Deleted(length) => length,
-        }
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Owner {
+    B,
+    Impostor,
+}
+
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+enum Feed {
+    #[default]
+    Connected,
+    Notification(Owner),
+    Offline,
+    Snapshot,
+    Replayed,
+}
+
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+enum Record {
+    #[default]
+    Pinned,
+    Denied,
+    Unpinned,
+}
+
+impl Record {
+    fn restrictions(self) -> Vec<RemovedMember> {
+        (self == Self::Denied)
+            .then_some(RemovedMember {
+                id: C.id,
+                public_key: None,
+            })
+            .into_iter()
+            .collect()
     }
 
-    fn merge(self, other: Self) -> Self {
-        if other.length() > self.length() {
-            other
+    fn refuses(self) -> bool {
+        removes_member(&self.restrictions(), C.id, Some(C.public_key))
+    }
+
+    fn deny(&mut self) {
+        // Project the edit back to the single ID. A surviving pin is observable
+        // even if the record also contains the denial.
+        let mut removed = self.restrictions();
+        let mut pins = (*self == Self::Pinned)
+            .then(|| C.clone())
+            .into_iter()
+            .collect();
+        merge(
+            &mut removed,
+            &mut pins,
+            &[RemovedMember {
+                id: C.id,
+                public_key: None,
+            }],
+        );
+        *self = if !pins.is_empty() {
+            Self::Pinned
+        } else if removes_member(&removed, C.id, None) {
+            Self::Denied
         } else {
-            self
-        }
-    }
-
-    /// What `forget_machine`'s delete leaves.
-    fn deleted(self) -> Self {
-        match self {
-            Self::Present(length) => Self::Deleted(length + 1),
-            Self::Absent | Self::Deleted(_) => self,
-        }
-    }
-
-    /// `removed_machines`: a key with no row.
-    fn deleted_evidence(self) -> bool {
-        matches!(self, Self::Deleted(_))
+            Self::Unpinned
+        };
     }
 }
 
-/// Where a Member's observation stands.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-enum Observing {
-    /// It read `row` and has not run `record_removed`.
-    Read { row: Row },
-    /// It recorded what the evidence showed, and has not filtered.
-    Recorded { row: Row },
-    /// The filter accepted S, so the snapshot it returns lists S. The pin commit is next.
-    Accepted,
-}
-
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-struct Member {
-    replica: Row,
-    /// `trusted_machines` holds S.
-    pins: bool,
-    /// `removed_members` holds S.
-    removed: bool,
-    observing: Option<Observing>,
-    /// Ghost: this replica held S's row deleted at some point.
-    saw_deleted: bool,
-    /// Ghost: this Member recorded S removed at some point.
-    ever_removed: bool,
-    /// Ghost: an observation accepted S while this Member held S removed.
-    accepted_removed: bool,
-    /// Ghost: an observation filtered past deletion evidence it had not recorded.
-    filtered_unrecorded: bool,
-    /// Ghost: a Forget ran here.
-    forgot: bool,
-    /// Ghost: `record_removed` found S unlisted with no deletion evidence, and kept it.
-    kept_unlisted: bool,
-}
-
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 struct State {
-    members: [Member; MEMBERS],
+    record: Record,
+    publisher: Publisher,
+    feed: Feed,
     forgets: u8,
-    registers: u8,
-    /// A resent Register passed its check at M1 and has not written.
-    registering: bool,
-    crashed: bool,
-    /// Ghost: some Forget wrote its denial.
-    forgotten: bool,
-    unsigned_sent: bool,
-    forgot_with_authority: bool,
-    refused_unsigned: bool,
-    /// Ghost: a Forget's delete failed.
-    delete_failed: bool,
-    /// Ghost: a Register was refused, and on what.
-    refused_on_denial: bool,
-    refused_on_evidence: bool,
-    refused_at_write: bool,
-    /// Ghost: an observation that read S's row before a Forget answered here accepted S
-    /// after it answered.
-    accepted_in_flight: bool,
+    pending_grant: bool,
+    planned_peer: bool,
+    applied_denied_peer: bool,
+    journal_stale: bool,
+    restarted: bool,
+    stream_open: bool,
+    // History independent of the record under test.
+    committed: bool,
+    unauthorized: bool,
+    accepted_after_commit: bool,
+    refused_offline: bool,
+    rejected_delayed: bool,
+    repaired: bool,
 }
 
-impl State {
-    fn member(&self, at: usize) -> Member {
-        *self.members.get(at).expect("a Member slot")
-    }
-
-    fn member_mut(&mut self, at: usize) -> &mut Member {
-        self.members.get_mut(at).expect("a Member slot")
-    }
-}
-
-fn name(at: usize) -> &'static str {
-    NAMES.get(at).expect("a Member slot")
-}
-
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
-    /// Forget at a Member; `deletes` is whether its replicated delete succeeds.
-    Forget {
-        at: usize,
-        deletes: bool,
-    },
-    UnsignedForget(usize),
-    Gossip {
-        from: usize,
-        to: usize,
-    },
-    Read(usize),
-    Record(usize),
-    Filter(usize),
-    Pin(usize),
-    RegisterCheck,
-    RegisterWrite,
-    Crash(usize),
+    Forget,
+    UnsignedForget,
+    MissingRow,
+    ReadNotification(Owner),
+    ChangePublisher(Publisher),
+    Disconnect,
+    ReadSnapshot,
+    Apply,
+    StaleProfile,
+    PlanPeer,
+    ApplyPeer,
+    ReadGrant,
+    PublishGrant,
+    Register,
+    CrashAndRestart,
 }
 
-/// One change to the code as it ships, each one a guard this model shows is needed.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-enum Mutation {
-    /// `accepts_machine` and `pin_machines` skip `removes_member`.
-    PinIgnoresRemoved,
-    /// The filter checks `removes_member`, but the pin commit does not check it again
-    /// inside the record write: the check runs before the commit, not with it.
-    RemovalCheckedOutsidePin,
-    /// A resent Register skips the local denial and clears it, as the replicated
-    /// tombstone clear did for a forgotten row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fault {
+    AcceptUnsigned,
+    TrustAbsence,
+    TrustForgedOwner,
+    TrustOldRoster,
+    IgnoreEndpointChange,
+    SkipSnapshot,
+    SkipNotification,
+    KeepStream,
+    TrustProfile,
+    ApplyStalePlan,
+    ExposeBeforeReplay,
+    SkipGrantRecheck,
+    TrustStaleGrant,
     RegisterClearsDenial,
-    /// `record_removed` records each trusted Member missing from the snapshot, without
-    /// asking `removed_machines`.
-    RemovalFromAbsence,
-    /// The Register's write trusts its earlier check and inserts over a row its replica
-    /// deleted since, as `registration_upsert` did before it asked `machines__crsql_pks`.
-    RegisterWritesOverDeleted,
-    ForgetServesUnsigned,
+    RequireWaypost,
+    VolatileDenial,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct MemberRemoval {
-    variant: Variant<Mutation>,
-}
+#[derive(Clone, Copy, Debug, Default)]
+struct Removal(Variant<Fault>);
 
-impl MemberRemoval {
-    fn has(self, mutation: Mutation) -> bool {
-        self.variant.proposal() == Some(mutation)
-    }
+const AUTHORITY: &str = "only an approved Forget or a current authenticated publisher can remove";
+const REFUSAL: &str =
+    "a committed denial survives and excludes C from pins, streams and enrollment";
+const WIREGUARD: &str = "no WireGuard application installs C after a committed denial";
+const REPAIR: &str = "applying B's full snapshot repairs a missed denial";
 
-    /// `accepts_machine` for S's row as read, with the record as it stands.
-    fn accepts(self, member: &Member, row: Row) -> bool {
-        matches!(row, Row::Present(_)) && (self.has(Mutation::PinIgnoresRemoved) || !member.removed)
-    }
-
-    fn remove(member: &mut Member) {
-        member.removed = true;
-        member.pins = false;
-        member.ever_removed = true;
-    }
-}
-
-impl Model for MemberRemoval {
+impl Model for Removal {
     type State = State;
     type Action = Action;
 
     fn init_states(&self) -> Vec<State> {
-        let member = |replica| Member {
-            replica,
-            pins: true,
-            removed: false,
-            observing: None,
-            saw_deleted: false,
-            ever_removed: false,
-            accepted_removed: false,
-            filtered_unrecorded: false,
-            forgot: false,
-            kept_unlisted: false,
-        };
         vec![State {
-            members: [
-                member(Row::Present(1)),
-                member(Row::Present(1)),
-                member(Row::Absent),
-            ],
-            forgets: 0,
-            registers: 0,
-            registering: false,
-            crashed: false,
-            forgotten: false,
-            unsigned_sent: false,
-            forgot_with_authority: false,
-            refused_unsigned: false,
-            delete_failed: false,
-            refused_on_denial: false,
-            refused_on_evidence: false,
-            refused_at_write: false,
-            accepted_in_flight: false,
+            stream_open: true,
+            ..State::default()
         }]
     }
 
-    fn actions(&self, state: &State, actions: &mut Vec<Action>) {
-        for at in 0..MEMBERS {
-            let admitted = at == ADMITTER && state.registering;
-            if state.forgets < ATTEMPTS && !admitted {
-                actions.push(Action::Forget { at, deletes: true });
-                actions.push(Action::Forget { at, deletes: false });
-            }
-            if !state.unsigned_sent && !admitted {
-                actions.push(Action::UnsignedForget(at));
-            }
-            for to in 0..MEMBERS {
-                if to != at && state.member(at).replica.length() > state.member(to).replica.length()
-                {
-                    actions.push(Action::Gossip { from: at, to });
-                }
-            }
-            actions.push(match state.member(at).observing {
-                None => Action::Read(at),
-                Some(Observing::Read { .. }) => Action::Record(at),
-                Some(Observing::Recorded { .. }) => Action::Filter(at),
-                Some(Observing::Accepted) => Action::Pin(at),
-            });
-            if !state.crashed && (state.member(at).observing.is_some() || admitted) {
-                actions.push(Action::Crash(at));
-            }
+    fn actions(&self, s: &State, actions: &mut Vec<Action>) {
+        use Action::*;
+        actions.extend([UnsignedForget, MissingRow, StaleProfile, Register]);
+        if s.planned_peer {
+            actions.push(ApplyPeer);
+        } else if s.record == Record::Pinned {
+            actions.push(PlanPeer);
         }
-        if state.registering {
-            actions.push(Action::RegisterWrite);
-        } else if state.registers < ATTEMPTS {
-            actions.push(Action::RegisterCheck);
+        if s.forgets < 2 {
+            actions.push(Forget);
         }
+        if !s.restarted {
+            actions.push(CrashAndRestart);
+        }
+        if s.publisher == Publisher::Pinned {
+            actions.extend([
+                ChangePublisher(Publisher::Removed),
+                ChangePublisher(Publisher::EndpointChanged),
+            ]);
+        }
+        match s.feed {
+            Feed::Connected | Feed::Notification(_) => actions.push(Disconnect),
+            Feed::Offline => actions.push(ReadSnapshot),
+            Feed::Snapshot | Feed::Replayed => {}
+        }
+        if s.feed == Feed::Connected && s.publisher == Publisher::Pinned {
+            actions.extend([
+                ReadNotification(Owner::B),
+                ReadNotification(Owner::Impostor),
+            ]);
+        }
+        if matches!(s.feed, Feed::Notification(_) | Feed::Snapshot) {
+            actions.push(Apply);
+        }
+        actions.push(if s.pending_grant {
+            PublishGrant
+        } else {
+            ReadGrant
+        });
     }
 
     fn next_state(&self, last: &State, action: Action) -> Option<State> {
-        let mut state = last.clone();
+        use Action::*;
+        use Fault::*;
+        let mut s = *last;
+        let fault = self.0.proposal();
+        let mut commit = false;
         match action {
-            Action::Forget { at, deletes } => {
-                state.forgets += 1;
-                state.forgotten = true;
-                state.forgot_with_authority = true;
-                let member = state.member_mut(at);
-                Self::remove(member);
-                member.forgot = true;
-                if deletes {
-                    member.replica = member.replica.deleted();
+            Forget => {
+                s.forgets += 1;
+                commit = true;
+            }
+            UnsignedForget => commit = fault == Some(AcceptUnsigned),
+            MissingRow => commit = fault == Some(TrustAbsence),
+            ChangePublisher(publisher) => s.publisher = publisher,
+            Disconnect => s.feed = Feed::Offline,
+            ReadNotification(owner) => s.feed = Feed::Notification(owner),
+            ReadSnapshot => s.feed = Feed::Snapshot,
+            Apply => {
+                let authenticated = s.feed != Feed::Notification(Owner::Impostor);
+                let snapshot = s.feed == Feed::Snapshot;
+                s.feed = if snapshot {
+                    Feed::Replayed
                 } else {
-                    state.delete_failed = true;
-                }
-            }
-            Action::UnsignedForget(at) => {
-                state.unsigned_sent = true;
-                if self.has(Mutation::ForgetServesUnsigned) {
-                    state.forgotten = true;
-                    let member = state.member_mut(at);
-                    Self::remove(member);
-                    member.forgot = true;
-                    member.replica = member.replica.deleted();
+                    Feed::Connected
+                };
+                let current = s.publisher == Publisher::Pinned;
+                let cached = !snapshot
+                    && (fault == Some(TrustOldRoster)
+                        || (fault == Some(IgnoreEndpointChange)
+                            && s.publisher == Publisher::EndpointChanged));
+                let skip = if snapshot {
+                    SkipSnapshot
                 } else {
-                    state.refused_unsigned = true;
+                    SkipNotification
+                };
+                commit = (authenticated || fault == Some(TrustForgedOwner))
+                    && (current || cached)
+                    && fault != Some(skip);
+                s.repaired |= snapshot && commit && !last.committed;
+                s.rejected_delayed |= !snapshot && authenticated && !current && !commit;
+            }
+            StaleProfile => {
+                if s.record == Record::Pinned || fault == Some(TrustProfile) {
+                    s.accepted_after_commit |= s.committed;
                 }
             }
-            Action::Gossip { from, to } => {
-                let row = state.member(from).replica;
-                let member = state.member_mut(to);
-                member.replica = member.replica.merge(row);
+            PlanPeer => s.planned_peer = true,
+            ApplyPeer => {
+                s.planned_peer = false;
+                if !s.record.refuses() || fault == Some(ApplyStalePlan) {
+                    s.applied_denied_peer |= s.committed;
+                }
             }
-            Action::Read(at) => {
-                let member = state.member_mut(at);
-                member.observing = Some(Observing::Read {
-                    row: member.replica,
-                });
+            ReadGrant => {
+                if !s.record.refuses() || fault == Some(TrustStaleGrant) {
+                    s.pending_grant = true;
+                    s.accepted_after_commit |= s.committed;
+                }
             }
-            Action::Record(at) => {
-                let member = state.member_mut(at);
-                let Some(Observing::Read { row }) = member.observing else {
-                    return None;
-                };
-                let unlisted = member.pins && !matches!(row, Row::Present(_));
-                let evidence = if self.has(Mutation::RemovalFromAbsence) {
-                    unlisted
+            PublishGrant => {
+                s.pending_grant = false;
+                let active = (s.publisher == Publisher::Pinned).then_some(&*ENTRY);
+                if permits_grant(
+                    &ENTRY,
+                    &C,
+                    active.map_or(&[], std::slice::from_ref),
+                    &s.record.restrictions(),
+                ) || fault == Some(SkipGrantRecheck)
+                {
+                    s.record = Record::Pinned;
+                }
+            }
+            Register => {
+                if fault == Some(RegisterClearsDenial) {
+                    s.record = Record::Pinned;
+                }
+                if s.record.refuses() && !(s.feed == Feed::Offline && fault == Some(RequireWaypost))
+                {
+                    s.refused_offline |= s.feed == Feed::Offline;
                 } else {
-                    unlisted && member.replica.deleted_evidence()
-                };
-                if evidence {
-                    Self::remove(member);
-                } else if unlisted {
-                    member.kept_unlisted = true;
-                }
-                member.observing = Some(Observing::Recorded { row });
-            }
-            Action::Filter(at) => {
-                let member = state.member_mut(at);
-                let Some(Observing::Recorded { row }) = member.observing else {
-                    return None;
-                };
-                if row.deleted_evidence() && !member.removed && member.pins {
-                    member.filtered_unrecorded = true;
-                }
-                member.observing = if self.accepts(member, row) {
-                    if member.removed {
-                        member.accepted_removed = true;
-                    }
-                    Some(Observing::Accepted)
-                } else {
-                    None
-                };
-            }
-            Action::Pin(at) => {
-                let recheck = !self.has(Mutation::RemovalCheckedOutsidePin);
-                if state.member(at).removed {
-                    state.accepted_in_flight = true;
-                }
-                let member = state.member_mut(at);
-                if !recheck || self.accepts(member, Row::Present(1)) {
-                    member.pins = true;
-                }
-                member.observing = None;
-            }
-            Action::RegisterCheck => {
-                state.registers += 1;
-                let clears = self.has(Mutation::RegisterClearsDenial);
-                let member = state.member_mut(ADMITTER);
-                if member.removed && !clears {
-                    state.refused_on_denial = true;
-                } else {
-                    if clears {
-                        member.removed = false;
-                    }
-                    let evidence = member.replica.deleted_evidence();
-                    if evidence {
-                        Self::remove(member);
-                    }
-                    state.refused_on_evidence |= evidence;
-                    state.registering = !evidence;
+                    s.accepted_after_commit |= s.committed;
                 }
             }
-            Action::RegisterWrite => {
-                state.registering = false;
-                let over_deleted = self.has(Mutation::RegisterWritesOverDeleted);
-                let member = state.member_mut(ADMITTER);
-                member.replica = match member.replica {
-                    Row::Absent => Row::Present(1),
-                    Row::Deleted(length) if over_deleted => Row::Present(length + 1),
-                    row @ (Row::Present(_) | Row::Deleted(_)) => row,
-                };
-                if member.replica.deleted_evidence() {
-                    Self::remove(member);
-                    state.refused_at_write = true;
+            CrashAndRestart => {
+                s.restarted = true;
+                s.planned_peer = false;
+                // Offline Forget leaves the old journal intact. Replaying
+                // denials must precede even the first WireGuard application.
+                if s.journal_stale && (fault == Some(ExposeBeforeReplay) || !s.record.refuses()) {
+                    s.applied_denied_peer |= s.committed;
                 }
-            }
-            Action::Crash(at) => {
-                state.crashed = true;
-                state.member_mut(at).observing = None;
-                if at == ADMITTER {
-                    state.registering = false;
+                s.journal_stale = false;
+                s.stream_open = false;
+                s.pending_grant = false;
+                s.feed = Feed::Offline;
+                if fault == Some(VolatileDenial) && s.record == Record::Denied {
+                    s.record = Record::Unpinned;
                 }
             }
         }
-        for member in &mut state.members {
-            member.saw_deleted |= member.replica.deleted_evidence();
+        let authorized = action == Forget
+            || (action == Apply
+                && last.publisher == Publisher::Pinned
+                && matches!(last.feed, Feed::Snapshot | Feed::Notification(Owner::B)));
+        s.committed |= authorized;
+        if commit {
+            s.unauthorized |= !authorized;
+            s.journal_stale |= !s.record.refuses() && s.feed == Feed::Offline;
+            s.record.deny();
+            if fault != Some(KeepStream) {
+                s.stream_open = false;
+            }
         }
-        Some(state)
+        (s != *last).then_some(s)
     }
 
     fn properties(&self) -> Vec<Property<Self>> {
         vec![
-            Property::always(REMOVED_STAYS_OUT, |_, state: &State| {
-                state.members.iter().all(|member| {
-                    !member.ever_removed
-                        || (member.removed && !member.pins && !member.accepted_removed)
-                })
+            Property::always(AUTHORITY, |_, s: &State| !s.unauthorized),
+            Property::always(REFUSAL, |_, s: &State| {
+                !s.committed || (s.record.refuses() && !s.stream_open && !s.accepted_after_commit)
             }),
-            Property::always(ONLY_A_FORGET_REMOVES, |_, state: &State| {
-                state.forgotten || state.members.iter().all(|member| !member.removed)
-            }),
-            Property::always(ONLY_A_PERSON_REMOVES, |_, state: &State| {
-                state.forgot_with_authority
-                    || state
-                        .members
-                        .iter()
-                        .all(|member| !member.removed && !member.replica.deleted_evidence())
+            Property::always(WIREGUARD, |_, s: &State| !s.applied_denied_peer),
+            Property::always(REPAIR, |_, s: &State| {
+                s.feed != Feed::Replayed || s.publisher != Publisher::Pinned || s.record.refuses()
             }),
             Property::sometimes(
-                "a Member refuses Cloud's Forget that carries no approval, and still trusts S",
-                |_, state: &State| {
-                    state.refused_unsigned && state.members.iter().all(|member| !member.removed)
+                "B lost eligibility between read and commit",
+                |_, s: &State| s.rejected_delayed && !s.committed,
+            ),
+            Property::sometimes(
+                "B's notification alone closes the stream",
+                |_, s: &State| {
+                    s.feed == Feed::Connected
+                        && s.forgets == 0
+                        && !s.restarted
+                        && s.record.refuses()
+                        && !s.stream_open
                 },
             ),
-            Property::always(EVIDENCE_RECORDED_FIRST, |_, state: &State| {
-                state
-                    .members
-                    .iter()
-                    .all(|member| !member.filtered_unrecorded)
+            Property::sometimes("only the snapshot supplied the denial", |_, s: &State| {
+                s.repaired && s.record.refuses()
             }),
-            Property::always(DELETED_STAYS_DELETED, |_, state: &State| {
-                state
-                    .members
-                    .iter()
-                    .all(|member| !member.saw_deleted || !matches!(member.replica, Row::Present(_)))
+            Property::sometimes("Register refused while disconnected", |_, s: &State| {
+                s.refused_offline
             }),
-            Property::sometimes(
-                "after a Forget's delete failed, a Forget run again deletes the row",
-                |_, state: &State| {
-                    state.delete_failed
-                        && state
-                            .members
-                            .iter()
-                            .any(|member| member.replica.deleted_evidence())
-                },
-            ),
-            Property::sometimes(
-                "a Register resent to the admitter is refused on the denial its Forget left",
-                |_, state: &State| state.refused_on_denial,
-            ),
-            Property::sometimes(
-                "a Register resent to the admitter after a Forget elsewhere is refused on the deletion evidence",
-                |_, state: &State| state.refused_on_evidence && !state.member(ADMITTER).forgot,
-            ),
-            Property::sometimes(
-                "a Register that passed its check is refused at its write by a delete gossiped in between",
-                |_, state: &State| state.refused_at_write,
-            ),
-            Property::sometimes(
-                "a Member that never ran Forget records S removed from deletion evidence",
-                |_, state: &State| {
-                    state.members[1..]
-                        .iter()
-                        .any(|member| member.removed && !member.forgot)
-                },
-            ),
-            Property::sometimes(
-                "an observation that filtered before Forget answered reaches its pin commit after",
-                |_, state: &State| state.accepted_in_flight,
-            ),
-            Property::sometimes(
-                "a Member whose replica never held S's row observes and keeps trusting S",
-                |_, state: &State| state.member(2).kept_unlisted,
-            ),
+            Property::sometimes("Forget repeats with a grant in flight", |_, s: &State| {
+                s.forgets == 2 && s.pending_grant
+            }),
         ]
     }
 }
 
-const REMOVED_STAYS_OUT: &str =
-    "a Member that recorded S removed keeps it removed and never pins or accepts S again";
-const ONLY_A_FORGET_REMOVES: &str = "no Member records S removed unless S was forgotten";
-const ONLY_A_PERSON_REMOVES: &str =
-    "no Member records S removed or deletes S's row unless a person approved S's removal";
-const EVIDENCE_RECORDED_FIRST: &str =
-    "a Member that read deletion evidence records it before its observation filters";
-const DELETED_STAYS_DELETED: &str = "a replica that held S's row deleted never holds S's row again";
-
-fn story(path: &[(State, Option<Action>)]) -> String {
-    let mut story = String::new();
-    let mut led_by: Option<Action> = None;
-    for (n, (state, action)) in path.iter().enumerate() {
-        let what = led_by.map_or_else(|| "start".to_owned(), reads_as);
-        led_by = *action;
-        let _ = writeln!(story, "{n:2}. {what}");
-        for (name, member) in NAMES.iter().zip(&state.members) {
-            let _ = writeln!(
-                story,
-                "    {name}: row={:?} pins={} removed={} observing={:?}",
-                member.replica, member.pins, member.removed, member.observing,
-            );
-        }
-    }
-    story
-}
-
-fn reads_as(action: Action) -> String {
-    match action {
-        Action::Forget { at, deletes } => format!(
-            "{}: Forget writes its denial (remove_members), then forget_machine's delete {}",
-            name(at),
-            if deletes { "succeeds" } else { "fails" }
-        ),
-        Action::UnsignedForget(at) => format!(
-            "{}: Cloud's Forget arrives with no approval, and admit_removal weighs it",
-            name(at)
-        ),
-        Action::Gossip { from, to } => {
-            format!("gossip: {} merges {}'s row", name(to), name(from))
-        }
-        Action::Read(at) => format!("{}: machines() reads S's row", name(at)),
-        Action::Record(at) => format!(
-            "{}: record_removed asks removed_machines and records what it shows",
-            name(at)
-        ),
-        Action::Filter(at) => format!("{}: accepts_machine filters the snapshot", name(at)),
-        Action::Pin(at) => format!("{}: pin_machines commits", name(at)),
-        Action::RegisterCheck => format!(
-            "{}: a resent Register checks the denial and the deletion evidence",
-            name(ADMITTER)
-        ),
-        Action::RegisterWrite => format!("{}: the resent Register writes S's row", name(ADMITTER)),
-        Action::Crash(at) => format!("{}: crashes; the record stays", name(at)),
+impl Narrated for Removal {
+    fn story(&self, path: &[(State, Option<Action>)]) -> String {
+        path.iter()
+            .filter_map(|(_, action)| action.map(|a| format!("{a:?}")))
+            .collect::<Vec<_>>()
+            .join(" -> ")
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::harness::{Narrated, breaks, check, last};
-    use stateright::Checker;
+#[test]
+fn removal_survives_delayed_work_and_restart() {
+    let model = Removal::default();
+    let checker = harness::check(model);
+    println!(
+        "member_removal: {} states, maximum depth {}",
+        checker.unique_state_count(),
+        checker.max_depth()
+    );
+    checker.assert_properties();
 
-    impl Narrated for MemberRemoval {
+    use Action::*;
+    let path = harness::follow(
+        model,
+        &[
+            PlanPeer,
+            ReadGrant,
+            Disconnect,
+            ReadSnapshot,
+            Apply,
+            PublishGrant,
+            ApplyPeer,
+            CrashAndRestart,
+            Register,
+        ],
+    );
+    let end = harness::last(&path);
+    assert!(end.refused_offline && end.record.refuses());
+}
+
+#[test]
+fn broken_guards_have_counterexamples() {
+    use Fault::*;
+    for (fault, property) in [
+        (AcceptUnsigned, AUTHORITY),
+        (TrustAbsence, AUTHORITY),
+        (TrustForgedOwner, AUTHORITY),
+        (TrustOldRoster, AUTHORITY),
+        (IgnoreEndpointChange, AUTHORITY),
+        (SkipSnapshot, REPAIR),
+        (SkipNotification, REFUSAL),
+        (KeepStream, REFUSAL),
+        (TrustProfile, REFUSAL),
+        (ApplyStalePlan, WIREGUARD),
+        (ExposeBeforeReplay, WIREGUARD),
+        (SkipGrantRecheck, REFUSAL),
+        (TrustStaleGrant, REFUSAL),
+        (RegisterClearsDenial, REFUSAL),
+        (RequireWaypost, REFUSAL),
+        (VolatileDenial, REFUSAL),
+    ] {
+        harness::breaks(Removal(Variant::Proposed(fault)), property);
+    }
+}
+
+mod volume_source {
+    //! LocalMachineStore::volume_source_disconnect watches the Machine record
+    //! and Waypost journal. Read abstracts their combined membership view.
+    //! One permanent withdrawal and at most one unrelated edit can share a
+    //! wake. Assume a wake after commit, omitting the periodic reread that
+    //! covers SQLite waking the plugin before a commit becomes visible.
+    //!
+    //! Stop::watch_source polls the watch first. The pull can stall in open_stream
+    //! or in receive_opened with a child. Assume pending wakes are delivered, local
+    //! work runs and the child exits on cancellation. No network progress, timeout
+    //! or restart helps. Successful transfers and retries belong to volume_marks.
+
+    use super::{Checker, Model, Narrated, Property, Record, Variant, harness};
+
+    #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+    enum Phase {
+        #[default]
+        Unarmed,
+        Reading,
+        LateArm,
+        Waiting,
+        Cancelling,
+        Idle,
+    }
+
+    #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+    enum Withdrawal {
+        Forget,
+        DropPin,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+    struct State {
+        withdrawal: Option<Withdrawal>,
+        phase: Phase,
+        pending: bool,
+        unrelated_edit: bool,
+        child_alive: bool,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Action {
+        Withdraw(Withdrawal),
+        EditOtherPeer,
+        Arm,
+        Read,
+        SpawnChild,
+        Wake,
+        Reap,
+        ReportIdle,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Fault {
+        ArmAfterRead,
+        SkipFirstRead,
+        SkipReread,
+        CancelOnAnyWake,
+        IgnoreStopDuringPump,
+        ReleaseBeforeReap,
+    }
+
+    #[derive(Clone, Copy, Debug, Default)]
+    struct Pull(Variant<Fault>);
+
+    const STRANDED: &str = "a withdrawn source never leaves a pull waiting for another edit";
+    const SURVIVOR: &str = "an unrelated edit keeps the pull running";
+    const BUSY: &str = "a live child keeps the volume busy";
+
+    impl Model for Pull {
+        type State = State;
+        type Action = Action;
+
+        fn init_states(&self) -> Vec<State> {
+            vec![State::default()]
+        }
+
+        fn actions(&self, s: &State, actions: &mut Vec<Action>) {
+            use Action::*;
+            use Phase::*;
+            let fault = self.0.proposal();
+            if s.withdrawal.is_none() {
+                actions.extend([Withdraw(Withdrawal::Forget), Withdraw(Withdrawal::DropPin)]);
+            }
+            if !s.unrelated_edit {
+                actions.push(EditOtherPeer);
+            }
+            match s.phase {
+                Unarmed if fault == Some(Fault::ArmAfterRead) => actions.push(Read),
+                Unarmed | LateArm => actions.push(Arm),
+                Reading => actions.push(Read),
+                Waiting => {
+                    if s.pending {
+                        actions.push(Wake);
+                    }
+                    if !s.child_alive {
+                        actions.push(SpawnChild);
+                    }
+                }
+                Cancelling if s.child_alive && fault != Some(Fault::ReleaseBeforeReap) => {
+                    actions.push(Reap);
+                }
+                Cancelling => actions.push(ReportIdle),
+                Idle => {}
+            }
+        }
+
+        fn next_state(&self, last: &State, action: Action) -> Option<State> {
+            use Action::*;
+            use Fault::*;
+            use Phase::*;
+            let mut s = *last;
+            let fault = self.0.proposal();
+            if matches!(action, Withdraw(_) | EditOtherPeer) && matches!(s.phase, Reading | Waiting)
+            {
+                s.pending = true;
+            }
+            match action {
+                Withdraw(loss) => s.withdrawal = Some(loss),
+                EditOtherPeer => s.unrelated_edit = true,
+                Arm => {
+                    s.phase = if s.phase == LateArm || fault == Some(SkipFirstRead) {
+                        Waiting
+                    } else {
+                        Reading
+                    };
+                }
+                Read => {
+                    let mut record = Record::Pinned;
+                    match s.withdrawal {
+                        Some(Withdrawal::Forget) => record.deny(),
+                        Some(Withdrawal::DropPin) => record = Record::Unpinned,
+                        None => {}
+                    }
+                    let ignores_stop = s.child_alive && fault == Some(IgnoreStopDuringPump);
+                    s.phase = if record != Record::Pinned && !ignores_stop {
+                        Cancelling
+                    } else if s.phase == Unarmed {
+                        LateArm
+                    } else {
+                        Waiting
+                    };
+                }
+                SpawnChild => s.child_alive = true,
+                Wake => {
+                    s.pending = false;
+                    s.phase = match fault {
+                        Some(SkipReread) => Waiting,
+                        Some(CancelOnAnyWake) => Cancelling,
+                        _ => Reading,
+                    };
+                }
+                Reap => s.child_alive = false,
+                ReportIdle => s.phase = Idle,
+            }
+            Some(s)
+        }
+
+        fn properties(&self) -> Vec<Property<Self>> {
+            use Phase::*;
+            vec![
+                Property::always(STRANDED, |_, s: &State| {
+                    s.withdrawal.is_none() || s.phase != Waiting || s.pending
+                }),
+                Property::always(SURVIVOR, |_, s: &State| {
+                    s.withdrawal.is_some() || !matches!(s.phase, Cancelling | Idle)
+                }),
+                Property::always(BUSY, |_, s: &State| !s.child_alive || s.phase != Idle),
+                Property::eventually("the stalled receive becomes idle", |_, s: &State| {
+                    s.phase == Idle
+                }),
+            ]
+        }
+    }
+
+    impl Narrated for Pull {
         fn story(&self, path: &[(State, Option<Action>)]) -> String {
-            story(path)
+            path.iter()
+                .filter_map(|(_, action)| action.map(|a| format!("{a:?}")))
+                .collect::<Vec<_>>()
+                .join(" -> ")
         }
     }
 
-    fn mutated(mutation: Mutation) -> MemberRemoval {
-        MemberRemoval {
-            variant: Variant::Proposed(mutation),
-        }
-    }
-
-    /// Every interleaving of Forget, its failed delete and its rerun, gossip, each
-    /// Member's observation, a resent Register and a crash keeps every property, and
-    /// every `sometimes` is reached.
     #[test]
-    fn a_removed_server_stays_out_on_every_member_that_recorded_it() {
-        let checker = check(MemberRemoval {
-            variant: Variant::Shipped,
-        });
-        println!("as shipped: {} states", checker.unique_state_count());
+    fn withdrawal_stops_a_stalled_pull() {
+        let model = Pull::default();
+        let checker = harness::check(model);
+        println!(
+            "volume_source: {} states, maximum depth {}",
+            checker.unique_state_count(),
+            checker.max_depth()
+        );
         checker.assert_properties();
-    }
 
-    /// Without the removed check in the filter and the pin, a Member whose Forget's delete
-    /// failed still reads S's row, and pins S again.
-    #[test]
-    fn the_pin_needs_the_removed_filter() {
-        let path = breaks(mutated(Mutation::PinIgnoresRemoved), REMOVED_STAYS_OUT);
-        assert!(last(&path).members.iter().any(|member| member.ever_removed));
-    }
-
-    /// With the removed check made before the pin commits instead of inside it, an
-    /// observation that filtered before a Forget answered pins S after it.
-    #[test]
-    fn the_pin_commit_checks_removal_itself() {
-        let path = breaks(
-            mutated(Mutation::RemovalCheckedOutsidePin),
-            REMOVED_STAYS_OUT,
+        use Action::*;
+        let path = harness::follow(
+            model,
+            &[
+                Arm,
+                Read,
+                SpawnChild,
+                EditOtherPeer,
+                Withdraw(Withdrawal::Forget),
+                Wake,
+                Read,
+                Reap,
+                ReportIdle,
+            ],
         );
-        let end = last(&path);
-        assert!(
-            end.members
-                .iter()
-                .any(|member| member.removed && member.pins)
-        );
-    }
-
-    /// A Register that clears the denial, as the tombstone clear did, lets the admitter
-    /// list and pin S again after a Forget whose delete failed.
-    #[test]
-    fn a_register_never_clears_a_denial() {
-        breaks(mutated(Mutation::RegisterClearsDenial), REMOVED_STAYS_OUT);
-    }
-
-    /// A Register whose write trusts its check brings S's row back over a delete that
-    /// gossiped into M1 between the two, and the row outlives the delete everywhere.
-    #[test]
-    fn a_register_writes_no_row_over_a_delete_that_landed_after_its_check() {
-        breaks(
-            mutated(Mutation::RegisterWritesOverDeleted),
-            DELETED_STAYS_DELETED,
-        );
+        assert_eq!(harness::last(&path).phase, Phase::Idle);
     }
 
     #[test]
-    fn a_forget_from_cloud_needs_a_persons_approval() {
-        let path = breaks(
-            mutated(Mutation::ForgetServesUnsigned),
-            ONLY_A_PERSON_REMOVES,
-        );
-        assert!(!last(&path).forgot_with_authority);
-    }
-
-    /// Recording removal from a missing row removes S on M3, which joined before S's row
-    /// reached it, though nobody forgot S.
-    #[test]
-    fn removal_is_never_recorded_from_absence() {
-        let path = breaks(mutated(Mutation::RemovalFromAbsence), ONLY_A_FORGET_REMOVES);
-        assert!(last(&path).members[2].removed);
+    fn broken_source_watches_have_counterexamples() {
+        use Fault::*;
+        for (fault, property) in [
+            (ArmAfterRead, STRANDED),
+            (SkipFirstRead, STRANDED),
+            (SkipReread, STRANDED),
+            (CancelOnAnyWake, SURVIVOR),
+            (IgnoreStopDuringPump, STRANDED),
+            (ReleaseBeforeReap, BUSY),
+        ] {
+            harness::breaks(Pull(Variant::Proposed(fault)), property);
+        }
     }
 }

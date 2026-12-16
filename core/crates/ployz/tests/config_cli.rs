@@ -1022,6 +1022,7 @@ fn cloud_server() -> ployz_core::Machine {
         name: ployz_core::MachineName::parse("web-1").unwrap(),
         subnet: "10.210.1.0/24".parse().unwrap(),
         public_key: ployz_core::WireGuardPublicKey([1; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         advertised_endpoints: Vec::new(),
         runtime: Default::default(),
@@ -2215,16 +2216,13 @@ fn status_keeps_a_down_server_past_a_slow_first_use_and_routes_read() {
         .args(["--json", "status"])
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
     let status: Value = result_of(&output.stdout);
-    // web-2 lists no daemon version, so it hasn't joined and holds no copies.
     assert_eq!(
         status["attention"],
         json!([{
-            "reason": "machine_joining",
-            "message": "Hasn't joined and may still be joining. Once that Server is deleted or \
-                        won't join, take it out with \
-                        `ployz server forget cccccccccccccccccccccccccccccccc`.",
+            "reason": "machine_down",
+            "message": "Down. Its copies serve again once it's back.",
             "machine": "web-2",
         }]),
         "{status}"

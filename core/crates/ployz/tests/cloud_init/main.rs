@@ -197,11 +197,9 @@ async fn add_through_cloud_at(
 }
 
 #[tokio::test]
-async fn a_registration_with_an_incompatible_peer_never_reaches_the_joiner() {
+async fn an_incompatible_assignment_never_reaches_the_joiner() {
     let mut registration = registration();
-    let mut founder = founder_machine();
-    founder.runtime.daemon_version = "0.4.0".into();
-    registration.visible_peers.push(founder);
+    registration.assigned_machine.runtime.daemon_version = "0.4.0".into();
     let enroll = EnrollListen::start(json!({
         "kind": "join", "storage": "none", "pairing": { "secret": PAIRING },
         "registration": registration,
@@ -219,6 +217,30 @@ async fn a_registration_with_an_incompatible_peer_never_reaches_the_joiner() {
 }
 
 #[tokio::test]
+async fn a_participant_refuses_another_clusters_approval_for_the_same_identity() {
+    let mut registration = approved_registration();
+    registration.sealing_key = Some(ployz_core::SealedSealingKey::from_bytes(vec![7; 80]));
+    let enroll = EnrollListen::start(json!({
+        "kind": "join", "storage": "none", "pairing": { "secret": PAIRING },
+        "registration": registration,
+    }))
+    .await;
+    registration.assigned_machine.join_approval = None;
+    registration.assigned_machine.runtime.sealing = Some(ployz_core::Sealing::Held {
+        public_key: ployz_core::SealingPublicKey::from_bytes([4; 32]),
+    });
+    let daemon = JoinDaemon::new(registration).participating();
+    let output = add_through_cloud(daemon.clone(), &enroll).await;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("belongs to another Cluster"), "{stderr}");
+    assert!(!stderr.contains("server forget"), "{stderr}");
+    assert_eq!(daemon.reset_count(), 0);
+    assert_eq!(daemon.join_attempts(), 0);
+    assert!(enroll.publications().is_empty());
+}
+
+#[tokio::test]
 async fn an_approved_join_relays_the_joiners_confirmation_through_cloud() {
     let registration = approved_registration();
     let join = json!({
@@ -227,32 +249,38 @@ async fn an_approved_join_relays_the_joiners_confirmation_through_cloud() {
         "pairing": { "secret": PAIRING },
         "registration": registration,
     });
-    let enroll = EnrollListen::script([join.clone(), join]).await;
-    let output = add_through_cloud(JoinDaemon::new(registration), &enroll).await;
-    assert!(
-        output.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let confirmations = enroll
-        .posts()
-        .into_iter()
-        .map(|post| post.get("joinConfirmation").cloned())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        confirmations,
-        [None, Some(json!(JOIN_CONFIRMATION.to_string()))],
-        "the identity, then the identity with the confirmation"
-    );
-    assert_eq!(
-        enroll.paths().get(..2),
-        Some(["/api/enroll".to_owned(), "/api/enroll".to_owned()].as_slice())
-    );
+    let admitting = json!(founder_machine().id);
+    for (daemon, first_route) in [
+        (JoinDaemon::new(registration.clone()), None),
+        (JoinDaemon::new(registration).joining(), Some(&admitting)),
+    ] {
+        let enroll = EnrollListen::script([join.clone(), join.clone()]).await;
+        let output = add_through_cloud(daemon, &enroll).await;
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let posts = enroll.posts();
+        let [first, second, ..] = posts.as_slice() else {
+            panic!("expected enrollment and confirmation posts");
+        };
+        assert_eq!(first.get("admittingMachineId"), first_route);
+        assert!(first.get("joinConfirmation").is_none());
+        assert_eq!(second.get("admittingMachineId"), Some(&admitting));
+        assert_eq!(
+            second.get("joinConfirmation"),
+            Some(&json!(JOIN_CONFIRMATION.to_string()))
+        );
+        assert_eq!(
+            enroll.paths().get(..2),
+            Some(["/api/enroll".to_owned(), "/api/enroll".to_owned()].as_slice())
+        );
+    }
 }
 
-/// The joiner's daemon restarts after it enrolls, which closes the connection that
-/// enrolled it. The restrictions its confirmation was answered with still reach it, over a
-/// new connection, and the join finishes.
+/// A joiner that restarts while awaiting confirmation still receives its
+/// restrictions over a new connection and finishes joining.
 #[tokio::test]
 async fn an_approved_join_hands_over_its_restrictions_after_the_joiners_restart() {
     let registration = approved_registration();
@@ -406,7 +434,6 @@ async fn cloud_founder_advertises_and_pins_the_chosen_public_ip() {
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder,
-        visible_peers: Vec::new(),
         target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
@@ -500,7 +527,9 @@ async fn cloud_zfs_rejects_a_remote_machine_before_join() {
 /// user for a new token before resetting anything.
 #[tokio::test]
 async fn a_forgotten_server_is_refused_and_told_to_make_a_new_token() {
-    let registration = registration();
+    let mut registration = registration();
+    registration.assigned_machine.runtime.daemon_version = env!("CARGO_PKG_VERSION").into();
+    registration.sealing_key = Some(ployz_core::SealedSealingKey::from_bytes(vec![7; 80]));
     let enroll = EnrollListen::start(json!({
         "kind": "join",
         "storage": "none",
@@ -624,7 +653,6 @@ async fn cloud_init_initialize_participates() {
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder,
-        visible_peers: Vec::new(),
         target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
@@ -885,7 +913,6 @@ async fn initialized_machine_yes_refuses_reset_without_explicit_reset() {
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder.clone(),
-        visible_peers: Vec::new(),
         target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
@@ -944,7 +971,6 @@ async fn rerun_on_the_founded_machine_does_not_claim_to_found_it() {
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder.clone(),
-        visible_peers: Vec::new(),
         target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
@@ -1011,7 +1037,6 @@ async fn invalid_cluster_network_does_not_reset_an_initialized_machine() {
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder.clone(),
-        visible_peers: Vec::new(),
         target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
@@ -1133,7 +1158,7 @@ async fn reset_enroll_posts_the_rotated_public_key() {
     assert_eq!(posted.len(), 1);
     assert_eq!(
         posted.first().and_then(|post| post.get("publicKey")),
-        Some(&json!(daemon.public_key().to_string()))
+        Some(&json!(daemon.public_key()))
     );
     assert_eq!(
         daemon
@@ -1202,17 +1227,11 @@ async fn reset_enroll_does_not_occupy_the_name_with_the_pre_reset_key() {
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
-    let posted: Vec<String> = enroll
-        .posts()
-        .iter()
-        .map(|post| {
-            post.get("publicKey")
-                .and_then(serde_json::Value::as_str)
-                .unwrap()
-                .to_owned()
-        })
-        .collect();
-    assert_eq!(posted, [daemon.public_key().to_string()]);
+    let posted = enroll.posts();
+    let [post] = posted.as_slice() else {
+        panic!("expected exactly one enrollment post");
+    };
+    assert_eq!(post.get("publicKey"), Some(&json!(daemon.public_key())));
     assert_eq!(
         daemon
             .join_request()
@@ -1229,8 +1248,7 @@ async fn a_server_that_never_answers_does_not_hold_up_the_join() {
     let mut unreachable = founder.clone();
     unreachable.id = ployz_core::MachineId::parse("d".repeat(32)).unwrap();
     unreachable.name = ployz_core::MachineName::parse("unreachable").unwrap();
-    let mut registration = registration();
-    registration.visible_peers = vec![founder.clone(), unreachable.clone()];
+    let registration = registration();
     let pairing = json!({ "secret": PAIRING });
     let enroll = EnrollListen::start(json!({
         "kind": "join",
@@ -1240,6 +1258,7 @@ async fn a_server_that_never_answers_does_not_hold_up_the_join() {
     }))
     .await;
     let daemon = JoinDaemon::new(registration)
+        .with_peers(vec![founder.clone(), unreachable.clone()])
         .with_containers(vec![ingress_on(&founder)])
         .fail_list_on(unreachable.id);
     let machine_addr = serve_machine(daemon.clone()).await;
@@ -1282,7 +1301,6 @@ async fn join_ingress_rejection_is_durable_and_skips_a_user_global() {
     let founder = founder_machine();
     let mut registration = registration();
     registration.assigned_machine.accepts_ingress = false;
-    registration.visible_peers = vec![founder.clone()];
     let pairing = json!({ "secret": PAIRING });
     let enroll = EnrollListen::start(json!({
         "kind": "join",
@@ -1291,10 +1309,12 @@ async fn join_ingress_rejection_is_durable_and_skips_a_user_global() {
         "registration": registration,
     }))
     .await;
-    let daemon = JoinDaemon::new(registration).with_containers(vec![
-        ingress_on(&founder),
-        global_on(&founder, "app", "api"),
-    ]);
+    let daemon = JoinDaemon::new(registration)
+        .with_peers(vec![founder.clone()])
+        .with_containers(vec![
+            ingress_on(&founder),
+            global_on(&founder, "app", "api"),
+        ]);
     let machine_addr = serve_machine(daemon.clone()).await;
 
     let output = harness::device_cli()
@@ -1341,8 +1361,7 @@ async fn join_ingress_rejection_is_durable_and_skips_a_user_global() {
 #[tokio::test]
 async fn join_fails_visibly_when_expected_ingress_cannot_be_placed() {
     let founder = founder_machine();
-    let mut registration = registration();
-    registration.visible_peers = vec![founder.clone()];
+    let registration = registration();
     let pairing = json!({ "secret": PAIRING });
     let enroll = EnrollListen::start(json!({
         "kind": "join",
@@ -1352,6 +1371,7 @@ async fn join_fails_visibly_when_expected_ingress_cannot_be_placed() {
     }))
     .await;
     let daemon = JoinDaemon::new(registration.clone())
+        .with_peers(vec![founder.clone()])
         .with_containers(vec![ingress_on(&founder)])
         .fail_ensure();
     let machine_addr = serve_machine(daemon).await;
@@ -1391,9 +1411,8 @@ async fn join_fails_visibly_when_expected_ingress_cannot_be_placed() {
 #[tokio::test]
 async fn join_starts_created_ingress_before_success() {
     let founder = founder_machine();
-    let mut registration = registration();
+    let registration = registration();
     let joiner = registration.assigned_machine.clone();
-    registration.visible_peers = vec![founder.clone()];
     let pairing = json!({ "secret": PAIRING });
     let enroll = EnrollListen::start(json!({
         "kind": "join",
@@ -1409,7 +1428,9 @@ async fn join_starts_created_ingress_before_success() {
             parts.runtime = ployz_core::ContainerRuntimeObservation::Created;
         })
         .unwrap();
-    let daemon = JoinDaemon::new(registration).with_containers(vec![ingress_on(&founder), created]);
+    let daemon = JoinDaemon::new(registration)
+        .with_peers(vec![founder.clone()])
+        .with_containers(vec![ingress_on(&founder), created]);
     let machine_addr = serve_machine(daemon.clone()).await;
 
     let output = harness::device_cli()
@@ -1462,7 +1483,6 @@ async fn join_against_founder(
 ) -> Vec<ployz_core::SetIngressDoorsRequest> {
     let mut registration = registration();
     registration.assigned_machine.id = ployz_core::MachineId::random();
-    registration.visible_peers = vec![founder.clone()];
     let pairing = json!({ "secret": PAIRING });
     let enroll = EnrollListen::start(json!({
         "kind": "join",
@@ -1471,7 +1491,9 @@ async fn join_against_founder(
         "registration": registration,
     }))
     .await;
-    let daemon = JoinDaemon::new(registration.clone()).with_containers(vec![ingress_on(founder)]);
+    let daemon = JoinDaemon::new(registration.clone())
+        .with_peers(vec![founder.clone()])
+        .with_containers(vec![ingress_on(founder)]);
     let machine_addr = serve_machine(daemon.clone()).await;
     let output = harness::device_cli()
         .args([

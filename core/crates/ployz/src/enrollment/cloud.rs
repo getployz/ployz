@@ -200,12 +200,17 @@ where
             asked.settle(existing(&details), |args| plan.reach().rerun(args).line())?;
         let name = machine::machine_name(requested_name, &machine_token);
         tracing::Span::current().record("ployz.server", name.as_str());
-        let identity = EnrollIdentity::from_machine_token(
+        let mut identity = EnrollIdentity::from_machine_token(
             name.clone(),
             &machine_token,
             requested_storage,
             initial_policy.clone(),
         );
+        if let Some(approval) = machine::joining(&details, &machine_token)
+            .and_then(|machine| machine.join_approval.as_ref())
+        {
+            identity = identity.via(device::admitting_machine(approval)?);
+        }
         progress(EnrollStage::Enrolling);
         let config = plan.reach().config();
         let approves = device::key::load(&device::key::path(&config))?.is_some();
@@ -222,6 +227,11 @@ where
                 if error.capability().as_deref() == Some(ployz_core::JOIN_APPROVAL_CAPABILITY) =>
             {
                 let refused_after_draft = tokio::time::Instant::now();
+                let code = ployz_core::authority::join::code(
+                    machine_token.id,
+                    machine_token.public_key,
+                    machine_token.waypost_key,
+                );
                 if approves {
                     let expected = ployz_core::RegisterRequest {
                         join_approval: None,
@@ -232,6 +242,7 @@ where
                         name: name.clone(),
                         storage: requested_storage,
                         public_key: machine_token.public_key,
+                        waypost_key: machine_token.waypost_key,
                         public_ip: machine_token.public_ip,
                         advertised_endpoints: machine_token.advertised_endpoints.clone(),
                         runtime: Default::default(),
@@ -241,10 +252,6 @@ where
                     };
                     // The join waits on the Server Cloud's Register reached. The one entry Cloud
                     // hands over is usually it; when it holds no such join, every Server is asked.
-                    let code = ployz_core::authority::join::code(
-                        machine_token.id,
-                        machine_token.public_key,
-                    );
                     let signed =
                         device::within_approval_window(refused_after_draft, &name, &code, async {
                             for every in [false, true] {
@@ -277,17 +284,19 @@ where
                                 } else {
                                     JoinEntry::relayed(&config).await?
                                 };
-                                if device::sign_waiting_join(&mut entry, &config, &expected, from)
-                                    .instrument(crate::trace::phase("approve"))
-                                    .await?
+                                if let Some(admitting) =
+                                    device::sign_waiting_join(&mut entry, &config, &expected, from)
+                                        .instrument(crate::trace::phase("approve"))
+                                        .await?
                                 {
-                                    return Ok(true);
+                                    return Ok(Some(admitting));
                                 }
                             }
-                            Ok(false)
+                            Ok(None)
                         })
                         .await?;
-                    if signed {
+                    if let Some(admitting) = signed {
+                        identity = identity.via(admitting);
                         cloud::enroll::enroll(&url, token, &identity)
                             .instrument(crate::trace::phase("cloud.enroll"))
                             .await?
@@ -302,10 +311,7 @@ where
                             TokenFrom::ByCode { servers_page } => servers_page,
                             TokenFrom::Here { .. } | TokenFrom::Elsewhere => None,
                         },
-                        &ployz_core::authority::join::code(
-                            machine_token.id,
-                            machine_token.public_key,
-                        ),
+                        &code,
                     );
                     let wait = super::output::ApprovalWait::start();
                     let enrolled = loop {
@@ -323,13 +329,8 @@ where
                     wait.approved();
                     enrolled
                 } else {
-                    return Err(Error::from(error).hint(Hint::Next(format!(
-                        "ployz device approve --join {}",
-                        ployz_core::authority::join::code(
-                            machine_token.id,
-                            machine_token.public_key
-                        ),
-                    ))));
+                    return Err(Error::from(error)
+                        .hint(Hint::Next(format!("ployz device approve --join {code}"))));
                 }
             }
             result => result?,
@@ -366,45 +367,23 @@ where
         let callback_url = CloudOrigin::new(self.cloud_url).callback_url();
         let enroll_url = CloudOrigin::new(self.cloud_url).enroll_url();
         let assigned = join.registration.assigned_machine.clone();
-        let local = already_assigned(&details, &assigned);
-        // Cloud already listed this Server. Until its daemon takes the join, a failure leaves
-        // that listing behind, so it names the command that takes it out. A daemon that already
-        // runs the assigned Machine is that Server, never a leftover.
-        let runs_assigned = details
-            .machine
-            .as_ref()
-            .is_some_and(|machine| machine.id == assigned.id);
-        let undo = (local.is_none() && !runs_assigned)
-            .then(|| Hint::Undo(super::output::forget_unarrived(assigned.id)));
-        let undoable = |error: Error| error.hint(undo.clone());
-        machine::check_cluster(
-            join.registration
-                .visible_peers
-                .iter()
-                .chain([&join.registration.assigned_machine]),
-        )
-        .map_err(|error| undoable(error.into()))?;
-        if local.is_none()
-            && unlisted_participation(&details, &assigned).is_err()
-            && another_cluster(&details, &join.registration)
-        {
-            return Err(refuse_another_cluster(join));
-        }
+        machine::check_cluster([&assigned])?;
+        let local = already_assigned(&details, &join.registration)?;
         if ployz_core::InitialMachinePolicy::from(&assigned) != initial_policy
             || local.is_some_and(|machine| {
                 ployz_core::InitialMachinePolicy::from(machine) != initial_policy
             })
         {
-            return Err(undoable(Error::conflict(
+            return Err(Error::conflict(
                 "initial policy differs from the currently observed Server; enrollment does not edit an existing Server",
-            )));
+            ));
         }
         let pairing = join.pairing;
         // An approved join is published only once the joiner's confirmation comes back through
         // Cloud. A rerun that finds the Server still joining replays its Enroll to read it again.
         let relays =
             assigned.join_approval.is_some() && details.phase != LocalMachinePhase::Participating;
-        let pin = cli_join_pin(plan, &assigned.name).map_err(undoable)?;
+        let pin = cli_join_pin(plan, &assigned.name)?;
         let member = EnrollRequest {
             role: EnrollAs::Member {
                 registration: join.registration,
@@ -413,32 +392,29 @@ where
             wireguard_mtu: plan.shaping().wg_mtu(),
             pinned,
         };
-        let confirmation = if local.is_some() {
-            report.step(Step::Join);
-            if relays {
-                enroll_pushing(&mut client, self.cloud_url, assigned.id, member)
-                    .instrument(crate::trace::phase("joiner.enroll"))
-                    .await?
-                    .1
-            } else {
-                None
-            }
-        } else {
-            unlisted_participation(&details, &assigned)?;
-            client = ensure_uninitialized(plan, client).await.map_err(undoable)?;
+        if local.is_none() {
+            client = ensure_uninitialized(plan, client).await?;
             progress(EnrollStage::Storage);
             client = provision_storage(plan, client, &join.storage, self.install)
                 .instrument(crate::trace::phase("joiner.storage"))
-                .await
-                .map_err(undoable)?;
-            report.step(Step::Join);
-            enroll_pushing(&mut client, self.cloud_url, assigned.id, member)
-                .instrument(crate::trace::phase("joiner.enroll"))
-                .await?
-                .1
+                .await?;
+        }
+        report.step(Step::Join);
+        let confirmed = if local.is_none() || relays {
+            let (accepted, confirmation) =
+                enroll_pushing(&mut client, self.cloud_url, assigned.id, member)
+                    .instrument(crate::trace::phase("joiner.enroll"))
+                    .await?;
+            confirmation.map(|proof| (accepted.join_approval, proof))
+        } else {
+            None
         };
         if relays {
-            let confirmation = confirmation.ok_or_else(machine::confirmation_missing)?;
+            let (approval, confirmation) = confirmed.ok_or_else(machine::confirmation_missing)?;
+            let approval = approval.ok_or_else(|| {
+                Error::conflict("The joining Server returned a confirmation without its approval.")
+            })?;
+            let identity = identity.via(device::admitting_machine(&approval)?);
             let answered =
                 cloud::enroll::enroll(&enroll_url, token, &identity.confirming(confirmation))
                     .instrument(crate::trace::phase("cloud.confirm"))
@@ -446,7 +422,7 @@ where
             let claimed = identity.claims(ployz_core::JOIN_TRUST_CAPABILITY);
             match answered {
                 Outcome::Join(join) => {
-                    // The daemon restarts after it enrolls, so this dials the same connection again.
+                    // A retry can straddle the joiner's restart into private replication.
                     let via = client.connection().clone();
                     crate::enrollment::confirm_join(
                         async || {
@@ -806,67 +782,51 @@ where
     }
 }
 
-/// The local Machine this enrollment already joined, if any. A participating Machine counts
-/// only when Cloud found it listed as it published itself; Cloud registers a forgotten one
-/// afresh, with no daemon version, and its participation predates this enrollment.
-fn already_assigned<'a>(details: &'a MachineDetails, assigned: &Machine) -> Option<&'a Machine> {
-    let resumable = match details.phase {
-        LocalMachinePhase::Joining => true,
-        LocalMachinePhase::Participating => !assigned.runtime.daemon_version.is_empty(),
-        LocalMachinePhase::Uninitialized
-        | LocalMachinePhase::Resetting
-        | LocalMachinePhase::Unrecognized(_) => false,
+/// A joining Server replays its confirmation. For a participant Cloud returns the
+/// directory assignment without a fresh capsule, even before its profile arrives.
+fn already_assigned<'a>(
+    details: &'a MachineDetails,
+    registration: &ployz_core::Registered,
+) -> Result<Option<&'a Machine>, Error> {
+    let assigned = &registration.assigned_machine;
+    let local = existing(details).filter(|machine| {
+        machine.id == assigned.id
+            && machine.public_key == assigned.public_key
+            && machine.waypost_key == assigned.waypost_key
+            && machine.subnet == assigned.subnet
+    });
+    if details.phase != LocalMachinePhase::Participating {
+        return Ok(local);
+    }
+    let target = match &assigned.join_approval {
+        Some(approval) => Some(approval.open().map_err(Error::command)?.cluster),
+        None => assigned
+            .runtime
+            .sealing
+            .and_then(ployz_core::Sealing::public_key),
     };
-    resumable
-        .then_some(details.machine.as_ref())
-        .flatten()
-        .filter(|machine| machine.id == assigned.id)
-}
-
-/// A local participant Cloud doesn't list as joined is a rerun that outran its own
-/// publication, or a forgotten Server. Neither is proven, so the refusal names both.
-fn unlisted_participation(details: &MachineDetails, assigned: &Machine) -> Result<(), Error> {
-    let participating = details.phase == LocalMachinePhase::Participating
-        && details
-            .machine
-            .as_ref()
-            .is_some_and(|machine| machine.id == assigned.id);
-    if !participating {
-        return Ok(());
+    if let (Some(held), Some(target)) = (
+        details.sealing.and_then(ployz_core::Sealing::public_key),
+        target,
+    ) && held != target
+    {
+        return Err(Error::conflict(format!(
+            "Server {} belongs to another Cluster. Remove it from that Cluster first, then add it here with a new token: run `ployz server add --command` where you're signed in, and run the line it prints on the Server.",
+            assigned.name
+        )));
+    }
+    let Some(local) = local else {
+        return Err(Error::conflict(
+            "This Server already participates with a different assignment. Check the Server and the Organization that issued the token. Nothing was enrolled.",
+        ));
+    };
+    if registration.sealing_key.is_none() {
+        return Ok(Some(local));
     }
     Err(Error::conflict(format!(
         "Server {} already participates, but Cloud doesn't list it as joined. If an add of this Server just stopped partway, run the same command again in a minute. If the Server was forgotten, this add's token now belongs to its old identity, which --reset replaces: make a new token with `ployz server add --command --reset` where you're signed in, and run the line it prints on the Server.",
         assigned.name
     )))
-}
-
-fn another_cluster(details: &MachineDetails, registration: &ployz_core::Registered) -> bool {
-    let Some(local) = details.sealing.and_then(ployz_core::Sealing::public_key) else {
-        return false;
-    };
-    let mut keys = registration.visible_peers.iter().filter_map(|peer| {
-        peer.runtime
-            .sealing
-            .and_then(ployz_core::Sealing::public_key)
-    });
-    let Some(target) = keys.next() else {
-        return false;
-    };
-    target != local && keys.all(|key| key == target)
-}
-
-/// The Register reply's hand-off is for a Server joining this Cluster, so it is dropped unused.
-fn refuse_another_cluster(join: Join) -> Error {
-    let ployz_core::Registered {
-        assigned_machine: assigned,
-        sealing_key,
-        ..
-    } = join.registration;
-    drop(sealing_key);
-    Error::conflict(format!(
-        "Server {} belongs to another Cluster. Remove it from that Cluster first, then add it here with a new token: run `ployz server add --command` where you're signed in, and run the line it prints on the Server.",
-        assigned.name
-    ))
 }
 
 /// The Machine this host already is, which an add run again asks for as it stands. A host
@@ -1368,7 +1328,7 @@ async fn wait_phase(
             &crate::setup_retry::WaitNotices,
             Duration::from_secs(60),
         ),
-        // The daemon restarts after it enrolls (#3581), then joins; `Joining` says which.
+        // The joiner can still be waiting for its assignment or catching up.
         Awaited::Enrolled { .. } => (
             LocalMachinePhase::Participating,
             &machine::Quiet,

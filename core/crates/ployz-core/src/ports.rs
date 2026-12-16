@@ -15,5 +15,7 @@ pub const UNREGISTRY_PORT: u16 = 7572;
 pub const MANAGEMENT_PORT: u16 = 7573;
 /// Fixed TCP port a writer Machine streams Volume snapshots from.
 pub const VOLUME_SEND_PORT: u16 = 7574;
+/// UDP port for pinned Waypost introductions and private owner links.
+pub const WAYPOST_PORT: u16 = 7575;
 /// Fixed UDP port for the WireGuard mesh.
 pub const WIREGUARD_PORT: u16 = 51820;

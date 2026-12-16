@@ -227,6 +227,7 @@ const identity: RegisterRequest = {
   },
   storage: "none",
   public_key: [],
+  waypost_key: Array(32).fill(8),
   public_ip: null,
   advertised_endpoints: [],
   runtime: {

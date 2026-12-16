@@ -518,6 +518,12 @@ impl Session {
         self
     }
 
+    /// The Machine confirmed on the current channel, if any.
+    #[must_use]
+    pub fn entry_machine(&self) -> Option<ployz_core::MachineId> {
+        self.inner.client.lock().ok()?.as_ref()?.entry_machine()
+    }
+
     /// What the first dial confirmed about the entry's Cluster; None when it expected none.
     /// A redial checks the Cluster again but leaves this as the first dial found it.
     #[must_use]

@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { inspect } from "node:util";
 import { testConfigEnvironment } from "#/test/config-environment";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
-import { allocateEnrollment } from "@ployz/sdk";
-import type { Client, ConfigCommand, ConfigStore, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, MachineRow, Row } from "@ployz/sdk";
-import { registerRequestFromEnrollmentIdentity } from "./enrollment";
+import { machineFixture } from "#/modules/runtime/runtime-rows.test-fixture";
+import type { Client, ConfigCommand, ConfigStore, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, JoinApproval, MachineId, MachineRow, Signed, Row } from "@ployz/sdk";
+import { approvePasskeyJoin, readPendingJoins } from "./add-server/passkey-join.server";
+import { enrollmentIdentitySchema, registerRequestFromEnrollmentIdentity } from "./enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { ConfigProvider, Effect, Exit, Layer, ManagedRuntime, Result, Schema } from "effect";
 import { Inngest } from "inngest";
@@ -24,6 +25,7 @@ import {
 } from "#/test/postgres";
 import {
   completeMachineEnrollment,
+  enrollmentPublicKeys,
   publishMachineEnrollment,
   enrollMachine,
   reserveEnrollmentAssignment,
@@ -97,22 +99,36 @@ function identity(index: number) {
       accepts_ingress: true,
     },
     name: `node-${index}`,
-    publicKey: Buffer.alloc(32, index + 1).toString("base64"),
+    publicKey: Array.from({ length: 32 }, () => index + 1),
+    waypostKey: Array.from({ length: 32 }, () => index + 32),
     advertisedEndpoints: [`10.0.0.${index + 1}:51820`],
     publicIp: `203.0.113.${index + 1}`,
     requestedStorage: "none" as const,
   };
 }
 
+function changedWaypostKey(index: number) {
+  const machine = identity(index);
+  machine.waypostKey[31] = 255;
+  return machine;
+}
+
 function serverAt(index: number, version: string) {
-  const { machine } = allocateEnrollment(registerRequestFromEnrollmentIdentity(identity(index)), snapshot, []);
-  return { ...machine, runtime: { ...machine.runtime, daemon_version: version } };
+  const request = registerRequestFromEnrollmentIdentity(identity(index));
+  return machineFixture(request.machine_id, request.name, {
+    subnet: `10.42.${index}.0/24`,
+    public_key: request.public_key,
+    waypost_key: request.waypost_key,
+    public_ip: request.public_ip,
+    advertised_endpoints: request.advertised_endpoints,
+    runtime: { ...request.runtime, daemon_version: version },
+  });
 }
 
 function fakeSession(database: PostgresTestHarness["database"]) {
   let registerCalls = 0;
   let observations = 0;
-  const fail = { publish: false };
+  const fail = { publish: false, inspect: false, unconfirmed: false };
   const published: EnrollmentAssignment[] = [];
   const connected: ConnectOptions[] = [];
   const aborts = connectionAborts();
@@ -121,18 +137,26 @@ function fakeSession(database: PostgresTestHarness["database"]) {
     error: null as Error | null,
     closeHangs: false,
     beforeConnect: async (_options: ConnectOptions) => {},
-    beforeRegister: async (_assignment: EnrollmentAssignment) => {},
+    preferred: undefined as MachineId | undefined,
+    pending: (_entry?: MachineId): JoinApproval[] => [],
+    approve: (_approval: Signed, _entry?: MachineId) => {},
+    beforeRegister: async (_assignment: EnrollmentAssignment, _entry?: MachineId) => {},
     beforeObserve: async () => {},
   };
+  const initial: EnrollmentSnapshot = { ...snapshot, machines: [serverAt(0, "1.0.0")] };
   /** The Machines each Runtime Watch frame reports, as `[id, name]`. */
   /** With `joins`, every Machine registered through the fake is then listed running in the Cluster it joined. */
-  const cluster = { frames: [] as Array<Array<[string, string]>>, snapshot, joins: false, managementClients: ["cloud"], revocable: false, inspectedId: undefined as string | undefined, accepted: undefined as string | undefined };
+  const cluster = { frames: [] as Array<Array<[string, string]>>, snapshot: initial, joins: false, managementClients: ["cloud"], revocable: false, inspectedId: undefined as string | undefined, accepted: undefined as string | undefined };
   const coordinator = enrollmentTestClient(database, async (options) => {
     connected.push(options);
     aborts.watch(options.signal);
     await connection.beforeConnect(options);
     if (connection.error) throw connection.error;
+    const entry = options.connections.find((candidate) => candidate.machine_id === connection.preferred) ?? options.connections[0];
     return asTestDouble<Client>()({
+      pendingJoins: async () => ({ joins: connection.pending(entry?.machine_id) }),
+      approveJoin: async (approval: Signed) => connection.approve(approval, entry?.machine_id),
+      entryMachine: () => fail.unconfirmed ? null : entry?.machine_id ?? null,
       cluster: () => null,
       close: () => {
         closed += 1;
@@ -147,7 +171,7 @@ function fakeSession(database: PostgresTestHarness["database"]) {
         return { ...view, machines: [...view.machines, ...joined.flatMap((assignment) => joinedSnapshot(assignment).machines)] };
       },
       inspect: async () => {
-        const [entry] = options.connections;
+        if (fail.inspect) throw new Error("Docker unavailable");
         // An operational RPC activates the credential it came in on, as the daemon does.
         if (entry && "management" in entry) cluster.accepted = entry.management;
         return { id: cluster.inspectedId ?? (entry && "machine_id" in entry ? entry.machine_id : ""), management_clients: cluster.managementClients };
@@ -160,9 +184,12 @@ function fakeSession(database: PostgresTestHarness["database"]) {
       register: async (assignment: EnrollmentAssignment) => {
         registerCalls += 1;
         published.push(assignment);
-        await connection.beforeRegister(assignment);
+        await connection.beforeRegister(assignment, entry?.machine_id);
         if (fail.publish) throw new Error("Lost publication response");
-        return { assigned_machine: assignment.machine, visible_peers: [], target_versions: {} };
+        const registration = { assigned_machine: assignment.machine, target_versions: {} };
+        return assignment.request.join_confirmation
+          ? { ...registration, restrictions: { removed_keys: [], removed_members: [], floors: {}, tag: "cd".repeat(32) } }
+          : registration;
       },
       listMachines: async () => ({
         machines: (cluster.frames.at(-1) ?? []).map(([id, name]) => ({ membership: "up", machine: { id, name, runtime: { capabilities: ["ployz.machine.enforced.v1"] } } })),
@@ -215,6 +242,8 @@ function enrollmentTestClient(
   disposeClients.push(() => runtime.dispose());
   return {
     inngest,
+    pending: () => runtime.runPromise(readPendingJoins({ userId }, organizationId)),
+    approve: (approval: Signed) => runtime.runPromise(Effect.result(approvePasskeyJoin({ userId }, { organizationSlug: "enroll", approval: JSON.stringify(approval) }))),
     disable: (id = organizationId) => runtime.runPromise(disableOrganizationPairing(id)),
     dropRemoved: (input: Parameters<typeof dropRemovedServer>[0]) => runtime.runPromise(dropRemovedServer(input)),
     /** `signal` aborts the publication as the callback route's request would. */
@@ -290,7 +319,7 @@ describe("organization enrollment coordinator", () => {
     await harness.pool.query(`insert into machine_enrollment_token (
       organization_id, created_by_user_id, token_hash, expires_at, claimed_machine_id, claimed_public_key, claimed_at
     ) values ($1, $2, $3, now() + interval '1 day', $4, $5, case when $4::text is null then null else now() end)`, [
-      organizationId, userId, hashEnrollmentToken(token), claimedBy?.machineId ?? null, claimedBy?.publicKey ?? null,
+      organizationId, userId, hashEnrollmentToken(token), claimedBy?.machineId ?? null, claimedBy ? enrollmentPublicKeys(registerRequestFromEnrollmentIdentity(claimedBy)) : null,
     ]);
     return token;
   }
@@ -610,11 +639,24 @@ describe("organization enrollment coordinator", () => {
     fake.fail.publish = false;
     // A fresh coordinator has no worker-local retry state.
     const fresh = fakeSession(harness.database);
+    const swapped = changedWaypostKey(1);
+    expect(await fresh.coordinator.enroll({ token: tokens[1] ?? "", identity: swapped })).toMatchObject({ failure: { _tag: "Unauthorized" } });
+    const other = await issueToken();
+    expect(await fresh.coordinator.enroll({ token: other, identity: swapped })).toMatchObject({ failure: { _tag: "Conflict" } });
+    const attempt = { token: other, machineId: swapped.machineId, pairingCredential: founder.success.pairing.secret };
+    expect(await fresh.coordinator.publish({ ...attempt, capability })).toMatchObject({ failure: { _tag: "Conflict" } });
+    expect(await fresh.coordinator.completeFounding(attempt)).toMatchObject({ failure: { _tag: "Conflict" } });
+    expect(fresh.published).toEqual([]);
+    expect((await harness.pool.query("select assignments from enrollment_allocation")).rows).toEqual(saved.rows);
     const resumed = await fresh.coordinator.enroll({ token: (tokens[1] ?? ""), identity: identity(1) });
     expect(resumed).toMatchObject({ success: { kind: "join" } });
     expect(fresh.published).toEqual(fake.published);
-    // The Server was registered but its daemon never ran (#3342): a rerun with other options replaces the attempt.
-    fresh.cluster.snapshot = { ...snapshot, machines: [fresh.published[0]?.machine].filter((machine) => machine !== undefined) };
+    const registered = fresh.published[0]?.machine;
+    if (!registered) throw new Error("Missing registered Machine");
+    fresh.cluster.snapshot = { ...snapshot, machines: [{ ...registered, waypost_key: swapped.waypostKey }] };
+    expect(await fresh.coordinator.enroll({ token: tokens[1] ?? "", identity: identity(1) })).toMatchObject({ failure: { _tag: "Conflict" } });
+    // Before confirmation the allocation is reserved only in Cloud.
+    fresh.cluster.snapshot = snapshot;
     const changed = await fresh.coordinator.enroll({ token: (tokens[1] ?? ""), identity: { ...identity(1), requestedStorage: "zfs" } });
     expect(changed).toMatchObject({ success: { kind: "join", storage: "zfs" } });
     expect(fresh.published).toHaveLength(2);
@@ -668,7 +710,7 @@ describe("organization enrollment coordinator", () => {
     expect(CANNOT_KEEP_DOORS).toBe("This Server's Ployz can't keep the Cluster's Doors. Upgrade ployz on it and rerun the join command.");
   });
 
-  it("refuses a mixed Cluster before allocating or registering, but ignores unpublished assignments", async () => {
+  it("refuses a mixed Cluster before allocating or registering, but tolerates missing profiles", async () => {
     const fake = fakeSession(harness.database);
     const founder = await pendingFounder(fake);
     await fake.coordinator.publish({ ...founder, capability });
@@ -690,7 +732,7 @@ describe("organization enrollment coordinator", () => {
     const first = await fake.coordinator.enroll({ token: await issueToken(), identity: identity(1) });
     const registered = fake.published[0]?.machine;
     if (!Result.isSuccess(first) || !registered) throw new Error("expected a join");
-    fake.cluster.snapshot = { ...snapshot, machines: [{ ...registered, runtime: { ...registered.runtime, daemon_version: "1.0.0" } }] };
+    fake.cluster.snapshot = { ...snapshot, machines: [registered] };
     const changed = await fake.coordinator.enroll({ token: await issueToken(), identity: { ...identity(1), requestedStorage: "zfs" } });
     expect(changed).toMatchObject({ failure: { _tag: "Conflict", userFacing: true, message: expect.stringContaining("ployz-uninstall") } });
     expect(fake.registerCalls()).toBe(1);
@@ -1035,6 +1077,17 @@ describe("organization enrollment coordinator", () => {
       await expectReleased(fake, attempt);
     });
 
+    it("refuses a founder that changes one Waypost key byte on retry or publication", async () => {
+      const fake = fakeSession(harness.database);
+      const attempt = await pendingFounder(fake);
+      const swapped = changedWaypostKey(0);
+      expect(await fake.coordinator.enroll({ token: attempt.token, identity: swapped })).toMatchObject({ failure: { _tag: "Unauthorized" } });
+      expect(await fake.coordinator.enroll({ token: await issueToken(), identity: swapped })).toMatchObject({ failure: { _tag: "Conflict" } });
+      fake.cluster.snapshot = { ...snapshot, machines: [{ ...serverAt(0, "1.0.0"), waypost_key: swapped.waypostKey }] };
+      expect(await fake.coordinator.publish({ ...attempt, capability })).toMatchObject({ failure: { _tag: "Conflict" } });
+      await expectReleased(fake, attempt);
+    });
+
     it("keeps no connection to a founder running another release line", async () => {
       const fake = fakeSession(harness.database);
       const attempt = await pendingFounder(fake);
@@ -1086,18 +1139,24 @@ describe("organization enrollment coordinator", () => {
       expect(await dialRows()).toEqual([]);
     });
 
-    it("refuses a refreshed publication once the Cluster grew, keeping the working credential for reset", async () => {
-      const fake = fakeSession(harness.database);
-      const attempt = await pendingFounder(fake);
-      await fake.coordinator.publish({ ...attempt, capability });
-      fake.cluster.snapshot = { ...snapshot, machines: [await otherMachine(attempt)] };
-      expect(await fake.coordinator.publish({ ...attempt, capability: "ployz1:rotated" }))
-        .toMatchObject({ failure: { _tag: "Conflict", message: CLUSTER_NOT_FRESH } });
-      const saved = (await harness.pool.query("select encrypted_capability from organization_machine")).rows;
-      expect(saved.map((row) => enrollmentSettings.encryption.decrypt(row.encrypted_capability))).toEqual(["ployz1:rotated"]);
-      fake.cluster.revocable = true;
-      expect(await fake.coordinator.resetPendingEnrollment(organizationId)).toMatchObject({ success: { reset: true } });
-    });
+    it.each(["the Cluster grew", "the founder changed its Waypost key"])(
+      "refuses a refresh after %s and keeps the working credential for reset", async (change) => {
+        const fake = fakeSession(harness.database);
+        const attempt = await pendingFounder(fake);
+        await fake.coordinator.publish({ ...attempt, capability });
+        const machine = change === "the Cluster grew" ? await otherMachine(attempt)
+          : { ...serverAt(0, "1.0.0"), waypost_key: changedWaypostKey(0).waypostKey };
+        fake.cluster.snapshot = { ...snapshot, machines: [machine] };
+        expect(await fake.coordinator.publish({ ...attempt, capability: "ployz1:rotated" }))
+          .toMatchObject({ failure: { _tag: "Conflict" } });
+        expect(await fake.coordinator.completeFounding(attempt)).toMatchObject({ failure: { _tag: "Conflict" } });
+        expect(await founderRow()).toEqual([{ founder_machine_id: null }]);
+        const saved = (await harness.pool.query("select encrypted_capability from organization_machine")).rows;
+        expect(saved.map((row) => enrollmentSettings.encryption.decrypt(row.encrypted_capability))).toEqual(["ployz1:rotated"]);
+        fake.cluster.revocable = true;
+        expect(await fake.coordinator.resetPendingEnrollment(organizationId)).toMatchObject({ success: { reset: true } });
+      },
+    );
 
     /** Holds the next connection until the returned release, and resolves `held` once it waits. */
     function holdNextConnection(fake: ReturnType<typeof fakeSession>) {
@@ -1186,8 +1245,10 @@ describe("organization enrollment coordinator", () => {
       const hold = holdNextConnection(fake);
       const held = fake.coordinator.publish({ ...attempt, capability });
       await hold.waiting();
+      fake.cluster.snapshot = { ...snapshot, machines: [serverAt(1, "1.0.0")] };
       expect(await fake.coordinator.publish({ token: otherToken, machineId: identity(1).machineId, pairingCredential: other.success.pairing.secret, capability }))
         .toMatchObject({ success: { machineId: identity(1).machineId } });
+      fake.cluster.snapshot = { ...snapshot, machines: [serverAt(0, "1.0.0")] };
       hold.release();
       expect(await held).toMatchObject({ success: { machineId: attempt.machineId } });
     });
@@ -1280,7 +1341,6 @@ describe("organization enrollment coordinator", () => {
     it("founds a Cluster whose only Machine is the founder, holding only Cloud's management client", async () => {
       const fake = fakeSession(harness.database);
       const attempt = await pendingFounder(fake);
-      fake.cluster.snapshot = { ...snapshot, machines: [{ ...(await otherMachine(attempt)), id: attempt.machineId }] };
       expect(await fake.coordinator.publish({ ...attempt, capability })).toMatchObject({ success: { machineId: attempt.machineId } });
       expect(await fake.coordinator.completeFounding(attempt)).toMatchObject({ success: { machineId: attempt.machineId } });
       expect(await founderRow()).toEqual([{ founder_machine_id: attempt.machineId }]);
@@ -1374,7 +1434,7 @@ describe("organization enrollment coordinator", () => {
     expect(joined).toMatchObject({ success: { kind: "join" } });
     const assignment = fake.published[0];
     expect(assignment?.machine.id).toBe(identity(1).machineId);
-    expect(assignment?.machine.public_key).toEqual(registerRequestFromEnrollmentIdentity(identity(1)).public_key);
+    expect(assignment?.machine).toMatchObject({ public_key: identity(1).publicKey, waypost_key: identity(1).waypostKey });
     expect(await fake.coordinator.enroll({ token: await issueToken(), identity: { ...identity(1), publicKey: identity(2).publicKey } }))
       .toMatchObject({ failure: { _tag: "Conflict" } });
     expect(fake.published).toHaveLength(1);
@@ -1934,7 +1994,7 @@ describe("organization enrollment coordinator", () => {
     expect(new Set(fake.published.map((assignment) => JSON.stringify(assignment))).size).toBe(1);
   });
 
-  it("answers a rerun for a Server that already joined from its own row, without registering it again", async () => {
+  it.each(["", "1.0.0"])("resumes a confirmed join after a lost callback with daemon version %j", async (version) => {
     const fake = fakeSession(harness.database);
     const founder = await pendingFounder(fake);
     await fake.coordinator.publish({ ...founder, capability });
@@ -1943,15 +2003,13 @@ describe("organization enrollment coordinator", () => {
     const first = await fake.coordinator.enroll({ token, identity: identity(1) });
     const registered = fake.published[0]?.machine;
     if (!Result.isSuccess(first) || first.success.kind !== "join" || !registered) throw new Error("expected a join");
-    // The Server joined and published its own row; its publish callback to Cloud was lost.
-    const joined = { ...registered, runtime: { ...registered.runtime, daemon_version: "1.0.0" } };
+    const joined = { ...registered, runtime: { ...registered.runtime, daemon_version: version } };
     fake.cluster.snapshot = { ...snapshot, machines: [joined], target_versions: { machines: 7 } };
     for (const rerun of [token, await issueToken()]) {
-      expect(await fake.coordinator.enroll({ token: rerun, identity: identity(1) })).toMatchObject({
-        success: { kind: "join", registration: { assigned_machine: joined, visible_peers: [], target_versions: { machines: 7 } } },
-      });
+      const resumed = await fake.coordinator.enroll({ token: rerun, identity: identity(1) });
+      if (Result.isFailure(resumed) || resumed.success.kind !== "join") throw new Error("Expected resumption");
+      expect(resumed.success.registration).toEqual({ assigned_machine: joined, target_versions: { machines: 7 } });
     }
-    expect(fake.registerCalls()).toBe(1);
   });
 
   it("lets exactly one of two racing identities claim a fresh token", async () => {
@@ -2003,6 +2061,105 @@ describe("organization enrollment coordinator", () => {
     expect(await fake.coordinator.publish({ ...attempt, capability: keyed(index) })).toMatchObject({ success: {} });
     return attempt;
   }
+
+  it("requires a confirmed entry for the first Register even when Inspect works", async () => {
+    const fake = fakeSession(harness.database);
+    await readyFounder(fake);
+    fake.fail.unconfirmed = true;
+    const input = { token: await issueToken(), identity: identity(1) };
+    expect(await fake.coordinator.enroll(input)).toMatchObject({ failure: { _tag: "Conflict", message: CLUSTER_UNREACHABLE } });
+    expect(fake.published).toEqual([]);
+  });
+
+  it("finds, approves and resumes a join on the Server that drafted it after the default entry changes", async () => {
+    const fake = fakeSession(harness.database);
+    fake.cluster.joins = true;
+    const founder = await readyFounder(fake);
+    const second = await joinedServer(fake, founder, 1);
+    await fake.coordinator.completeFounding(second);
+    fake.cluster.joins = false;
+    const input = { token: await issueToken(), identity: identity(2) };
+    const draft = asTestDouble<JoinApproval>()({ machine: serverAt(2, ""), admitting_machines: [second.machineId] });
+    const approval = { body: JSON.stringify(draft, null, 2), signatures: [], proposal: { body: "signed bundle", signatures: [] } };
+    let approved: Signed | undefined;
+    fake.fail.inspect = true;
+    fake.connection.preferred = second.machineId;
+    fake.connection.beforeRegister = async (_, entry) => {
+      if (entry !== second.machineId || !approved) {
+        throw new RpcError({ code: "forbidden", message: "Approval required", details: { capability: "ployz.machine.join.device-approval.v1" } });
+      }
+    };
+    fake.connection.approve = (answer, entry) => {
+      if (entry === second.machineId) approved = answer;
+    };
+    expect(await fake.coordinator.enroll(input)).toMatchObject({ failure: { _tag: "JoinApprovalRequired" } });
+    fake.connection.preferred = founder.machineId;
+    const other = asTestDouble<JoinApproval>()({ machine: serverAt(3, ""), admitting_machines: [founder.machineId] });
+    await fake.coordinator.enroll({ token: await issueToken(), identity: identity(3) });
+    fake.connection.pending = (entry) => entry === second.machineId
+      ? [draft, { ...other, admitting_machines: [second.machineId] }]
+      : [other, { ...draft, admitting_machines: [founder.machineId] }];
+    expect(await fake.coordinator.pending()).toMatchObject({ joins: expect.arrayContaining([
+      expect.objectContaining({ join: draft }), expect.objectContaining({ join: other }),
+    ]) });
+    fake.connection.pending = (entry) => entry === second.machineId ? [draft] : [other];
+    for (const admitting_machines of [[], [second.machineId, founder.machineId], ["invalid"]]) {
+      expect(await fake.coordinator.approve({ body: JSON.stringify({ admitting_machines }), signatures: [] }))
+        .toMatchObject({ failure: { _tag: "Validation" } });
+    }
+    await fake.coordinator.approve(approval);
+    expect(approved).toEqual(approval);
+    expect(await fake.coordinator.enroll(input)).toMatchObject({ success: { kind: "join" } });
+
+    await harness.pool.query("update machine_enrollment_token set expires_at = now() where token_hash = $1", [hashEnrollmentToken(input.token)]);
+    expect(await fake.coordinator.pending()).toMatchObject({ joins: [{ join: other }] });
+    expect(await fake.coordinator.enroll(input)).toMatchObject({ failure: { _tag: "Unauthorized" } });
+  });
+
+  it("keeps overlapping polls on different workers from drafting on two Servers", async () => {
+    const first = fakeSession(harness.database);
+    first.cluster.joins = true;
+    const founder = await readyFounder(first);
+    const second = await joinedServer(first, founder, 1);
+    await first.coordinator.completeFounding(second);
+    first.cluster.joins = false;
+    const other = fakeSession(harness.database);
+    first.connection.preferred = founder.machineId;
+    other.connection.preferred = second.machineId;
+    const input = { token: await issueToken(), identity: identity(2) };
+    const drafts = new Set<MachineId | undefined>();
+    first.connection.beforeRegister = other.connection.beforeRegister = async (_, entry) => { drafts.add(entry); };
+    first.connection.beforeObserve = async () => {
+      first.connection.beforeObserve = async () => {};
+      expect(await other.coordinator.enroll(input)).toMatchObject({ success: { kind: "join" } });
+    };
+    expect(await first.coordinator.enroll(input)).toMatchObject({ failure: { _tag: "Unavailable" } });
+    expect(await first.coordinator.enroll(input)).toMatchObject({ success: { kind: "join" } });
+    expect(drafts).toEqual(new Set([second.machineId]));
+    const approved = { ...input.identity, admittingMachineId: founder.machineId };
+    expect(await first.coordinator.enroll({ ...input, identity: approved })).toMatchObject({ success: { kind: "join" } });
+    expect(drafts.has(founder.machineId)).toBe(true);
+  });
+
+  it("routes an approved join only to its admitting Server and lets the joiner retry when it is missing", async () => {
+    const fake = fakeSession(harness.database);
+    fake.cluster.joins = true;
+    const founder = await readyFounder(fake);
+    const token = await issueToken();
+    const admittingMachineId = identity(1).machineId;
+    const approved = Schema.decodeUnknownSync(enrollmentIdentitySchema)({ ...identity(2), admittingMachineId });
+    const missing = await fake.coordinator.enroll({ token, identity: approved });
+    if (Result.isSuccess(missing)) throw new Error("Registered through a different Server");
+    expect(statusForPublicError(encodePublicError(missing.failure))).toBe(503);
+
+    const admitting = await joinedServer(fake, founder, 1);
+    expect(await fake.coordinator.completeFounding(admitting)).toMatchObject({ success: { machineId: admittingMachineId } });
+    fake.connection.error = new Error("Candidate unreachable");
+    expect(await fake.coordinator.enroll({ token, identity: approved })).toMatchObject({ failure: { _tag: "Unavailable" } });
+    fake.connection.error = null;
+    expect(await fake.coordinator.enroll({ token, identity: approved })).toMatchObject({ success: { kind: "join" } });
+    expect(fake.connected.at(-1)?.connections).toMatchObject([{ machine_id: admittingMachineId }]);
+  });
 
   it("spends a token for good once its Machine completes enrollment, keeping only the completion retry", async () => {
     const fake = fakeSession(harness.database);
@@ -2057,6 +2214,7 @@ describe("organization enrollment coordinator", () => {
     const generation = hashEnrollmentToken(founder.pairingCredential);
     expect(await fake.coordinator.dropRemoved({ organizationId, machineId: founder.machineId, generation, removal: "unconfirmed" }))
       .toEqual({ kind: "others_remain" });
+    fake.cluster.snapshot = snapshot;
     const registered = fake.registerCalls();
     expect(await fake.coordinator.enroll({ token: await issueToken(), identity: identity(0) })).toMatchObject({
       success: { kind: "join", registration: { assigned_machine: { id: founder.machineId } } },
@@ -2102,7 +2260,7 @@ describe("organization enrollment coordinator", () => {
       [
         organizationId,
         JSON.stringify(stale.encrypt("ppair_stale")),
-        identity(0).publicKey,
+        enrollmentPublicKeys(registerRequestFromEnrollmentIdentity(identity(0))),
         identity(0).machineId,
       ],
     );
@@ -2190,6 +2348,32 @@ describe("organization enrollment coordinator", () => {
     expect(await fake.coordinator.completeFounding(attempt)).toMatchObject({ success: { machineId: attempt.machineId } });
   });
 
+  it("returns the admitting Server's restrictions when a confirmation reply was lost", async () => {
+    const fake = fakeSession(harness.database);
+    fake.cluster.joins = true;
+    const founder = await readyFounder(fake);
+    const admitting = await joinedServer(fake, founder, 1);
+    await fake.coordinator.completeFounding(admitting);
+    fake.cluster.joins = false;
+    const token = await issueToken();
+    const claim = { ...identity(2), admittingMachineId: admitting.machineId, capabilities: ["ployz.machine.join-trust.v1"] };
+    expect(await fake.coordinator.enroll({ token, identity: claim })).toMatchObject({ success: { kind: "join" } });
+    const retry = { token, identity: { ...claim, joinConfirmation: "ab".repeat(32) } };
+    fake.fail.publish = true;
+    expect(await fake.coordinator.enroll(retry)).toMatchObject({ failure: { _tag: "PloyzProviderError" } });
+    fake.fail.publish = false;
+    fake.cluster.snapshot = joinedSnapshot(fake.published.at(-1));
+    fake.connection.preferred = founder.machineId;
+    fake.connection.beforeRegister = async (assignment, entry) => {
+      if (entry !== admitting.machineId || assignment.request.join_confirmation !== retry.identity.joinConfirmation) {
+        throw new Error("Confirmation missed its issuer");
+      }
+    };
+    expect(await fake.coordinator.enroll(retry)).toMatchObject({
+      success: { kind: "join", registration: { restrictions: { tag: "cd".repeat(32) } } },
+    });
+  });
+
   describe("a joiner's connection", () => {
     const joinerCapability = `ployz1:${Buffer.concat([Buffer.alloc(32, 0xcd), Buffer.alloc(32, 0x01)]).toString("base64url")}`;
     const dialRows = async () => (await harness.pool.query("select machine_id from organization_machine order by created_at")).rows;
@@ -2202,12 +2386,9 @@ describe("organization enrollment coordinator", () => {
       return { founder, attempt, assignment: fake.published.at(-1) };
     }
 
-    it("keeps no connection for a Server registered to the Organization's Cluster but not running there", async () => {
+    it("keeps no connection for an unconfirmed registration", async () => {
       const fake = fakeSession(harness.database);
-      const { founder, attempt, assignment } = await registeredJoiner(fake);
-      if (!assignment) throw new Error("Assignment missing");
-      // Register leaves the row without a daemon version until the Server's own daemon runs in the Cluster.
-      fake.cluster.snapshot = { ...snapshot, machines: [assignment.machine] };
+      const { founder, attempt } = await registeredJoiner(fake);
       const before = fake.connected.length;
       expect(await fake.coordinator.publish(attempt)).toMatchObject({ failure: { _tag: "Unavailable" } });
       // Cloud asks the Organization through the connection it already holds, not through the Server asking to join.
@@ -2218,21 +2399,24 @@ describe("organization enrollment coordinator", () => {
       expect(connections.kind === "ready" ? connections.connections.map((entry) => entry.machine_id) : connections).toEqual([founder.machineId]);
     });
 
-    it("keeps the connection once the Organization's Cluster lists the Server running", async () => {
+    it("keeps the connection once the assignment arrives, even before the Server profile", async () => {
       const fake = fakeSession(harness.database);
       const { founder, attempt, assignment } = await registeredJoiner(fake);
       expect(await fake.coordinator.publish(attempt)).toMatchObject({ failure: { _tag: "Unavailable" } });
-      // The CLI retries once the Server's own row reaches the Organization's Cluster.
-      fake.cluster.snapshot = joinedSnapshot(assignment);
+      if (!assignment) throw new Error("Assignment missing");
+      fake.cluster.snapshot = { ...snapshot, machines: [assignment.machine] };
       expect(await fake.coordinator.publish(attempt)).toMatchObject({ success: { machineId: attempt.machineId } });
       expect(await dialRows()).toEqual([{ machine_id: founder.machineId }, { machine_id: attempt.machineId }]);
     });
 
-    it("keeps no connection for a listed Machine under another key", async () => {
+    it.each([
+      { public_key: registerRequestFromEnrollmentIdentity(identity(2)).public_key },
+      { waypost_key: changedWaypostKey(1).waypostKey },
+    ])("keeps no connection for a listed Machine under another key %o", async (changed) => {
       const fake = fakeSession(harness.database);
       const { attempt, assignment } = await registeredJoiner(fake);
       const listed = joinedSnapshot(assignment);
-      fake.cluster.snapshot = { ...listed, machines: listed.machines.map((machine) => ({ ...machine, public_key: registerRequestFromEnrollmentIdentity(identity(2)).public_key })) };
+      fake.cluster.snapshot = { ...listed, machines: listed.machines.map((machine) => ({ ...machine, ...changed })) };
       expect(await fake.coordinator.publish(attempt)).toMatchObject({ failure: { _tag: "Unavailable" } });
       expect(await dialRows()).toHaveLength(1);
     });

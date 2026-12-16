@@ -777,6 +777,7 @@ async fn a_build_reports_the_server_it_runs_on_by_name() {
                         name: ployz_core::MachineName::parse("machine-1").unwrap(),
                         subnet: "10.210.1.0/24".parse().unwrap(),
                         public_key: ployz_core::WireGuardPublicKey([1; 32]),
+                        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                         public_ip: None,
                         advertised_endpoints: Vec::new(),
                         runtime: Default::default(),

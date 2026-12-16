@@ -916,7 +916,10 @@ fn roster_in(rows: &Rows, pruning_through: Option<MachineId>) -> Roster {
 fn unsampled(roster: &[MachineObservation], entry: MachineId) -> bool {
     let mut peers = roster
         .iter()
-        .filter(|machine| machine.machine.id != entry && !machine.unarrived())
+        .filter(|machine| {
+            machine.machine.id != entry
+                && machine.membership != ployz_core::MembershipObservation::Conflict
+        })
         .peekable();
     peers.peek().is_some()
         && peers.all(|peer| peer.membership == ployz_core::MembershipObservation::Unknown)

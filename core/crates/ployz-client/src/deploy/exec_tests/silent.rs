@@ -23,6 +23,7 @@ pub(super) fn holder(hex: char) -> Machine {
             .parse()
             .unwrap(),
         public_key: WireGuardPublicKey([hex as u8; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         labels: Default::default(),
         accepts_builds: true,

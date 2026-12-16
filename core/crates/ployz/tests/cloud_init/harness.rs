@@ -100,7 +100,9 @@ pub struct MemberEnroll {
 
 #[derive(Clone)]
 pub struct JoinDaemon {
+    initial_phase: LocalMachinePhase,
     inner: Arc<JoinInner>,
+    peers: Vec<Machine>,
 }
 
 struct JoinInner {
@@ -111,7 +113,6 @@ struct JoinInner {
     joined: AtomicBool,
     /// How this daemon reports its Machine came to its Cluster.
     founding: Mutex<ployz_core::Founding>,
-    resetting: AtomicBool,
     enrolled: Mutex<Option<(EnrollRequest, WireGuardPublicKey)>>,
     join_request: Mutex<Option<MemberEnroll>>,
     join_attempts: AtomicUsize,
@@ -158,8 +159,15 @@ struct JoinInner {
 }
 
 impl JoinDaemon {
+    pub fn with_peers(mut self, peers: Vec<Machine>) -> Self {
+        self.peers = peers;
+        self
+    }
+
     pub fn new(registration: Registered) -> Self {
         Self {
+            initial_phase: LocalMachinePhase::Uninitialized,
+            peers: Vec::new(),
             inner: Arc::new(JoinInner {
                 public_key: Mutex::new(registration.assigned_machine.public_key),
                 current_machine: Mutex::new(registration.assigned_machine.clone()),
@@ -167,7 +175,6 @@ impl JoinDaemon {
                 daemon_version: Mutex::new(env!("CARGO_PKG_VERSION").into()),
                 joined: AtomicBool::new(false),
                 founding: Mutex::new(ployz_core::Founding::Unrecorded),
-                resetting: AtomicBool::new(false),
                 enrolled: Mutex::new(None),
                 join_request: Mutex::new(None),
                 join_attempts: AtomicUsize::new(0),
@@ -286,6 +293,11 @@ impl JoinDaemon {
         self
     }
 
+    pub fn joining(mut self) -> Self {
+        self.initial_phase = LocalMachinePhase::Joining;
+        self
+    }
+
     /// Report `founding` for the Machine, as a daemon that kept it does.
     pub fn founded(self, founding: ployz_core::Founding) -> Self {
         *self.inner.founding.lock().unwrap() = founding;
@@ -293,8 +305,8 @@ impl JoinDaemon {
     }
 
     /// A Server still resetting, which Cloud enrolls as the identity it is about to drop.
-    pub fn resetting(self) -> Self {
-        self.inner.resetting.store(true, Ordering::SeqCst);
+    pub fn resetting(mut self) -> Self {
+        self.initial_phase = LocalMachinePhase::Resetting;
         self
     }
 
@@ -688,6 +700,7 @@ impl FakeMachine for JoinDaemon {
         };
         let joined = targeted || self.inner.joined.load(Ordering::SeqCst);
         let telemetry = inspect_telemetry_fixture::observation(inspect.telemetry);
+        let sealing = self.inner.current_machine.lock().unwrap().runtime.sealing;
         reply(MachineDetails {
             devices: Vec::new(),
             removed_keys: Vec::new(),
@@ -695,12 +708,11 @@ impl FakeMachine for JoinDaemon {
             id: self.id(),
             phase: if joined {
                 LocalMachinePhase::Participating
-            } else if self.inner.resetting.load(Ordering::SeqCst) {
-                LocalMachinePhase::Resetting
             } else {
-                LocalMachinePhase::Uninitialized
+                self.initial_phase.clone()
             },
-            machine: joined.then(|| self.inner.current_machine.lock().unwrap().clone()),
+            machine: (joined || self.initial_phase == LocalMachinePhase::Joining)
+                .then(|| self.inner.current_machine.lock().unwrap().clone()),
             public_key: self.public_key(),
             advertised_endpoints: self
                 .inner
@@ -724,6 +736,7 @@ impl FakeMachine for JoinDaemon {
             // As the daemon does: a requested public IP or endpoint list replaces discovery.
             token: inspect.token.map(|token| MachineToken {
                 id: self.inner.current_machine.lock().unwrap().id,
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_key: self.public_key(),
                 public_ip: match token.public_ip {
                     ployz_core::PublicIpDiscovery::Override(address) => Some(address),
@@ -755,7 +768,7 @@ impl FakeMachine for JoinDaemon {
                 disk_available_bytes: None,
                 first_key: None,
             }),
-            sealing: None,
+            sealing,
             founding: *self.inner.founding.lock().unwrap(),
             grants: Vec::new(),
         })
@@ -881,12 +894,8 @@ impl FakeMachine for JoinDaemon {
             return Err(Status::invalid_argument("expected UpdateMachine"));
         };
         let mut current = self.inner.current_machine.lock().unwrap();
-        let machine = ployz_core::apply_machine_update(
-            &current,
-            &self.inner.registration.visible_peers,
-            request.update,
-        )
-        .map_err(|error| Status::invalid_argument(error.to_string()))?;
+        let machine = ployz_core::apply_machine_update(&current, &self.peers, request.update)
+            .map_err(|error| Status::invalid_argument(error.to_string()))?;
         *current = machine.clone();
         reply(ployz_core::MachineUpdated { machine })
     }
@@ -905,7 +914,7 @@ impl FakeMachine for JoinDaemon {
             &request,
             &ployz_core::EnrollmentSnapshot {
                 network: "10.210.0.0/16".parse().unwrap(),
-                machines: self.inner.registration.visible_peers.clone(),
+                machines: self.peers.clone(),
                 target_versions: self.inner.registration.target_versions.clone(),
                 doors: None,
             },
@@ -927,18 +936,11 @@ impl FakeMachine for JoinDaemon {
             self.inner.assigned_membership.lock().unwrap().clone(),
         );
         let mut machines = vec![assigned];
-        machines.extend(
-            self.inner
-                .registration
-                .visible_peers
-                .iter()
-                .cloned()
-                .map(up_machine),
-        );
+        machines.extend(self.peers.iter().cloned().map(up_machine));
         reply(MachineList {
             enrollment: Some(ployz_core::EnrollmentSnapshot {
                 network: "10.210.0.0/16".parse().unwrap(),
-                machines: self.inner.registration.visible_peers.clone(),
+                machines: self.peers.clone(),
                 target_versions: self.inner.registration.target_versions.clone(),
                 doors: None,
             }),
@@ -1345,7 +1347,6 @@ pub fn approved_registration() -> Registered {
 pub fn registration() -> Registered {
     Registered {
         assigned_machine: joiner_machine(),
-        visible_peers: Vec::new(),
         target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
@@ -1416,6 +1417,7 @@ fn joiner_machine() -> Machine {
         name: MachineName::parse("joiner").unwrap(),
         subnet: "10.210.1.0/24".parse().unwrap(),
         public_key: WireGuardPublicKey([1; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.2:51820".parse().unwrap())],
         runtime: Default::default(),
@@ -1434,6 +1436,7 @@ pub fn founder_machine() -> Machine {
         name: MachineName::parse("founder").unwrap(),
         subnet: "10.210.0.0/24".parse().unwrap(),
         public_key: WireGuardPublicKey([2; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([9; 32]),
         public_ip: None,
         advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.1:51820".parse().unwrap())],
         runtime: Default::default(),

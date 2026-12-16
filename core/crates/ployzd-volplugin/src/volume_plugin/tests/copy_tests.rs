@@ -1465,6 +1465,94 @@ async fn a_pull_resent_after_its_receive_failed_answers_the_failure_once_then_re
 }
 
 #[tokio::test]
+async fn removing_only_the_writer_stops_a_held_pull_and_keeps_its_resume_token() {
+    let writer = std::net::Ipv6Addr::LOCALHOST;
+    for (route, removed) in [
+        ("/Volume.Copy.Pull", writer),
+        ("/Ployz.Mirror.Pull", writer),
+        ("/Volume.Copy.Pull", "::2".parse().unwrap()),
+    ] {
+        let source = Source::start(Some(BOUND), "").await;
+        source.hold("token=", "snapshot w-1-2 12\n");
+        let test = test_dir();
+        for marker in ["root", "mirror", "mirror-fs"] {
+            fs::write(test.0.join(marker), "").unwrap();
+        }
+        let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
+        let mut storage = VolumeStorage::with_programs(zpool, zfs);
+        storage.send_port = source.port;
+        let denial = CancellationToken::new();
+        let signal = denial.clone();
+        storage.disconnected = Arc::new(move |from| {
+            let signal = signal.clone();
+            Box::pin(async move {
+                if from.0 != removed {
+                    std::future::pending::<()>().await;
+                }
+                signal.cancelled().await;
+                io::ErrorKind::PermissionDenied
+            })
+        });
+        let socket = test.0.join("plugin.sock");
+        let server = tokio::spawn(serve(UnixListener::bind(&socket).unwrap(), storage));
+        set_snapshots(&test, SLOT_FS, &[("w-1-1", 11)]);
+        set_property(&test, SLOT, "ployz:pull", "w-1-2");
+        set_property(&test, SLOT_FS, "receive_resume_token", "token-1");
+
+        let request = if route == "/Ployz.Mirror.Pull" {
+            set_property(&test, SLOT, "ployz:mirror-home", "::1");
+            let copy = post(&socket, "/Volume.Copy.Inspect", json!({"name": "data"})).await;
+            json!({"name":"data","slot":copy.pointer("/Ok/slot").unwrap(),"from":"::1","upto":"w-1-2"})
+        } else {
+            pull("w-1-2")
+        };
+        let started = post(&socket, route, request.clone()).await;
+        assert!(started.get("Ok").is_some(), "{started}");
+        let pid = receive_ready(&test).await;
+        denial.cancel();
+        if removed == writer {
+            let copy = poll(async || {
+                let copy = post(&socket, "/Volume.Copy.Inspect", json!({"name": "data"})).await;
+                (copy.pointer("/Ok/pull_state/kind") == Some(&json!("unattended"))).then_some(copy)
+            })
+            .await
+            .expect("the removed writer's pull never stopped");
+            assert!(!Path::new(&format!("/proc/{pid}")).exists());
+            let before = source.requests();
+            let reply = post(&socket, route, request).await;
+            if route == "/Ployz.Mirror.Pull" {
+                assert!(
+                    reply.pointer("/Ok/failure").is_some_and(Value::is_string),
+                    "{reply}"
+                );
+            } else {
+                assert!(reply.get("Err").is_some(), "{reply}");
+            }
+            assert_eq!(source.requests(), before);
+            assert_eq!(
+                copy.pointer("/Ok/newest/guid"),
+                Some(&json!("11")),
+                "{copy}"
+            );
+            assert_eq!(
+                copy.pointer("/Ok/resume_token"),
+                Some(&json!("token-1")),
+                "{copy}"
+            );
+        } else {
+            source.release();
+            let copy = landed(&socket, "w-1-2").await;
+            assert_eq!(
+                copy.pointer("/Ok/newest/guid"),
+                Some(&json!("12")),
+                "{copy}"
+            );
+        }
+        server.abort();
+    }
+}
+
+#[tokio::test]
 async fn a_pull_resent_after_a_restart_resumes_the_stopped_receive_by_its_token() {
     let source = Source::start(Some(BOUND), "snapshot w-1-2 12\n").await;
     let test = test_dir();
@@ -4673,8 +4761,11 @@ struct SendsToAll;
 impl crate::volume_send::Recipients for SendsToAll {
     type Error = std::convert::Infallible;
 
-    async fn accepts(&self, _: std::net::IpAddr) -> std::result::Result<bool, Self::Error> {
-        Ok(true)
+    async fn admission(
+        &self,
+        _: std::net::IpAddr,
+    ) -> std::result::Result<Option<crate::volume_send::Removal>, Self::Error> {
+        Ok(Some(Box::pin(std::future::pending())))
     }
 
     fn made_stamp(&self, _: &ployz_core::baton::StampedBaton) -> bool {

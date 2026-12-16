@@ -99,6 +99,24 @@ async fn machine_add_reports_a_failed_catch_up() {
 }
 
 #[tokio::test]
+async fn an_incompatible_peer_in_the_snapshot_stops_the_add_before_registration() {
+    let mut founder = founder_machine();
+    founder.runtime.daemon_version = "0.4.0".into();
+    let (output, entry, target) = machine_add_with(
+        Fault::Healthy,
+        Fault::Healthy,
+        |entry| entry.with_peers(vec![founder]),
+        &[],
+    )
+    .await;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("0.4.0"), "{stderr}");
+    assert!(!entry.registered());
+    assert_eq!(target.join_attempts(), 0);
+}
+
+#[tokio::test]
 async fn machine_add_reports_omitted_targets_before_catch_up() {
     for membership in [MembershipObservation::Down, MembershipObservation::Unknown] {
         let (output, entry, target) = machine_add_with(
@@ -132,8 +150,7 @@ async fn cloud_join_with(
     extra_args: &[&str],
 ) -> (Output, JoinDaemon) {
     let founder = founder_machine();
-    let mut registration = registration();
-    registration.visible_peers = vec![founder.clone()];
+    let registration = registration();
     let pairing = json!({ "secret": PAIRING });
     let events = EventLog::default();
     let enroll = EnrollListen::script_recording(
@@ -149,6 +166,7 @@ async fn cloud_join_with(
     let daemon = with_faults(
         daemon(
             JoinDaemon::new(registration)
+                .with_peers(vec![founder.clone()])
                 .with_containers(globals_on(&founder))
                 .revoked_on_publication(events),
         ),
@@ -196,18 +214,18 @@ async fn machine_add_with(
     extra_args: &[&str],
 ) -> (Output, JoinDaemon, JoinDaemon) {
     let founder = founder_machine();
-    let mut registration = registration();
-    registration.visible_peers = vec![founder.clone()];
+    let registration = registration();
     let entry = with_faults(
         entry(
             JoinDaemon::new(registration.clone())
+                .with_peers(vec![founder.clone()])
                 .with_id(founder.id)
                 .with_containers(globals_on(&founder)),
         ),
         target_failures,
         ensure_failures,
     );
-    let target = JoinDaemon::new(registration);
+    let target = JoinDaemon::new(registration).with_peers(vec![founder.clone()]);
     let entry_address = serve_machine(entry.clone()).await;
     let target_address = serve_machine(target.clone()).await;
     let root = std::env::temp_dir().join(format!(

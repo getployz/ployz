@@ -311,6 +311,7 @@ fn machine() -> Machine {
         name: MachineName::parse("edge").unwrap(),
         subnet: "10.210.1.0/24".parse().unwrap(),
         public_key: WireGuardPublicKey([0; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         advertised_endpoints: vec![AdvertisedEndpoint("203.0.113.10:51820".parse().unwrap())],
         runtime: MachineRuntime {

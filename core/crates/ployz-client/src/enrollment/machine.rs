@@ -152,15 +152,22 @@ pub async fn inspect_token(
     Ok((details, token))
 }
 
+/// The join this token can resume, if the inspected Server is still joining.
+#[must_use]
+pub fn joining<'a>(details: &'a MachineDetails, token: &MachineToken) -> Option<&'a Machine> {
+    details.machine.as_ref().filter(|machine| {
+        details.phase == LocalMachinePhase::Joining
+            && machine.id == token.id
+            && machine.public_key == token.public_key
+            && machine.waypost_key == token.waypost_key
+    })
+}
+
 /// A Server still joining asks for the addresses its join was approved with. Its token
 /// rediscovers them, and once its WireGuard is up they differ, so a rerun would ask the
 /// admitting Server for a join it never approved and be refused.
 fn joining_as_approved(details: &MachineDetails, mut token: MachineToken) -> MachineToken {
-    if details.phase == LocalMachinePhase::Joining
-        && let Some(machine) = details.machine.as_ref()
-        && machine.id == token.id
-        && machine.public_key == token.public_key
-    {
+    if let Some(machine) = joining(details, &token) {
         token.public_ip = machine.public_ip;
         token
             .advertised_endpoints
@@ -222,10 +229,10 @@ pub async fn connect_direct_within(
 pub use crate::setup_retry::STARTING;
 
 /// How long an answering daemon stays Joining before the wait says what it waits on.
-/// A healthy joiner catches up within seconds of its post-enroll restart.
+/// A healthy joiner catches up within seconds of receiving its assignment.
 const JOINING_NOTICE_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 
-const STILL_JOINING: &str = "The Server's daemon is running but still joining: it hasn't caught up with the Cluster from your other Servers yet. They reach each other over WireGuard on UDP 51820, so check that no firewall between them blocks it.";
+const STILL_JOINING: &str = "The Server is running but still joining. Check that the Servers can reach each other on UDP 7575 to verify membership and UDP 51820 for private traffic.";
 
 const CATCHING_UP: &str = "Catching up with your other Servers…";
 
@@ -305,7 +312,7 @@ impl Joining {
     pub fn timeout_message(&self, message: &str) -> String {
         if self.since.is_some() {
             format!(
-                "{message}; its daemon runs but stayed joining, so it never caught up with the Cluster from your other Servers; allow UDP 51820 between it and them in every firewall, including one your provider runs in front of them, then run the command again"
+                "{message}. {STILL_JOINING} Check the host and provider firewalls, then run the command again."
             )
         } else {
             readiness_timeout_message(message)
@@ -313,10 +320,8 @@ impl Joining {
     }
 }
 
-/// One readiness attempt: Participating and listed among its own Machines.
-///
-/// A founder turns Participating before its publisher writes its Machine row,
-/// so a Deploy right after Participating can see an empty Deploy Snapshot.
+/// A participating founder can still be waiting for its own directory entry.
+/// Wait for the same listing a Deploy will use.
 pub async fn check_listed(client: &mut Client, joining: &mut Joining) -> Result<(), ConnectError> {
     let details = client
         .call::<op::Inspect>(
@@ -332,8 +337,7 @@ pub async fn check_listed(client: &mut Client, joining: &mut Joining) -> Result<
     }
     // The published row is the participating identity, not the local key's id.
     let id = details.machine.map_or(details.id, |machine| machine.id);
-    // A Participating daemon still opening its Cluster store, as after the
-    // post-enroll restart, answers Unavailable: not ready yet, not a refusal.
+    // A Participating daemon can answer Unavailable while opening its stores.
     let machines = client.machines().await;
     if let Err(ConnectError::Remote(error)) = &machines
         && error.code == RpcErrorCode::Unavailable
@@ -343,7 +347,7 @@ pub async fn check_listed(client: &mut Client, joining: &mut Joining) -> Result<
     let machines = machines?;
     if !machines.iter().any(|machine| machine.machine.id == id) {
         return Err(ConnectError::Attempt(
-            "Server is not yet published in the Cluster store".into(),
+            "The Server is still waiting for its Cluster listing".into(),
         ));
     }
     Ok(())
@@ -563,7 +567,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_daemon_left_joining_is_named_as_not_catching_up_over_udp_51820() {
+    async fn an_unfinished_join_identifies_both_paths_to_check() {
         let mut joining = Joining::default();
         joining.seen(&LocalMachinePhase::Joining);
         tokio::time::advance(JOINING_NOTICE_AFTER - std::time::Duration::from_secs(1)).await;
@@ -574,10 +578,11 @@ mod tests {
         assert!(joining.told);
         let message = joining.timeout_message("the joined Server did not become ready");
         assert!(
-            message.starts_with("the joined Server did not become ready; "),
+            message.starts_with("the joined Server did not become ready"),
             "{message}"
         );
-        assert!(message.contains("stayed joining"), "{message}");
+        assert!(message.contains("still joining"), "{message}");
+        assert!(message.contains("UDP 7575"), "{message}");
         assert!(message.contains("UDP 51820"), "{message}");
         assert!(!message.contains("Corrosion"), "{message}");
     }
@@ -592,7 +597,7 @@ mod tests {
         )));
         let error = joining.failed(crate::setup_retry::Error::Permanent(refused), "not ready");
         let text = error_chain::row(&error);
-        assert!(!text.contains("stayed joining"), "{text}");
+        assert!(!text.contains("still joining"), "{text}");
         assert!(text.contains("ployzd refused to start"), "{text}");
     }
 
@@ -633,6 +638,7 @@ mod tests {
         )];
         let rediscovered = MachineToken {
             id: machine.id,
+            waypost_key: machine.waypost_key,
             public_key: machine.public_key,
             public_ip: Some("198.51.100.9".parse().unwrap()),
             advertised_endpoints: vec![ployz_core::AdvertisedEndpoint(
@@ -680,6 +686,7 @@ mod tests {
     fn token_with_hostname(hostname: &str) -> MachineToken {
         MachineToken {
             id: ployz_core::MachineId::random(),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_key: ployz_core::WireGuardPublicKey([0; 32]),
             public_ip: None,
             advertised_endpoints: Vec::new(),

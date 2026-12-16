@@ -1684,6 +1684,10 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "a name from the Store or the authored config, parsed as its kind",
     ),
     (
+        "PlanError::DockerVolumeUnseen.name",
+        "a name from the Store or the authored config, parsed as its kind",
+    ),
+    (
         "PlanError::FirstCopyUnfit.machine",
         "a name from the Store or the authored config, parsed as its kind",
     ),

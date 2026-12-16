@@ -727,20 +727,15 @@ impl FakeMachine for DiscoveryService {
             name: body.name,
             subnet: body.assigned_subnet.expect("client supplies subnet"),
             public_key: body.public_key,
+            waypost_key: body.waypost_key,
             public_ip: body.public_ip,
             advertised_endpoints: body.advertised_endpoints,
             runtime: body.runtime,
             join_approval: None,
             build_concurrency: None,
         };
-        let visible_peers = self
-            .machines
-            .iter()
-            .map(|observation| observation.machine.clone())
-            .collect();
         let registered = Registered {
             assigned_machine,
-            visible_peers,
             target_versions: BTreeMap::new(),
             sealing_key: None,
             devices: Vec::new(),
@@ -1546,6 +1541,7 @@ pub(crate) fn machine(hex: char, name: &str) -> MachineObservation {
                 .parse()
                 .unwrap(),
             public_key: WireGuardPublicKey([hex as u8; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([(hex as u8).wrapping_add(10); 32]),
             public_ip: None,
             advertised_endpoints: Vec::<AdvertisedEndpoint>::new(),
             runtime: Default::default(),

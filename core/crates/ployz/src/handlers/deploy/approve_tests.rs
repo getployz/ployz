@@ -388,6 +388,7 @@ fn server(seed: u8, enforces: Option<bool>, key: Option<u8>) -> ployz_core::Mach
             "name": format!("machine-{seed}"),
             "subnet": format!("10.210.{seed}.0/24"),
             "public_key": vec![seed; 32],
+            "waypost_key": vec![8; 32],
             "labels": {},
             "accepts_builds": true,
             "accepts_services": true,

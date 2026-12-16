@@ -307,8 +307,8 @@ fn a_join_code_and_a_key_fingerprint_are_digests_under_their_own_domains() {
     let key = WireGuardPublicKey([6; 32]);
     // Computed apart from this code, with Python's hashlib.
     assert_eq!(
-        crate::authority::join::code(machine, key),
-        "uj4zvg5giruofv77wb2w"
+        crate::authority::join::code(machine, key, crate::WaypostPublicKey([8; 32])),
+        "lucrz4ucl2yvzrvuxixk"
     );
     assert_eq!(key.fingerprint(), "fptjg2oge4mcdzgx");
 }

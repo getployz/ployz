@@ -71,7 +71,7 @@ pub const LOGIN_COOKIE_KEY: &[u8] = b"ployz-login-cookie-key-v1";
 pub const LOGIN_COOKIE: &[u8] = b"ployz-login-cookie/v1\n";
 
 /// Digest prefix of the code that names a joining Machine.
-pub const JOIN_CODE: &[u8] = b"ployz-join-v1\n";
+pub const JOIN_CODE: &[u8] = b"ployz-join-v2\n";
 
 /// Digest prefix of the Founding Claim a Cloud pairing secret names.
 pub const FOUNDING_CLAIM: &[u8] = b"ployz founding claim v1\0";
@@ -199,7 +199,7 @@ mod tests {
             b"ployz-verified-build/v1\n",
             b"ployz-source-build-key-v1",
             b"ployz-source-build/v1\n",
-            b"ployz-join-v1\n",
+            b"ployz-join-v2\n",
             b"ployz founding claim v1\0",
             b"ployz-wireguard-key-v1\n",
             b"ployz-push-v1\0",

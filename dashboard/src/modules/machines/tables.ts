@@ -384,11 +384,13 @@ export const machineEnrollmentToken = pgTable(
     joinedMachineId: text("joined_machine_id").$type<MachineId>(),
     /** The one Machine identity that may use this token; set before the Pairing secret is handed out. */
     claimedMachineId: text("claimed_machine_id").$type<MachineId>(),
-    /** The claimant's WireGuard public key, in the enrollment identity's base64 form. */
+    /** The claimant's WireGuard and Waypost public keys, in that order, encoded together in base64. */
     claimedPublicKey: text("claimed_public_key"),
     /** The name the claimant enrolled with; null for a claim from before Cloud kept names. */
     claimedName: text("claimed_name").$type<MachineName>(),
     claimedAt: timestamp("claimed_at", { mode: "date", withTimezone: true }),
+    /** The Server chosen for the first Register and the pairing generation at that time. */
+    joinDrafter: jsonb("join_drafter").$type<{ generation: string; machineId: MachineId }>(),
     /** Minted with Cloudflare Tunnel chosen: a Server that founds with it starts the Cluster with ports 80 and 443 closed. */
     ingressClosed: boolean("ingress_closed").default(false).notNull(),
     installCodeId: uuid("install_code_id").references(() => machineInstallCode.id, { onDelete: "cascade" }),

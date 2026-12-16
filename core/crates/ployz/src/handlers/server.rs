@@ -1862,6 +1862,7 @@ mod tests {
                 name: MachineName::parse(name).unwrap(),
                 subnet: "10.210.0.0/24".parse().unwrap(),
                 public_key: ployz_core::WireGuardPublicKey([1; 32]),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: public_ip.map(|ip| ip.parse().unwrap()),
                 advertised_endpoints: Vec::new(),
                 runtime: Default::default(),

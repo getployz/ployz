@@ -38,8 +38,10 @@ fn ployz_owned_ports_use_the_fixed_ploy_range() {
             ployz_core::CORROSION_API_PORT,
             ployz_core::UNREGISTRY_PORT,
             ployz_core::MANAGEMENT_PORT,
+            ployz_core::VOLUME_SEND_PORT,
+            ployz_core::WAYPOST_PORT,
         ],
-        [7569, 7570, 7571, 7572, 7573]
+        [7569, 7570, 7571, 7572, 7573, 7574, 7575]
     );
 }
 

@@ -345,6 +345,7 @@ fn snapshot(state: &State, unlisted: Option<u8>) -> DeploySnapshot {
                         .parse()
                         .expect("a subnet"),
                     public_key: WireGuardPublicKey([server + 1; 32]),
+                    waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                     public_ip: None,
                     advertised_endpoints: Vec::new(),
                     runtime: ployz_core::MachineRuntime::default(),

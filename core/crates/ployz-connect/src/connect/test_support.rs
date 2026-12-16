@@ -525,6 +525,7 @@ pub fn test_machine(hex: char, name: &str) -> ployz_core::Machine {
             .parse()
             .unwrap(),
         public_key: ployz_core::WireGuardPublicKey([hex as u8; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         advertised_endpoints: Vec::new(),
         runtime: Default::default(),

@@ -57,9 +57,6 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
         {
             ui::warn(dropped_path(&observed.machine.name));
         }
-        for observed in machines.iter().filter(|observed| observed.unarrived()) {
-            ui::warn(never_joined(observed));
-        }
         for link in unasked_dead_links(&machines, entry) {
             ui::warn(link.explained());
         }
@@ -134,19 +131,6 @@ fn unasked_dead_links(
         .collect()
 }
 
-/// A listed Server that hasn't joined. One whose join is still under way looks the same, even
-/// after its add stopped waiting, so the command that takes it out comes with that condition.
-fn never_joined(observed: &MachineObservation) -> String {
-    format!(
-        "Server {} hasn't joined and may still be joining. Once that Server is deleted or won't \
-         join, take it out with `{}`.",
-        observed.machine.name,
-        ui::pasteable(&crate::enrollment::output::forget_unarrived(
-            observed.machine.id
-        ))
-    )
-}
-
 fn membership_cell(observed: &MachineObservation) -> Cell {
     if matches!(
         observed.membership,
@@ -165,7 +149,9 @@ fn membership_tone(membership: &MembershipObservation) -> Tone {
     match membership {
         MembershipObservation::Up => Tone::Good,
         MembershipObservation::Suspect | MembershipObservation::Unknown => Tone::Change,
-        MembershipObservation::Down | MembershipObservation::Unrecognized(_) => Tone::Bad,
+        MembershipObservation::Conflict
+        | MembershipObservation::Down
+        | MembershipObservation::Unrecognized(_) => Tone::Bad,
     }
 }
 
@@ -173,7 +159,8 @@ fn membership_tone(membership: &MembershipObservation) -> Tone {
 fn daemon_skew_warning(machines: &[MachineObservation], cli_version: &str) -> Option<String> {
     let count = machines
         .iter()
-        .filter(|observed| observed.machine.runtime.daemon_version != cli_version)
+        .map(|observed| observed.machine.runtime.daemon_version.as_str())
+        .filter(|version| !version.is_empty() && *version != cli_version)
         .count();
     match count {
         0 => None,
@@ -713,25 +700,33 @@ fn record(details: &MachineDetails) -> Fields {
         ]);
     }
     lines.extend(details.rtts.iter().map(|rtt| {
-        let peer = rtt
-            .machine
-            .as_ref()
-            .map_or_else(|| rtt.address.to_string(), |peer| peer.name.to_string());
-        // Corrosion can measure the round trip by way of another Server, so it says nothing here.
-        if let Some(ployz_core::WireGuardObservation::Down {
-            since_handshake_secs,
-        }) = rtt.wireguard
-        {
-            let since = since_handshake_secs.map_or_else(
-                || "ever".to_owned(),
-                |secs| format!("for {}", crate::deploy::span(Duration::from_secs(secs))),
-            );
-            return (
-                "peer",
-                format!("{peer} down, no WireGuard handshake {since}"),
-            );
-        }
-        let tenths = rtt.statistics.median_ns / 100_000;
+        let peer = rtt.name.as_ref().map_or_else(
+            || rtt.machine_id.to_string(),
+            |name| format!("{name} ({})", rtt.machine_id),
+        );
+        let health = match rtt.wireguard {
+            Some(ployz_core::WireGuardObservation::Down {
+                since_handshake_secs,
+            }) => {
+                let since = since_handshake_secs.map_or_else(
+                    || "ever".to_owned(),
+                    |secs| format!("for {}", crate::deploy::span(Duration::from_secs(secs))),
+                );
+                format!(" down, no WireGuard handshake {since},")
+            }
+            Some(
+                ployz_core::WireGuardObservation::Up
+                | ployz_core::WireGuardObservation::Unrecognized,
+            )
+            | None => String::new(),
+        };
+        let latency = rtt.waypost_rtt_ns.map_or_else(
+            || "unknown".to_owned(),
+            |ns| {
+                let tenths = ns / 100_000;
+                format!("{}.{} ms", tenths / 10, tenths % 10)
+            },
+        );
         let path = match rtt.path {
             Some(path) if path.large_packets == LargePackets::Dropped => {
                 ", large packets dropped".to_owned()
@@ -742,7 +737,7 @@ fn record(details: &MachineDetails) -> Fields {
         };
         (
             "peer",
-            format!("{peer} {}.{} ms{path}", tenths / 10, tenths % 10),
+            format!("{peer}{health} Waypost RTT {latency}{path}"),
         )
     }));
     lines.push(("management", joined(&details.management_clients)));
@@ -821,23 +816,6 @@ mod tests {
     use ployz_core::MachineStorageObservation;
 
     #[test]
-    fn a_server_that_has_not_joined_is_named_with_the_command_that_forgets_it_by_id() {
-        let machine = crate::global_fixtures::machine('d', "web-3");
-        let id = machine.id;
-        let never = MachineObservation::new(machine, MembershipObservation::Down);
-        assert!(never.unarrived());
-
-        assert_eq!(
-            never_joined(&never),
-            format!(
-                "Server web-3 hasn't joined and may still be joining. Once that Server is deleted \
-                 or won't join, take it out with `ployz server forget {}`.",
-                id.as_str()
-            )
-        );
-    }
-
-    #[test]
     fn storage_column_distinguishes_ready_without_a_pool() {
         assert_eq!(format_storage(None), "Volume support unknown");
         assert_eq!(
@@ -881,6 +859,7 @@ mod tests {
                 "name": "machine-1",
                 "subnet": "10.210.0.0/24",
                 "public_key": key,
+                "waypost_key": vec![8; 32],
                 "public_ip": "5.39.66.176",
                 "labels": { "zone": "a" },
                 "accepts_builds": false,
@@ -899,10 +878,9 @@ mod tests {
             "public_key": key,
             "advertised_endpoints": ["192.168.122.53:51820", "5.39.66.176:51820"],
             "rtts": [{
-                "peer_id": "3f334967-fab6-43ff-8e11-39b7ecbcc9e5",
-                "address": "[fdcc::1]:7570",
-                "machine": { "id": "8bd99128eeb24bfeb80ae7489cd46211", "name": "machine-3" },
-                "statistics": { "median_ns": 1_250_000, "population_stddev_ns": 300_000 }
+                "machine_id": "8bd99128eeb24bfeb80ae7489cd46211",
+                "name": "machine-3",
+                "waypost_rtt_ns": 1_250_000
             }],
             "management_clients": ["cli-5ec2b97c41404ba093fc78cf6489", "cloud"],
             "storage": { "state": "ready" },
@@ -956,16 +934,16 @@ mod tests {
              memory = 2.9 GB available of 4.1 GB\n\
              docker disk = 47.3 GB free of 73.6 GB\n\
              containers = 2\n\
-             peer = machine-3 1.2 ms\n\
+             peer = machine-3 (8bd99128eeb24bfeb80ae7489cd46211) Waypost RTT 1.2 ms\n\
              management = cli-5ec2b97c41404ba093fc78cf6489, cloud\n\
              upgrade = to 0.3.0-beta.7 failed at activating: systemd refused the unit\n"
         );
     }
 
     #[test]
-    fn a_0_3_19_inspect_without_free_addresses_by_part_shows_storage_and_docker_disk() {
+    fn an_inspect_without_free_addresses_by_part_shows_storage_and_docker_disk() {
         let details: MachineDetails = serde_json::from_str(
-            r#"{"id":"8d996790baf04c20b81cdbf8c7897016","phase":"participating","machine":{"labels":{},"accepts_builds":true,"accepts_services":true,"accepts_ingress":true,"id":"8d996790baf04c20b81cdbf8c7897016","name":"s1","subnet":"10.210.0.0/24","public_key":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"public_ip":"5.39.66.176","advertised_endpoints":[],"runtime":{"daemon_version":"0.3.19","docker_version":"29.7.0","hostname":"s1","architecture":"x86_64","os_pretty_name":"Ubuntu 24.04.4 LTS","kernel_version":"6.8.0-117-generic","memory_total_bytes":null,"running_builds":0,"pool_committable_bytes":7516192768,"sealing":null,"store_filesystem":null,"store_syncs_commits":null,"capabilities":[],"management_identity":null,"leaving":false},"build_concurrency":null},"public_key":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"advertised_endpoints":["5.39.66.176:51820"],"store_version":{},"rtts":[],"management_clients":[],"founding":{"kind":"unrecorded"},"telemetry":{"scope":"full","host":{"observed_at_unix_seconds":1792333856,"managed_containers":2,"cpu_count":2,"load_average_milli":20,"memory_total_bytes":4106260480,"memory_available_bytes":2894979072,"docker_root_total_bytes":73635184640,"docker_root_free_bytes":47283404800},"bridge":{"bridge_usable_endpoints":253,"bridge_attached_endpoints":2,"bridge_free_endpoints":251}},"storage":{"state":"pool","size_bytes":10737418240,"used_bytes":1073741824,"free_bytes":9663676416}}"#,
+            r#"{"id":"8d996790baf04c20b81cdbf8c7897016","phase":"participating","machine":{"labels":{},"accepts_builds":true,"accepts_services":true,"accepts_ingress":true,"id":"8d996790baf04c20b81cdbf8c7897016","name":"s1","subnet":"10.210.0.0/24","public_key":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"waypost_key":[8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8],"public_ip":"5.39.66.176","advertised_endpoints":[],"runtime":{"daemon_version":"1.0.0-beta.1","docker_version":"29.7.0","hostname":"s1","architecture":"x86_64","os_pretty_name":"Ubuntu 24.04.4 LTS","kernel_version":"6.8.0-117-generic","memory_total_bytes":null,"running_builds":0,"pool_committable_bytes":7516192768,"sealing":null,"store_filesystem":null,"store_syncs_commits":null,"capabilities":[],"management_identity":null,"leaving":false},"build_concurrency":null},"public_key":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"advertised_endpoints":["5.39.66.176:51820"],"store_version":{},"rtts":[],"management_clients":[],"founding":{"kind":"unrecorded"},"telemetry":{"scope":"full","host":{"observed_at_unix_seconds":1792333856,"managed_containers":2,"cpu_count":2,"load_average_milli":20,"memory_total_bytes":4106260480,"memory_available_bytes":2894979072,"docker_root_total_bytes":73635184640,"docker_root_free_bytes":47283404800},"bridge":{"bridge_usable_endpoints":253,"bridge_attached_endpoints":2,"bridge_free_endpoints":251}},"storage":{"state":"pool","size_bytes":10737418240,"used_bytes":1073741824,"free_bytes":9663676416}}"#,
         )
         .unwrap();
         let mut out = anstream::StripStream::new(Vec::new());
@@ -984,29 +962,27 @@ mod tests {
         );
     }
 
-    /// A peer the shown Server's WireGuard sees down shows as down, not with a round trip
-    /// that came another way.
     #[test]
-    fn a_peer_whose_wireguard_is_down_shows_down_not_a_round_trip() {
-        let rtt = |name: &str, wireguard: Value| {
-            json!({
-                "peer_id": name,
-                "address": "[fdcc::1]:7570",
-                "machine": { "id": "8bd99128eeb24bfeb80ae7489cd46211", "name": name },
-                "statistics": { "median_ns": 400_000, "population_stddev_ns": 0 },
-                "wireguard": wireguard,
-            })
-        };
+    fn peer_rtt_and_wireguard_health_are_independent() {
         let details: MachineDetails = serde_json::from_value(json!({
             "id": "8d996790baf04c20b81cdbf8c7897016",
             "phase": "participating",
             "public_key": ployz_core::WireGuardPublicKey([7; 32]),
             "advertised_endpoints": [],
             "rtts": [
-                rtt("machine-2", json!({ "state": "up" })),
-                rtt("machine-3", json!({ "state": "down", "since_handshake_secs": 387 })),
-                rtt("machine-4", json!({ "state": "down", "since_handshake_secs": null })),
-                rtt("machine-5", Value::Null),
+                {
+                    "machine_id": "11111111111111111111111111111111", "waypost_rtt_ns": null,
+                    "path": { "mtu": 1320, "lowered": true, "large_packets": "carried" }
+                },
+                {
+                    "machine_id": "22222222222222222222222222222222", "waypost_rtt_ns": 400_000,
+                    "wireguard": { "state": "down", "since_handshake_secs": 387 }
+                },
+                {
+                    "machine_id": "33333333333333333333333333333333", "waypost_rtt_ns": null,
+                    "wireguard": { "state": "down", "since_handshake_secs": null },
+                    "path": { "mtu": 1280, "large_packets": "dropped" }
+                }
             ],
             "management_clients": [],
         }))
@@ -1022,10 +998,9 @@ mod tests {
         assert_eq!(
             peers,
             [
-                "peer = machine-2 0.4 ms",
-                "peer = machine-3 down, no WireGuard handshake for 6m",
-                "peer = machine-4 down, no WireGuard handshake ever",
-                "peer = machine-5 0.4 ms",
+                "peer = 11111111111111111111111111111111 Waypost RTT unknown, mtu 1320",
+                "peer = 22222222222222222222222222222222 down, no WireGuard handshake for 6m, Waypost RTT 0.4 ms",
+                "peer = 33333333333333333333333333333333 down, no WireGuard handshake ever, Waypost RTT unknown, large packets dropped",
             ]
         );
     }
@@ -1092,6 +1067,7 @@ mod tests {
                 name: name.parse().unwrap(),
                 subnet: "10.210.7.0/24".parse().unwrap(),
                 public_key: ployz_core::WireGuardPublicKey([7; 32]),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: None,
                 advertised_endpoints: Vec::new(),
                 runtime: MachineRuntime {
@@ -1203,6 +1179,7 @@ mod tests {
                 name: "node-a".parse().unwrap(),
                 subnet: "10.210.7.0/24".parse().unwrap(),
                 public_key: ployz_core::WireGuardPublicKey([7; 32]),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: None,
                 advertised_endpoints: Vec::new(),
                 runtime: Default::default(),

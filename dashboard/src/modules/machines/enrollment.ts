@@ -55,7 +55,9 @@ export const CliResetPendingEnrollmentInput = Schema.Struct({
 export type CliResetPendingEnrollmentInput =
   typeof CliResetPendingEnrollmentInput.Type;
 
-const WIREGUARD_PUBLIC_KEY_BYTES = 32;
+const publicKeyBytes = Schema.Array(
+  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 })),
+).check(Schema.isLengthBetween(32, 32));
 
 const ENROLL_REGISTER_RUNTIME: MachineRuntime = {
   daemon_version: "",
@@ -66,22 +68,6 @@ const ENROLL_REGISTER_RUNTIME: MachineRuntime = {
   kernel_version: "",
   capabilities: [],
 };
-
-function wireGuardPublicKeyFromDisplay(display: string): number[] | null {
-  if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(display) || display.length % 4 !== 0) {
-    return null;
-  }
-  let binary: string;
-  try {
-    binary = atob(display);
-  } catch {
-    // Not base64, so not a key.
-    return null;
-  }
-  if (binary.length !== WIREGUARD_PUBLIC_KEY_BYTES) return null;
-  if (btoa(binary) !== display) return null;
-  return Array.from(binary, (char) => char.charCodeAt(0));
-}
 
 const NonnegativeSafeInteger = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(0),
@@ -112,11 +98,8 @@ export const enrollmentIdentitySchema = Schema.Struct({
   name: Schema.NonEmptyString,
   initialPolicy: initialMachinePolicySchema,
   machineId: rustMachineIdSchema,
-  publicKey: Schema.NonEmptyString.check(
-    Schema.makeFilter((value) => wireGuardPublicKeyFromDisplay(value) !== null, {
-      message: "publicKey must be a WireGuard Display base64 key.",
-    }),
-  ),
+  publicKey: publicKeyBytes,
+  waypostKey: publicKeyBytes,
   advertisedEndpoints: Schema.Array(Schema.NonEmptyString),
   publicIp: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
   requestedStorage: Schema.Literals(["none", "zfs"]).pipe(
@@ -125,6 +108,8 @@ export const enrollmentIdentitySchema = Schema.Struct({
   memoryTotalBytes: Schema.optionalKey(Schema.NullOr(NonnegativeSafeInteger)),
   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonnegativeSafeInteger)),
   diskAvailableBytes: Schema.optionalKey(Schema.NullOr(NonnegativeSafeInteger)),
+  /** Route the join to this Server only. The Server verifies the approval. */
+  admittingMachineId: Schema.optionalKey(rustMachineIdSchema),
   /** The joiner's proof that it opened its approved capsule. Cloud relays it in Register; it opens nothing. */
   joinConfirmation: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u))),
   /** What the client that runs this joiner's catch-up honors, as capability names. Absent claims nothing. Cloud relays it in Register. */
@@ -150,22 +135,18 @@ export type EnrollmentIdentity = typeof enrollmentIdentitySchema.Type;
 export function registerRequestFromEnrollmentIdentity(
   identity: EnrollmentIdentity,
 ): RegisterRequest {
-  const publicKey = wireGuardPublicKeyFromDisplay(identity.publicKey);
-  if (publicKey === null) {
-    throw new RangeError("publicKey must be a WireGuard Display base64 key.");
-  }
   return {
     name: identity.name,
     initial_policy: identity.initialPolicy,
     storage: identity.requestedStorage,
     machine_id: identity.machineId,
     assigned_subnet: null,
-    public_key: publicKey,
+    public_key: [...identity.publicKey],
+    waypost_key: [...identity.waypostKey],
     public_ip: identity.publicIp ?? null,
     advertised_endpoints: [...identity.advertisedEndpoints],
     runtime: ENROLL_REGISTER_RUNTIME,
   };
-
 }
 
 /** `ployz1:` plus unpadded base64url of a 64-byte body. */
