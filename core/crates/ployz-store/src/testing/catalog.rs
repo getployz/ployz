@@ -194,16 +194,20 @@ fn filled(input: &TemplateInput) -> Result<Value, String> {
             .map(|option| Value::String(option.clone()))
             .ok_or_else(|| format!("select input {} has no options", input.key)),
         TemplateInputKind::String | TemplateInputKind::Secret => {
-            let emails = (input.format == Some(TemplateInputFormat::Email))
-                .then_some(["admin@example.com", "a@b.co"])
-                .into_iter()
-                .flatten()
-                .map(str::to_owned);
             let shortest = input.min_length.map_or(1, |min| min.max(1) as usize);
             let longest = input
                 .max_length
                 .map_or(usize::MAX, |max| max as usize)
                 .min(shortest + 64);
+            let emails = (input.format == Some(TemplateInputFormat::Email))
+                .then(|| {
+                    std::iter::once("admin@example.com".to_owned()).chain(
+                        (shortest.max(6)..=longest)
+                            .map(|length| format!("{}@b.co", "a".repeat(length - 5))),
+                    )
+                })
+                .into_iter()
+                .flatten();
             let stems = ["ployz", "Ployz1", "0123456789"]
                 .into_iter()
                 .flat_map(|stem| {
