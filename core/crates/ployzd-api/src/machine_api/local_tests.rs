@@ -6545,7 +6545,7 @@ mod read_live_routes {
         let dir = tempfile::tempdir().unwrap();
         let (_publisher, published_routes) = watch::channel(PublishedRoutes::default());
         let service = MachineService {
-            published_routes,
+            published_routes: published_routes.into(),
             ..serve(dir.path(), &[])
         };
         assert_eq!(
@@ -6561,7 +6561,7 @@ mod read_live_routes {
         let (first, second) = (row('1', 11), row('2', 12));
         let (_publisher, published_routes) = watch::channel(PublishedRoutes::default());
         let service = MachineService {
-            published_routes,
+            published_routes: published_routes.into(),
             ..serve(&dir, &[first.clone(), second.clone()])
         };
         let third = service.local().record().machine().unwrap().clone();
@@ -6739,7 +6739,7 @@ mod read_routed_addresses {
         let copy = ContainerId::parse("a".repeat(64)).unwrap();
         let (publishes, published) = watch::channel(PublishedRoutes::default());
         let service = MachineService {
-            published_routes: published,
+            published_routes: published.into(),
             ..service()
         };
         let routed = |octet: u8| {
@@ -6806,7 +6806,7 @@ mod read_routed_copies {
         let asked = BTreeMap::from([(web.clone(), BTreeSet::from([old, new, other]))]);
         let (publishes, published) = watch::channel(PublishedRoutes::default());
         let service = MachineService {
-            published_routes: published,
+            published_routes: published.into(),
             ..super::read_routed_addresses::service()
         };
         let machine = service.local.record().id();
@@ -6841,7 +6841,7 @@ mod read_routed_copies {
         let asked = BTreeMap::from([(web.clone(), BTreeSet::from([new]))]);
         let (publishes, published) = watch::channel(PublishedRoutes::default());
         let service = MachineService {
-            published_routes: published,
+            published_routes: published.into(),
             ..super::read_routed_addresses::service()
         };
 

@@ -47,8 +47,7 @@ pub struct MachineService {
     pub(crate) builds: Arc<ployzd_core::build::Runner>,
     pub(crate) grants: Arc<ployzd_core::management::BuildGrants>,
     pub(crate) endpoint_chooser: Option<ployzd_core::network::EndpointChooser>,
-    pub(crate) published_routes:
-        tokio::sync::watch::Receiver<ployzd_core::ingress::PublishedRoutes>,
+    pub(crate) published_routes: ployzd_core::serving::Routes,
     pub(crate) paths: ployzd_core::network::PathBook,
     /// The daemon's shared Machines view, which ListMachines answers from.
     pub(crate) machines: Option<MachineView>,
@@ -114,10 +113,7 @@ impl MachineService {
             machines: None,
             #[cfg(test)]
             github: None,
-            published_routes: tokio::sync::watch::channel(
-                ployzd_core::ingress::PublishedRoutes::default(),
-            )
-            .1,
+            published_routes: ployzd_core::serving::Routes::unavailable(),
         }
     }
 
@@ -1025,7 +1021,7 @@ impl MachineRpc for MachineService {
     }
 
     async fn read_live_routes(&self, request: Request<OpaquePayload>) -> Answer {
-        if self.published_routes.has_changed().is_err() {
+        if !self.published_routes.available() {
             return local_error(LocalMachineError::Unavailable(
                 "Route publication is unavailable.",
             ));
@@ -1089,39 +1085,28 @@ impl MachineRpc for MachineService {
     }
 
     async fn read_routed_addresses(&self, request: Request<OpaquePayload>) -> Answer {
-        if self.published_routes.has_changed().is_err() {
+        if !self.published_routes.available() {
             return local_error(LocalMachineError::Unavailable(
                 "Route publication is unavailable.",
             ));
         }
         expect::<op::ReadRoutedAddresses>(request)?;
         respond(RoutedAddresses {
-            routes: self.published_routes.borrow().addresses.clone(),
+            routes: self.published_routes.read(None, None).await.addresses,
         })
     }
 
     async fn read_routed_copies(&self, request: Request<OpaquePayload>) -> Answer {
-        if self.published_routes.has_changed().is_err() {
+        if !self.published_routes.available() {
             return local_error(LocalMachineError::Unavailable(
                 "Route publication is unavailable.",
             ));
         }
-        const MAX_WAIT_FOR_CHANGE: Duration = Duration::from_millis(1000);
-
         let request = expect::<op::ReadRoutedCopies>(request)?;
-        let mut published = self.published_routes.clone();
-        if let Some(wait_ms) = request.wait_for_change_ms.filter(|ms| *ms > 0) {
-            let wait = Duration::from_millis(wait_ms).min(MAX_WAIT_FOR_CHANGE);
-            if let Some(after) = request.after_revision {
-                let _ =
-                    tokio::time::timeout(wait, published.wait_for(|routes| routes.count != after))
-                        .await;
-            } else {
-                let _ = published.borrow_and_update();
-                let _ = tokio::time::timeout(wait, published.changed()).await;
-            }
-        }
-        let published = published.borrow();
+        let published = self
+            .published_routes
+            .read(request.wait_for_change_ms, request.after_revision)
+            .await;
         let routes = published.evidence.answer(&request.asked);
         respond(RoutedCopies {
             machine: self.local.record().id(),

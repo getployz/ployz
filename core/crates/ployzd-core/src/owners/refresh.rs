@@ -29,6 +29,22 @@ const READS: usize = 8;
 const DEADLINE: Duration = Duration::from_secs(3);
 
 impl ViewedMachines {
+    pub(crate) fn collisions(
+        &self,
+        record: &crate::machine::LocalMachineRecord,
+    ) -> BTreeSet<ployz_core::ContainerId> {
+        let mut ids = std::collections::BTreeSet::new();
+        let mut collisions = std::collections::BTreeSet::new();
+        for machine in record.assignments() {
+            for row in self.containers(machine).0 {
+                if !ids.insert(row.container_id) {
+                    collisions.insert(row.container_id);
+                }
+            }
+        }
+        collisions
+    }
+
     fn reconcile(&mut self, mut next: Self) -> bool {
         let changed = !self.same_topology(&next)
             || self.announced.iter().any(|(id, previous)| {

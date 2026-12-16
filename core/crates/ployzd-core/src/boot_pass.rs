@@ -14,7 +14,6 @@ use ployz_core::{
 use tokio::{sync::watch, time::Instant};
 
 use crate::{
-    ingress::PublishedRoutes,
     live_routes::{Heard, Question},
     machine::{LocalMachine, LocalMachineError, LocalMachineRecord},
     mesh_peer::{confirmed_row, deploy_input, recreates},
@@ -143,11 +142,7 @@ fn pre_candidates<'a>(
         .collect()
 }
 
-async fn ask<H: BootHost>(
-    host: &H,
-    observed: &Observed,
-    route_publishes: &watch::Receiver<PublishedRoutes>,
-) -> Answers {
+async fn ask<H: BootHost>(host: &H, observed: &Observed) -> Answers {
     let local = host.machine_id();
     let asked: Question = pre_candidates(&local, observed)
         .into_iter()
@@ -167,15 +162,7 @@ async fn ask<H: BootHost>(
     if asked.is_empty() {
         return Answers::new();
     }
-    let own = Heard::of(route_publishes.borrow().evidence.answer(&asked));
-    let mut heard = host.routes(&observed.membership, asked.clone()).await;
-    for service in asked.keys() {
-        heard
-            .entry(service.clone())
-            .or_default()
-            .insert(local, own.clone());
-    }
-    heard
+    host.routes(&observed.membership, asked).await
 }
 
 fn routes_in(heard: &Answers, proxy: &MachineId, copy: &ContainerObservation) -> bool {
@@ -386,23 +373,15 @@ async fn confirmed<H: BootHost>(
     }
 }
 
-pub async fn run(
-    host: DaemonHost,
-    first_synced: watch::Receiver<bool>,
-    route_publishes: watch::Receiver<PublishedRoutes>,
-) {
+pub async fn run(host: DaemonHost, first_synced: watch::Receiver<bool>) {
     let record = host.machine.record();
-    run_pass(Session { host, record }, first_synced, route_publishes).await;
+    run_pass(Session { host, record }, first_synced).await;
 }
 
-async fn run_pass<H: BootHost>(
-    host: H,
-    first_synced: watch::Receiver<bool>,
-    route_publishes: watch::Receiver<PublishedRoutes>,
-) {
+async fn run_pass<H: BootHost>(host: H, first_synced: watch::Receiver<bool>) {
     let deadline = Instant::now() + BOOT_PASS_WAIT;
     let mut sent = 0;
-    let pass = pass(&host, first_synced, route_publishes, deadline, &mut sent);
+    let pass = pass(&host, first_synced, deadline, &mut sent);
     match tokio::time::timeout_at(deadline, pass).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {
@@ -421,7 +400,6 @@ async fn run_pass<H: BootHost>(
 async fn pass<H: BootHost>(
     host: &H,
     mut first_synced: watch::Receiver<bool>,
-    route_publishes: watch::Receiver<PublishedRoutes>,
     deadline: Instant,
     sent: &mut usize,
 ) -> Result<(), LocalMachineError> {
@@ -443,7 +421,7 @@ async fn pass<H: BootHost>(
     let mut outs = BTreeSet::new();
     let mut backoff = ROUND_BACKOFF;
     loop {
-        let (observed, heard) = sweep(host, &route_publishes).await?;
+        let (observed, heard) = sweep(host).await?;
         let rows = candidates(&local, &observed, &heard)
             .iter()
             .flat_map(Candidate::rows)
@@ -492,12 +470,9 @@ async fn pass<H: BootHost>(
     }
 }
 
-async fn sweep<H: BootHost>(
-    host: &H,
-    route_publishes: &watch::Receiver<PublishedRoutes>,
-) -> Result<(Observed, Answers), LocalMachineError> {
+async fn sweep<H: BootHost>(host: &H) -> Result<(Observed, Answers), LocalMachineError> {
     let observed = host.observe().await?;
-    let heard = ask(host, &observed, route_publishes).await;
+    let heard = ask(host, &observed).await;
     Ok((observed, heard))
 }
 
@@ -603,15 +578,6 @@ fn has_peer(assignments: &[Machine], local: MachineId) -> bool {
         && assignments.iter().any(|machine| machine.id != local)
 }
 
-fn retain_unpublished(containers: &mut Vec<ContainerObservation>) {
-    let published = containers
-        .iter()
-        .filter(|copy| copy.resolved_spec.publishes_hostname())
-        .map(ContainerObservation::identity)
-        .collect::<BTreeSet<_>>();
-    containers.retain(|copy| !published.contains(&copy.identity()));
-}
-
 impl BootHost for Session {
     fn machine_id(&self) -> MachineId {
         self.host.machine_id
@@ -650,13 +616,16 @@ impl BootHost for Session {
                 "The Machine view does not match the current assignments.",
             ));
         }
-        let machine = &self.host.machine;
-        let mut containers = machine
-            .docker()?
-            .lifecycle()
-            .list_managed(&self.machine_id())
-            .await?;
-        containers.extend(machine.peer_containers(None).await?);
+        let mut containers = Vec::new();
+        for assigned in assignments {
+            let (copies, current) = machines.containers(assigned);
+            if !current {
+                return Err(LocalMachineError::Unavailable(
+                    "Boot cleanup needs complete inventories.",
+                ));
+            }
+            containers.extend_from_slice(copies);
+        }
         self.check_record()?;
         let mut ids = BTreeSet::new();
         if containers.iter().any(|copy| !ids.insert(copy.container_id)) {
@@ -664,15 +633,33 @@ impl BootHost for Session {
                 "More than one copy has the same Container ID.",
             ));
         }
-        retain_unpublished(&mut containers);
         Ok(Observed {
             containers,
             membership,
         })
     }
 
-    async fn routes(&self, _: &Membership, _: Question) -> Answers {
-        Answers::new()
+    async fn routes(&self, membership: &Membership, asked: Question) -> Answers {
+        let Some(waits) = self.host.machine.route_waits() else {
+            return Answers::new();
+        };
+        let within = crate::live_routes::READ_BOUND;
+        let questions = asked
+            .iter()
+            .map(|(service, copies)| ployz_core::RouteQuestion {
+                token: None,
+                service: service.clone(),
+                asked: copies.clone(),
+                satisfied: BTreeSet::new(),
+                budget_ms: crate::live_routes::millis(within),
+                proxies: BTreeSet::new(),
+            })
+            .collect();
+        let replies = waits.read(questions, &membership.proxies(), within).await;
+        asked
+            .into_keys()
+            .zip(replies.into_iter().map(|(_, heard)| heard))
+            .collect()
     }
 
     async fn inspect(

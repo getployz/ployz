@@ -31,7 +31,7 @@ use super::{
 };
 use crate::reach::Reach;
 
-mod serving;
+pub(super) mod serving;
 
 const TCP_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const TCP_RESPONSE_BUFFER: usize = 32;

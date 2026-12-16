@@ -35,6 +35,7 @@ fn stamp<T: Serialize>(rows: &[T]) -> Option<Stamp> {
         .then(|| Sha256::digest(bytes).into())
 }
 
+#[must_use]
 pub fn matching<T: Serialize>(rows: Option<Arc<Vec<T>>>, expected: Stamp) -> Option<Arc<Vec<T>>> {
     rows.filter(|values| stamp(values) == Some(expected))
 }

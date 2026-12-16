@@ -46,6 +46,7 @@ pub mod runtime_probe;
 pub mod runtime_unit;
 pub mod sealed_env;
 pub mod sealing_key;
+pub mod serving;
 pub mod storage;
 pub mod systemd_timeout;
 #[cfg(any(test, feature = "test-support"))]

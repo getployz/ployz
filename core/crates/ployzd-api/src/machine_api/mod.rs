@@ -126,10 +126,7 @@ impl MachineApiBuilder {
     }
 
     #[must_use]
-    pub(crate) fn with_published_routes(
-        mut self,
-        published: tokio::sync::watch::Receiver<ployzd_core::ingress::PublishedRoutes>,
-    ) -> Self {
+    pub(crate) fn with_published_routes(mut self, published: ployzd_core::serving::Routes) -> Self {
         self.service.published_routes = published;
         self
     }

@@ -408,3 +408,58 @@ async fn an_https_route_without_certificates_is_never_served_in_plain_http() {
 
 #[path = "real_caddy.rs"]
 mod real_caddy;
+
+#[tokio::test]
+async fn a_proxy_ack_waits_for_dns_and_rechecks_both_running_consumers() {
+    use crate::{dns, docker::Scans, owners::ViewedMachines, serving::Serving};
+    use tokio::sync::watch;
+
+    let mut harness = Harness::new();
+    harness.start_caddy("{}");
+    let run = harness.dir.0.join("run");
+    let store = crate::machine::test_support::founder(&harness.dir.0.join("store"), "edge");
+    let mut record = store.record().clone();
+    let mut machine = record.machine().unwrap().clone();
+    machine.accepts_ingress = true;
+    record.set_assignments_for_test(vec![machine.clone()]);
+    let (dns, mut helper) = dns::TestHelper::paired(&run, dns::Binding::of(&record).unwrap()).await;
+    let publisher = Publisher::new(&harness.dir.0.join("data"), &run).unwrap();
+    let (serving, routes) = Serving::new(dns, publisher);
+    let mut caddy = caddy_container(0xc);
+    caddy
+        .try_update(|parts| {
+            parts.machine_id = machine.id;
+            parts.address = None;
+        })
+        .unwrap();
+    let mut user = copy(1, machine.id, CopyRotation::In);
+    user.try_update(|parts| {
+        parts.address = Some(ployz_core::ContainerAddress(
+            machine.subnet.container_hosts().next().unwrap(),
+        ));
+    })
+    .unwrap();
+    let rows = vec![caddy, user];
+    let mut view = ViewedMachines::new(vec![machine.clone()], Vec::new());
+    view.inspect_for_test(&machine, Some(rows.clone()));
+    let (_record, records) = watch::channel(Arc::new(record));
+    let (_owner, views) = watch::channel(Some(Arc::new(view)));
+    let (_scan, scans) = watch::channel(Scans {
+        containers: Some(Arc::new(rows)),
+        volumes: None,
+    });
+    let stop = CancellationToken::new();
+    let handle = tokio::spawn(serving.run(records, views, scans, stop.clone()));
+    let read = || routes.read(None, None);
+    assert_eq!(read().await.evidence, RouteEvidence::Unknown);
+    assert!(harness.live_marker().is_some(), "HTTP was loaded");
+    helper.poll();
+    assert_eq!(read().await.evidence, settled(&[1]));
+    harness.admin.lock().unwrap().config = "{}".to_owned();
+    assert_eq!(read().await.evidence, RouteEvidence::Unknown);
+    assert_eq!(read().await.evidence, settled(&[1]));
+    helper.stop().await;
+    assert_eq!(read().await.evidence, RouteEvidence::Unknown);
+    stop.cancel();
+    handle.await.unwrap().unwrap();
+}

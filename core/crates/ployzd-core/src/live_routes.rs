@@ -95,7 +95,7 @@ pub struct LiveRoutes {
 
 struct Shared {
     local: MachineId,
-    published: watch::Receiver<PublishedRoutes>,
+    published: crate::serving::Routes,
     transport: Arc<dyn Transport>,
     lanes: Mutex<HashMap<MachineId, Arc<Lane>>>,
     readers: AtomicU64,
@@ -140,13 +140,13 @@ struct Read {
 impl LiveRoutes {
     pub fn new(
         local: MachineId,
-        published: watch::Receiver<PublishedRoutes>,
+        published: impl Into<crate::serving::Routes>,
         transport: Arc<dyn Transport>,
     ) -> Self {
         Self {
             shared: Arc::new(Shared {
                 local,
-                published,
+                published: published.into(),
                 transport,
                 lanes: Mutex::default(),
                 readers: AtomicU64::new(0),
@@ -167,7 +167,6 @@ impl LiveRoutes {
             deadline,
             heard: Arc::new(Notify::new()),
             lanes: BTreeMap::new(),
-            local: false,
             polls: 0,
         };
         watch.proxies(proxies);
@@ -182,7 +181,6 @@ pub(crate) struct Watch {
     deadline: Instant,
     heard: Arc<Notify>,
     lanes: BTreeMap<MachineId, Arc<Lane>>,
-    local: bool,
     polls: usize,
 }
 
@@ -192,7 +190,6 @@ impl Watch {
             .into_iter()
             .map(|proxy| (proxy.id, proxy.address))
             .collect();
-        self.local = proxies.contains_key(&self.shared.local);
         let left: Vec<_> = self
             .lanes
             .keys()
@@ -208,9 +205,6 @@ impl Watch {
         let floor = Instant::now();
         let mut all = lock(&self.shared.lanes);
         for (id, address) in proxies {
-            if id == self.shared.local {
-                continue;
-            }
             let lane = all
                 .entry(id)
                 .or_insert_with(|| {
@@ -300,21 +294,10 @@ impl Watch {
     }
 
     pub(crate) fn heard(&self) -> BTreeMap<MachineId, Heard> {
-        let mut heard: BTreeMap<_, _> = self
-            .lanes
+        self.lanes
             .iter()
             .map(|(proxy, lane)| (*proxy, lane.heard(self.id)))
-            .collect();
-        if self.local {
-            let answer = self
-                .shared
-                .published
-                .borrow()
-                .evidence
-                .answer(&self.question);
-            heard.insert(self.shared.local, Heard::of(answer));
-        }
-        heard
+            .collect()
     }
 
     fn delivered(&self) -> BTreeMap<MachineId, u64> {
@@ -569,6 +552,18 @@ async fn read(
     wait: Option<WaitForChange>,
     deadline: Instant,
 ) -> (Heard, Option<u64>) {
+    if lane.proxy == shared.local {
+        let checked = shared
+            .published
+            .read(wait.map(|w| w.wait_ms), wait.and_then(|w| w.after_revision));
+        return match tokio::time::timeout_at(deadline, checked).await {
+            Ok(routes) => (
+                Heard::of(routes.evidence.answer(&next.question)),
+                Some(routes.count),
+            ),
+            Err(_) => (Heard::Failed, None),
+        };
+    }
     let asked = shared
         .transport
         .ask(next.address, next.question.clone(), wait);

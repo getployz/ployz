@@ -126,15 +126,7 @@ async fn produce(
 }
 
 fn append_inventory(ops: &mut Vec<RowOp>, record: &LocalMachineRecord, view: &ViewedMachines) {
-    let mut ids = std::collections::BTreeSet::new();
-    let mut collisions = std::collections::BTreeSet::new();
-    for machine in record.assignments() {
-        for row in view.containers(machine).0 {
-            if !ids.insert(row.container_id) {
-                collisions.insert(row.container_id);
-            }
-        }
-    }
+    let collisions = view.collisions(record);
     for machine in record.assignments() {
         let (containers, current) = view.containers(machine);
         let (volumes, known) = view.volumes(machine);

@@ -144,8 +144,12 @@ impl Publisher {
         let tunnel = run_dir.join(caddy::TUNNEL_DIR);
         std::fs::create_dir_all(&tunnel)?;
         std::fs::set_permissions(&tunnel, std::fs::Permissions::from_mode(0o711))?;
+        let config_file = data_dir.join(caddy::CONFIG_FILE);
+        if !config_file.try_exists()? {
+            caddy::write_config(&config_file, &caddy::render(None, &Marker::fresh()))?;
+        }
         Ok(Self {
-            config_file: data_dir.join(caddy::CONFIG_FILE),
+            config_file,
             admin: Admin::new(socket)?,
             load: CaddyLoad::Unapplied,
             routes: watch::Sender::new(PublishedRoutes::default()),

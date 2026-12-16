@@ -16,9 +16,8 @@ use ployz_decide::caddy_load::RouteEvidence;
 use serde_json::json;
 use tokio::{sync::watch, time::Instant};
 
-use super::{Answers, BOOT_PASS_WAIT, BootHost, Observed, run_pass as run};
+use super::{Answers, BOOT_PASS_WAIT, BootHost, Observed};
 use crate::{
-    ingress::PublishedRoutes,
     live_routes::{Heard, Question},
     machine::LocalMachineError,
     owners::ViewedMachines,
@@ -165,6 +164,7 @@ impl Cluster {
 
 #[derive(Clone)]
 struct FakeHost {
+    own: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
     local: MachineId,
     observed: Arc<Mutex<VecDeque<View>>>,
     routes: Arc<Mutex<Routes>>,
@@ -186,6 +186,7 @@ impl FakeHost {
             .collect();
         Self {
             local: local.id,
+            own: BTreeMap::new(),
             routes: Arc::new(Mutex::new(view.routes.clone())),
             observed: Arc::new(Mutex::new(VecDeque::from([view]))),
             silent: Arc::default(),
@@ -236,7 +237,7 @@ impl BootHost for FakeHost {
         asked
             .iter()
             .map(|(service, asked)| {
-                let answers = answering
+                let mut answers: BTreeMap<_, _> = answering
                     .iter()
                     .map(|proxy| {
                         let routed = routes
@@ -252,6 +253,11 @@ impl BootHost for FakeHost {
                         )
                     })
                     .collect();
+                let question = BTreeMap::from([(service.clone(), asked.clone())]);
+                answers.insert(
+                    self.local,
+                    Heard::of(RouteEvidence::settled(&self.own).answer(&question)),
+                );
                 (service.clone(), answers)
             })
             .collect()
@@ -302,20 +308,19 @@ fn synced() -> watch::Receiver<bool> {
     watch::channel(true).1
 }
 
-fn published(
-    routes: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
-) -> watch::Receiver<PublishedRoutes> {
-    watch::channel(PublishedRoutes {
-        evidence: RouteEvidence::settled(&routes),
-        ..Default::default()
-    })
-    .1
+async fn run(
+    mut host: FakeHost,
+    synced: watch::Receiver<bool>,
+    own: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
+) {
+    host.own = own;
+    super::run_pass(host, synced).await;
 }
 
 async fn pass(local: &Machine, observed: View) -> Vec<ContainerWant> {
     let own = own_acks(local, &observed);
     let host = FakeHost::new(local, observed);
-    run(host.clone(), synced(), published(own)).await;
+    run(host.clone(), synced(), own).await;
     host.wants()
 }
 
@@ -330,23 +335,6 @@ fn no_cleanup_without_both_self_and_a_peer() {
         local
     ));
     assert!(super::has_peer(&[cluster.local, cluster.peer], local));
-}
-
-#[test]
-fn a_hostname_on_either_generation_keeps_the_entire_service_in() {
-    let cluster = Cluster::new();
-    for (old, new) in [(true, false), (false, true), (true, true), (false, false)] {
-        let copy = |copy: &ContainerObservation, routed| {
-            if routed {
-                copy.clone()
-            } else {
-                respec(copy.clone(), |spec| spec.ports.clear())
-            }
-        };
-        let mut copies = vec![copy(&cluster.old, old), copy(&cluster.new, new)];
-        super::retain_unpublished(&mut copies);
-        assert_eq!(copies.len(), if old || new { 0 } else { 2 });
-    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -465,7 +453,7 @@ fn host_for(
 async fn outs(
     (host, own): (FakeHost, BTreeMap<QualifiedService, BTreeSet<ContainerId>>),
 ) -> Vec<ContainerWant> {
-    run(host.clone(), synced(), published(own)).await;
+    run(host.clone(), synced(), own).await;
     host.wants()
 }
 
@@ -1040,7 +1028,7 @@ async fn asks_a_silent_proxy_again_until_it_answers() {
     let host = FakeHost::new(&cluster.local, observed);
     host.silent.lock().unwrap().insert(cluster.proxy.id, 2);
 
-    run(host.clone(), synced(), published(own)).await;
+    run(host.clone(), synced(), own).await;
 
     assert_eq!(host.wants(), vec![out(&cluster.old)]);
 }
@@ -1057,7 +1045,7 @@ async fn a_proxy_that_never_answers_keeps_the_copy_in_and_leaves_the_out_margin(
         .insert(cluster.proxy.id, usize::MAX);
     let started = Instant::now();
 
-    run(host.clone(), synced(), published(own)).await;
+    run(host.clone(), synced(), own).await;
 
     assert!(host.wants().is_empty());
     assert!(started.elapsed() <= BOOT_PASS_WAIT - Duration::from_secs(30));
@@ -1068,7 +1056,7 @@ async fn stale_own_row_does_not_ack() {
     let cluster = Cluster::new();
     let host = FakeHost::new(&cluster.local, cluster.acked_everywhere());
 
-    run(host.clone(), synced(), published(BTreeMap::new())).await;
+    run(host.clone(), synced(), BTreeMap::new()).await;
 
     assert!(
         host.wants().is_empty(),
@@ -1170,7 +1158,7 @@ async fn with_no_proxy_a_newer_copy_its_owner_reports_exited_retires_nothing() {
     let newer = host.answers.get_mut(&cluster.new.container_id).unwrap();
     *newer = exited(newer);
 
-    run(host.clone(), synced(), published(own)).await;
+    run(host.clone(), synced(), own).await;
 
     assert!(host.wants().is_empty());
 }
@@ -1188,7 +1176,7 @@ async fn with_no_proxy_a_silent_newest_sibling_blocks_retirement() {
     let mut host = FakeHost::new(&cluster.local, observed);
     host.answers.remove(&twin.container_id);
 
-    run(host.clone(), synced(), published(own)).await;
+    run(host.clone(), synced(), own).await;
 
     assert!(host.wants().is_empty());
 }
@@ -1202,7 +1190,7 @@ async fn first_sync_counts_toward_the_deadline() {
     let (_sync, never_synced) = watch::channel(false);
     let started = Instant::now();
 
-    run(host.clone(), never_synced, published(own)).await;
+    run(host.clone(), never_synced, own).await;
 
     assert_eq!(started.elapsed(), BOOT_PASS_WAIT);
     assert!(host.wants().is_empty());

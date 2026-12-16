@@ -16,3 +16,6 @@ pub const PORT: u16 = 53;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use tests::serving::Helper as TestHelper;

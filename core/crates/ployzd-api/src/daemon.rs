@@ -68,6 +68,7 @@ pub struct Daemon {
     shutdown: CancellationToken,
     local: RecordOwner,
     waiting_for_membership: bool,
+    dns: ployzd_core::dns::DnsService,
     ingest: Arc<ImageIngest>,
     restart_requested: watch::Receiver<bool>,
     servers: JoinHandle<io::Result<()>>,
@@ -315,8 +316,18 @@ impl Daemon {
                 shutdown.clone(),
             )
         });
-        let published_routes =
-            tokio::sync::watch::channel(ployzd_core::ingress::PublishedRoutes::default()).1;
+        let dns = ployzd_core::dns::DnsService::start(
+            config.units,
+            &run_dir,
+            &config.socket,
+            Vec::new(),
+            &local.record(),
+        )
+        .await?;
+        let (serving, published_routes) = ployzd_core::serving::Serving::new(
+            dns.clone(),
+            ingress::Publisher::new(&config.data_dir, &run_dir)?,
+        );
         let serving_local = planes::serving_local(
             local.clone(),
             containers.clone(),
@@ -402,6 +413,7 @@ impl Daemon {
         let prepulled_ingest = Arc::clone(&ingest);
         let local_for_servers = local.clone();
         let shutdown_for_servers = shutdown.clone();
+        let serving_dns = dns.clone();
         let servers = tokio::spawn(async move {
             let local = local_for_servers;
             let shutdown = shutdown_for_servers;
@@ -482,6 +494,18 @@ impl Daemon {
             let owners = optional_plane(membership, &shutdown, |embedded| {
                 embedded.run(shutdown.clone())
             });
+            let publishing = optional_plane(
+                link.as_ref().zip(containers.as_ref()),
+                &shutdown,
+                |(machines, runtime)| {
+                    serving.run(
+                        records.clone(),
+                        machines.watch(),
+                        runtime.scans(),
+                        shutdown.clone(),
+                    )
+                },
+            );
             let login_gate = async {
                 if !participation.wait().await? {
                     return Ok(());
@@ -514,7 +538,7 @@ impl Daemon {
                         ((), ()) = async {
                             tokio::join!(
                                 async {
-                                    ployzd_core::boot_pass::run(boot, first_synced, published_routes)
+                                    ployzd_core::boot_pass::run(boot, first_synced)
                                         .await;
                                     passed.pass();
                                 },
@@ -553,6 +577,8 @@ impl Daemon {
                 observer,
                 collector,
                 login_gate,
+                publishing,
+                serving_dns.run(records.clone(), shutdown.clone()),
                 boot_pass,
                 helper_image,
             )
@@ -569,6 +595,7 @@ impl Daemon {
             shutdown,
             local,
             waiting_for_membership,
+            dns,
             ingest,
             restart_requested,
             servers,
@@ -652,6 +679,7 @@ impl Daemon {
         // caller's only proof of the reset. The bound keeps a held connection from holding
         // the reset; CLI wait_phase has 60s to see Uninitialized after systemd restarts us.
         let server_result = stop_servers(completed_servers, &mut servers, SERVER_DRAIN).await;
+        self.dns.stopping(resetting).await;
         if let Err(error) = server_result {
             errors.push(ployz_core::error_chain::inline(&error));
         }

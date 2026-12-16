@@ -450,17 +450,15 @@ impl LocalMachine {
     }
 
     #[must_use]
-    pub fn with_published_routes(
-        mut self,
-        published: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
-    ) -> Self {
+    pub fn with_published_routes(mut self, published: impl Into<crate::serving::Routes>) -> Self {
+        let published = published.into();
         let live = crate::live_routes::LiveRoutes::new(
             self.record().id(),
             published.clone(),
             std::sync::Arc::new(crate::live_routes::Pool::default()),
         );
         self.route_waits = Some(crate::live_routes::Waits::new(live));
-        self.published_routes = Some(published);
+        self.published_routes = Some(published.watch());
         self
     }
 

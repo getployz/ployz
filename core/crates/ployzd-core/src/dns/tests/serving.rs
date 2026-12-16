@@ -19,7 +19,7 @@ use ployz_core::{
 };
 use tokio::net::UdpSocket;
 
-use super::{SUBNET, addresses_of, binding, observation, running, unfiltered_table};
+use super::{addresses_of, binding, observation, running, unfiltered_table};
 use crate::{
     dns::{
         forward::{Handler, Upstreams, served_at},
@@ -35,7 +35,7 @@ use crate::{
 const API: &str = "api.app.internal.";
 
 /// One `ployzd dns` process: its server and the follower its poll would drive.
-struct Helper {
+pub(crate) struct Helper {
     server: Server<Handler>,
     answers: Answers,
     follower: Follower,
@@ -43,9 +43,20 @@ struct Helper {
 
 impl Helper {
     fn start(listen: SocketAddrV4, run_dir: &Path) -> Self {
+        Self::start_for(listen, run_dir, binding())
+    }
+
+    pub(crate) async fn paired(run_dir: &Path, binding: Binding) -> (DnsService, Self) {
+        let listen = free_loopback();
+        let service = daemon(run_dir, listen);
+        service.converge(Some(binding)).await.unwrap();
+        (service, Self::start_for(listen, run_dir, binding))
+    }
+
+    fn start_for(listen: SocketAddrV4, run_dir: &Path, binding: Binding) -> Self {
         let (udp, tcp) = bind(listen).unwrap();
-        let answers = Answers::unloaded(SUBNET.parse().unwrap());
-        let mut follower = Follower::new(run_dir, binding(), &answers);
+        let answers = Answers::unloaded(binding.subnet.into());
+        let mut follower = Follower::new(run_dir, binding, &answers);
         follower.check(&answers);
         let server = serve_on(udp, tcp, answers.clone(), Upstreams::fixed(Vec::new())).unwrap();
         Self {
@@ -55,11 +66,11 @@ impl Helper {
         }
     }
 
-    fn poll(&mut self) {
+    pub(crate) fn poll(&mut self) {
         self.follower.check(&self.answers);
     }
 
-    async fn stop(mut self) {
+    pub(crate) async fn stop(mut self) {
         self.server.shutdown_gracefully().await.unwrap();
     }
 }
