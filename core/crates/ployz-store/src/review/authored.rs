@@ -2891,6 +2891,7 @@ mod tests {
         };
         let http = ServiceHealthcheck::Http {
             path: "/up".to_owned(),
+            port: None,
             timeout_seconds: 5,
         };
         let hostname = ServiceManagedHostname {

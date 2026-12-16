@@ -249,14 +249,14 @@ reference to any variable either way.
 
 | Variable | Value |
 | --- | --- |
-| `PORT` | `8080`, unless you set it. Domains without a target port, and the healthcheck of a service without domains, reach your app on this port. |
+| `PORT` | `8080`, unless you set it. Domains without a target port, and the healthcheck of a service without domains, reach your app on this port. A service whose domains and healthcheck all name their own port doesn't get one, so an app that reads `PORT` for something else keeps its own default. |
 | `PLOYZ_PRIVATE_DOMAIN` | The service's [private address](private-networking.md), like `web.internal` |
 | `PLOYZ_PUBLIC_DOMAIN` | The service's primary public hostname when it has a [domain](domains.md): its first custom domain, else its first generated domain. Only services with a domain provide it; referencing it on a private service, or removing its last domain, leaves a **Broken reference**. |
 | `PLOYZ_SERVICE_NAME` | The service's private name, like `web` |
 | `PLOYZ_ENVIRONMENT_NAME` | The environment's name, like `production` |
 | `PLOYZ_SERVICE_ID`, `PLOYZ_ENVIRONMENT_ID` | The service's and the environment's IDs |
 
-Of these, only `PORT` reaches your app on its own. To read another one, reference it in a
+Of these, only `PORT` reaches your app on its own, when it uses one. To read another one, reference it in a
 variable of your own, like `SELF_HOST=${{ PLOYZ_PRIVATE_DOMAIN }}`. The **Variables** tab lists
 them, with their values, under your own variables.
 

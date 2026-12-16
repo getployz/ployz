@@ -17,7 +17,7 @@ import { changedProps } from "#/modules/config-store/store-services";
 import type { Write } from "#/modules/config-store/store-write";
 import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
 
-const { path, command, timeoutSeconds } = serviceSetting("healthcheck").properties;
+const { path, port, command, timeoutSeconds } = serviceSetting("healthcheck").properties;
 const commandLine = command.anyOf.find((alternative) => alternative.type === "string");
 
 const KINDS = {
@@ -75,7 +75,7 @@ function HealthcheckFields({ check, change, set, label = "Healthcheck", descript
     }
     const error = KINDS[kind].validate(next);
     if (error) return setDraft({ kind, text, error });
-    set(healthcheckValue({ kind, text: next, timeoutSeconds: check?.timeoutSeconds ?? timeoutSeconds.default, direct: check?.kind === kind && check.direct }));
+    set(healthcheckValue({ kind, text: next, timeoutSeconds: check?.timeoutSeconds ?? timeoutSeconds.default, direct: check?.kind === kind && check.direct, port: check?.port }));
     setDraft({ kind, text: next, error: null });
   }
 
@@ -155,7 +155,7 @@ function HealthcheckGroup({ check, change, set, close }: HealthcheckSetting & { 
     }
     const error = KINDS[kind].validate(next);
     if (error) return setDraft({ kind, text, error, direct });
-    set(healthcheckValue({ kind, text: next, timeoutSeconds: check?.timeoutSeconds ?? timeoutSeconds.default, direct }));
+    set(healthcheckValue({ kind, text: next, timeoutSeconds: check?.timeoutSeconds ?? timeoutSeconds.default, direct, port: check?.port }));
     setDraft({ kind, text: next, error: null, direct });
   }
 
@@ -191,6 +191,14 @@ function HealthcheckGroup({ check, change, set, close }: HealthcheckSetting & { 
       }>
         {kind === "command" ? <NeedsShell text={text} direct={direct} onShell={() => runDirect(false)} /> : null}
       </SettingsField>
+      {check?.kind === "path" && kind === "path" ? (
+        <SettingsField label="Port" commit="confirm" control={
+          <ServiceSettingInput ariaLabel="Healthcheck port" inputMode="numeric" placeholder="Auto"
+            value={check.port === undefined ? "" : String(check.port)} {...changedProps(change, shown)}
+            validate={(raw) => raw === "" ? null : settingError({ ...port, title: "port", description: "", type: "integer" }, raw)}
+            onCommit={(raw) => set(healthcheckValue({ ...check, port: raw === "" ? undefined : Number(raw) }))} />
+        } />
+      ) : null}
       {check ? (
         <SettingsField label="Timeout" commit="confirm" control={
           <ServiceSettingInput ariaLabel="Healthcheck timeout" inputMode="numeric" suffix="seconds" placeholder={String(timeoutSeconds.default)}

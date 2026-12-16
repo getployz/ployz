@@ -11,10 +11,10 @@ use ployz_store::{
     ConfigStore, CreateEnvironment, CreateProject, DiffQuery, DomainEvidence, EnvironmentId,
     EnvironmentName, EnvironmentQuery, EnvironmentRef, Hostname, OrganizationId, ProjectId,
     ProjectName, SealingRecipient, SettingPath, TemplateBuild, TemplateConfig, TemplateConfigFile,
-    TemplateDomain, TemplateDomainChoice, TemplateEnvEntry, TemplateGroup, TemplateInput,
-    TemplateInputKind, TemplateMount, TemplatePlanQuery, TemplateSecretKind, TemplateService,
-    TemplateSource, TemplateSpec, TemplateVolume, Trusted, template_catalog,
-    validate_template_spec,
+    TemplateDomain, TemplateDomainChoice, TemplateEnvEntry, TemplateGroup, TemplateHealthcheck,
+    TemplateHttpHealthcheck, TemplateInput, TemplateInputKind, TemplateMount, TemplatePlanQuery,
+    TemplatePublic, TemplateSecretKind, TemplateService, TemplateSource, TemplateSpec,
+    TemplateVolume, Trusted, template_catalog, validate_template_spec,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -197,6 +197,15 @@ fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_req
     });
     web.cpu_limit = Some(0.5);
     web.mem_limit = Some(1.0);
+    web.public = Some(TemplatePublic {
+        port: Some(3000),
+        login: None,
+    });
+    web.healthcheck = Some(TemplateHealthcheck::Http(TemplateHttpHealthcheck {
+        path: "/up".to_owned(),
+        port: None,
+        timeout_seconds: None,
+    }));
     web.domains = vec![TemplateDomain {
         hostname: Hostname::parse("shop.acme.com").unwrap(),
         port: Some(3000),
@@ -263,6 +272,10 @@ fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_req
         ("dockerfilePath", json!("docker/web.Dockerfile")),
         ("cpuLimit", json!(0.5)),
         ("memLimit", json!(1.0)),
+        (
+            "healthcheck",
+            json!({"path": "/up", "port": 3000, "timeoutSeconds": 300}),
+        ),
     ] {
         assert_eq!(values.get(setting), Some(&value), "{setting} in {values}");
     }

@@ -279,7 +279,7 @@ also ignores a `HEALTHCHECK` in the image.
 
 - **HTTP path.** Enter a path like `/up`. It passes when that path answers with a 2xx status on
   the port your domains send traffic to; a redirect fails it. With no domain, or domains on
-  different ports, it checks `PORT`.
+  different ports, it checks `PORT`. Set **Port** to check another one, like an admin port.
 - **Command.** Enter a command like `pg_isready -h 127.0.0.1`. It runs in a shell inside the
   container and passes when it exits 0. Pick **Direct** in the menu before it for an image with
   no shell; a list, like `["/bin/grpc_health_probe", "-addr=:9000"]`, does the same in the CLI.
@@ -290,6 +290,7 @@ In the CLI, `ployz set web.healthcheck=/up` sets a path. A command, or a timeout
 ```sh
 ployz set web --patch '{"healthcheck":{"command":"pg_isready -h 127.0.0.1","timeoutSeconds":60}}'
 ployz set web --patch '{"healthcheck":{"path":"/up","timeoutSeconds":60}}'
+ployz set web --patch '{"healthcheck":{"path":"/health","port":9000}}'
 ```
 
 Services whose variables reference this one wait until it passes. Click **×** to turn it off. See
@@ -297,7 +298,8 @@ Services whose variables reference this one wait until it passes. Click **×** t
 
 ### Healthcheck timeout
 
-Shown once a healthcheck is on. 300 seconds by default, which is also the most. A replica that
+Shown once a healthcheck is on. 300 seconds by default, up to 3600 for an app whose first boot is
+slow, like GitLab. A replica that
 doesn't pass in time is stopped, and the old version keeps serving. See
 [My new version never becomes healthy](../troubleshooting/deployments.md#my-new-version-never-becomes-healthy).
 
