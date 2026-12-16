@@ -20,7 +20,7 @@ async fn a_repeated_upgrade_request_returns_the_same_attempt() {
     service.machines = vec![machine('b', "worker")];
     service.lose_upgrade_reply.store(true, Ordering::SeqCst);
     let upgrades = service.upgrade_targets.clone();
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = timeout(
         Duration::from_secs(5),
         unix_session::connect(&session.directory, description.machine_id.as_str()),
@@ -46,7 +46,10 @@ async fn a_repeated_upgrade_request_returns_the_same_attempt() {
     assert_eq!(first.outcome, MachineUpgradeOutcome::Accepted);
     assert_eq!(repeated, first);
     // The lost reply was requested again.
-    assert_eq!(*upgrades.lock().unwrap(), ["worker"; 3]);
+    assert_eq!(
+        *upgrades.lock().unwrap(),
+        vec![super::support::machine_id('b').to_string(); 3]
+    );
 }
 
 #[tokio::test]
@@ -55,7 +58,7 @@ async fn another_attempt_is_refused() {
     let session = UnixSession::start().await;
     let mut service = DiscoveryService::new(description.clone());
     service.machines = vec![machine('b', "worker")];
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = timeout(
         Duration::from_secs(5),
         unix_session::connect(&session.directory, description.machine_id.as_str()),
@@ -125,16 +128,15 @@ async fn upgrade_cli_case(running: &str, phrase: &str, change: Option<&str>) {
         service.upgrade_outcome = Some(MachineUpgradeOutcome::Succeeded {
             version: ployz_core::MachineVersion::parse("1.2.3").unwrap(),
         });
-        let (address, rpc) = super::support::serve_discovery(service).await;
+        let fleet = super::support::serve_fleet(service).await;
         let home = tempfile::tempdir().unwrap();
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"));
         command.arg("--why=test");
         command
             .env("HOME", home.path())
             .env_remove("PLOYZ_KEY")
+            .args(fleet.args())
             .args([
-                "--connect",
-                &format!("tcp://{address}"),
                 "server",
                 "upgrade",
                 "1.2.3",
@@ -168,7 +170,7 @@ async fn upgrade_cli_case(running: &str, phrase: &str, change: Option<&str>) {
             assert!(text.contains(phrase), "{text}");
             assert!(!text.contains("Everything is up to date"), "{text}");
         }
-        rpc.abort();
+        drop(fleet);
     }
 }
 
@@ -182,21 +184,14 @@ async fn upgrade_cli_reports_a_missing_release_as_not_found() {
         stage: ployz_core::MachineUpgradeStage::Acquiring,
         error: "release selection: no such release 1.99.99".into(),
     });
-    let (address, rpc) = super::support::serve_discovery(service).await;
+    let fleet = super::support::serve_fleet(service).await;
     let home = tempfile::tempdir().unwrap();
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
         .arg("--why=test")
         .env("HOME", home.path())
         .env_remove("PLOYZ_KEY")
-        .args([
-            "--json",
-            "--connect",
-            &format!("tcp://{address}"),
-            "server",
-            "upgrade",
-            "1.99.99",
-            "machine-1",
-        ])
+        .args(fleet.args())
+        .args(["--json", "server", "upgrade", "1.99.99", "machine-1"])
         .output()
         .await
         .unwrap();
@@ -213,5 +208,5 @@ async fn upgrade_cli_reports_a_missing_release_as_not_found() {
         Some(&serde_json::json!("No Ployz release 1.99.99.")),
         "{result}"
     );
-    rpc.abort();
+    drop(fleet);
 }

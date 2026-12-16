@@ -15,7 +15,7 @@ async fn update_machine_returns_the_updated_record_and_rejects_non_targets() {
     let session = UnixSession::start().await;
     let mut service = DiscoveryService::new(description.clone());
     service.machines = vec![worker];
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = timeout(
         Duration::from_secs(5),
         unix_session::connect(&session.directory, description.machine_id.as_str()),

@@ -9,8 +9,8 @@ use ployz_core::{
 use serde_json::{Value, json};
 
 use super::{
-    run_ployz,
-    support::{DiscoveryService, connected_client, serve_discovery},
+    run_fleet,
+    support::{DiscoveryService, connected_fleet, serve_fleet},
 };
 
 fn storage_service(advertised: bool) -> DiscoveryService {
@@ -39,9 +39,9 @@ async fn machine_ls_warns_of_a_nearly_full_docker_disk_from_the_row_alone() {
         build_cache_floor_bytes: None,
     });
     let inspect_calls = std::sync::Arc::clone(&service.inspect_calls);
-    let (address, server) = serve_discovery(service).await;
+    let fleet = serve_fleet(service).await;
 
-    let output = run_ployz(address, &["server", "ls"]).await;
+    let output = run_fleet(&fleet, &["server", "ls"]).await;
 
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
@@ -50,7 +50,7 @@ async fn machine_ls_warns_of_a_nearly_full_docker_disk_from_the_row_alone() {
          Pulling an image onto it can fail until you free space.\n"
     );
     assert_eq!(inspect_calls.load(Ordering::SeqCst), 0);
-    server.abort();
+    drop(fleet);
 }
 
 #[tokio::test]
@@ -71,9 +71,9 @@ async fn machine_ls_json_shows_a_published_pool_without_its_stale_usage() {
         storage: Some(published),
         observed_at_unix_seconds: 1_700_000_000,
     });
-    let (address, server) = serve_discovery(service).await;
+    let fleet = serve_fleet(service).await;
 
-    let output = run_ployz(address, &["server", "ls", "--json"]).await;
+    let output = run_fleet(&fleet, &["server", "ls", "--json"]).await;
 
     assert!(output.status.success(), "{output:?}");
     let observed: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -87,7 +87,7 @@ async fn machine_ls_json_shows_a_published_pool_without_its_stale_usage() {
         observed.pointer("/servers/0/machine/runtime/storage/observed_at_unix_seconds"),
         Some(&Value::from(1_700_000_000_u64))
     );
-    server.abort();
+    drop(fleet);
 }
 
 #[tokio::test]
@@ -105,9 +105,9 @@ async fn machine_ls_reads_storage_live_from_a_0_3_daemon() {
         .machine
         .runtime
         .daemon_version = "0.3.19".into();
-    let (address, server) = serve_discovery(service).await;
+    let fleet = serve_fleet(service).await;
 
-    let output = run_ployz(address, &["server", "ls", "--json"]).await;
+    let output = run_fleet(&fleet, &["server", "ls", "--json"]).await;
 
     assert!(output.status.success(), "{output:?}");
     let observed: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -115,7 +115,7 @@ async fn machine_ls_reads_storage_live_from_a_0_3_daemon() {
         observed.pointer("/servers/0/storage"),
         Some(&json!({ "state": "pool", "size_bytes": 10_737_418_240_u64 }))
     );
-    server.abort();
+    drop(fleet);
 }
 
 #[tokio::test]
@@ -128,9 +128,9 @@ async fn machine_ls_warns_without_failing_when_one_daemon_version_differs() {
         .machine
         .runtime
         .daemon_version = "0.0.0-old".into();
-    let (address, server) = serve_discovery(service).await;
+    let fleet = serve_fleet(service).await;
 
-    let output = run_ployz(address, &["server", "ls"]).await;
+    let output = run_fleet(&fleet, &["server", "ls"]).await;
 
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
@@ -140,7 +140,7 @@ async fn machine_ls_warns_without_failing_when_one_daemon_version_differs() {
             env!("CARGO_PKG_VERSION")
         )
     );
-    server.abort();
+    drop(fleet);
 }
 
 #[tokio::test]
@@ -154,13 +154,13 @@ async fn machine_ls_does_not_report_skew_for_a_matching_or_unknown_version() {
             .machine
             .runtime
             .daemon_version = version.into();
-        let (address, server) = serve_discovery(service).await;
+        let fleet = serve_fleet(service).await;
 
-        let output = run_ployz(address, &["server", "ls"]).await;
+        let output = run_fleet(&fleet, &["server", "ls"]).await;
 
         assert!(output.status.success(), "{output:?}");
         assert_eq!(output.stderr, b"");
-        server.abort();
+        drop(fleet);
     }
 }
 
@@ -168,7 +168,7 @@ async fn machine_ls_does_not_report_skew_for_a_matching_or_unknown_version() {
 async fn deploy_preview_observes_storage_before_refusing_a_stateless_explicit_target() {
     let mut service = storage_service(true);
     service.storage = ployz_core::MachineStorageObservation::Stateless;
-    let (mut client, server, _) = connected_client(service).await;
+    let (mut client, servers) = connected_fleet(service).await;
     let requested: RequestedServiceSpec = serde_json::from_value(serde_json::json!({
         "name": "api",
         "mode": { "mode": "replicated", "replicas": 1 },
@@ -193,5 +193,5 @@ async fn deploy_preview_observes_storage_before_refusing_a_stateless_explicit_ta
         error.contains("pick a Server with Managed volumes"),
         "{error}"
     );
-    server.abort();
+    servers.iter().for_each(tokio::task::JoinHandle::abort);
 }

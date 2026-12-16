@@ -8,7 +8,7 @@ use tokio::time::timeout;
 #[tokio::test]
 async fn removing_the_last_server_sends_it_nothing_and_says_nothing_about_it() {
     for invalid_config in [false, true] {
-        let service = DiscoveryService::new(test_description());
+        let service = at_one();
         let resets = service.reset_machines.clone();
         let removals = service.removed_machines.clone();
         let erased = service.removed_volumes.clone();
@@ -66,12 +66,12 @@ async fn removing_the_last_server_sends_it_nothing_and_says_nothing_about_it() {
 /// the Volumes no other Server holds.
 #[tokio::test]
 async fn removing_a_server_forgets_it_through_another_and_never_resets_it() {
-    let mut service = DiscoveryService::new(test_description());
+    let mut service = at_one();
     service.machines.push(machine('c', "two"));
     service.storage_capacity = Some(empty_storage());
     let resets = service.reset_machines.clone();
     let removals = service.removed_machines.clone();
-    let output = remove_server(&service, Dial::Connect, "two", &[], &["--yes"]).await;
+    let output = remove_server(&service, Dial::Local, "two", &[], &["--yes"]).await;
     assert!(output.status.success(), "{output:?}");
     assert!(resets.lock().unwrap().is_empty());
     assert_eq!(*removals.lock().unwrap(), [machine_id('c')]);
@@ -83,7 +83,7 @@ async fn removing_a_server_forgets_it_through_another_and_never_resets_it() {
 /// A Server holding no Volume only it has asks only for its name.
 #[tokio::test]
 async fn removing_a_server_without_a_sole_copy_needs_only_its_name() {
-    let mut service = DiscoveryService::new(test_description());
+    let mut service = at_one();
     service.machines.push(machine('c', "two"));
     service.storage_capacity = Some(empty_storage());
     service
@@ -92,7 +92,7 @@ async fn removing_a_server_without_a_sole_copy_needs_only_its_name() {
         .unwrap()
         .insert(machine_id('c'), vec![]);
     let removals = service.removed_machines.clone();
-    let output = remove_server(&service, Dial::Connect, "two", &[], &["--yes"]).await;
+    let output = remove_server(&service, Dial::Local, "two", &[], &["--yes"]).await;
     assert!(output.status.success(), "{output:?}");
     assert_eq!(*removals.lock().unwrap(), [machine_id('c')]);
     assert!(service.reset_machines.lock().unwrap().is_empty());
@@ -100,7 +100,7 @@ async fn removing_a_server_without_a_sole_copy_needs_only_its_name() {
 
 #[tokio::test]
 async fn server_removal_without_a_yes_names_what_goes_and_the_retry() {
-    let service = DiscoveryService::new(test_description());
+    let service = at_one();
     let resets = service.reset_machines.clone();
     let removals = service.removed_machines.clone();
     let (address, server) = serve_discovery(service).await;
@@ -141,7 +141,7 @@ async fn remove_last_cloud_server(
     env: &[(&str, &str)],
     extra: &[&str],
 ) -> (std::process::Output, DiscoveryService) {
-    remove_cloud_server(DiscoveryService::new(test_description()), "one", env, extra).await
+    remove_cloud_server(at_one(), "one", env, extra).await
 }
 
 /// `server rm SERVER` in `service`'s Cluster, every Server of which Cloud holds.
@@ -167,10 +167,20 @@ async fn leave_cloud_server(
     (output, service)
 }
 
+/// A Cluster whose entry is its Server `one`, as a CLI reaches a Server it names.
+fn at_one() -> DiscoveryService {
+    DiscoveryService::new(ContractDescription {
+        machine_id: machine_id('a'),
+        ..test_description()
+    })
+}
+
 #[derive(Clone, Copy)]
 enum Dial {
     Connect,
     Context,
+    /// A context reaching the entry on its local socket, as on that Server.
+    Local,
 }
 
 async fn remove_server(
@@ -191,19 +201,19 @@ async fn leave_server(
     env: &[(&str, &str)],
     extra: &[&str],
 ) -> std::process::Output {
-    let (address, _server) = serve_discovery(service.clone()).await;
+    let fleet = serve_fleet(service.clone()).await;
     let config = std::env::temp_dir().join(format!("ployz-last-{}.yaml", MachineId::random()));
     let (connect, context) = match dial {
         Dial::Connect => (
-            vec!["--connect".to_owned(), format!("tcp://{address}")],
+            vec!["--connect".to_owned(), format!("tcp://{}", fleet.entry)],
             vec![],
         ),
         Dial::Context => {
-            std::fs::write(
-                &config,
-                format!("contexts:\n  lab:\n    connections:\n      - tcp: {address}\n"),
-            )
-            .unwrap();
+            fleet.write_config(&config);
+            (vec![], vec!["--context".to_owned(), "lab".to_owned()])
+        }
+        Dial::Local => {
+            fleet.write_local_config(&config);
             (vec![], vec!["--context".to_owned(), "lab".to_owned()])
         }
     };
@@ -449,7 +459,7 @@ async fn a_cloud_removal_that_sent_nothing_says_only_its_failure() {
 #[tokio::test]
 async fn a_context_still_removes_a_server_cloud_manages_through_cloud() {
     let (cloud, asked, _) = fake_cloud(r#"{"state":"succeeded","release":{"kind":"released"}}"#);
-    let service = DiscoveryService::new(test_description());
+    let service = at_one();
     *service.management_clients.lock().unwrap() =
         vec![ployz_core::ManagementClientLabel::parse("cloud").unwrap()];
     let output = remove_server(
@@ -491,7 +501,7 @@ async fn a_context_still_removes_a_server_cloud_manages_through_cloud() {
 #[tokio::test]
 async fn a_context_removes_a_server_cloud_does_not_manage_without_cloud() {
     let (cloud, removals, _) = fake_cloud(r#"{"state":"succeeded","release":{"kind":"released"}}"#);
-    let service = DiscoveryService::new(test_description());
+    let service = at_one();
     let output = remove_server(
         &service,
         Dial::Context,
@@ -594,7 +604,7 @@ async fn an_entry_server_dialled_alone_names_connecting_through_another() {
 #[tokio::test]
 async fn stopping_a_followed_cloud_removal_keeps_the_server_in_the_context() {
     let (cloud, _, reads) = fake_cloud(r#"{"state":"running"}"#);
-    let service = DiscoveryService::new(test_description());
+    let service = at_one();
     *service.management_clients.lock().unwrap() =
         vec![ployz_core::ManagementClientLabel::parse("cloud").unwrap()];
     let (address, _server) = serve_discovery(service.clone()).await;
@@ -661,7 +671,7 @@ async fn stopping_a_followed_cloud_removal_keeps_the_server_in_the_context() {
 async fn at_a_terminal_a_managed_removal_dialled_directly_asks_what_cloud_asks() {
     use tokio::io::AsyncWriteExt;
     let (cloud, asked, _) = fake_cloud(r#"{"state":"succeeded","release":{"kind":"released"}}"#);
-    let service = DiscoveryService::new(test_description());
+    let service = at_one();
     *service.management_clients.lock().unwrap() =
         vec![ployz_core::ManagementClientLabel::parse("cloud").unwrap()];
     let (address, server) = serve_discovery(service.clone()).await;
@@ -721,7 +731,7 @@ async fn at_a_terminal_a_managed_removal_dialled_directly_asks_what_cloud_asks()
 
 #[tokio::test]
 async fn a_server_that_does_not_answer_is_forgotten_only_on_a_yes() {
-    let mut service = DiscoveryService::new(test_description());
+    let mut service = at_one();
     let mut gone = machine('b', "two");
     gone.membership = MembershipObservation::Down;
     service.machines.push(gone);
@@ -729,16 +739,17 @@ async fn a_server_that_does_not_answer_is_forgotten_only_on_a_yes() {
     service.storage_capacity = Some(empty_storage());
     let resets = service.reset_machines.clone();
     let removals = service.removed_machines.clone();
-    let (address, server) = serve_discovery(service).await;
-    let connect = format!("tcp://{address}");
+    let fleet = serve_fleet(service).await;
+    let local = fleet.local_args();
     let run = |server: &'static str, extra: &'static [&'static str]| {
-        let connect = connect.clone();
+        let local = local.clone();
         async move {
             tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
                 .arg("--why=test")
                 .env(TARGET_READ_TIMEOUT, "1")
                 .env("CI", "1")
-                .args(["--json", "--connect", &connect, "server", "forget", server])
+                .args(&local)
+                .args(["--json", "server", "forget", server])
                 .args(extra)
                 .output()
                 .await
@@ -767,7 +778,7 @@ async fn a_server_that_does_not_answer_is_forgotten_only_on_a_yes() {
         .unwrap()
         .as_str()
         .unwrap();
-    assert!(retry.starts_with("ployz --connect "), "{retry}");
+    assert!(retry.starts_with("ployz --ployz-config "), "{retry}");
     assert!(retry.ends_with(" server forget two --yes"), "{retry}");
     assert!(removals.lock().unwrap().is_empty());
 
@@ -777,28 +788,21 @@ async fn a_server_that_does_not_answer_is_forgotten_only_on_a_yes() {
     assert_eq!(result.get("warnings"), None, "{result}");
     assert_eq!(*removals.lock().unwrap(), [machine_id('b')]);
     assert!(resets.lock().unwrap().is_empty());
-    server.abort();
+    drop(fleet);
 }
 
 /// The entry no longer lists the Server, so an earlier forget finished.
 #[tokio::test]
 async fn a_server_the_entry_no_longer_lists_is_already_forgotten() {
-    let mut service = DiscoveryService::new(test_description());
+    let mut service = at_one();
     service.machines.push(machine('b', "two"));
     service.storage_unlisted = Some(machine_id('b'));
     let removals = service.removed_machines.clone();
-    let (address, server) = serve_discovery(service).await;
+    let fleet = serve_fleet(service).await;
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
         .arg("--why=test")
-        .args([
-            "--json",
-            "--connect",
-            &format!("tcp://{address}"),
-            "server",
-            "forget",
-            "two",
-            "--yes",
-        ])
+        .args(fleet.local_args())
+        .args(["--json", "server", "forget", "two", "--yes"])
         .output()
         .await
         .unwrap();
@@ -825,7 +829,7 @@ async fn a_server_the_entry_no_longer_lists_is_already_forgotten() {
     fields.sort();
     assert_eq!(fields, ["already_forgotten", "notes", "server"], "{result}");
     assert!(removals.lock().unwrap().is_empty());
-    server.abort();
+    drop(fleet);
 }
 
 /// Each forget gives a silent Server one second, not the default ten.
@@ -836,20 +840,21 @@ const DEAD_REFUSAL: &str =
 
 #[tokio::test]
 async fn a_server_listed_up_that_never_replies_is_forgotten_on_a_yes() {
-    let mut service = DiscoveryService::new(test_description());
+    let mut service = at_one();
     service.machines.push(machine('b', "two"));
     service.storage_hangs_after = Some(0);
     let removals = service.removed_machines.clone();
-    let (address, server) = serve_discovery(service).await;
-    let connect = format!("tcp://{address}");
+    let fleet = serve_fleet(service).await;
+    let local = fleet.local_args();
     let run = |extra: &'static [&'static str]| {
-        let connect = connect.clone();
+        let local = local.clone();
         async move {
             tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
                 .arg("--why=test")
                 .env(TARGET_READ_TIMEOUT, "1")
                 .env("CI", "1")
-                .args(["--json", "--connect", &connect, "server", "forget", "two"])
+                .args(&local)
+                .args(["--json", "server", "forget", "two"])
                 .args(extra)
                 .output()
                 .await
@@ -876,22 +881,23 @@ async fn a_server_listed_up_that_never_replies_is_forgotten_on_a_yes() {
     let output = run(&["--yes"]).await;
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(*removals.lock().unwrap(), [machine_id('b')]);
-    server.abort();
+    drop(fleet);
 }
 
 #[tokio::test]
 async fn a_server_that_stops_answering_after_the_yes_is_kept() {
-    let mut service = DiscoveryService::new(test_description());
+    let mut service = at_one();
     service.machines.push(machine('c', "two"));
     service.storage_capacity = Some(empty_storage());
     service.storage_hangs_after = Some(1);
     let removals = service.removed_machines.clone();
-    let (address, server) = serve_discovery(service).await;
+    let fleet = serve_fleet(service).await;
 
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
         .arg("--why=test")
         .env(TARGET_READ_TIMEOUT, "1")
-        .args(["--json", "--connect", &format!("tcp://{address}")])
+        .args(fleet.local_args())
+        .arg("--json")
         .args(["server", "forget", "two", "--yes"])
         .output()
         .await
@@ -911,5 +917,5 @@ async fn a_server_that_stops_answering_after_the_yes_is_kept() {
         .unwrap();
     assert!(retry.ends_with(" server forget two --yes"), "{retry}");
     assert!(removals.lock().unwrap().is_empty());
-    server.abort();
+    drop(fleet);
 }

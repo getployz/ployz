@@ -10,7 +10,7 @@ use std::{
 
 use ployz::{
     connect::{BoxProxyStream, ConnectError, Connector, SystemConnector},
-    context::Connection,
+    context::{Connection, ConnectionSource, SelectedConnections},
 };
 use ployz_core::{
     AdvertisedEndpoint, ContainerId, ContainerList, ContractDescription, CreateVolumeRequest,
@@ -22,7 +22,7 @@ use ployz_core::{
     Registered, RowOp, RpcError, RpcRequestBody, RpcResponse, RuntimeChange, RuntimeChangesRequest,
     VolumeInventory, VolumeObservationFailure, VolumeRemoved, WireGuardPublicKey, labels, op,
 };
-use ployz_testkit::fake_machine::{Fake, FakeMachine, FakeStream, Proxies, reply, target};
+use ployz_testkit::fake_machine::{Fake, FakeMachine, FakeStream, Proxies, reply};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
@@ -43,6 +43,7 @@ pub(crate) async fn serve_discovery(
 ) {
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = tcp.local_addr().unwrap();
+    let held = service.held.clone();
     let server = tokio::spawn(
         Server::builder()
             .add_service(
@@ -50,9 +51,261 @@ pub(crate) async fn serve_discovery(
                     .send_compressed(CompressionEncoding::Gzip)
                     .max_encoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT),
             )
-            .serve_with_incoming(TcpListenerStream::new(tcp)),
+            .serve_with_incoming(held.holding(TcpListenerStream::new(tcp))),
     );
     (address, server)
+}
+
+/// The connections one fake Machine accepted, which it can cut as a crashed or
+/// unplugged Server would, after taking a request it never answers.
+#[derive(Clone, Default)]
+pub(crate) struct Held(Arc<Mutex<Vec<socket2::Socket>>>);
+
+impl Held {
+    /// `incoming`, keeping a handle on each connection it yields.
+    pub(crate) fn holding<S, T>(
+        &self,
+        incoming: S,
+    ) -> impl tokio_stream::Stream<Item = std::io::Result<T>> + use<S, T>
+    where
+        S: tokio_stream::Stream<Item = std::io::Result<T>>,
+        T: std::os::fd::AsFd,
+    {
+        let held = self.clone();
+        tokio_stream::StreamExt::map(incoming, move |accepted| {
+            let stream = accepted?;
+            held.hold(&stream);
+            Ok(stream)
+        })
+    }
+
+    pub(crate) fn hold(&self, stream: &impl std::os::fd::AsFd) {
+        let socket = socket2::SockRef::from(stream).try_clone().unwrap();
+        self.0.lock().unwrap().push(socket);
+    }
+
+    /// Drop every connection this Machine holds.
+    fn cut(&self) {
+        for socket in self.0.lock().unwrap().drain(..) {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
+/// The entry and every Machine it lists, each a fake daemon on its own TCP socket that
+/// answers only as itself, so a call to a Server goes over that Server's connection.
+pub(crate) struct Fleet {
+    pub(crate) entry: SocketAddr,
+    /// Each listed Machine's own socket, in listed order, the entry's left out.
+    pub(crate) servers: Vec<(MachineId, SocketAddr)>,
+    entry_id: MachineId,
+    _served: Vec<tokio::task::JoinHandle<Result<(), tonic::transport::Error>>>,
+    directory: tempfile::TempDir,
+}
+
+impl Fleet {
+    /// A Ployz config whose current context, `lab`, holds the entry's connection, then each
+    /// Server's own, every one naming the Machine that answers there.
+    pub(crate) fn config(&self) -> std::path::PathBuf {
+        let path = self.directory.path().join("config.yaml");
+        self.write_config(&path);
+        path
+    }
+
+    /// Write [`Self::config`]'s `lab` context to the config at `path`.
+    pub(crate) fn write_config(&self, path: &std::path::Path) {
+        self.write_context(path, format!("tcp: {}", self.entry));
+    }
+
+    /// [`Self::write_config`] reaching the entry on its local socket, as a command run on
+    /// that Server does, so the entry answers for itself.
+    pub(crate) fn write_local_config(&self, path: &std::path::Path) {
+        self.write_context(path, format!("unix: {}", self.local().display()));
+    }
+
+    /// The CLI arguments that reach this fleet through [`Self::write_local_config`].
+    pub(crate) fn local_args(&self) -> [String; 2] {
+        let path = self.directory.path().join("local.yaml");
+        self.write_local_config(&path);
+        ["--ployz-config".into(), path.display().to_string()]
+    }
+
+    fn local(&self) -> std::path::PathBuf {
+        self.directory.path().join("entry.sock")
+    }
+
+    fn write_context(&self, path: &std::path::Path, entry: String) {
+        let mut text = format!(
+            "current_context: lab\ncontexts:\n  lab:\n    connections:\n      - {entry}\n        machine_id: {}\n",
+            self.entry_id
+        );
+        for (machine, address) in &self.servers {
+            text.push_str(&format!(
+                "      - tcp: {address}\n        machine_id: {machine}\n"
+            ));
+        }
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// A client entering at the fleet's entry and holding each Server's own connection.
+    pub(crate) async fn client(&self) -> ployz::connect::Client {
+        let routes = self
+            .servers
+            .iter()
+            .map(|(machine, address)| Connection::tcp(*address).with_machine_id(*machine))
+            .collect();
+        ployz::connect::connect_selected_with(
+            SelectedConnections {
+                source: ConnectionSource::Direct,
+                connections: vec![Connection::tcp(self.entry)],
+            },
+            Arc::new(SystemConnector::default()),
+        )
+        .await
+        .unwrap()
+        .with_routes(ployz::cluster::Routes::chosen(routes, false))
+    }
+
+    /// The CLI arguments that reach this fleet through [`Self::config`], whose current
+    /// context is `lab`.
+    pub(crate) fn args(&self) -> [String; 2] {
+        ["--ployz-config".into(), self.config().display().to_string()]
+    }
+}
+
+/// Serve `service` as its entry and, on a socket of its own, as each Machine it lists.
+pub(crate) async fn serve_fleet(service: DiscoveryService) -> Fleet {
+    let entry_id = service.here();
+    let held = service.held.clone();
+    let (entry, entry_served) = serve_discovery(service.clone()).await;
+    let directory = tempfile::tempdir().unwrap();
+    let local = tokio::spawn(
+        Server::builder()
+            .add_service(
+                MachineRpcServer::new(Fake(service.clone()))
+                    .send_compressed(CompressionEncoding::Gzip)
+                    .max_encoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT),
+            )
+            .serve_with_incoming(
+                held.holding(tokio_stream::wrappers::UnixListenerStream::new(
+                    tokio::net::UnixListener::bind(directory.path().join("entry.sock")).unwrap(),
+                )),
+            ),
+    );
+    let mut served = vec![entry_served, local];
+    let mut servers = Vec::new();
+    for observed in &service.machines {
+        let id = observed.machine.id;
+        if id == entry_id {
+            continue;
+        }
+        let (address, server) = serve_discovery(service.answering_as(id)).await;
+        served.push(server);
+        servers.push((id, address));
+    }
+    Fleet {
+        entry,
+        servers,
+        entry_id,
+        _served: served,
+        directory,
+    }
+}
+
+impl Drop for Fleet {
+    fn drop(&mut self) {
+        for served in &self._served {
+            served.abort();
+        }
+    }
+}
+
+type MemoryIncoming = mpsc::UnboundedSender<Result<tokio::io::DuplexStream, std::io::Error>>;
+
+/// Dials each in-memory daemon by the Machine its connection names; a connection naming
+/// none is the entry's.
+struct MemoryFleet {
+    entry: MemoryIncoming,
+    servers: BTreeMap<MachineId, MemoryIncoming>,
+}
+
+#[tonic::async_trait]
+impl Connector for MemoryFleet {
+    async fn connect(&self, connection: &Connection) -> Result<Channel, ConnectError> {
+        let incoming = match connection.machine_id() {
+            Some(machine) => self.servers.get(machine).cloned().ok_or_else(|| {
+                ConnectError::Io(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionRefused,
+                    format!("{machine} refused the connection"),
+                ))
+            })?,
+            None => self.entry.clone(),
+        };
+        Channel::from_static("http://memory.invalid")
+            .connect_with_connector(tower::service_fn(move |_| {
+                let (client, server) = tokio::io::duplex(64 * 1024);
+                incoming.send(Ok(server)).unwrap();
+                async move { Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(client)) }
+            }))
+            .await
+            .map_err(Into::into)
+    }
+
+    async fn dial_proxy(
+        &self,
+        _: &Connection,
+        _: &str,
+        _: &str,
+    ) -> Result<BoxProxyStream, ConnectError> {
+        Err(ConnectError::Attempt("unused".into()))
+    }
+}
+
+/// An in-memory client of `service` entering at its entry and holding a route to each
+/// Machine it lists, each an in-memory daemon answering as itself, and the servers.
+pub(super) async fn connected_fleet(
+    service: DiscoveryService,
+) -> (
+    ployz::connect::Client,
+    Vec<tokio::task::JoinHandle<Result<(), tonic::transport::Error>>>,
+) {
+    let serve = |service: DiscoveryService| {
+        let (incoming, receiver) = mpsc::unbounded_channel();
+        let server = tokio::spawn(
+            Server::builder()
+                .add_service(MachineRpcServer::new(Fake(service)))
+                .serve_with_incoming(tokio_stream::wrappers::UnboundedReceiverStream::new(
+                    receiver,
+                )),
+        );
+        (incoming, server)
+    };
+    let entry_id = service.here();
+    let (entry, served) = serve(service.clone());
+    let mut servers = BTreeMap::new();
+    let mut handles = vec![served];
+    let mut routes = Vec::new();
+    for observed in &service.machines {
+        let id = observed.machine.id;
+        if id == entry_id {
+            continue;
+        }
+        let (incoming, served) = serve(service.answering_as(id));
+        servers.insert(id, incoming);
+        handles.push(served);
+        routes.push(Connection::tcp("127.0.0.1:1".parse().unwrap()).with_machine_id(id));
+    }
+    let client = ployz::connect::connect_selected_with(
+        SelectedConnections {
+            source: ConnectionSource::Direct,
+            connections: vec![Connection::tcp("127.0.0.1:1".parse().unwrap())],
+        },
+        Arc::new(MemoryFleet { entry, servers }),
+    )
+    .await
+    .unwrap()
+    .with_routes(ployz::cluster::Routes::chosen(routes, false));
+    (client, handles)
 }
 
 pub(super) enum DescribeOutcome {
@@ -145,7 +398,9 @@ pub(crate) struct DiscoveryService {
     pub(super) advertises_enrollment: bool,
     pub(super) builds: Option<Arc<BuildRecorder>>,
     description: ContractDescription,
-    /// Contracts answered per routed Machine. Absent Machines answer `description`.
+    /// The listed Machine this copy answers as on its own socket; `None` for the entry.
+    this: Option<MachineId>,
+    /// Contracts answered per Machine. Absent Machines answer `description` under their id.
     pub(super) descriptions: BTreeMap<MachineId, ContractDescription>,
     pub(super) describe_outcomes: Arc<Mutex<VecDeque<DescribeOutcome>>>,
     pub(super) stream_opens: Arc<AtomicUsize>,
@@ -216,7 +471,7 @@ pub(crate) struct DiscoveryService {
     pub(super) lose_upgrade_reply: Arc<AtomicBool>,
     /// Every operator endpoint this entry took for a peer.
     pub(super) selected_endpoints: Arc<Mutex<Vec<ployz_core::SelectEndpointRequest>>>,
-    /// UpdateMachine gets no answer from its target, as when the target is off the mesh.
+    /// UpdateMachine's target takes it and drops its connections without answering.
     pub(super) update_unavailable: bool,
     /// The target refuses UpdateMachine before changing anything, as one without its Cluster store.
     pub(super) update_refusal: Option<RpcError>,
@@ -226,16 +481,16 @@ pub(crate) struct DiscoveryService {
     pub(super) set_volume_copy_failures: BTreeMap<MachineId, SwitchFailure>,
     /// How long each routes read takes to answer, as a slow target does.
     pub(crate) routes_delay: std::time::Duration,
+    /// The connections this Machine accepted, its own and no other Machine's.
+    pub(crate) held: Held,
 }
 
 #[derive(Clone)]
 pub(super) enum SwitchFailure {
     /// The target refuses with this status itself.
     Refused(Status),
-    /// The entry's router heard nothing back from the target.
+    /// The target takes the request and drops its connections without answering.
     Unanswered,
-    /// The entry's router could not dial the target, so the target never got the call.
-    Undialed,
     /// No reply ever comes, so the caller's own deadline ends the call.
     Hangs,
     /// The target takes the request, signals it, and never replies.
@@ -248,6 +503,7 @@ impl DiscoveryService {
             advertises_enrollment: false,
             builds: None,
             description,
+            this: None,
             descriptions: BTreeMap::new(),
             describe_outcomes: Arc::new(Mutex::new(VecDeque::new())),
             stream_opens: Arc::new(AtomicUsize::new(0)),
@@ -308,7 +564,28 @@ impl DiscoveryService {
             select_unimplemented: false,
             set_volume_copy_failures: BTreeMap::new(),
             routes_delay: std::time::Duration::ZERO,
+            held: Held::default(),
         }
+    }
+
+    /// This fake answering as `machine` on that Machine's own socket. Every copy shares
+    /// what the fake records, as one Cluster's Servers share their store.
+    pub(crate) fn answering_as(&self, machine: MachineId) -> Self {
+        Self {
+            this: Some(machine),
+            held: Held::default(),
+            ..self.clone()
+        }
+    }
+
+    /// The Machine whose socket a request arrived on.
+    pub(crate) fn here(&self) -> MachineId {
+        self.this.unwrap_or(self.description.machine_id)
+    }
+
+    /// The Machine that answers, as a recorder names where a call landed.
+    fn route(&self) -> ployz_core::RoutingRequest {
+        ployz_core::RoutingRequest::One(ployz_core::MachineTarget::from(&self.here()))
     }
 
     pub(super) fn set_register_error(&self, error: RpcError) {
@@ -317,8 +594,10 @@ impl DiscoveryService {
 
     /// Record an Upgrade call's Machine Target and decode it.
     fn upgrade_call(&self, request: Request<OpaquePayload>) -> ployz_core::RpcRequest {
-        let target = request.metadata().get("machine").unwrap().to_str().unwrap();
-        self.upgrade_targets.lock().unwrap().push(target.to_owned());
+        self.upgrade_targets
+            .lock()
+            .unwrap()
+            .push(self.here().to_string());
         request.into_inner().decode_request().unwrap()
     }
 
@@ -483,8 +762,8 @@ impl FakeMachine for DiscoveryService {
             .builds
             .clone()
             .ok_or_else(|| Status::unimplemented("Build is not used by this fixture"))?;
-        let route = ployz_core::routing_from_metadata(request.metadata()).unwrap();
-        let machine_id = self.description.machine_id;
+        let route = self.route();
+        let machine_id = self.here();
         let (sender, receiver) = mpsc::channel(2);
         tokio::spawn(async move {
             use ployz_build::{
@@ -636,7 +915,6 @@ impl FakeMachine for DiscoveryService {
             }
             None => {}
         }
-        let metadata = request.metadata().clone();
         let request = request
             .into_inner()
             .decode_request()
@@ -644,17 +922,15 @@ impl FakeMachine for DiscoveryService {
         if !matches!(request.body, RpcRequestBody::DescribeContract(_)) {
             return Err(Status::invalid_argument("expected discovery request"));
         }
-        let routed = match ployz_core::routing_from_metadata(&metadata) {
-            Ok(ployz_core::RoutingRequest::One(target)) => self
-                .machines
-                .iter()
-                .find(|observation| {
-                    ployz_core::machine_matches_target(&observation.machine, &target)
-                })
-                .and_then(|observation| self.descriptions.get(&observation.machine.id)),
-            _ => None,
-        };
-        reply(routed.unwrap_or(&self.description).clone())
+        let here = self.here();
+        reply(ContractDescription {
+            machine_id: here,
+            ..self
+                .descriptions
+                .get(&here)
+                .unwrap_or(&self.description)
+                .clone()
+        })
     }
 
     async fn inspect(
@@ -822,12 +1098,7 @@ impl FakeMachine for DiscoveryService {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine_id = request
-            .metadata()
-            .get("machine")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| MachineId::parse(value).ok())
-            .ok_or_else(|| Status::invalid_argument("expected a Machine Target"))?;
+        let machine_id = self.here();
         let RpcRequestBody::MetricsLive(_) = request.into_inner().decode_request().unwrap().body
         else {
             return Err(Status::invalid_argument("expected metrics_live"));
@@ -841,15 +1112,11 @@ impl FakeMachine for DiscoveryService {
 
     async fn list_containers(
         &self,
-        request: Request<OpaquePayload>,
+        _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         self.list_rpc_calls.fetch_add(1, Ordering::SeqCst);
-        if let Some(machine_id) = request
-            .metadata()
-            .get("machine")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| MachineId::parse(value).ok())
         {
+            let machine_id = self.here();
             *self
                 .container_list_calls
                 .lock()
@@ -918,7 +1185,7 @@ impl FakeMachine for DiscoveryService {
 
     async fn inspect_storage(
         &self,
-        request: tonic::Request<ployz_core::OpaquePayload>,
+        _request: tonic::Request<ployz_core::OpaquePayload>,
     ) -> Result<tonic::Response<ployz_core::OpaquePayload>, tonic::Status> {
         let read = self.storage_reads.fetch_add(1, Ordering::SeqCst);
         if read < self.storage_unavailable_for {
@@ -941,10 +1208,7 @@ impl FakeMachine for DiscoveryService {
         {
             return std::future::pending().await;
         }
-        if let Some(capacity) = target(&request)
-            .ok()
-            .and_then(|machine_id| self.storage_by_machine.get(&machine_id))
-        {
+        if let Some(capacity) = self.storage_by_machine.get(&self.here()) {
             return reply(capacity.clone());
         }
         let capacity = self.storage_capacity.as_ref().ok_or_else(|| {
@@ -969,7 +1233,7 @@ impl FakeMachine for DiscoveryService {
     ) -> Result<Response<OpaquePayload>, Status> {
         self.list_rpc_calls.fetch_add(1, Ordering::SeqCst);
         self.volume_list_calls.fetch_add(1, Ordering::SeqCst);
-        let machine_id = target(&request)?;
+        let machine_id = self.here();
         let request = request.into_inner().decode_request().unwrap();
         assert!(matches!(request.body, RpcRequestBody::ListVolumes(_)));
         if let Some(volumes) = self.listed_volumes.lock().unwrap().get(&machine_id) {
@@ -1011,7 +1275,7 @@ impl FakeMachine for DiscoveryService {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine_id = target(&request)?;
+        let machine_id = self.here();
         let request = request.into_inner().decode_request().unwrap();
         let RpcRequestBody::RemoveVolume(remove) = request.body else {
             return Err(Status::invalid_argument("expected remove_volume"));
@@ -1046,7 +1310,7 @@ impl FakeMachine for DiscoveryService {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine_id = target(&request)?;
+        let machine_id = self.here();
         let request = request.into_inner().decode_request().unwrap();
         let RpcRequestBody::EnsureContainer(ensure) = request.body else {
             return Err(Status::invalid_argument("expected ensure_container"));
@@ -1310,7 +1574,7 @@ impl FakeMachine for DiscoveryService {
             .filter(|builds| builds.retain_images)
             .ok_or_else(|| Status::unimplemented("unused"))?;
         assert!(builds.retained.load(Ordering::SeqCst));
-        let route = ployz_core::routing_from_metadata(request.metadata()).unwrap();
+        let route = self.route();
         let RpcRequestBody::PullImageFromMachine(pull) =
             request.into_inner().decode_request().unwrap().body
         else {
@@ -1351,18 +1615,13 @@ impl FakeMachine for DiscoveryService {
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         if self.update_unavailable {
-            return Err(ployz_core::target_unanswered_status(&std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "target Machine RPC timed out",
-            )));
+            self.held.cut();
+            return std::future::pending().await;
         }
         if let Some(error) = &self.update_refusal {
             return reply(error.clone());
         }
-        let target = ployz_core::MachineTarget::parse(
-            request.metadata().get("machine").unwrap().to_str().unwrap(),
-        )
-        .unwrap();
+        let here = self.here();
         let request = request.into_inner().decode_request().unwrap();
         let RpcRequestBody::UpdateMachine(ployz_core::UpdateMachineRequest { update }) =
             request.body
@@ -1372,7 +1631,7 @@ impl FakeMachine for DiscoveryService {
         let observed = self
             .machines
             .iter()
-            .find(|observed| ployz_core::machine_matches_target(&observed.machine, &target))
+            .find(|observed| observed.machine.id == here)
             .ok_or_else(|| Status::not_found("unknown Machine"))?;
         let machine = ployz_core::apply_machine_update(&observed.machine, &[], update)
             .map_err(|error| Status::invalid_argument(error.to_string()))?;
@@ -1381,17 +1640,15 @@ impl FakeMachine for DiscoveryService {
 
     async fn set_volume_copy(
         &self,
-        request: Request<OpaquePayload>,
+        _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine_id = target(&request)?;
+        let machine_id = self.here();
         match self.set_volume_copy_failures.get(&machine_id) {
             Some(SwitchFailure::Refused(status)) => Err(status.clone()),
-            Some(SwitchFailure::Unanswered) => Err(ployz_core::target_unanswered_status(
-                &std::io::Error::new(std::io::ErrorKind::ConnectionReset, "connection reset"),
-            )),
-            Some(SwitchFailure::Undialed) => Err(ployz_core::target_unreached_status(
-                &std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "tcp connect error"),
-            )),
+            Some(SwitchFailure::Unanswered) => {
+                self.held.cut();
+                std::future::pending().await
+            }
             Some(SwitchFailure::Hangs) => std::future::pending().await,
             Some(SwitchFailure::Taken(taken)) => {
                 taken.notify_one();
@@ -1407,7 +1664,7 @@ impl FakeMachine for DiscoveryService {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine_id = target(&request)?;
+        let machine_id = self.here();
         let request = request.into_inner().decode_request().unwrap();
         assert!(matches!(request.body, RpcRequestBody::Leave(_)));
         self.reset_machines.lock().unwrap().push(machine_id);
