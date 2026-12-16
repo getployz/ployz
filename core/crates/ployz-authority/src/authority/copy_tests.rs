@@ -67,6 +67,7 @@ fn step(signer: &Signer) -> CopyStep {
             made_at: at(ISSUED),
             nonce: BirthNonce::from_bytes([3; 16]),
             adopts: None,
+            first_on: None,
         },
         backup: None,
     }

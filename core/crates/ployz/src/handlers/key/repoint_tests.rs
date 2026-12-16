@@ -268,6 +268,7 @@ fn a_volume_adopted_from_before_births_also_matches_its_old_origin() {
         made_at: Timestamp::from_millis(0).unwrap(),
         nonce: ployz_core::BirthNonce::from_bytes([1; 16]),
         adopts: Some(MachineId::parse("6".repeat(32)).unwrap()),
+        first_on: None,
     };
     let born = |adopts| VolumeBirth {
         adopts,

@@ -50,6 +50,12 @@ pub type Births = BTreeMap<DockerVolumeName, VolumeBirth>;
 /// Why a spec can't be signed with the births it carries.
 #[derive(Debug, thiserror::Error)]
 pub enum BirthError {
+    #[error("No eligible server for the first start of volume {0}. Nothing signed.")]
+    NoServer(DockerVolumeName),
+    #[error(
+        "The first server for volume {0} differs from the version you approved. Nothing signed."
+    )]
+    Retargeted(DockerVolumeName),
     #[error("{0} mounts a volume from another environment. Nothing signed.")]
     OtherEnvironment(ServiceName),
     #[error(
@@ -92,11 +98,12 @@ pub enum Unvouched {
 /// spec carries no birth for it, a birth minted now: one per Volume, named as `volumes` names
 /// it and made in `namespace`, with the nonce `nonce` gives it. A Volume a move fills
 /// takes the nonce [`continued`] finds against `before` instead, so the signature carries
-/// the move.
+/// the move. Only fresh exclusive Provisioned mounts ask `first_on` for their first Server.
 ///
 /// # Errors
 /// Returns [`BirthError::OtherEnvironment`] for a spec carrying a birth from another
-/// Namespace, which every Server refuses.
+/// Namespace, which every Server refuses, or [`BirthError::NoServer`] when no Server can
+/// begin an exclusive Volume.
 pub fn mint<'a>(
     target: impl IntoIterator<Item = &'a mut RequestedServiceSpec>,
     (namespace, volumes, before): (
@@ -106,6 +113,7 @@ pub fn mint<'a>(
     ),
     made_at: Timestamp,
     mut nonce: impl FnMut(&DockerVolumeName) -> BirthNonce,
+    first_on: impl Fn(&RequestedServiceSpec, &DockerVolumeName) -> Option<MachineId>,
 ) -> Result<Births, BirthError> {
     let target: Vec<&mut RequestedServiceSpec> = target.into_iter().collect();
     let continued = before.map_or_else(BTreeMap::new, |before| {
@@ -115,18 +123,36 @@ pub fn mint<'a>(
             before,
         )
     });
+    let preview = PreviewNamespace::of(namespace);
+    let mut first = BTreeMap::new();
     for spec in &target {
-        if let Some(unmoved) = mounts_of(namespace, spec).into_iter().find(|mounted| {
-            mounted.volume.birth.is_none()
-                && volumes
-                    .get(mounted.volume.name)
-                    .is_some_and(|planned| planned.unborn && planned.moved)
-                && !continued.contains_key(mounted.volume.name)
-        }) {
-            return Err(BirthError::Unmoved {
-                service: spec.name.clone(),
-                path: unmoved.mount.target.as_str().to_owned(),
-            });
+        if !spec.volume_graph().born_in(namespace) {
+            return Err(BirthError::OtherEnvironment(spec.name.clone()));
+        }
+        for mounted in mounts_of(namespace, spec) {
+            let name = mounted.volume.name;
+            let Some(planned) = volumes.get(name).filter(|planned| planned.unborn) else {
+                continue;
+            };
+            if mounted.volume.birth.is_some() {
+                continue;
+            }
+            if planned.moved && !continued.contains_key(name) {
+                return Err(BirthError::Unmoved {
+                    service: spec.name.clone(),
+                    path: mounted.mount.target.as_str().to_owned(),
+                });
+            }
+            if !planned.moved
+                && preview.is_none()
+                && mounted.volume.driver.is_none()
+                && !spec.container.shared_writes.contains(&mounted.mount.volume)
+                && let std::collections::btree_map::Entry::Vacant(slot) = first.entry(name.clone())
+            {
+                slot.insert(
+                    first_on(spec, name).ok_or_else(|| BirthError::NoServer(name.clone()))?,
+                );
+            }
         }
     }
     let mut nonce = |name: &DockerVolumeName| {
@@ -136,21 +162,19 @@ pub fn mint<'a>(
     };
     let mut births = Births::new();
     for spec in target {
-        if !spec.volume_graph().born_in(namespace) {
-            return Err(BirthError::OtherEnvironment(spec.name.clone()));
-        }
         spec.mount_graph = spec.mount_graph.with_births(|name| {
             let planned = volumes.get(name).filter(|planned| planned.unborn)?;
             let birth = births.entry(name.clone()).or_insert_with(|| {
                 // A preview's own Volume takes the birth its Namespace derives, never a
                 // random one, so a Server tags its data as the preview's.
-                PreviewNamespace::of(namespace).map_or_else(
+                preview.as_ref().map_or_else(
                     || VolumeBirth {
                         namespace: namespace.clone(),
                         name: planned.name.clone(),
                         made_at,
                         nonce: nonce(name),
                         adopts: None,
+                        first_on: first.get(name).copied(),
                     },
                     |preview| preview.birth(name.as_str()),
                 )
@@ -222,6 +246,7 @@ pub fn adopt<'a>(
                 made_at,
                 nonce: nonce(name),
                 adopts: Some(adopts),
+                first_on: None,
             };
             births.insert(name.clone(), birth.clone());
             Some(birth)
@@ -881,6 +906,16 @@ impl Mounts<'_> {
         let at_target = was
             .iter()
             .find(|was| was.mount.target == mounted.mount.target);
+        if let Some(birth) = mounted.volume.birth
+            && was.iter().any(|old| {
+                old.physical == mounted.physical
+                    && old.volume.birth.is_some_and(|approved| {
+                        approved.nonce == birth.nonce && approved.first_on != birth.first_on
+                    })
+            })
+        {
+            return Err(BirthError::Retargeted(mounted.physical.clone()));
+        }
         if self.is_minted(mounted) {
             let replaced = base.is_some_and(|base| holds_at(&base.spec, target))
                 || mine

@@ -10774,9 +10774,13 @@ fn signed(
         planned.moved &= moving;
     }
     let now = Timestamp::now();
-    let minted = birth::mint(&mut target, (&plan.namespace, &volumes, None), now, |_| {
-        BirthNonce::from_bytes([4; 16])
-    })
+    let minted = birth::mint(
+        &mut target,
+        (&plan.namespace, &volumes, None),
+        now,
+        |_| BirthNonce::from_bytes([4; 16]),
+        |_, _| Some(ployz_core::MachineId::parse("1".repeat(32)).unwrap()),
+    )
     .unwrap();
     services
         .iter()
@@ -10861,12 +10865,17 @@ fn a_plan_asks_for_a_digest_for_a_tag_pulled_with_a_login() {
 #[test]
 fn the_birth_a_signed_version_posts_is_what_every_later_spec_carries() {
     let (store, who) = shop();
-    data_volume(&store, &who);
+    data_volume_of(
+        &store,
+        &who,
+        ployz_core::config::VolumeKind::provisioned_default(),
+    );
     let declared = ployz_core::DockerVolumeName::for_resource(DATA).unwrap();
     let plan = plan_at(&store, &who, EnvironmentRef::default());
     assert!(plan.volumes[&declared].unborn, "{:?}", plan.volumes);
     let posted = signed_web(&store, &who);
     let birth = posted.births[&declared].clone();
+    assert!(birth.first_on.is_some());
     admit_signed(&store, &who, 1, vec![posted.clone()]);
 
     let claimed = store.claim(&id(1), &runner("runner-a")).unwrap();
@@ -11015,6 +11024,7 @@ fn adopting_web(store: &ConfigStore, who: &Actor) -> ployz_store::PostedVersion 
             made_at: now,
             nonce: BirthNonce::from_bytes([6; 16]),
             adopts: Some(MachineId::parse("6".repeat(32)).unwrap()),
+            first_on: None,
         };
         births.insert(name.clone(), birth.clone());
         Some(birth)
@@ -11500,6 +11510,7 @@ fn copy_step(
             made_at: Timestamp::now(),
             nonce: BirthNonce::from_bytes([nonce; 16]),
             adopts: None,
+            first_on: None,
         },
         backup: None,
     };

@@ -494,6 +494,7 @@ pub(crate) fn stage_backup_restore(
         made_at: restore.made_at,
         nonce: restore.nonce,
         adopts: None,
+        first_on: None,
     };
     let from = restore.origin.to_string();
     let created = create_volume(
@@ -653,6 +654,7 @@ pub(crate) fn stage_trash_restore(
         made_at: restore.made_at,
         nonce: restore.nonce,
         adopts: None,
+        first_on: None,
     };
     let created = create_volume(
         tx,

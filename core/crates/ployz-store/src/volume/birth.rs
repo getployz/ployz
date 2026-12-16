@@ -387,6 +387,7 @@ pub(crate) fn mint(
         made_at: ployz_core::authority::Timestamp::now(),
         nonce: ployz_core::BirthNonce::from_bytes(nonce),
         adopts: None,
+        first_on: None,
     })
 }
 

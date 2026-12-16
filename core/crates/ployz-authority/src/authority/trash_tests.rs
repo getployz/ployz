@@ -319,6 +319,7 @@ fn birth() -> VolumeBirth {
         made_at: at(1_000),
         nonce: BirthNonce::from_bytes([3; 16]),
         adopts: None,
+        first_on: None,
     }
 }
 

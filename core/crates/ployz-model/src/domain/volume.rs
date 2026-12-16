@@ -20,7 +20,7 @@ use crate::{
 /// Where a Volume's data began. The signer mints it in the approval that first mounts the
 /// Volume, and nothing else makes one.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, remote = "Self")]
 pub struct VolumeBirth {
     pub namespace: Namespace,
     /// The Volume's name in the draft the signer approved.
@@ -32,9 +32,35 @@ pub struct VolumeBirth {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub adopts: Option<crate::MachineId>,
+    /// Only this Machine may begin fresh exclusive data. An absent ID grants no first start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub first_on: Option<crate::MachineId>,
+}
+
+impl Serialize for VolumeBirth {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.validate().map_err(serde::ser::Error::custom)?;
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for VolumeBirth {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let birth = Self::deserialize(deserializer)?;
+        birth.validate().map_err(serde::de::Error::custom)?;
+        Ok(birth)
+    }
 }
 
 impl VolumeBirth {
+    fn validate(&self) -> Result<(), &'static str> {
+        if self.adopts.is_some() && self.first_on.is_some() {
+            return Err("a Volume cannot both adopt existing data and start fresh");
+        }
+        Ok(())
+    }
+
     /// The nonce of a Volume a move fills with `source`'s data, so the birth a person
     /// signs says which data the Volume continues. A new Volume's random nonce never is.
     #[must_use]
@@ -891,6 +917,19 @@ mod tests {
     }
 
     #[test]
+    fn earlier_births_keep_their_signed_bytes_and_cannot_also_start_fresh_when_adopted() {
+        let wire = r#"{"made_at":0,"name":"data","namespace":"app","nonce":"00112233445566778899aabbccddeeff"}"#;
+        let mut birth: VolumeBirth = serde_json::from_str(wire).unwrap();
+        assert_eq!(canonical::to_canonical(&birth).unwrap(), wire);
+        birth.adopts = Some(MachineId::parse("1".repeat(32)).unwrap());
+        let mut value = serde_json::to_value(&birth).unwrap();
+        value["first_on"] = serde_json::json!("2".repeat(32));
+        assert!(serde_json::from_value::<VolumeBirth>(value).is_err());
+        birth.first_on = Some(MachineId::parse("2".repeat(32)).unwrap());
+        assert!(VolumeOrigin::of(&birth).is_err());
+    }
+
+    #[test]
     fn a_provisioned_observation_keeps_its_role_pair_on_the_wire() {
         for json in [
             r#"{"kind":"provisioned","mountpoint":"/v/data","bound_bytes":1024,"used_bytes":7,"role":null}"#,
@@ -952,6 +991,7 @@ mod tests {
                 made_at: Timestamp::from_millis(0).unwrap(),
                 nonce: BirthNonce::from_bytes([1; 16]),
                 adopts: Some(MachineId::parse("6".repeat(32)).unwrap()),
+                first_on: None,
             })
         });
         assert!(adopted.matches_managed_volume(&observed(&source, bound(2_000))));

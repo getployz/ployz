@@ -471,6 +471,38 @@ fn an_enforcing_cluster_signs_for_every_server_listed() {
     assert!(machines.is_sorted());
 }
 
+#[test]
+fn fresh_data_prefers_the_entry_unless_placement_selects_another_eligible_server() {
+    let mut entry = server(2, Some(true), Some(9));
+    let mut other = server(1, Some(true), Some(9));
+    let (a, b) = (entry.machine.id, other.machine.id);
+    entry.storage = Some(ployz_core::MachineStorageObservation::Ready);
+    other.storage = Some(ployz_core::MachineStorageObservation::Ready);
+    let Probe::Signing(signing) = enforced(&[entry, other], &BTreeMap::new()) else {
+        panic!("expected signing");
+    };
+    let namespace = Namespace::parse("app").unwrap();
+    let mut spec: RequestedServiceSpec = serde_json::from_value(json!({
+        "name": "db",
+        "mode": {"mode": "replicated", "replicas": 1},
+        "container": {"image": PINNED, "pull_policy": "missing"},
+        "volumes": [{"reference": "data", "source": {"kind": "provisioned", "name": "data", "maximum_bytes": 1024}}],
+        "mounts": [{"volume": "data", "target": "/data"}]
+    })).unwrap();
+    assert_eq!(signing.first_server(&namespace, &spec), Some(a));
+    spec.preferences =
+        Some(serde_json::from_value(json!({"prefer": {"servers": ["machine-1"]}})).unwrap());
+    assert_eq!(signing.first_server(&namespace, &spec), Some(b));
+    spec.placement
+        .constraints
+        .insert(ployz_core::PlacementConstraint::parse(format!("node.id == {a}")).unwrap());
+    assert_eq!(signing.first_server(&namespace, &spec), Some(a));
+    spec.placement
+        .constraints
+        .insert(ployz_core::PlacementConstraint::parse(format!("node.id != {a}")).unwrap());
+    assert_eq!(signing.first_server(&namespace, &spec), None);
+}
+
 /// `observation` reporting `capabilities`.
 fn serving(
     mut observation: ployz_core::MachineObservation,

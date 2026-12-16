@@ -35,6 +35,9 @@ pub struct VersionsAsked {
     /// The plan's Volumes, which the draft mints births for.
     #[serde(default)]
     pub volumes: PlannedVolumes,
+    /// Fallback for a fresh exclusive Volume outside a rule's own births.
+    #[serde(default)]
+    pub first_on: Option<MachineId>,
     pub services: Vec<RequestedServiceSpec>,
     /// The image each tag runs as, by the whole tag reference. Cloud looks them up.
     #[serde(default)]
@@ -582,6 +585,9 @@ impl VersionsAsked {
             .as_ref()
             .map_or_else(Vec::new, |source| source.rules.clone());
         let namespace = &self.namespace;
+        let machines = source
+            .as_ref()
+            .map_or_else(Vec::new, |asked| asked.machines.clone());
         let rule = match source {
             Some(asked) => asked.rule(
                 (self.cluster, namespace, &self.volumes),
@@ -629,6 +635,13 @@ impl VersionsAsked {
             (namespace, &self.volumes, Some(&before)),
             self.issued_at,
             |name| birth::nonce(&self.seed, name),
+            |spec, name| {
+                if let Some(birth) = rule.as_ref().and_then(|(_, basis)| basis.minted.get(name)) {
+                    return birth.first_on;
+                }
+                self.first_on
+                    .or_else(|| super::rule_draft::first_server(spec, &machines))
+            },
         )?;
         let mounts = Mounts {
             namespace,

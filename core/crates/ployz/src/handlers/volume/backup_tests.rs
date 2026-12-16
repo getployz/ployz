@@ -23,6 +23,7 @@ fn a_restore_signs_only_the_volume_and_birth_this_computer_minted() {
         made_at: pin.made_at,
         nonce: pin.nonce,
         adopts: None,
+        first_on: None,
     };
     let other = VolumeBirth {
         nonce: BirthNonce::from_bytes([4; 16]),

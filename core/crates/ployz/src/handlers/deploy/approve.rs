@@ -62,11 +62,39 @@ pub(in crate::handlers) struct Enforcing {
     pub(in crate::handlers) cluster: SealingPublicKey,
     /// Every Server, which an automatic deploy rule's approval names.
     pub(in crate::handlers) machines: Vec<ployz_core::MachineId>,
+    inventory: Vec<MachineObservation>,
     /// The name each Server reports, which a person reads its signed lines by.
     pub(in crate::handlers) names: BTreeMap<ployz_core::MachineId, String>,
     /// Each Server that can't be shown to check a signed version.
     pub(in crate::handlers) behind: Behind,
     pub(in crate::handlers) cannot_check_picks: Vec<String>,
+}
+
+impl Enforcing {
+    fn first_server(
+        &self,
+        namespace: &Namespace,
+        spec: &RequestedServiceSpec,
+    ) -> Option<MachineId> {
+        let preferred = spec
+            .preferences
+            .as_ref()
+            .and_then(|prefs| prefs.prefer.as_ref())
+            .filter(|pick| pick.servers.len() == 1)
+            .and_then(|pick| pick.servers.first());
+        self.inventory
+            .iter()
+            .filter(|server| {
+                ployz_core::requested_placement_eligibility(
+                    spec,
+                    namespace,
+                    &server.machine,
+                    server.storage.as_ref(),
+                ) == ployz_core::ServicePlacementEligibility::Eligible
+            })
+            .min_by_key(|server| Some(&server.machine.name) != preferred)
+            .map(|server| server.machine.id)
+    }
 }
 
 /// Servers that can't be shown to check what this Device signs, by name.
@@ -350,6 +378,16 @@ fn sign_asking(
         (&namespace, &plan.volumes, Some(&before)),
         now,
         |name| birth::nonce(&seed, name),
+        |spec, name| {
+            ruled
+                .drafted
+                .as_ref()
+                .and_then(|draft| draft.births.get(name))
+                .map_or_else(
+                    || enforcing.first_server(&namespace, spec),
+                    |birth| birth.first_on,
+                )
+        },
     ) {
         Ok(minted) => minted,
         Err(_) if unweighed && form.is_some() => return Ok(Outcome::AskWithServersEvidence),
@@ -2196,7 +2234,9 @@ pub(in crate::handlers) fn probe(matches: &ArgMatches) -> Probe {
     let observed = runtime.block_on(async {
         let (client, observed) = tokio::time::timeout(PROBE_TIMEOUT, async {
             let mut client = route::connect(matches, context).await.ok()?;
-            let observed = client.machines().await.ok()?;
+            let mut observed = client.machines().await.ok()?;
+            let entry = client.entry_machine();
+            observed.sort_by_key(|server| (Some(server.machine.id) != entry, server.machine.id));
             Some((client, observed))
         })
         .await
@@ -2310,6 +2350,11 @@ fn enforced(observed: &[MachineObservation], answered: &BTreeMap<MachineId, bool
         names.dedup();
     }
     Probe::Signing(Enforcing {
+        inventory: observed
+            .iter()
+            .filter(|server| server.can_be_asked())
+            .cloned()
+            .collect(),
         cluster,
         machines,
         names,

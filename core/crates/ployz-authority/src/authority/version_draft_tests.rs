@@ -31,6 +31,7 @@ fn asked(pins: BTreeMap<String, String>) -> VersionsAsked {
         cluster: SealingPublicKey::from_bytes(CLUSTER),
         namespace: Namespace::parse("shop").unwrap(),
         volumes: PlannedVolumes::new(),
+        first_on: None,
         services: vec![
             spec("web", &format!("ghcr.io/acme/web@{DIGEST}")),
             spec("postgres", "postgres:17"),
@@ -181,6 +182,23 @@ fn data_from_before_births_that_no_server_lists_in_use_refuses_before_any_bundle
         "mounts": [{"volume": "data", "target": "/var/lib/postgresql/data"}]
     }))
     .unwrap());
+    let mut fresh = legacy.clone();
+    fresh.volumes =
+        serde_json::from_value(json!({"pg-data": {"name": "database", "unborn": true}})).unwrap();
+    assert!(matches!(
+        fresh.clone().draft(),
+        Err(DraftError::Birth(birth::BirthError::NoServer(_)))
+    ));
+    let server = MachineId::parse("2".repeat(32)).unwrap();
+    fresh.first_on = Some(server);
+    let draft = fresh.draft().unwrap().unwrap();
+    let birth = draft
+        .steps
+        .iter()
+        .flat_map(|step| step.births.values())
+        .next()
+        .unwrap();
+    assert_eq!(birth.first_on, Some(server));
     legacy.against.unanswered = vec!["web-2".to_owned()];
     let refused = legacy.draft().unwrap_err().to_string();
     assert!(

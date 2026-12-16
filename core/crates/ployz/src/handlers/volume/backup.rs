@@ -146,6 +146,7 @@ fn minted(
         made_at: pin.made_at,
         nonce: pin.nonce,
         adopts: None,
+        first_on: None,
     };
     if *staged.into != into || *staged.source != source || *staged.birth != birth {
         return Err(Error::conflict(format!(
