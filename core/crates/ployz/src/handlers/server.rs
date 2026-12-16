@@ -1055,6 +1055,15 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
+    /// The Server `server set` connects through, apart from the one it changes.
+    fn entry() -> MachineId {
+        MachineId::parse("e".repeat(32)).unwrap()
+    }
+
+    fn entering() -> crate::context::Connection {
+        crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap())
+    }
+
     #[tokio::test(start_paused = true)]
     async fn setting_services_waits_until_the_entry_lists_the_new_role() {
         use std::sync::{
@@ -1077,42 +1086,46 @@ mod tests {
             let visible = Arc::new(AtomicBool::new(false));
             let (answered, mut changed) = tokio::sync::oneshot::channel();
             let answered = Arc::new(Mutex::new(Some(answered)));
-            let (mut client, server) = crate::connect::test_support::rpc_client({
-                let visible = Arc::clone(&visible);
-                move |request: Request<OpaquePayload>| {
+            let mut client =
+                crate::connect::test_support::fleet_client(entering(), &[entry(), id], {
                     let visible = Arc::clone(&visible);
-                    let answered = Arc::clone(&answered);
-                    let stale = stale.clone();
-                    let updated = updated.clone();
-                    async move {
-                        #[expect(
-                            clippy::wildcard_enum_match_arm,
-                            reason = "the fixture answers only UpdateMachine and ListMachines"
-                        )]
-                        let response = match request.into_inner().decode_request().unwrap().body {
-                            RpcRequestBody::UpdateMachine(_) => {
-                                if let Some(answered) = answered.lock().unwrap().take() {
-                                    answered.send(()).unwrap();
+                    move |machine: MachineId, request: Request<OpaquePayload>| {
+                        let visible = Arc::clone(&visible);
+                        let answered = Arc::clone(&answered);
+                        let stale = stale.clone();
+                        let updated = updated.clone();
+                        async move {
+                            #[expect(
+                                clippy::wildcard_enum_match_arm,
+                                reason = "the fixture answers only UpdateMachine and ListMachines"
+                            )]
+                            let response = match request.into_inner().decode_request().unwrap().body
+                            {
+                                RpcRequestBody::UpdateMachine(_) if machine == id => {
+                                    if let Some(answered) = answered.lock().unwrap().take() {
+                                        answered.send(()).unwrap();
+                                    }
+                                    RpcResponse::from(MachineUpdated {
+                                        machine: updated.machine,
+                                    })
                                 }
-                                RpcResponse::from(MachineUpdated {
-                                    machine: updated.machine,
-                                })
-                            }
-                            RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
-                                enrollment: None,
-                                machines: vec![if visible.load(Ordering::SeqCst) {
-                                    updated
-                                } else {
-                                    stale
-                                }],
-                            }),
-                            other => panic!("unexpected RPC: {other:?}"),
-                        };
-                        Ok(Response::new(response.encode().unwrap()))
+                                RpcRequestBody::ListMachines(_) if machine == entry() => {
+                                    RpcResponse::from(MachineList {
+                                        enrollment: None,
+                                        machines: vec![if visible.load(Ordering::SeqCst) {
+                                            updated
+                                        } else {
+                                            stale
+                                        }],
+                                    })
+                                }
+                                other => panic!("unexpected RPC: {other:?}"),
+                            };
+                            Ok(Response::new(response.encode().unwrap()))
+                        }
                     }
-                }
-            })
-            .await;
+                })
+                .await;
             let root = crate::cli::command()
                 .try_get_matches_from([
                     "ployz",
@@ -1155,7 +1168,6 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-            server.abort();
         }
     }
 
@@ -1245,35 +1257,41 @@ mod tests {
             }
             let saved = listed.last().unwrap().machine.clone();
             let stage = Arc::new(AtomicUsize::new(0));
-            let (mut client, server) = crate::connect::test_support::rpc_client({
-                let stage = Arc::clone(&stage);
-                move |request: Request<OpaquePayload>| {
-                    let stage = stage.load(Ordering::SeqCst);
-                    let listed = listed.get(stage).unwrap().clone();
-                    let saved = saved.clone();
-                    async move {
-                        #[expect(
-                            clippy::wildcard_enum_match_arm,
-                            reason = "server set sends only the update and the lists"
-                        )]
-                        let response = match request.into_inner().decode_request().unwrap().body {
-                            RpcRequestBody::UpdateMachine(_) => {
-                                RpcResponse::from(MachineUpdated { machine: saved })
-                            }
-                            RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
-                                enrollment: None,
-                                machines: vec![listed],
-                            }),
-                            RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
-                                containers: Vec::new(),
-                            }),
-                            other => panic!("unexpected RPC: {other:?}"),
-                        };
-                        Ok(Response::new(response.encode().unwrap()))
+            let mut client =
+                crate::connect::test_support::fleet_client(entering(), &[entry(), id], {
+                    let stage = Arc::clone(&stage);
+                    move |machine: MachineId, request: Request<OpaquePayload>| {
+                        let stage = stage.load(Ordering::SeqCst);
+                        let listed = listed.get(stage).unwrap().clone();
+                        let saved = saved.clone();
+                        async move {
+                            #[expect(
+                                clippy::wildcard_enum_match_arm,
+                                reason = "server set sends only the update and the lists"
+                            )]
+                            let response = match request.into_inner().decode_request().unwrap().body
+                            {
+                                RpcRequestBody::UpdateMachine(_) if machine == id => {
+                                    RpcResponse::from(MachineUpdated { machine: saved })
+                                }
+                                RpcRequestBody::ListMachines(_) if machine == entry() => {
+                                    RpcResponse::from(MachineList {
+                                        enrollment: None,
+                                        machines: vec![listed],
+                                    })
+                                }
+                                RpcRequestBody::ListContainers(_) => {
+                                    RpcResponse::from(ContainerList {
+                                        containers: Vec::new(),
+                                    })
+                                }
+                                other => panic!("unexpected RPC: {other:?}"),
+                            };
+                            Ok(Response::new(response.encode().unwrap()))
+                        }
                     }
-                }
-            })
-            .await;
+                })
+                .await;
             let recovery = crate::cli::command()
                 .try_get_matches_from([
                     "ployz",
@@ -1306,7 +1324,6 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-            server.abort();
         }
     }
 
@@ -1338,46 +1355,67 @@ mod tests {
             door('a', QualifiedService::system_ingress()),
         ];
         let gone = Arc::new(Mutex::new(Vec::new()));
-        let (mut client, server) = crate::connect::test_support::rpc_stream_client({
-            let gone = Arc::clone(&gone);
-            move |request: Request<OpaquePayload>| {
-                let (off, doors, gone) = (off.clone(), doors.clone(), Arc::clone(&gone));
-                async move {
-                    #[expect(
-                        clippy::wildcard_enum_match_arm,
-                        reason = "server set sends the update, the list and the removal"
-                    )]
-                    let response = match request.into_inner().decode_request().unwrap().body {
-                        RpcRequestBody::UpdateMachine(_) => RpcResponse::from(MachineUpdated {
+        let lists = move |machine: MachineId, request: Request<OpaquePayload>| {
+            let (off, doors) = (off.clone(), doors.clone());
+            async move {
+                #[expect(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "server set sends the update and the lists"
+                )]
+                let response = match request.into_inner().decode_request().unwrap().body {
+                    RpcRequestBody::UpdateMachine(_) if machine == id => {
+                        RpcResponse::from(MachineUpdated {
                             machine: off.machine,
-                        }),
-                        RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
-                            enrollment: None,
-                            machines: vec![off],
-                        }),
-                        RpcRequestBody::ListContainers(_) => {
-                            RpcResponse::from(ContainerList { containers: doors })
-                        }
-                        RpcRequestBody::EnsureContainer(ensure) => {
-                            let ContainerWant::Gone { container, .. } = ensure.want else {
-                                panic!("only a removal is asked: {:?}", ensure.want);
-                            };
-                            gone.lock().unwrap().push(container.clone());
-                            RpcResponse::from(EnsuredContainer::Ensured {
-                                now: ContainerNow::Absent { of: container },
-                                health: None,
-                                verified: None,
-                                rotation_written: false,
-                            })
-                        }
-                        other => panic!("unexpected RPC: {other:?}"),
+                        })
+                    }
+                    RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
+                        enrollment: None,
+                        machines: vec![off],
+                    }),
+                    RpcRequestBody::ListContainers(_) if machine == id => {
+                        RpcResponse::from(ContainerList { containers: doors })
+                    }
+                    other => panic!("unexpected RPC on {machine}: {other:?}"),
+                };
+                Ok(Response::new(response.encode().unwrap()))
+            }
+        };
+        let removes = {
+            let gone = Arc::clone(&gone);
+            move |machine: MachineId, request: Request<tonic::Streaming<OpaquePayload>>| {
+                let gone = Arc::clone(&gone);
+                async move {
+                    assert_eq!(machine, id, "a door is removed only where it runs");
+                    let first = request.into_inner().message().await.unwrap().unwrap();
+                    let RpcRequestBody::EnsureContainer(ensure) =
+                        first.decode_request().unwrap().body
+                    else {
+                        panic!("only a removal streams");
                     };
+                    let ContainerWant::Gone { container, .. } = ensure.want else {
+                        panic!("only a removal is asked: {:?}", ensure.want);
+                    };
+                    gone.lock().unwrap().push(container.clone());
+                    let response = RpcResponse::from(EnsuredContainer::Ensured {
+                        now: ContainerNow::Absent { of: container },
+                        health: None,
+                        verified: None,
+                        rotation_written: false,
+                    });
                     Ok::<_, tonic::Status>(Response::new(tokio_stream::iter([Ok(response
                         .encode()
                         .unwrap())])))
                 }
             }
-        })
+        };
+        let mut client = crate::connect::test_support::fleet_routes(
+            entering(),
+            &[entry(), id],
+            &[],
+            lists,
+            &[<ployz_core::op::EnsureContainer as ployz_core::Rpc>::PATH],
+            removes,
+        )
         .await;
         let recovery = crate::cli::command()
             .try_get_matches_from([
@@ -1402,7 +1440,6 @@ mod tests {
         )
         .await
         .unwrap();
-        server.abort();
         gone.lock().unwrap().clone()
     }
 
@@ -1438,8 +1475,10 @@ mod tests {
                 let mut updated = stale.clone();
                 updated.machine.accepts_services = true;
                 let id = updated.machine.id;
-                let (mut client, server) = crate::connect::test_support::rpc_client(
-                    move |request: Request<OpaquePayload>| {
+                let mut client = crate::connect::test_support::fleet_client(
+                    entering(),
+                    &[entry(), id],
+                    move |machine: MachineId, request: Request<OpaquePayload>| {
                         let stale = stale.clone();
                         let updated = updated.clone();
                         async move {
@@ -1449,15 +1488,17 @@ mod tests {
                             )]
                             let response = match request.into_inner().decode_request().unwrap().body
                             {
-                                RpcRequestBody::UpdateMachine(_) => {
+                                RpcRequestBody::UpdateMachine(_) if machine == id => {
                                     RpcResponse::from(MachineUpdated {
                                         machine: updated.machine,
                                     })
                                 }
-                                RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
-                                    enrollment: None,
-                                    machines: vec![stale],
-                                }),
+                                RpcRequestBody::ListMachines(_) if machine == entry() => {
+                                    RpcResponse::from(MachineList {
+                                        enrollment: None,
+                                        machines: vec![stale],
+                                    })
+                                }
                                 other => panic!("unexpected RPC: {other:?}"),
                             };
                             Ok(Response::new(response.encode().unwrap()))
@@ -1495,7 +1536,6 @@ mod tests {
                 .await
                 .expect("server set finishes within the bounded wait");
                 assert!(started.elapsed() >= std::time::Duration::from_secs(30));
-                server.abort();
                 result
             })
         });
