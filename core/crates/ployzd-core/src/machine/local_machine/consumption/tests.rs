@@ -261,12 +261,12 @@ async fn an_end_beats_a_live_rule_at_the_same_generation() {
     }
 }
 
-struct Held {
+pub(in super::super) struct Held {
     release: std_mpsc::Sender<()>,
     answer: oneshot::Receiver<Result<(), Error>>,
 }
 
-fn hold(log: &ConsumptionLog) -> Held {
+pub(in super::super) fn hold(log: &ConsumptionLog) -> Held {
     let (entered, inside) = std_mpsc::channel();
     let (release, released) = std_mpsc::channel::<()>();
     let answer = log
@@ -583,7 +583,7 @@ mod receipts {
             cluster(),
             &api(),
             (vec![signature], vec![held(receipted)]),
-            at(now),
+            move || Ok(at(now)),
             (admit, Some(issuer())),
         )
         .await
@@ -615,7 +615,7 @@ mod receipts {
                 cluster(),
                 &api(),
                 (signatures, vec![held(false)]),
-                at(latest),
+                move || Ok(at(latest)),
                 (Admit::Record, Some(issuer())),
             )
             .await

@@ -753,13 +753,28 @@ impl LocalMachine {
             })
             .collect();
         let issuer = Issuer::of(&record, cluster);
+        let records = self.owner().watch();
+        let now = move || {
+            let current = records.borrow();
+            if !Arc::ptr_eq(&record, &current)
+                && (current.passkeys != record.passkeys
+                    || current.grants != record.grants
+                    || !current.devices().eq(record.devices())
+                    || clock.as_ref().is_some_and(|clock| {
+                        super::session_end::receipt_trust(&current, cluster) != clock.receipts
+                    }))
+            {
+                return Err(Error::DirectoryUnavailable);
+            }
+            Ok(Timestamp::now())
+        };
         let keys = match self
             .approvals
             .admit_versions(
                 cluster,
                 service,
                 (signatures, sessions),
-                Timestamp::now(),
+                now,
                 (admit, issuer),
             )
             .await?

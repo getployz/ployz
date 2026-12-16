@@ -149,10 +149,10 @@ impl LocalMachine {
         let cluster = self
             .cluster_key(record.phase())
             .ok_or(refused(AuthorityRefusal::NoClusterIdentity))?;
-        let issuer = Issuer::of(&record, cluster).ok_or(Error::Unavailable(
+        let roster = installation(&record, cluster).ok_or(Error::Unavailable(
             "Session witnessing before this Server is a Member",
         ))?;
-        let trusted = record.trusted_keys();
+        let records = self.owner().watch();
         let signed = request.signed;
         let witness = match &signed {
             SessionSigned::Rule(rule) => SessionWitness::of(rule),
@@ -163,13 +163,23 @@ impl LocalMachine {
             field: ployz_core::authority::MismatchField::Session,
         }))?;
         let check = move |clock: &SessionClock| {
+            let current = records.borrow().clone();
+            let issuer = Issuer::of(&current, cluster)
+                .filter(|issuer| issuer.installation == roster)
+                .ok_or(AuthorityRefusal::NoClusterIdentity)?;
+            let trusted = current.trusted_keys();
             let seen = match &signed {
                 SessionSigned::Rule(rule) => session::witness(rule, &trusted, clock),
                 SessionSigned::Commit(commit) => session::witness(commit, &trusted, clock),
                 SessionSigned::Bundle(bundle) => session::witness(bundle, &trusted, clock),
             }?;
+            if seen != witness {
+                return Err(AuthorityRefusal::Mismatch {
+                    field: ployz_core::authority::MismatchField::Session,
+                });
+            }
             issuer
-                .issue(Receipted::Witness(seen), clock.now)
+                .issue(Receipted::Witness(witness), clock.now)
                 .ok_or(AuthorityRefusal::NoClusterIdentity)
         };
         let (at, receipt) = self

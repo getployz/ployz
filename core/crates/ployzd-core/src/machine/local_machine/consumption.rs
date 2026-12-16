@@ -781,12 +781,16 @@ impl ConsumptionLog {
         cluster: SealingPublicKey,
         service: &QualifiedService,
         (signatures, sessions): (Vec<Signature<K>>, Vec<SessionAdmit>),
-        now: Timestamp,
+        read: impl FnOnce() -> Result<Timestamp, Error> + Send + 'static,
         (admit, issuer): (Admit, Option<Issuer>),
     ) -> Result<Result<Vec<(K, Timestamp)>, AuthorityRefusal>, Error> {
         let key = floor_key(cluster, service);
         self.run(move |log| {
             log.transact(Error::ApprovalRecord, |tx| {
+                let now = match read() {
+                    Ok(now) => now,
+                    Err(error) => return Ok(Refuse(error)),
+                };
                 let clock = session_clock(tx, cluster, now)?;
                 let lapsed: Vec<usize> = sessions
                     .iter()
@@ -1837,4 +1841,4 @@ fn closed(preview: &Namespace) -> PreviewRefusal {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

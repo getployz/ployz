@@ -1176,6 +1176,27 @@ async fn remove_passkey(fixture: &Fixture) {
 }
 
 #[tokio::test]
+async fn a_queued_version_cannot_earn_an_admission_after_passkey_removal() {
+    let fixture = fixture().await;
+    let spec = opening_shared(&fixture);
+    let now = Timestamp::now();
+    let version = session_version(&fixture, &spec, session(&fixture, now), now);
+    let operator = fixture.machine.clone().at_operator_scope();
+    let wanted = want(&spec);
+    let pause = super::super::consumption::tests::hold(&fixture.machine.approvals);
+    let request = operator.admit_spec(&wanted, None, std::slice::from_ref(&version), Admit::Record);
+    tokio::pin!(request);
+    assert!(futures_util::poll!(&mut request).is_pending());
+    remove_passkey(&fixture).await;
+    drop(pause);
+    assert!(request.await.is_err());
+    assert_eq!(
+        admission_receipt(&operator, &version).await.admitted,
+        [None]
+    );
+}
+
+#[tokio::test]
 async fn a_session_deploy_is_kept_under_its_passkey_and_outlives_the_window() {
     let fixture = fixture().await;
     let spec = opening_shared(&fixture);
@@ -1453,22 +1474,39 @@ async fn a_session_version_stands_after_its_session_only_by_its_own_trusted_rece
     );
 }
 
+fn session_rule(fixture: &Fixture, issued_at: Timestamp) -> ployz_core::SessionSigned {
+    let mut rule = super::super::rule_grant::tests::rule_for(
+        fixture.cluster,
+        fixture.machine.record().id(),
+        &fixture.signer,
+        &fixture.record,
+    );
+    rule.signer = SignerKey::Session(ployz_core::authority::OwnSession::Session);
+    rule.issued_at = issued_at;
+    ployz_core::SessionSigned::Rule(
+        Signed::in_session(&rule, &browser(), session(fixture, issued_at)).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn a_queued_witness_requires_the_passkey_to_still_be_trusted() {
+    let fixture = fixture().await;
+    let pause = super::super::consumption::tests::hold(&fixture.machine.approvals);
+    let signed = session_rule(&fixture, Timestamp::now());
+    let request = fixture
+        .machine
+        .witness_session(ployz_core::WitnessSessionRequest { signed });
+    tokio::pin!(request);
+    assert!(futures_util::poll!(&mut request).is_pending());
+    remove_passkey(&fixture).await;
+    drop(pause);
+    assert!(matches!(request.await, Err(Error::WitnessRefused(_))));
+}
+
 #[tokio::test]
 async fn a_live_rule_gets_a_witness_and_a_resend_after_the_session_gets_the_same_one() {
     let fixture = fixture().await;
-    let signed = |issued_at: Timestamp| {
-        let mut rule = super::super::rule_grant::tests::rule_for(
-            fixture.cluster,
-            fixture.machine.record().id(),
-            &fixture.signer,
-            &fixture.record,
-        );
-        rule.signer = SignerKey::Session(ployz_core::authority::OwnSession::Session);
-        rule.issued_at = issued_at;
-        ployz_core::SessionSigned::Rule(
-            Signed::in_session(&rule, &browser(), session(&fixture, issued_at)).unwrap(),
-        )
-    };
+    let signed = |at| session_rule(&fixture, at);
     let witness = |signed| {
         fixture
             .machine
