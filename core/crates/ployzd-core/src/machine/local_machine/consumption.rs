@@ -154,12 +154,6 @@ pub(crate) enum PreviewState {
     Closed,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ConfirmationTake {
-    First,
-    Resend,
-}
-
 /// Where a Copy step is kept: the operation and index its bundle lists it at.
 fn copy_key(place: ProposalRef) -> String {
     format!("{}/{}", place.operation, place.index)
@@ -1233,40 +1227,6 @@ impl ConsumptionLog {
                     params![holder, sealing_key, issued_at],
                 )?;
                 Ok(Commit(()))
-            })
-        })
-        .await?
-    }
-
-    pub(crate) async fn take_confirmation(
-        &self,
-        digest: ployz_core::authority::StepDigest,
-        window: ployz_core::authority::ConfirmationWindow,
-    ) -> Result<ConfirmationTake, Error> {
-        self.run(move |log| {
-            log.transact(Error::ApprovalRecord, |tx| {
-                let digest = json(&digest)?;
-                let taken = tx
-                    .query_row(
-                        "SELECT 1 FROM confirmations WHERE digest = ?1",
-                        [&digest],
-                        |_| Ok(()),
-                    )
-                    .optional()?
-                    .is_some();
-                Ok(match (taken, window) {
-                    (true, _) => Commit(ConfirmationTake::Resend),
-                    (false, ployz_core::authority::ConfirmationWindow::Closed) => {
-                        Refuse(Error::ConfirmationRefused(AuthorityRefusal::Expired))
-                    }
-                    (false, ployz_core::authority::ConfirmationWindow::Open) => {
-                        tx.execute(
-                            "INSERT INTO confirmations (digest) VALUES (?1)",
-                            params![digest],
-                        )?;
-                        Commit(ConfirmationTake::First)
-                    }
-                })
             })
         })
         .await?

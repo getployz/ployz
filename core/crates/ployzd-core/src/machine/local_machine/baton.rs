@@ -24,9 +24,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Error, LocalMachine};
 
-mod confirm;
 mod hand;
 mod held_back;
+mod retire;
 use crate::docker::{
     ContainerRuntime, Lifecycle,
     baton_gate::{BatonEvent, Governed, named_volumes, naming},
