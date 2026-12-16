@@ -165,6 +165,8 @@ export interface PloyzSession {
   readonly setIngressDoors: (doors: readonly string[], token?: Redacted.Redacted<string>) => Effect.Effect<DoorsChanged, PloyzSdkError>;
   /** Turn Private Access on with `authKey`, sealed to the Cluster here and kept by it, not by Cloud, or off with null. */
   readonly setPrivateAccess: (on: PrivateAccessOn | null) => Effect.Effect<AccessChanged, PloyzSdkError>;
+  /** The pass Ployz's uptime check shows each login domain's gate, by hostname. */
+  readonly readUptimePasses: (hostnames: readonly string[]) => Effect.Effect<Record<string, string>, PloyzSdkError>;
   readonly volumePlaces: (volumes: readonly PlacesQuery[]) => Effect.Effect<Places[], PloyzSdkError>;
   readonly addMirror: (volume: PlacesQuery, to: MachineTarget) => Effect.Effect<MirrorAdded, PloyzSdkError>;
   readonly removeMirror: (volume: PlacesQuery, server: MachineTarget, approval: Signed) => Effect.Effect<MirrorRemoved, PloyzSdkError>;
@@ -477,6 +479,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     setIngressDoors: (doors, token) =>
       sdkPromise("set ingress doors", () => client.setIngressDoors([...doors], token === undefined ? undefined : Redacted.value(token))),
     setPrivateAccess: (on) => sdkPromise("set private access", () => client.setPrivateAccess(on)),
+    readUptimePasses: (hostnames) => sdkPromise("read uptime passes", () => client.readUptimePasses([...hostnames])),
     volumePlaces: (volumes) => sdkPromise("volume places", () => client.volumePlaces(volumes)),
     addMirror: (volume, to) => sdkPromise("add mirror", () => client.addMirror(volume, to)),
     removeMirror: (volume, server, approval) => sdkPromise("remove mirror", () => client.removeMirror(volume, server, approval)),

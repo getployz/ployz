@@ -814,6 +814,27 @@ impl Client {
         to_json(&changed)
     }
 
+    /// The pass Ployz's uptime check shows each login domain's gate, by hostname. A
+    /// hostname that isn't one is left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when the session is closed or the
+    /// entry doesn't answer.
+    #[napi(ts_return_type = "Promise<Record<string, string>>")]
+    pub async fn read_uptime_passes(&self, hostnames: Vec<String>) -> Result<serde_json::Value> {
+        let hostnames = hostnames
+            .iter()
+            .filter_map(|hostname| ployz_core::IngressHost::parse(hostname).ok())
+            .collect();
+        let read = self
+            .inner
+            .read_uptime_passes(ployz_core::ReadUptimePassesRequest { hostnames })
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&read.passes)
+    }
+
     /// Turn Private Access on with the auth key `on` carries, sealed and approved in the
     /// person's browser, or off when `on` is null.
     ///

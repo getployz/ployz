@@ -9,8 +9,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
-    AgentName, CheckId, Detail, HttpCheckError, Job, NotProbed, Observation, Outcome, Phase,
-    ProbeKey, ProbeKind, Region, Scheme, Target, Timings, UnixMs, http_error_str,
+    AgentName, CheckId, Detail, HttpCheckError, Job, LoginPass, NotProbed, Observation, Outcome,
+    Phase, ProbeKey, ProbeKind, Region, Scheme, Target, Timings, UnixMs, http_error_str,
 };
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -34,6 +34,8 @@ pub(crate) struct WireJob {
     pub(crate) scheduled_at: i64,
     pub(crate) kind: String,
     pub(crate) url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) login_pass: Option<String>,
     pub(crate) timeout_ms: u64,
     pub(crate) address: u32,
 }
@@ -106,6 +108,7 @@ impl WireJob {
             scheduled_at: job.key.scheduled_at.0,
             kind: job.key.kind.as_str().to_owned(),
             url: url_of(&job.target),
+            login_pass: job.login_pass.as_ref().map(|pass| pass.expose().to_owned()),
             timeout_ms: u64::try_from(job.timeout.as_millis()).unwrap_or(u64::MAX),
             address: job.address,
         }
@@ -114,9 +117,16 @@ impl WireJob {
     pub(crate) fn into_job(self) -> Result<Job, Malformed> {
         let key = key_of(&self.check, &self.region, self.scheduled_at, &self.kind)?;
         let target = Target::parse(&self.url).map_err(|_| Malformed("url"))?;
+        let login_pass = self
+            .login_pass
+            .as_deref()
+            .map(LoginPass::parse)
+            .transpose()
+            .map_err(|_| Malformed("login_pass"))?;
         Ok(Job {
             key,
             target: Arc::new(target),
+            login_pass,
             timeout: Duration::from_millis(self.timeout_ms),
             address: self.address,
         })

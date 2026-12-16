@@ -125,6 +125,7 @@ macro_rules! rpc_catalog {
                 PublishCertificateMaterial: (publish_certificate_material, PublishCertificateMaterialRequest, CertificateMaterialPublished, PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY, "ployz.certificates.publish.v1", Cluster, Operator),
                 ReadLiveRoutes: (read_live_routes, ReadLiveRoutesRequest, LiveRoutesRead, READ_LIVE_ROUTES_CAPABILITY, "ployz.serving.routes.live.v1", Cluster, Operator),
                 ReadRoutedAddresses: (read_routed_addresses, ReadRoutedAddressesRequest, RoutedAddresses, READ_ROUTED_ADDRESSES_CAPABILITY, "ployz.serving.routed-addresses.v1", Cluster, Operator),
+                ReadUptimePasses: (read_uptime_passes, ReadUptimePassesRequest, UptimePasses, READ_UPTIME_PASSES_CAPABILITY, "ployz.ingress.uptime-passes.v1", Cluster, Operator),
                 ReadRoutedCopies: (read_routed_copies, ReadRoutedCopiesRequest, RoutedCopies, READ_ROUTED_COPIES_CAPABILITY, "ployz.serving.routed.v1", Cluster, Operator),
                 PushRouteHint: (push_route_hint, PushRouteHintRequest, PushRouteHintResponse, PUSH_ROUTE_HINT_CAPABILITY, "ployz.serving.routes.hint.v1", Cluster, Operator),
                 SetIngressDoors: (set_ingress_doors, SetIngressDoorsRequest, IngressDoorsSet, SET_INGRESS_DOORS_CAPABILITY, "ployz.ingress.doors.v1", Cluster, Operator),

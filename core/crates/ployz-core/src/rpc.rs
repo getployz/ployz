@@ -531,6 +531,7 @@ define_responses! {
     LiveRoutesRead(LiveRoutesRead) => "live_routes_read";
     RoutedAddresses(RoutedAddresses) => "routed_addresses";
     RoutedCopies(RoutedCopies) => "routed_copies";
+    UptimePasses(UptimePasses) => "uptime_passes";
     PushRouteHintResponse(PushRouteHintResponse) => "route_hint_pushed";
     IngressDoorsSet(IngressDoorsSet) => "ingress_doors_set";
     PrivateAccessSet(PrivateAccessSet) => "private_access_set";

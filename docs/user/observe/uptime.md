@@ -77,6 +77,10 @@ no public address answers `not_checked`. An Organization without Production answ
   without one. At the path, any answer below 400 counts as up. At `/`, any answer below 500
   counts, so a 404 still shows the service is up. A service with no public address isn't
   checked, so its **Monitoring** tab starts at its metrics.
+- **Domains behind the Ployz login are checked too.** The check gets past the login on the
+  service's health check path only, with a pass your servers give Ployz for that domain. Every
+  other path, and anyone else, still gets the sign-in page. Without a health check path, the
+  check reads the sign-in page at `/`, which counts as up.
 - **A 4xx points at the path.** If the check has never passed and your app answers its health
   check path with a 4xx, the **Monitoring** tab shows the **Healthcheck path** field with what
   the app answered. Change it there, then deploy. The check uses the new path from then on.

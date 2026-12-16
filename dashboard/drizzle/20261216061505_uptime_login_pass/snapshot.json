@@ -1,0 +1,48 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "82f8c1e7-c541-4db8-addd-0873c1d7d0f0",
+  "prevIds": [
+    "069f2d68-bef7-416c-b717-8dd93b244118",
+    "45e8416d-16db-4fb3-a6b8-b3fae555f9fe"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "uptime_check",
+        "login_pass"
+      ],
+      "writes": [
+        "s|col|public.uptime_check.login_pass",
+        "n|col|public.uptime_check.login_pass",
+        "e|col|public.uptime_check.login_pass"
+      ],
+      "reads": [
+        "n|tbl|public.uptime_check",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "uptime_check",
+        "name": "login_pass",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

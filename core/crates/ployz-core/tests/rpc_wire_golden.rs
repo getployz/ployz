@@ -15,10 +15,11 @@ use ployz_core::{
     PrivateAccessProblem, PrivateAccessSet, PruneImagesRequest, PublishCertificateMaterialRequest,
     PullImageRequest, PushRouteHintRequest, PushRouteHintResponse, PushTargetSet,
     ReadClusterNameRequest, ReadLiveRoutesRequest, ReadRoutedAddressesRequest,
-    ReadRoutedCopiesRequest, RemoveVolumeRequest, RoutedAddresses, RoutedCopies, RpcError,
-    RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest, SetManagementClientRequest,
-    SetManagementClientResponse, SetPrivateAccessRequest, SetPushTargetRequest, TailLogsRequest,
-    VolumeInventory, VolumeObservationFailure, VolumeRemoved,
+    ReadRoutedCopiesRequest, ReadUptimePassesRequest, RemoveVolumeRequest, RoutedAddresses,
+    RoutedCopies, RpcError, RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest,
+    SetManagementClientRequest, SetManagementClientResponse, SetPrivateAccessRequest,
+    SetPushTargetRequest, TailLogsRequest, UptimePasses, VolumeInventory, VolumeObservationFailure,
+    VolumeRemoved,
 };
 use serde_json::{Value, json};
 
@@ -202,6 +203,8 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
         });
         ReadRoutedAddressesRequest => json!({});
         RoutedAddresses => json!({ "routes": null });
+        ReadUptimePassesRequest => json!({ "hostnames": ["grafana.acme.com"] });
+        UptimePasses => json!({ "passes": { "grafana.acme.com": "pass" } });
         ReadRoutedCopiesRequest => json!({ "asked": { "default/api": { "copies": [CONTAINER_ID] } } });
         ReadRoutedCopiesRequest => json!({ "asked": { "default/api": "every" } });
         RoutedCopies => json!({

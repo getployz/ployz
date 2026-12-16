@@ -323,6 +323,42 @@ pub struct BadTarget {
     why: &'static str,
 }
 
+/// What a login domain's gate takes from Ployz's uptime check on the health check path, from
+/// `uptime_check.login_pass`. Never printed.
+#[derive(Clone, Eq, PartialEq)]
+pub struct LoginPass(Arc<str>);
+
+impl LoginPass {
+    /// # Errors
+    /// The pass is empty or holds anything but URL-safe base64.
+    pub fn parse(pass: &str) -> Result<LoginPass, BadLoginPass> {
+        if pass.is_empty()
+            || pass.len() > 128
+            || !pass
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(BadLoginPass);
+        }
+        Ok(LoginPass(pass.into()))
+    }
+
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for LoginPass {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LoginPass(..)")
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("The login pass is not URL-safe base64.")]
+pub struct BadLoginPass;
+
 /// The pass rule. The verdict is computed in the control plane, so a new rule never redeploys
 /// agents.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -374,6 +410,7 @@ pub struct Check {
     /// As stored, for the alert payload and incident evidence.
     pub url: Arc<str>,
     pub target: Arc<Target>,
+    pub login_pass: Option<LoginPass>,
     pub interval: Interval,
     /// Shorter than the interval.
     pub timeout: Duration,
@@ -385,6 +422,7 @@ pub struct Check {
 pub struct Job {
     pub key: ProbeKey,
     pub target: Arc<Target>,
+    pub login_pass: Option<LoginPass>,
     pub timeout: Duration,
     /// Which vetted address to dial, as an index mod the answer count. The control plane rotates
     /// it per slot, so a hostname behind several ingress Machines gets each of them probed.

@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use super::{ProbeConfig, Prober, Resolve, client_config, is_global};
 use crate::domain::{
-    AgentName, CheckId, Host, HttpCheckError, Job, NotProbed, Observation, Outcome, Phase,
-    ProbeKey, ProbeKind, Region, Scheme, Target, UnixMs,
+    AgentName, CheckId, Host, HttpCheckError, Job, LoginPass, NotProbed, Observation, Outcome,
+    Phase, ProbeKey, ProbeKind, Region, Scheme, Target, UnixMs,
 };
 
 const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -168,7 +168,9 @@ async fn a_200_head_returns_the_status_and_sends_the_original_host() {
     });
     let resolver = Answers::new(&["127.0.0.1"]);
     let prober = local(&resolver, ProbeConfig::default(), RootCertStore::empty());
-    let seen = observe(&prober, &job(Scheme::Http, named(), port, "/health?x=1")).await;
+    let mut job = job(Scheme::Http, named(), port, "/health?x=1");
+    job.login_pass = Some(LoginPass::parse("pass").unwrap());
+    let seen = observe(&prober, &job).await;
     assert_eq!(seen.outcome, Outcome::Http { status: 200 });
     assert_eq!(seen.remote_ip, Some(LOOPBACK));
     assert_eq!(resolver.calls(), 1, "resolved exactly once");
@@ -180,6 +182,7 @@ async fn a_200_head_returns_the_status_and_sends_the_original_host() {
     );
     assert!(head.contains("\r\nuser-agent: ployzuptime/1"), "{head}");
     assert!(head.contains("\r\nconnection: close\r\n"), "{head}");
+    assert!(!head.contains("ployz-uptime-pass"), "{head}");
 }
 
 #[tokio::test]
@@ -324,14 +327,18 @@ async fn a_trusted_handshake_sends_sni_and_records_the_leaf_expiry() {
     roots.add(root).unwrap();
     let resolver = Answers::new(&["127.0.0.1"]);
     let prober = local(&resolver, ProbeConfig::default(), roots);
-    let seen = observe(&prober, &job(Scheme::Https, named(), port, "/")).await;
+    let mut job = job(Scheme::Https, named(), port, "/");
+    job.login_pass = Some(LoginPass::parse("pass_-1").unwrap());
+    let seen = observe(&prober, &job).await;
     assert_eq!(seen.outcome, Outcome::Http { status: 204 });
     assert_eq!(seen.cert_not_after, Some(NOT_AFTER));
     let (sni, head) = server.await.unwrap();
     assert_eq!(sni.as_deref(), Some(NAME));
+    let head = head.to_ascii_lowercase();
+    assert!(head.contains(&format!("\r\nhost: {NAME}:{port}\r\n")));
     assert!(
-        head.to_ascii_lowercase()
-            .contains(&format!("\r\nhost: {NAME}:{port}\r\n"))
+        head.contains("\r\nployz-uptime-pass: pass_-1\r\n"),
+        "{head}"
     );
     assert!(seen.timings.tls_ms <= seen.timings.total_ms);
 }
@@ -577,6 +584,7 @@ fn job(scheme: Scheme, host: Host, port: u16, path: &str) -> Job {
             port,
             path_and_query: path.to_owned(),
         }),
+        login_pass: None,
         timeout: Duration::from_secs(5),
         address: 0,
     }

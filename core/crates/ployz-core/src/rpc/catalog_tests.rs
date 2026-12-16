@@ -511,6 +511,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "ReadUptimePasses",
+        "read_uptime_passes",
+        "ployz.ingress.uptime-passes.v1",
+        "Cluster",
+        "Operator",
+        "Unary",
+    ),
+    (
         "ReadRoutedCopies",
         "read_routed_copies",
         "ployz.serving.routed.v1",

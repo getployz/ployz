@@ -89,6 +89,7 @@ fn job(seed: u128) -> Job {
             kind: ProbeKind::Routine,
         },
         target: Arc::new(Target::parse("https://example.com/health?x=1").unwrap()),
+        login_pass: None,
         timeout: Duration::from_millis(1500),
         address: 7,
     }

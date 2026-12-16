@@ -30,6 +30,7 @@ async fn fixture() -> Fixture {
         name: "Check".into(),
         url: url.into(),
         target: Arc::new(Target::parse(url).unwrap()),
+        login_pass: None,
         interval: Interval::parse(60).unwrap(),
         timeout: Duration::from_secs(10),
         expect: Expect::Below400,

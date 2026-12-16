@@ -29,9 +29,9 @@ mod page;
 mod pass;
 
 pub(crate) use cookie::CookieMac;
-pub(crate) use pass::{PassMac, mint as mint_uptime_pass};
 use cookie::{Pass, SignedIn};
 use page::Page;
+pub(crate) use pass::{PassMac, mint as mint_uptime_pass};
 
 pub const SOCKET: &str = "login/gate.sock";
 pub(crate) const CHECK_PATH: &str = "/check";

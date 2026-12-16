@@ -446,24 +446,62 @@ async fn ployz_uptime_gets_through_only_to_the_health_path_with_its_hosts_pass()
         .unwrap()
     };
     for method in ["GET", "HEAD"] {
-        let response = send(&gate, probe(method, "/api/health?full=1", Some("/api/health?full=1"), &pass)).await;
+        let response = send(
+            &gate,
+            probe(
+                method,
+                "/api/health?full=1",
+                Some("/api/health?full=1"),
+                &pass,
+            ),
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::OK, "{method}");
         assert_eq!(header_of(&response, USER_HEADER), None);
     }
     let elsewhere = mint_uptime_pass(&uptime(1), &host("adminer.acme.com"));
     let other_cluster = mint_uptime_pass(&uptime(2), &host(HOST));
     for (method, uri, health, presented) in [
-        ("POST", "/api/health?full=1", Some("/api/health?full=1"), pass.as_str()),
+        (
+            "POST",
+            "/api/health?full=1",
+            Some("/api/health?full=1"),
+            pass.as_str(),
+        ),
         ("GET", "/admin", Some("/api/health?full=1"), &pass),
         ("GET", "/api/health", Some("/api/health?full=1"), &pass),
-        ("GET", "/api/health?full=1&x=1", Some("/api/health?full=1"), &pass),
+        (
+            "GET",
+            "/api/health?full=1&x=1",
+            Some("/api/health?full=1"),
+            &pass,
+        ),
         ("GET", "/api/health?full=1", None, &pass),
-        ("GET", "/api/health?full=1", Some("/api/health?full=1"), &elsewhere),
-        ("GET", "/api/health?full=1", Some("/api/health?full=1"), &other_cluster),
-        ("GET", "/api/health?full=1", Some("/api/health?full=1"), &pass[..pass.len() - 2]),
+        (
+            "GET",
+            "/api/health?full=1",
+            Some("/api/health?full=1"),
+            &elsewhere,
+        ),
+        (
+            "GET",
+            "/api/health?full=1",
+            Some("/api/health?full=1"),
+            &other_cluster,
+        ),
+        (
+            "GET",
+            "/api/health?full=1",
+            Some("/api/health?full=1"),
+            &pass[..pass.len() - 2],
+        ),
         ("GET", "/api/health?full=1", Some("/api/health?full=1"), ""),
     ] {
         let response = send(&gate, probe(method, uri, health, presented)).await;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{method} {uri} {health:?}");
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{method} {uri} {health:?}"
+        );
     }
 }

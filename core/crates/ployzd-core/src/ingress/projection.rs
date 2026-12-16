@@ -656,4 +656,22 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn the_uptime_check_passes_the_gate_only_on_a_health_path_every_copy_names() {
+        let path = |path: &str| Some(path.to_owned());
+        for (healths, agreed) in [
+            (vec![path("/up"), path("/up")], path("/up")),
+            (vec![path("/up"), path("/healthz")], None),
+            (vec![path("/up"), None], None),
+            (vec![None, None], None),
+            (vec![], None),
+        ] {
+            let site = SiteBuilder {
+                healths: healths.clone(),
+                ..SiteBuilder::default()
+            };
+            assert_eq!(site.agreed_health(), agreed, "{healths:?}");
+        }
+    }
 }

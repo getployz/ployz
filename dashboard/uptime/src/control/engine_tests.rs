@@ -26,6 +26,7 @@ fn row(revision: i32) -> CheckRow {
             name: "Check".into(),
             url: "https://example.com/".into(),
             target: Arc::new(Target::parse("https://example.com/").unwrap()),
+            login_pass: None,
             interval: Interval::parse(30).unwrap(),
             timeout: Duration::from_secs(1),
             expect: Expect::Below400,

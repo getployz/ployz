@@ -25,6 +25,7 @@ fn job(check: CheckId) -> Job {
             kind: ProbeKind::Confirm,
         },
         target: Arc::new(Target::parse("https://example.com/").unwrap()),
+        login_pass: None,
         timeout: Duration::from_secs(1),
         address: 0,
     }

@@ -9,8 +9,8 @@ use ts_rs::TS;
 
 use crate::rpc_error::RpcError;
 use crate::{
-    CertificateHost, Ciphertext, ContainerAddress, ContainerId, ContainerObservation, MachineId,
-    QualifiedService, ServiceId,
+    CertificateHost, Ciphertext, ContainerAddress, ContainerId, ContainerObservation, IngressHost,
+    MachineId, QualifiedService, ServiceId,
 };
 
 /// Publish or clear operator-supplied Certificate Material for one certificate hostname.
@@ -207,6 +207,28 @@ pub struct ReadRoutedAddressesRequest {}
 pub struct RoutedAddresses {
     #[serde(default)]
     pub routes: Option<BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>>,
+}
+
+/// Ask for the pass Ployz's uptime check shows each login domain's gate on its health path.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct ReadUptimePassesRequest {
+    pub hostnames: BTreeSet<IngressHost>,
+}
+
+/// Each asked hostname's uptime pass. Empty while this Machine holds no Sealing Key.
+#[derive(Clone, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct UptimePasses {
+    #[serde(default)]
+    pub passes: BTreeMap<IngressHost, String>,
+}
+
+impl fmt::Debug for UptimePasses {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("UptimePasses")
+            .field("hostnames", &self.passes.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Ask one Machine's proxy which of the named copies its Ingress Proxy may route, from
