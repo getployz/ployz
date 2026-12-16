@@ -70,7 +70,6 @@ impl LocalMachine {
         };
         let approver =
             removal::verify(approval, request.machine_id, &facts).map_err(Error::RemovalRefused)?;
-        self.keep_unseen(&clock).await;
         tracing::info!(%approver, machine = %request.machine_id, "Server removal approved");
         Ok(())
     }

@@ -32,8 +32,8 @@ use ployz_core::{
     authority::{
         AuthorityRefusal, AutoDeployRule, Budget, BuildClaim, ChargedAuthority, CommitAuthority,
         MismatchField, PreviewTerms, RegistryPin, RuleBodyDigest, RuleEvidence, RuleFacts,
-        RuleProof, RuleSource, SelectedFacts, SelectedRole, SessionWitness, Signed, Timestamp,
-        VerifiedBuild, deploy::Creation, rule::verify_signature,
+        RuleProof, RuleSource, SelectedFacts, SelectedRole, Signed, Timestamp, VerifiedBuild,
+        deploy::Creation, rule::verify_signature,
     },
 };
 
@@ -279,18 +279,15 @@ impl LocalMachine {
                 now,
             )
             .await?;
-        let admitted = self
-            .rule_deploy_admitted(
-                want,
-                proof,
-                (github, registry),
-                (now, &clock),
-                budget,
-                admit,
-            )
-            .await?;
-        self.keep_unseen(&clock).await;
-        Ok(admitted)
+        self.rule_deploy_admitted(
+            want,
+            proof,
+            (github, registry),
+            (now, &clock),
+            budget,
+            admit,
+        )
+        .await
     }
 
     pub(super) async fn rule_clock(
@@ -299,11 +296,11 @@ impl LocalMachine {
         authority: Option<&CommitAuthority>,
         now: Timestamp,
     ) -> Result<ApprovalClock, Error> {
-        let signed = SessionWitness::of(rule)
-            .into_iter()
-            .chain(authority.and_then(CommitAuthority::session_witness))
-            .collect();
-        self.clock_for(signed, move || now).await
+        let carries_session = rule.carries_session()
+            || authority
+                .and_then(CommitAuthority::session_witness)
+                .is_some();
+        self.clock_for(carries_session, move || now).await
     }
 
     async fn rule_deploy_admitted(
@@ -600,7 +597,7 @@ impl LocalMachine {
             .and_then(Sealing::held_key)
             .ok_or(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity))?;
         let clock = self.rule_clock(signed, Some(authority), now).await?;
-        let trusted = clock.trusted.clone();
+        let trusted = clock.trusted;
         let mut budget = Budget::default();
         let charged = budget
             .charge(signed, &trusted)
@@ -648,7 +645,6 @@ impl LocalMachine {
         )
         .await?
         .map_err(Error::RuleGrantRefused)?;
-        self.keep_unseen(&clock).await;
         Ok(rule)
     }
 

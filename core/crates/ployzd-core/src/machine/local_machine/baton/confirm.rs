@@ -92,7 +92,6 @@ impl LocalMachine {
             now: clock.now,
         };
         let verified = confirmation::verify(step, &facts).map_err(Error::ConfirmationRefused)?;
-        self.keep_unseen(&clock).await;
         let body = &verified.step;
         let lands: Vec<Landing> = body
             .volumes
@@ -292,7 +291,6 @@ impl LocalMachine {
             now: clock.now,
         };
         let (body, _) = retire::verify(step, &facts).map_err(Error::RetireRefused)?;
-        self.keep_unseen(&clock).await;
         let birth = &body.birth;
         let number = Number(body.number);
         let containers = self.docker()?;

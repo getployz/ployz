@@ -266,7 +266,6 @@ impl LocalMachine {
                 // Opened once the step is admitted, so a refused one opens no preview.
                 switch.open_preview_arrival(&request.seed.into).await?;
                 switch.approvals.take_copy(&verified).await?;
-                switch.keep_unseen(&clock).await;
                 let step = &verified.step;
                 if step.backup.is_some() && from == CopySource::Point {
                     return Ok(Admitted::Backup(Box::new(request), verified.digest));
@@ -475,7 +474,6 @@ impl LocalMachine {
             now: clock.now,
         };
         let approver = trash::verify(approval, ask, &facts).map_err(Error::TrashRefused)?;
-        self.keep_unseen(&clock).await;
         tracing::info!(%approver, "Trash change approved");
         Ok(())
     }
@@ -504,7 +502,6 @@ impl LocalMachine {
         };
         let approver =
             trash::verify_into(approval, ask, &facts).map_err(Error::TrashIntoRefused)?;
-        self.keep_unseen(&clock).await;
         tracing::info!(%approver, "Trash restore into a new Volume approved");
         Ok(())
     }

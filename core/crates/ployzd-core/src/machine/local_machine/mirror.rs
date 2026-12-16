@@ -114,7 +114,6 @@ impl LocalMachine {
         };
         let approver =
             mirror_stop::verify(approval, end, &facts).map_err(Error::MirrorStopRefused)?;
-        self.keep_unseen(&clock).await;
         tracing::info!(%approver, "a mirror's removal approved");
         Ok(())
     }

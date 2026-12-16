@@ -684,39 +684,74 @@ async fn a_checked_start_answers_as_a_start_and_keeps_nothing() {
 }
 
 #[tokio::test]
-async fn an_unsigned_create_under_a_name_that_ran_signed_is_refused() {
+async fn only_the_system_namespace_accepts_local_creates_without_a_signature() {
     let fixture = fixture().await;
-    let (replicated, _server) = crate::corrosion::fake_cluster::store().await;
-    let machine = fixture.machine.clone().with_cluster(Some((
-        replicated.clone(),
-        crate::corrosion::AdminClient::new("/no/such/admin.sock"),
-    )));
-    let plain = json!({
-        "name": "api",
-        "mode": {"mode": "replicated", "replicas": 1},
-        "container": {"image": IMAGE, "pull_policy": "missing"},
-    });
-    let operator = machine.clone().at_operator_scope();
-    let socket = machine.clone().on_local_socket();
-    let want = want(&plain);
-    assert!(matches!(
-        operator.admit_spec(&want, None, &[], Admit::Check).await,
-        Err(Error::DeployRefused(AuthorityRefusal::NeedsSignature))
-    ));
-    assert!(matches!(
-        socket
-            .admit_spec(&want, None, &[], Admit::Check)
+    let spec = opening_shared(&fixture);
+    let wanted = want(&spec);
+    let socket = fixture.machine.clone().on_local_socket();
+    let operator = fixture.machine.clone().at_operator_scope();
+    for caller in [&socket, &operator] {
+        for admit in [Admit::Check, Admit::Record] {
+            assert!(matches!(
+                caller.admit_spec(&wanted, None, &[], admit).await,
+                Err(Error::DeployRefused(AuthorityRefusal::NeedsSignature))
+            ));
+        }
+    }
+
+    let device = ployz_core::DeviceKey::from(fixture.signer.public());
+    let remote = fixture
+        .machine
+        .clone()
+        .with_management_client(device.into());
+    let signed = [version(
+        &fixture,
+        &spec,
+        &fixture.signer,
+        Timestamp::now(),
+        false,
+    )];
+    for (caller, versions) in [
+        (&socket, signed.as_slice()),
+        (&remote, &[]),
+        (&operator, signed.as_slice()),
+    ] {
+        let admitted = caller
+            .admit_spec(&wanted, None, versions, Admit::Record)
             .await
             .unwrap()
-            .map(|admitted| admitted.by().clone()),
-        Some(AdmittedBy::Local { .. })
-    ));
+            .unwrap();
+        assert!(
+            matches!(admitted.by(), AdmittedBy::Keys { keys, reach: Some(_), .. }
+            if matches!(keys.as_slice(), [(KeptKey::Device(key), _)] if *key == fixture.signer.public()))
+        );
+    }
 
-    replicated.keep_signed_service(&api()).await.unwrap();
+    let create = |namespace, kind| {
+        let mut wanted = want(&spec);
+        let ContainerWant::Running {
+            container: RunTarget::New(new),
+            ..
+        } = &mut wanted
+        else {
+            panic!("expected a create");
+        };
+        new.slot.namespace = namespace;
+        new.slot.kind = kind;
+        wanted
+    };
+    let hook = create(app(), ContainerKind::PreDeployHook);
     assert!(matches!(
-        socket.admit_spec(&want, None, &[], Admit::Check).await,
-        Err(Error::DeployRefused(AuthorityRefusal::SignedName { ref service })) if *service == api()
+        socket.admit_spec(&hook, None, &[], Admit::Record).await,
+        Err(Error::DeployRefused(AuthorityRefusal::NeedsSignature))
     ));
+    let wanted = create(Namespace::system(), ContainerKind::ServiceContainer);
+    let admitted = socket
+        .admit_spec(&wanted, None, &[], Admit::Record)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(admitted.by(), AdmittedBy::Local { .. }));
 }
 
 /// Cloud asks the Server a Move would start a Writer on before it cuts. A preview's
@@ -1079,9 +1114,19 @@ async fn an_operators_forget_takes_only_an_approval_of_that_servers_removal() {
 }
 
 #[test]
-fn a_container_admitted_free_before_every_create_was_signed_still_reads() {
+fn a_legacy_admission_still_reads_but_cannot_create_a_container() {
     let by: AdmittedBy = serde_json::from_value(json!({"by": "free"})).unwrap();
     assert_eq!(by, AdmittedBy::Legacy);
+    let spec = resolved(&mounting_data(), &app());
+    let mut admitted = AdmittedSpec::test_signed(&app(), &spec);
+    assert!(admitted.covers(&app(), &spec));
+    admitted.by = by;
+    assert!(!admitted.covers(&app(), &spec));
+    assert!(
+        !AdmittedSpec::own(&app(), &spec)
+            .unwrap()
+            .covers(&app(), &spec)
+    );
 }
 
 fn browser() -> ployz_core::authority::Signer {
@@ -1133,19 +1178,12 @@ async fn a_session_deploy_is_kept_under_its_passkey_and_outlives_the_window() {
     let fixture = fixture().await;
     let spec = opening_shared(&fixture);
     let now = Timestamp::now();
-    let body = ServiceVersion {
-        cluster: fixture.cluster,
-        namespace: app(),
-        service: ServiceName::parse("api").unwrap(),
-        digest: PayloadDigest::of(&requested(&spec), &app()).unwrap(),
-        signed_at: now,
-        signer: SignerKey::Session(ployz_core::authority::OwnSession::Session),
-        proposal: None,
-        forget_older: false,
-        parent: None,
-        from: None,
-    };
-    let versions = [Signed::in_session(&body, &browser(), session(&fixture, now)).unwrap()];
+    let versions = [session_version(
+        &fixture,
+        &spec,
+        session(&fixture, now),
+        now,
+    )];
     let operator = fixture.machine.clone().at_operator_scope();
     let wanted = want(&spec);
     let admit = || operator.admit_spec(&wanted, None, &versions, Admit::Record);
@@ -1221,47 +1259,6 @@ async fn an_ended_session_removes_no_server_and_its_end_resends_harmlessly() {
     );
 }
 
-#[tokio::test]
-async fn a_removal_a_member_admitted_live_still_removes_after_its_session_ends() {
-    use ployz_core::authority::{OwnSession, RemovalApproval, RemovalTerms};
-    let fixture = fixture().await;
-    let (replicated, _server) = crate::corrosion::fake_cluster::store().await;
-    let machine = fixture.machine.clone().with_cluster(Some((
-        replicated,
-        crate::corrosion::AdminClient::new("/no/admin"),
-    )));
-    let operator = machine.at_operator_scope();
-    let now = Timestamp::now();
-    let grant = session(&fixture, now);
-    let removal = |machine: &str| {
-        let approval = RemovalApproval::drafted(&RemovalTerms {
-            cluster: fixture.cluster,
-            machine: ployz_core::MachineId::parse(machine.repeat(32)).unwrap(),
-            operation: ployz_core::OperationId::random(),
-            issued_at: now,
-            signer: SignerKey::Session(OwnSession::Session),
-        });
-        ployz_core::ForgetRequest {
-            machine_id: ployz_core::MachineId::parse(machine.repeat(32)).unwrap(),
-            approval: Some(Signed::in_session(&approval, &browser(), grant.clone()).unwrap()),
-        }
-    };
-    let (seen, unseen) = (removal("5"), removal("6"));
-    let first = operator.forget(seen.clone()).await;
-    assert!(!matches!(first, Err(Error::RemovalRefused(_))), "{first:?}");
-
-    end(&operator, &grant).await;
-    let again = operator.forget(seen).await;
-    assert!(
-        !matches!(again, Err(Error::RemovalRefused(_))),
-        "a Member saw it while the session was live: {again:?}"
-    );
-    assert!(matches!(
-        operator.forget(unseen).await,
-        Err(Error::RemovalRefused(AuthorityRefusal::SessionEnded))
-    ));
-}
-
 fn session_version(
     fixture: &Fixture,
     spec: &Value,
@@ -1303,147 +1300,77 @@ async fn end(operator: &LocalMachine, grant: &Signed<ployz_core::authority::Sess
 }
 
 #[tokio::test]
-async fn a_version_admitted_in_its_session_is_placed_again_after_it_ends_and_a_replay_is_not() {
+async fn a_live_admission_never_reopens_an_ended_session() {
     let fixture = fixture().await;
-    let (replicated, _server) = crate::corrosion::fake_cluster::store().await;
-    let machine = fixture.machine.clone().with_cluster(Some((
-        replicated,
-        crate::corrosion::AdminClient::new("/no/admin"),
-    )));
-    let operator = machine.at_operator_scope();
+    let operator = fixture.machine.clone().at_operator_scope();
     let spec = opening_shared(&fixture);
     let wanted = want(&spec);
     let now = Timestamp::now();
     let grant = session(&fixture, now);
-    let admitted = [session_version(&fixture, &spec, grant.clone(), now)];
-    let replayed = [session_version(&fixture, &spec, grant.clone(), now.plus(1))];
-    let mut other = spec.clone();
-    *other.pointer_mut("/container/environment").unwrap() = json!({"MODE": "other"});
-    let unrelated = session_version(&fixture, &other, grant.clone(), now);
-    let admit_as = |wanted: ContainerWant, versions: &[Signed<ServiceVersion>]| {
-        let versions = versions.to_vec();
-        let operator = operator.clone();
-        async move {
-            operator
-                .admit_spec(&wanted, None, &versions, Admit::Record)
-                .await
-        }
-    };
-    let admit = |versions: &[Signed<ServiceVersion>]| admit_as(wanted.clone(), versions);
-    admit(&[admitted[0].clone(), unrelated.clone()])
-        .await
-        .unwrap();
+    let versions = [session_version(&fixture, &spec, grant.clone(), now)];
+    let admit = || operator.admit_spec(&wanted, None, &versions, Admit::Record);
+    admit().await.unwrap().unwrap();
 
+    let [version] = &versions;
+    let asked = vec![ployz_core::authority::SessionAdmission::of(version).unwrap()];
+    assert!(matches!(
+        operator
+            .admitted_versions(ployz_core::AdmittedVersionsRequest { versions: asked })
+            .await,
+        Err(Error::Unavailable(_))
+    ));
     end(&operator, &grant).await;
-    let asked = [&admitted[0], &replayed[0]]
-        .map(|version| ployz_core::authority::SessionAdmission::of(version).unwrap());
-    let answered = operator
-        .admitted_versions(ployz_core::AdmittedVersionsRequest {
-            versions: asked.to_vec(),
-        })
-        .await
-        .unwrap()
-        .admitted_at;
-    assert!(
-        matches!(answered[..], [Some(_), None]),
-        "the version admitted while live, and not its replay: {answered:?}"
-    );
-    let placed = admit(&admitted).await;
-    assert!(placed.is_ok(), "{placed:?}");
-    assert!(
-        matches!(
-            admit(&replayed).await,
-            Err(Error::DeployRefused(AuthorityRefusal::SessionEnded))
-        ),
-        "a version no Member admitted while the session was live"
-    );
-    let rode = admit_as(want(&other), &[unrelated]).await;
-    assert!(
-        matches!(
-            rode,
-            Err(Error::DeployRefused(AuthorityRefusal::SessionEnded))
-        ),
-        "a version that rode beside an admitted one but admitted nothing itself: {rode:?}"
-    );
-
-    floor_clock(&fixture, now.plus(16 * 60 * 1000)).await;
-    let placed = admit(&admitted).await;
-    assert!(placed.is_ok(), "{placed:?}");
-    assert!(admit(&replayed).await.is_err());
+    assert!(matches!(
+        admit().await,
+        Err(Error::DeployRefused(AuthorityRefusal::SessionEnded))
+    ));
 }
 
 #[tokio::test]
-async fn a_deploy_signed_again_after_a_session_lapsed_admits_beside_the_lapsed_version() {
+async fn a_rule_cannot_get_a_session_witness() {
     let fixture = fixture().await;
-    let (replicated, _server) = crate::corrosion::fake_cluster::store().await;
-    let machine = fixture.machine.clone().with_cluster(Some((
-        replicated,
-        crate::corrosion::AdminClient::new("/no/admin"),
-    )));
-    let operator = machine.at_operator_scope();
+    let mut rule = super::super::rule_grant::tests::rule_for(
+        fixture.cluster,
+        fixture.machine.record().id(),
+        &fixture.signer,
+        &fixture.record,
+    );
+    rule.signer = SignerKey::Session(ployz_core::authority::OwnSession::Session);
+    rule.issued_at = Timestamp::now();
+    let signed = ployz_core::SessionSigned::Rule(
+        Signed::in_session(&rule, &browser(), session(&fixture, rule.issued_at)).unwrap(),
+    );
+    assert!(matches!(
+        fixture
+            .machine
+            .witness_session(ployz_core::WitnessSessionRequest { signed })
+            .await,
+        Err(Error::Unavailable(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_deploy_signed_again_after_a_session_lapsed_admits_only_the_live_signature() {
+    let fixture = fixture().await;
+    let operator = fixture.machine.clone().at_operator_scope();
     let spec = opening_shared(&fixture);
     let wanted = want(&spec);
-    let admit = |versions: Vec<Signed<ServiceVersion>>| {
-        let (operator, wanted) = (operator.clone(), wanted.clone());
-        async move {
-            operator
-                .admit_spec(&wanted, None, &versions, Admit::Record)
-                .await
-        }
-    };
     let now = Timestamp::now();
-    let first = session_version(&fixture, &spec, session(&fixture, now), now);
-    let admitted = session_version(&fixture, &spec, session(&fixture, now.plus(1)), now.plus(1));
-    admit(vec![admitted.clone()]).await.unwrap();
-
     let later = now.plus(16 * 60 * 1000);
+    let versions = [
+        session_version(&fixture, &spec, session(&fixture, now), now),
+        session_version(&fixture, &spec, session(&fixture, later), later),
+    ];
+    let admit = || operator.admit_spec(&wanted, None, &versions, Admit::Record);
     floor_clock(&fixture, later).await;
-    assert!(
-        matches!(
-            admit(vec![first.clone()]).await,
-            Err(Error::DeployRefused(AuthorityRefusal::Expired))
-        ),
-        "a lapsed version no Member admitted stays refused alone"
-    );
-    let seen = session_version(&fixture, &spec, session(&fixture, now.plus(2)), now.plus(2));
-    let late = session_version(&fixture, &spec, session(&fixture, now.plus(3)), now.plus(3));
-    let witness = |version: &Signed<ServiceVersion>| {
-        ployz_core::authority::SessionWitness::of(version).unwrap()
-    };
-    operator
-        .keep_witnesses(&[witness(&seen)], now.plus(4))
-        .await;
-    operator.keep_witnesses(&[witness(&late)], later).await;
-    let placed = admit(vec![seen]).await;
-    assert!(
-        placed.is_ok(),
-        "a Member saw it signed while the session was live: {placed:?}"
-    );
-    assert!(
-        matches!(
-            admit(vec![late]).await,
-            Err(Error::DeployRefused(AuthorityRefusal::Expired))
-        ),
-        "seen only after its session lapsed"
-    );
-    let early = now.plus(16 * 60 * 1000 - 1);
-    let retry = session_version(&fixture, &spec, session(&fixture, early), early);
-    let retried = admit(vec![retry, first.clone()]).await;
-    assert!(
-        retried.is_ok(),
-        "never admitted before it lapsed: {retried:?}"
-    );
-    let again = session_version(&fixture, &spec, session(&fixture, later), later);
-    let retried = admit(vec![admitted, again.clone(), first.clone()]).await;
-    assert!(retried.is_ok(), "admitted before it lapsed: {retried:?}");
-
+    let admitted = admit().await.unwrap().unwrap();
+    assert!(matches!(admitted.by(), AdmittedBy::Keys { keys, .. }
+        if matches!(keys.as_slice(), [(KeptKey::Passkey(_), at)] if *at == later)));
     floor_clock(&fixture, later.plus(16 * 60 * 1000)).await;
-    let placed = admit(vec![again, first.clone()]).await;
-    assert!(
-        placed.is_ok(),
-        "the retry's own session lapsed too: {placed:?}"
-    );
-    assert!(admit(vec![first]).await.is_err());
+    assert!(matches!(
+        admit().await,
+        Err(Error::DeployRefused(AuthorityRefusal::Expired))
+    ));
 }
 
 #[tokio::test]
