@@ -2,6 +2,7 @@
 
 mod ends_on_shutdown;
 mod local;
+pub(crate) mod mesh;
 mod provenance;
 mod routing;
 
@@ -171,7 +172,7 @@ fn wrap(service: local::MachineService) -> MachineApi {
     let machine_id = local.record().id();
     let port = service.machine_api_port();
     let replicated = local.replicated().ok().cloned();
-    let proxy = MachineProxy::new(routes(service.clone()), machine_id, port, replicated)
+    let proxy = MachineProxy::new(routes(service.clone()), local.owner(), port, replicated)
         .with_paths(service.paths.clone());
     MachineApi {
         proxy,

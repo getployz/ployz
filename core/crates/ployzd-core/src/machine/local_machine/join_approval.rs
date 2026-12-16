@@ -9,34 +9,36 @@ use ployz_core::{
 };
 
 use super::{Error, LocalMachine};
+use crate::machine::waypost::Grant;
 
-/// Peers a join approval names beyond those it must pin. A joiner learns every other Member
-/// from that Member's own approval, so the approval stays small however large the Cluster.
-const BOOTSTRAP_SEEDS: usize = 8;
+fn active_member(peers: &[Machine], member: join::Member) -> bool {
+    peers
+        .binary_search_by_key(&member.id, |peer| peer.id)
+        .ok()
+        .and_then(|index| peers.get(index))
+        .is_some_and(|peer| join::Member::from(peer) == member)
+}
 
-/// The peers a joiner starts from: this Machine, every peer the joiner could not admit by
-/// that peer's own approval under `keys`, such as a founder, which has none, and up to
-/// [`BOOTSTRAP_SEEDS`] more.
-fn bootstrap(
-    own: MachineId,
-    peers: &[Machine],
-    keys: &ployz_core::authority::TrustedKeys,
-    cluster: ployz_core::SealingPublicKey,
-) -> Vec<join::JoinAllocation> {
-    let (pinned, seeds): (Vec<_>, Vec<_>) = peers
-        .iter()
-        .partition(|peer| peer.id == own || !peer.admitted_by(keys, Some(cluster)));
-    pinned
-        .into_iter()
-        .chain(seeds.into_iter().take(BOOTSTRAP_SEEDS))
-        .map(Into::into)
-        .collect()
+pub(super) fn check_bootstrap(body: &JoinApproval, peers: &[Machine]) -> Result<(), Error> {
+    let includes_entry = matches!(body.admitting_machines.as_slice(), [entry]
+        if body.bootstrap.iter().any(|peer| peer.id == *entry));
+    if !includes_entry
+        || !body
+            .bootstrap
+            .iter()
+            .all(|peer| active_member(peers, peer.into()))
+    {
+        return Err(Error::JoinRefused(AuthorityRefusal::Mismatch {
+            field: MismatchField::BootstrapPeers,
+        }));
+    }
+    Ok(())
 }
 
 /// What entering a join found for one Machine.
 pub(crate) enum Entered {
     /// An earlier entry already answered this request; the answer stands.
-    Replayed(super::consumption::JoinResult),
+    Replayed(super::consumption::JoinReceipt),
     /// Nothing is stored for the Machine, so this entry may admit it.
     Fresh(FreshJoin),
 }
@@ -60,15 +62,18 @@ impl LocalMachine {
             .into_iter()
             .filter(|draft| only.is_none_or(|machine| draft.body.machine.id == machine))
         {
+            if self
+                .record()
+                .removes_member(draft.body.machine.id, Some(draft.body.machine.public_key))
+            {
+                continue;
+            }
             if let Some(stored) = &draft.stored
                 && !self.answered_with_another_key(stored, draft.first_key)
             {
                 continue;
             }
-            if self
-                .member_under(draft.body.machine.id, draft.body.machine.public_key)
-                .await?
-            {
+            if active_member(self.record().assignments(), (&draft.body.machine).into()) {
                 continue;
             }
             if draft.adding_cli_until.is_some_and(|until| now < until) {
@@ -82,40 +87,31 @@ impl LocalMachine {
         Ok(pending)
     }
 
-    async fn member_under(
-        &self,
-        machine: MachineId,
-        public_key: WireGuardPublicKey,
-    ) -> Result<bool, Error> {
-        Ok(self
-            .replicated()?
-            .machine(machine.as_str())
-            .await?
-            .is_some_and(|row| row.public_key == public_key))
-    }
-
     /// Whether `stored` answered a joiner that waits for `first_key` under an approval some
     /// other key signed. Such a joiner refuses the capsule, unless the person's CLI pinned
     /// that key, so a fresh approval may take its place until the joiner confirms.
     fn answered_with_another_key(
         &self,
-        stored: &super::consumption::JoinResult,
+        stored: &super::consumption::JoinReceipt,
         first_key: Option<FirstKeyHint>,
     ) -> bool {
-        first_key.is_some_and(|hint| {
-            join::approver(&stored.approval, &self.record().trusted_keys())
-                .is_none_or(|approver| !approver.is_hinted(&hint))
-        })
+        let super::consumption::JoinReply::Register(registration) = &stored.reply else {
+            return false;
+        };
+        !stored.settled
+            && registration.first_key == first_key
+            && first_key.is_some_and(|hint| {
+                join::approver(&stored.approval, &self.record().trusted_keys())
+                    .is_some_and(|approver| !approver.is_hinted(&hint))
+            })
     }
 
     pub async fn approve_join(&self, request: ApproveJoinRequest) -> Result<JoinApproved, Error> {
         self.finish_members(move |local| async move {
             let body = request.approval.open().map_err(Error::JoinRefused)?;
-            local
-                .refuse_removed(body.machine.id, Some(body.machine.public_key))
-                .await?;
+            local.refuse_removed(body.machine.id, body.machine.public_key)?;
             let (_, verified_at) = local
-                .verify_join(&request.approval, &body.machine, body.network)
+                .verify_registration(&request.approval, &body.machine)
                 .await?;
             if let Some(stored) = local.approvals.join_result(body.machine.id).await? {
                 let first_key = local
@@ -123,9 +119,10 @@ impl LocalMachine {
                     .join_draft(body.machine.id)
                     .await?
                     .and_then(|draft| draft.first_key);
-                local
-                    .require_replaceable(&stored, first_key, &request.approval)
-                    .await?;
+                local.require_replaceable(&stored, first_key, &request.approval)?;
+                if active_member(local.record().assignments(), (&body.machine).into()) {
+                    return Err(Error::JoinConsumed(body.machine.id));
+                }
             }
             local
                 .approvals
@@ -138,21 +135,19 @@ impl LocalMachine {
 
     /// Refuse a fresh approval for a join already answered, unless the answer was approved
     /// under a key the joiner doesn't wait for, the joiner hasn't confirmed it, and the fresh
-    /// one is signed by the key it does wait for. A joiner is confirmed once its row is out.
-    async fn require_replaceable(
+    /// one is signed by the key it does wait for.
+    pub(super) fn require_replaceable(
         &self,
-        stored: &super::consumption::JoinResult,
+        stored: &super::consumption::JoinReceipt,
         first_key: Option<FirstKeyHint>,
         fresh: &Signed<JoinApproval>,
     ) -> Result<(), Error> {
         let body = stored.approval.open().map_err(Error::JoinRefused)?;
-        let confirmed = self
-            .replicated()?
-            .machine(body.machine.id.as_str())
-            .await?
-            .is_some_and(|row| row.public_key == body.machine.public_key);
-        let Some(hint) =
-            first_key.filter(|_| !confirmed && self.answered_with_another_key(stored, first_key))
+        let replacement = fresh.open().map_err(Error::JoinRefused)?;
+        if replacement.machine != body.machine || replacement.network != body.network {
+            return Err(Error::JoinConsumed(body.machine.id));
+        }
+        let Some(hint) = first_key.filter(|_| self.answered_with_another_key(stored, first_key))
         else {
             return Err(Error::JoinConsumed(body.machine.id));
         };
@@ -167,62 +162,53 @@ impl LocalMachine {
 
     /// Before a joiner registers again: when a person approved its join afresh to replace
     /// an answer the joiner refused, drop that answer so the fresh approval admits it. An
-    /// approval that no longer verifies here leaves the answer as it is. `confirmed` when
-    /// the joiner's row is out, which keeps the answer it confirmed.
-    pub(crate) async fn give_way_to_a_fresh_approval(
+    /// approval that no longer verifies here leaves the answer as it is.
+    pub(super) async fn give_way_to_a_fresh_approval(
         &self,
-        machine: MachineId,
-        confirmed: bool,
+        request: &RegisterRequest,
+        machine: &Machine,
     ) -> Result<(), Error> {
-        if confirmed {
-            return Ok(());
-        }
-        let Some(fresh) = self
-            .approvals
-            .join_draft(machine)
-            .await?
-            .and_then(|draft| draft.approval)
-        else {
+        let Some(draft) = self.approvals.join_draft(machine.id).await? else {
             return Ok(());
         };
-        let body = fresh.open().map_err(Error::JoinRefused)?;
-        let verified_at = match self.verify_join(&fresh, &body.machine, body.network).await {
-            Ok((_, verified_at)) => verified_at,
+        let Some(fresh) = draft.approval else {
+            return Ok(());
+        };
+        let Some(stored) = self.approvals.join_result(machine.id).await? else {
+            return Ok(());
+        };
+        if stored.settled
+            || request.join_confirmation.is_some()
+            || request
+                .join_approval
+                .as_ref()
+                .is_some_and(|approval| approval != &fresh)
+            || request.first_key != draft.first_key
+        {
+            return Ok(());
+        }
+        let verified_at = match self.verify_registration(&fresh, &machine.into()).await {
+            Ok((body, verified_at)) => {
+                if check_bootstrap(&body, self.record().assignments()).is_err() {
+                    return Ok(());
+                }
+                verified_at
+            }
             Err(unavailable @ Error::ApprovalRecordUnavailable(_)) => return Err(unavailable),
             Err(_) => return Ok(()),
         };
+        self.require_replaceable(&stored, draft.first_key, &fresh)?;
         self.approvals
-            .release_join(machine, fresh, verified_at)
+            .release_join(machine.id, fresh, verified_at)
             .await
     }
 
-    /// Refuse a join for a Member this Machine saw removed: in its own record, or by its
-    /// store showing the Member's row deleted, which it then records. Every join entry runs
-    /// it before [`Self::enter_join`], so neither a fresh join nor a stored answer brings a
-    /// removed Member back. `public_key` comes from the request, so it only refuses: the
-    /// removal is recorded with the key this Machine verified for the Member, if any, so a
-    /// request can't pair a deleted ID with a live Server's key.
-    pub(crate) async fn refuse_removed(
+    pub(super) fn refuse_removed(
         &self,
         machine: MachineId,
-        public_key: Option<WireGuardPublicKey>,
+        public_key: WireGuardPublicKey,
     ) -> Result<(), Error> {
-        if self.record().removes_member(machine, public_key) {
-            return Err(Error::MemberRemoved(machine));
-        }
-        if self
-            .replicated()?
-            .removed_machines(&[machine])
-            .await?
-            .contains(&machine)
-        {
-            let removed = crate::machine::RemovedMember {
-                id: machine,
-                public_key: self.joining_key(machine).await?,
-            };
-            self.owner
-                .mutate(move |store| store.remove_members(&[removed]))
-                .await??;
+        if self.record().removes_member(machine, Some(public_key)) {
             return Err(Error::MemberRemoved(machine));
         }
         Ok(())
@@ -300,7 +286,7 @@ impl LocalMachine {
     pub(crate) async fn enter_join(
         &self,
         machine: MachineId,
-        same_entry: impl FnOnce(&super::consumption::JoinResult) -> Result<bool, Error>,
+        same_entry: impl FnOnce(&super::consumption::JoinReceipt) -> Result<bool, Error>,
     ) -> Result<Entered, Error> {
         let Some(stored) = self.approvals.join_result(machine).await? else {
             return Ok(Entered::Fresh(FreshJoin { machine }));
@@ -361,13 +347,31 @@ impl LocalMachine {
             .map_err(Error::JoinRefused)
     }
 
+    pub(super) async fn verify_registration(
+        &self,
+        approval: &Signed<JoinApproval>,
+        machine: &join::JoinAllocation,
+    ) -> Result<(JoinApproval, Timestamp), Error> {
+        let record = self.record();
+        let network = record
+            .roster_network()
+            .ok_or(Error::ClusterNetworkPending)?;
+        let verified = self.verify_join(approval, machine, network).await?;
+        Grant::preflight(
+            record.roster_root().ok_or(Error::NotParticipating)?,
+            approval,
+            record.waypost_key(),
+        )
+        .map_err(Error::JoinRefused)?;
+        Ok(verified)
+    }
+
     pub(crate) async fn admit_join(
         &self,
         fresh: &FreshJoin,
         machine: &Machine,
         network: ipnet::Ipv4Net,
         request: &RegisterRequest,
-        peers: &[Machine],
     ) -> Result<Signed<JoinApproval>, Error> {
         debug_assert_eq!(
             fresh.machine, machine.id,
@@ -383,28 +387,16 @@ impl LocalMachine {
         };
         if let Some(approval) = approval {
             let body = self
-                .verify_join(&approval, &join::JoinAllocation::from(machine), network)
+                .verify_registration(&approval, &join::JoinAllocation::from(machine))
                 .await?
                 .0;
-            // Cloud relays the body a person signs, so it could add a Machine of its own that
-            // the joiner would then trust as a peer. Seal only to a joiner whose starting
-            // peers are this Machine's own.
-            let ours = body.bootstrap.iter().all(|allocation| {
-                peers.iter().any(|peer| {
-                    peer.id == allocation.id && peer.public_key == allocation.public_key
-                })
-            });
-            if !ours {
-                return Err(Error::JoinRefused(AuthorityRefusal::Mismatch {
-                    field: MismatchField::BootstrapPeers,
-                }));
-            }
+            check_bootstrap(&body, self.record().assignments())?;
             return Ok(approval);
         }
         let adding_cli_until = request
             .adding_cli_approves
             .then(|| Timestamp::now().plus(ADDING_CLI_APPROVAL_MILLIS));
-        self.draft_join(machine, network, peers, request.first_key, adding_cli_until)
+        self.draft_join(machine, network, request.first_key, adding_cli_until)
             .await?;
         Err(Error::JoinRefused(AuthorityRefusal::Unsigned {
             purpose: Purpose::Join,
@@ -419,10 +411,9 @@ impl LocalMachine {
     /// that key replaces it.
     pub(crate) async fn redraft_refused_join(
         &self,
-        stored: &super::consumption::JoinResult,
+        stored: &super::consumption::JoinReceipt,
         machine: &Machine,
         network: ipnet::Ipv4Net,
-        replicated: &crate::corrosion::ReplicatedStore,
         first_key: Option<FirstKeyHint>,
     ) -> Result<(), Error> {
         if !self.answered_with_another_key(stored, first_key) {
@@ -437,9 +428,7 @@ impl LocalMachine {
         {
             return Ok(());
         }
-        let peers = replicated.machines().await?.observations;
-        self.draft_join(machine, network, &peers, first_key, None)
-            .await
+        self.draft_join(machine, network, first_key, None).await
     }
 
     /// Save a draft of `machine`'s join, with a fresh window and the trust this Machine
@@ -448,7 +437,6 @@ impl LocalMachine {
         &self,
         machine: &Machine,
         network: ipnet::Ipv4Net,
-        peers: &[Machine],
         first_key: Option<FirstKeyHint>,
         adding_cli_until: Option<Timestamp>,
     ) -> Result<(), Error> {
@@ -457,113 +445,69 @@ impl LocalMachine {
             .map_err(Error::JoinRecord)?
             .map(|key| key.public_key())
             .ok_or(Error::JoinRefused(AuthorityRefusal::NoClusterIdentity))?;
-        let bootstrap = bootstrap(record.id(), peers, &record.trusted_keys(), cluster);
+        let bootstrap = record.assignments().iter().map(Into::into).collect();
         let issued_at = Timestamp::now();
+        let body = JoinApproval {
+            cluster,
+            machine: machine.into(),
+            network,
+            sealing_recipient: machine.public_key,
+            devices: record.devices().collect(),
+            passkeys: record
+                .passkeys()
+                .iter()
+                .map(|trusted| trusted.passkey.clone())
+                .collect(),
+            grants: record
+                .grants()
+                .iter()
+                .map(|held| held.grant.clone())
+                .collect(),
+            admitting_machines: vec![record.id()],
+            bootstrap,
+            issued_at,
+            expires_at: issued_at.plus(ployz_core::authority::validity::MAX_LIFETIME_MILLIS),
+            signer: SignerKey::Device(DeviceKey::from_bytes([0; 32])),
+            proposal: None,
+        };
+        Grant::check_draft(&body).map_err(Error::JoinRefused)?;
         self.approvals
-            .draft_join(
-                JoinApproval {
-                    cluster,
-                    machine: machine.into(),
-                    network,
-                    sealing_recipient: machine.public_key,
-                    devices: record.devices().collect(),
-                    passkeys: record
-                        .passkeys()
-                        .iter()
-                        .map(|trusted| trusted.passkey.clone())
-                        .collect(),
-                    grants: record
-                        .grants()
-                        .iter()
-                        .map(|held| held.grant.clone())
-                        .collect(),
-                    admitting_machines: vec![record.id()],
-                    bootstrap,
-                    issued_at,
-                    expires_at: issued_at
-                        .plus(ployz_core::authority::validity::MAX_LIFETIME_MILLIS),
-                    signer: SignerKey::Device(DeviceKey::from_bytes([0; 32])),
-                    proposal: None,
-                },
-                first_key,
-                adding_cli_until,
-            )
+            .draft_join(body, first_key, adding_cli_until)
             .await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use ployz_core::{
-        MachineName, WireGuardPublicKey,
-        authority::{Signer, TrustedKeys},
-    };
-
     use super::*;
-    use crate::machine::test_support::ApprovingCluster;
-
-    fn peer(cluster: &ApprovingCluster, octet: u8, signer: Option<&Signer>) -> Machine {
-        let mut machine = Machine {
-            id: MachineId::random(),
-            name: MachineName::parse(format!("peer-{octet}")).unwrap(),
-            subnet: format!("10.210.{octet}.0/24").parse().unwrap(),
-            public_key: WireGuardPublicKey([octet; 32]),
-            ..cluster.admitting.clone()
-        };
-        if let Some(signer) = signer {
-            let issued_at = Timestamp::now();
-            let body = JoinApproval {
-                cluster: cluster.sealing_key.public_key(),
-                machine: (&machine).into(),
-                network: "10.210.0.0/16".parse().unwrap(),
-                sealing_recipient: machine.public_key,
-                devices: vec![signer.public().into()],
-                passkeys: Vec::new(),
-                grants: Vec::new(),
-                admitting_machines: vec![cluster.admitting.id],
-                bootstrap: Vec::new(),
-                issued_at,
-                expires_at: issued_at.plus(60_000),
-                signer: DeviceKey::from(signer.public()).into(),
-                proposal: None,
-            };
-            machine.join_approval = Some(Signed::sign(&body, signer).unwrap());
-        }
-        machine
-    }
+    use crate::machine::{LocalMachineStore, test_support::ApprovingCluster};
 
     #[test]
-    fn a_join_pins_every_peer_it_cannot_admit_and_caps_the_rest() {
+    fn bootstrap_requires_the_entry_and_only_active_bindings() {
         let cluster = ApprovingCluster::new(1);
-        let gone = Signer::from_seed(&[9; 32]);
-        let founder = peer(&cluster, 2, None);
-        let under_removed_key = peer(&cluster, 3, Some(&gone));
-        let approved: Vec<_> = (10..30)
-            .map(|octet| peer(&cluster, octet, Some(&cluster.signer)))
-            .collect();
-        let peers: Vec<_> = [
-            cluster.admitting.clone(),
-            founder.clone(),
-            under_removed_key.clone(),
-        ]
-        .into_iter()
-        .chain(approved.iter().cloned())
-        .collect();
-        let keys = TrustedKeys::new([cluster.device()], [], []);
-
-        let named: Vec<_> = bootstrap(
-            cluster.admitting.id,
-            &peers,
-            &keys,
-            cluster.sealing_key.public_key(),
-        )
-        .into_iter()
-        .map(|allocation| allocation.id)
-        .collect();
-
-        for pinned in [&cluster.admitting, &founder, &under_removed_key] {
-            assert!(named.contains(&pinned.id), "{} was left out", pinned.name);
-        }
-        assert_eq!(named.len(), 3 + BOOTSTRAP_SEEDS);
+        let dir = tempfile::tempdir().unwrap();
+        let joiner = LocalMachineStore::open(dir.path()).unwrap();
+        let mut body = cluster.approval(joiner.record());
+        let mut peer = ApprovingCluster::new(2).admitting;
+        peer.waypost_key.0[0] ^= 1;
+        peer.subnet = "10.210.2.0/24".parse().unwrap();
+        let mut active = [cluster.admitting.clone(), peer.clone()];
+        active.sort_by_key(|machine| machine.id);
+        check_bootstrap(&body, &active).unwrap();
+        body.bootstrap.push((&peer).into());
+        check_bootstrap(&body, &active).unwrap();
+        let refused = |body: &JoinApproval, peers: &[Machine]| {
+            assert!(matches!(
+                check_bootstrap(body, peers),
+                Err(Error::JoinRefused(AuthorityRefusal::Mismatch {
+                    field: MismatchField::BootstrapPeers
+                }))
+            ));
+        };
+        refused(&body, &[cluster.admitting]);
+        body.bootstrap.get_mut(1).unwrap().waypost_key.0[0] ^= 1;
+        refused(&body, &active);
+        body.bootstrap = vec![(&peer).into()];
+        refused(&body, &active);
     }
 }

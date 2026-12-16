@@ -790,7 +790,7 @@ impl SwitchGuard {
                     ..
                 },
             ) => {
-                self.admit_pull_source(&from).await?;
+                self.admit_pull_source(&from)?;
                 self.plugin_copy(
                     PULL_ROUTE,
                     &PullRequest {

@@ -40,86 +40,21 @@ fn installed_peer(seed: u8) -> Peer {
     peer
 }
 
-fn reconcile(
-    installed: &mut HashMap<Key, Peer>,
-    planned: &[Peer],
-    set: PeerSet,
-) -> BTreeSet<IpNet> {
-    let keeps = !set.replaces();
-    reconcile_keeping(installed, planned, &set, |_| keeps).0
-}
-
-/// A snapshot whose store answered for no Machine.
-fn snapshot() -> PeerSet {
-    PeerSet::Snapshot {
-        answered: BTreeSet::new(),
-    }
-}
-
-fn reconcile_keeping(
-    installed: &mut HashMap<Key, Peer>,
-    planned: &[Peer],
-    set: &PeerSet,
-    keeps_unlisted: impl Fn(&Key) -> bool,
-) -> (BTreeSet<IpNet>, bool) {
-    let PeerChanges {
-        updates,
-        removals,
-        settled,
-    } = peer_changes(installed, planned, set, keeps_unlisted);
+fn reconcile(installed: &mut HashMap<Key, Peer>, planned: &[Peer]) -> BTreeSet<IpNet> {
+    let PeerChanges { updates, removals } = peer_changes(installed, planned);
     let updates = updates.into_iter().cloned().collect::<Vec<_>>();
     let removals = removals.into_iter().cloned().collect::<Vec<_>>();
-    for peer in updates {
-        installed.insert(peer.public_key.clone(), peer);
-    }
-    let routes = desired_routes(
-        installed.values(),
-        &removals.iter().collect::<Vec<_>>(),
-        &mut BTreeMap::new(),
-        &PathBook::default(),
-        GATEWAY,
-    )
-    .into_keys()
-    .collect();
     for key in removals {
         installed.remove(&key);
     }
-    (routes, settled)
+    for peer in updates {
+        installed.insert(peer.public_key.clone(), peer);
+    }
+    peer_routes(installed.values()).unwrap()
 }
 
 #[test]
-fn bootstrap_keeps_installed_peers_and_roamed_endpoints() {
-    let mut roamed = installed_peer(1);
-    roamed.endpoint = Some(SocketAddr::from(([203, 0, 113, 7], WIREGUARD_PORT)));
-    roamed.last_handshake = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1000));
-    roamed.rx_bytes = 1234;
-    let unrelated = installed_peer(2);
-    let mut installed = HashMap::from([
-        (roamed.public_key.clone(), roamed.clone()),
-        (unrelated.public_key.clone(), unrelated.clone()),
-    ]);
-    let original = installed.clone();
-    let routes = reconcile(&mut installed, &[], PeerSet::Bootstrap);
-    assert_eq!(
-        installed, original,
-        "founder bootstrap is not membership deletion"
-    );
-    assert_eq!(routes, peer_routes(original.values()).unwrap());
-
-    let missing = installed_peer(3);
-    let routes = reconcile(
-        &mut installed,
-        &[installed_peer(1), missing.clone()],
-        PeerSet::Bootstrap,
-    );
-    assert_eq!(installed.get(&roamed.public_key), Some(&roamed));
-    assert_eq!(installed.get(&unrelated.public_key), Some(&unrelated));
-    assert_eq!(installed.get(&missing.public_key), Some(&missing));
-    assert_eq!(routes, peer_routes(installed.values()).unwrap());
-}
-
-#[test]
-fn snapshot_updates_adds_and_prunes_peers_and_routes() {
+fn a_plan_updates_adds_and_prunes_peers_and_routes() {
     let first = installed_peer(1);
     let departed = installed_peer(2);
     let mut installed = HashMap::from([
@@ -130,11 +65,7 @@ fn snapshot_updates_adds_and_prunes_peers_and_routes() {
     changed.allowed_ips = vec![IpAddrMask::new(IpAddr::from([10, 211, 1, 0]), 24)];
     changed.endpoint = Some(SocketAddr::from(([203, 0, 113, 8], WIREGUARD_PORT)));
     let added = installed_peer(3);
-    let routes = reconcile(
-        &mut installed,
-        &[changed.clone(), added.clone()],
-        snapshot(),
-    );
+    let routes = reconcile(&mut installed, &[changed.clone(), added.clone()]);
     assert_eq!(
         installed,
         HashMap::from([
@@ -149,16 +80,16 @@ fn snapshot_updates_adds_and_prunes_peers_and_routes() {
     live.last_handshake = Some(SystemTime::now());
     live.rx_bytes = 99;
     installed.insert(live.public_key.clone(), live.clone());
-    reconcile(&mut installed, &[changed, added], snapshot());
+    reconcile(&mut installed, &[changed, added]);
     assert_eq!(
         installed.get(&live.public_key),
         Some(&live),
         "runtime telemetry does not replace a matching peer"
     );
-    assert!(reconcile(&mut installed, &[], snapshot()).is_empty());
+    assert!(reconcile(&mut installed, &[]).is_empty());
     assert!(
         installed.is_empty(),
-        "a complete empty observation permits removal"
+        "an empty directory withdraws every peer"
     );
 }
 
@@ -172,6 +103,7 @@ fn machine(seed: u8, public_key: WireGuardPublicKey) -> Machine {
         name: ployz_core::MachineName::parse(format!("machine-{seed}")).unwrap(),
         subnet: format!("10.210.{seed}.0/24").parse().unwrap(),
         public_key,
+        waypost_key: crate::machine::test_support::WAYPOST_SECRET.public_key(),
         public_ip: None,
         advertised_endpoints: vec![ployz_core::AdvertisedEndpoint(SocketAddr::from((
             [192, 0, 2, seed],
@@ -242,74 +174,51 @@ fn interrupted_cold_device_recovers_only_without_peers_or_unrelated_addresses() 
 }
 
 #[test]
-fn first_snapshot_preserves_kernel_endpoint_and_updates_allowed_ips() {
+fn startup_preserves_kernel_endpoint_and_updates_allowed_ips() {
     use super::super::{PEER_DOWN_INTERVAL, PeerStatus};
-    use std::collections::BTreeMap;
 
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
     let remote = machine(1, WireGuardPublicKey([1; 32]));
-    let observer = machine(2, WireGuardPublicKey([2; 32]));
-    let snapshot = ReplicatedObservations {
-        observations: vec![remote.clone()],
-        incomplete_ids: Vec::new(),
-    };
+    let mut record = joining_record();
+    record.set_assignments_for_test(vec![remote.clone(), record.machine().unwrap().clone()]);
     let mut live = installed_peer(1);
     live.endpoint = Some(SocketAddr::from(([203, 0, 113, 7], WIREGUARD_PORT)));
     live.last_handshake = Some(now);
     let selected = SelectedEndpoint(live.endpoint.unwrap());
-    for joining in [false, true] {
-        for saved in [
-            BTreeMap::new(),
-            BTreeMap::from([(
-                remote.id,
-                SelectedEndpoint(remote.advertised_endpoints.first().unwrap().0),
-            )]),
-        ] {
-            let mut installed = HashMap::from([(live.public_key.clone(), live.clone())]);
-            let bootstrap = if joining {
-                peers_for(&observer.id, &snapshot.observations)
-            } else {
-                Vec::new()
-            };
-            reconcile(
-                &mut installed,
-                &bootstrap
-                    .iter()
-                    .map(|peer| wireguard_peer(peer, peer.selected()))
-                    .collect::<Vec<_>>(),
-                PeerSet::Bootstrap,
-            );
-            let planned =
-                snapshot_peers(&observer.id, &snapshot, |_| true, &bootstrap, joining, true)
-                    .unwrap();
-            let mut previous = Vec::new();
-            seed_retained_selections(&planned, &mut previous, &installed, now);
-            let mut planned = attach_peer_selections(planned, previous, &saved, now);
-            let peer = planned.first_mut().unwrap();
-            assert_eq!(peer.selected(), Some(selected));
-            assert_eq!(peer.selection.status(now, Some(now)), PeerStatus::Up);
-            let wg = wireguard_peer(peer, peer.selected());
-            reconcile(&mut installed, std::slice::from_ref(&wg), self::snapshot());
-            let retained = installed.get(&live.public_key).unwrap();
-            assert_eq!(retained.endpoint, live.endpoint);
-            assert_eq!(retained.allowed_ips, wg.allowed_ips);
-            assert!(
-                retained
-                    .allowed_ips
-                    .contains(&IpAddrMask::host(IpAddr::V6(remote.management_address().0)))
-            );
-            assert_eq!(
-                peer.poll(
-                    &crate::network::PathBook::default(),
-                    now + PEER_DOWN_INTERVAL + Duration::from_secs(1),
-                    Some(now),
-                    live.endpoint
-                ),
-                Some(SelectedEndpoint(
-                    remote.advertised_endpoints.first().unwrap().0
-                ))
-            );
-        }
+    for saved in [
+        BTreeMap::new(),
+        BTreeMap::from([(
+            remote.id,
+            SelectedEndpoint(remote.advertised_endpoints.first().unwrap().0),
+        )]),
+    ] {
+        let mut installed = HashMap::from([(live.public_key.clone(), live.clone())]);
+        let planned = assigned_peers(&record, None);
+        let (mut planned, _) = rebuild_selections(planned, Vec::new(), &installed, &saved, now);
+        let peer = planned.first_mut().unwrap();
+        assert_eq!(peer.selected(), Some(selected));
+        assert_eq!(peer.selection.status(now, Some(now)), PeerStatus::Up);
+        let wg = wireguard_peer(peer, peer.selected());
+        reconcile(&mut installed, std::slice::from_ref(&wg));
+        let retained = installed.get(&live.public_key).unwrap();
+        assert_eq!(retained.endpoint, live.endpoint);
+        assert_eq!(retained.allowed_ips, wg.allowed_ips);
+        assert!(
+            retained
+                .allowed_ips
+                .contains(&IpAddrMask::host(IpAddr::V6(remote.management_address().0)))
+        );
+        assert_eq!(
+            peer.poll(
+                &crate::network::PathBook::default(),
+                now + PEER_DOWN_INTERVAL + Duration::from_secs(1),
+                Some(now),
+                live.endpoint
+            ),
+            Some(SelectedEndpoint(
+                remote.advertised_endpoints.first().unwrap().0
+            ))
+        );
     }
 }
 
@@ -578,379 +487,94 @@ fn retained_selection_seeding_matches_keys_and_preserves_previous_choices() {
     assert_eq!(planned.first().unwrap().selected(), Some(endpoint));
 }
 
-#[test]
-fn incomplete_snapshot_holds_peers_and_joining_keeps_bootstrap() {
-    let machine_id = MachineId::random();
-    let bootstrap_id = MachineId::random();
-    let bootstrap = MeshPeer {
-        machine_id: bootstrap_id,
-        name: ployz_core::MachineName::parse("bootstrap").unwrap(),
-        public_key: WireGuardPublicKey([1; 32]),
-        allowed_ips: [
-            "fdcc::1/128".parse().unwrap(),
-            "10.210.1.0/24".parse().unwrap(),
-        ],
-        selection: super::super::EndpointSelection::new(&[], None, SystemTime::now()),
-    };
-    let mut snapshot = ReplicatedObservations {
-        observations: Vec::new(),
-        incomplete_ids: vec![bootstrap_id],
-    };
-    for joining in [false, true] {
-        assert!(
-            snapshot_peers(
-                &machine_id,
-                &snapshot,
-                |_| true,
-                std::slice::from_ref(&bootstrap),
-                joining,
-                true
-            )
-            .is_none()
-        );
-    }
-    snapshot.incomplete_ids.clear();
-    assert_eq!(
-        snapshot_peers(
-            &machine_id,
-            &snapshot,
-            |_| true,
-            std::slice::from_ref(&bootstrap),
-            true,
-            true
-        ),
-        Some(vec![bootstrap.clone()])
-    );
-    assert_eq!(
-        snapshot_peers(&machine_id, &snapshot, |_| true, &[bootstrap], false, true),
-        Some(Vec::new())
-    );
-}
-
-/// #2930: a Server whose `store.db` was recreated reads only its own row. Removing every
-/// peer that row doesn't name cut its gossip, so the store could never refill.
-#[test]
-fn a_store_that_never_held_another_machine_keeps_the_installed_peers() {
-    let remote = machine(1, WireGuardPublicKey([1; 32]));
-    let observer = machine(2, WireGuardPublicKey([2; 32]));
-    let bootstrap = peers_for(&observer.id, std::slice::from_ref(&remote));
-    let own_row_only = ReplicatedObservations {
-        observations: vec![observer.clone()],
-        incomplete_ids: Vec::new(),
-    };
-    let live = installed_peer(3);
-    for joining in [false, true] {
-        let planned = snapshot_peers(
-            &observer.id,
-            &own_row_only,
-            |_| true,
-            &bootstrap,
-            joining,
-            false,
-        )
-        .unwrap();
-        assert_eq!(planned, bootstrap);
-        let mut installed = HashMap::from([(live.public_key.clone(), live.clone())]);
-        reconcile(
-            &mut installed,
-            &planned
-                .iter()
-                .map(|peer| wireguard_peer(peer, peer.selected()))
-                .collect::<Vec<_>>(),
-            PeerSet::Bootstrap,
-        );
-        assert!(installed.contains_key(&live.public_key));
-        assert!(installed.contains_key(&Key::new(remote.public_key.0)));
-    }
-    // Once the store has held another Machine, its snapshot is the whole Cluster again.
-    let planned = snapshot_peers(
-        &observer.id,
-        &own_row_only,
-        |_| true,
-        &bootstrap,
-        false,
-        true,
-    )
-    .unwrap();
-    let mut installed = HashMap::from([(live.public_key.clone(), live)]);
-    reconcile(&mut installed, &[], snapshot());
-    assert!(planned.is_empty());
-    assert!(installed.is_empty());
-}
-
-/// A joined Machine whose saved bootstrap names `founder` and `unsigned`, with
-/// enforcement on and a starting set of itself and `founder` when `enforced`.
-fn joined_record(
-    founder: &Machine,
-    unsigned: &Machine,
-    enforced: bool,
-) -> crate::machine::LocalMachineRecord {
-    use crate::machine::{LocalMachineBody, LocalMachineRecord, ParticipationOrigin};
-
-    let private_key = WireGuardPrivateKey::from_bytes([7; 32]);
-    let own = machine(7, private_key.public_key());
-    let record = LocalMachineRecord::parse(
-        LocalMachineBody::Participating {
-            machine: own.clone(),
-            origin: ParticipationOrigin::Join {
-                bootstrap: vec![founder.clone(), unsigned.clone()],
-            },
+fn joining_record() -> LocalMachineRecord {
+    let private = WireGuardPrivateKey::from_bytes([7; 32]);
+    LocalMachineRecord::parse(
+        LocalMachineBody::Joining {
+            roster: crate::machine::test_support::roster(),
+            machine: crate::machine::test_support::approved(machine(7, private.public_key())),
+            min_store_version: BTreeMap::new(),
+            awaits_restrictions: false,
         },
-        private_key,
+        private,
+        crate::machine::test_support::WAYPOST_SECRET,
     )
-    .unwrap();
-    let serde_json::Value::Object(mut wire) = serde_json::to_value(&record).unwrap() else {
-        panic!("a record serializes as an object");
-    };
-    wire.insert("device_enforcement".into(), enforced.into());
-    wire.insert(
-        "trusted_machines".into(),
-        serde_json::to_value([founder, &own].map(ployz_core::authority::Member::from)).unwrap(),
-    );
-    serde_json::from_value(wire.into()).unwrap()
+    .unwrap()
 }
 
-fn installed_for(machines: &[Machine]) -> HashMap<Key, Peer> {
-    peers_for(&MachineId::random(), machines)
-        .iter()
-        .map(|peer| {
-            let peer = wireguard_peer(peer, None);
-            (peer.public_key.clone(), peer)
-        })
-        .collect()
-}
+#[test]
+fn bootstrap_and_stale_profiles_cannot_keep_a_withdrawn_peer() {
+    let founder = machine(1, WireGuardPublicKey([1; 32]));
+    let mut other = machine(2, WireGuardPublicKey([2; 32]));
+    other.name = founder.name.clone();
+    other.waypost_key = ployz_core::WaypostPublicKey([2; 32]);
+    let mut record = joining_record();
+    let own = record.machine().unwrap().clone();
+    let view = crate::corrosion::ViewedMachines::new(ReplicatedObservations {
+        observations: vec![founder.clone()],
+        incomplete_ids: vec![other.id],
+    });
+    record.set_assignments_for_test(vec![founder.clone()]);
+    assert!(assigned_peers(&record, None).is_empty());
+    assert!(assigned_peers(&record, Some(&view)).is_empty());
 
-fn apply_record(
-    installed: &mut HashMap<Key, Peer>,
-    planned: &[MeshPeer],
-    set: &PeerSet,
-    record: &crate::machine::LocalMachineRecord,
-) -> (BTreeSet<IpNet>, bool) {
-    reconcile_keeping(
-        installed,
-        &planned
+    record.set_assignments_for_test(vec![founder.clone(), other.clone(), own.clone()]);
+    let previous = assigned_peers(&record, Some(&view));
+    record.set_assignments_for_test(vec![other.clone(), own]);
+    for snapshot in [None, Some(&view)] {
+        let mut installed = device_holding(&previous);
+        assert_eq!(installed.len(), 2);
+        let (planned, _) = rebuild_selections(
+            assigned_peers(&record, snapshot),
+            previous.clone(),
+            &installed,
+            &BTreeMap::from([(founder.id, endpoint_at(9))]),
+            SystemTime::now(),
+        );
+        let peers = planned
             .iter()
             .map(|peer| wireguard_peer(peer, peer.selected()))
-            .collect::<Vec<_>>(),
-        set,
-        |key| record.keeps_unlisted_peer(&WireGuardPublicKey(key.as_array()), set.answered()),
-    )
+            .collect::<Vec<_>>();
+        let routes = reconcile(&mut installed, &peers);
+        assert_eq!(installed.len(), 1);
+        assert!(installed.contains_key(&Key::new(other.public_key.0)));
+        assert!(routes.contains(&other.subnet.into()));
+        assert!(!routes.contains(&founder.subnet.into()));
+    }
 }
 
-/// An unsigned join installed `unsigned` before enforcement. A restart keeps the device,
-/// and its first apply must still drop the peer the starting set left out.
 #[test]
-fn startup_removes_an_installed_peer_enforcement_refuses() {
-    let founder = machine(1, WireGuardPublicKey([1; 32]));
-    let unsigned = machine(9, WireGuardPublicKey([9; 32]));
-    let record = joined_record(&founder, &unsigned, true);
-    let own = record.machine().unwrap();
-    let mut installed = installed_for(&[founder.clone(), unsigned]);
-    let (routes, _) = apply_record(
-        &mut installed,
-        &peers_for(&own.id, &record.bootstrap()),
-        &PeerSet::Bootstrap,
-        &record,
-    );
-    assert_eq!(installed, installed_for(&[founder]));
-    assert_eq!(routes, peer_routes(installed.values()).unwrap());
-}
-
-/// A store recreated without another Machine's row still drops a peer enforcement refuses.
-/// With enforcement off, nothing is removed.
-#[test]
-fn a_rebuild_from_a_fresh_store_removes_only_peers_enforcement_refuses() {
-    let founder = machine(1, WireGuardPublicKey([1; 32]));
-    let unsigned = machine(9, WireGuardPublicKey([9; 32]));
-    for enforced in [true, false] {
-        let record = joined_record(&founder, &unsigned, enforced);
-        let own = record.machine().unwrap();
-        let own_row_only = ReplicatedObservations {
-            observations: vec![own.clone()],
+fn only_a_matching_profile_can_refresh_an_assigned_endpoint() {
+    let remote = machine(1, WireGuardPublicKey([1; 32]));
+    let mut record = joining_record();
+    record.set_assignments_for_test(vec![remote.clone(), record.machine().unwrap().clone()]);
+    let mut fresh = remote.clone();
+    fresh.advertised_endpoints = vec![ployz_core::AdvertisedEndpoint(endpoint_at(9).0)];
+    let mut swapped = fresh.clone();
+    swapped.waypost_key = ployz_core::WaypostPublicKey([4; 32]);
+    let mut moved = fresh.clone();
+    moved.subnet = subnet("10.210.4.0/24");
+    let mut rekeyed = fresh.clone();
+    rekeyed.public_key = WireGuardPublicKey([4; 32]);
+    let original = SelectedEndpoint(remote.advertised_endpoints.first().unwrap().0);
+    for (profile, expected) in [
+        (fresh, endpoint_at(9)),
+        (swapped, original),
+        (moved, original),
+        (rekeyed, original),
+    ] {
+        let view = crate::corrosion::ViewedMachines::new(ReplicatedObservations {
+            observations: vec![profile],
             incomplete_ids: Vec::new(),
-        };
-        let bootstrap = peers_for(&own.id, &record.bootstrap());
-        let planned =
-            snapshot_peers(&own.id, &own_row_only, |_| true, &bootstrap, false, false).unwrap();
-        let before = installed_for(&[founder.clone(), unsigned.clone()]);
-        let mut installed = before.clone();
-        let (routes, _) = apply_record(&mut installed, &planned, &PeerSet::Bootstrap, &record);
-        let kept = if enforced {
-            installed_for(std::slice::from_ref(&founder))
-        } else {
-            before
-        };
-        assert_eq!(installed, kept, "enforced: {enforced}");
-        assert_eq!(routes, peer_routes(installed.values()).unwrap());
-    }
-}
-
-/// A Machine with enforcement on and a store recreated after `store.db` was lost. Rows
-/// reach it one at a time, and the store filters out each one enforcement refuses.
-struct RecreatedStore {
-    record: crate::machine::LocalMachineRecord,
-    rows: Vec<Machine>,
-    removed: BTreeSet<MachineId>,
-    view: Option<ReplicatedObservations<Machine, MachineId>>,
-    pending: bool,
-}
-
-impl RecreatedStore {
-    fn new(founder: &Machine, unsigned: &Machine) -> Self {
-        let record = joined_record(founder, unsigned, true);
-        let own = record.machine().unwrap().clone();
-        Self {
-            record,
-            rows: vec![own],
-            removed: BTreeSet::new(),
-            view: None,
-            pending: true,
-        }
-    }
-
-    fn rebuild(&mut self, installed: &mut HashMap<Key, Peer>) {
-        let snapshot = ReplicatedObservations {
-            observations: self
-                .rows
-                .iter()
-                .filter(|machine| self.record.accepts_machine(machine))
-                .cloned()
-                .collect(),
-            incomplete_ids: Vec::new(),
-        };
-        if self.view.as_ref() != Some(&snapshot) {
-            self.pending = true;
-        }
-        self.view = Some(snapshot);
-        self.apply(installed);
-    }
-
-    fn set_record(&mut self, record: crate::machine::LocalMachineRecord) {
-        if !record.peers_as(&self.record) {
-            self.pending = true;
-        }
-        self.record = record;
-    }
-
-    fn apply(&mut self, installed: &mut HashMap<Key, Peer>) {
-        let Some(snapshot) = self.view.as_ref().filter(|_| self.pending) else {
-            return;
-        };
-        let own = self.record.machine().unwrap();
-        let listed = snapshot
-            .observations
-            .iter()
-            .filter(|machine| self.record.accepts_machine(machine))
-            .map(|machine| machine.id)
-            .collect::<BTreeSet<_>>();
-        let planned = snapshot_peers(
-            &own.id,
-            snapshot,
-            |machine| listed.contains(&machine.id),
-            &[],
-            false,
-            true,
-        )
-        .unwrap();
-        let mut answered = listed;
-        let unlisted = self
-            .record
-            .unlisted_trusted_machines(|key| installed.contains_key(&Key::new(key.0)), &answered);
-        answered.extend(unlisted.into_iter().filter(|id| self.removed.contains(id)));
-        let (_, settled) = apply_record(
-            installed,
-            &planned,
-            &PeerSet::Snapshot { answered },
-            &self.record,
+        });
+        let peers = attach_peer_selections(
+            assigned_peers(&record, Some(&view)),
+            Vec::new(),
+            &BTreeMap::new(),
+            SystemTime::now(),
         );
-        self.pending = !settled;
+        assert_eq!(peers.first().unwrap().selected(), Some(expected));
     }
-}
-
-fn forgetting(
-    record: &crate::machine::LocalMachineRecord,
-    forgotten: &Machine,
-) -> crate::machine::LocalMachineRecord {
-    let serde_json::Value::Object(mut wire) = serde_json::to_value(record).unwrap() else {
-        panic!("a record serializes as an object");
-    };
-    wire.insert(
-        "removed_members".into(),
-        serde_json::to_value([crate::machine::RemovedMember {
-            id: forgotten.id,
-            public_key: Some(forgotten.public_key),
-        }])
-        .unwrap(),
-    );
-    if let Some(serde_json::Value::Array(trusted)) = wire.get_mut("trusted_machines") {
-        trusted.retain(|member| member["id"] != serde_json::json!(forgotten.id));
-    }
-    serde_json::from_value(wire.into()).unwrap()
-}
-
-#[test]
-fn a_forgotten_machine_loses_its_peer_before_its_row_is_deleted() {
-    let founder = machine(1, WireGuardPublicKey([1; 32]));
-    let unsigned = machine(9, WireGuardPublicKey([9; 32]));
-    let mut store = RecreatedStore::new(&founder, &unsigned);
-    let mut installed = installed_for(std::slice::from_ref(&founder));
-    store.rows.push(founder.clone());
-    store.rebuild(&mut installed);
-    assert_eq!(installed, installed_for(std::slice::from_ref(&founder)));
-    store.set_record(forgetting(&store.record, &founder));
-    store.apply(&mut installed);
-    assert!(installed.is_empty());
-}
-
-/// An unsigned row reaching a recreated store before the approved rows must not cut the
-/// installed trusted peers, which carry the gossip that brings those rows back.
-#[test]
-fn an_unsigned_row_arriving_first_keeps_the_installed_trusted_peers() {
-    let founder = machine(1, WireGuardPublicKey([1; 32]));
-    let unsigned = machine(9, WireGuardPublicKey([9; 32]));
-    let mut store = RecreatedStore::new(&founder, &unsigned);
-    let mut installed = installed_for(std::slice::from_ref(&founder));
-    store.rows.push(unsigned);
-    store.rebuild(&mut installed);
-    assert_eq!(installed, installed_for(std::slice::from_ref(&founder)));
-    store.rows.push(founder.clone());
-    store.rebuild(&mut installed);
-    assert_eq!(installed, installed_for(&[founder]));
-}
-
-/// `server rm` deleting a trusted Machine's row removes its peer, even after a refused row
-/// for it left the filtered snapshot unchanged and the device kept the trusted key.
-#[test]
-fn removing_a_machine_after_a_refused_key_swap_removes_its_peer() {
-    let founder = machine(1, WireGuardPublicKey([1; 32]));
-    let unsigned = machine(9, WireGuardPublicKey([9; 32]));
-    let mut store = RecreatedStore::new(&founder, &unsigned);
-    let mut installed = installed_for(std::slice::from_ref(&founder));
-    let mut swapped = founder.clone();
-    swapped.public_key = WireGuardPublicKey([8; 32]);
-    store.rows.push(swapped);
-    store.rebuild(&mut installed);
-    assert_eq!(installed, installed_for(std::slice::from_ref(&founder)));
-    store.rows.retain(|machine| machine.id != founder.id);
-    store.removed.insert(founder.id);
-    store.rebuild(&mut installed);
-    assert!(installed.is_empty());
-}
-
-/// `server rm` deletes an approved Machine's row, which still removes its peer.
-#[test]
-fn removing_an_approved_machine_removes_its_peer() {
-    let founder = machine(1, WireGuardPublicKey([1; 32]));
-    let unsigned = machine(9, WireGuardPublicKey([9; 32]));
-    let mut store = RecreatedStore::new(&founder, &unsigned);
-    let mut installed = installed_for(std::slice::from_ref(&founder));
-    store.rows.push(founder.clone());
-    store.rebuild(&mut installed);
-    assert_eq!(installed, installed_for(std::slice::from_ref(&founder)));
-    store.rows.retain(|machine| machine.id != founder.id);
-    store.removed.insert(founder.id);
-    store.rebuild(&mut installed);
-    assert!(installed.is_empty());
 }
 
 #[test]
@@ -1378,12 +1002,13 @@ fn reset_mismatched_device_in_namespace() {
     let machine = machine(7, private_key.public_key());
     let record = LocalMachineRecord::parse(
         LocalMachineBody::Participating {
-            machine: machine.clone(),
+            machine: crate::machine::test_support::approved(machine),
             origin: ParticipationOrigin::Join {
-                bootstrap: vec![machine],
+                roster: crate::machine::test_support::roster(),
             },
         },
         private_key,
+        crate::machine::test_support::WAYPOST_SECRET,
     )
     .unwrap();
     tokio::runtime::Builder::new_current_thread()
@@ -1822,7 +1447,7 @@ fn wanted(
     device: &[Peer],
     lowered: &mut BTreeMap<MachineId, Lowered>,
 ) -> BTreeMap<IpNet, routes::RouteSpec> {
-    desired_routes(device, &[], lowered, &PathBook::default(), GATEWAY)
+    desired_routes(route_owners(device), lowered, &PathBook::default(), GATEWAY)
 }
 
 #[test]
@@ -1866,10 +1491,12 @@ fn a_restart_restores_a_missing_route_and_deletes_a_departed_peers() {
     ip.kernel.remove(&kept_v6);
 
     let mut managed = routes::ManagedRoutes::unconfirmed(peer_routes(device.iter()).unwrap());
-    let departing = Key::new(departed.public_key.0);
+    let mut host = Host::default();
+    for peer in device {
+        host.peers.insert(peer.public_key.clone(), peer);
+    }
     let desired = desired_routes(
-        &device,
-        &[&departing],
+        assigned_routes(&host, &[kept]),
         &mut BTreeMap::new(),
         &PathBook::default(),
         GATEWAY,
@@ -1927,7 +1554,7 @@ fn an_endpoint_write_that_takes_a_subnet_clears_the_old_mtu_for_good() {
     let after = device_of(&[&old, &other]);
     managed
         .install(
-            &desired_routes(&after, &[], &mut lowered, &paths, GATEWAY),
+            &desired_routes(route_owners(&after), &mut lowered, &paths, GATEWAY),
             &mut ip,
         )
         .unwrap();

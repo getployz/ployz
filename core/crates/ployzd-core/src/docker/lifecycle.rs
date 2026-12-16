@@ -1822,6 +1822,7 @@ pub(super) fn test_machine(machine_id: MachineId, gateway: MachineGateway) -> Ma
         name: MachineName::parse("docker-test").unwrap(),
         subnet: format!("{a}.{b}.{c}.0/24").parse().unwrap(),
         public_key: WireGuardPublicKey([0; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         advertised_endpoints: Vec::new(),
         runtime: Default::default(),

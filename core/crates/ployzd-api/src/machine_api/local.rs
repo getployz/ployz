@@ -418,15 +418,8 @@ impl MachineRpc for MachineService {
                     self.builds.cache_floor_bytes(host.docker_root().total());
             }
             for rtt in &mut details.rtts {
-                let Some(machine) = &rtt.machine else {
-                    continue;
-                };
-                rtt.path = self.paths.get(&machine.id);
-                rtt.wireguard = self.paths.wireguard(&machine.id);
-                // The mesh echo's round trip, when there is one, over Corrosion's (#3502).
-                if let Some(statistics) = self.paths.rtt(&machine.id) {
-                    rtt.statistics = statistics;
-                }
+                rtt.path = self.paths.get(&rtt.machine_id);
+                rtt.wireguard = self.paths.wireguard(&rtt.machine_id);
             }
             details
         }))
@@ -1345,9 +1338,7 @@ fn docker_explains(error: &LocalMachineError) -> bool {
 fn corrosion_in_docker_explains(error: &LocalMachineError) -> bool {
     matches!(
         error,
-        LocalMachineError::Cluster(_)
-            | LocalMachineError::ClusterStoreUnavailable
-            | LocalMachineError::ClusterUnavailable
+        LocalMachineError::Cluster(_) | LocalMachineError::ClusterStoreUnavailable
     )
 }
 
@@ -1615,11 +1606,8 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         LocalMachineError::ClusterStoreUnavailable => {
             Ok(RpcError::unavailable("Cluster store is not available"))
         }
-        LocalMachineError::ClusterNetworkUnpublished | LocalMachineError::ClusterStoreEmpty => {
+        LocalMachineError::DirectoryUnavailable | LocalMachineError::ClusterNetworkPending => {
             Ok(RpcError::unavailable(error.to_string()))
-        }
-        LocalMachineError::ClusterUnavailable => {
-            Err(Status::unavailable("Cluster is not available"))
         }
         LocalMachineError::WorkNotStopped(_) => {
             Ok(RpcError::caused(RpcErrorCode::Internal, &error))
@@ -1892,7 +1880,9 @@ fn store_error(error: StoreError) -> RpcError {
         | StoreError::NoFirstKey
         | StoreError::JoinUnanchored
         | StoreError::JoinTrustMissing { .. } => RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
-        StoreError::JoinRestrictionsPending => RpcErrorCode::Conflict,
+        StoreError::JoinRestrictionsPending | StoreError::JoinAssignmentPending => {
+            RpcErrorCode::Conflict
+        }
         StoreError::FirstKey(_) => RpcErrorCode::Internal,
         StoreError::KeyRemoved(_)
         | StoreError::GrantRemoved(_)

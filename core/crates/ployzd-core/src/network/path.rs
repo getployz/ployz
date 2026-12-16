@@ -15,12 +15,9 @@
 //! No verdict is drawn from silence alone: a peer whose small echo is lost too keeps
 //! the MTU it had (bet 8).
 //!
-//! A round that hears the peer then times one more small echo, the round trip to the peer
-//! over the mesh. A short window of those times is the RTT `server show` prints (#3502):
-//! Corrosion's own samples are whole milliseconds of each connection's minimum, so they
-//! read 0 on a fast path and never rise when it slows. The round's first echo is not timed:
-//! after a round's wait idle it pays to wake the path and can take ten times its steady
-//! round trip (#3528).
+//! ListMachines reports a short window of round trips over the mesh (#3502). The
+//! first echo after an idle period can take ten times the steady round trip (#3528),
+//! so a round that hears the peer times one more small echo.
 //!
 //! Bound (bet 3): a Machine-local loop acting only on its own routes. Each round, every
 //! [`PROBE_EVERY`], sends each peer one echo of its current MTU and one small timed echo,

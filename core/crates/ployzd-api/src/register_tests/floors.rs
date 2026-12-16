@@ -71,6 +71,7 @@ async fn a_server_still_joining_takes_a_forget() {
     .await;
     let mut joining = request("joiner", joiner.record().private_key().public_key());
     joining.machine_id = joiner.record().id();
+    joining.waypost_key = joiner.record().waypost_key();
     joining.capabilities = vec![
         SET_CLUSTER_DOORS_CAPABILITY.to_owned(),
         FORGET_VERSIONS_CAPABILITY.to_owned(),

@@ -33,14 +33,22 @@ const ASK_CONNECT: Duration = Duration::from_secs(3);
 impl crate::volume_send::Recipients for LocalMachine {
     type Error = Error;
 
-    async fn accepts(&self, peer: IpAddr) -> Result<bool, Self::Error> {
+    async fn admission(
+        &self,
+        peer: IpAddr,
+    ) -> Result<Option<crate::volume_send::Removal>, Self::Error> {
         let IpAddr::V6(address) = peer.to_canonical() else {
-            return Ok(false);
+            return Ok(None);
         };
-        Ok(self
-            .machine_at(&ManagementAddress(address))
-            .await?
-            .is_some())
+        let address = ManagementAddress(address);
+        let Some(member) = self.record().mesh_member_at(&address) else {
+            return Ok(None);
+        };
+        Ok(Some(Box::pin(
+            crate::machine::RecordOwner::peer_disconnect(self.owner().watch(), move |r| {
+                r.mesh_member_at(&address).as_ref() != Some(&member)
+            }),
+        )))
     }
 
     fn made_stamp(&self, stamp: &StampedBaton) -> bool {
@@ -141,7 +149,7 @@ impl LocalMachine {
         }
         match request.ask {
             MirrorAsk::Start { home, request } => {
-                let home = self.machine_address(&home).await?;
+                let home = self.machine_address(&home)?;
                 let started: MirrorStarted = self
                     .plugin
                     .call(
@@ -358,7 +366,7 @@ impl LocalMachine {
         }
         self.hold_mirror(name, slot, to, keep).await?;
         let copying = match pulling {
-            Some(_) => self.copying(name, to).await,
+            Some(_) => self.copying(name, to),
             None => None,
         };
         Ok(Pulled::Mirror(VolumeMirror {
@@ -419,13 +427,13 @@ impl LocalMachine {
         if let Ok(mirror) = &mut seen
             && mirror.pulling.is_some()
         {
-            mirror.copying = self.copying(name, &to).await;
+            mirror.copying = self.copying(name, &to);
         }
         Some(seen)
     }
 
-    async fn copying(&self, name: &DockerVolumeName, to: &MachineId) -> Option<MirrorCopying> {
-        let address = self.machine_address(to).await.ok()?;
+    fn copying(&self, name: &DockerVolumeName, to: &MachineId) -> Option<MirrorCopying> {
+        let address = self.machine_address(to).ok()?;
         crate::volume_send::sending(name, IpAddr::V6(address.0)).map(|sending| MirrorCopying {
             sent: sending.sent,
             total: sending.total,
@@ -475,7 +483,7 @@ impl LocalMachine {
         upto: Option<ployz_core::SnapshotName>,
         stamp: Option<StampedBaton>,
     ) -> Answer {
-        let address = match self.machine_address(to).await {
+        let address = match self.machine_address(to) {
             Ok(address) => address,
             Err(error) => return Answer::Silent(inline(&error)),
         };
@@ -494,7 +502,17 @@ impl LocalMachine {
                 .json::<Result<MirrorSeen, RpcError>>()
                 .await
         };
-        match asked.await {
+        let id = *to;
+        let disconnected =
+            crate::machine::RecordOwner::peer_disconnect(self.owner().watch(), move |record| {
+                record.member_at(&address).is_none_or(|peer| peer.id != id)
+            });
+        let result = tokio::select! {
+            biased;
+            _ = disconnected => return Answer::Silent(format!("lost the assignment for Server {id}")),
+            result = asked => result,
+        };
+        match result {
             Ok(Ok(seen)) => Answer::Seen(seen),
             Ok(Err(refusal)) => Answer::Silent(refusal.message),
             Err(error) => Answer::Silent(inline(&error)),
@@ -537,23 +555,15 @@ impl LocalMachine {
         })
     }
 
-    pub(super) async fn machine_address(&self, id: &MachineId) -> Result<ManagementAddress, Error> {
-        if let Some(address) = self
-            .machines
-            .as_ref()
-            .and_then(crate::corrosion::MachineView::current)
-            .and_then(|viewed| viewed.get(id).map(ployz_core::Machine::management_address))
-        {
-            return Ok(address);
-        }
-        self.replicated()?
-            .machines()
-            .await?
-            .observations
-            .into_iter()
+    fn machine_address(&self, id: &MachineId) -> Result<ManagementAddress, Error> {
+        let record = self.record();
+        record
+            .assignments()
+            .iter()
             .find(|machine| machine.id == *id)
-            .map(|machine| machine.management_address())
-            .ok_or_else(|| refused(format!("no Server {id} is in this Cluster")))
+            .map(ployz_core::Machine::management_address)
+            .filter(|address| record.member_at(address).is_some())
+            .ok_or_else(|| refused(format!("no active assignment for Server {id}")))
     }
 }
 
@@ -626,6 +636,52 @@ mod tests {
     use ployz_core::authority::Timestamp;
 
     use super::*;
+    #[tokio::test]
+    async fn forgotten_receiver_loses_its_address_even_in_a_frozen_view() {
+        use crate::{
+            corrosion::{AdminClient, MachineView, ViewedMachines, fake_cluster},
+            machine::{RecordOwner, test_support::founder},
+        };
+        use ployz_core::RemovedMember;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = founder(dir.path(), "a");
+        let remote = founder(&dir.path().join("b"), "b");
+        let peer = remote.record().machine().unwrap();
+        store.trust_members(vec![peer.into()]).unwrap();
+        let (replicated, _cluster) = fake_cluster::store().await;
+        replicated.publish_local_machine(peer).await.unwrap();
+        let local = LocalMachine::new(RecordOwner::spawn(store).unwrap())
+            .with_cluster(Some((replicated, AdminClient::new("/no/such/admin.sock"))));
+        let view = ViewedMachines::new(local.replicated().unwrap().machines().await.unwrap());
+        let local = local.with_machine_view(Some(MachineView::fixed(Some(view.into()))));
+        let id = peer.id;
+        let address = peer.management_address();
+        assert_eq!(local.machine_at(&address), Some(id));
+        assert_eq!(local.machine_address(&id).unwrap(), address);
+        use crate::volume_send::Recipients;
+        let mut removed = local
+            .admission(IpAddr::V6(address.0))
+            .await
+            .unwrap()
+            .unwrap();
+        let forget = |id| {
+            local.owner().mutate(move |store| {
+                store.remove_members(&[RemovedMember {
+                    id,
+                    public_key: None,
+                }])
+            })
+        };
+        forget(MachineId::random()).await.unwrap().unwrap();
+        assert_eq!(local.machine_address(&id).unwrap(), address);
+        assert!(futures_util::poll!(&mut removed).is_pending());
+        forget(id).await.unwrap().unwrap();
+        assert_eq!(local.machine_at(&address), None);
+        assert!(local.machine_address(&id).is_err());
+        local.owner().close().await.unwrap();
+        assert_eq!(removed.await, std::io::ErrorKind::PermissionDenied);
+    }
 
     #[test]
     fn a_hold_tag_names_its_slot_and_server_and_reads_back() {

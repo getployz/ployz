@@ -649,15 +649,20 @@ async fn share_without_approval_refuses_a_machine_that_is_no_member() {
         .await
         .unwrap_err();
 
-    for refused in [to_stranger, to_rekeyed] {
-        assert!(
-            matches!(
-                refused,
-                LocalMachineError::JoinRefused(AuthorityRefusal::Unsigned { .. })
-            ),
-            "{refused}"
-        );
-    }
+    assert!(matches!(
+        to_stranger,
+        LocalMachineError::JoinRefused(AuthorityRefusal::Unsigned { .. })
+    ));
+    assert!(
+        matches!(refusal(to_rekeyed), SealingError::WireGuardKeyMismatch(id) if id == member.machine.id)
+    );
+    assert!(
+        holder
+            .local
+            .share_sealing_key(share(&member.machine))
+            .await
+            .is_ok()
+    );
     server.abort();
 }
 

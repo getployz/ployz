@@ -10,8 +10,8 @@ use std::{
 
 use http_body_util::BodyExt;
 use ployz_core::{
-    Machine, MachineId, MachineName, ManagementAddress, NameMatches, clear_routing_headers,
-    routing_from_metadata,
+    Machine, MachineId, MachineName, NameMatches, authority::Member, clear_routing_headers,
+    management_address, routing_from_metadata,
 };
 use thiserror::Error;
 use tonic::{
@@ -20,12 +20,15 @@ use tonic::{
     codegen::{Service, http},
     metadata::MetadataMap,
     service::Routes,
-    transport::{Channel, Endpoint},
+    transport::Channel,
 };
 use tracing::Instrument as _;
 
-use super::provenance::Provenance;
-use ployzd_core::corrosion::{MachineView, ReplicatedStore};
+use super::{mesh, provenance::Provenance};
+use ployzd_core::{
+    corrosion::{MachineView, ReplicatedStore},
+    machine::{LocalMachineError, RecordOwner},
+};
 
 #[derive(Debug, Error)]
 enum BackendError {
@@ -40,17 +43,15 @@ use ployz_core::{RoutingMetadataError, RoutingRequest};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct RouteTarget {
-    id: MachineId,
+    peer: Member,
     name: MachineName,
-    address: ManagementAddress,
 }
 
 impl From<&Machine> for RouteTarget {
     fn from(machine: &Machine) -> Self {
         Self {
-            id: machine.id,
+            peer: Member::from(machine),
             name: machine.name.clone(),
-            address: machine.management_address(),
         }
     }
 }
@@ -61,15 +62,20 @@ enum ProxyRoute {
     One(RouteTarget),
 }
 
-fn resolve_route(
+fn resolve_route<'a>(
     request: &RoutingRequest,
-    visible: &[Machine],
+    visible: &'a [Machine],
+    disputed: impl IntoIterator<Item = &'a Machine>,
 ) -> Result<ProxyRoute, TargetResolutionError> {
     match request {
         RoutingRequest::Local => Ok(ProxyRoute::Local),
-        RoutingRequest::One(target) => match target.resolve(visible) {
-            NameMatches::One(machine) => Ok(ProxyRoute::One(machine.into())),
-            NameMatches::None => Err(TargetResolutionError::NotFound(vec![target.clone()])),
+        RoutingRequest::One(target) => match target.resolve(visible.iter().chain(disputed)) {
+            NameMatches::One(machine) if visible.iter().any(|row| row.id == machine.id) => {
+                Ok(ProxyRoute::One(machine.into()))
+            }
+            NameMatches::One(_) | NameMatches::None => {
+                Err(TargetResolutionError::NotFound(vec![target.clone()]))
+            }
             matches @ NameMatches::Ambiguous { .. } => Err(TargetResolutionError::Ambiguous {
                 selector: target.clone(),
                 matches: matches.iter().map(|machine| machine.id).collect(),
@@ -112,7 +118,8 @@ pub struct MachineProxy {
     remote_port: u16,
     replicated: Option<ReplicatedStore>,
     machines: Option<MachineView>,
-    remote_backends: Arc<Mutex<HashMap<ManagementAddress, Backend>>>,
+    owner: RecordOwner,
+    remote_backends: Arc<Mutex<HashMap<Member, Backend>>>,
     paths: ployzd_core::network::PathBook,
 }
 
@@ -120,13 +127,14 @@ impl MachineProxy {
     #[must_use]
     pub fn new(
         local: Routes,
-        local_id: MachineId,
+        owner: &RecordOwner,
         remote_port: u16,
         replicated: Option<ReplicatedStore>,
     ) -> Self {
         Self {
             local,
-            local_id,
+            local_id: owner.record().id(),
+            owner: owner.clone(),
             remote_port,
             replicated,
             machines: None,
@@ -161,7 +169,11 @@ impl MachineProxy {
                     {
                         return Ok(ProxyRoute::One(machine.into()));
                     }
-                    if let Ok(route) = resolve_route(routing, &viewed.observations) {
+                    if let Ok(route) = resolve_route(
+                        routing,
+                        &viewed.observations,
+                        self.owner.record().conflicts(),
+                    ) {
                         return Ok(route);
                     }
                 }
@@ -172,7 +184,8 @@ impl MachineProxy {
                     .observations
             }
         };
-        resolve_route(routing, &visible).map_err(|error| route_status(&error, &visible))
+        resolve_route(routing, &visible, self.owner.record().conflicts())
+            .map_err(|error| route_status(&error, &visible))
     }
 
     pub(super) fn with_local(mut self, local: Routes) -> Self {
@@ -192,7 +205,7 @@ impl MachineProxy {
             Ok(routing) => routing,
             Err(error) => return invalid_routing(&error),
         };
-        match resolve_route(&routing, visible) {
+        match resolve_route(&routing, visible, self.owner.record().conflicts()) {
             Ok(route) => self.dispatch(request, route).await,
             Err(error) => route_status(&error, visible).into_http(),
         }
@@ -216,8 +229,28 @@ impl MachineProxy {
     ) -> http::Response<Body> {
         clear_routing_headers(request.headers_mut());
         clear_router_marks(request.headers_mut());
-        if target.id == self.local_id {
+        if target.peer.id == self.local_id {
             return self.call_local(request).await;
+        }
+        let record = self.owner.record();
+        if !mesh::admitted(&target.peer, &record) {
+            let member = &target.peer;
+            let (code, error) = if record.removes_member(member.id, Some(member.public_key)) {
+                (
+                    tonic::Code::PermissionDenied,
+                    LocalMachineError::MemberRemoved(member.id),
+                )
+            } else {
+                (
+                    tonic::Code::Unavailable,
+                    LocalMachineError::DirectoryUnavailable,
+                )
+            };
+            return ployz_core::hinted_status(
+                code,
+                &error,
+                serde_json::json!({ "capability": ployz_core::capability_of(request.uri().path()) }),
+            ).into_http();
         }
         let span = tracing::info_span!(
             target: ployzd_core::trace::TARGET,
@@ -226,7 +259,7 @@ impl MachineProxy {
         );
         async {
             ployzd_core::trace::inject(request.headers_mut());
-            match self.call_remote(request, target.address).await {
+            match self.call_remote(request, target.peer.clone()).await {
                 Ok(response) => without_router_marks(response),
                 Err(status) => self.explained(status, target).into_http(),
             }
@@ -245,7 +278,7 @@ impl MachineProxy {
             && !metadata.contains_key(ployz_core::TARGET_UNREACHED_KEY);
         let dropped = self
             .paths
-            .get(&target.id)
+            .get(&target.peer.id)
             .is_some_and(|path| path.large_packets == ployz_core::LargePackets::Dropped);
         if !unanswered || !dropped {
             return status;
@@ -275,10 +308,10 @@ impl MachineProxy {
     async fn call_remote(
         &self,
         request: http::Request<Body>,
-        address: ManagementAddress,
+        peer: Member,
     ) -> Result<http::Response<Body>, Status> {
         let mut channel = self
-            .remote_backend(address)
+            .remote_backend(peer)
             .map_err(|error| ployz_core::caused_status(tonic::Code::Internal, &error))?;
         poll_fn(|context| channel.poll_ready(context))
             .await
@@ -292,27 +325,22 @@ impl MachineProxy {
         })
     }
 
-    fn remote_backend(&self, address: ManagementAddress) -> Result<Channel, BackendError> {
+    fn remote_backend(&self, peer: Member) -> Result<Channel, BackendError> {
         let mut backends = self
             .remote_backends
             .lock()
             .map_err(|_| BackendError::Poisoned)?;
         let now = Instant::now();
         backends.retain(|_, backend| now.duration_since(backend.used) < BACKEND_IDLE);
-        if let Some(backend) = backends.get_mut(&address) {
+        if let Some(backend) = backends.get_mut(&peer) {
             backend.used = now;
             return Ok(backend.channel.clone());
         }
-        let endpoint =
-            Endpoint::from_shared(format!("http://[{}]:{}", address.0, self.remote_port))?
-                .connect_timeout(Duration::from_secs(10))
-                // A peer that vanishes without closing the connection fails its calls
-                // within 15s instead of waiting out TCP retransmission.
-                .http2_keep_alive_interval(Duration::from_secs(5))
-                .keep_alive_timeout(Duration::from_secs(10));
-        let channel = endpoint.connect_lazy();
+        let address =
+            std::net::SocketAddr::from((management_address(peer.public_key).0, self.remote_port));
+        let channel = mesh::channel(peer.clone(), address, self.owner.watch())?;
         backends.insert(
-            address,
+            peer,
             Backend {
                 channel: channel.clone(),
                 used: now,
@@ -322,9 +350,30 @@ impl MachineProxy {
     }
 
     #[cfg(test)]
-    fn insert_backend(&self, address: ManagementAddress, channel: Channel) {
+    fn fixture(
+        local: Routes,
+        local_id: MachineId,
+        port: u16,
+        replicated: Option<ReplicatedStore>,
+        peers: &[&Machine],
+    ) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ployzd_core::machine::test_support::founder(dir.path(), "entry");
+        store
+            .trust_members(peers.iter().copied().map(Member::from).collect())
+            .unwrap();
+        let owner = RecordOwner::spawn(store).unwrap();
+        let replicated = replicated.map(|store| store.with_owner(&owner));
+        Self {
+            local_id,
+            ..Self::new(local, &owner, port, replicated)
+        }
+    }
+
+    #[cfg(test)]
+    fn insert_backend(&self, peer: Member, channel: Channel) {
         self.remote_backends.lock().unwrap().insert(
-            address,
+            peer,
             Backend {
                 channel,
                 used: Instant::now(),
@@ -422,43 +471,6 @@ fn refuse_operator(request: &http::Request<Body>) -> Option<http::Response<Body>
     }
     let error = ployzd_core::machine::LocalMachineError::BuildRefused { capability };
     Some(super::local::build_refused(&error, capability).into_http())
-}
-
-#[cfg(test)]
-mod tests {
-    use std::net::Ipv6Addr;
-
-    use ployz_core::{MACHINE_API_PORT, MachineId, ManagementAddress};
-    use tonic::service::Routes;
-
-    use super::MachineProxy;
-
-    #[tokio::test]
-    async fn remote_backend_survives_disappearance_from_later_snapshots() {
-        let proxy = MachineProxy::new(
-            Routes::default(),
-            MachineId::random(),
-            MACHINE_API_PORT,
-            None,
-        );
-        proxy
-            .remote_backend(ManagementAddress(Ipv6Addr::LOCALHOST))
-            .unwrap();
-        assert_eq!(proxy.remote_backends.lock().unwrap().len(), 1);
-
-        let request = tonic::codegen::http::Request::builder()
-            .header("machine", MachineId::random().as_str())
-            .body(tonic::body::Body::empty())
-            .unwrap();
-        let response = proxy.dispatch_with_snapshot(request, &[]).await;
-        assert_eq!(
-            tonic::Status::from_header_map(response.headers())
-                .unwrap()
-                .code(),
-            tonic::Code::InvalidArgument
-        );
-        assert_eq!(proxy.remote_backends.lock().unwrap().len(), 1);
-    }
 }
 
 #[cfg(test)]

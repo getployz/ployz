@@ -80,11 +80,12 @@ async fn replicated_entry_routes_by_name_and_id() {
             .unwrap();
         other_targets.push(start_target(listener, machine, remote_port));
     }
-    let mut entry = MachineProxy::new(
+    let mut entry = MachineProxy::fixture(
         Routes::new(EchoService::default()),
         local.id,
         remote_port,
         Some(entry_store),
+        &[&remote, &duplicate_a, &duplicate_b, &id_collision],
     );
 
     for (machine, address) in [
@@ -94,7 +95,7 @@ async fn replicated_entry_routes_by_name_and_id() {
         (&id_collision, "127.0.0.5"),
     ] {
         entry.insert_backend(
-            machine.management_address(),
+            machine.into(),
             tonic::transport::Endpoint::from_shared(format!("http://{address}:{remote_port}"))
                 .unwrap()
                 .connect_lazy(),
@@ -152,7 +153,7 @@ fn start_target(
     machine: &Machine,
     remote_port: u16,
 ) -> (oneshot::Sender<()>, JoinHandle<Result<(), TransportError>>) {
-    let target = MachineProxy::new(
+    let target = MachineProxy::fixture(
         Routes::new(EchoService {
             identity: Some(
                 machine
@@ -165,6 +166,7 @@ fn start_target(
         machine.id,
         remote_port,
         None,
+        &[],
     );
     let (shutdown, shutdown_rx) = oneshot::channel();
     let server = tokio::spawn(Server::builder().serve_with_incoming_shutdown(
@@ -185,10 +187,10 @@ async fn wait_for_machines<'a>(
         .collect::<Vec<_>>();
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            let visible = store.machines().await.unwrap().observations;
+            let visible = store.raw_profiles().await.unwrap();
             if expected
                 .iter()
-                .all(|id| visible.iter().any(|machine| &machine.id == id))
+                .all(|id| visible.observations.iter().any(|machine| &machine.id == id))
             {
                 return;
             }
@@ -221,6 +223,7 @@ fn machine(id: char, name: &str, _address: &str) -> Machine {
             .parse()
             .unwrap(),
         public_key: WireGuardPublicKey([id as u8; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([id as u8; 32]),
         public_ip: None,
         advertised_endpoints: Vec::new(),
         runtime: Default::default(),

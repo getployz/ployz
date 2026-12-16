@@ -1076,44 +1076,24 @@ impl SwitchGuard {
 }
 
 impl LocalMachine {
-    /// The Machine this one accepts whose management address is `address`. Volume sends
-    /// and pulls go only to and from one, so a Mirror holds only data another Machine of
-    /// this Cluster sent.
-    ///
-    /// # Errors
-    /// Returns a store error when the Machines cannot be read.
-    pub async fn machine_at(
+    /// The assigned Machine at this address, if unambiguous.
+    #[must_use]
+    pub fn machine_at(
         &self,
         address: &ployz_core::ManagementAddress,
-    ) -> Result<Option<ployz_core::MachineId>, Error> {
-        let replicated = self.replicated()?;
-        if let Some(hint) = self.record().pin_hint_at(address)
-            && let Some(member) = replicated.pinned_row(&hint).await?
-            && member.management_address() == *address
-        {
-            replicated.refresh_removed_members().await?;
-            if replicated.trusts_member(&member) {
-                return Ok(Some(member.id));
-            }
-        }
-        let machines = replicated.machines().await?;
-        Ok(machines
-            .observations
-            .into_iter()
-            .find(|machine| machine.management_address() == *address)
-            .map(|machine| machine.id))
+    ) -> Option<ployz_core::MachineId> {
+        self.record().member_at(address).map(|member| member.id)
     }
 
     /// Refuse a pull whose source is not [`Self::machine_at`] a Machine this one accepts.
     ///
     /// # Errors
-    /// Returns [`Error::DeployRefused`] for any other address, and a store error when the
-    /// Machines cannot be read.
-    pub(crate) async fn admit_pull_source(
+    /// Returns [`Error::DeployRefused`] for any other address.
+    pub(crate) fn admit_pull_source(
         &self,
         from: &ployz_core::ManagementAddress,
     ) -> Result<(), Error> {
-        if self.machine_at(from).await?.is_some() {
+        if self.machine_at(from).is_some() {
             return Ok(());
         }
         tracing::warn!(
@@ -2608,7 +2588,7 @@ impl LocalMachine {
                         }
                         match identity.reserved() {
                             Some(ReservedKind::Router) => {
-                                let network = Box::pin(self.cluster_network()).await?;
+                                let network = self.cluster_network()?;
                                 admit_router(namespace, spec, network)?;
                             }
                             Some(_) => admit_door(namespace, spec)?,

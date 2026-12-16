@@ -18,33 +18,49 @@ fn routing_resolves_visible_targets_without_repairing_ambiguity() {
     let first = machine('2', "duplicate", 2);
     let second = machine('3', "duplicate", 3);
     let collision = machine('4', first.id.as_str(), 4);
+    let active = std::slice::from_ref(&first);
+    assert_eq!(
+        resolve_route(&RoutingRequest::One(target("duplicate")), active, [&second]),
+        Err(TargetResolutionError::Ambiguous {
+            selector: target("duplicate"),
+            matches: vec![first.id, second.id],
+        })
+    );
+    let excluded = target(second.id.as_str());
+    assert_eq!(
+        resolve_route(&RoutingRequest::One(excluded.clone()), active, [&second]),
+        Err(TargetResolutionError::NotFound(vec![excluded]))
+    );
     let visible = vec![local, first.clone(), second.clone(), collision];
 
     assert_eq!(
-        resolve_route(&RoutingRequest::Local, &visible).unwrap(),
+        resolve_route(&RoutingRequest::Local, &visible, []).unwrap(),
         ProxyRoute::Local
     );
     assert_eq!(
-        resolve_route(&RoutingRequest::One(target("duplicate")), &visible),
+        resolve_route(&RoutingRequest::One(target("duplicate")), &visible, []),
         Err(TargetResolutionError::Ambiguous {
             selector: target("duplicate"),
             matches: vec![first.id, second.id],
         })
     );
 
-    let ProxyRoute::One(shared_namespace) =
-        resolve_route(&RoutingRequest::One(target(first.id.as_str())), &visible).unwrap()
-    else {
+    let ProxyRoute::One(shared_namespace) = resolve_route(
+        &RoutingRequest::One(target(first.id.as_str())),
+        &visible,
+        [],
+    )
+    .unwrap() else {
         panic!("expected the exact Machine ID")
     };
     assert_eq!(shared_namespace, RouteTarget::from(&first));
 
     assert_eq!(
-        resolve_route(&RoutingRequest::One(target("missing")), &visible),
+        resolve_route(&RoutingRequest::One(target("missing")), &visible, []),
         Err(TargetResolutionError::NotFound(vec![target("missing")]))
     );
     assert_eq!(
-        resolve_route(&RoutingRequest::One(target("all")), &visible),
+        resolve_route(&RoutingRequest::One(target("all")), &visible, []),
         Err(TargetResolutionError::NotFound(vec![target("all")]))
     );
     assert!(MachineTarget::parse("*").is_err());
@@ -80,16 +96,17 @@ fn an_unknown_server_is_not_found_only_when_members_are_visible() {
 }
 
 #[tokio::test]
-async fn one_to_one_forwards_unknown_bytes_unchanged() {
+async fn forwarding_preserves_unknown_bytes_until_the_target_is_removed() {
     let listener = TcpListener::bind("[::1]:0").await.unwrap();
     let remote_port = listener.local_addr().unwrap().port();
     let (shutdown, shutdown_rx) = oneshot::channel();
-    let remote_machine = machine('2', "remote", 2);
-    let target_proxy = MachineProxy::new(
+    let remote = machine('2', "remote", 2);
+    let target_proxy = MachineProxy::fixture(
         Routes::new(EchoService::default()),
-        remote_machine.id,
+        remote.id,
         remote_port,
         None,
+        &[],
     );
     let server = tokio::spawn(Server::builder().serve_with_incoming_shutdown(
         target_proxy,
@@ -97,34 +114,92 @@ async fn one_to_one_forwards_unknown_bytes_unchanged() {
         async { _ = shutdown_rx.await },
     ));
 
-    let local = machine('1', "local", 1);
-    let remote = remote_machine;
-    let proxy = MachineProxy::new(
-        Routes::new(EchoService::default()),
-        local.id,
-        remote_port,
-        None,
-    );
+    let dir = tempfile::tempdir().unwrap();
+    let store = ployzd_core::machine::test_support::founder(dir.path(), "entry");
+    let owner = ployzd_core::machine::RecordOwner::spawn(store).unwrap();
+    let proxy = crate::machine_api::MachineApi::builder(owner.clone())
+        .build()
+        .proxy;
     proxy.insert_backend(
-        remote.management_address(),
+        (&remote).into(),
         tonic::transport::Endpoint::from_shared(format!("http://[::1]:{remote_port}"))
             .unwrap()
             .connect_lazy(),
     );
     let opaque = br#"{\"future_field\":{\"raw\":[0,255]}}"#;
     let framed = ployz_core::encode_grpc_frame(opaque);
-    let request = http::Request::builder()
-        .uri("/ployz.rpc.v2.MachineRpc/Inspect")
-        .header("content-type", "application/grpc")
-        .header("machine", remote.name.as_str())
-        .body(Body::new(Full::new(Bytes::from(framed.clone()))))
-        .unwrap();
+    let request = |selector: &str| {
+        http::Request::builder()
+            .uri("/ployz.rpc.v2.MachineRpc/Inspect")
+            .header("content-type", "application/grpc")
+            .header("machine", selector)
+            .body(Body::new(Full::new(Bytes::from(framed.clone()))))
+            .unwrap()
+    };
 
-    let response = proxy.dispatch_with_snapshot(request, &[remote]).await;
+    let visible = std::slice::from_ref(&remote);
+    let stale = proxy
+        .dispatch_with_snapshot(request(remote.id.as_str()), visible)
+        .await;
     assert_eq!(
-        response.into_body().collect().await.unwrap().to_bytes(),
-        framed
+        tonic::Status::from_header_map(stale.headers()).map(|status| status.code()),
+        Some(tonic::Code::Unavailable)
     );
+    let member = (&remote).into();
+    owner
+        .mutate(move |store| store.trust_members(vec![member]))
+        .await
+        .unwrap()
+        .unwrap();
+    for snapshot in [visible, &[], visible] {
+        let response = proxy
+            .dispatch_with_snapshot(request(remote.name.as_str()), snapshot)
+            .await;
+        if snapshot.is_empty() {
+            assert_eq!(
+                tonic::Status::from_header_map(response.headers())
+                    .unwrap()
+                    .code(),
+                tonic::Code::InvalidArgument
+            );
+        } else {
+            assert_eq!(
+                response.into_body().collect().await.unwrap().to_bytes(),
+                framed
+            );
+        }
+    }
+
+    owner
+        .mutate(move |store| {
+            store.remove_members(&[ployz_core::RemovedMember {
+                id: remote.id,
+                public_key: Some(remote.public_key),
+            }])
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let mut renamed = machine('3', "renamed", 3);
+    renamed.public_key = remote.public_key;
+    let mut rekeyed = remote.clone();
+    rekeyed.public_key = WireGuardPublicKey([4; 32]);
+    for (selector, row) in [
+        (remote.id.as_str(), &remote),
+        (remote.name.as_str(), &remote),
+        (renamed.name.as_str(), &renamed),
+        (rekeyed.id.as_str(), &rekeyed),
+    ] {
+        let response = proxy
+            .dispatch_with_snapshot(request(selector), std::slice::from_ref(row))
+            .await;
+        assert_eq!(
+            tonic::Status::from_header_map(response.headers())
+                .unwrap()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
+    }
 
     let _ = shutdown.send(());
     server.await.unwrap().unwrap();
@@ -136,11 +211,12 @@ async fn forwarding_keeps_the_cloud_routed_and_operator_marks() {
     let remote_port = listener.local_addr().unwrap().port();
     let (shutdown, shutdown_rx) = oneshot::channel();
     let remote = machine('2', "remote", 2);
-    let target_proxy = MachineProxy::new(
+    let target_proxy = MachineProxy::fixture(
         Routes::new(EchoService::default()),
         remote.id,
         remote_port,
         None,
+        &[],
     );
     let server = tokio::spawn(Server::builder().serve_with_incoming_shutdown(
         target_proxy,
@@ -148,14 +224,15 @@ async fn forwarding_keeps_the_cloud_routed_and_operator_marks() {
         async { _ = shutdown_rx.await },
     ));
     let local = machine('1', "local", 1);
-    let proxy = MachineProxy::new(
+    let proxy = MachineProxy::fixture(
         Routes::new(EchoService::default()),
         local.id,
         remote_port,
         None,
+        &[&remote],
     );
     proxy.insert_backend(
-        remote.management_address(),
+        (&remote).into(),
         tonic::transport::Endpoint::from_shared(format!("http://[::1]:{remote_port}"))
             .unwrap()
             .connect_lazy(),
@@ -276,9 +353,15 @@ async fn a_target_s_own_router_marks_never_reach_the_caller() {
     ));
     let local = machine('1', "local", 1);
     let remote = machine('2', "remote", 2);
-    let proxy = MachineProxy::new(Routes::new(EchoService::default()), local.id, port, None);
+    let proxy = MachineProxy::fixture(
+        Routes::new(EchoService::default()),
+        local.id,
+        port,
+        None,
+        &[&remote],
+    );
     proxy.insert_backend(
-        remote.management_address(),
+        (&remote).into(),
         tonic::transport::Endpoint::from_shared(format!("http://[::1]:{port}"))
             .unwrap()
             .connect_lazy(),
@@ -359,9 +442,15 @@ fn mark(headers: &mut http::HeaderMap) {
 async fn routed_failure(port: u16, grpc_timeout: Option<&str>) -> tonic::Status {
     let local = machine('1', "local", 1);
     let remote = machine('2', "remote", 2);
-    let proxy = MachineProxy::new(Routes::new(EchoService::default()), local.id, port, None);
+    let proxy = MachineProxy::fixture(
+        Routes::new(EchoService::default()),
+        local.id,
+        port,
+        None,
+        &[&remote],
+    );
     proxy.insert_backend(
-        remote.management_address(),
+        (&remote).into(),
         tonic::transport::Endpoint::from_shared(format!("http://[::1]:{port}"))
             .unwrap()
             .connect_lazy(),
@@ -415,6 +504,7 @@ fn machine(id: char, name: &str, subnet: u8) -> Machine {
         name: MachineName::parse(name).unwrap(),
         subnet: format!("10.210.{subnet}.0/24").parse().unwrap(),
         public_key: WireGuardPublicKey([subnet; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([subnet; 32]),
         public_ip: None,
         advertised_endpoints: Vec::new(),
         runtime: Default::default(),
@@ -428,7 +518,8 @@ async fn legacy_selectors_are_refused_before_dispatch() {
     use tonic::codegen::Service;
 
     let local = machine('1', "local", 1);
-    let mut proxy = MachineProxy::new(Routes::new(EchoService::default()), local.id, 1, None);
+    let mut proxy =
+        MachineProxy::fixture(Routes::new(EchoService::default()), local.id, 1, None, &[]);
     for (method, header, value) in [
         ("SetDevice", "machines", "*"),
         ("Build", "machines", ""),
@@ -470,7 +561,7 @@ async fn an_operator_is_refused_the_route_no_statement_admits_and_nothing_else()
     assert_eq!(outright, [ployz_core::BUILD_CAPABILITY]);
 
     let local = machine('1', "local", 1);
-    let proxy = MachineProxy::new(Routes::new(EchoService::default()), local.id, 1, None);
+    let proxy = MachineProxy::fixture(Routes::new(EchoService::default()), local.id, 1, None, &[]);
     let call = |path: &str, operator: bool| {
         let request = http::Request::builder()
             .uri(path)
@@ -546,7 +637,7 @@ async fn an_operator_is_refused_the_route_no_statement_admits_and_nothing_else()
 }
 
 #[tokio::test]
-async fn routing_reads_the_store_only_for_a_target_the_machines_view_lacks() {
+async fn routing_finds_a_new_assignment_by_id_even_when_profiles_are_offline() {
     use std::sync::Arc;
 
     use tonic::codegen::Service;
@@ -558,6 +649,7 @@ async fn routing_reads_the_store_only_for_a_target_the_machines_view_lacks() {
     let local = machine('1', "local", 1);
     let named_as_local_id = machine('2', local.id.as_str(), 2);
     let hex_named = machine('3', &"a".repeat(32), 3);
+    let joined = machine('4', "joined-since", 4);
     let silent_store = ReplicatedStore::new(
         ApiClient::new(
             std::net::TcpListener::bind("127.0.0.1:0")
@@ -568,11 +660,12 @@ async fn routing_reads_the_store_only_for_a_target_the_machines_view_lacks() {
         )
         .unwrap(),
     );
-    let mut proxy = MachineProxy::new(
+    let mut proxy = MachineProxy::fixture(
         Routes::new(EchoService::default()),
         local.id,
         1,
         Some(silent_store),
+        &[&named_as_local_id, &hex_named, &joined],
     )
     .with_machines(MachineView::fixed(Some(Arc::new(ViewedMachines::new(
         ReplicatedObservations {
@@ -598,14 +691,20 @@ async fn routing_reads_the_store_only_for_a_target_the_machines_view_lacks() {
         framed
     );
 
-    let (request, _) = call("joined-since");
+    let (request, _) = call("unassigned");
     let response = proxy.call(request).await.unwrap();
     assert_eq!(
         tonic::Status::from_header_map(response.headers())
             .unwrap()
             .code(),
-        tonic::Code::Unavailable
+        tonic::Code::NotFound
     );
+
+    let route = proxy
+        .route(&RoutingRequest::One(target(joined.id.as_str())))
+        .await
+        .unwrap();
+    assert!(matches!(route, ProxyRoute::One(target) if target.peer == (&joined).into()));
 
     for (selector, machine) in [
         (local.id.as_str(), &local),
@@ -627,6 +726,131 @@ async fn routing_reads_the_store_only_for_a_target_the_machines_view_lacks() {
             .await
             .unwrap_err()
             .code(),
-        tonic::Code::Unavailable
+        tonic::Code::NotFound
     );
+}
+
+#[tokio::test]
+async fn removal_ends_held_mesh_calls_and_refuses_reconnects() {
+    use crate::machine_api::mesh::{MeshIo, Records, channel as mesh_channel};
+    use http_body_util::StreamBody;
+    use std::{net::IpAddr, sync::Arc, time::Duration};
+    use tokio::sync::{mpsc, watch};
+    use tokio_stream::{StreamExt, wrappers::ReceiverStream};
+    use tonic::transport::{Channel, Endpoint};
+    use tower::ServiceExt;
+
+    async fn incoming(peer: &Machine, records: Records) -> Channel {
+        let listener = TcpListener::bind("[::1]:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let source = IpAddr::V6(peer.management_address().0);
+        let incoming = TcpListenerStream::new(listener).map(move |stream| {
+            stream.map(|stream| MeshIo::incoming(stream, source, records.clone()))
+        });
+        tokio::spawn(Server::builder().serve_with_incoming(EchoService::default(), incoming));
+        Endpoint::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect_lazy()
+    }
+
+    async fn call(
+        channel: Channel,
+    ) -> Result<(mpsc::Sender<Bytes>, Body), tonic::transport::Error> {
+        let (send, receive) = mpsc::channel(1);
+        let frames = ReceiverStream::new(receive)
+            .map(|data| Ok::<_, std::convert::Infallible>(http_body::Frame::data(data)));
+        let request = http::Request::builder()
+            .uri("/ployz.rpc.v2.MachineRpc/Exec")
+            .header("content-type", "application/grpc")
+            .body(Body::new(StreamBody::new(frames)))
+            .unwrap();
+        let frame = Bytes::from(encode_grpc_frame(b"before"));
+        send.send(frame.clone()).await.unwrap();
+        let mut body = channel.oneshot(request).await?.into_body();
+        assert_eq!(
+            body.frame().await.unwrap().unwrap().into_data().unwrap(),
+            frame
+        );
+        Ok((send, body))
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = ployzd_core::machine::test_support::founder(dir.path(), "entry");
+    let removed = machine('2', "removed", 2);
+    let other = machine('3', "other", 3);
+    let outgoing = machine('4', "keyless", 4);
+    store
+        .trust_members(vec![(&removed).into(), (&other).into(), (&outgoing).into()])
+        .unwrap();
+    let (publish, records) = watch::channel(Arc::new(store.record().clone()));
+    let listener = TcpListener::bind("[::1]:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(
+        Server::builder()
+            .serve_with_incoming(EchoService::default(), TcpListenerStream::new(listener)),
+    );
+    let channel = mesh_channel((&outgoing).into(), address, records.clone()).unwrap();
+    let (_sender, mut sent) = call(channel).await.unwrap();
+    let (_held, mut received) = call(incoming(&removed, records.clone()).await)
+        .await
+        .unwrap();
+    let (control, mut alive) = call(incoming(&other, records.clone()).await).await.unwrap();
+
+    // Publish both before the single-threaded executor can wake either connection.
+    for (id, public_key) in [(removed.id, Some(removed.public_key)), (outgoing.id, None)] {
+        store
+            .remove_members(&[ployz_core::RemovedMember { id, public_key }])
+            .unwrap();
+        publish.send_replace(Arc::new(store.record().clone()));
+    }
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        for body in [&mut received, &mut sent] {
+            assert!(matches!(body.frame().await, None | Some(Err(_))));
+        }
+        assert!(
+            call(incoming(&removed, records.clone()).await)
+                .await
+                .is_err()
+        );
+        let frame = Bytes::from(encode_grpc_frame(b"after"));
+        control.send(frame.clone()).await.unwrap();
+        assert_eq!(
+            alive.frame().await.unwrap().unwrap().into_data().unwrap(),
+            frame
+        );
+    })
+    .await
+    .unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = ployzd_core::machine::test_support::founder(dir.path(), "entry");
+    let mut record = store.record().clone();
+    let own = record.machine().unwrap().clone();
+    record.set_assignments_for_test(vec![own.clone(), other.clone(), outgoing.clone()]);
+    publish.send_replace(Arc::new(record.clone()));
+    let channel = mesh_channel((&outgoing).into(), address, records.clone()).unwrap();
+    let (_sender, mut sent) = call(channel.clone()).await.unwrap();
+    let (_held, mut received) = call(incoming(&outgoing, records.clone()).await)
+        .await
+        .unwrap();
+    record.set_assignments_for_test(vec![own, other.clone()]);
+    publish.send_replace(Arc::new(record.clone()));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        for body in [&mut received, &mut sent] {
+            assert!(matches!(body.frame().await, None | Some(Err(_))));
+        }
+        assert!(call(channel).await.is_err());
+        assert!(
+            call(incoming(&outgoing, records.clone()).await)
+                .await
+                .is_err()
+        );
+        let (_held, mut unaffected) = call(incoming(&other, records.clone()).await).await.unwrap();
+        record.set_assignments_for_test(vec![]);
+        publish.send_replace(Arc::new(record));
+        assert!(matches!(unaffected.frame().await, None | Some(Err(_))));
+    })
+    .await
+    .unwrap();
 }

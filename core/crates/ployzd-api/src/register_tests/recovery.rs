@@ -70,6 +70,7 @@ async fn seeded(
             },
         )
         .unwrap();
+    store.trust_members(Vec::new()).unwrap();
     replicated
         .publish_local_machine(store.record().machine().unwrap())
         .await
@@ -145,7 +146,10 @@ async fn the_published_row_follows_what_the_machine_holds_of_the_sealing_key() {
         awaiting(key.public_key(), Some(back_up(&key, &code))).await;
     let id = local.owner().record().id();
     let shutdown = tokio_util::sync::CancellationToken::new();
-    let view = ployzd_core::corrosion::MachineView::start(replicated.clone(), shutdown.clone());
+    let view = ployzd_core::corrosion::MachineView::start(
+        local.replicated().unwrap().clone(),
+        shutdown.clone(),
+    );
     let publisher = tokio::spawn(ployzd_core::corrosion::run_machine_publisher(
         Some((replicated.clone(), view.clone())),
         local.owner().clone(),
@@ -347,6 +351,19 @@ async fn install_refuses_to_publish_a_held_key_on_a_seeded_founder_before_its_aw
     let other_key = other.public_key();
     SealingKey::set(&dir, Some(&other)).unwrap();
     let founder = local.owner().record().machine().unwrap().clone();
+    let _waypost = ployzd_core::machine::waypost::serve_test_directory(local.owner());
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let watcher = tokio::spawn(local.clone().watch_directory(shutdown.clone()));
+    let mut records = local.owner().watch();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        records.wait_for(|record| record.accepts_machine(&founder)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    shutdown.cancel();
+    watcher.await.unwrap();
     let sealed = local
         .share_sealing_key(ShareSealingKeyRequest {
             join_approval: Some(approve_recipient(&local, &founder).await),

@@ -13,14 +13,14 @@ use ployz_core::{
     MachineId, MachineNow, MachineUpdate, MachineUpdateError, ManagementClientLabel,
     OBSERVE_DIR_NAME, PREPARE_DIR_NAME, PinnedAddresses, PublicIpUpdate, RecoverySeed, Registered,
     Retired, SelectedEndpoint, apply_machine_update,
-    authority::{KeyRef, SigningPublicKey},
+    authority::{KeyRef, Member, SigningPublicKey},
 };
 use reqwest::Url;
 use thiserror::Error;
 
 use super::{
     FoundingCluster, KeyChangeHeld, LiveSlot, LocalMachineBody, LocalMachineRecord,
-    ManagementClientSlot, ParticipationOrigin, RecordedEnrollment, RemovedMember,
+    ManagementClientSlot, ParticipationOrigin, RemovedMember, RosterIdentity,
 };
 use crate::management::ManagementSecret;
 use crate::network::{DiscoveredNetwork, WireGuardPrivateKey, allocate_machine_subnet};
@@ -67,7 +67,7 @@ pub struct Installation {
     removed: Removed,
     wireguard_mtu: Option<u32>,
     pinned: PinnedAddresses,
-    enrollment: RecordedEnrollment,
+    enrollment: EnrollRequest,
 }
 
 /// The keys and Members a joiner's admitting Machine had removed, which the joiner holds
@@ -84,11 +84,9 @@ struct Removed {
 enum Installing {
     /// It founds the Cluster, so it participates at once.
     Founding(FoundingCluster),
-    /// It joins through the peers its approval names, which it pins as Members, and the
-    /// ones it `learned` from its admitting Machine's answer.
+    /// Only the signed approval provides first-contact anchors.
     Joining {
-        bootstrap: Vec<Machine>,
-        learned: Vec<Machine>,
+        roster: RosterIdentity,
         min_store_version: std::collections::BTreeMap<String, i64>,
     },
 }
@@ -244,6 +242,16 @@ impl LocalMachineStore {
     ///
     /// Refuses an incompatible record or a directory a fresh Machine cannot claim.
     pub fn check_data_dir(data_dir: &Path) -> Result<Option<LocalMachineRecord>, StoreError> {
+        let record = Self::committed_record(data_dir)?;
+        if record.is_none() {
+            claim_data_dir(data_dir)?;
+        }
+        Ok(record)
+    }
+
+    pub(crate) fn committed_record(
+        data_dir: &Path,
+    ) -> Result<Option<LocalMachineRecord>, StoreError> {
         validate_data_dir(data_dir)?;
         if data_dir.is_symlink() {
             validate_data_dir(&fs::canonicalize(data_dir)?)?;
@@ -254,10 +262,7 @@ impl LocalMachineStore {
             .open(path(data_dir));
         let mut file = match file {
             Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                claim_data_dir(data_dir)?;
-                return Ok(None);
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
         let meta = file.metadata()?;
@@ -311,12 +316,13 @@ impl LocalMachineStore {
             Some(record) => record,
             None => {
                 clear_temporary(&data_dir)?;
-                let record = LocalMachineRecord::fresh(
+                let record = LocalMachineRecord::parse(
                     LocalMachineBody::Uninitialized {
                         id: MachineId::random(),
                     },
                     WireGuardPrivateKey::generate(),
-                );
+                    super::WaypostSecret(iroh::SecretKey::generate().to_bytes()),
+                )?;
                 save(&data_dir, &record)?;
                 record
             }
@@ -335,7 +341,10 @@ impl LocalMachineStore {
             return Ok(Opened::Resetting(InterruptedReset(store)));
         }
         store.spend_first_key_if_enrolled()?;
-        store.refresh_runtime()?;
+        if let Some(directory) = store.record.read_directory(&data_dir)? {
+            store.replace_directory(&directory)?;
+        }
+        store.refresh_on_open()?;
         Ok(Opened::Ready(store))
     }
 
@@ -378,9 +387,20 @@ impl LocalMachineStore {
         &self.data_dir
     }
 
-    fn refresh_runtime(&mut self) -> Result<(), StoreError> {
+    pub(super) fn replace_directory(
+        &mut self,
+        directory: &waypost::Directory,
+    ) -> Result<(), StoreError> {
+        if self.record.phase() == LocalMachinePhase::Resetting {
+            return Err(StoreError::AlreadyResetting);
+        }
+        self.commit_if_changed(|record| record.apply_directory(directory))
+    }
+
+    fn refresh_on_open(&mut self) -> Result<(), StoreError> {
         let runtime = crate::host_facts::local_runtime_blocking(&self.data_dir);
         self.commit_if_changed(|record| {
+            record.merge_removals(&[]);
             if let LocalMachineBody::Joining { machine, .. }
             | LocalMachineBody::Participating { machine, .. } = &mut record.body
             {
@@ -479,12 +499,7 @@ impl LocalMachineStore {
         first_key: Option<&FirstKey>,
         now: ployz_core::authority::Timestamp,
     ) -> Result<EnrollPlan<Installation>, StoreError> {
-        if self
-            .record
-            .enrollment
-            .as_ref()
-            .is_some_and(|enrolled| *enrolled == RecordedEnrollment::from(request.clone()))
-        {
+        if self.record.enrollment.as_ref() == Some(&request) {
             return Ok(match (self.record.phase(), self.record.machine()) {
                 (LocalMachinePhase::Joining | LocalMachinePhase::Participating, Some(machine)) => {
                     EnrollPlan::Replay(machine.clone())
@@ -492,7 +507,7 @@ impl LocalMachineStore {
                 _ => EnrollPlan::Conflict(self.record.now()),
             });
         }
-        let enrollment = RecordedEnrollment::from(request.clone());
+        let enrollment = request.clone();
         let EnrollRequest {
             role,
             wireguard_mtu,
@@ -531,6 +546,18 @@ impl LocalMachineStore {
                 return Err(StoreError::RecoveryWithoutFounding);
             }
             EnrollAs::Member { registration, pin } => {
+                // After publication Cloud returns the assignment without its capsule.
+                // Replay the installed join even if the snapshot's versions advanced.
+                let assigned = &registration.assigned_machine;
+                if let LocalMachineBody::Joining { machine, .. } = &self.record.body
+                    && registration.sealing_key.is_none()
+                    && machine.join_approval.is_some()
+                    && machine.join_approval == assigned.join_approval
+                    && Member::from(machine) == Member::from(assigned)
+                    && self.record.wireguard_mtu == wireguard_mtu
+                {
+                    return Ok(EnrollPlan::Replay(machine.clone()));
+                }
                 self.member(registration, pin, first_key, now)?
             }
         };
@@ -575,6 +602,7 @@ impl LocalMachineStore {
                 StoreError::InvalidNetwork(ployz_core::error_chain::inline(&error))
             })?,
             public_key: self.record.wireguard_private_key.public_key(),
+            waypost_key: self.record.waypost_key(),
             public_ip,
             advertised_endpoints,
             runtime: crate::host_facts::local_runtime_blocking(&self.data_dir),
@@ -606,7 +634,6 @@ impl LocalMachineStore {
     ) -> Result<Enrolled, StoreError> {
         let Registered {
             assigned_machine: mut machine,
-            mut visible_peers,
             target_versions,
             sealing_key,
             devices: _,
@@ -616,10 +643,9 @@ impl LocalMachineStore {
         if self.record.id() != machine.id {
             return Err(StoreError::IdentityMismatch);
         }
-        if visible_peers.is_empty() {
-            return Err(StoreError::MissingPeers);
-        }
-        if self.record.wireguard_private_key.public_key() != machine.public_key {
+        if self.record.wireguard_private_key.public_key() != machine.public_key
+            || self.record.waypost_key() != machine.waypost_key
+        {
             return Err(StoreError::KeyMismatch);
         }
         if machine.advertised_endpoints.is_empty() {
@@ -666,45 +692,18 @@ impl LocalMachineStore {
                 ployz_core::authority::PasskeyApprover::Unknown
             }
         };
+        let roster = RosterIdentity {
+            root: trust.roster_root,
+            network: body.network,
+        };
         let (keys, removed) = sealed_trust(trust, approved_by)?;
-        let offered = std::mem::take(&mut visible_peers);
-        visible_peers = body
-            .bootstrap
-            .iter()
-            .map(|allocation| Machine {
-                join_approval: None,
-                id: allocation.id,
-                name: allocation.name.clone(),
-                subnet: allocation.subnet,
-                public_key: allocation.public_key,
-                public_ip: allocation.public_ip,
-                advertised_endpoints: allocation.advertised_endpoints.clone(),
-                labels: allocation.policy.labels.clone(),
-                accepts_builds: allocation.policy.accepts_builds,
-                accepts_services: allocation.policy.accepts_services,
-                accepts_ingress: allocation.policy.accepts_ingress,
-                runtime: Default::default(),
-                build_concurrency: None,
-            })
-            .collect();
-        if visible_peers.is_empty() {
-            return Err(StoreError::MissingPeers);
-        }
-        let learned = learned_peers(
-            offered,
-            &visible_peers,
-            &machine,
-            &keys,
-            &removed.members,
-            sealing_key.public_key(),
-        );
+        super::check_contacts(&machine, &body)?;
         machine.join_approval = Some(approval);
         machine.runtime = crate::host_facts::local_runtime_blocking(&self.data_dir);
         Ok(Enrolled {
             machine,
             installing: Installing::Joining {
-                bootstrap: visible_peers,
-                learned,
+                roster,
                 min_store_version: target_versions,
             },
             sealing_key: Some(sealing_key),
@@ -738,34 +737,22 @@ impl LocalMachineStore {
         }
         self.set_sealing_key(installation.sealing_key.as_ref())?;
         self.commit(|installed| {
-            let (body, pinned) = match installation.installing {
-                Installing::Founding(cluster) => (
-                    LocalMachineBody::Participating {
-                        machine: installation.machine,
-                        origin: ParticipationOrigin::Founder { cluster },
-                    },
-                    Vec::new(),
-                ),
+            installed.body = match installation.installing {
+                Installing::Founding(cluster) => LocalMachineBody::Participating {
+                    machine: installation.machine,
+                    origin: ParticipationOrigin::Founder { cluster },
+                },
                 Installing::Joining {
-                    bootstrap,
-                    learned,
+                    roster,
                     min_store_version,
-                } => (
-                    LocalMachineBody::Joining {
-                        machine: installation.machine,
-                        bootstrap: bootstrap.iter().cloned().chain(learned).collect(),
-                        min_store_version,
-                        awaits_restrictions: true,
-                    },
-                    bootstrap.iter().map(Into::into).collect(),
-                ),
+                } => LocalMachineBody::Joining {
+                    roster,
+                    machine: installation.machine,
+                    min_store_version,
+                    awaits_restrictions: true,
+                },
             };
-            installed.body = body;
-            installed.filters_peers = true;
             let joins = installed.phase() == LocalMachinePhase::Joining;
-            // Only the peers the approval names are pinned; a learned peer stays a peer for
-            // as long as its own approval admits it.
-            installed.trusted_machines = pinned;
             installed.membership_cluster = installation
                 .sealing_key
                 .as_ref()
@@ -790,11 +777,7 @@ impl LocalMachineStore {
                     installed.removed_grants.push(key);
                 }
             }
-            for member in installation.removed.members {
-                if !installed.removed_members.contains(&member) {
-                    installed.removed_members.push(member);
-                }
-            }
+            installed.merge_removals(&installation.removed.members);
             installed
                 .management_clients
                 .extend(installation.keys.devices().map(|key| {
@@ -811,7 +794,7 @@ impl LocalMachineStore {
 
     pub(crate) fn set_sealing_key(&mut self, key: Option<&SealingKey>) -> io::Result<()> {
         SealingKey::set(&self.data_dir, key)?;
-        if self.record.filters_peers && self.record.membership_cluster.is_none() {
+        if self.record.cluster_machine().is_some() && self.record.membership_cluster.is_none() {
             self.commit::<_, StoreError>(|record| {
                 record.membership_cluster = key.map(SealingKey::public_key);
                 Ok(())
@@ -898,45 +881,11 @@ impl LocalMachineStore {
         }
     }
 
-    /// Take, while this Machine joins, the Members a resent enrollment's answer lists that
-    /// it doesn't peer with yet and admits by their own signed join approvals, as peers it
-    /// catches up through. Answers whether any was new, so the daemon restarts onto them.
-    ///
-    /// # Errors
-    /// Returns a storage error if the updated record cannot be saved atomically.
-    pub fn learn_peers(&mut self, offered: Vec<Machine>) -> Result<bool, StoreError> {
-        let LocalMachineBody::Joining {
-            machine, bootstrap, ..
-        } = &self.record.body
-        else {
-            return Ok(false);
-        };
-        let new: Vec<Machine> = offered
-            .into_iter()
-            .filter(|peer| {
-                peer.id != machine.id
-                    && !bootstrap.iter().any(|known| known.id == peer.id)
-                    && !self.record.removes_member(peer.id, Some(peer.public_key))
-                    && peer.admitted_by(&self.record.trusted_keys(), self.record.membership_cluster)
-            })
-            .collect();
-        if new.is_empty() {
-            return Ok(false);
-        }
-        self.commit(|record| {
-            if let LocalMachineBody::Joining { bootstrap, .. } = &mut record.body {
-                bootstrap.extend(new);
-            }
-            Ok::<_, StoreError>(())
-        })?;
-        Ok(true)
-    }
-
     pub fn complete_catch_up(&mut self) -> Result<(), StoreError> {
         self.commit(|record| {
             let LocalMachineBody::Joining {
+                roster,
                 machine,
-                bootstrap,
                 awaits_restrictions,
                 ..
             } = record.body.clone()
@@ -946,9 +895,12 @@ impl LocalMachineStore {
             if awaits_restrictions {
                 return Err(StoreError::JoinRestrictionsPending);
             }
+            if !record.accepts_machine(&machine) {
+                return Err(StoreError::JoinAssignmentPending);
+            }
             record.body = LocalMachineBody::Participating {
                 machine,
-                origin: ParticipationOrigin::Join { bootstrap },
+                origin: ParticipationOrigin::Join { roster },
             };
             Ok(())
         })
@@ -1011,11 +963,7 @@ impl LocalMachineStore {
                     }
                 }
             }
-            for member in &set.removed_members {
-                if !record.removed_members.contains(member) {
-                    record.removed_members.push(*member);
-                }
-            }
+            record.merge_removals(&set.removed_members);
             Ok(())
         })
     }
@@ -1459,25 +1407,7 @@ impl LocalMachineStore {
     /// Returns a storage error if the updated record cannot be saved atomically.
     pub fn remove_members(&mut self, removed: &[RemovedMember]) -> Result<(), StoreError> {
         self.commit_if_changed(|record| {
-            for member in removed {
-                let public_key = member.public_key.or_else(|| {
-                    record
-                        .trusted_machines
-                        .iter()
-                        .find(|trusted| trusted.id == member.id)
-                        .map(|trusted| trusted.public_key)
-                });
-                let member = RemovedMember {
-                    id: member.id,
-                    public_key,
-                };
-                if !record.removed_members.contains(&member) {
-                    record.removed_members.push(member);
-                }
-                record
-                    .trusted_machines
-                    .retain(|trusted| trusted.id != member.id);
-            }
+            record.merge_removals(removed);
             Ok(())
         })
     }
@@ -1493,22 +1423,6 @@ impl LocalMachineStore {
         })
     }
 
-    /// Pin approved members so removing the Device that signed them keeps them peered.
-    ///
-    /// # Errors
-    /// Returns a storage error if the updated record cannot be saved atomically.
-    pub(crate) fn pin_machines(&mut self, machines: &[Machine]) -> Result<(), StoreError> {
-        self.commit_if_changed(|record| {
-            let pinned: Vec<_> = machines
-                .iter()
-                .filter(|machine| record.accepts_machine(machine) && !record.pins_machine(machine))
-                .map(Into::into)
-                .collect();
-            record.trusted_machines.extend(pinned);
-            Ok(())
-        })
-    }
-
     /// Trust `starting` as Members beside those already trusted, and filter peers by them.
     /// A record that did not filter peers trusts exactly `starting` from now on.
     ///
@@ -1519,24 +1433,32 @@ impl LocalMachineStore {
         &mut self,
         starting: Vec<ployz_core::authority::Member>,
     ) -> Result<(), StoreError> {
-        let held_cluster = if self.record.filters_peers {
-            None
-        } else {
-            Some(SealingKey::load(&self.data_dir)?.map(|key| key.public_key()))
-        };
-        self.commit_if_changed(|record| {
-            if let Some(cluster) = held_cluster {
-                record.trusted_machines.clear();
-                record.membership_cluster = cluster;
+        let mut rows = self.record.journal_active.clone();
+        let own = self
+            .record
+            .machine()
+            .cloned()
+            .ok_or(StoreError::NotParticipating)?;
+        if rows.is_empty() {
+            rows.push(own.clone());
+        }
+        for member in starting {
+            if rows
+                .iter()
+                .any(|row| ployz_core::authority::Member::from(row) == member)
+            {
+                continue;
             }
-            record.filters_peers = true;
-            for member in starting {
-                if !record.trusted_machines.contains(&member) {
-                    record.trusted_machines.push(member);
-                }
-            }
-            Ok(())
-        })
+            rows.push(Machine {
+                id: member.id,
+                public_key: member.public_key,
+                waypost_key: member.waypost_key,
+                subnet: member.subnet,
+                ..own.clone()
+            });
+        }
+        self.record.set_assignments_for_test(rows);
+        Ok(())
     }
 
     pub fn complete_reset(&self) -> Result<(), StoreError> {
@@ -1825,30 +1747,6 @@ fn not_first_key(
     }
 }
 
-/// The Members of `offered` a joiner peers with beside its approval's `bootstrap`: each
-/// admitted by its own join approval, signed by a key the joiner trusts for this Cluster,
-/// so whoever relayed the list can't add a Machine of its own.
-fn learned_peers(
-    offered: Vec<Machine>,
-    bootstrap: &[Machine],
-    joiner: &Machine,
-    keys: &ployz_core::authority::TrustedKeys,
-    removed: &[ployz_core::RemovedMember],
-    cluster: ployz_core::SealingPublicKey,
-) -> Vec<Machine> {
-    offered
-        .into_iter()
-        .filter(|peer| {
-            peer.id != joiner.id
-                && !bootstrap.iter().any(|pinned| pinned.id == peer.id)
-                && !removed
-                    .iter()
-                    .any(|gone| gone.id == peer.id || gone.public_key == Some(peer.public_key))
-                && peer.admitted_by(keys, Some(cluster))
-        })
-        .collect()
-}
-
 fn sealed_trust(
     trust: crate::sealing_key::JoinTrust,
     approved_by: ployz_core::authority::PasskeyApprover,
@@ -1865,6 +1763,7 @@ fn sealed_trust(
         removed_keys,
         removed_grants,
         removed_members,
+        ..
     } = trust;
     devices.sort_unstable();
     devices.dedup();
@@ -1975,6 +1874,8 @@ pub enum StoreError {
         "This Server is still waiting for the restrictions its admitting Server answers its join with."
     )]
     JoinRestrictionsPending,
+    #[error("This Server is waiting for its confirmed assignment in Waypost.")]
+    JoinAssignmentPending,
     #[error(transparent)]
     FirstKey(#[from] FirstKeyError),
     #[error("{}", removed_key_text(.0))]
@@ -2073,6 +1974,7 @@ mod plan_enroll_tests {
             name: MachineName::parse("edge").unwrap(),
             subnet: "10.210.1.0/24".parse().unwrap(),
             public_key: WireGuardPublicKey([1; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.1:51820".parse().unwrap())],
             runtime: Default::default(),
@@ -2441,6 +2343,87 @@ mod commit_tests {
 
     fn stored(store: &LocalMachineStore) -> LocalMachineRecord {
         serde_json::from_slice(&fs::read(path(store.data_dir())).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn member_removal_keeps_every_verified_key_across_import_and_restart() {
+        use crate::machine::test_support::{ApprovingCluster, founder};
+        use ployz_core::{
+            JoinRestrictionSet, MachineId, RemovedMember, WireGuardPublicKey, authority::Member,
+        };
+
+        enum Source {
+            Local,
+            Import,
+        }
+        for source in [Source::Local, Source::Import] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut store = founder(dir.path(), "a");
+            let pin = Member::from(&ApprovingCluster::new(1).admitting);
+            let id = pin.id;
+            let fresh = MachineId::random();
+            let first = pin.public_key;
+            let second = WireGuardPublicKey([2; 32]);
+            let other = Member {
+                public_key: second,
+                ..pin.clone()
+            };
+            let alias = Member {
+                id: fresh,
+                ..pin.clone()
+            };
+            store.trust_members(vec![pin, other, alias]).unwrap();
+
+            let keyless = RemovedMember {
+                id,
+                public_key: None,
+            };
+            match source {
+                Source::Local => store.remove_members(&[keyless]).unwrap(),
+                Source::Import => store
+                    .apply_join_restrictions(
+                        &super::KeyChangeHeld::for_test(),
+                        &JoinRestrictionSet {
+                            removed_keys: Vec::new(),
+                            removed_members: vec![keyless],
+                            floors: Default::default(),
+                        },
+                    )
+                    .unwrap(),
+            }
+            for key in [first, second] {
+                assert!(store.record().removes_member(fresh, Some(key)));
+                assert!(
+                    !store
+                        .record()
+                        .assignments()
+                        .iter()
+                        .any(|row| row.public_key == key)
+                );
+            }
+
+            let later = WireGuardPublicKey([3; 32]);
+            store
+                .remove_members(&[RemovedMember {
+                    id,
+                    public_key: Some(later),
+                }])
+                .unwrap();
+            let before = store.record().removed_members().to_vec();
+            store.remove_members(&[keyless]).unwrap();
+            drop(store);
+            let store = LocalMachineStore::open(dir.path()).unwrap();
+            assert_eq!(store.record().removed_members(), before);
+            assert!(store.record().removes_member(id, None));
+            for key in [first, second, later] {
+                assert!(store.record().removes_member(fresh, Some(key)));
+            }
+            assert!(
+                !store
+                    .record()
+                    .removes_member(fresh, Some(WireGuardPublicKey([4; 32])))
+            );
+        }
     }
 
     #[test]

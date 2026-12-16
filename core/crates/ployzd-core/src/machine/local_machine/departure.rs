@@ -12,9 +12,7 @@ use super::{Error, LocalMachine, Scope};
 
 impl LocalMachine {
     /// Forget another Machine: record it here as removed, then delete its replicated row. The
-    /// local record comes first, so once a Forget answers, this Machine refuses the
-    /// Machine's join and its row even before the delete reaches its store. A missing row
-    /// is success.
+    /// local refusal stands if observation cleanup fails. A retry repeats the cleanup.
     ///
     /// # Errors
     ///
@@ -36,20 +34,18 @@ impl LocalMachine {
                     now,
                 });
             }
-            let replicated = local.replicated()?;
-            let public_key = match replicated.machine(request.machine_id.as_str()).await? {
-                Some(row) => Some(row.public_key),
-                None => local.joining_key(request.machine_id).await?,
-            };
             let removed = crate::machine::RemovedMember {
                 id: request.machine_id,
-                public_key,
+                public_key: local.joining_key(request.machine_id).await?,
             };
             local
                 .owner
                 .mutate(move |store| store.remove_members(&[removed]))
                 .await??;
-            replicated.forget_machine(&request.machine_id).await?;
+            local
+                .replicated()?
+                .remove_machine(&request.machine_id)
+                .await?;
             Ok(Forgotten::Forgotten)
         })
         .await

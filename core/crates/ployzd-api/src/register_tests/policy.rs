@@ -11,6 +11,7 @@ async fn registration_publishes_initial_policy_and_join_persists_it() {
     let public_key = joiner_store.record().private_key().public_key();
     let mut identity = request("builder", public_key);
     identity.machine_id = joiner_store.record().id();
+    identity.waypost_key = joiner_store.record().waypost_key();
     let mut wire = serde_json::to_value(identity).unwrap();
     wire.as_object_mut().unwrap().insert(
         "initial_policy".into(),
@@ -35,13 +36,13 @@ async fn registration_publishes_initial_policy_and_join_persists_it() {
     );
     assert!(assigned.accepts_builds);
     assert_eq!(assigned.labels.get("pool").unwrap().as_str(), "build");
-    assert_eq!(
+    assert!(entry.record().assignments().contains(assigned));
+    assert!(
         replicated
-            .machine(assigned.id.as_str())
+            .raw_profile(assigned.id.as_str())
             .await
             .unwrap()
-            .as_ref(),
-        Some(assigned)
+            .is_none()
     );
     let expected = assigned.clone();
     let joiner = LocalMachine::new(RecordOwner::spawn(joiner_store).unwrap())
@@ -73,9 +74,7 @@ async fn registration_publishes_initial_policy_and_join_persists_it() {
     let _ = std::fs::remove_dir_all(joiner_dir);
 }
 
-/// A Register writes no Management Identity, even when its request names one, and never
-/// the mark that keeps a row its Machine published. The assignment it answered is the one
-/// a person approved, so a changed policy for the same Machine is refused and the row stays.
+/// Register binds the policy a person approved. Only the Machine publishes its runtime.
 #[tokio::test]
 async fn a_registration_writes_no_identity_and_a_changed_policy_is_refused() {
     let (local, replicated, data_dir, server) = sqlite_entry("ployzd-register-policy").await;
@@ -119,9 +118,13 @@ async fn a_registration_writes_no_identity_and_a_changed_policy_is_refused() {
         register_published(&local, &changed).await,
         Err(LocalMachineError::JoinConsumed(_))
     ));
-    assert_eq!(
-        replicated.machine(assigned.id.as_str()).await.unwrap(),
-        Some(assigned)
+    assert!(local.record().assignments().contains(&assigned));
+    assert!(
+        replicated
+            .raw_profile(assigned.id.as_str())
+            .await
+            .unwrap()
+            .is_none()
     );
     server.abort();
     drop(local);

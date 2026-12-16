@@ -130,11 +130,8 @@ impl Fleet {
         };
         let stores: Vec<(LocalMachineStore, Machine)> = (1..=3_u8)
             .map(|octet| {
-                let store = enrolled(&dir.join(format!("machine-{octet}")));
-                let row = Machine {
-                    id: store.record().id(),
-                    ..machine_row(octet)
-                };
+                let store = enrolled(&dir.join(format!("machine-{octet}")), octet);
+                let row = store.record().machine().unwrap().clone();
                 (store, row)
             })
             .collect();
@@ -211,6 +208,14 @@ impl Fleet {
                 .clone()
                 .with_route_waits(Waits::new(live));
         }
+        let store = nodes
+            .first()
+            .unwrap()
+            .service
+            .local()
+            .replicated()
+            .unwrap()
+            .clone();
         Self {
             nodes,
             store,
@@ -303,9 +308,10 @@ impl Fleet {
         tokio::time::timeout(
             SETTLE,
             machines.watch().wait_for(|current| {
-                current
-                    .as_ref()
-                    .is_some_and(|current| current.observations.len() >= self.nodes.len())
+                current.as_ref().is_some_and(|current| {
+                    current.incomplete_ids.is_empty()
+                        && current.observations.len() == self.nodes.len()
+                })
             }),
         )
         .await
@@ -318,7 +324,7 @@ impl Fleet {
             let (machines, admin, local) = (machines.clone(), self.admin(), node.row.id);
             tokio::spawn(ployzd_core::ingress::caddy::run(
                 node.row.clone(),
-                self.cluster.store(),
+                node.service.local().replicated().unwrap().clone(),
                 move || {
                     let (machines, admin) = (machines.clone(), admin.clone());
                     async move { load_down(&machines, &admin, &local).await }
@@ -709,16 +715,18 @@ fn admin_socket(dir: &Path, states: Arc<Mutex<Vec<Value>>>) -> PathBuf {
     path
 }
 
-fn enrolled(data_dir: &Path) -> LocalMachineStore {
+fn enrolled(data_dir: &Path, octet: u8) -> LocalMachineStore {
     let mut store = LocalMachineStore::open(data_dir).unwrap();
     store
         .enroll(ployz_core::EnrollRequest {
             role: ployz_core::EnrollAs::Founder {
                 initial_policy: Default::default(),
-                name: MachineName::parse("local").unwrap(),
-                cluster_network: "10.210.0.0/16".parse().unwrap(),
+                name: MachineName::parse(format!("machine-{octet}")).unwrap(),
+                cluster_network: format!("10.210.{octet}.0/24").parse().unwrap(),
                 public_ip: None,
-                advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.1:51820".parse().unwrap())],
+                advertised_endpoints: vec![AdvertisedEndpoint(
+                    format!("192.0.2.{octet}:51820").parse().unwrap(),
+                )],
                 grant: None,
             },
             wireguard_mtu: None,
@@ -738,6 +746,7 @@ fn machine_row(octet: u8) -> Machine {
         name: MachineName::parse(format!("machine-{octet}")).unwrap(),
         subnet: format!("10.210.{octet}.0/24").parse().unwrap(),
         public_key: WireGuardPublicKey([octet; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([octet; 32]),
         public_ip: None,
         advertised_endpoints: vec![AdvertisedEndpoint(
             format!("192.0.2.{octet}:51820").parse().unwrap(),
@@ -2397,12 +2406,22 @@ mod rotation_commands {
     async fn read_routes_lists_a_machine_the_view_has_not_read_in_full() {
         let fleet = Fleet::start().await;
         let api = service("api");
-        let late = MachineId::random();
-        fleet.cluster.write_incomplete_machine(late.as_str());
+        let late = machine_row(4);
+        let member = (&late).into();
+        fleet
+            .node(0)
+            .service
+            .local()
+            .owner()
+            .mutate(move |store| store.trust_members(vec![member]))
+            .await
+            .unwrap()
+            .unwrap();
+        fleet.cluster.write_incomplete_machine(late.id.as_str());
 
         let routes = fleet.read_routes(0, &api).await;
 
-        assert_eq!(routes.routes.get(&late), Some(&None));
+        assert_eq!(routes.routes.get(&late.id), Some(&None));
         assert!(!routes.complete, "{routes:?}");
     }
 }
@@ -2992,13 +3011,23 @@ async fn an_out_among_250_servers_asks_none_of_the_247_without_ingress() {
     let b = fleet.routed(1, "b", "api", 1).await;
     fleet.ack_all(&api, &[a, b]);
     let publication = fleet.store.machine_publication().await;
-    let workers = (0..247_u16)
+    let workers = (0..247_u8)
         .map(|worker| Machine {
             accepts_ingress: false,
             name: MachineName::parse(format!("worker-{worker}")).unwrap(),
-            ..machine_row(4)
+            ..machine_row(worker + 4)
         })
         .collect::<Vec<_>>();
+    let members = workers.iter().map(Into::into).collect();
+    fleet
+        .node(0)
+        .service
+        .local()
+        .owner()
+        .mutate(move |store| store.trust_members(members))
+        .await
+        .unwrap()
+        .unwrap();
     for worker in &workers {
         publication.publish(worker).await.unwrap();
         fleet

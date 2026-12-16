@@ -7,6 +7,16 @@ use ployz_core::{
 use super::LocalMachineRecord;
 use crate::sealing_key::SealingKey;
 
+#[must_use]
+pub fn roster() -> super::RosterIdentity {
+    super::RosterIdentity {
+        root: MachineId::random(),
+        network: "10.210.0.0/16".parse().unwrap(),
+    }
+}
+
+pub const WAYPOST_SECRET: super::WaypostSecret = super::WaypostSecret([8; 32]);
+
 /// A Cluster a joiner is admitted to: its Sealing Key, the Device that signs joins, and the
 /// Machine that admits them. Two Clusters made from different seeds share nothing.
 pub struct ApprovingCluster {
@@ -30,6 +40,7 @@ impl ApprovingCluster {
                 name: MachineName::parse("entry").unwrap(),
                 subnet: "10.210.0.0/24".parse().unwrap(),
                 public_key: WireGuardPublicKey([seed; 32]),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: None,
                 advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.1:51820".parse().unwrap())],
                 runtime: Default::default(),
@@ -59,6 +70,7 @@ impl ApprovingCluster {
             name: MachineName::parse("joining").unwrap(),
             subnet: "10.210.1.0/24".parse().unwrap(),
             public_key: joiner.private_key().public_key(),
+            waypost_key: joiner.waypost_key(),
             advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.2:51820".parse().unwrap())],
             ..self.admitting.clone()
         }
@@ -67,11 +79,14 @@ impl ApprovingCluster {
     /// The approval this Cluster's Device signs for `joiner`, trusting only that Device.
     #[must_use]
     pub fn approval(&self, joiner: &LocalMachineRecord) -> JoinApproval {
-        let assigned = self.assigned(joiner);
+        self.approve(&self.assigned(joiner))
+    }
+
+    fn approve(&self, assigned: &Machine) -> JoinApproval {
         let issued_at = Timestamp::now();
         JoinApproval {
             cluster: self.sealing_key.public_key(),
-            machine: (&assigned).into(),
+            machine: assigned.into(),
             network: "10.210.0.0/16".parse().unwrap(),
             sealing_recipient: assigned.public_key,
             devices: vec![self.device()],
@@ -106,7 +121,6 @@ impl ApprovingCluster {
         };
         Registered {
             assigned_machine: self.assigned(joiner),
-            visible_peers: vec![self.admitting.clone()],
             target_versions: [("actor".into(), 4)].into(),
             sealing_key: Some(sealed.unwrap()),
             devices: Vec::new(),
@@ -128,6 +142,15 @@ impl ApprovingCluster {
     }
 }
 
+/// A persisted join carrying the approval that names its original contact.
+#[must_use]
+pub fn approved(mut machine: Machine) -> Machine {
+    let cluster = ApprovingCluster::new(1);
+    machine.join_approval =
+        Some(Signed::sign(&cluster.approve(&machine), &cluster.signer).unwrap());
+    machine
+}
+
 /// The trust an admitting Machine that holds exactly `body`'s keys seals beside it.
 #[must_use]
 pub fn trust_of(body: &JoinApproval) -> crate::sealing_key::JoinTrust {
@@ -135,7 +158,13 @@ pub fn trust_of(body: &JoinApproval) -> crate::sealing_key::JoinTrust {
         devices: body.devices.clone(),
         passkeys: body.passkeys.clone(),
         grants: body.grants.clone(),
-        ..Default::default()
+        roster_root: *body
+            .admitting_machines
+            .first()
+            .expect("a signed roster has an admitting Server"),
+        removed_keys: Vec::new(),
+        removed_grants: Vec::new(),
+        removed_members: Vec::new(),
     }
 }
 

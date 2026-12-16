@@ -162,9 +162,10 @@ impl LocalMachine {
         &self,
         request: ShareSealingKeyRequest,
     ) -> Result<SealingKeyShared, super::Error> {
-        self.finish_mutation(
-            move |local| async move { local.share_sealing_key_admitted(request).await },
-        )
+        self.finish_mutation(move |local| async move {
+            local.refuse_removed(request.machine, request.public_key)?;
+            local.share_sealing_key_admitted(request).await
+        })
         .await
     }
 
@@ -172,8 +173,6 @@ impl LocalMachine {
         &self,
         request: ShareSealingKeyRequest,
     ) -> Result<SealingKeyShared, super::Error> {
-        self.refuse_removed(request.machine, Some(request.public_key))
-            .await?;
         let record = self.record();
         let key = SealingKey::load(self.owner.data_dir())
             .map_err(Error::Unreadable)?
@@ -191,7 +190,7 @@ impl LocalMachine {
             // A Member's signed join already named its WireGuard key as a recipient of this
             // key, so sealing to it again gives it nothing new. Anyone else needs a person's
             // approval, which a caller can't stand in for.
-            let recipient = recipient.filter(|row| record.trusts_member(row)).ok_or(
+            let recipient = recipient.filter(|row| record.accepts_machine(row)).ok_or(
                 super::Error::JoinRefused(ployz_core::authority::AuthorityRefusal::Unsigned {
                     purpose: ployz_core::authority::Purpose::Join,
                 }),
@@ -228,7 +227,9 @@ impl LocalMachine {
                 };
             }
         };
-        let network = super::published_network(&record, self.replicated()?).await?;
+        let network = record
+            .roster_network()
+            .ok_or(super::Error::ClusterNetworkPending)?;
         self.verify_join(
             approval,
             &ployz_core::authority::join::JoinAllocation::from(&recipient),

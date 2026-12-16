@@ -91,13 +91,14 @@ mod backup_restore;
 mod baton;
 mod bound;
 mod call;
+mod denials;
 mod departure;
+mod directory;
 mod enroll;
 mod membership;
 mod mirror;
 pub mod order;
 pub use membership::RuntimeTelemetry;
-use membership::machine_rtts;
 pub(crate) use order::Claims;
 mod consumption;
 mod container;
@@ -148,6 +149,10 @@ mod volume_copy;
 /// Failures from Local Machine operations. The RPC adapter maps these once.
 #[derive(Debug, Error)]
 pub enum Error {
+    #[error(
+        "The Server cannot read the verified Cluster membership yet. Try again when Waypost is available."
+    )]
+    DirectoryUnavailable,
     #[error(transparent)]
     Enrollment(#[from] ployz_core::EnrollmentError),
     /// Machine-local storage admission or preparation failed with structured details.
@@ -204,14 +209,8 @@ pub enum Error {
     RunRestored(DeploymentLogId),
     #[error("Cluster store is not available")]
     ClusterStoreUnavailable,
-    #[error("Cluster network is not published yet")]
-    ClusterNetworkUnpublished,
-    #[error(
-        "this Server's Cluster store holds no other Server: it was recreated and can't reach them yet"
-    )]
-    ClusterStoreEmpty,
-    #[error("Cluster is not available")]
-    ClusterUnavailable,
+    #[error("this Server has not received the Cluster network yet")]
+    ClusterNetworkPending,
     #[error(transparent)]
     WorkNotStopped(#[from] bound::WorkNotStopped),
     #[error("Docker is not available")]
@@ -694,18 +693,15 @@ impl LocalMachine {
             .flatten()
     }
 
-    /// The Cluster network, from this Machine's record or, once joined, from the
-    /// replicated Cluster record.
+    /// The network committed when this Machine founded or joined its Cluster.
     ///
     /// # Errors
     ///
-    /// Returns when the Cluster has not published its network to this Machine.
-    pub async fn cluster_network(&self) -> Result<ipnet::Ipv4Net, Error> {
-        let record = self.record();
-        if let Some(network) = record.cluster_network() {
-            return Ok(network);
-        }
-        published_network(&record, self.replicated()?).await
+    /// Returns an error until the Machine has its network.
+    pub fn cluster_network(&self) -> Result<ipnet::Ipv4Net, Error> {
+        self.record()
+            .roster_network()
+            .ok_or(Error::ClusterNetworkPending)
     }
 
     pub fn replicated(&self) -> Result<&ReplicatedStore, Error> {
@@ -738,10 +734,8 @@ impl LocalMachine {
     /// # Errors
     ///
     /// Returns [`Error::Network`] when endpoint discovery fails, [`Error::Cluster`]
-    /// when store version or RTT lookup fails, and [`Error::ClusterUnavailable`]
-    /// when RTTs are requested without a Cluster. Returns
-    /// [`Error::DockerUnavailable`] when requested telemetry cannot reach Docker,
-    /// or a Docker error when a requested telemetry probe fails.
+    /// when store version lookup fails, [`Error::DockerUnavailable`] when requested
+    /// telemetry cannot reach Docker, or a Docker error when a telemetry probe fails.
     pub async fn inspect(&self, request: InspectRequest) -> Result<MachineDetails, Error> {
         let record = self.record();
         let token = match request.token {
@@ -763,12 +757,6 @@ impl LocalMachine {
         let store_version = match &self.cluster {
             Some(cluster) => cluster.replicated.version().await?,
             None => BTreeMap::new(),
-        };
-        let rtts = if request.include_rtts && record.phase() == LocalMachinePhase::Participating {
-            let cluster = self.cluster.as_ref().ok_or(Error::ClusterUnavailable)?;
-            machine_rtts(&cluster.admin, &cluster.replicated).await?
-        } else {
-            Vec::new()
         };
         let telemetry = match request.telemetry {
             ployz_core::InspectTelemetry::None => None,
@@ -800,6 +788,13 @@ impl LocalMachine {
                     None
                 }
             };
+        let sealing = self.sealing(record.phase()).await;
+        let rtts = if request.include_rtts && record.phase() == LocalMachinePhase::Participating {
+            let samples = super::waypost::samples(self.owner.run_dir()).await;
+            self.trusted_rtts(&samples)
+        } else {
+            Vec::new()
+        };
         Ok(MachineDetails {
             id: record.id(),
             phase: record.phase(),
@@ -819,8 +814,40 @@ impl LocalMachine {
             storage,
             upgrade,
             token,
-            sealing: self.sealing(record.phase()).await,
+            sealing,
         })
+    }
+
+    fn trusted_rtts(
+        &self,
+        samples: &BTreeMap<String, Duration>,
+    ) -> Vec<ployz_core::RttObservation> {
+        use super::waypost::{eligible, owner};
+        use ployz_core::authority::Member;
+
+        let record = self.record();
+        let Some(member) = owner(&record) else {
+            return Vec::new();
+        };
+        let viewed = self
+            .machines
+            .as_ref()
+            .and_then(crate::corrosion::MachineView::current);
+        eligible(record.assignments(), &member)
+            .map(|(pin, _)| ployz_core::RttObservation {
+                machine_id: pin.id,
+                name: viewed
+                    .as_ref()
+                    .and_then(|view| view.get(&pin.id))
+                    .filter(|machine| Member::from(*machine) == pin)
+                    .map(|machine| machine.name.clone()),
+                waypost_rtt_ns: samples
+                    .get(pin.id.as_str())
+                    .and_then(|rtt| rtt.as_nanos().try_into().ok()),
+                path: None,
+                wireguard: None,
+            })
+            .collect()
     }
 
     /// The Sealing Key this Machine holds as a member of its Cluster, read from its data dir
@@ -893,6 +920,7 @@ impl LocalMachine {
             .flatten()
             .and_then(|state| state.waiting().map(ployz_core::first_key::LineKey::hint));
         Ok(MachineToken {
+            waypost_key: record.waypost_key(),
             id: record.id(),
             public_key: record.wireguard_private_key.public_key(),
             public_ip: discovered.public_ip,
@@ -1015,27 +1043,6 @@ impl LocalMachine {
             .await??;
         Ok(MachineUpdated { machine })
     }
-}
-
-/// The founder's publisher writes the Cluster network after it starts
-/// answering as Participating, so on the founder a missing row means not ready
-/// yet. A joined Machine whose store never held another Machine lost that store.
-async fn published_network(
-    record: &LocalMachineRecord,
-    replicated: &ReplicatedStore,
-) -> Result<ipnet::Ipv4Net, Error> {
-    if let Some(network) = replicated.cluster_network().await? {
-        return Ok(network);
-    }
-    if record.cluster_network().is_none()
-        && matches!(
-            replicated.held_another_machine(&record.id()).await,
-            Ok(false)
-        )
-    {
-        return Err(Error::ClusterStoreEmpty);
-    }
-    Err(Error::ClusterNetworkUnpublished)
 }
 
 /// The public half of the Sealing Key `owner`'s file holds, on the phases a Machine has a

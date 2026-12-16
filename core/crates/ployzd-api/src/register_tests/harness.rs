@@ -15,11 +15,11 @@ pub(super) async fn participating() -> (
     std::path::PathBuf,
     tokio::task::JoinHandle<()>,
 ) {
-    let (data_dir, store, founder) = open_store("ployzd-register");
+    let (data_dir, store, founder) = open_entry("ployzd-register");
     over_cluster(data_dir, store, founder).await
 }
 
-async fn over_cluster(
+pub(super) async fn over_cluster(
     data_dir: std::path::PathBuf,
     store: RecordOwner,
     founder: Machine,
@@ -42,6 +42,12 @@ async fn over_cluster(
 pub(super) fn open_store(prefix: &str) -> (std::path::PathBuf, RecordOwner, Machine) {
     let (data_dir, store, founder) = founded_store(prefix);
     (data_dir, RecordOwner::spawn(store).unwrap(), founder)
+}
+
+pub(super) fn open_entry(prefix: &str) -> (std::path::PathBuf, RecordOwner, Machine) {
+    let (data_dir, owner, founder) = open_store(prefix);
+    let _waypost = ployzd_core::machine::waypost::serve_test_directory(&owner);
+    (data_dir, owner, founder)
 }
 
 /// A founder's store, not yet owned by a running record owner.
@@ -81,6 +87,17 @@ pub(super) fn machine_service(
     }
 }
 
+pub(super) fn waypost_key() -> ployz_core::WaypostPublicKey {
+    use rand_core::TryRngCore;
+    let mut seed = [0; 32];
+    rand_core::OsRng.try_fill_bytes(&mut seed).unwrap();
+    ployz_core::WaypostPublicKey(
+        ed25519_dalek::SigningKey::from_bytes(&seed)
+            .verifying_key()
+            .to_bytes(),
+    )
+}
+
 pub(super) fn request(name: &str, public_key: WireGuardPublicKey) -> RegisterRequest {
     RegisterRequest {
         join_approval: None,
@@ -91,6 +108,7 @@ pub(super) fn request(name: &str, public_key: WireGuardPublicKey) -> RegisterReq
         name: MachineName::parse(name).unwrap(),
         storage: ployz_core::StorageChoice::None,
         public_key,
+        waypost_key: waypost_key(),
         public_ip: None,
         advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.9:51820".parse().unwrap())],
         runtime: MachineRuntime::default(),
@@ -116,27 +134,6 @@ pub(super) async fn rpc_register(
         return Err(error.clone());
     }
     Ok(response.decode::<op::Register>().unwrap())
-}
-
-pub(super) async fn rpc_list_machines(
-    service: &MachineService,
-) -> Result<ployz_core::MachineList, RpcError> {
-    let request = Request::new(
-        op::ListMachines::into_request(ployz_core::ListMachinesRequest::default())
-            .encode()
-            .unwrap(),
-    );
-    let response = service
-        .list_machines(request)
-        .await
-        .unwrap()
-        .into_inner()
-        .decode_response()
-        .unwrap();
-    if let RpcResponseBody::Error(error) = &response.body {
-        return Err(error.clone());
-    }
-    Ok(response.decode::<op::ListMachines>().unwrap())
 }
 
 /// The Device an entry trusts to sign the joins it proposes.
@@ -227,7 +224,7 @@ pub(super) async fn register_approved(
 }
 
 /// [`register_approved`], then the joiner's confirmation that it opened its capsule, made
-/// from the entry's own Sealing Key, so the entry publishes the row.
+/// from the entry's own Sealing Key, so the entry publishes the assignment.
 pub(super) async fn register_published(
     entry: &LocalMachine,
     request: &RegisterRequest,
@@ -264,13 +261,7 @@ pub(super) async fn approve_recipient(
         .unwrap()
         .expect("the admitting Machine holds the Sealing Key")
         .public_key();
-    let network = admitting
-        .replicated()
-        .unwrap()
-        .cluster_network()
-        .await
-        .unwrap()
-        .expect("the Cluster network is published");
+    let network = admitting.cluster_network().unwrap();
     let issued_at = Timestamp::now();
     let body = JoinApproval {
         cluster,
@@ -280,7 +271,7 @@ pub(super) async fn approve_recipient(
         devices: admitting.record().devices().collect(),
         passkeys: Vec::new(),
         admitting_machines: vec![admitting.record().id()],
-        bootstrap: Vec::new(),
+        bootstrap: vec![admitting.record().machine().unwrap().into()],
         issued_at,
         expires_at: issued_at.plus(60_000),
         signer: ployz_core::authority::SignerKey::Device(signer.public().into()),
@@ -301,8 +292,24 @@ pub(super) async fn joined_before_activation(
         name: MachineName::parse("late").unwrap(),
         subnet: "10.210.4.0/24".parse().unwrap(),
         public_key: WireGuardPublicKey([4; 32]),
+        waypost_key: waypost_key(),
         ..founder.clone()
     };
     replicated.publish_local_machine(&late).await.unwrap();
     late
+}
+
+pub(super) fn signed_bootstrap(
+    joiner: &LocalMachineStore,
+) -> Vec<ployz_core::authority::join::JoinAllocation> {
+    joiner
+        .record()
+        .machine()
+        .unwrap()
+        .join_approval
+        .as_ref()
+        .unwrap()
+        .open()
+        .unwrap()
+        .bootstrap
 }

@@ -2337,7 +2337,7 @@ mod private_access {
         let router = set.router.unwrap();
         assert_eq!(router.change, DoorChange::Created);
         assert_eq!(router.now.identity(), QualifiedService::system_tailscale());
-        let network = service.local.cluster_network().await.unwrap();
+        let network = service.local.cluster_network().unwrap();
         assert_eq!(
             router.now.resolved_spec,
             private_access_router(
@@ -7582,6 +7582,7 @@ mod read_live_routes {
             "subnet": format!("10.210.{subnet}.0/24"),
             "labels": {}, "accepts_builds": true, "accepts_services": true, "accepts_ingress": true,
             "public_key": ployzd_core::network::WireGuardPrivateKey::from_bytes([subnet; 32]).public_key(),
+            "waypost_key": vec![8; 32],
             "advertised_endpoints": [format!("192.0.2.{subnet}:51820")],
         }))
         .unwrap()
@@ -7713,9 +7714,16 @@ mod read_live_routes {
     async fn each_listed_machine_answers_from_its_own_proxy() {
         let dir = std::env::temp_dir().join(format!("ployzd-routes-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (first, second, third) = (row('1', 11), row('2', 12), row('3', 13));
-        let (mut service, task) =
-            serve(&dir, &[first.clone(), second.clone(), third.clone()]).await;
+        let (first, second) = (row('1', 11), row('2', 12));
+        let (mut service, task) = serve(&dir, &[first.clone(), second.clone()]).await;
+        let third = service.local().record().machine().unwrap().clone();
+        service
+            .local()
+            .replicated()
+            .unwrap()
+            .publish_local_machine(&third)
+            .await
+            .unwrap();
         let shutdown = tokio_util::sync::CancellationToken::new();
         let machines = MachineView::start(
             service.local().replicated().unwrap().clone(),
@@ -7724,9 +7732,9 @@ mod read_live_routes {
         machines
             .watch()
             .wait_for(|current| {
-                current
-                    .as_ref()
-                    .is_some_and(|current| current.observations.len() == 3)
+                current.as_ref().is_some_and(|current| {
+                    current.observations.len() == 3 && current.incomplete_ids.is_empty()
+                })
             })
             .await
             .unwrap();
@@ -7736,12 +7744,9 @@ mod read_live_routes {
             ContainerId::parse("a".repeat(64)).unwrap(),
             ContainerId::parse("b".repeat(64)).unwrap(),
         );
-        let published = |routes: Option<BTreeMap<QualifiedService, BTreeSet<ContainerId>>>| {
-            let evidence = routes.map_or_else(RouteEvidence::default, |routes| {
-                RouteEvidence::settled(&routes)
-            });
+        let published = |routes: BTreeMap<QualifiedService, BTreeSet<ContainerId>>| {
             watch::channel(PublishedRoutes {
-                evidence,
+                evidence: RouteEvidence::settled(&routes),
                 ..PublishedRoutes::default()
             })
             .1
@@ -7759,20 +7764,19 @@ mod read_live_routes {
                     at(&first),
                     (
                         first.id,
-                        published(Some(BTreeMap::from([
+                        published(BTreeMap::from([
                             (api(), BTreeSet::from([routed])),
                             (web.clone(), BTreeSet::from([other])),
-                        ]))),
+                        ])),
                     ),
                 ),
                 (
                     at(&second),
                     (
                         second.id,
-                        published(Some(BTreeMap::from([(web, BTreeSet::from([other]))]))),
+                        published(BTreeMap::from([(web, BTreeSet::from([other]))])),
                     ),
                 ),
-                (at(&third), (third.id, published(None))),
             ]),
         );
 

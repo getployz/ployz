@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS joins (
     machine TEXT PRIMARY KEY,
     approval TEXT NOT NULL,
     reply TEXT NOT NULL,
-    sealed_trust INTEGER NOT NULL
+    sealed_trust INTEGER NOT NULL,
+    settled INTEGER NOT NULL DEFAULT 0 CHECK (settled IN (0, 1))
 );
 CREATE TABLE IF NOT EXISTS join_drafts (
     machine TEXT PRIMARY KEY,
@@ -252,6 +253,12 @@ pub(crate) struct JoinResult {
     pub sealed_trust: bool,
 }
 
+pub(crate) struct JoinReceipt {
+    pub approval: Signed<JoinApproval>,
+    pub reply: JoinReply,
+    pub settled: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", content = "result", rename_all = "snake_case")]
 pub(crate) enum JoinReply {
@@ -261,6 +268,7 @@ pub(crate) enum JoinReply {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct StoredRegistration {
+    pub first_key: Option<FirstKeyHint>,
     pub assigned_machine: ployz_core::Machine,
     pub target_versions: std::collections::BTreeMap<String, i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -271,15 +279,14 @@ pub(crate) struct StoredRegistration {
     pub grants: Vec<ployz_core::authority::Grant>,
 }
 
-impl StoredRegistration {
-    pub(crate) fn without_peers(self) -> ployz_core::Registered {
-        ployz_core::Registered {
-            visible_peers: Vec::new(),
-            assigned_machine: self.assigned_machine,
-            target_versions: self.target_versions,
-            sealing_key: self.sealing_key,
-            devices: self.devices,
-            grants: self.grants,
+impl From<StoredRegistration> for ployz_core::Registered {
+    fn from(stored: StoredRegistration) -> Self {
+        Self {
+            assigned_machine: stored.assigned_machine,
+            target_versions: stored.target_versions,
+            sealing_key: stored.sealing_key,
+            devices: stored.devices,
+            grants: stored.grants,
             restrictions: None,
         }
     }
@@ -295,7 +302,7 @@ pub(crate) struct Unapproved {
     pub body: JoinApproval,
     pub first_key: Option<FirstKeyHint>,
     pub adding_cli_until: Option<Timestamp>,
-    pub stored: Option<JoinResult>,
+    pub stored: Option<JoinReceipt>,
 }
 
 fn sql(error: rusqlite::Error) -> io::Error {
@@ -441,9 +448,9 @@ fn raise_mark(
     Ok(())
 }
 
-fn stored_join(tx: &Transaction<'_>, machine: MachineId) -> rusqlite::Result<Option<JoinResult>> {
+fn stored_join(tx: &Transaction<'_>, machine: MachineId) -> rusqlite::Result<Option<JoinReceipt>> {
     tx.query_row(
-        "SELECT approval, reply, sealed_trust FROM joins WHERE machine = ?1",
+        "SELECT approval, reply, settled FROM joins WHERE machine = ?1",
         [machine.as_str()],
         |row| {
             Ok((
@@ -454,11 +461,11 @@ fn stored_join(tx: &Transaction<'_>, machine: MachineId) -> rusqlite::Result<Opt
         },
     )
     .optional()?
-    .map(|(approval, reply, sealed_trust)| {
-        Ok(JoinResult {
+    .map(|(approval, reply, settled)| {
+        Ok(JoinReceipt {
             approval: parsed(&approval)?,
             reply: parsed(&reply)?,
-            sealed_trust,
+            settled,
         })
     })
     .transpose()
@@ -470,11 +477,7 @@ fn write_join(
     result: &JoinResult,
 ) -> rusqlite::Result<()> {
     tx.execute(
-        "INSERT INTO joins (machine, approval, reply, sealed_trust) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (machine) DO UPDATE SET
-             approval = excluded.approval,
-             reply = excluded.reply,
-             sealed_trust = excluded.sealed_trust",
+        "INSERT INTO joins (machine, approval, reply, sealed_trust) VALUES (?1, ?2, ?3, ?4)",
         params![
             machine.as_str(),
             json(&result.approval)?,
@@ -875,9 +878,27 @@ impl ConsumptionLog {
     pub(crate) async fn join_result(
         &self,
         machine: MachineId,
-    ) -> Result<Option<JoinResult>, Error> {
+    ) -> Result<Option<JoinReceipt>, Error> {
         self.run(move |log| log.read(Error::JoinRecord, |tx| stored_join(tx, machine)))
             .await?
+    }
+
+    /// Signed approvals confirmed here, including any interrupted before publication.
+    /// The caller still checks membership restrictions before publishing.
+    ///
+    /// # Errors
+    /// Returns [`Error::JoinRecord`] if the local record cannot be read.
+    pub async fn settled_join_approvals(&self) -> Result<Vec<Signed<JoinApproval>>, Error> {
+        self.run(|log| {
+            log.read(Error::JoinRecord, |tx| {
+                let mut statement =
+                    tx.prepare("SELECT approval FROM joins WHERE settled = 1 ORDER BY machine")?;
+                statement
+                    .query_map([], |row| parsed(&row.get::<_, String>(0)?))?
+                    .collect()
+            })
+        })
+        .await?
     }
 
     pub(crate) async fn unexpired_admissions(
@@ -887,19 +908,23 @@ impl ConsumptionLog {
         self.run(move |log| {
             log.read(Error::JoinRecord, |tx| {
                 let at = floored(tx, now)?;
-                let mut statement = tx.prepare("SELECT approval, reply FROM joins")?;
+                let mut statement = tx.prepare("SELECT approval, reply, settled FROM joins")?;
                 let rows = statement.query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, bool>(2)?,
+                    ))
                 })?;
                 let mut admitted = Vec::new();
                 for row in rows {
-                    let (approval, reply) = row?;
+                    let (approval, reply, settled) = row?;
                     if !matches!(parsed::<JoinReply>(&reply)?, JoinReply::Register(_)) {
                         continue;
                     }
                     let approval: Signed<JoinApproval> = parsed(&approval)?;
                     if let Ok(body) = approval.open()
-                        && ployz_core::authority::join::windows(&approval, at).is_ok()
+                        && (settled || ployz_core::authority::join::windows(&approval, at).is_ok())
                     {
                         admitted.push(body.machine);
                     }
@@ -957,36 +982,16 @@ impl ConsumptionLog {
     ) -> Result<(), Error> {
         self.run(move |log| {
             log.transact(Error::JoinRecord, |tx| {
-                if stored_join(tx, machine)?.is_some_and(|stored| stored.approval != fresh) {
+                if let Some(stored) = stored_join(tx, machine)?
+                    && stored.approval != fresh
+                {
+                    if stored.settled {
+                        return Ok(Refuse(Error::JoinConsumed(machine)));
+                    }
                     keep_floor(tx, verified_at)?;
                     tx.execute("DELETE FROM joins WHERE machine = ?1", [machine.as_str()])?;
                 }
                 Ok(Commit(()))
-            })
-        })
-        .await?
-    }
-
-    /// Replace the stored answer to a join already consumed with `result`, for the same
-    /// approval: a capsule sealed again for a joiner that now opens more of it.
-    ///
-    /// # Errors
-    /// Returns [`Error::JoinRecord`] when the record cannot be read or written, and
-    /// [`Error::JoinConsumed`] when the stored answer is for another approval.
-    pub(crate) async fn replace_join_result(&self, result: JoinResult) -> Result<(), Error> {
-        self.run(move |log| {
-            log.transact(Error::JoinRecord, |tx| {
-                let machine = match result.approval.open() {
-                    Ok(approval) => approval.machine.id,
-                    Err(refusal) => return Ok(Refuse(Error::JoinRefused(refusal))),
-                };
-                match stored_join(tx, machine)? {
-                    Some(stored) if stored.approval == result.approval => {
-                        write_join(tx, machine, &result)?;
-                        Ok(Commit(()))
-                    }
-                    _ => Ok(Refuse(Error::JoinConsumed(machine))),
-                }
             })
         })
         .await?
@@ -1024,7 +1029,7 @@ impl ConsumptionLog {
         self.run(move |log| {
             log.read(Error::JoinRecord, |tx| {
                 let mut statement = tx.prepare(
-                    "SELECT d.body, d.first_key, j.approval, j.reply, j.sealed_trust, d.adding_cli_until
+                    "SELECT d.body, d.first_key, j.approval, j.reply, j.settled, d.adding_cli_until
                      FROM join_drafts d LEFT JOIN joins j ON j.machine = d.machine
                      WHERE d.approval IS NULL AND d.expires_at >= ?1
                      ORDER BY d.machine",
@@ -1041,12 +1046,12 @@ impl ConsumptionLog {
                 })?;
                 let mut unapproved = Vec::new();
                 for row in rows {
-                    let (body, first_key, approval, reply, sealed_trust, adding_cli_until) = row?;
-                    let stored = match (approval, reply, sealed_trust) {
-                        (Some(approval), Some(reply), Some(sealed_trust)) => Some(JoinResult {
+                    let (body, first_key, approval, reply, settled, adding_cli_until) = row?;
+                    let stored = match (approval, reply, settled) {
+                        (Some(approval), Some(reply), Some(settled)) => Some(JoinReceipt {
                             approval: parsed(&approval)?,
                             reply: parsed(&reply)?,
-                            sealed_trust,
+                            settled,
                         }),
                         _ => None,
                     };
@@ -1128,11 +1133,25 @@ impl ConsumptionLog {
 
     pub(crate) async fn settle_join(
         &self,
-        machine: MachineId,
+        approval: Signed<JoinApproval>,
         verified_at: Timestamp,
     ) -> Result<(), Error> {
+        let machine = approval.open().map_err(Error::JoinRefused)?.machine.id;
         self.run(move |log| {
             log.transact(Error::JoinRecord, |tx| {
+                let Some(stored) = stored_join(tx, machine)? else {
+                    return Ok(Refuse(Error::JoinConsumed(machine)));
+                };
+                if stored.approval != approval || !matches!(stored.reply, JoinReply::Register(_)) {
+                    return Ok(Refuse(Error::JoinConsumed(machine)));
+                }
+                if stored.settled {
+                    return Ok(Commit(()));
+                }
+                tx.execute(
+                    "UPDATE joins SET settled = 1 WHERE machine = ?1",
+                    [machine.as_str()],
+                )?;
                 keep_floor(tx, verified_at)?;
                 tx.execute(
                     "DELETE FROM join_drafts WHERE machine = ?1",

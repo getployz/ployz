@@ -579,7 +579,7 @@ async fn a_leave_marks_its_row_leaving_until_the_row_goes() {
         let (replicated, seen_leaving) = (replicated.clone(), seen_leaving.clone());
         move || {
             let row = tokio::task::block_in_place(|| {
-                tokio::runtime::Handle::current().block_on(replicated.machine(me.id.as_str()))
+                tokio::runtime::Handle::current().block_on(replicated.profile(me.id.as_str()))
             });
             *seen_leaving.lock().unwrap() = Some(row.unwrap().map(|row| row.runtime.leaving));
         }
@@ -592,7 +592,7 @@ async fn a_leave_marks_its_row_leaving_until_the_row_goes() {
         Some(Some(true)),
         "the row says leaving while storage departs"
     );
-    assert_eq!(replicated.machine(me.id.as_str()).await.unwrap(), None);
+    assert_eq!(replicated.profile(me.id.as_str()).await.unwrap(), None);
 }
 
 /// A Leave that fails leaves the Machine in place, and its row says so again.
@@ -613,7 +613,7 @@ async fn a_failed_leave_unmarks_its_row() {
         LocalMachinePhase::Participating
     );
     assert_eq!(
-        replicated.machine(me.id.as_str()).await.unwrap(),
+        replicated.profile(me.id.as_str()).await.unwrap(),
         Some(me),
         "the row is as published, with no leaving mark"
     );
@@ -634,7 +634,7 @@ async fn a_leaving_mark_never_brings_back_a_forgotten_row() {
         .await
         .unwrap();
 
-    assert_eq!(replicated.machine(forgotten.as_str()).await.unwrap(), None);
+    assert_eq!(replicated.profile(forgotten.as_str()).await.unwrap(), None);
 }
 
 /// The FakeCluster stops during `Storage.Demote`, after the leaving mark and before the
@@ -661,7 +661,7 @@ async fn a_leave_whose_row_removal_fails_says_so_and_leaves_its_row_leaving() {
     assert!(reset_warning.is_some(), "the failed removal is reported");
     assert_eq!(test.local.record().phase(), LocalMachinePhase::Resetting);
     cluster.lock().unwrap().restart();
-    let row = replicated.machine(me.id.as_str()).await.unwrap();
+    let row = replicated.profile(me.id.as_str()).await.unwrap();
     assert_eq!(row.map(|row| row.runtime.leaving), Some(true));
 }
 

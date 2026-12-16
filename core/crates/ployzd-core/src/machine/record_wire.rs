@@ -17,6 +17,7 @@ pub(super) struct LocalMachineRecordWire {
     _reject_legacy_body: (),
     wireguard_private_key: WireGuardPrivateKey,
     management_secret: ManagementSecret,
+    waypost_secret: super::WaypostSecret,
     /// Required: a record without it predates Management Clients, and reading it
     /// as "no slots" would silently forget every admitted key.
     management_clients: BTreeMap<ManagementClientLabel, ManagementClientSlot>,
@@ -27,9 +28,7 @@ pub(super) struct LocalMachineRecordWire {
     pinned_addresses: PinnedAddresses,
     push_target: Option<Url>,
     #[serde(default)]
-    device_enforcement: bool,
-    #[serde(default)]
-    trusted_machines: Vec<ployz_core::authority::Member>,
+    directory_checkpoint: Option<super::waypost::directory::Checkpoint>,
     /// Read one by one in [`readable`], so an entry a newer daemon wrote never
     /// stops the record from loading.
     #[serde(default)]
@@ -41,7 +40,7 @@ pub(super) struct LocalMachineRecordWire {
     #[serde(default)]
     membership_cluster: Option<ployz_core::SealingPublicKey>,
     #[serde(default)]
-    enrollment: Option<super::RecordedEnrollment>,
+    enrollment: Option<ployz_core::EnrollRequest>,
     #[serde(default)]
     removed_keys: Vec<ployz_core::authority::KeyRef>,
     #[serde(default)]
@@ -54,15 +53,18 @@ impl TryFrom<LocalMachineRecordWire> for LocalMachineRecord {
     type Error = StoreError;
 
     fn try_from(wire: LocalMachineRecordWire) -> Result<Self, Self::Error> {
-        let mut record = Self::parse(wire.body_v1, wire.wireguard_private_key)?;
-        record.management_secret = wire.management_secret;
+        let mut record = Self::with_keys(
+            wire.body_v1,
+            wire.wireguard_private_key,
+            wire.management_secret,
+            wire.waypost_secret,
+        )?;
         record.management_clients = wire.management_clients;
         record.wireguard_mtu = wire.wireguard_mtu;
         record.selected_endpoints = wire.selected_endpoints;
         record.pinned_addresses = wire.pinned_addresses;
         record.push_target = wire.push_target;
-        record.filters_peers = wire.device_enforcement;
-        record.trusted_machines = wire.trusted_machines;
+        record.directory_checkpoint = wire.directory_checkpoint;
         record.passkeys = readable(wire.passkeys, "trusted passkey");
         record.grants = readable(wire.grants, "CI or agent key");
         record.membership_cluster = wire.membership_cluster;

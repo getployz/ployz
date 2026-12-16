@@ -14,17 +14,12 @@ fn golden() -> Value {
         "body_v1": {"phase": "uninitialized", "id": "a".repeat(32)},
         "wireguard_private_key": bytes(7),
         "management_secret": bytes(9),
+        "waypost_secret": bytes(8),
         "management_clients": {"cloud": {"state": "active", "accepted": bytes(1)}},
         "wireguard_mtu": 1280,
         "selected_endpoints": {"b".repeat(32): "192.0.2.4:51820"},
         "pinned_addresses": {"public_ip": true, "advertised_endpoints": true},
         "push_target": "https://cloud.example/push",
-        "device_enforcement": true,
-        "trusted_machines": [{
-            "id": "c".repeat(32),
-            "public_key": bytes(3),
-            "subnet": "10.210.3.0/24",
-        }],
         "passkeys": [{
             "passkey": {
                 "credential_id": "BQECAw",
@@ -65,8 +60,6 @@ fn born_defaults(body: Value) -> Value {
         "body_v1": body,
         "management_clients": {},
         "pinned_addresses": {"public_ip": false, "advertised_endpoints": false},
-        "device_enforcement": false,
-        "trusted_machines": [],
         "membership_cluster": null,
         "enrollment": null,
     })
@@ -76,6 +69,7 @@ fn without_key_material(mut row: Value) -> Value {
     let row = row.as_object_mut().unwrap();
     row.remove("wireguard_private_key");
     row.remove("management_secret");
+    row.remove("waypost_secret");
     Value::Object(std::mem::take(row))
 }
 
@@ -100,15 +94,7 @@ const EDGE: &str = concat!(
     r#"{"labels":{},"accepts_builds":true,"accepts_services":true,"accepts_ingress":true,"#,
     r#""id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"edge","subnet":"10.210.1.0/24","#,
     r#""public_key":[19,190,79,234,234,242,4,199,253,51,88,252,156,0,114,24,129,209,116,39,129,40,34,126,198,116,243,127,127,233,123,109],"#,
-    r#""public_ip":null,"advertised_endpoints":["192.0.2.4:51820"],"#,
-    r#""runtime":{"daemon_version":"","docker_version":"","hostname":"","architecture":"","os_pretty_name":"","kernel_version":"","memory_total_bytes":null,"sealing":null,"store_filesystem":null,"store_syncs_commits":null,"capabilities":[],"device_enforcement":null,"management_identity":null,"leaving":false},"#,
-    r#""build_concurrency":null}"#,
-);
-
-const PEER: &str = concat!(
-    r#"{"labels":{},"accepts_builds":true,"accepts_services":true,"accepts_ingress":true,"#,
-    r#""id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"peer","subnet":"10.210.2.0/24","#,
-    r#""public_key":[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5],"#,
+    r#""waypost_key":[19,152,246,44,109,26,69,124,81,186,106,75,95,61,189,47,105,252,169,50,22,33,141,200,153,126,65,107,209,125,147,202],"#,
     r#""public_ip":null,"advertised_endpoints":["192.0.2.4:51820"],"#,
     r#""runtime":{"daemon_version":"","docker_version":"","hostname":"","architecture":"","os_pretty_name":"","kernel_version":"","memory_total_bytes":null,"sealing":null,"store_filesystem":null,"store_syncs_commits":null,"capabilities":[],"device_enforcement":null,"management_identity":null,"leaving":false},"#,
     r#""build_concurrency":null}"#,
@@ -119,25 +105,28 @@ const PEER: &str = concat!(
 fn record_text(body: &str) -> String {
     format!(
         concat!(
-            r#"{{"body_v1":{body},"wireguard_private_key":{private},"management_secret":{secret},"#,
+            r#"{{"body_v1":{body},"wireguard_private_key":{private},"management_secret":{secret},"waypost_secret":{waypost},"#,
             r#""management_clients":{{}},"pinned_addresses":{{"public_ip":false,"advertised_endpoints":false}},"#,
-            r#""device_enforcement":false,"trusted_machines":[],"#,
             r#""membership_cluster":null,"enrollment":null}}"#,
         ),
         body = body,
         private = key_text(7),
         secret = key_text(9),
+        waypost = key_text(8),
     )
 }
 
 /// One checked-in body per phase, each Participating origin, and Resetting around each.
 fn phase_bodies() -> Vec<(String, String)> {
     let uninitialized = r#"{"phase":"uninitialized","id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#;
+    let approved = super::test_support::approved(serde_json::from_str(EDGE).unwrap());
+    let machine = serde_json::to_string(&approved).unwrap();
+    let roster = r#"{"root":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","network":"10.210.0.0/16"}"#;
     let joining = format!(
-        r#"{{"phase":"joining","machine":{EDGE},"bootstrap":[{PEER}],"min_store_version":{{"actor":4}}}}"#
+        r#"{{"phase":"joining","roster":{roster},"machine":{machine},"min_store_version":{{"actor":4}}}}"#
     );
     let joined = format!(
-        r#"{{"phase":"participating","machine":{EDGE},"origin":"join","bootstrap":[{PEER}]}}"#
+        r#"{{"phase":"participating","machine":{machine},"origin":"join","roster":{roster}}}"#
     );
     let founded = format!(
         r#"{{"phase":"participating","machine":{EDGE},"origin":"founder","cluster":{{"network":"10.210.0.0/16"}}}}"#
@@ -151,7 +140,10 @@ fn phase_bodies() -> Vec<(String, String)> {
     let resetting = live.iter().map(|(name, body)| {
         (
             format!("resetting from {name}"),
-            format!(r#"{{"phase":"resetting","prior":{body}}}"#),
+            format!(
+                r#"{{"phase":"resetting","prior":{}}}"#,
+                body.replace(&format!(r#""roster":{roster},"#), "")
+            ),
         )
     });
     live.iter().cloned().chain(resetting).collect()
@@ -174,15 +166,14 @@ fn a_record_in_each_phase_reads_and_writes_back_byte_for_byte() {
 #[test]
 fn a_record_in_each_phase_reads_the_fields_the_phases_share() {
     let id = MachineId::parse("a".repeat(32)).unwrap();
-    let peer = MachineId::parse("b".repeat(32)).unwrap();
     let network: Ipv4Net = "10.210.0.0/16".parse().unwrap();
     let expected = [
-        (None, None, vec![], 0),
-        (None, Some(id), vec![peer], 1),
-        (None, Some(id), vec![peer], 0),
-        (Some(network), Some(id), vec![], 0),
+        (None, None, 0),
+        (None, Some(id), 1),
+        (None, Some(id), 0),
+        (Some(network), Some(id), 0),
     ];
-    for ((name, body), (cluster_network, machine, bootstrap, store_versions)) in
+    for ((name, body), (cluster_network, machine, store_versions)) in
         phase_bodies().into_iter().zip(expected.iter().cycle())
     {
         let record: LocalMachineRecord = serde_json::from_str(&record_text(&body)).unwrap();
@@ -191,16 +182,6 @@ fn a_record_in_each_phase_reads_the_fields_the_phases_share() {
         assert_eq!(
             record.machine().map(|machine| machine.id),
             *machine,
-            "{name}"
-        );
-        assert_eq!(
-            record
-                .body()
-                .bootstrap()
-                .iter()
-                .map(|machine| machine.id)
-                .collect::<Vec<_>>(),
-            *bootstrap,
             "{name}"
         );
         assert_eq!(record.min_store_version().len(), *store_versions, "{name}");
@@ -247,6 +228,7 @@ fn a_record_born_through_parse_holds_the_defaults_a_file_stores() {
     let record = LocalMachineRecord::parse(
         LocalMachineBody::Uninitialized { id },
         WireGuardPrivateKey::from_bytes([7; 32]),
+        crate::machine::test_support::WAYPOST_SECRET,
     )
     .unwrap();
 
@@ -273,19 +255,22 @@ fn a_store_opened_on_an_empty_directory_writes_the_same_defaults() {
 }
 
 #[test]
-fn resetting_keeps_every_field_but_the_body() {
+fn resetting_keeps_every_persisted_field_but_the_body() {
     let before = populated();
     let LocalMachineRecord {
         body: before_body,
         wireguard_private_key,
         management_secret,
+        waypost_secret,
         management_clients,
         wireguard_mtu,
         selected_endpoints,
         pinned_addresses,
         push_target,
-        filters_peers,
-        trusted_machines,
+        directory_checkpoint,
+        journal_active: _,
+        conflicts: _,
+        had_peers: _,
         passkeys,
         grants,
         removed_keys,
@@ -299,13 +284,16 @@ fn resetting_keeps_every_field_but_the_body() {
         body,
         wireguard_private_key: kept_private_key,
         management_secret: kept_secret,
+        waypost_secret: kept_waypost,
         management_clients: kept_clients,
         wireguard_mtu: kept_mtu,
         selected_endpoints: kept_endpoints,
         pinned_addresses: kept_pins,
         push_target: kept_push_target,
-        filters_peers: kept_filter,
-        trusted_machines: kept_trusted,
+        directory_checkpoint: kept_checkpoint,
+        journal_active: _,
+        conflicts: _,
+        had_peers: _,
         passkeys: kept_passkeys,
         grants: kept_grants,
         removed_keys: kept_removed_keys,
@@ -323,13 +311,13 @@ fn resetting_keeps_every_field_but_the_body() {
     );
     assert!(kept_private_key == wireguard_private_key);
     assert!(kept_secret == management_secret);
+    assert!(kept_waypost == waypost_secret);
     assert_eq!(kept_clients, management_clients);
     assert_eq!(kept_mtu, wireguard_mtu);
     assert_eq!(kept_endpoints, selected_endpoints);
     assert_eq!(kept_pins, pinned_addresses);
     assert_eq!(kept_push_target, push_target);
-    assert_eq!(kept_filter, filters_peers);
-    assert_eq!(kept_trusted, trusted_machines);
+    assert_eq!(kept_checkpoint, directory_checkpoint);
     assert_eq!(kept_passkeys, passkeys);
     assert_eq!(kept_grants, grants);
     assert_eq!(kept_removed_keys, removed_keys);

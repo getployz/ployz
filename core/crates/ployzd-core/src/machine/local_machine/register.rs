@@ -1,47 +1,33 @@
 //! Register: admit a joiner, assign its subnet, and publish it to the Cluster.
 
-use ployz_core::authority::MismatchField;
+use ployz_core::authority::{JoinApproval, Member, MismatchField, Signed};
 use ployz_core::{RegisterRequest, Registered};
 
-use crate::{
-    corrosion::{DeclaredDoors, ReplicatedStore},
-    machine::LocalMachineRecord,
-    sealing_key::SealingKey,
-};
+use crate::{corrosion::DeclaredDoors, machine::LocalMachineRecord, sealing_key::SealingKey};
 
-use super::{Error, LocalMachine, consumption, join_approval, published_network};
+use super::{Error, LocalMachine, consumption, join_approval};
 
 impl LocalMachine {
-    /// Publish a client-selected assignment from a participating Entry Machine.
-    ///
-    /// The reply lists every Member but the joiner. For a joiner that claims
-    /// `join.peers.v1`, a Member its approval's bootstrap names by ID, key and subnet comes
-    /// without its own join approval.
+    /// Reserve an approved assignment and publish it once the joiner confirms.
     ///
     /// # Errors
-    /// Rejects absent assignments, invalid assignments, unavailable storage, or
-    /// a Cluster network not yet published.
+    /// Refuses conflicting allocations, invalid approvals or confirmations, and
+    /// registrations that cannot be checked against the current directory.
     pub async fn register(&self, request: RegisterRequest) -> Result<Registered, Error> {
-        let learns_peers = claims(&request, ployz_core::JOIN_PEERS_CAPABILITY);
-        let mut registered = self
-            .finish_members(move |local| async move {
-                local.record().require_participating()?;
-                if request.assigned_subnet.is_none() {
-                    return Err(Error::MissingAssignment);
-                }
-                local.publish_assignment(request).await
-            })
-            .await?;
-        let members = self.replicated()?.machines().await?.observations;
-        registered.visible_peers = peers_of(&registered.assigned_machine, learns_peers, members);
-        Ok(registered)
+        self.finish_members(move |local| async move {
+            local.record().require_participating()?;
+            if request.assigned_subnet.is_none() {
+                return Err(Error::MissingAssignment);
+            }
+            local.refuse_removed(request.machine_id, request.public_key)?;
+            local.refresh_directory().await?;
+            local.refuse_removed(request.machine_id, request.public_key)?;
+            local.publish_assignment(request).await
+        })
+        .await
     }
 
-    /// Admit a joiner, or publish the row of one already admitted. A Forget here never
-    /// lands between the removal check and the row write, since both are membership work,
-    /// which runs one at a time. A delete gossiped from another Member can, so the
-    /// write itself refuses a row this store deleted, and a write that left no row is
-    /// refused as a removal.
+    /// The membership turn covers admission, publication and the protected reply.
     async fn publish_assignment(&self, request: RegisterRequest) -> Result<Registered, Error> {
         let replicated = self.replicated()?;
         let declared = replicated
@@ -49,10 +35,13 @@ impl LocalMachine {
             .await
             .map_err(Error::DeclaredDoorsUnread)?;
         admit_joiner(&declared, &request)?;
-        let publication = replicated.machine_publication().await;
-        self.refuse_removed(request.machine_id, Some(request.public_key))
-            .await?;
-        let network = published_network(&self.record(), replicated).await?;
+        let record = self.record();
+        let network = record
+            .roster_network()
+            .ok_or(Error::ClusterNetworkPending)?;
+        if record.assignments().is_empty() {
+            return Err(Error::NotParticipating);
+        }
         let mut assignment = ployz_core::allocate_enrollment(
             &request,
             &ployz_core::EnrollmentSnapshot {
@@ -63,22 +52,14 @@ impl LocalMachine {
             },
             &[],
         )?;
-        let confirmed = replicated
-            .machine(request.machine_id.as_str())
-            .await?
-            .is_some_and(|row| row.public_key == request.public_key);
-        self.give_way_to_a_fresh_approval(request.machine_id, confirmed)
-            .await?;
+        let confirmed = record.accepts_machine(&assignment.machine);
+        if !confirmed {
+            self.give_way_to_a_fresh_approval(&request, &assignment.machine)
+                .await?;
+        }
         let fresh = match self
             .enter_join(request.machine_id, |stored| {
-                Ok(
-                    ployz_core::authority::join::JoinAllocation::from(&assignment.machine)
-                        == stored.approval.open().map_err(Error::JoinRefused)?.machine
-                        && request
-                            .join_approval
-                            .as_ref()
-                            .is_none_or(|approval| approval == &stored.approval),
-                )
+                stored.matches_registration(&request, network)
             })
             .await?
         {
@@ -89,42 +70,29 @@ impl LocalMachine {
                         &stored,
                         &assignment.machine,
                         network,
-                        replicated,
                         request.first_key,
                     )
                     .await?;
                 }
-                return self
-                    .replay_join(stored, &request, replicated, &publication)
-                    .await;
+                return self.replay_join(stored, &request).await;
             }
         };
-        let members = replicated.machines().await?.observations;
-        let subnet = ipnet::Ipv4Net::from(assignment.machine.subnet);
         let admitted = self
             .approvals
             .unexpired_admissions(ployz_core::authority::Timestamp::now())
             .await?;
-        let unpublished = admitted
+        let pending = admitted
             .iter()
-            .filter(|joiner| members.iter().all(|peer| peer.id != joiner.id));
-        if members
+            .filter(|joiner| !record.removes_member(joiner.id, Some(joiner.public_key)))
+            .map(Member::from);
+        let reserved = record
+            .assignments()
             .iter()
-            .map(|peer| peer.subnet)
-            .chain(unpublished.map(|joiner| joiner.subnet))
-            .any(|claimed| {
-                let other = ipnet::Ipv4Net::from(claimed);
-                subnet.contains(&other.network()) || other.contains(&subnet.network())
-            })
-        {
-            return Err(Error::JoinRefused(
-                ployz_core::authority::AuthorityRefusal::Mismatch {
-                    field: MismatchField::UnusedSubnet,
-                },
-            ));
-        }
+            .chain(&record.conflicts)
+            .map(Member::from);
+        require_unused((&assignment.machine).into(), reserved.chain(pending))?;
         let approval = self
-            .admit_join(&fresh, &assignment.machine, network, &request, &members)
+            .admit_join(&fresh, &assignment.machine, network, &request)
             .await?;
         assignment.machine.join_approval = Some(approval.clone());
         assignment.machine.runtime.management_identity = None;
@@ -138,6 +106,7 @@ impl LocalMachine {
                 None => None,
             };
         let registration = consumption::StoredRegistration {
+            first_key: request.first_key,
             assigned_machine: assignment.machine,
             target_versions: replicated.version().await?,
             sealing_key,
@@ -158,7 +127,7 @@ impl LocalMachine {
             },
         )
         .await?;
-        Ok(registration.without_peers())
+        Ok(registration.into())
     }
 
     /// The capsule for a joiner: the Sealing Key and `approval`, then this Machine's floors
@@ -168,12 +137,13 @@ impl LocalMachine {
         &self,
         key: &SealingKey,
         recipient: &ployz_core::WireGuardPublicKey,
-        approval: &ployz_core::authority::Signed<ployz_core::authority::JoinApproval>,
+        approval: &Signed<JoinApproval>,
         request: &RegisterRequest,
     ) -> Result<ployz_core::SealedSealingKey, Error> {
         // The joiner's claim, not the row: Cloud's Register carries no runtime.
-        let trust =
-            claims(request, ployz_core::JOIN_TRUST_CAPABILITY).then(|| join_trust(&self.record()));
+        let trust = claims(request, ployz_core::JOIN_TRUST_CAPABILITY)
+            .then(|| join_trust(&self.record()))
+            .transpose()?;
         let floors = self
             .floors_for(
                 key,
@@ -185,100 +155,80 @@ impl LocalMachine {
 
     async fn replay_join(
         &self,
-        stored: consumption::JoinResult,
+        stored: consumption::JoinReceipt,
         request: &RegisterRequest,
-        replicated: &ReplicatedStore,
-        publication: &crate::corrosion::MachinePublicationGuard<'_>,
     ) -> Result<Registered, Error> {
         let consumption::JoinReply::Register(registration) = &stored.reply else {
             return Err(Error::JoinConsumed(request.machine_id));
         };
-        let mut registration = registration.as_ref().clone();
+        let mut registration = Registered::from(registration.as_ref().clone());
+        if !stored.settled {
+            let body = stored.approval.open().map_err(Error::JoinRefused)?;
+            join_approval::check_bootstrap(&body, self.record().assignments())?;
+        }
         let Some(confirmation) = &request.join_confirmation else {
-            if stored.sealed_trust || !claims(request, ployz_core::JOIN_TRUST_CAPABILITY) {
-                return Ok(registration.without_peers());
-            }
-            let Some(key) = SealingKey::load(self.owner.data_dir()).map_err(Error::JoinRecord)?
-            else {
-                return Ok(registration.without_peers());
-            };
-            registration.sealing_key = Some(
-                self.seal_capsule(
-                    &key,
-                    &registration.assigned_machine.public_key,
-                    &stored.approval,
-                    request,
-                )
-                .await?,
-            );
-            self.approvals
-                .replace_join_result(consumption::JoinResult {
-                    approval: stored.approval,
-                    reply: consumption::JoinReply::Register(Box::new(registration.clone())),
-                    sealed_trust: true,
-                })
-                .await?;
-            return Ok(registration.without_peers());
+            return Ok(registration);
         };
-        let mut registration = registration.without_peers();
-        let key = SealingKey::load(self.owner.data_dir()).map_err(Error::JoinRecord)?;
-        let confirmed = key
-            .as_ref()
-            .is_some_and(|key| key.confirms_join(&stored.approval, confirmation));
-        if !confirmed {
-            return Err(Error::JoinRefused(
-                ployz_core::authority::AuthorityRefusal::Mismatch {
-                    field: MismatchField::JoinConfirmation,
-                },
-            ));
-        }
-        replicated.refresh_removed_members().await?;
-        // The approval must still hold here: its window on the floored clock, its signer
-        // and every key it lists. Once it lapses, a resend of a row already out changes
-        // nothing and still answers.
-        let machine = registration.assigned_machine.clone();
-        let body = stored.approval.open().map_err(Error::JoinRefused)?;
-        let verified_at = match self
-            .verify_join(&stored.approval, &body.machine, body.network)
-            .await
-        {
-            Ok((_, at)) => Some(at),
-            Err(unavailable @ Error::ApprovalRecordUnavailable(_)) => return Err(unavailable),
-            Err(refused) => {
-                let published = replicated
-                    .machine(machine.id.as_str())
-                    .await?
-                    .is_some_and(|row| row.public_key == machine.public_key);
-                if !published {
-                    return Err(refused);
-                }
-                None
-            }
+        let key = self.confirm_registration(&stored, confirmation).await?;
+        self.publish_member(&stored.approval).await?;
+        let record = self.record();
+        let set = ployz_core::JoinRestrictionSet {
+            removed_keys: record.removed_keys().to_vec(),
+            removed_members: record.removed_members().to_vec(),
+            floors: self.approvals.floors_in(key.public_key()).await?,
         };
-        self.approvals
-            .settle_join(
-                machine.id,
-                verified_at.unwrap_or_else(ployz_core::authority::Timestamp::now),
-            )
-            .await?;
-        if verified_at.is_some() {
-            publication.register(machine.clone()).await?;
-            if replicated.machine(machine.id.as_str()).await?.is_none() {
-                self.refuse_removed(machine.id, None).await?;
-                return Err(Error::MemberRemoved(machine.id));
-            }
-        }
-        if let Some(key) = key {
-            let record = self.record();
-            let set = ployz_core::JoinRestrictionSet {
-                removed_keys: record.removed_keys().to_vec(),
-                removed_members: record.removed_members().to_vec(),
-                floors: self.approvals.floors_in(key.public_key()).await?,
-            };
-            registration.restrictions =
-                Some(key.restrict_join(&stored.approval, confirmation, set));
-        }
+        registration.restrictions = Some(key.restrict_join(&stored.approval, confirmation, set));
         Ok(registration)
+    }
+
+    async fn confirm_registration(
+        &self,
+        stored: &consumption::JoinReceipt,
+        confirmation: &ployz_core::authority::join::JoinConfirmation,
+    ) -> Result<SealingKey, Error> {
+        use ployz_decide::join_consumption::{Confirmation, confirm};
+        let refused = || {
+            Error::JoinRefused(ployz_core::authority::AuthorityRefusal::Mismatch {
+                field: MismatchField::JoinConfirmation,
+            })
+        };
+        let key = SealingKey::load(self.owner.data_dir())
+            .map_err(Error::JoinRecord)?
+            .ok_or_else(refused)?;
+        match confirm(
+            stored.settled,
+            key.confirms_join(&stored.approval, confirmation),
+        ) {
+            Confirmation::Refuse => return Err(refused()),
+            Confirmation::Settle => {
+                let body = stored.approval.open().map_err(Error::JoinRefused)?;
+                let (_, at) = self
+                    .verify_registration(&stored.approval, &body.machine)
+                    .await?;
+                self.approvals
+                    .settle_join(stored.approval.clone(), at)
+                    .await?;
+            }
+            Confirmation::Replay => {}
+        }
+        Ok(key)
+    }
+}
+
+impl consumption::JoinReceipt {
+    fn matches_registration(
+        &self,
+        request: &RegisterRequest,
+        network: ipnet::Ipv4Net,
+    ) -> Result<bool, Error> {
+        let body = self.approval.open().map_err(Error::JoinRefused)?;
+        Ok(matches!(self.reply, consumption::JoinReply::Register(_))
+            && body.network == network
+            && request.matches_allocation(&body.machine)
+            && request
+                .join_approval
+                .as_ref()
+                .is_none_or(|approval| approval == &self.approval))
     }
 }
 
@@ -305,31 +255,23 @@ fn admit_joiner(declared: &DeclaredDoors, request: &RegisterRequest) -> Result<(
     }
 }
 
-fn peers_of(
-    joiner: &ployz_core::Machine,
-    learns_peers: bool,
-    members: Vec<ployz_core::Machine>,
-) -> Vec<ployz_core::Machine> {
-    let pinned: std::collections::HashSet<_> = joiner
-        .join_approval
-        .as_ref()
-        .filter(|_| learns_peers)
-        .and_then(|approval| approval.open().ok())
-        .map(|body| body.bootstrap)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|peer| (peer.id, peer.public_key, peer.subnet))
-        .collect();
-    members
-        .into_iter()
-        .filter(|machine| machine.id != joiner.id)
-        .map(|mut peer| {
-            if pinned.contains(&(peer.id, peer.public_key, peer.subnet)) {
-                peer.join_approval = None;
-            }
-            peer
-        })
-        .collect()
+fn require_unused(joiner: Member, reserved: impl Iterator<Item = Member>) -> Result<(), Error> {
+    for peer in reserved {
+        if peer.id == joiner.id {
+            return Err(Error::JoinConsumed(joiner.id));
+        }
+        let field = if peer.subnet == joiner.subnet {
+            MismatchField::UnusedSubnet
+        } else if peer.public_key == joiner.public_key || peer.waypost_key == joiner.waypost_key {
+            MismatchField::MachineAllocation
+        } else {
+            continue;
+        };
+        return Err(Error::JoinRefused(
+            ployz_core::authority::AuthorityRefusal::Mismatch { field },
+        ));
+    }
+    Ok(())
 }
 
 /// Whether the joiner `request` registers claims `capability`.
@@ -340,9 +282,9 @@ fn claims(request: &RegisterRequest, capability: &str) -> bool {
         .any(|claimed| claimed == capability)
 }
 
-/// The trust this Machine seals for a joiner: the keys it trusts and the ones it removed.
-fn join_trust(record: &LocalMachineRecord) -> crate::sealing_key::JoinTrust {
-    crate::sealing_key::JoinTrust {
+fn join_trust(record: &LocalMachineRecord) -> Result<crate::sealing_key::JoinTrust, Error> {
+    Ok(crate::sealing_key::JoinTrust {
+        roster_root: record.roster_root().ok_or(Error::NotParticipating)?,
         devices: record.devices().collect(),
         passkeys: record
             .passkeys()
@@ -357,5 +299,315 @@ fn join_trust(record: &LocalMachineRecord) -> crate::sealing_key::JoinTrust {
         removed_keys: record.removed_keys().to_vec(),
         removed_grants: record.removed_grants().to_vec(),
         removed_members: record.removed_members().to_vec(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::{
+        KeyChangeHeld, LocalMachineStore, RecordOwner,
+        test_support::{ApprovingCluster, founder, member},
+    };
+    use consumption::{JoinReply, JoinResult, StoredRegistration};
+    use ployz_core::{JoinRestrictionSet, authority::Timestamp, first_key::FirstKeyHint};
+
+    #[test]
+    fn a_restarted_joiner_passes_the_original_roster_to_the_next_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut entry = founder(dir.path(), "entry");
+        let mut cluster = ApprovingCluster::new(1);
+        cluster.sealing_key = SealingKey::load(dir.path()).unwrap().unwrap();
+        entry.approve_device(cluster.device()).unwrap();
+        let root = entry.record().id();
+        let network = entry.record().cluster_network();
+        for hop in [1, 2] {
+            cluster.admitting = entry.record().machine().unwrap().clone();
+            let path = dir.path().join(format!("hop-{hop}"));
+            let mut store = LocalMachineStore::open(&path).unwrap();
+            let mut registration = cluster.registration(store.record());
+            let mut approval = cluster.approval(store.record());
+            registration.assigned_machine.subnet = format!("10.210.{hop}.0/24").parse().unwrap();
+            approval.machine = (&registration.assigned_machine).into();
+            let signed = Signed::sign(&approval, &cluster.signer).unwrap();
+            registration.sealing_key = Some(
+                cluster
+                    .sealing_key
+                    .seal_join(
+                        &approval.sealing_recipient,
+                        &signed,
+                        None,
+                        Some(&join_trust(entry.record()).unwrap()),
+                    )
+                    .unwrap(),
+            );
+            store
+                .enroll(member(registration, Some(cluster.pin())))
+                .unwrap();
+            drop(store);
+            let mut store = LocalMachineStore::open(&path).unwrap();
+            assert_eq!(store.record().roster_root(), Some(root));
+            assert_eq!(store.record().roster_network(), network);
+            assert_eq!(store.record().cluster_network(), None);
+            store
+                .apply_join_restrictions(
+                    &KeyChangeHeld::for_test(),
+                    &JoinRestrictionSet {
+                        removed_keys: vec![],
+                        removed_members: vec![],
+                        floors: Default::default(),
+                    },
+                )
+                .unwrap();
+            store.trust_members(Vec::new()).unwrap();
+            store.complete_catch_up().unwrap();
+            drop(store);
+            entry = LocalMachineStore::open(&path).unwrap();
+            assert_eq!(entry.record().roster_root(), Some(root));
+            assert_eq!(entry.record().roster_network(), network);
+            assert_eq!(entry.record().cluster_network(), None);
+        }
+    }
+
+    #[test]
+    fn fresh_join_cannot_reuse_a_reserved_identity_key_or_subnet() {
+        let reserved = Member::from(&ApprovingCluster::new(1).admitting);
+        let mut joiner = Member::from(&ApprovingCluster::new(2).admitting);
+        joiner.waypost_key.0[0] ^= 1;
+        joiner.subnet = "10.210.2.0/24".parse().unwrap();
+        let admit = |candidate| require_unused(candidate, std::iter::once(reserved.clone()));
+        admit(joiner.clone()).unwrap();
+        for candidate in [
+            Member {
+                id: reserved.id,
+                ..joiner.clone()
+            },
+            Member {
+                public_key: reserved.public_key,
+                ..joiner.clone()
+            },
+            Member {
+                waypost_key: reserved.waypost_key,
+                ..joiner.clone()
+            },
+            Member {
+                subnet: reserved.subnet,
+                ..joiner
+            },
+        ] {
+            assert!(admit(candidate).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_confirmation_cannot_settle_a_duplicate_bootstrap_issuer() {
+        let dir = tempfile::tempdir().unwrap();
+        let join_dir = tempfile::tempdir().unwrap();
+        let joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+        let mut store = founder(dir.path(), "entry");
+        let mut cluster = ApprovingCluster::new(1);
+        cluster.admitting = store.record().machine().unwrap().clone();
+        cluster.sealing_key = SealingKey::load(dir.path()).unwrap().unwrap();
+        store.approve_device(cluster.device()).unwrap();
+        let entry = LocalMachine::new(RecordOwner::spawn(store).unwrap());
+        let mut body = cluster.approval(joiner.record());
+        body.bootstrap.extend(body.bootstrap.clone());
+        let approval = Signed::sign(&body, &cluster.signer).unwrap();
+        assert!(matches!(
+            entry
+                .approve_join(ployz_core::ApproveJoinRequest {
+                    approval: approval.clone()
+                })
+                .await,
+            Err(Error::JoinRefused(_))
+        ));
+        // Simulate an answer persisted before preflight was enforced.
+        let confirmation = cluster.sealing_key.confirm_join(&approval);
+        let registration = cluster.registration_with(joiner.record(), Some(&body));
+        entry
+            .approvals
+            .consume_join(JoinResult {
+                approval,
+                reply: JoinReply::Register(Box::new(StoredRegistration {
+                    first_key: None,
+                    assigned_machine: registration.assigned_machine,
+                    target_versions: registration.target_versions,
+                    sealing_key: registration.sealing_key,
+                    devices: registration.devices,
+                    grants: registration.grants,
+                })),
+                sealed_trust: true,
+            })
+            .await
+            .unwrap();
+        let receipt = entry
+            .approvals
+            .join_result(body.machine.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            entry.confirm_registration(&receipt, &confirmation).await,
+            Err(Error::JoinRefused(_))
+        ));
+        assert!(
+            entry
+                .approvals
+                .settled_join_approvals()
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn settlement_survives_restart_before_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let join_dir = tempfile::tempdir().unwrap();
+        let joiner = LocalMachineStore::open(join_dir.path()).unwrap();
+        let mut store = founder(dir.path(), "entry");
+        let mut cluster = ApprovingCluster::new(1);
+        cluster.admitting = store.record().machine().unwrap().clone();
+        cluster.sealing_key = SealingKey::load(dir.path()).unwrap().unwrap();
+        store.approve_device(cluster.device()).unwrap();
+        let waited = ApprovingCluster::new(2);
+        store.approve_device(waited.device()).unwrap();
+        let entry = LocalMachine::new(RecordOwner::spawn(store).unwrap());
+        let mut body = cluster.approval(joiner.record());
+        let machine = body.machine.id;
+        let approval = Signed::sign(&body, &cluster.signer).unwrap();
+        let confirmation = cluster.sealing_key.confirm_join(&approval);
+        let registration = cluster.registration_with(joiner.record(), Some(&body));
+        let hint = FirstKeyHint::Device {
+            code: waited.device().code(),
+        };
+        let answer = JoinResult {
+            approval: approval.clone(),
+            reply: JoinReply::Register(Box::new(StoredRegistration {
+                first_key: Some(hint),
+                assigned_machine: registration.assigned_machine,
+                target_versions: registration.target_versions,
+                sealing_key: registration.sealing_key.clone(),
+                devices: registration.devices,
+                grants: registration.grants,
+            })),
+            sealed_trust: true,
+        };
+        let log = &entry.approvals;
+        log.draft_join(body.clone(), Some(hint), None)
+            .await
+            .unwrap();
+        log.consume_join(answer.clone()).await.unwrap();
+        assert!(log.join_draft(machine).await.unwrap().is_some());
+        assert!(log.settled_join_approvals().await.unwrap().is_empty());
+        let stored = log.join_result(machine).await.unwrap().unwrap();
+        body.signer = waited.device().into();
+        body.devices.push(waited.device());
+        let other = Signed::sign(&body, &waited.signer).unwrap();
+        entry
+            .require_replaceable(&stored, Some(hint), &other)
+            .unwrap();
+        assert!(matches!(
+            entry.require_replaceable(&stored, Some(hint), &approval),
+            Err(Error::JoinRefused(_))
+        ));
+        let substituted = FirstKeyHint::Device {
+            code: ApprovingCluster::new(3).device().code(),
+        };
+        assert!(matches!(
+            entry.require_replaceable(&stored, Some(substituted), &other),
+            Err(Error::JoinConsumed(_))
+        ));
+        assert!(matches!(
+            log.settle_join(other.clone(), body.issued_at).await,
+            Err(Error::JoinConsumed(_))
+        ));
+        entry
+            .confirm_registration(&stored, &confirmation)
+            .await
+            .unwrap();
+        entry.owner.close().await.unwrap();
+
+        let store = LocalMachineStore::open(dir.path()).unwrap();
+        let entry = LocalMachine::new(RecordOwner::spawn(store).unwrap());
+        let log = &entry.approvals;
+        assert!(log.join_draft(machine).await.unwrap().is_none());
+        let after = log
+            .observed_now(|| Timestamp::now().plus(30 * 60_000))
+            .await
+            .unwrap();
+        assert_eq!(
+            log.unexpired_admissions(after).await.unwrap(),
+            vec![body.machine.clone()]
+        );
+        assert_eq!(
+            log.settled_join_approvals().await.unwrap(),
+            vec![approval.clone()]
+        );
+        assert!(matches!(
+            log.release_join(machine, other.clone(), body.issued_at)
+                .await,
+            Err(Error::JoinConsumed(_))
+        ));
+        assert!(matches!(
+            log.consume_join(answer).await,
+            Err(Error::JoinConsumed(_))
+        ));
+        let stored = log.join_result(machine).await.unwrap().unwrap();
+        assert!(matches!(
+            entry.require_replaceable(&stored, Some(hint), &other),
+            Err(Error::JoinConsumed(_))
+        ));
+        let mut retry = RegisterRequest {
+            machine_id: machine,
+            name: body.machine.name,
+            public_key: body.machine.public_key,
+            waypost_key: body.machine.waypost_key,
+            assigned_subnet: Some(body.machine.subnet),
+            advertised_endpoints: body.machine.advertised_endpoints,
+            public_ip: body.machine.public_ip,
+            initial_policy: body.machine.policy,
+            storage: ployz_core::StorageChoice::None,
+            join_approval: Some(other),
+            join_confirmation: Some(confirmation),
+            first_key: Some(hint),
+            runtime: Default::default(),
+            capabilities: Vec::new(),
+            adding_cli_approves: false,
+        };
+        assert!(!stored.matches_registration(&retry, body.network).unwrap());
+        retry.join_approval = Some(approval.clone());
+        retry.waypost_key.0[0] ^= 1;
+        assert!(!stored.matches_registration(&retry, body.network).unwrap());
+        retry.waypost_key = body.machine.waypost_key;
+        assert!(stored.matches_registration(&retry, body.network).unwrap());
+        let mut wrong = confirmation;
+        wrong.0[0] ^= 1;
+        assert!(matches!(
+            entry.confirm_registration(&stored, &wrong).await,
+            Err(Error::JoinRefused(_))
+        ));
+        entry
+            .confirm_registration(&stored, &confirmation)
+            .await
+            .unwrap();
+        assert_eq!(stored.approval, approval);
+        let JoinReply::Register(replayed) = stored.reply else {
+            panic!("expected registration")
+        };
+        assert_eq!(replayed.sealing_key, registration.sealing_key);
+        entry.owner.close().await.unwrap();
+
+        let mut store = LocalMachineStore::open(dir.path()).unwrap();
+        store
+            .remove_members(&[ployz_core::RemovedMember {
+                id: machine,
+                public_key: None,
+            }])
+            .unwrap();
+        let entry = LocalMachine::new(RecordOwner::spawn(store).unwrap());
+        assert!(
+            matches!(entry.register(retry).await, Err(Error::MemberRemoved(id)) if id == machine)
+        );
     }
 }

@@ -182,7 +182,7 @@ impl Enforcing {
             .map(|key| key.public_key());
         let rows: BTreeSet<String> = self
             .replicated
-            .machines()
+            .raw_profiles()
             .await
             .unwrap()
             .observations
@@ -347,7 +347,6 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
             unary::<op::Enroll>(json!({
                 "as": {"kind": "member", "registration": {
                     "assigned_machine": machine.machine,
-                    "visible_peers": [machine.peer],
                     "target_versions": {},
                     "sealing_key": null,
                     "devices": [],
@@ -386,7 +385,7 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
                 "labels": {}, "accepts_builds": true, "accepts_services": true, "accepts_ingress": true,
             },
             "name": "joiner", "storage": "none",
-            "public_key": machine.peer.public_key, "public_ip": null,
+            "public_key": machine.peer.public_key, "waypost_key": machine.peer.waypost_key, "public_ip": null,
             "advertised_endpoints": ["192.0.2.7:51820"], "runtime": {},
         })),
         (ployz_core::SET_MANAGEMENT_CLIENT_CAPABILITY, _) => {
@@ -469,7 +468,7 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         }
         (ployz_core::SHARE_SEALING_KEY_CAPABILITY, "no join approval, to a Member") => {
             unary::<op::ShareSealingKey>(json!({
-                "join_approval": null, "machine": peer, "public_key": machine.peer.public_key,
+                "join_approval": null, "machine": peer, "public_key": machine.peer.public_key, "waypost_key": machine.peer.waypost_key,
             }))
         }
         (ployz_core::SHARE_SEALING_KEY_CAPABILITY, _) => {
@@ -803,7 +802,6 @@ fn fresh_founder() -> Value {
 fn registration(machine: &Enforcing) -> Value {
     json!({
         "assigned_machine": machine.peer,
-        "visible_peers": [machine.machine],
         "target_versions": {},
         "sealing_key": null,
         "devices": [],
@@ -1218,6 +1216,18 @@ async fn every_case_gets_its_expected_answer_from_an_enforcing_machine() {
 
 async fn check(case: &'static Case) -> Outcome {
     let machine = Enforcing::new().await;
+    if case.capability == ployz_core::REGISTER_MACHINE_CAPABILITY {
+        // Register refreshes the directory before checking approval. Take the refusal
+        // baseline after the founder has loaded its real assignment.
+        let _waypost = ployzd_core::machine::waypost::serve_test_directory(&machine.store);
+        let mut records = machine.store.watch();
+        tokio::select! {
+            () = machine.service.local().watch_directory(tokio_util::sync::CancellationToken::new()) => unreachable!(),
+            ready = tokio::time::timeout(std::time::Duration::from_secs(10), records.wait_for(|record| {
+                record.accepts_machine(&machine.machine) && !record.accepts_machine(&machine.peer)
+            })) => { ready.unwrap().unwrap(); }
+        }
+    }
     let outcome = answer(case, &machine).await;
     machine.remove();
     outcome

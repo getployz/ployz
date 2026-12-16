@@ -10,6 +10,7 @@
 //! I/O off the async runtime.
 
 use std::{
+    io,
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
     sync::{
@@ -20,12 +21,21 @@ use std::{
     thread,
 };
 
+use ployz_core::{ManagementAddress, authority::Member};
 use thiserror::Error;
 use tokio::sync::{oneshot, watch};
 
 use super::{LocalMachineRecord, LocalMachineStore, StoreError, local_machine::ConsumptionLog};
 use crate::mutation::MutationGate;
 use crate::sealing_key::KeyFile;
+
+impl LocalMachineRecord {
+    /// A connection belongs to the whole assignment, even if its address is reused.
+    #[must_use]
+    pub fn mesh_member_at(&self, address: &ManagementAddress) -> Option<Member> {
+        self.member_at(address).map(Member::from)
+    }
+}
 
 /// A mutation the owner thread applies to the store it owns.
 type Mutation =
@@ -176,6 +186,17 @@ impl RecordOwner {
     #[must_use]
     pub fn watch(&self) -> watch::Receiver<Arc<LocalMachineRecord>> {
         self.record.clone()
+    }
+
+    /// End peer I/O on loss of admission or when the daemon loses the record owner.
+    pub async fn peer_disconnect(
+        mut records: watch::Receiver<Arc<LocalMachineRecord>>,
+        disconnect: impl Fn(&LocalMachineRecord) -> bool,
+    ) -> io::ErrorKind {
+        match records.wait_for(|record| disconnect(record)).await {
+            Ok(_) => io::ErrorKind::PermissionDenied,
+            Err(_) => io::ErrorKind::ConnectionAborted,
+        }
     }
 
     /// This Machine's Sealing Key file, as the store read it when it opened or
@@ -444,6 +465,10 @@ mod tests {
             Err(RecordOwnerStopped)
         );
         assert_eq!(owner.record().phase(), LocalMachinePhase::Participating);
+        assert_eq!(
+            RecordOwner::peer_disconnect(owner.watch(), |_| false).await,
+            std::io::ErrorKind::ConnectionAborted,
+        );
     }
 
     #[test]
