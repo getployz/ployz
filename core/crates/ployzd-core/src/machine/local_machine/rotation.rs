@@ -667,7 +667,7 @@ impl LocalMachine {
             .into_iter()
             .filter(|row| row.identity() == copy.service)
             .chain(remote);
-        if !membership.ackers.must_ack(&copy.spec) {
+        if !copy.spec.publishes_hostname() {
             let named = observed
                 .filter(|candidate| {
                     Some(candidate.container_id) != copy.id
@@ -685,7 +685,6 @@ impl LocalMachine {
         let named = observed
             .filter(|candidate| {
                 is_sibling(copy, candidate)
-                    && !membership.down.contains(&candidate.machine_id)
                     && (candidate.machine_id == machine_id
                         || *candidate.rotation() == CopyRotation::In)
             })
@@ -740,16 +739,12 @@ impl LocalMachine {
         }: RouteReads,
     ) -> Result<Option<ContainerRefusal>, Error> {
         let machine_id = self.record().id();
-        let none_must_ack = !membership.ackers.must_ack(&copy.spec);
-        let live = self
-            .in_siblings(copy, named)
-            .await?
-            .into_iter()
-            .filter(|sibling| !membership.down.contains(&sibling.machine_id));
-        let asked = join_all(live.map(|sibling| async move {
+        let unpublished = !copy.spec.publishes_hostname();
+        let live = self.in_siblings(copy, named).await?;
+        let asked = join_all(live.into_iter().map(|sibling| async move {
             let id = sibling.container_id;
             if sibling.machine_id == machine_id {
-                if none_must_ack && !self.serves_here(id).await {
+                if unpublished && !self.serves_here(id).await {
                     return Err(format!("copy {id} can't serve here"));
                 }
                 return Ok(id);
@@ -765,7 +760,7 @@ impl LocalMachine {
             {
                 return Err(format!("copy {id} is no longer In on its owner"));
             }
-            if none_must_ack
+            if unpublished
                 && !(answer.container.runtime.may_serve() && answer.container.address.is_some())
             {
                 return Err(format!("copy {id} can't serve on its owner"));
@@ -798,7 +793,7 @@ impl LocalMachine {
             refusal.last_in = Some(LastInRefused::SiblingOwners);
             return Ok(Some(refusal));
         }
-        if none_must_ack {
+        if unpublished {
             return Ok(None);
         }
         let unacked = siblings

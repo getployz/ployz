@@ -26,6 +26,7 @@ pub mod order;
 pub mod owner;
 pub mod retired_fence;
 pub mod rotation;
+pub mod route_acks;
 pub mod route_rounds;
 pub mod rule_mark;
 pub mod service_floor;

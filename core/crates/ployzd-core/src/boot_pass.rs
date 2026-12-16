@@ -110,10 +110,8 @@ impl<'a> Candidate<'a> {
     }
 }
 
-fn serving(membership: &Membership, copy: &ContainerObservation) -> bool {
-    copy.kind == ContainerKind::ServiceContainer
-        && *copy.rotation() == CopyRotation::In
-        && !membership.down.contains(&copy.machine_id)
+fn serving(copy: &ContainerObservation) -> bool {
+    copy.kind == ContainerKind::ServiceContainer && *copy.rotation() == CopyRotation::In
 }
 
 fn pre_candidates<'a>(
@@ -130,10 +128,10 @@ fn pre_candidates<'a>(
         .iter()
         .filter(|copy| {
             copy.machine_id == *local
-                && serving(membership, copy)
-                && membership.ackers.must_ack(&copy.resolved_spec)
+                && serving(copy)
+                && copy.resolved_spec.publishes_hostname()
                 && containers.iter().any(|sibling| {
-                    serving(membership, sibling)
+                    serving(sibling)
                         && sibling.container_id != copy.container_id
                         && sibling.identity() == copy.identity()
                         && sibling.copy_gen() > copy.copy_gen()
@@ -151,9 +149,7 @@ async fn ask<H: BootHost>(host: &H, observed: &Observed) -> Answers {
             let copies = observed
                 .containers
                 .iter()
-                .filter(|sibling| {
-                    serving(&observed.membership, sibling) && sibling.identity() == service
-                })
+                .filter(|sibling| serving(sibling) && sibling.identity() == service)
                 .map(|sibling| sibling.container_id)
                 .collect();
             (service, Asked::Copies(copies))
@@ -184,7 +180,7 @@ fn candidates<'a>(
     if !membership.ackers.complete() {
         return Vec::new();
     }
-    let serving = |copy: &&ContainerObservation| serving(membership, copy);
+    let serving = |copy: &&ContainerObservation| serving(copy);
     containers
         .iter()
         .filter(serving)
@@ -192,7 +188,7 @@ fn candidates<'a>(
         .filter_map(|copy| {
             let service = copy.identity();
             let acked = |sibling: &ContainerObservation| {
-                if !membership.ackers.must_ack(&copy.resolved_spec) {
+                if !copy.resolved_spec.publishes_hostname() {
                     return sibling.runtime.may_serve() && sibling.address.is_some();
                 }
                 membership
@@ -495,11 +491,7 @@ async fn decide<H: BootHost>(
         .collect();
     let mut judged = candidates(&host.machine_id(), observed, heard);
     for candidate in &mut judged {
-        if !observed
-            .membership
-            .ackers
-            .must_ack(&candidate.copy.resolved_spec)
-        {
+        if !candidate.copy.resolved_spec.publishes_hostname() {
             candidate
                 .newest
                 .retain(|sibling| !not_serving.contains(&sibling.container_id));

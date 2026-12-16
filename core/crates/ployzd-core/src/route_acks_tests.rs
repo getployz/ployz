@@ -4,13 +4,12 @@ use super::required_ackers;
 use crate::{machine::test_support::ApprovingCluster, owners::ViewedMachines};
 
 #[test]
-fn an_unknown_or_disabled_proxy_is_never_down() {
+fn an_unknown_or_disabled_proxy_must_answer_for_itself() {
     let mut machine = ApprovingCluster::new(1).admitting;
     machine.accepts_ingress = false;
     let missing = MachineId::random();
     let membership = required_ackers(&ViewedMachines::new(vec![machine.clone()], vec![missing]));
 
-    assert!(membership.down.is_empty());
     assert!(!membership.ackers.complete());
     assert_eq!(
         membership.ackers.unacked(|id| *id == machine.id),

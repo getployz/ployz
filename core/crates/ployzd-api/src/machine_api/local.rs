@@ -33,7 +33,6 @@ use ployzd_core::{
     network::{ChoiceRefused, EndpointChoice},
     owners::MachineView,
     progress::ProgressStream,
-    route_acks::Ackers,
     runtime_changes::{RuntimeChanges, RuntimeChangesStream},
     sealed_env::SealedRecord,
 };
@@ -1023,9 +1022,7 @@ impl MachineRpc for MachineService {
             Ok(membership) => membership,
             Err(error) => return local_error(error),
         };
-        let roster: BTreeSet<_> = listed(&membership.ackers)
-            .chain(membership.down.iter().copied())
-            .collect();
+        let roster: BTreeSet<_> = membership.ackers.listed().collect();
         let services: Vec<_> = request
             .questions
             .iter()
@@ -1066,8 +1063,8 @@ impl MachineRpc for MachineService {
             .collect();
         respond(LiveRoutesRead {
             answers,
-            complete: matches!(membership.ackers, Ackers::Known(_) | Ackers::NoneMustAck),
-            down: membership.down,
+            complete: membership.ackers.complete(),
+            down: BTreeSet::new(),
         })
     }
 
@@ -1139,19 +1136,6 @@ impl MachineRpc for MachineService {
             "Cluster Door declarations are unavailable.",
         ))
     }
-}
-
-fn listed(ackers: &Ackers) -> impl Iterator<Item = ployz_core::MachineId> + '_ {
-    let (named, unnamed) = match ackers {
-        Ackers::Known(named) => (Some(named), None),
-        Ackers::Incomplete { named, unnamed } => (Some(named), Some(unnamed)),
-        Ackers::NoneMustAck | Ackers::Unread => (None, None),
-    };
-    named
-        .into_iter()
-        .flat_map(BTreeMap::keys)
-        .chain(unnamed.into_iter().flatten())
-        .copied()
 }
 
 impl MachineService {

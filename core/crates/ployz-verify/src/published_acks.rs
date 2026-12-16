@@ -1,6 +1,6 @@
-//! Every guarantee here holds at the reader's judgment, for the proxies its membership
-//! sample doesn't report Down, and a proxy reported Down that rejoins may still dial what it
-//! dialed until its next pass.
+//! Every guarantee here holds at the reader's judgment, for every proxy its Machine list
+//! names. A list that is incomplete or unread names no proxy it can skip: a wait, LastIn and
+//! the boot pass each go on only on a complete list, read fresh.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -12,13 +12,14 @@ use std::{
 use ployz_core::{
     Asked, ContainerAddress, ContainerId, ContainerKind, ContainerObservation,
     ContainerObservationParts, ContainerRuntimeObservation, CopyRotation, HealthObservation,
-    MachineId, Namespace, ProxyRoutes, QualifiedService, ResolvedServiceSpec, Routed, RoutesRead,
-    ServiceContainer, carried_in_view, proxy_routes, publishes_hostname_anywhere, routes_all,
-    routes_none, serving_containers,
+    MachineId, MachineName, Namespace, ProxyRoutes, QualifiedService, ResolvedServiceSpec, Routed,
+    RoutesRead, ServiceContainer, Unacked, carried_in_view, proxy_routes,
+    publishes_hostname_anywhere, routes_all, routes_none, serving_containers,
 };
 use ployz_decide::{
     caddy_load::RouteEvidence,
     fenced_skip::{PlannedCopies, fenced_retry_has_nothing_stale},
+    route_acks::Ackers,
 };
 use stateright::{Model, Property};
 
@@ -82,6 +83,67 @@ impl ProxyAt {
             Self::P1 => Replica::P1,
             Self::P2 => Replica::P2,
         }
+    }
+
+    fn of(machine: MachineId) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|proxy| proxy.replica().machine() == machine)
+            .expect("a modelled proxy")
+    }
+
+    fn name(self) -> MachineName {
+        MachineName::parse(name(self.replica()).to_lowercase()).expect("a Machine name")
+    }
+}
+
+/// What one Machine's list of proxies holds when a reader there reads it.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) enum Listed {
+    Complete,
+    Missing(ProxyAt),
+    Unread,
+}
+
+impl Listed {
+    const PARTIAL: [Self; 3] = [
+        Self::Missing(ProxyAt::P1),
+        Self::Missing(ProxyAt::P2),
+        Self::Unread,
+    ];
+
+    fn ackers(self) -> Ackers {
+        let named = |proxies: &mut dyn Iterator<Item = ProxyAt>| {
+            proxies
+                .map(|proxy| (proxy.replica().machine(), proxy.name()))
+                .collect()
+        };
+        match self {
+            Self::Complete => Ackers::Known(named(&mut ProxyAt::ALL.into_iter())),
+            Self::Missing(missing) => Ackers::Incomplete {
+                named: named(&mut ProxyAt::ALL.into_iter().filter(|proxy| *proxy != missing)),
+                unnamed: vec![missing.replica().machine()],
+            },
+            Self::Unread => Ackers::Unread,
+        }
+    }
+
+    /// A reader dials only the proxies its list names with an address.
+    fn names(self, proxy: ProxyAt) -> bool {
+        match self {
+            Self::Complete => true,
+            Self::Missing(missing) => proxy != missing,
+            Self::Unread => false,
+        }
+    }
+}
+
+const OBSERVERS: [Replica; 2] = [ENTRY, OWNER];
+
+const fn observer_index(observer: Replica) -> usize {
+    match observer {
+        Replica::Entry => 0,
+        Replica::P1 | Replica::P2 => 1,
     }
 }
 
@@ -175,12 +237,14 @@ impl LaneAt {
     }
 }
 
-pub(crate) const G2_PUBLIC: &str = "when the run stops the old copy after its unlisting, no proxy the unlisting didn't see Down dials it on a public listener";
-pub(crate) const G3_PUBLIC: &str = "when a wait of the run reads a new publishing copy routed, every proxy it didn't see Down dials it";
-pub(crate) const WAITS_FINISH: &str = "once replication settles, every proxy is Up and has passed, and every reader has heard each proxy's current answer, no wait of the run is left waiting";
+pub(crate) const G2_PUBLIC: &str =
+    "when the run stops the old copy after its unlisting, no proxy dials it on a public listener";
+pub(crate) const G3_PUBLIC: &str =
+    "when a wait of the run reads a new publishing copy routed, every proxy dials it";
+pub(crate) const WAITS_FINISH: &str = "once replication settles, every reader's Machine list is complete, every proxy has passed, and every reader has heard each proxy's current answer, no wait of the run is left waiting";
 pub(crate) const NO_SPURIOUS_LAST_IN: &str =
     "the run gives up its Out only when no other copy is In and serving";
-pub(crate) const RESTART_OUT_ROUTED: &str = "the restart Out rule sets a publishing copy Out only once every proxy not Down dials its newest publishing sibling";
+pub(crate) const RESTART_OUT_ROUTED: &str = "the restart Out rule sets a publishing copy Out only once every proxy dials its newest publishing sibling";
 pub(crate) const DEPENDENT_SEES_NEW: &str =
     "a dependent starts only once its target's view lists the new copy In";
 pub(crate) const LAST_IN_FRESH: &str =
@@ -188,8 +252,8 @@ pub(crate) const LAST_IN_FRESH: &str =
 pub(crate) const RETRIES_ON_NEW_EVIDENCE: &str =
     "an Out LastIn refused for its routes is sent again only once LastIn's answers changed";
 pub(crate) const GIVES_UP_AFTER_A_CONFIRMATION: &str =
-    "the run's wait gives up on silent proxies only once a proxy not Down dials the new copy";
-pub(crate) const FENCED_SKIP_KNOWN: &str = "when the run stops the old copy without its unlisting, no proxy the skip didn't see Down routes a copy the plan never saw";
+    "the run's wait gives up on silent proxies only once a proxy dials the new copy";
+pub(crate) const FENCED_SKIP_KNOWN: &str = "when the run stops the old copy without its unlisting, no proxy routes a copy the plan never saw";
 
 const REMOVAL_FINISHES: &str = "a Deploy that removes the hostname finishes";
 const ADD_FINISHES: &str = "a Deploy that adds the hostname finishes";
@@ -201,9 +265,7 @@ const LAGGING_ENTRY_FINISHES: &str =
     "a hostname removal finishes from an entry that started without the old copy's row";
 const LATE_READ_SET_ASIDE: &str =
     "a read sent before a reader's floor arrives after it and doesn't count for it";
-const FINISHES_PAST_DOWN: &str = "a hostname removal finishes past a proxy it saw Down";
-const DOWN_REJOINS_DIALING: &str =
-    "a proxy the unlisting saw Down rejoins still dialing the copy the run stopped";
+const FINISHES_PAST_A_PARTIAL_LIST: &str = "a hostname removal finishes once a Machine list that went incomplete or unread while the run waited is read whole again";
 const FENCED_SKIPS: &str = "a fenced run stops the old copy without its unlisting";
 const STRAY_HOLDS_THE_SKIP: &str =
     "a fenced run that read the stray copy routed finishes through its unlisting";
@@ -219,14 +281,16 @@ pub(crate) enum Mutation {
     SkipTrustsUnknownCopies,
     LastInReusesEarlierReads,
     RetriesOnUnchangedEvidence,
-    DownConfirms,
+    SilenceConfirms,
+    TrustsIncomplete,
+    UnreadWaivesAcks,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct PublishedAcks {
     pub(crate) variant: Variant<Mutation>,
     pub(crate) restarts: u8,
-    pub(crate) downs: u8,
+    pub(crate) lapses: u8,
     pub(crate) entry_restarts: u8,
     pub(crate) silent: bool,
     pub(crate) doubts: bool,
@@ -444,13 +508,12 @@ pub(crate) struct State {
     views: [View; REPLICAS],
     proxies: [Proxy; PROXIES],
     lanes: [Lane; LANES],
-    down: [bool; PROXIES],
-    judged_down: [bool; PROXIES],
+    listed: [Listed; 2],
     snapshot: Copies,
     run: Run,
     boot: Boot,
     restarts: u8,
-    downs: u8,
+    lapses: u8,
     entry_restarts: u8,
     broke: Broke,
     fenced: bool,
@@ -460,12 +523,12 @@ pub(crate) struct State {
     depended: bool,
     dependent_started: bool,
     late_set_aside: bool,
-    rejoined_dialing: bool,
+    lapsed_waiting: bool,
     refused_on: Option<Evidence>,
 }
 
-/// What LastIn read of each proxy for the new copy: `None` for a proxy Down, else its
-/// answer, if one counts.
+/// What LastIn read of each proxy for the new copy: `None` for a proxy its list doesn't
+/// name, else its answer, if one counts.
 type Evidence = [Option<Option<Option<Routed>>>; PROXIES];
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -490,8 +553,8 @@ pub(crate) enum Action {
     Sync { replica: Replica, copy: CopyAt },
     Restart(ProxyAt),
     RestartEntry,
-    Down(ProxyAt),
-    Rejoin(ProxyAt),
+    Lapse(Replica, Listed),
+    Relearn(Replica),
     Send(LaneAt),
     Deliver(LaneAt),
     Lose(LaneAt),
@@ -627,12 +690,17 @@ impl State {
         self.lanes.get_mut(lane.index()).expect("a lane")
     }
 
-    fn is_down(&self, proxy: ProxyAt) -> bool {
-        *self.down.get(proxy.index()).expect("a proxy")
+    fn listed(&self, observer: Replica) -> Listed {
+        *self
+            .listed
+            .get(observer_index(observer))
+            .expect("an observer")
     }
 
-    fn judged_down(&self, proxy: ProxyAt) -> bool {
-        *self.judged_down.get(proxy.index()).expect("a proxy")
+    fn listed_mut(&mut self, observer: Replica) -> &mut Listed {
+        self.listed
+            .get_mut(observer_index(observer))
+            .expect("an observer")
     }
 
     fn copy(&self, copy: CopyAt) -> Row {
@@ -694,10 +762,10 @@ impl State {
         }
     }
 
-    fn every_live_proxy_dials(&self, copy: CopyAt) -> bool {
+    fn every_proxy_dials(&self, copy: CopyAt) -> bool {
         ProxyAt::ALL
             .into_iter()
-            .all(|proxy| self.is_down(proxy) || self.proxy(proxy).dials.has(copy))
+            .all(|proxy| self.proxy(proxy).dials.has(copy))
     }
 }
 
@@ -773,24 +841,25 @@ impl PublishedAcks {
         }
     }
 
+    /// As `read_live_routes` builds it: every Machine the reader's list names, heard only
+    /// from those with an address, complete only on a whole list, with `down` always empty.
     fn read(self, state: &State, reader: Reader) -> RoutesRead {
-        let down: BTreeSet<MachineId> = ProxyAt::ALL
-            .into_iter()
-            .filter(|proxy| state.is_down(*proxy))
-            .map(|proxy| proxy.replica().machine())
-            .collect();
+        let listed = state.listed(reader.observer());
+        let ackers = listed.ackers();
         RoutesRead {
-            routes: ProxyAt::ALL
-                .into_iter()
-                .map(|proxy| {
-                    let heard = (!state.is_down(proxy))
+            routes: ackers
+                .listed()
+                .map(|machine| {
+                    let proxy = ProxyAt::of(machine);
+                    let heard = listed
+                        .names(proxy)
                         .then(|| self.heard(state, reader, proxy))
                         .flatten();
-                    (proxy.replica().machine(), heard)
+                    (machine, heard)
                 })
                 .collect(),
-            complete: true,
-            down,
+            complete: self.mutated(Mutation::TrustsIncomplete) || ackers.complete(),
+            down: BTreeSet::new(),
             token: None,
         }
     }
@@ -801,8 +870,11 @@ impl PublishedAcks {
         reader: Reader,
         satisfied: impl Fn(&BTreeMap<ContainerId, Routed>) -> bool,
     ) -> bool {
-        self.question(state, reader).is_none()
-            || self.read(state, reader).unacked(satisfied).next().is_none()
+        if self.question(state, reader).is_none() {
+            return true;
+        }
+        let read = self.read(state, reader);
+        read.complete && read.unacked(satisfied).next().is_none()
     }
 
     fn entry_listed(self, state: &State) -> bool {
@@ -813,12 +885,18 @@ impl PublishedAcks {
     fn entry_confirmed(self, state: &State) -> bool {
         let new = Copies::of(NEW).ids();
         let read = self.read(state, Reader::Entry);
-        if self.mutated(Mutation::DownConfirms) {
-            let waiting: BTreeSet<MachineId> = read
+        if !read.complete {
+            return false;
+        }
+        if self.mutated(Mutation::SilenceConfirms) {
+            let stale: BTreeSet<MachineId> = read
                 .unacked(|routed| routes_all(routed, &new))
-                .map(|unacked| unacked.machine())
+                .filter_map(|unacked| match unacked {
+                    Unacked::Stale(machine) => Some(machine),
+                    Unacked::Unanswered(_) => None,
+                })
                 .collect();
-            return read.routes.keys().any(|machine| !waiting.contains(machine));
+            return read.routes.keys().any(|machine| !stale.contains(machine));
         }
         read.acked(|routed| routes_all(routed, &new))
             .next()
@@ -847,33 +925,45 @@ impl PublishedAcks {
         state.view(at).copy(NEW).is_in()
     }
 
+    /// As LastIn and the boot pass judge it: a whole list, and every proxy it names
+    /// confirming the new copy.
     fn new_copy_holds(self, state: &State, reader: Reader) -> bool {
         let new = state.view(OWNER).copy(NEW);
-        if !new.is_in() || !state.copy(NEW).is_in() || state.is_down(ProxyAt::P2) {
+        if !new.is_in() || !state.copy(NEW).is_in() {
             return false;
         }
         if self.question(state, reader).is_none() {
             return new.serves() && state.copy(NEW).serves();
         }
+        let ackers = state.listed(reader.observer()).ackers();
+        if self.mutated(Mutation::UnreadWaivesAcks) && ackers == Ackers::Unread {
+            return true;
+        }
         let new = container_id(NEW);
-        self.read(state, reader)
-            .unacked(|routed| routed.get(&new).is_some_and(Routed::confirmed))
-            .next()
-            .is_none()
+        let read = self.read(state, reader);
+        ackers.complete()
+            && ackers
+                .unacked(|machine| {
+                    read.routes
+                        .get(machine)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|routed| routed.get(&new).is_some_and(Routed::confirmed))
+                })
+                .is_empty()
     }
 
     /// LastIn's sibling checks pass, so a refusal is for the new copy's routes.
     fn siblings_confirmed(self, state: &State) -> bool {
         state.view(OWNER).copy(NEW).is_in()
             && state.copy(NEW).is_in()
-            && !state.is_down(ProxyAt::P2)
             && self.question(state, Reader::LastIn).is_some()
     }
 
     fn last_in_evidence(self, state: &State) -> Evidence {
         let new = container_id(NEW);
+        let listed = state.listed(OWNER);
         ProxyAt::ALL.map(|proxy| {
-            (!state.is_down(proxy)).then(|| {
+            listed.names(proxy).then(|| {
                 self.heard(state, Reader::LastIn, proxy)
                     .map(|routed| routed.get(&new).copied())
             })
@@ -987,7 +1077,10 @@ impl PublishedAcks {
     fn quiescent(self, state: &State) -> bool {
         state.synced()
             && state.boot != Boot::Due
-            && state.down.iter().all(|down| !down)
+            && state
+                .listed
+                .iter()
+                .all(|listed| *listed == Listed::Complete)
             && ProxyAt::ALL
                 .into_iter()
                 .all(|proxy| !Self::passes(state, proxy))
@@ -1039,13 +1132,12 @@ impl PublishedAcks {
             views: [view, view, entry],
             proxies: [proxy; PROXIES],
             lanes: [Lane::default(); LANES],
-            down: [false; PROXIES],
-            judged_down: [false; PROXIES],
+            listed: [Listed::Complete; 2],
             snapshot: routed,
             run: Run::Start,
             boot: Boot::NotRestarted,
             restarts: self.restarts,
-            downs: self.downs,
+            lapses: self.lapses,
             entry_restarts: self.entry_restarts,
             broke: Broke::default(),
             fenced: false,
@@ -1055,7 +1147,7 @@ impl PublishedAcks {
             depended: false,
             dependent_started: false,
             late_set_aside: false,
-            rejoined_dialing: false,
+            lapsed_waiting: false,
             refused_on: None,
         }
     }
@@ -1157,10 +1249,14 @@ impl Model for PublishedAcks {
             if state.restarts > 0 {
                 actions.push(Action::Restart(proxy));
             }
-            if state.is_down(proxy) {
-                actions.push(Action::Rejoin(proxy));
-            } else if state.downs > 0 {
-                actions.push(Action::Down(proxy));
+        }
+        for observer in OBSERVERS {
+            if state.listed(observer) != Listed::Complete {
+                actions.push(Action::Relearn(observer));
+            } else if state.lapses > 0 {
+                for partial in Listed::PARTIAL {
+                    actions.push(Action::Lapse(observer, partial));
+                }
             }
         }
         if state.entry_restarts > 0 {
@@ -1226,7 +1322,7 @@ impl Model for PublishedAcks {
                 state.run = Run::BroughtIn;
             }
             Action::RouteNew => {
-                if state.publishes(NEW) && !state.every_live_proxy_dials(NEW) {
+                if state.publishes(NEW) && !state.every_proxy_dials(NEW) {
                     state.broke.g3 = true;
                 }
                 state.skipped |=
@@ -1236,13 +1332,13 @@ impl Model for PublishedAcks {
             Action::GiveUp => {
                 state.broke.gave_up_blind |= !ProxyAt::ALL
                     .into_iter()
-                    .any(|proxy| !state.is_down(proxy) && state.proxy(proxy).dials.has(NEW));
+                    .any(|proxy| state.proxy(proxy).dials.has(NEW));
                 state.run = Run::Gapped;
             }
             Action::OwnerListed => {
                 if self.question(&state, Reader::Owner).is_some()
                     && state.publishes(NEW)
-                    && !state.every_live_proxy_dials(NEW)
+                    && !state.every_proxy_dials(NEW)
                 {
                     state.broke.g3 = true;
                 }
@@ -1251,7 +1347,7 @@ impl Model for PublishedAcks {
             Action::SendOut => {
                 if self.last_in_allows(&state) {
                     state.broke.last_in_stale |= self.question(&state, Reader::LastIn).is_some()
-                        && !state.is_down(ProxyAt::P2)
+                        && state.listed(OWNER).names(ProxyAt::P2)
                         && LaneAt::of(OWNER, ProxyAt::P2)
                             .and_then(|lane| state.lane(lane).newest)
                             .is_some_and(|read| read.fresh & Reader::LastIn.bit() == 0);
@@ -1282,7 +1378,6 @@ impl Model for PublishedAcks {
             }
             Action::Fence => {
                 if self.fence_skips(&state) {
-                    state.judged_down = state.down;
                     state.skipped_wait = true;
                     state.run = Run::Unlisted;
                 } else {
@@ -1290,7 +1385,6 @@ impl Model for PublishedAcks {
                 }
             }
             Action::Unlisted => {
-                state.judged_down = state.down;
                 state.skipped |=
                     self.variant.is_shipped() && self.question(&state, Reader::Entry).is_none();
                 state.run = Run::Unlisted;
@@ -1298,7 +1392,6 @@ impl Model for PublishedAcks {
             Action::Stop => {
                 let judged: Vec<&Proxy> = ProxyAt::ALL
                     .iter()
-                    .filter(|proxy| !state.judged_down(**proxy))
                     .map(|proxy| state.proxy(*proxy))
                     .collect();
                 if state.skipped_wait {
@@ -1377,16 +1470,13 @@ impl Model for PublishedAcks {
                     }
                 }
             }
-            Action::Down(at) => {
-                state.downs -= 1;
-                *state.down.get_mut(at.index()).expect("a proxy") = true;
+            Action::Lapse(observer, partial) => {
+                state.lapses -= 1;
+                state.lapsed_waiting |= self.waiting(&state);
+                *state.listed_mut(observer) = partial;
             }
-            Action::Rejoin(at) => {
-                *state.down.get_mut(at.index()).expect("a proxy") = false;
-                state.rejoined_dialing |= state.judged_down(at)
-                    && !state.skipped_wait
-                    && matches!(state.run, Run::Stopped | Run::Removed)
-                    && state.proxy(at).dials.has(OLD);
+            Action::Relearn(observer) => {
+                *state.listed_mut(observer) = Listed::Complete;
             }
             Action::Send(at) => {
                 let questions = self.questions(&state);
@@ -1437,9 +1527,7 @@ impl Model for PublishedAcks {
             }
             Action::BootPass => {
                 if self.boot_sets_out(&state) {
-                    if state.publishes(OLD)
-                        && state.publishes(NEW)
-                        && !state.every_live_proxy_dials(NEW)
+                    if state.publishes(OLD) && state.publishes(NEW) && !state.every_proxy_dials(NEW)
                     {
                         state.broke.restart_out = true;
                     }
@@ -1533,17 +1621,13 @@ impl Model for PublishedAcks {
                 ) && !state.copy(OLD).is_in()
             }));
         }
-        if self.downs > 0 {
-            properties.extend([
-                Property::sometimes(FINISHES_PAST_DOWN, |_, state: &State| {
-                    state.publishes(OLD)
-                        && state.run == Run::Removed
-                        && state.judged_down.iter().any(|down| *down)
-                }),
-                Property::sometimes(DOWN_REJOINS_DIALING, |_, state: &State| {
-                    state.rejoined_dialing
-                }),
-            ]);
+        if self.lapses > 0 {
+            properties.push(Property::sometimes(
+                FINISHES_PAST_A_PARTIAL_LIST,
+                |_, state: &State| {
+                    state.publishes(OLD) && state.lapsed_waiting && state.run == Run::Removed
+                },
+            ));
         }
         properties
     }
@@ -1692,12 +1776,16 @@ fn story(path: &[(State, Option<Action>)]) -> String {
                 copies(after.proxy(at).dials)
             ),
             Action::RestartEntry => "E's daemon restarts and drops its lanes".to_owned(),
-            Action::Down(at) => format!("{} is reported Down", name(at.replica())),
-            Action::Rejoin(at) => format!(
-                "{} rejoins; Caddy dials {}",
-                name(at.replica()),
-                copies(after.proxy(at).dials)
+            Action::Lapse(observer, partial) => format!(
+                "{}'s Machine list reads {}",
+                name(observer),
+                match partial {
+                    Listed::Complete => "whole".to_owned(),
+                    Listed::Missing(proxy) => format!("without {}", name(proxy.replica())),
+                    Listed::Unread => "unread".to_owned(),
+                }
             ),
+            Action::Relearn(observer) => format!("{}'s Machine list reads whole", name(observer)),
             Action::Send(at) => {
                 let read = after.lane(at).flight.expect("a read in flight");
                 let heard = match read.heard {
@@ -1742,7 +1830,7 @@ mod tests {
     const SHIPPED: PublishedAcks = PublishedAcks {
         variant: Variant::Shipped,
         restarts: 0,
-        downs: 0,
+        lapses: 0,
         entry_restarts: 0,
         silent: false,
         doubts: false,
@@ -1797,13 +1885,25 @@ mod tests {
     }
 
     #[test]
-    fn live_answers_keep_every_property_while_a_proxy_is_down() {
+    fn live_answers_keep_every_property_while_a_machine_list_is_partial() {
         holds(
             PublishedAcks {
-                downs: 1,
+                lapses: 1,
                 ..SHIPPED
             },
-            "a proxy Down",
+            "a partial Machine list",
+        );
+    }
+
+    #[test]
+    fn live_answers_keep_every_property_while_silent_and_partial() {
+        holds(
+            PublishedAcks {
+                lapses: 1,
+                silent: true,
+                ..SHIPPED
+            },
+            "silent reads and a partial Machine list",
         );
     }
 
@@ -1819,14 +1919,14 @@ mod tests {
     }
 
     #[test]
-    fn a_fenced_skip_keeps_every_property_past_a_down_proxy() {
+    fn a_fenced_skip_keeps_every_property_past_a_partial_list() {
         holds(
             PublishedAcks {
                 fenced: true,
-                downs: 1,
+                lapses: 1,
                 ..SHIPPED
             },
-            "fenced and Down",
+            "fenced and a partial Machine list",
         );
     }
 
@@ -1908,16 +2008,45 @@ mod tests {
     }
 
     #[test]
-    fn a_down_proxy_is_never_a_confirmation() {
+    fn silence_is_never_a_confirmation() {
         breaks(
             mutated(
-                Mutation::DownConfirms,
+                Mutation::SilenceConfirms,
                 PublishedAcks {
-                    downs: 1,
+                    silent: true,
                     ..SHIPPED
                 },
             ),
             GIVES_UP_AFTER_A_CONFIRMATION,
+        );
+    }
+
+    #[test]
+    fn a_wait_finishes_only_on_a_whole_machine_list() {
+        breaks(
+            mutated(
+                Mutation::TrustsIncomplete,
+                PublishedAcks {
+                    lapses: 1,
+                    ..SHIPPED
+                },
+            ),
+            G2_PUBLIC,
+        );
+    }
+
+    #[test]
+    fn an_unread_machine_list_waives_no_proxy() {
+        breaks(
+            mutated(
+                Mutation::UnreadWaivesAcks,
+                PublishedAcks {
+                    restarts: 1,
+                    lapses: 1,
+                    ..SHIPPED
+                },
+            ),
+            RESTART_OUT_ROUTED,
         );
     }
 
