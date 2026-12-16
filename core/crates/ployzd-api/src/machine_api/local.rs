@@ -1130,13 +1130,6 @@ impl MachineRpc for MachineService {
         })
     }
 
-    async fn push_route_hint(&self, request: Request<OpaquePayload>) -> Answer {
-        expect::<op::PushRouteHint>(request)?;
-        local_error(LocalMachineError::Unavailable(
-            "Route publication is unavailable.",
-        ))
-    }
-
     async fn read_cluster_name(&self, request: Request<OpaquePayload>) -> Answer {
         expect::<op::ReadClusterName>(request)?;
         if let Err(error) = self.participating() {

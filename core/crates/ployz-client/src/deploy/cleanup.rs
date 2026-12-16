@@ -690,24 +690,15 @@ pub enum Sent {
     Unwritten,
 }
 
-#[derive(Debug)]
-pub struct SentOut {
-    pub sent: Sent,
-    pub observation: Option<Box<ContainerObservation>>,
-}
-
 /// Asks the copy Out without waiting for proxies to drop it, giving the Machine's
 /// refusal when it has one.
 pub async fn send_out<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
     empty: EmptyPolicy,
-) -> Result<Result<SentOut, ContainerRefusal>, RpcError> {
+) -> Result<Result<Sent, ContainerRefusal>, RpcError> {
     if !matches!(copy.rotation, CopyRotation::In | CopyRotation::Held(_)) {
-        return Ok(Ok(SentOut {
-            sent: Sent::Unwritten,
-            observation: None,
-        }));
+        return Ok(Ok(Sent::Unwritten));
     }
     let want = ContainerWant::Out {
         container: copy.locator(),
@@ -717,17 +708,10 @@ pub async fn send_out<C: CopyLifecycle>(
     Ok(
         match client.ensure_unsettled(&copy.machine_id, want).await? {
             EnsuredContainer::Ensured {
-                now,
                 rotation_written: true,
                 ..
-            } => Ok(SentOut {
-                sent: Sent::Wrote,
-                observation: now.present().cloned().map(Box::new),
-            }),
-            EnsuredContainer::Ensured { now, .. } => Ok(SentOut {
-                sent: Sent::Unwritten,
-                observation: now.present().cloned().map(Box::new),
-            }),
+            } => Ok(Sent::Wrote),
+            EnsuredContainer::Ensured { .. } => Ok(Sent::Unwritten),
             EnsuredContainer::Refused { refusal, .. } => Err(refusal),
         },
     )
@@ -738,7 +722,7 @@ pub async fn send_out_retrying_last_in<C: CopyLifecycle>(
     copy: &Copy,
     cancellation: &CancellationToken,
     deadline: Instant,
-) -> Result<Result<SentOut, ContainerRefusal>, RpcError> {
+) -> Result<Result<Sent, ContainerRefusal>, RpcError> {
     let abandoned = |why: &str| {
         RpcError::unavailable(format!(
             "The Out to {} on {} {why} before its answer came back.",
@@ -881,7 +865,7 @@ pub async fn retire_listed<C: CopyLifecycle>(
     }
     Ok(
         match send_out_retrying_last_in(client, copy, cancellation, deadline).await {
-            Ok(Ok(sent)) if proxy_wait.skips(copy, EmptyPolicy::RequireOtherIn, sent.sent) => {
+            Ok(Ok(sent)) if proxy_wait.skips(copy, EmptyPolicy::RequireOtherIn, sent) => {
                 remove(client, copy, proxy_wait.drain(), anonymous_volumes)
                     .await
                     .map(Rotated::from)
@@ -921,7 +905,7 @@ pub async fn retire<C: CopyLifecycle>(
             .map(Rotated::from);
     }
     let sent = match send_out(client, copy, empty).await? {
-        Ok(sent) => sent.sent,
+        Ok(sent) => sent,
         Err(refusal) => return Ok(Rotated::Refused(refusal)),
     };
     if proxy_wait.skips(copy, empty, sent) {

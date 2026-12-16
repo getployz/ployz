@@ -6490,10 +6490,9 @@ mod read_live_routes {
     }
 
     #[tokio::test]
-    async fn certificate_changes_and_route_hints_are_refused_before_reaching_docker() {
+    async fn certificate_changes_are_refused_before_reaching_docker() {
         use ployz_core::{
             CertificateHost, CertificateMaterialChange, PublishCertificateMaterialRequest,
-            PushRouteHintRequest,
         };
 
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-publication").await;
@@ -6505,13 +6504,6 @@ mod read_live_routes {
         assert_unavailable(
             service
                 .publish_certificate_material(Request::new(request.encode().unwrap()))
-                .await
-                .unwrap(),
-        );
-        let hint = op::PushRouteHint::into_request(PushRouteHintRequest::default());
-        assert_unavailable(
-            service
-                .push_route_hint(Request::new(hint.encode().unwrap()))
                 .await
                 .unwrap(),
         );

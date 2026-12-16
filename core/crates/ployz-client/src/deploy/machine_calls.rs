@@ -215,9 +215,6 @@ pub trait CopyLifecycle: Session {
             .await?;
         answer_of(&read, 0)
     }
-    /// Best-effort parallel push of fresher Container observations to live Ingress Proxy
-    /// Machines to prompt a Caddy reload.
-    async fn push_route_hints(&self, proxies: &[MachineId], observations: &[ContainerObservation]);
 }
 
 pub fn answer_of(read: &LiveRoutesRead, index: usize) -> Result<RoutesRead, RpcError> {
@@ -556,10 +553,6 @@ impl CopyLifecycle for Client {
         )
         .await
         .map_err(crate::connect::rpc_error)
-    }
-
-    async fn push_route_hints(&self, proxies: &[MachineId], observations: &[ContainerObservation]) {
-        Client::push_route_hints(self, proxies.iter().copied(), observations.to_vec()).await;
     }
 }
 
@@ -1005,10 +998,6 @@ impl CopyLifecycle for Approved {
         self.client
             .read_live_routes(observer, questions, within)
             .await
-    }
-
-    async fn push_route_hints(&self, proxies: &[MachineId], observations: &[ContainerObservation]) {
-        CopyLifecycle::push_route_hints(&self.client, proxies, observations).await;
     }
 }
 
