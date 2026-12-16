@@ -20,13 +20,14 @@ const FILE_NAME: &str = "sealing.key";
 pub(crate) type Floors =
     std::collections::BTreeMap<ployz_core::QualifiedService, ployz_core::authority::Timestamp>;
 
-/// The trust an admitting Machine seals for a joiner after the floors: exactly the keys it
+/// The trust an admitting Machine seals for a joiner after the floors: the founder, the keys it
 /// trusts and the ones it removed. A joiner that claims `join-trust.v1` installs this and
 /// nothing a relayed body lists. Only the Sealing Key's holders can seal it, and the joiner
 /// opens it only from a capsule whose key matches the approval its anchor signed. Readers
 /// ignore unknown fields, so a later field rides along to a newer joiner.
-#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct JoinTrust {
+    pub roster_root: ployz_core::MachineId,
     pub devices: Vec<ployz_core::DeviceKey>,
     pub passkeys: Vec<ployz_core::authority::Passkey>,
     pub grants: Vec<ployz_core::authority::Grant>,
@@ -1374,6 +1375,7 @@ mod tests {
                     name: ployz_core::MachineName::parse("joiner").unwrap(),
                     subnet: "10.210.6.0/24".parse().unwrap(),
                     public_key: WireGuardPublicKey([6; 32]),
+                    waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                     public_ip: None,
                     advertised_endpoints: vec![],
                     policy: ployz_core::InitialMachinePolicy {
