@@ -174,6 +174,7 @@ async fn pull_image(
     image: &str,
     auth: Option<&RegistryAuth>,
 ) -> Result<(), Error> {
+    let mut any_pull_moved = flights.any_pull_moved();
     let (_flight, mut pulled) = flights.join(docker, pulled_name(image), auth);
     let mut away = crate::progress::Away::begin();
     loop {
@@ -191,10 +192,26 @@ async fn pull_image(
             crate::progress::moved();
             return outcome.map_err(|error| flight::lossy_copy(&error));
         }
-        if pulled.changed().await.is_err() {
-            return Err(Error::DockerStreamError {
-                error: "the image pull stopped before it finished".into(),
-            });
+        next_change(&mut pulled, &mut any_pull_moved).await?;
+    }
+}
+
+async fn next_change(
+    pulled: &mut tokio::sync::watch::Receiver<flight::Pulled>,
+    any_pull_moved: &mut tokio::sync::watch::Receiver<u64>,
+) -> Result<(), Error> {
+    loop {
+        tokio::select! {
+            changed = pulled.changed() => {
+                return changed.map_err(|_| Error::DockerStreamError {
+                    error: "the image pull stopped before it finished".into(),
+                });
+            }
+            Ok(()) = any_pull_moved.changed() => {
+                if pulled.borrow().on_registry {
+                    crate::progress::moved();
+                }
+            }
         }
     }
 }
@@ -246,7 +263,13 @@ mod flight {
     type Key = (String, Option<(Option<String>, String)>);
 
     #[derive(Clone, Default)]
-    pub(crate) struct Flights(Arc<Mutex<Table>>);
+    pub(crate) struct Flights(Arc<Shared>);
+
+    #[derive(Default)]
+    struct Shared {
+        table: Mutex<Table>,
+        any_pull_moved: watch::Sender<u64>,
+    }
 
     #[derive(Default)]
     struct Table {
@@ -256,7 +279,11 @@ mod flight {
 
     impl Flights {
         fn lock(&self) -> MutexGuard<'_, Table> {
-            self.0.lock().unwrap_or_else(PoisonError::into_inner)
+            self.0.table.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        pub(super) fn any_pull_moved(&self) -> watch::Receiver<u64> {
+            self.0.any_pull_moved.subscribe()
         }
 
         pub(super) fn join(
@@ -289,7 +316,14 @@ mod flight {
             let table = self.clone();
             let task = tokio::spawn(
                 async move {
-                    let outcome = pull(&docker, &name, auth.as_ref(), &sender).await;
+                    let outcome = pull(
+                        &docker,
+                        &name,
+                        auth.as_ref(),
+                        &sender,
+                        &table.0.any_pull_moved,
+                    )
+                    .await;
                     let mut flights = table.lock();
                     if flights
                         .running
@@ -321,6 +355,7 @@ mod flight {
         name: &str,
         auth: Option<&RegistryAuth>,
         sender: &watch::Sender<Pulled>,
+        any_pull_moved: &watch::Sender<u64>,
     ) -> Result<(), Error> {
         let mut downloads = Downloads::default();
         let pull = docker
@@ -345,6 +380,7 @@ mod flight {
                     pulled.phase = Some(downloads.phase());
                     pulled.on_registry = downloads.on_registry();
                 });
+                any_pull_moved.send_modify(|ticks| *ticks = ticks.wrapping_add(1));
                 std::future::ready(Ok(()))
             });
         crate::trace::docker("pull", pull).await
@@ -1234,6 +1270,83 @@ mod tests {
         );
         assert_eq!(arrived.available_permits(), 0);
         leader.abort();
+        server.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pull_queued_behind_another_on_docker_moves_while_that_one_downloads() {
+        use crate::progress::tests::{
+            WINDOW, frames_during, longest_silence, never_answers, probe,
+        };
+        use futures_util::StreamExt as _;
+        let downloading = WINDOW * 3;
+        let arrived = Arc::new(tokio::sync::Semaphore::new(0));
+        let reached = arrived.clone();
+        let app = Router::new().fallback(move |uri: axum::http::Uri| {
+            reached.add_permits(1);
+            async move { queued_or_busy(&uri, downloading) }
+        });
+        fn queued_or_busy(
+            uri: &axum::http::Uri,
+            downloading: std::time::Duration,
+        ) -> axum::body::Body {
+            let line = |status: &str| {
+                Ok::<_, std::convert::Infallible>(format!(
+                    "{}\n",
+                    serde_json::json!({ "id": "a", "status": status })
+                ))
+            };
+            if uri.query().is_some_and(|query| query.contains("queued")) {
+                let events = futures_util::stream::once(async move { line("Pulling from queued") })
+                    .chain(futures_util::stream::pending());
+                return axum::body::Body::from_stream(events);
+            }
+            let events = futures_util::stream::unfold(0_u32, move |sent| async move {
+                (WINDOW / 2 * sent < downloading).then_some(())?;
+                tokio::time::sleep(WINDOW / 2).await;
+                Some((line("Downloading"), sent + 1))
+            });
+            axum::body::Body::from_stream(events)
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let docker = Docker::connect_with_http(
+            &format!("http://{address}"),
+            3600,
+            bollard::API_DEFAULT_VERSION,
+        )
+        .unwrap();
+        let flights = Flights::default();
+        let (leading, leading_flights) = (docker.clone(), flights.clone());
+        let leader = tokio::spawn(async move {
+            prepare_image(&leading, &leading_flights, "busy", PullPolicy::Always, None).await
+        });
+        arrived.acquire().await.unwrap().forget();
+        let work = async move {
+            crate::progress::busy(prepare_image(
+                &docker,
+                &flights,
+                "queued",
+                PullPolicy::Always,
+                None,
+            ))
+            .await
+            .unwrap();
+            never_answers()
+        };
+        let mut stream = crate::progress::serve(
+            crate::progress::Pulse::default(),
+            probe(true, true),
+            true,
+            work,
+        )
+        .into_inner();
+        let frames = frames_during(&mut stream, downloading).await;
+        assert!(longest_silence(&frames, downloading) < WINDOW, "{frames:?}");
+        leader.await.unwrap().unwrap();
+        let after = frames_during(&mut stream, WINDOW * 2).await;
+        assert!(after.len() <= 1, "{after:?}");
         server.abort();
     }
 
