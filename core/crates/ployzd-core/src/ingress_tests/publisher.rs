@@ -33,6 +33,8 @@ struct Admin {
     config: String,
     etag: u64,
     refuse: bool,
+    /// Answer a load and keep the config it had, as a Caddy restarted mid-load does.
+    lose: bool,
 }
 
 async fn admin(
@@ -57,7 +59,9 @@ async fn admin(
             if admin.refuse {
                 return (StatusCode::BAD_REQUEST, "loading config: refused").into_response();
             }
-            admin.config = String::from_utf8(body.to_vec()).unwrap();
+            if !admin.lose {
+                admin.config = String::from_utf8(body.to_vec()).unwrap();
+            }
             admin.etag += 1;
             StatusCode::OK.into_response()
         }
@@ -108,6 +112,7 @@ impl Harness {
             config: config.to_owned(),
             etag: 0,
             refuse: false,
+            lose: false,
         };
         let socket = self.dir.0.join("run").join(caddy::ADMIN_SOCKET);
         let _ = std::fs::remove_file(&socket);
@@ -297,6 +302,26 @@ async fn a_refused_load_keeps_the_last_safe_file_and_never_acks_the_new_route() 
     assert_eq!(dialed(&routes), Some(BTreeSet::from([id(1)])));
     assert_ne!(routes.evidence, settled(&[1, 2]));
     assert_ne!(routes.evidence, settled(&[1]));
+}
+
+#[tokio::test]
+async fn a_load_caddy_does_not_report_back_never_acks() {
+    let mut harness = Harness::new();
+    harness.start_caddy("{}");
+    harness.admin.lock().unwrap().lose = true;
+
+    let lost = harness
+        .apply(
+            &local(),
+            vec![copy(1, machine('a'), CopyRotation::In)],
+            &[caddy_container(0xc)],
+        )
+        .await;
+
+    assert!(lost.is_err());
+    let routes = harness.publisher.subscribe().borrow().clone();
+    assert_ne!(routes.evidence, settled(&[1]));
+    assert_eq!(routes.addresses, None);
 }
 
 #[tokio::test]
