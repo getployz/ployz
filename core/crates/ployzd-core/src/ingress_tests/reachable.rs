@@ -30,6 +30,7 @@ fn local() -> Machine {
         name: MachineName::parse("node-a").unwrap(),
         subnet: "10.210.1.0/24".parse().unwrap(),
         public_key: WireGuardPublicKey([1; 32]),
+        waypost_key: crate::machine::test_support::WAYPOST_SECRET.public_key(),
         public_ip: None,
         advertised_endpoints: Vec::new(),
         runtime: Default::default(),

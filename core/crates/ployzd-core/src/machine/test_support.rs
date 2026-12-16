@@ -82,7 +82,7 @@ impl ApprovingCluster {
         self.approve(&self.assigned(joiner))
     }
 
-    fn approve(&self, assigned: &Machine) -> JoinApproval {
+    pub(super) fn approve(&self, assigned: &Machine) -> JoinApproval {
         let issued_at = Timestamp::now();
         JoinApproval {
             cluster: self.sealing_key.public_key(),

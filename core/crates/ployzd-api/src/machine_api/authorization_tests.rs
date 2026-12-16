@@ -1163,16 +1163,14 @@ async fn every_case_gets_its_expected_answer_from_an_enforcing_machine() {
 async fn check(case: &'static Case) -> Outcome {
     let machine = Enforcing::new().await;
     if case.capability == ployz_core::REGISTER_MACHINE_CAPABILITY {
-        // Register refreshes the directory before checking approval. Take the refusal
-        // baseline after the founder has loaded its real assignment.
-        let _waypost = ployzd_core::machine::waypost::serve_test_directory(&machine.store);
-        let mut records = machine.store.watch();
-        tokio::select! {
-            () = machine.service.local().watch_directory(tokio_util::sync::CancellationToken::new()) => unreachable!(),
-            ready = tokio::time::timeout(std::time::Duration::from_secs(10), records.wait_for(|record| {
-                record.accepts_machine(&machine.machine) && !record.accepts_machine(&machine.peer)
-            })) => { ready.unwrap().unwrap(); }
-        }
+        machine
+            .store
+            .mutate(|store| {
+                let committed = store.record().machine().unwrap().clone();
+                store.set_assignments_for_test(vec![committed]);
+            })
+            .await
+            .unwrap();
     }
     let outcome = answer(case, &machine).await;
     machine.remove();

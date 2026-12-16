@@ -122,9 +122,7 @@ fn phase_bodies() -> Vec<(String, String)> {
     let approved = super::test_support::approved(serde_json::from_str(EDGE).unwrap());
     let machine = serde_json::to_string(&approved).unwrap();
     let roster = r#"{"root":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","network":"10.210.0.0/16"}"#;
-    let joining = format!(
-        r#"{{"phase":"joining","roster":{roster},"machine":{machine},"min_store_version":{{"actor":4}}}}"#
-    );
+    let joining = format!(r#"{{"phase":"joining","roster":{roster},"machine":{machine}}}"#);
     let joined = format!(
         r#"{{"phase":"participating","machine":{machine},"origin":"join","roster":{roster}}}"#
     );
@@ -168,12 +166,12 @@ fn a_record_in_each_phase_reads_the_fields_the_phases_share() {
     let id = MachineId::parse("a".repeat(32)).unwrap();
     let network: Ipv4Net = "10.210.0.0/16".parse().unwrap();
     let expected = [
-        (None, None, 0),
-        (None, Some(id), 1),
-        (None, Some(id), 0),
-        (Some(network), Some(id), 0),
+        (None, None),
+        (None, Some(id)),
+        (None, Some(id)),
+        (Some(network), Some(id)),
     ];
-    for ((name, body), (cluster_network, machine, store_versions)) in
+    for ((name, body), (cluster_network, machine)) in
         phase_bodies().into_iter().zip(expected.iter().cycle())
     {
         let record: LocalMachineRecord = serde_json::from_str(&record_text(&body)).unwrap();
@@ -184,7 +182,6 @@ fn a_record_in_each_phase_reads_the_fields_the_phases_share() {
             *machine,
             "{name}"
         );
-        assert_eq!(record.min_store_version().len(), *store_versions, "{name}");
     }
 }
 
@@ -268,6 +265,7 @@ fn resetting_keeps_every_persisted_field_but_the_body() {
         pinned_addresses,
         push_target,
         directory_checkpoint,
+        history: _,
         journal_active: _,
         conflicts: _,
         had_peers: _,
@@ -291,6 +289,7 @@ fn resetting_keeps_every_persisted_field_but_the_body() {
         pinned_addresses: kept_pins,
         push_target: kept_push_target,
         directory_checkpoint: kept_checkpoint,
+        history: _,
         journal_active: _,
         conflicts: _,
         had_peers: _,

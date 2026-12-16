@@ -493,7 +493,6 @@ fn joining_record() -> LocalMachineRecord {
         LocalMachineBody::Joining {
             roster: crate::machine::test_support::roster(),
             machine: crate::machine::test_support::approved(machine(7, private.public_key())),
-            min_store_version: BTreeMap::new(),
             awaits_restrictions: false,
         },
         private,

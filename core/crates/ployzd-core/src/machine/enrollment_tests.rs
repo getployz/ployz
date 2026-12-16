@@ -200,7 +200,6 @@ fn a_join_trusts_what_its_admitting_server_sealed_and_not_the_approvals_lists() 
             .bootstrap,
         approval.bootstrap
     );
-    assert_eq!(record.min_store_version().get("actor"), Some(&4));
     assert_eq!(record.devices().collect::<Vec<_>>(), [cluster.device()]);
     assert_eq!(
         record.management_scope(&cluster.device().into()),
@@ -572,26 +571,19 @@ fn enrollment_replay_does_not_activate_a_bootstrap_peer_without_a_directory() {
         joiner.enroll(request).unwrap(),
         EnrollPlan::Replay(_)
     ));
-    assert!(
-        joiner.record().gossip_contacts().is_empty(),
-        "a signed contact can introduce the joiner but cannot start replication"
-    );
     assert!(joiner.record().assignments().is_empty());
     assert!(!joiner.record().accepts_machine(&cluster.admitting));
-    joiner
-        .trust_members(vec![(&cluster.admitting).into()])
-        .unwrap();
-    assert_eq!(
-        joiner.record().gossip_contacts(),
-        [cluster.admitting.management_address()]
-    );
+    assert!(!joiner.record().join_assignment_ready());
+    let own = joiner.record().machine().unwrap().clone();
+    joiner.set_assignments_for_test(vec![own, cluster.admitting.clone()]);
+    assert!(joiner.record().accepts_machine(&cluster.admitting));
     joiner
         .remove_members(&[ployz_core::RemovedMember {
             id: cluster.admitting.id,
             public_key: None,
         }])
         .unwrap();
-    assert!(joiner.record().gossip_contacts().is_empty());
+    assert!(!joiner.record().accepts_machine(&cluster.admitting));
 }
 
 #[test]

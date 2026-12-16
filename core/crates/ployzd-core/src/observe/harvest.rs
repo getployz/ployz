@@ -757,6 +757,7 @@ mod tests {
                     id: MachineId::parse("a".repeat(32)).unwrap(),
                 },
                 WireGuardPrivateKey::from_bytes([0; 32]),
+                crate::machine::test_support::WAYPOST_SECRET,
             )
             .unwrap();
             fs::write(

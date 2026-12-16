@@ -1470,7 +1470,7 @@ impl LocalMachineStore {
             .machine()
             .cloned()
             .ok_or(StoreError::NotParticipating)?;
-        if rows.is_empty() {
+        if !rows.iter().any(|row| row.id == own.id) {
             rows.push(own.clone());
         }
         for member in starting {

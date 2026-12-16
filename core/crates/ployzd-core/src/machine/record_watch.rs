@@ -104,12 +104,7 @@ impl LocalMachineStore {
                 return io::ErrorKind::PermissionDenied;
             }
             pair = Some(current);
-            // The final WAL write can wake us before SQLite publishes its commit.
-            // Recheck even if the writer then goes idle and the daemon is down.
-            if let Ok(changed) =
-                tokio::time::timeout(std::time::Duration::from_secs(1), watch.changed()).await
-                && !matches!(changed, Ok(true))
-            {
+            if !matches!(watch.changed().await, Ok(true)) {
                 return io::ErrorKind::ConnectionAborted;
             }
         }
@@ -123,22 +118,31 @@ mod tests {
         LocalMachine, RecordOwner, WaypostSecret,
         test_support::{ApprovingCluster, founder},
         waypost::{
-            admission_socket,
-            directory::{anchor, withdrawal},
-            serve_test_directory,
+            Grant,
+            directory::{Directory, Fact, Withdrawal},
+            key,
         },
     };
     use crate::volume_send::Recipients;
+    use ployz_core::{RemovedMember, authority::Signed};
     use std::{net::IpAddr, time::Duration};
-    use waypost::local;
 
     #[tokio::test]
     async fn quarantine_stops_a_volume_pull_before_record_publication_and_send_after_it() {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path();
-        let owner = RecordOwner::spawn(founder(data, "entry")).unwrap();
-        let _server = serve_test_directory(&owner);
-        let socket = admission_socket(owner.run_dir());
+        let mut store = founder(data, "entry");
+        let mut cluster = ApprovingCluster::new(1);
+        cluster.admitting = store.record().machine().unwrap().clone();
+        cluster.sealing_key = crate::sealing_key::SealingKey::load(data).unwrap().unwrap();
+        store.approve_device(cluster.device()).unwrap();
+        let owner = RecordOwner::spawn(store).unwrap();
+        let issue = |machine| {
+            let approval = Signed::sign(&cluster.approve(machine), &cluster.signer).unwrap();
+            let grant =
+                Grant::witness(cluster.admitting.id, approval, &key(&owner.record())).unwrap();
+            Fact::Join(Box::new(grant))
+        };
         let peer = |seed| {
             let mut machine = ApprovingCluster::new(seed).admitting;
             machine.subnet = "10.210.22.0/24".parse().unwrap();
@@ -146,17 +150,9 @@ mod tests {
             machine
         };
         let source = peer(22);
-        let first = local::admitted(&socket, None).await.unwrap();
-        let admitted = local::commit(
-            &socket,
-            first.revision,
-            vec![anchor(&(&source).into()).unwrap()],
-        )
-        .await
-        .unwrap();
-        let mut revision = admitted.revision;
+        let join = issue(&source);
         owner
-            .mutate(move |store| store.replace_directory(&admitted))
+            .mutate(move |store| store.commit_facts(vec![join]))
             .await
             .unwrap()
             .unwrap();
@@ -179,11 +175,18 @@ mod tests {
 
             let mut rival = peer(seed);
             rival.subnet = subnet;
-            let disputed =
-                local::commit(&socket, revision, vec![anchor(&(&rival).into()).unwrap()])
-                    .await
-                    .unwrap();
-            revision = disputed.revision;
+            let record = owner.record();
+            let resolution = Withdrawal::issue(
+                &record,
+                RemovedMember {
+                    id: rival.id,
+                    public_key: Some(rival.public_key),
+                },
+            )
+            .unwrap();
+            let mut disputed = Directory::clone(&record.history);
+            disputed.push(issue(&rival)).unwrap();
+            disputed.write(data, &record).unwrap();
             let stopped = tokio::time::timeout(Duration::from_secs(3), pull).await;
             assert!(owner.record().accepts_machine(&source));
             owner
@@ -207,12 +210,8 @@ mod tests {
                     .is_none()
             );
 
-            let restored = local::commit(&socket, revision, vec![withdrawal(rival.id)])
-                .await
-                .unwrap();
-            revision = restored.revision;
             owner
-                .mutate(move |store| store.replace_directory(&restored))
+                .mutate(move |store| store.commit_facts(vec![Fact::Deny(resolution)]))
                 .await
                 .unwrap()
                 .unwrap();

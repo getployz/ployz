@@ -13,12 +13,12 @@ use tokio::{
     sync::watch,
     task::JoinHandle,
 };
-use tokio_stream::wrappers::UnixListenerStream;
+use tokio_stream::{StreamExt as _, wrappers::UnixListenerStream};
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Server;
 
 use crate::{
-    machine_api::{EndsOnShutdown, Listener, MachineApi},
+    machine_api::{EndsOnShutdown, Listener, MachineApi, mesh::MeshIo},
     machine_api_socket::MachineApiSocket,
 };
 use ployzd_core::{
@@ -408,13 +408,22 @@ impl Daemon {
                             .serve_with_incoming_shutdown(
                                 tcp_machine_api.clone(),
                                 tonic::transport::server::TcpIncoming::from(listener)
-                                    .with_nodelay(Some(true)),
+                                    .with_nodelay(Some(true))
+                                    .map(|stream| {
+                                        let stream = stream?;
+                                        let peer = stream.peer_addr()?.ip();
+                                        Ok::<_, io::Error>(MeshIo::incoming(
+                                            stream,
+                                            peer,
+                                            local.watch(),
+                                        ))
+                                    }),
                                 shutdown.clone().cancelled_owned(),
                             )
                             .await
                             .map_err(io::Error::other)
                     }),
-                    // The send stream asks this Machine's own record and accepted rows
+                    // The send stream asks this Machine's own signed assignments
                     // whom it may serve.
                     optional_plane(volume_send_listener, &shutdown, |listener| {
                         ployzd_core::volume_send::serve(
