@@ -29,6 +29,8 @@ use stateright::{Model, Property};
 
 use crate::harness::{self, everywhere};
 
+mod serving_bound;
+
 /// The watcher's `CaddyLoad`, over this model's input and claimed addresses.
 type Last = decided::CaddyLoad<CaddyInput, Served>;
 
