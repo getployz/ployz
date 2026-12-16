@@ -287,6 +287,8 @@ export function versionSteps(asked: {
   cluster: string;
   namespace: string;
   volumes?: PlanView["volumes"];
+  /** First Server for fresh exclusive Provisioned volumes outside the rule's own births. */
+  first_on?: string;
   services: readonly RequestedServiceSpec[];
   pins?: Readonly<Record<string, string>>;
   operation: string;
