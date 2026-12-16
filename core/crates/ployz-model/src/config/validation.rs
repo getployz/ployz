@@ -25,7 +25,7 @@ pub const REPOSITORY_MAX: usize = 300;
 /// The longest Git branch name.
 pub const BRANCH_MAX: usize = 255;
 pub const HEALTHCHECK_PATH_MAX: usize = 500;
-pub const HEALTHCHECK_TIMEOUT_MAX: u16 = 3600;
+pub use crate::HEALTHCHECK_TIMEOUT_MAX;
 pub const HEALTHCHECK_TIMEOUT_DEFAULT: u16 = 300;
 pub const RESTART_POLICIES: [&str; 4] = ["always", "no", "on-failure", "unless-stopped"];
 pub const UPDATE_ORDERS: [&str; 3] = ["start-first", "stop-first", "rolling"];

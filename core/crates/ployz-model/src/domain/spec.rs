@@ -283,6 +283,8 @@ pub fn healthcheck_deadline(healthcheck: Option<&ConfiguredHealthcheck>) -> Dura
     )
 }
 
+pub const HEALTHCHECK_TIMEOUT_MAX: u16 = 3600;
+
 /// A bounded HTTP probe executed by the owning Machine, without image tooling.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct HttpHealthcheck {
@@ -309,7 +311,7 @@ fn http_healthcheck_timeout<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<u16, D::Error> {
     let seconds = u16::deserialize(deserializer)?;
-    if !(1..=crate::config::HEALTHCHECK_TIMEOUT_MAX).contains(&seconds) {
+    if !(1..=HEALTHCHECK_TIMEOUT_MAX).contains(&seconds) {
         return Err(serde::de::Error::custom(
             "HTTP healthcheck timeout must be 1–3600 seconds",
         ));
