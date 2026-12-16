@@ -1,6 +1,6 @@
 # Waypost or nothing
 
-**The private spike stops at checkpoint 1 for review.** [The checkpoint report](waypost-cp1.md) records the verified changes, failed availability checks and remaining work. Later checkpoints and publication remain on hold.
+**The private spike stops at checkpoint 2 for review.** [The deployment report](waypost-cp2.md) records the corrected private path, failed availability check and remaining work. [The first report](waypost-cp1.md) covers membership, removal and the earlier performance concerns. Checkpoint 3 and publication remain on hold.
 
 Delete Corrosion in the first local change on a fresh 1.0 branch. Embed one Waypost node in `ployzd`. Give the node authenticated connections, direct visits and replaceable observations from each owner. Keep every decision about trust, placement, serving and storage in Ployz.
 
@@ -153,13 +153,15 @@ The conflict and decision checks below ran on the local pair. The [report](waypo
 
 ### 2. Deploy and keep serving
 
+The [local campaign](waypost-cp2.md) used three Incus guests and a local Cloud. The roll, publisher crash, daemon outages and stale-input restart kept serving. The first item stays open because 12 origin requests timed out during private network faults. Every DNS sample still had a working address. The checked items combine installed observations, in-process tests and bounded models. Missing profiles, delayed frames and clock rollback have separate controlled tests. Hosted Boat and the complete negative-control matrix remain unverified.
+
 **Build on checkpoint 1.** Replace inventories and status with one owner feed. Send normal operations to their targets. Remove entry forwarding, duplicated Docker reads, route hints, query subscriptions and session SQL. Deliver the two receipt purposes, protected services, independent DNS and loaded proxy acknowledgements. Move the CLI, SDK and Dashboard onto the same explicit partial outcomes.
 
 - [ ] Roll two versions under continuous numbered HTTP traffic and in-container DNS queries. Crash a publisher mid-generation. Stop just `ployzd`, restart DNS with stale inputs, lose an entry, and reconnect with a new link identity. Check exact eligible answers, live loaded generations and continuous service where a healthy copy exists. A disabled or missing proxy cannot silently waive a required acknowledgement.
-- [ ] Keep a control relay alive while cutting only the private path, including a one-way failure. Measure both independently. An open control stream cannot prove service reachability. An unknown link cannot mean Down. A stale ACK, changed target or missing required proxy must keep the last serving copy in place. Recover without restarting DNS to make the test pass.
-- [ ] Rename two Servers to the same name, omit a profile, interrupt the last update, and revoke a Device during a held operation. Exercise direct reads, logs, images, SSH-only access and partial deploys. Check deterministic ID selection, named failures, no privilege escalation, no false departure, no silent replacement Volume and an uninterrupted original writer.
-- [ ] Run a real 15-minute expiry and a controlled clock rollback. Deliver both exact receipt kinds after expiry with the issuer offline. Withhold, alter, swap and replay them. Kill the Cloud runner and retry a rule deploy. Repeat a permitted operation without Cloud. Compare actual data-bearing effects to the exact approved work.
-- [ ] Check `watch_gap`, `runtime_rows`, `session_version`, `build_handoff`, `rule_end`, `service_floor`, `published_acks`, `route_watch`, `caddy_load` and owner snapshot ordering. Break the unread/empty distinction, receipt type binding and loaded-route check. Stop on a hybrid snapshot, broadened authority or loss of the last safe route.
+- [x] Keep a control relay alive while cutting only the private path, including a one-way failure. Measure both independently. An open control stream cannot prove service reachability. An unknown link cannot mean Down. A stale ACK, changed target or missing required proxy must keep the last serving copy in place. Recover without restarting DNS to make the test pass.
+- [x] Rename two Servers to the same name, omit a profile, interrupt the last update, and revoke a Device during a held operation. Exercise direct reads, logs, images, SSH-only access and partial deploys. Check deterministic ID selection, named failures, no privilege escalation, no false departure, no silent replacement Volume and an uninterrupted original writer. The replacement attempt was refused with an incomplete inventory. Neither peer held a populated mirror.
+- [x] Run a real 15-minute expiry and a controlled clock rollback. Deliver both exact receipt kinds after expiry with the issuer offline. Withhold, alter, swap and replay them. Kill the Cloud runner and retry a rule deploy. Repeat a permitted operation without Cloud. Compare actual data-bearing effects to the exact approved work. The rule workflow resumed after its worker died while queued. A separate SDK runner died after claiming a signed Service deployment, before preparing it. An explicit retry applied that revision after expiry. A saved preview rule also ran and retried with its issuer offline. Interruption during a rule mutation remains unverified.
+- [x] Check `watch_gap`, `runtime_rows`, `session_version`, `build_handoff`, `rule_end`, `service_floor`, `published_acks`, `route_watch`, `caddy_load` and owner snapshot ordering. Break the unread/empty distinction, receipt type binding and loaded-route check. Stop on a hybrid snapshot, broadened authority or loss of the last safe route.
 
 ### 3. Recover and count
 
@@ -231,4 +233,4 @@ These are provisional review boundaries. They are **not** implementation phases 
 
 The spike deletes Corrosion on day one. The eventual review series may present the deletions beside their callers in a different order. Do not leave an installable intermediate release with two stores. Verify native GitHub stack membership and order, exact Waypost pin, tree equivalence, focused checks and CI on the review series. Repeat affected live proof when a split changes behavior. Keep the existing proof stack intact. No merge without separate owner approval.
 
-**Stop at checkpoint 1.** The owner approved the private experiment through this checkpoint only. Further implementation, publication, migration and release need separate approval.
+**Stop at checkpoint 2.** The owner approved the private experiment through this checkpoint only. Further implementation, publication, migration and release need separate approval.
