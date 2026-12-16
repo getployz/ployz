@@ -559,6 +559,22 @@ No other server can join until the first one finishes.
 If your first server did finish joining, there's no founding to reset, and the CLI says so. To
 start over, stop or erase your servers, then forget them as in step 2.
 
+## Two servers show `conflict`
+
+In the 1.0 preview, two servers can approve the same subnet while they can't reach each other.
+Once they compare approvals, `ployz server ls` on either approving server shows both newcomers
+as `conflict`. Neither can take a new placement. A newcomer may still say it's joining, or
+it may have joined and then lost its private routes.
+
+Check the IDs with `ployz --json server ls` on an unaffected server. Check both newcomers for
+running services and volume data before choosing which one to keep. Losing a route doesn't
+stop a database. If you can't account for both copies, leave the conflict in place.
+
+Once you've secured the data and stopped the server you're retiring,
+[forget it by ID](../servers/manage-servers.md#forget-a-server-that-is-gone).
+The other server can recover through a trusted contact that has learned the removal.
+Keep that contact reachable. Check the server list again before deploying.
+
 ## Can't reach your servers right now
 
 The **Servers** page shows **Can't reach your servers right now**, with what your servers last

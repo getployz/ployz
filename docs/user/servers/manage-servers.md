@@ -1198,8 +1198,8 @@ alone isn't enough here: the rerun with the old `ployz` puts the old daemon back
 
 > [!WARNING]
 > Removing a server takes it out of your cluster and revokes its keys. A volume whose only copy is
-> on that server is lost to your cluster with it. Ployz never reaches the removed server: it keeps
-> running its containers, and its disk stays as it is. Copy off any data you need first.
+> on that server is lost to your cluster with it. Removal leaves its containers running and its
+> data on disk. Copy off any data you need first.
 
 1. Open the server and click **Remove server**.
 2. Ployz lists the volumes only that server holds: each of your volumes by its name and its
@@ -1273,8 +1273,11 @@ any `ployz` command on the server starts Ployz again through it. Your services, 
 the private network and the server's place among your servers keep running until the server reboots or
 you remove it.
 
-There is one way to take a server out while others remain: another server forgets it, so it's
-never sent anything. `ployz server rm` and `ployz server forget` do this from your approved device
+While other servers remain, one of them records the removal. In the 1.0 preview, the removed
+server can learn of its own removal when it reconnects and drop its private routes. An isolated
+server can keep running a database, so check the old writer before starting another copy.
+
+`ployz server rm` and `ployz server forget` request removal from your approved device
 (see [What needs an approved device](#what-needs-an-approved-device)), and answering y, or passing `--yes`, is your yes. The
 **Remove server** and **Forget server** dialogs do it through Ployz Cloud: confirm the dialog,
 then choose **Use passkey** on the **Verify your identity** card. Your passkey approves that one
@@ -1313,8 +1316,8 @@ wait for the upgrade or install to finish and run it again. Nothing was removed.
 
 ## Forget a server that is gone
 
-If a server is gone, forget it. Forgetting takes it out of your cluster as a removal does, and
-never reaches it. The volumes it held come back only where they have a
+If a server is gone, forget it. Forgetting takes it out of your cluster even when the server
+can't answer. The volumes it held come back only where they have a
 [mirror](../services/volumes.md#when-its-server-goes-down); the rest are lost with it.
 
 When the server is offline, its page shows **Forget web-2** under **Danger**. Click **Forget
