@@ -79,7 +79,6 @@ pub fn visit(serving: bool, caller: Standing, resolution: Option<MachineId>) -> 
     }
 }
 
-/// A conflict report may only hold its recipient back. It cannot grant a route.
 #[must_use]
 pub fn rivals(one: &Member, other: &Member) -> bool {
     one.id != other.id

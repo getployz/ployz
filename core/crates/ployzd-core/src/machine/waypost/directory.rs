@@ -87,9 +87,6 @@ impl Withdrawal {
         })
     }
 
-    // A surviving Server can explicitly reaffirm a removal it has committed,
-    // even when a late observer cannot verify the original author's admission.
-    // The original, independently signed withdrawal keeps its stable digest.
     pub(in crate::machine) fn reaffirmation(&self, source: &Member) -> io::Result<Vec<u8>> {
         Ok(serde_json::to_vec(&(
             "ployz.withdraw.reaffirm.v1",
@@ -121,8 +118,6 @@ impl Withdrawal {
     }
 }
 
-/// A private warning to one contender. It names no contacts, credentials or grants.
-/// Like a withdrawal, it can only subtract. It is never offered to another peer.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::machine) struct Dispute {
