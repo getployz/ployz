@@ -1869,8 +1869,10 @@ mod tests {
     /// A ployzd generation serving upgrade requests. With `accept`, the first request
     /// answers Accepted. Each later resend answers `poll`; the first with `hang` signals and
     /// never answers, and an absent `poll` outcome answers with an Unknown gRPC status.
+    /// A daemon at `path` that confirms as `machine`, as the Server the client enters by.
     fn daemon(
         path: &std::path::Path,
+        machine: &Machine,
         accept: bool,
         poll: Option<MachineUpgradeOutcome>,
         hang: Option<tokio::sync::oneshot::Sender<()>>,
@@ -1879,7 +1881,15 @@ mod tests {
         let accept = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(accept));
         let hang = std::sync::Arc::new(std::sync::Mutex::new(hang));
         let target = ployz_core::MachineVersion::parse("1.2.3").unwrap();
-        crate::connect::test_support::unix_daemon(path, move |body| {
+        let contract = ployz_core::ContractDescription {
+            attest: None,
+            machine_id: machine.id,
+            protocol_major: ployz_core::PROTOCOL_MAJOR,
+            daemon_version: "fixture".into(),
+            capabilities: Default::default(),
+            sealing: None,
+        };
+        crate::connect::test_support::unix_daemon_describing(path, contract, move |body| {
             let (accept, hang, poll, target) =
                 (accept.clone(), hang.clone(), poll.clone(), target.clone());
             async move {
@@ -1988,14 +1998,15 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("ployz.sock");
         let (hung, restarting) = tokio::sync::oneshot::channel();
+        let machine = machine('e', 5);
         let old = daemon(
             &path,
+            &machine,
             true,
             Some(MachineUpgradeOutcome::Accepted),
             Some(hung),
         );
         let mut client = crate::connect::test_support::unix_client(&path).await;
-        let machine = machine('e', 5);
         let restart = async {
             restarting.await.unwrap();
             // The old process exits with the resend in flight.
@@ -2005,6 +2016,7 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(2)).await;
             daemon(
                 &path,
+                &machine,
                 false,
                 Some(MachineUpgradeOutcome::Succeeded {
                     version: ployz_core::MachineVersion::parse("1.2.3").unwrap(),
@@ -2014,17 +2026,21 @@ mod tests {
         };
         let mut seen = None;
         let cancellation = CancellationToken::new();
-        let (attempt, new) = tokio::join!(
-            run_one(
-                &mut client,
-                &machine,
-                MachineRelease::parse("1.2.3").unwrap(),
-                MachineUpgradeAttemptId::random(),
-                &mut seen,
-                &cancellation,
-            ),
-            restart
+        let attempt = run_one(
+            &mut client,
+            &machine,
+            MachineRelease::parse("1.2.3").unwrap(),
+            MachineUpgradeAttemptId::random(),
+            &mut seen,
+            &cancellation,
         );
+        tokio::pin!(attempt);
+        // An attempt that ends before the old daemon hangs never lets the restart begin.
+        let new = tokio::select! {
+            new = restart => new,
+            ended = &mut attempt => panic!("the upgrade ended before ployzd restarted: {ended:?}"),
+        };
+        let attempt = attempt.await;
         new.shutdown_background();
         let attempt = attempt.unwrap();
         assert!(
@@ -2037,13 +2053,14 @@ mod tests {
     async fn daemon_error_answer_fails_the_upgrade_without_retrying() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("ployz.sock");
-        let daemon = daemon(&path, true, None, None);
+        let server = machine('f', 6);
+        let daemon = daemon(&path, &server, true, None, None);
         let mut client = crate::connect::test_support::unix_client(&path).await;
         let started = Instant::now();
         let mut seen = None;
         let error = run_one(
             &mut client,
-            &machine('f', 6),
+            &server,
             MachineRelease::parse("1.2.3").unwrap(),
             MachineUpgradeAttemptId::random(),
             &mut seen,

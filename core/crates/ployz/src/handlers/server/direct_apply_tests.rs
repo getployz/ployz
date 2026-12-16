@@ -9,6 +9,7 @@ mod memory;
 #[path = "../../../tests/deploy_client/support.rs"]
 #[expect(
     dead_code,
+    unused_imports,
     reason = "these unit tests use part of the shared integration support"
 )]
 mod support;
@@ -39,6 +40,78 @@ fn an_ingress_failure_without_deploy_evidence_keeps_its_headline() {
     );
 }
 
+/// Dials each Server of the fleet on its own in-memory connection, by the Machine ID the
+/// connection names; a connection that names none is the entry's.
+struct Fleet {
+    service: support::DeployService,
+    entry: ployz_core::MachineId,
+}
+
+#[tonic::async_trait]
+impl crate::connect::Connector for Fleet {
+    async fn connect(
+        &self,
+        connection: &crate::context::Connection,
+    ) -> Result<tonic::transport::Channel, crate::connect::ConnectError> {
+        let machine = connection.machine_id().copied().unwrap_or(self.entry);
+        let service = self.service.clone();
+        tonic::transport::Channel::from_static("http://memory.invalid")
+            .connect_with_connector(tower::service_fn(move |_| {
+                let (client, server) = tokio::io::duplex(64 * 1024);
+                // The fake answers as the Machine its calls name, so each connection names
+                // the one Server it reaches.
+                let rpc = ployz_core::MachineRpcServer::with_interceptor(
+                    ployz_testkit::fake_machine::Fake(service.clone()),
+                    move |mut request: tonic::Request<()>| {
+                        request
+                            .metadata_mut()
+                            .insert("machine", machine.as_str().parse().unwrap());
+                        Ok(request)
+                    },
+                );
+                tokio::spawn(
+                    tonic::transport::Server::builder()
+                        .add_service(rpc)
+                        .serve_with_incoming(tokio_stream::once(Ok::<_, std::io::Error>(server))),
+                );
+                async move { Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(client)) }
+            }))
+            .await
+            .map_err(Into::into)
+    }
+
+    async fn dial_proxy(
+        &self,
+        _: &crate::context::Connection,
+        _: &str,
+        _: &str,
+    ) -> Result<crate::connect::BoxProxyStream, crate::connect::ConnectError> {
+        unreachable!("server set opens no proxy")
+    }
+}
+
+/// A client entering at Server one and holding a route to Server two, each served by
+/// `service` as that Server alone, so a call reaches a Server only over its own route.
+async fn fleet_client(service: support::DeployService) -> crate::connect::Client {
+    let entry = support::machine('a', "one").machine.id;
+    let two = support::machine('b', "two").machine.id;
+    let entering = crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap());
+    let fleet = Fleet { service, entry };
+    let channel = crate::connect::Connector::connect(&fleet, &entering)
+        .await
+        .unwrap();
+    let route = entering.clone().with_machine_id(two);
+    let mut client = crate::connect::Client::new(
+        channel,
+        entering,
+        crate::context::ConnectionSource::Direct,
+        std::sync::Arc::new(fleet),
+    )
+    .with_routes(crate::cluster::Routes::chosen(vec![route], false));
+    client.enter_at(entry);
+    client
+}
+
 const PORT_TAKEN: &str = "failed to bind host port 0.0.0.0:80/tcp: address already in use";
 
 /// Server one, with web traffic `on` before the command.
@@ -66,7 +139,7 @@ async fn set_web_traffic_on(
     typed: &str,
     name: Option<&str>,
 ) -> (Result<crate::ui::Done, crate::failure::Failure>, bool) {
-    let (mut client, server, _) = support::connected_in_memory(service.lists_created()).await;
+    let mut client = fleet_client(service.lists_created()).await;
     let id = support::machine('a', "one").machine.id;
     let mut args = vec!["ployz", "server", "set", typed, "--accepts-ingress=true"];
     args.extend(name.iter().flat_map(|name| ["--name", name]));
@@ -93,7 +166,6 @@ async fn set_web_traffic_on(
         )
         .await
         .unwrap();
-    server.abort();
     (result, details.machine.unwrap().accepts_ingress)
 }
 
@@ -382,7 +454,7 @@ async fn set_on_a_silent_server(wireguard: Option<ployz_core::WireGuardObservati
     let service = support::DeployService::empty()
         .with_machines(vec![entry, silent])
         .silent_updates_on(id);
-    let (mut client, server, _) = support::connected_in_memory(service).await;
+    let mut client = fleet_client(service).await;
     let root = crate::cli::command()
         .try_get_matches_from(["ployz", "server", "set", "two", "--accepts-ingress=true"])
         .unwrap();
@@ -400,7 +472,6 @@ async fn set_on_a_silent_server(wireguard: Option<ployz_core::WireGuardObservati
         crate::ui::Answer::granted(),
     )
     .await;
-    server.abort();
     result.unwrap_err().report().message
 }
 
@@ -430,4 +501,48 @@ async fn a_silent_server_the_entry_sees_up_claims_no_link() {
         assert!(message.contains("didn't answer"), "{message}");
         assert!(!message.contains("WireGuard"), "{message}");
     }
+}
+
+/// A Server this command holds no connection to is never sent the change, so the error says
+/// nothing was sent, never that the Server answered.
+#[tokio::test(start_paused = true)]
+async fn a_server_with_no_route_is_never_said_to_have_answered() {
+    let three = support::machine('c', "three");
+    let id = three.machine.id;
+    let service = support::DeployService::empty().with_machines(vec![
+        support::machine('a', "one"),
+        support::machine('b', "two"),
+        three,
+    ]);
+    let mut client = fleet_client(service.clone()).await;
+    let root = crate::cli::command()
+        .try_get_matches_from(["ployz", "server", "set", "three", "--accepts-ingress=true"])
+        .unwrap();
+    let result = crate::handlers::server::apply_update(
+        &mut client,
+        ployz_core::MachineTarget::parse("three").unwrap(),
+        ployz_core::MachineUpdate {
+            accepts_ingress: Some(true),
+            ..Default::default()
+        },
+        None,
+        "ployz server set three --accepts-ingress=true".to_owned(),
+        root,
+        crate::ui::Answer::granted(),
+    )
+    .await;
+    let report = result.unwrap_err().report();
+    assert!(!report.message.contains("answered"), "{report:?}");
+    assert!(report.message.contains("sent nothing"), "{report:?}");
+    assert_eq!(
+        report.details.get("target"),
+        Some(&serde_json::json!(id.as_str())),
+        "names the exact Server: {report:?}"
+    );
+    assert_eq!(
+        service
+            .mutating_rpcs()
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
 }

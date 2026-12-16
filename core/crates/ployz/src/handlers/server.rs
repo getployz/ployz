@@ -407,6 +407,29 @@ async fn unanswered(
     (target.public_ip, link)
 }
 
+/// How far a failed `UpdateMachine` got.
+#[derive(Clone, Copy)]
+enum Sent {
+    /// Nothing carried it to the Server: no route, or no dial reached it.
+    Nothing,
+    /// It went out and no answer came back, so it may have landed.
+    Unanswered,
+    /// The Server answered with a refusal.
+    Refused,
+}
+
+impl Sent {
+    fn of(error: &crate::connect::ConnectError) -> Self {
+        if error.unreplied() {
+            Self::Unanswered
+        } else if error.unreached() {
+            Self::Nothing
+        } else {
+            Self::Refused
+        }
+    }
+}
+
 /// Update the target's record. With `seeding`, a target that cannot be reached still
 /// leaves the other Servers dialing it, and the command succeeds.
 pub(crate) async fn apply_update(
@@ -445,20 +468,24 @@ pub(crate) async fn apply_update(
                 .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
         )
         .await
-        .map_err(|error| (error.unreplied(), RpcError::from(error)));
+        .map_err(|error| (Sent::of(&error), RpcError::from(error)));
     let mut machine = match (updated, &seeding) {
         (Ok(updated), _) => updated.machine,
-        (Err((unreplied, error)), Some(seeding))
+        (Err((sent, error)), Some(seeding))
             if error.code == RpcErrorCode::Unavailable && !seeding.dialed_by.is_empty() =>
         {
             let name = seeding.target.as_ref().map_or_else(
                 || selector.as_str().to_owned(),
                 |target| target.name.to_string(),
             );
-            crate::ui::warn(if unreplied {
-                format!("{name} didn't answer, so its record may or may not have changed.")
-            } else {
-                format!("{name} couldn't take the change; its record is unchanged.")
+            crate::ui::warn(match sent {
+                Sent::Unanswered => {
+                    format!("{name} didn't answer, so its record may or may not have changed.")
+                }
+                Sent::Nothing => format!("Ployz sent {name} nothing; its record is unchanged."),
+                Sent::Refused => {
+                    format!("{name} couldn't take the change; its record is unchanged.")
+                }
             });
             return out
                 .json_only(&json!({
@@ -468,7 +495,7 @@ pub(crate) async fn apply_update(
                 }))
                 .map_err(Into::into);
         }
-        (Err((true, error)), _) => {
+        (Err((Sent::Unanswered, error)), _) => {
             let (ip, link) = unanswered(client, &selector).await;
             let check = link.map_or_else(
                 || "Check it with ployz server ls once it's back.".to_owned(),
@@ -489,7 +516,18 @@ pub(crate) async fn apply_update(
                         .placeholder("connect", "CONNECT"),
                 ));
         }
-        (Err((false, error)), _) if error.code == RpcErrorCode::Unavailable => {
+        (Err((Sent::Nothing, error)), _) if error.code == RpcErrorCode::Unavailable => {
+            return Err(Error::from(error)
+                .context(format!(
+                    "Ployz sent nothing to Server {selector}, so nothing changed."
+                ))
+                .hint(
+                    Rerun::again(&recovery)
+                        .without("context")
+                        .placeholder("connect", "CONNECT"),
+                ));
+        }
+        (Err((Sent::Refused, error)), _) if error.code == RpcErrorCode::Unavailable => {
             return Err(Error::from(error)
                 .context(format!(
                     "Server {selector} answered but couldn't take the change, so nothing changed."
