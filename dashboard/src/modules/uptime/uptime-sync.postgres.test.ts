@@ -85,7 +85,7 @@ const setup = Effect.fn(function* () {
     Effect.provideService(OrganizationRuntime, withRows({
       cancel: () => Effect.void,
       attach: () => Effect.void,
-      open: () => Effect.sync(() => answers.length > 1 ? answers.shift()! : answers[0]!).pipe(Effect.map((passes) => passes === "unreachable"
+      open: () => Effect.sync(() => (answers.length > 1 ? answers.shift() : answers[0]) ?? "unreachable").pipe(Effect.map((passes) => passes === "unreachable"
         ? { status: "unreachable" as const, error: null }
         : { status: "connected" as const, connected: asTestDouble<PloyzSession>()({ readUptimePasses: () => Effect.succeed(passes) }) })),
     })),
