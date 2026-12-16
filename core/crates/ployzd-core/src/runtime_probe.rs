@@ -1,11 +1,6 @@
-//! Which peers' daemons answer, for runtime changes.
-//!
-//! Corrosion runs in its own container, so a stopped daemon leaves gossip Up and its
-//! rows as they last were. While a runtime changes stream is open, the entry asks each peer it would call
-//! a cheap read; a peer that misses `MISSES` probes in a row, an interval apart, is named
-//! unanswered until it answers again, and one that answered is named answered until then.
-//! A peer not yet probed is neither. One prober serves every open stream, since they share
-//! one producer.
+//! Runtime changes probe private daemon addresses only while a reader is attached.
+//! A missed round immediately loses positive evidence. Repeated misses name the
+//! peer unanswered, without inferring that it left the Cluster.
 
 use std::{collections::BTreeMap, future::Future, time::Duration};
 
@@ -19,9 +14,6 @@ pub(crate) const PROBE_INTERVAL: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Probes in a row a peer must miss before it is named.
 const MISSES: u32 = 2;
-/// How long a new prober waits before its first round, so a stream that closes as soon
-/// as it has its snapshot asks no peer.
-const FIRST_ROUND_DELAY: Duration = Duration::from_millis(500);
 /// How long a round spreads its probes' starts over, so a large Cluster's probes don't
 /// leave at once. Every probe still runs beside the others, so a round of silent peers
 /// ends within this plus one probe timeout.
@@ -100,7 +92,7 @@ impl Misses {
 }
 
 /// Probe the peers `peers` names every `PROBE_INTERVAL`, publishing what the probes heard
-/// on `heard` whenever it changes. Runs until dropped.
+/// on `heard` each round. Runs until dropped.
 pub(crate) async fn probe_peers<P, F>(
     mut peers: watch::Receiver<Vec<(MachineId, ManagementAddress)>>,
     heard: watch::Sender<Heard>,
@@ -111,7 +103,6 @@ pub(crate) async fn probe_peers<P, F>(
     F: Future<Output = bool>,
 {
     let mut misses = Misses::default();
-    tokio::time::sleep(FIRST_ROUND_DELAY).await;
     let mut ticks = tokio::time::interval(interval);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -137,14 +128,13 @@ pub(crate) async fn probe_peers<P, F>(
             },
         ))
         .await;
-        let now = misses.round(&replies, at, interval);
-        heard.send_if_modified(|current| {
-            let changed = *current != now;
-            if changed {
-                *current = now;
-            }
-            changed
-        });
+        let mut now = misses.round(&replies, at, interval);
+        // Keep the grace period for naming misses, never for inviting an RPC.
+        now.answered = replies
+            .into_iter()
+            .filter_map(|(id, _, ok)| ok.then_some(id))
+            .collect();
+        heard.send_replace(now);
     }
 }
 

@@ -1,84 +1,27 @@
-//! Tests for the runtime changes producer against the Corrosion stand-in.
+use std::sync::Arc;
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex},
-    time::Duration,
-};
-
-use futures_util::StreamExt;
-use ployz_core::authority::{Signed, Signer, Timestamp, join::JoinApproval};
 use ployz_core::{
-    AdvertisedEndpoint, ContainerId, ContainerKind, ContainerObservation,
-    ContainerRuntimeObservation, HealthObservation, Heard, Machine, MachineId, MachineName,
-    MachineRuntime, ManagementAddress, MembershipEvidence, MembershipObservation, Namespace,
-    OpaquePayload, ResolvedServiceSpec, Row, RowKind, RowOp, RuntimeChange, RuntimeChangesRequest,
-    RuntimeRows, SealingPublicKey, ServiceId, ServiceName, WireGuardPublicKey,
+    ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation,
+    HealthObservation, Heard, Machine, MachineId, MachineName, MembershipObservation, Namespace,
+    ResolvedServiceSpec, Row, RowKind, RowOp, RuntimeChangesRequest, RuntimeRows, ServiceId,
+    ServiceName,
 };
 use serde_json::json;
-use tokio::sync::{mpsc, watch};
-use tokio_stream::wrappers::UnboundedReceiverStream;
-use tokio_util::sync::CancellationToken;
-use tonic::Status;
 
-use super::{Producer, RuntimeChangesStream, Sources, serve};
+use super::{Sample, machine_rows, projected};
 use crate::{
-    corrosion::{
-        MachinesSnapshot, ReplicatedObservations, ViewedMachines, fake_cluster::FakeCluster,
+    machine::{
+        LocalMachineRecord,
+        test_support::{ApprovingCluster, approved, founder},
     },
-    machine::RuntimeTelemetry,
+    owners::ViewedMachines,
+    runtime_probe,
 };
 
-const ENTRY_ID: &str = "0123456789abcdef0123456789abcdef";
-const PEER_ID: &str = "fedcba9876543210fedcba9876543210";
 const SERVICE_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const FIRST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
-const SECOND: &str = "2222222222222222222222222222222222222222222222222222222222222222";
-const WAIT: Duration = Duration::from_secs(10);
 
-fn machine(name: &str, id: &str, seed: u8) -> Machine {
-    Machine {
-        labels: Default::default(),
-        accepts_builds: true,
-        accepts_services: true,
-        accepts_ingress: true,
-        id: MachineId::parse(id).unwrap(),
-        name: MachineName::parse(name).unwrap(),
-        subnet: format!("10.210.{seed}.0/24").parse().unwrap(),
-        public_key: WireGuardPublicKey([seed; 32]),
-        public_ip: None,
-        advertised_endpoints: vec![AdvertisedEndpoint(
-            format!("203.0.113.{seed}:51820").parse().unwrap(),
-        )],
-        runtime: MachineRuntime::default(),
-        join_approval: None,
-        build_concurrency: None,
-    }
-}
-
-fn approved(mut machine: Machine, issued_at: u64) -> Machine {
-    let signer = Signer::from_seed(&[5; 32]);
-    let issued_at = Timestamp::from_millis(issued_at).unwrap();
-    let body = JoinApproval {
-        cluster: SealingPublicKey::from_bytes([1; 32]),
-        machine: (&machine).into(),
-        network: "10.210.0.0/16".parse().unwrap(),
-        sealing_recipient: machine.public_key,
-        devices: vec![signer.public().into()],
-        passkeys: Vec::new(),
-        grants: Vec::new(),
-        admitting_machines: Vec::new(),
-        bootstrap: Vec::new(),
-        issued_at,
-        expires_at: issued_at.plus(600_000),
-        signer: signer.public().into(),
-        proposal: None,
-    };
-    machine.join_approval = Some(Signed::sign(&body, &signer).unwrap());
-    machine
-}
-
-fn container(id: &str, display_name: &str) -> ContainerObservation {
+fn container(machine_id: MachineId, display_name: &str) -> ContainerObservation {
     let resolved_spec: ResolvedServiceSpec = serde_json::from_value(json!({
         "service_id": ServiceId::parse(SERVICE_ID).unwrap(),
         "name": ServiceName::parse("api").unwrap(),
@@ -89,10 +32,10 @@ fn container(id: &str, display_name: &str) -> ContainerObservation {
     ContainerObservation::try_from(ployz_core::ContainerObservationParts {
         rotation: None,
         r#gen: None,
-        container_id: ContainerId::parse(id).unwrap(),
+        container_id: ContainerId::parse(FIRST).unwrap(),
         display_name: display_name.into(),
         created_at_unix_nanos: 1_700_000_000_000_000_000,
-        machine_id: MachineId::parse(ENTRY_ID).unwrap(),
+        machine_id,
         namespace: Namespace::parse("app").unwrap(),
         kind: ContainerKind::ServiceContainer,
         runtime: ContainerRuntimeObservation::Running {
@@ -112,181 +55,6 @@ fn container(id: &str, display_name: &str) -> ContainerObservation {
     .unwrap()
 }
 
-/// Write `observation`'s row as another Machine's replicated write would land.
-fn write_container(cluster: &FakeCluster, observation: &ContainerObservation) {
-    cluster.write(
-        "INSERT INTO containers (id, container, machine_id) VALUES (?1, ?2, ?3) \
-         ON CONFLICT (id) DO UPDATE SET container = excluded.container",
-        [
-            observation.container_id.to_string(),
-            serde_json::to_string(observation).unwrap(),
-            observation.machine_id.to_string(),
-        ],
-    );
-}
-
-fn write_incomplete_container(cluster: &FakeCluster, id: &str) {
-    cluster.write("UPDATE containers SET container = '{}' WHERE id = ?", [id]);
-}
-
-fn delete_container(cluster: &FakeCluster, id: &str) {
-    cluster.write("DELETE FROM containers WHERE id = ?", [id]);
-}
-
-/// The sources a test drives: the Machine view, the telemetry sample and its ticks.
-struct Lab {
-    machines: watch::Sender<MachinesSnapshot>,
-    sample: Arc<Mutex<Option<RuntimeTelemetry>>>,
-    ticks: mpsc::UnboundedSender<()>,
-    /// How many samples the producer has taken.
-    taken: watch::Receiver<usize>,
-    /// Peers whose daemon misses every probe.
-    silent: Arc<Mutex<BTreeSet<ManagementAddress>>>,
-    /// Every address probed, in order.
-    probed: Arc<Mutex<Vec<ManagementAddress>>>,
-    producer: Arc<Producer>,
-}
-
-impl Lab {
-    async fn start(cluster: &FakeCluster, machines: Vec<Machine>) -> Self {
-        Self::probing_every(cluster, machines, Duration::from_secs(3600)).await
-    }
-
-    async fn probing_every(
-        cluster: &FakeCluster,
-        machines: Vec<Machine>,
-        probe_interval: Duration,
-    ) -> Self {
-        Self::tuned(cluster, machines, probe_interval, super::REOPEN_PATIENCE).await
-    }
-
-    async fn tuned(
-        cluster: &FakeCluster,
-        machines: Vec<Machine>,
-        probe_interval: Duration,
-        reopen_patience: Duration,
-    ) -> Self {
-        let (machines_tx, machines_rx) = watch::channel(Some(Arc::new(ViewedMachines::new(
-            ReplicatedObservations {
-                observations: machines,
-                incomplete_ids: Vec::new(),
-            },
-        ))));
-        let sample = Arc::new(Mutex::new(None));
-        let (ticks, ticks_rx) = mpsc::unbounded_channel();
-        let sampled = sample.clone();
-        let (took, taken) = watch::channel(0);
-        let silent: Arc<Mutex<BTreeSet<ManagementAddress>>> = Arc::default();
-        let probed: Arc<Mutex<Vec<ManagementAddress>>> = Arc::default();
-        let (silenced, probes) = (silent.clone(), probed.clone());
-        let producer = Producer::start(
-            Sources {
-                entry: MachineId::parse(ENTRY_ID).unwrap(),
-                store: cluster.store(),
-                machines: machines_rx,
-                sample: move || {
-                    let sampled = sampled.lock().unwrap().clone();
-                    took.send_modify(|taken| *taken += 1);
-                    async move { sampled }
-                },
-                ticks: UnboundedReceiverStream::new(ticks_rx),
-                probe_interval,
-                reopen_patience,
-                answers: move |address| {
-                    probes.lock().unwrap().push(address);
-                    let answers = !silenced.lock().unwrap().contains(&address);
-                    async move { answers }
-                },
-            },
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-        Self {
-            machines: machines_tx,
-            sample,
-            ticks,
-            taken,
-            silent,
-            probed,
-            producer,
-        }
-    }
-
-    fn silence(&self, machine: &Machine, silent: bool) {
-        let mut set = self.silent.lock().unwrap();
-        if silent {
-            set.insert(machine.management_address());
-        } else {
-            set.remove(&machine.management_address());
-        }
-    }
-
-    fn open(&self) -> Reader {
-        self.open_with(RuntimeChangesRequest::default())
-    }
-
-    fn open_with(&self, request: RuntimeChangesRequest) -> Reader {
-        Reader {
-            stream: serve(self.producer.clone(), request),
-            rows: RuntimeRows::new(),
-            live: Vec::new(),
-        }
-    }
-
-    /// Returns once the producer has taken `telemetry`.
-    async fn set_sample(&self, telemetry: RuntimeTelemetry) {
-        let mut taken = self.taken.clone();
-        let before = *taken.borrow_and_update();
-        *self.sample.lock().unwrap() = Some(telemetry);
-        self.ticks.send(()).unwrap();
-        tokio::time::timeout(WAIT, taken.wait_for(|taken| *taken > before))
-            .await
-            .expect("the producer takes the sample")
-            .unwrap();
-    }
-}
-
-/// One client of the route, folding what it receives.
-struct Reader {
-    stream: RuntimeChangesStream,
-    rows: RuntimeRows,
-    /// Every op of every `Rows` message after `Ready`, as sent.
-    live: Vec<RowOp>,
-}
-
-impl Reader {
-    async fn message(&mut self) -> RuntimeChange {
-        let payload: Result<OpaquePayload, Status> = tokio::time::timeout(WAIT, self.stream.next())
-            .await
-            .expect("a runtime change in time")
-            .expect("the stream stays open");
-        let change: RuntimeChange = payload.unwrap().decode_json().unwrap();
-        if self.rows.ready()
-            && let RuntimeChange::Rows { ops, .. } = &change
-        {
-            self.live.extend(ops.iter().cloned());
-        }
-        self.rows.apply(change.clone()).unwrap();
-        change
-    }
-
-    /// Read the snapshot: `Snapshot`, its rows, `Ready`.
-    async fn snapshot(&mut self) {
-        assert!(matches!(
-            self.message().await,
-            RuntimeChange::Snapshot { entry } if entry.as_str() == ENTRY_ID
-        ));
-        while !matches!(self.message().await, RuntimeChange::Ready) {}
-    }
-
-    async fn until(&mut self, done: impl Fn(&RuntimeRows) -> bool) {
-        while !done(&self.rows) {
-            self.message().await;
-        }
-    }
-}
-
 fn machine_row<'a>(rows: &'a RuntimeRows, id: &MachineId) -> &'a ployz_core::MachineRow {
     rows.view()
         .machines()
@@ -294,407 +62,228 @@ fn machine_row<'a>(rows: &'a RuntimeRows, id: &MachineId) -> &'a ployz_core::Mac
         .unwrap()
 }
 
-fn holds(rows: &RuntimeRows, id: &str, display_name: &str) -> bool {
-    rows.view().containers().any(|container| {
-        container.container_id.as_str() == id && container.display_name == display_name
-    })
+fn cluster() -> (LocalMachineRecord, Machine) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = founder(dir.path(), "edge");
+    let mut record = store.record().clone();
+    let mut peer = ApprovingCluster::new(2).admitting;
+    peer.subnet = "10.210.2.0/24".parse().unwrap();
+    peer.name = MachineName::parse("peer").unwrap();
+    let peer = approved(peer);
+    record.set_assignments_for_test(vec![record.machine().unwrap().clone(), peer.clone()]);
+    (record, peer)
 }
 
-fn lacks(rows: &RuntimeRows, id: &str) -> bool {
-    !rows.view().keys(RowKind::Container).any(|key| key == id)
-}
-
-#[tokio::test]
-async fn a_stream_takes_the_snapshot_then_each_live_put_and_delete() {
-    let cluster = FakeCluster::start();
-    write_container(&cluster, &container(FIRST, "api-1"));
-    let lab = Lab::start(&cluster, vec![machine("edge", ENTRY_ID, 1)]).await;
-    let mut reader = lab.open();
-    reader.snapshot().await;
-    assert!(holds(&reader.rows, FIRST, "api-1"));
-    let entry = reader.rows.view().machines().next().unwrap();
-    assert_eq!(entry.membership, MembershipObservation::Up);
-    assert_eq!(entry.heard, Some(Heard::Answered));
-
-    write_container(&cluster, &container(SECOND, "api-2"));
-    reader.until(|rows| holds(rows, SECOND, "api-2")).await;
-    delete_container(&cluster, FIRST);
-    reader.until(|rows| lacks(rows, FIRST)).await;
-    assert_eq!(
-        reader.live.last(),
-        Some(&RowOp::Del {
-            kind: RowKind::Container,
-            key: FIRST.into()
-        })
+fn sample(record: &LocalMachineRecord, peer: &Machine) -> Sample {
+    let profiles = ViewedMachines::new(
+        vec![record.machine().unwrap().clone(), peer.clone()],
+        vec![],
     );
-
-    // A stream that opens now gets the same rows from memory.
-    let mut late = lab.open();
-    late.snapshot().await;
-    assert_eq!(late.rows.view(), reader.rows.view());
-}
-
-#[tokio::test]
-async fn a_reopened_subscription_sweeps_the_rows_its_snapshot_no_longer_lists() {
-    let mut cluster = FakeCluster::start();
-    write_container(&cluster, &container(FIRST, "api-1"));
-    write_container(&cluster, &container(SECOND, "api-2"));
-    let lab = Lab::start(&cluster, vec![machine("edge", ENTRY_ID, 1)]).await;
-    let mut reader = lab.open();
-    reader.snapshot().await;
-    assert!(holds(&reader.rows, SECOND, "api-2"));
-
-    cluster.stop();
-    delete_container(&cluster, SECOND);
-    write_container(&cluster, &container(FIRST, "api-1b"));
-    cluster.restart();
-
-    reader
-        .until(|rows| lacks(rows, SECOND) && holds(rows, FIRST, "api-1b"))
-        .await;
-    assert!(
-        !reader.live.iter().any(|op| matches!(
-            op,
-            RowOp::Del {
-                kind: RowKind::Machine,
-                ..
-            }
-        )),
-        "a table's re-snapshot touches only its own rows: {:?}",
-        reader.live
-    );
-}
-
-#[tokio::test]
-async fn a_lagging_stream_gets_each_keys_newest_row_and_skips_none() {
-    let cluster = FakeCluster::start();
-    write_container(&cluster, &container(FIRST, "v0"));
-    let lab = Lab::start(&cluster, vec![machine("edge", ENTRY_ID, 1)]).await;
-    let mut lagging = lab.open();
-    lagging.snapshot().await;
-    let mut eager = lab.open();
-    eager.snapshot().await;
-
-    const UPDATES: usize = 40;
-    for version in 1..=UPDATES {
-        write_container(&cluster, &container(FIRST, &format!("v{version}")));
-    }
-    write_container(&cluster, &container(SECOND, "last"));
-    let newest = format!("v{UPDATES}");
-    eager
-        .until(|rows| holds(rows, FIRST, &newest) && holds(rows, SECOND, "last"))
-        .await;
-
-    lagging
-        .until(|rows| holds(rows, FIRST, &newest) && holds(rows, SECOND, "last"))
-        .await;
-    assert_eq!(lagging.rows.view(), eager.rows.view());
-    let puts = lagging
-        .live
-        .iter()
-        .filter(|op| matches!(op, RowOp::Put(row) if row.key() == FIRST))
-        .count();
-    assert!(
-        puts < UPDATES,
-        "a lagging stream's outbox keeps only the newest put per key, got {puts}"
-    );
-}
-
-#[tokio::test]
-async fn a_telemetry_sample_sends_only_the_machine_rows_it_changed() {
-    let cluster = FakeCluster::start();
-    let entry = machine("edge", ENTRY_ID, 1);
-    let peer = machine("peer", PEER_ID, 2);
-    let other = machine("other", "abcdefabcdefabcdefabcdefabcdefab", 3);
-    let lab = Lab::start(&cluster, vec![entry, peer.clone(), other.clone()]).await;
-    let states = |peer_state, other_state| RuntimeTelemetry {
-        states: BTreeMap::from([
-            (peer.management_address(), peer_state),
-            (other.management_address(), other_state),
-        ]),
-        ..RuntimeTelemetry::default()
+    let heard = runtime_probe::Heard {
+        answered: vec![peer.id],
+        unanswered: vec![],
     };
-    lab.set_sample(states(MembershipEvidence::Up, MembershipEvidence::Up))
-        .await;
-    let mut reader = lab.open();
-    reader.snapshot().await;
-    reader
-        .until(|rows| {
-            rows.view()
-                .machines()
-                .all(|row| row.membership == MembershipObservation::Up)
-        })
-        .await;
-    reader.live.clear();
+    Sample {
+        record: Arc::new(record.clone()),
+        machines: machine_rows(record, Some(&profiles), &heard),
+        inventory: Some(vec![]),
+        at: super::now(),
+    }
+}
 
-    lab.set_sample(states(MembershipEvidence::Up, MembershipEvidence::Up))
-        .await;
-    lab.set_sample(states(MembershipEvidence::Down, MembershipEvidence::Up))
-        .await;
-    reader
-        .until(|rows| {
-            rows.view().machines().any(|row| {
-                row.machine.id == peer.id && row.membership == MembershipObservation::Down
-            })
-        })
-        .await;
+#[test]
+fn an_omission_cannot_replace_a_snapshot_or_delete_the_last_good_container() {
+    let (record, peer) = cluster();
+    let mut sample = sample(&record, &peer);
+    let mut rows = RuntimeRows::new();
+    sample.inventory = Some(vec![Row::Container(container(peer.id, "api"))]);
+    sample.changes(&mut rows).unwrap();
+    sample.inventory = None;
     assert_eq!(
-        reader
-            .live
-            .iter()
-            .map(|op| match op {
-                RowOp::Put(row) => row.key(),
-                op @ (RowOp::Del { .. } | RowOp::Incomplete { .. } | RowOp::Unrecognized) => {
-                    panic!("only puts: {op:?}")
-                }
-            })
+        sample.changes(&mut RuntimeRows::new()).unwrap_err().code(),
+        tonic::Code::Unavailable
+    );
+    let changes = sample.changes(&mut rows).unwrap();
+    assert!(!changes.iter().any(|op| matches!(op, RowOp::Del { .. })));
+    assert_eq!(rows.view().containers().next().unwrap().display_name, "api");
+    assert_eq!(
+        rows.view()
+            .incomplete(RowKind::Container)
             .collect::<Vec<_>>(),
-        [peer.id.to_string()],
-        "an unchanged sample sends nothing and a changed one sends only its Machine"
+        [FIRST]
     );
+    assert!(rows.view().incomplete_machines().any(|id| id == peer.id));
+    sample.inventory = Some(vec![]);
+    let changes = sample.changes(&mut rows).unwrap();
+    assert!(changes.contains(&RowOp::Del {
+        kind: RowKind::Container,
+        key: FIRST.to_owned()
+    }));
+    assert_eq!(rows.view().incomplete_machines().count(), 0);
+}
 
-    lab.machines.send_replace(Some(Arc::new(ViewedMachines::new(
-        ReplicatedObservations {
-            observations: vec![machine("edge", ENTRY_ID, 1), peer.clone()],
-            incomplete_ids: vec![other.id],
+#[test]
+fn a_malformed_profile_restricts_the_assignment_until_repair_or_verified_removal() {
+    let (mut record, peer) = cluster();
+    let mut rows = RuntimeRows::new();
+    let full = sample(&record, &peer);
+    full.changes(&mut rows).unwrap();
+    assert_eq!(
+        machine_row(&rows, &peer.id).membership,
+        MembershipObservation::Up
+    );
+    let malformed = ViewedMachines::new(
+        vec![record.machine().unwrap().clone(), peer.clone()],
+        vec![peer.id],
+    );
+    let mut partial = sample(&record, &peer);
+    partial.machines = machine_rows(
+        &record,
+        Some(&malformed),
+        &runtime_probe::Heard {
+            answered: vec![peer.id],
+            unanswered: vec![],
         },
-    ))));
-    reader
-        .until(|rows| rows.view().incomplete(RowKind::Machine).count() == 1)
-        .await;
-    assert!(
-        reader
-            .rows
-            .view()
-            .machines()
-            .any(|row| row.machine.id == other.id),
-        "a Machine whose row won't decode keeps its last good row"
     );
+    let changes = partial.changes(&mut rows).unwrap();
+    assert!(!changes.iter().any(|op| matches!(op, RowOp::Del { .. })));
+    let row = machine_row(&rows, &peer.id);
+    assert!(!row.machine.accepts_services);
+    assert!(!row.invites_rpc());
+    assert_eq!(
+        rows.view().incomplete_machines().collect::<Vec<_>>(),
+        [peer.id]
+    );
+    full.changes(&mut rows).unwrap();
+    assert!(machine_row(&rows, &peer.id).invites_rpc());
+    record.set_assignments_for_test(vec![record.machine().unwrap().clone()]);
+    let changes = sample(&record, &peer).changes(&mut rows).unwrap();
+    assert!(changes.contains(&RowOp::Del {
+        kind: RowKind::Machine,
+        key: peer.id.to_string()
+    }));
+    assert!(!rows.view().machines().any(|row| row.machine.id == peer.id));
 }
 
-#[tokio::test]
-async fn a_compact_stream_sends_each_join_date_in_place_of_its_approval() {
-    let cluster = FakeCluster::start();
-    let entry = machine("edge", ENTRY_ID, 1);
-    let peer = approved(machine("peer", PEER_ID, 2), 1_700_000_000_000);
-    let lab = Lab::start(&cluster, vec![entry.clone(), peer.clone()]).await;
-    let mut full = lab.open();
-    let mut compact = lab.open_with(RuntimeChangesRequest {
-        compact_machines: true,
-    });
-    full.snapshot().await;
-    compact.snapshot().await;
-    let peer_row = |reader: &Reader| machine_row(&reader.rows, &peer.id).clone();
-    assert_eq!(peer_row(&full).machine, peer);
-    assert_eq!(peer_row(&full).joined_at, peer.joined_at());
-    assert_eq!(peer_row(&compact).machine.join_approval, None);
-    assert_eq!(peer_row(&compact).joined_at(), peer.joined_at());
+#[test]
+fn a_stale_snapshot_cannot_grant_a_reassigned_machine_its_old_profile() {
+    let (mut record, old) = cluster();
+    let snapshot = sample(&record, &old);
+    let mut replacement = old.clone();
+    replacement.waypost_key = ployz_core::WaypostPublicKey([42; 32]);
+    replacement.name = MachineName::parse("replacement").unwrap();
+    let replacement = approved(replacement);
+    record.set_assignments_for_test(vec![record.machine().unwrap().clone(), replacement.clone()]);
+    assert!(!super::same_roster(&snapshot.record, &record));
+    let mut rows = RuntimeRows::new();
+    sample(&record, &old).changes(&mut rows).unwrap();
+    let row = machine_row(&rows, &old.id);
+    assert_eq!(row.machine.name, replacement.name);
+    assert_eq!(row.machine.join_approval, replacement.join_approval);
+    assert_eq!(row.membership, MembershipObservation::Unknown);
+    assert!(!row.machine.accepts_builds);
+    assert!(rows.view().incomplete_machines().any(|id| id == old.id));
+}
 
-    let rejoined = approved(machine("peer", PEER_ID, 2), 1_700_000_600_000);
-    lab.machines.send_replace(Some(Arc::new(ViewedMachines::new(
-        ReplicatedObservations {
-            observations: vec![entry, rejoined.clone()],
-            incomplete_ids: Vec::new(),
+#[test]
+fn compact_rows_keep_the_signed_join_date_and_a_silent_daemon_is_unknown() {
+    let (record, peer) = cluster();
+    let profiles = ViewedMachines::new(record.assignments().to_vec(), vec![]);
+    let mut sample = sample(&record, &peer);
+    sample.machines = machine_rows(
+        &record,
+        Some(&profiles),
+        &runtime_probe::Heard {
+            answered: vec![],
+            unanswered: vec![peer.id],
         },
-    ))));
-    full.until(|rows| machine_row(rows, &peer.id).machine == rejoined)
-        .await;
-    compact
-        .until(|rows| machine_row(rows, &peer.id).joined_at() == rejoined.joined_at())
-        .await;
-    assert!(compact.live.iter().all(|op| matches!(
-        op,
-        RowOp::Put(Row::Machine(row)) if row.machine.join_approval.is_none()
-    )));
-}
-
-#[tokio::test]
-async fn an_incomplete_row_is_never_a_delete() {
-    let mut cluster = FakeCluster::start();
-    write_container(&cluster, &container(FIRST, "api-1"));
-    let lab = Lab::start(&cluster, vec![machine("edge", ENTRY_ID, 1)]).await;
-    let mut reader = lab.open();
-    reader.snapshot().await;
-
-    write_incomplete_container(&cluster, FIRST);
-    reader
-        .until(|rows| rows.view().incomplete(RowKind::Container).count() == 1)
-        .await;
-    assert!(holds(&reader.rows, FIRST, "api-1"));
-
-    // A re-snapshot that lists the row only as incomplete keeps it too.
-    cluster.restart();
-    write_container(&cluster, &container(SECOND, "api-2"));
-    reader.until(|rows| holds(rows, SECOND, "api-2")).await;
-    assert!(holds(&reader.rows, FIRST, "api-1"));
-    assert!(
-        !reader
-            .live
-            .iter()
-            .any(|op| matches!(op, RowOp::Del { key, .. } if key == FIRST)),
-        "{:?}",
-        reader.live
     );
-
-    let mut late = lab.open();
-    late.snapshot().await;
-    assert_eq!(late.rows.view(), reader.rows.view());
-}
-
-fn heard(rows: &RuntimeRows, id: MachineId) -> Option<Heard> {
-    rows.view()
-        .machines()
-        .find(|row| row.machine.id == id)
-        .and_then(|row| row.heard)
-}
-
-fn membership_of(peers: &[(&Machine, MembershipEvidence)]) -> RuntimeTelemetry {
-    RuntimeTelemetry {
-        states: peers
-            .iter()
-            .map(|(machine, evidence)| (machine.management_address(), evidence.clone()))
-            .collect(),
-        ..RuntimeTelemetry::default()
-    }
+    let mut rows = RuntimeRows::new();
+    let compact = projected(
+        sample.changes(&mut rows).unwrap(),
+        RuntimeChangesRequest {
+            compact_machines: true,
+        },
+    );
+    let row = machine_row(&rows, &peer.id);
+    assert_eq!(row.machine.join_approval, peer.join_approval);
+    assert_eq!(row.heard, Some(Heard::Unanswered));
+    assert_eq!(row.membership, MembershipObservation::Unknown);
+    assert!(!row.invites_rpc());
+    assert!(peer.joined_at().is_some());
+    assert!(compact.iter().any(|op| matches!(op, RowOp::Put(Row::Machine(row))
+        if row.machine.id == peer.id && row.machine.join_approval.is_none() && row.joined_at() == peer.joined_at())));
 }
 
 #[tokio::test]
-async fn without_an_admin_sample_the_entry_is_up_and_every_peer_unknown() {
-    let cluster = FakeCluster::start();
-    let entry = machine("edge", ENTRY_ID, 1);
-    let peer = machine("peer", PEER_ID, 2);
-    let lab = Lab::start(&cluster, vec![entry.clone(), peer.clone()]).await;
-    let mut reader = lab.open();
-    reader.snapshot().await;
-    let membership = |id| {
-        reader
-            .rows
-            .view()
-            .machines()
-            .find(|row| row.machine.id == id)
-            .map(|row| row.membership.clone())
+async fn a_withdrawal_while_the_reader_is_blocked_prevents_a_stale_ready() {
+    let (mut record, peer) = cluster();
+    let (records, current) = tokio::sync::watch::channel(Arc::new(record.clone()));
+    let (_hold, samples) = tokio::sync::watch::channel(Some(Arc::new(sample(&record, &peer))));
+    let producer = super::Producer {
+        entry: record.id(),
+        samples,
     };
-    assert_eq!(membership(entry.id), Some(MembershipObservation::Up));
-    assert_eq!(membership(peer.id), Some(MembershipObservation::Unknown));
-    assert_eq!(heard(&reader.rows, entry.id), Some(Heard::Answered));
-    assert_eq!(heard(&reader.rows, peer.id), None, "never probed");
-}
-
-#[tokio::test]
-async fn a_peer_whose_daemon_stops_answering_is_heard_unanswered_until_it_answers() {
-    let cluster = FakeCluster::start();
-    let entry = machine("edge", ENTRY_ID, 1);
-    let peer = machine("peer", PEER_ID, 2);
-    let lab = Lab::probing_every(
-        &cluster,
-        vec![entry.clone(), peer.clone()],
-        Duration::from_millis(20),
-    )
-    .await;
-    lab.set_sample(membership_of(&[(&peer, MembershipEvidence::Up)]))
-        .await;
-    let mut reader = lab.open();
-    reader.snapshot().await;
-    reader
-        .until(|rows| heard(rows, peer.id) == Some(Heard::Answered))
-        .await;
-
-    lab.silence(&peer, true);
-    reader
-        .until(|rows| heard(rows, peer.id) == Some(Heard::Unanswered))
-        .await;
-    assert!(
-        reader.rows.view().machines().any(|row| {
-            row.machine.id == peer.id && row.membership == MembershipObservation::Up
-        }),
-        "membership stays as gossip reports it"
+    let (sender, mut reader) = tokio::sync::mpsc::channel(1);
+    let feed = super::feed(
+        &producer,
+        current,
+        RuntimeChangesRequest::default(),
+        &sender,
     );
-    assert_eq!(heard(&reader.rows, entry.id), Some(Heard::Answered));
-
-    lab.silence(&peer, false);
-    reader
-        .until(|rows| heard(rows, peer.id) == Some(Heard::Answered))
-        .await;
+    tokio::pin!(feed);
+    assert!(futures_util::poll!(&mut feed).is_pending());
+    let first = reader
+        .try_recv()
+        .unwrap()
+        .unwrap()
+        .decode_json::<ployz_core::RuntimeChange>()
+        .unwrap();
+    assert!(matches!(first, ployz_core::RuntimeChange::Snapshot { .. }));
+    assert!(futures_util::poll!(&mut feed).is_pending());
+    record.set_assignments_for_test(vec![record.machine().unwrap().clone()]);
+    records.send_replace(Arc::new(record));
+    let batch = reader
+        .try_recv()
+        .unwrap()
+        .unwrap()
+        .decode_json::<ployz_core::RuntimeChange>()
+        .unwrap();
+    assert!(matches!(batch, ployz_core::RuntimeChange::Rows { .. }));
+    assert_eq!(feed.await.unwrap_err().code(), tonic::Code::Unavailable);
+    assert!(reader.try_recv().is_err());
 }
 
-#[tokio::test]
-async fn a_peer_whose_membership_reads_down_is_never_probed() {
-    let cluster = FakeCluster::start();
-    let entry = machine("edge", ENTRY_ID, 1);
-    let up = machine("peer", PEER_ID, 2);
-    let down = machine("other", "abcdefabcdefabcdefabcdefabcdefab", 3);
-    let lab = Lab::probing_every(
-        &cluster,
-        vec![entry, up.clone(), down.clone()],
-        Duration::from_millis(20),
-    )
-    .await;
-    lab.silence(&up, true);
-    lab.silence(&down, true);
-    lab.set_sample(membership_of(&[
-        (&up, MembershipEvidence::Up),
-        (&down, MembershipEvidence::Down),
-    ]))
-    .await;
-    let mut reader = lab.open();
-    reader.snapshot().await;
-    // Two missed probes in a row name the peer that invites RPC.
-    reader
-        .until(|rows| heard(rows, up.id) == Some(Heard::Unanswered))
-        .await;
-    assert_eq!(heard(&reader.rows, down.id), None);
-    assert!(
-        !lab.probed
-            .lock()
-            .unwrap()
-            .contains(&down.management_address()),
-        "a Machine that doesn't invite RPC is never probed"
-    );
-}
+#[tokio::test(start_paused = true)]
+async fn the_first_missed_probe_stops_inviting_calls_before_naming_a_peer_unanswered() {
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
 
-#[tokio::test]
-async fn a_store_that_stays_away_ends_each_stream_with_one_unavailable_status() {
-    let mut cluster = FakeCluster::start();
-    let lab = Lab::tuned(
-        &cluster,
-        vec![machine("edge", ENTRY_ID, 1)],
-        Duration::from_secs(3600),
-        Duration::ZERO,
-    )
-    .await;
-    let mut reader = lab.open();
-    reader.snapshot().await;
-
-    cluster.stop();
-    let status = tokio::time::timeout(WAIT, reader.stream.next())
-        .await
-        .expect("the stream ends once the store stays away")
-        .expect("a final status")
-        .expect_err("the stream ends with a status, not a change");
-    assert_eq!(status.code(), tonic::Code::Unavailable, "{status:?}");
-    assert!(reader.stream.next().await.is_none());
-}
-
-#[tokio::test]
-async fn a_store_that_cannot_open_its_subscriptions_refuses_the_stream() {
-    let (store, server) = crate::corrosion::fake_cluster::store().await;
-    let (_machines, machines) = watch::channel(None);
-    let error = Producer::start(
-        Sources {
-            entry: MachineId::parse(ENTRY_ID).unwrap(),
-            store,
-            machines,
-            sample: || async { None },
-            ticks: futures_util::stream::pending(),
-            probe_interval: Duration::from_secs(3600),
-            reopen_patience: Duration::ZERO,
-            answers: |_| async { true },
-        },
-        CancellationToken::new(),
-    )
-    .await
-    .err()
-    .expect("no subscription, no producer");
-    assert!(error.to_string().contains("Corrosion"), "{error}");
-    server.abort();
+    let (record, peer) = cluster();
+    let (_hold, peers) = tokio::sync::watch::channel(vec![(peer.id, peer.management_address())]);
+    let (publish, mut heard) = tokio::sync::watch::channel(runtime_probe::Heard::default());
+    let responding = AtomicBool::new(true);
+    let probes = runtime_probe::probe_peers(peers, publish, Duration::from_secs(5), |_| async {
+        responding.load(Ordering::Relaxed)
+    });
+    let check = async {
+        let profiles = ViewedMachines::new(record.assignments().to_vec(), vec![]);
+        let mut sample = sample(&record, &peer);
+        let mut rows = RuntimeRows::new();
+        for answered in [true, false] {
+            responding.store(answered, Ordering::Relaxed);
+            heard.changed().await.unwrap();
+            sample.machines = machine_rows(&record, Some(&profiles), &heard.borrow_and_update());
+            sample.changes(&mut rows).unwrap();
+            let row = machine_row(&rows, &peer.id);
+            assert_eq!(row.invites_rpc(), answered);
+            assert_eq!(row.heard, answered.then_some(Heard::Answered));
+        }
+    };
+    tokio::select! {
+        () = probes => panic!("prober stopped"),
+        () = check => {}
+    }
 }
