@@ -164,6 +164,12 @@ again. A
 
 ## When its server goes down
 
+> [!WARNING]
+> In the private 1.0 preview, offline mirror promotion and **Start Anyway** are disabled.
+> A server that's cut off can still be writing. Forgetting it removes access without stopping
+> that writer. Keep the existing copies and restore contact with the writer. The failover
+> steps below apply to the released 0.x line.
+
 The services that mount the volume stop until the server is back. Nothing moves to another
 server on its own, and neither the CLI nor Ployz Cloud [moves](move-a-volume.md) a volume while
 its server is down: that server may still be writing to it. With a mirror, the volume's
