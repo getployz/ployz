@@ -854,10 +854,15 @@ async fn fake_docker_service_built(
     };
     // A Legacy root under every name, so a create reads the origin its spec expects.
     let plugin = ployzd_core::storage::test_support::FakePlugin::default();
+    let copy = serde_json::json!({"kind":"root", "readonly":false, "newest":null, "epoch":1,
+        "seed":false});
     plugin.reply(
         ployzd_core::volume_copy::INSPECT_ROUTE,
-        serde_json::json!({"Ok": {"kind":"root", "readonly":false, "newest":null, "epoch":1,
-            "seed":false}}),
+        serde_json::json!({"Ok": copy}),
+    );
+    plugin.reply(
+        ployzd_core::volume_copy::VOLUME_INSPECT_ROUTE,
+        serde_json::json!({"Ok": {"copy": copy}}),
     );
     let default_plugin = data_dir.join("default-plugin");
     std::fs::create_dir_all(&default_plugin).unwrap();

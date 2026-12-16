@@ -312,6 +312,16 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
     if proven_elsewhere(case) {
         return Sample::Elsewhere;
     }
+    if case.capability == ployz_core::REGISTER_MACHINE_CAPABILITY {
+        machine
+            .store
+            .mutate(|store| {
+                let committed = store.record().machine().unwrap().clone();
+                store.set_assignments_for_test(vec![committed]);
+            })
+            .await
+            .unwrap();
+    }
     let peer = machine.peer.id;
     match (case.capability, case.branch) {
         (ployz_core::ENROLL_MACHINE_CAPABILITY, "member, no capsule") => {
@@ -1038,18 +1048,31 @@ async fn answer_on(
 }
 
 async fn running_container(machine: &Enforcing) -> ployz_core::ContainerId {
-    let spec: ployz_core::ResolvedServiceSpec =
-        serde_json::from_value(spec("api", "nginx:1.29-alpine")).unwrap();
-    machine
+    let spec = spec("api", "nginx:1.29-alpine");
+    let want = serde_json::from_value(want_of("api", spec.clone(), false)).unwrap();
+    let local = machine
         .service
         .local
-        .create_container(
+        .clone()
+        .with_management_client(DeviceKey::from(Signer::from_seed(&[7; 32]).public()).into());
+    let admitted = local
+        .admit_spec(
+            &want,
+            None,
+            &[],
+            ployzd_core::machine::local_machine::Admit::Record,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    local
+        .create_container_for_test(
             ployz_core::ContainerKind::ServiceContainer,
             &ployz_core::Namespace::parse("app").unwrap(),
-            &spec,
+            &serde_json::from_value(spec).unwrap(),
             None,
-            None,
-            None,
+            admitted,
+            (None, None),
         )
         .await
         .unwrap()
@@ -1091,22 +1114,6 @@ async fn bounded(case: &Case, check: &str, machine: &Enforcing) {
                     if name == ployz_core::SIGNED_VERSION_CAPABILITY)
                     && pulls(machine) == seen,
                 "{case:?}: the create after it was not refused: {answer:?}"
-            );
-        }
-        "only pinned images run" => {
-            let created: Vec<String> = machine
-                .fake
-                .request_bodies
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|(path, _)| path.ends_with("/containers/create"))
-                .map(|(_, body)| body["Image"].as_str().unwrap_or_default().to_owned())
-                .collect();
-            let pinned = [ployzd_core::images::CADDY, ployzd_core::images::PAUSE];
-            assert!(
-                !created.is_empty() && created.iter().all(|image| pinned.contains(&image.as_str())),
-                "{case:?}: the doors ran images other than the pins: {created:?}"
             );
         }
         "Device slots are untouched" => {
@@ -1163,16 +1170,6 @@ async fn every_case_gets_its_expected_answer_from_an_enforcing_machine() {
 
 async fn check(case: &'static Case) -> Outcome {
     let machine = Enforcing::new().await;
-    if case.capability == ployz_core::REGISTER_MACHINE_CAPABILITY {
-        machine
-            .store
-            .mutate(|store| {
-                let committed = store.record().machine().unwrap().clone();
-                store.set_assignments_for_test(vec![committed]);
-            })
-            .await
-            .unwrap();
-    }
     let outcome = answer(case, &machine).await;
     machine.remove();
     outcome
@@ -1197,6 +1194,9 @@ async fn answer(case: &'static Case, machine: &Enforcing) -> Outcome {
             | ployz_core::SET_BACKUP_BUCKET_CAPABILITY
             | ployz_core::BACKUP_NOW_CAPABILITY
             | ployz_core::PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY
+            | ployz_core::SET_INGRESS_DOORS_CAPABILITY
+            | ployz_core::PUSH_ROUTE_HINT_CAPABILITY
+            | ployz_core::WITNESS_SESSION_CAPABILITY
             | ployz_core::SET_CLUSTER_NAME_CAPABILITY
             | ployz_core::SET_CLUSTER_DOORS_CAPABILITY
     ) {

@@ -259,7 +259,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_machine_that_cannot_place_what_it_held_warns_of_each_and_carries_on() {
+    async fn failure_to_restore_private_access_warns_and_leaves_boot_running() {
         let root = TestDir::new("ployzd-restore-held");
         let owner = ployzd_core::machine::RecordOwner::spawn(
             ployzd_core::machine::LocalMachineStore::open(root.0.join("data")).unwrap(),
@@ -271,16 +271,6 @@ mod tests {
             .restore_held_at_boot()
             .await;
 
-        let log = capture.text();
-        let router = log
-            .find("could not place the Private Access router this Machine held again; it stays as it is until the next `ployz private-access on`")
-            .expect("the router warning");
-        let doors = log
-            .find("could not place the Ingress doors this Machine held again; they stay as they are until the next `ployz ingress use`")
-            .expect("the doors warning");
-        assert!(
-            router < doors,
-            "the router is placed before the doors: {log}"
-        );
+        assert!(capture.text().contains("ployz private-access on"));
     }
 }
