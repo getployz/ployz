@@ -1,12 +1,18 @@
-//! Internal DNS port and answer projections.
+//! Internal DNS: the daemon publishes answers, and `ployzd dns` serves the last
+//! admitted publication on the Machine gateway whether or not the daemon runs.
+
+mod forward;
+mod process;
+mod projection;
+mod publication;
+mod query;
+mod service;
+
+pub use process::serve;
+pub use publication::Binding;
+pub use service::DnsService;
 
 pub const PORT: u16 = 53;
 
-#[cfg(test)]
-mod forward;
-#[cfg(test)]
-mod projection;
-#[cfg(test)]
-mod query;
 #[cfg(test)]
 mod tests;

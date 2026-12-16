@@ -16,7 +16,7 @@ use hickory_server::{
 use ployz_core::{
     Admission, ClusterName, ContainerAddress, ContainerId, ContainerKind, ContainerObservation,
     ContainerRuntimeObservation, CopyRotation, DeploymentLogId, HealthObservation, KeptNames,
-    MachineId, Namespace, ResolvedServiceSpec, ServiceId, ServiceName,
+    MachineId, Namespace, ResolvedServiceSpec, ServiceId, ServiceName, service_containers,
 };
 use serde_json::json;
 use tokio::{
@@ -26,8 +26,12 @@ use tokio::{
 
 use super::{
     forward::{Handler, Upstreams, nameservers_from_resolv_conf},
-    projection::{Answers, CALLER_WAIT, Projection, ProjectionInputs, ResponsePlan, Snapshot},
+    projection::{Answers, CALLER_WAIT, Projection, ResponsePlan},
+    publication::{Binding, Publication, Table},
 };
+use crate::reach::Reach;
+
+mod serving;
 
 const TCP_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const TCP_RESPONSE_BUFFER: usize = 32;
@@ -441,10 +445,10 @@ fn caller_service_from_an_unprojected_bridge_address_waits_for_its_caller() {
 #[tokio::test(start_paused = true)]
 async fn hook_query_before_its_observation_lands_answers_once_it_does() {
     let [api, hook] = api_and_migrate_hook();
-    let answers = Answers::loaded(
-        unfiltered_projection(std::slice::from_ref(&api)),
-        SUBNET.parse().unwrap(),
-    );
+    let answers = Answers::unloaded(SUBNET.parse().unwrap());
+    answers
+        .install(&publication(1, std::slice::from_ref(&api)))
+        .unwrap();
     let name = Name::from_ascii("api.internal.").unwrap();
     let caller = IpAddr::V4(Ipv4Addr::new(10, 210, 1, 9));
 
@@ -456,7 +460,7 @@ async fn hook_query_before_its_observation_lands_answers_once_it_does() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!pending.is_finished());
     answers
-        .replace(unfiltered_projection(&[api.clone(), hook]))
+        .install(&publication(2, &[api.clone(), hook]))
         .unwrap();
     assert_eq!(
         addresses(pending.await.unwrap()),
@@ -1268,13 +1272,11 @@ async fn small_internal_udp_answer_is_not_truncated() {
 }
 
 async fn serve_internal(count: u16) -> (SocketAddr, SocketAddr, Server<Handler>) {
-    let handler = Handler::new(
-        Answers::loaded(
-            unfiltered_projection(&replica_observations(count)),
-            SUBNET.parse().unwrap(),
-        ),
-        Upstreams::fixed(Vec::new()),
-    );
+    let answers = Answers::unloaded(SUBNET.parse().unwrap());
+    answers
+        .install(&publication(1, &replica_observations(count)))
+        .unwrap();
+    let handler = Handler::new(answers, Upstreams::fixed(Vec::new()));
     let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let udp_addr = udp.local_addr().unwrap();
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1352,10 +1354,77 @@ fn replica_observations(count: u16) -> Vec<ContainerObservation> {
         .collect()
 }
 
-fn unfiltered_projection(observations: &[ContainerObservation]) -> Projection {
+/// What the daemon computes before it publishes: the copies it may route.
+struct ProjectionInputs {
+    observations: Vec<ContainerObservation>,
+    incomplete: BTreeSet<ContainerId>,
+    cluster: Option<ClusterName>,
+    reach: Reach,
+    kept: KeptNames,
+}
+
+struct Snapshot {
+    observations: Vec<ContainerObservation>,
+    incomplete: BTreeSet<ContainerId>,
+    cluster: Option<ClusterName>,
+    kept: KeptNames,
+}
+
+impl ProjectionInputs {
+    fn new(local_id: MachineId) -> Self {
+        Self {
+            observations: Vec::new(),
+            incomplete: BTreeSet::new(),
+            cluster: None,
+            reach: Reach::new(local_id),
+            kept: KeptNames::default(),
+        }
+    }
+
+    fn load(&mut self, snapshot: Snapshot) {
+        self.kept.keep(snapshot.kept);
+        self.kept.keep_signed(&snapshot.observations);
+        self.observations = snapshot.observations;
+        self.incomplete = snapshot.incomplete;
+        self.cluster = snapshot.cluster;
+    }
+
+    fn table(&mut self) -> Table {
+        let containers = service_containers(self.observations.iter().cloned());
+        let pass = self.reach.pass(&containers, &self.incomplete, &self.kept);
+        let table = Table::of(&self.observations, &pass.reachable, self.cluster.clone());
+        self.reach.keep(pass.routes);
+        table
+    }
+
+    fn build(&mut self) -> Projection {
+        Projection::of(&self.table())
+    }
+}
+
+fn unfiltered_table(observations: &[ContainerObservation]) -> Table {
     let mut inputs = ProjectionInputs::new(MachineId::parse("0".repeat(32)).unwrap());
     inputs.observations = observations.to_vec();
-    inputs.build()
+    inputs.table()
+}
+
+fn unfiltered_projection(observations: &[ContainerObservation]) -> Projection {
+    Projection::of(&unfiltered_table(observations))
+}
+
+fn binding() -> Binding {
+    Binding {
+        machine: MachineId::parse("0".repeat(32)).unwrap(),
+        subnet: SUBNET.parse().unwrap(),
+    }
+}
+
+fn publication(generation: u64, observations: &[ContainerObservation]) -> Publication {
+    Publication {
+        binding: binding(),
+        generation,
+        table: unfiltered_table(observations),
+    }
 }
 
 fn plan(projection: &Projection, name: &str, record_type: RecordType) -> ResponsePlan {
@@ -1444,6 +1513,10 @@ fn addresses(plan: ResponsePlan) -> Vec<Ipv4Addr> {
     let ResponsePlan::Internal { answers, .. } = plan else {
         panic!("expected internal answer")
     };
+    addresses_of(answers)
+}
+
+fn addresses_of(answers: Vec<hickory_server::proto::rr::Record>) -> Vec<Ipv4Addr> {
     answers
         .into_iter()
         .map(|record| {

@@ -11,8 +11,8 @@ use std::{
 
 use clap::{Parser, Subcommand};
 use ployz_core::{
-    MachineLayout, MachineRelease, MachineUpgradeAttemptId, NETWORK_CONFLICT_EXIT_STATUS,
-    StoragePreparation, startup_refusal::StartupRefusal,
+    MachineId, MachineLayout, MachineRelease, MachineSubnet, MachineUpgradeAttemptId,
+    NETWORK_CONFLICT_EXIT_STATUS, StoragePreparation, startup_refusal::StartupRefusal,
 };
 use ployzd::{
     daemon::{ContainerMode, Daemon, DaemonConfig, Error},
@@ -70,6 +70,17 @@ enum Command {
     VolumePlugin,
     /// Sample metrics, settle container exits and ship crash reports.
     Observe,
+    /// Serve Internal DNS from the daemon's last publication. The daemon writes the unit.
+    #[command(hide = true)]
+    Dns {
+        #[arg(long)]
+        machine: MachineId,
+        #[arg(long)]
+        subnet: MachineSubnet,
+        /// Forward other names here instead of to `/etc/resolv.conf`'s nameservers.
+        #[arg(long)]
+        upstream: Vec<SocketAddr>,
+    },
     /// Execute one accepted Machine upgrade from its transient systemd service.
     #[command(hide = true)]
     UpgradeWorker {
@@ -256,6 +267,19 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
         return Ok(ExitCode::SUCCESS);
     }
     let run_dir = MachineLayout::run_dir_of(&args.socket);
+    if let Some(Command::Dns {
+        machine,
+        subnet,
+        upstream,
+    }) = &args.command
+    {
+        let binding = ployzd::dns::Binding {
+            machine: *machine,
+            subnet: *subnet,
+        };
+        ployzd::dns::serve(&run_dir, binding, upstream).await?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(Command::UpgradeWorker { attempt }) = args.command {
         ployzd::installer::upgrade::run_worker(attempt, &args.data_dir, &run_dir)
             .await

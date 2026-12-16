@@ -1,5 +1,5 @@
 //! Internal DNS on the wire: the request handler, forwarding of every other name to
-//! the upstream resolvers.
+//! the upstream resolvers, and the loaded-generation evidence ployzd reads back.
 
 use std::{
     fs, io,
@@ -12,8 +12,8 @@ use std::{
 
 use async_trait::async_trait;
 use hickory_server::proto::{
-    op::{Edns, Header, HeaderCounts, Message, Metadata, ResponseCode},
-    rr::Record,
+    op::{Edns, Header, HeaderCounts, Message, Metadata, Query, ResponseCode},
+    rr::{DNSClass, Name, RData, Record, RecordType, rdata::TXT},
     serialize::binary::BinEncoder,
 };
 use hickory_server::{
@@ -26,15 +26,23 @@ use tokio::{
     net::{TcpStream, UdpSocket},
 };
 
+use ployz_core::MachineId;
+
 use super::{
     PORT,
     projection::{Answers, ResponsePlan},
+    publication::Binding,
 };
 
 const FORWARD_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// A CHAOS-class TXT name whose answer is the installation and generation the
+/// helper serves, read from the listener containers use, so ployzd sees what is
+/// actually loaded rather than what it wrote.
+const EVIDENCE: &str = "loaded.ployz-dns.";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct FileStamp {
+pub(super) struct FileStamp {
     modified: Option<SystemTime>,
     len: u64,
     inode: u64,
@@ -42,7 +50,7 @@ struct FileStamp {
 
 impl FileStamp {
     /// `None` when the file can't be stat'ed, such as when it is absent.
-    fn of(path: &Path) -> Option<Self> {
+    pub(super) fn of(path: &Path) -> Option<Self> {
         let metadata = fs::metadata(path).ok()?;
         Some(Self {
             modified: metadata.modified().ok(),
@@ -165,19 +173,20 @@ impl RequestHandler for Handler {
         let Ok(info) = request.request_info() else {
             return send_error(request, response_handle, ResponseCode::FormErr).await;
         };
-        let plan = self
-            .answers
-            .settled_plan(
-                info.query.original().name(),
-                info.query.query_type(),
-                info.src.ip(),
-            )
-            .await;
-        let (code, answers) = match plan {
-            ResponsePlan::Internal { code, answers } => (code, answers),
-            // No projection named the caller within CALLER_WAIT.
-            ResponsePlan::UnknownCaller => (ResponseCode::NXDomain, Vec::new()),
-            ResponsePlan::Forward => return self.forwarded(request, response_handle).await,
+        let query = info.query.original();
+        let (code, answers) = if query.query_class() == DNSClass::CH {
+            evidence(query, self.answers.served())
+        } else {
+            match self
+                .answers
+                .settled_plan(query.name(), query.query_type(), info.src.ip())
+                .await
+            {
+                ResponsePlan::Internal { code, answers } => (code, answers),
+                // No projection named the caller within CALLER_WAIT.
+                ResponsePlan::UnknownCaller => (ResponseCode::NXDomain, Vec::new()),
+                ResponsePlan::Forward => return self.forwarded(request, response_handle).await,
+            }
         };
         let mut metadata = Metadata::response_from_request(&request.metadata);
         metadata.authoritative = true;
@@ -257,6 +266,51 @@ impl Handler {
         }
         Err(last_error)
     }
+}
+
+fn evidence(query: &Query, served: Option<(Binding, u64)>) -> (ResponseCode, Vec<Record>) {
+    let asks = Name::from_ascii(EVIDENCE)
+        .is_ok_and(|name| query.query_type() == RecordType::TXT && name == *query.name());
+    match (asks, served) {
+        (false, _) => (ResponseCode::Refused, Vec::new()),
+        (true, None) => (ResponseCode::NXDomain, Vec::new()),
+        (true, Some((binding, generation))) => {
+            let text = format!("{} {} {generation}", binding.machine, binding.subnet);
+            let mut record =
+                Record::from_rdata(query.name().clone(), 0, RData::TXT(TXT::new(vec![text])));
+            record.dns_class = DNSClass::CH;
+            (ResponseCode::NoError, vec![record])
+        }
+    }
+}
+
+/// The installation and generation the helper listening on `listen` serves.
+/// `None` when it is unreachable, silent past `bound`, or has loaded nothing.
+pub(super) async fn served_at(listen: SocketAddr, bound: Duration) -> Option<(Binding, u64)> {
+    let mut query = Query::query(Name::from_ascii(EVIDENCE).ok()?, RecordType::TXT);
+    query.set_query_class(DNSClass::CH);
+    let mut message = Message::query();
+    message.metadata.id = fastrand::u16(..);
+    message.add_query(query);
+    let request = message.to_vec().ok()?;
+    let response = tokio::time::timeout(bound, forward_udp(&request, listen))
+        .await
+        .ok()?
+        .ok()?;
+    if response.metadata.id != message.metadata.id {
+        return None;
+    }
+    let RData::TXT(txt) = &response.answers.first()?.data else {
+        return None;
+    };
+    let text = String::from_utf8(txt.txt_data.first()?.to_vec()).ok()?;
+    let mut words = text.split_whitespace();
+    let binding = Binding {
+        machine: MachineId::parse(words.next()?).ok()?,
+        subnet: words.next()?.parse().ok()?,
+    };
+    let generation = words.next()?.parse().ok()?;
+    words.next().is_none().then_some((binding, generation))
 }
 
 pub(super) fn nameservers_from_resolv_conf(text: &str, listen: Ipv4Addr) -> Vec<SocketAddr> {

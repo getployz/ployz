@@ -19,6 +19,7 @@ flate2 = "1.1.9"
 fs2 = "0.4.3"
 futures-util = { version = "0.3.34", features = ["sink"] }
 hex = "0.4.3"
+hickory-server = "0.26.1"
 hkdf = "0.12.4"
 hpke = { version = "0.13.0", default-features = false, features = ["x25519", "alloc"], optional = true }
 http = "1.4.0"
@@ -91,7 +92,6 @@ test-support = [
 ]
 
 [dev-dependencies]
-hickory-server = "0.26.1"
 axum = { version = "0.8.9", default-features = false, features = ["http2"] }
 ed25519-dalek = "3.0.0"
 hpke = { version = "0.13.0", default-features = false, features = ["x25519", "alloc"] }
