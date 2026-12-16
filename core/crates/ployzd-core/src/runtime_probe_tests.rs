@@ -235,7 +235,7 @@ mod dialer {
     }
 
     impl NamedService for Refusing {
-        const NAME: &'static str = "ployz.rpc.v1.MachineRpc";
+        const NAME: &'static str = "ployz.rpc.v2.MachineRpc";
     }
 
     async fn serve(code: &'static str) -> u16 {

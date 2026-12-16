@@ -19,6 +19,7 @@ use ployzd::{
     diag,
     dns::{self, DnsExit},
     installer::{InstallMode, InstallRequest, Readiness},
+    machine::LocalMachineStore,
     management::{ManagementConfig, Relay},
     runtime_unit::UnitSupervision,
 };
@@ -62,6 +63,9 @@ struct Args {
 enum Command {
     /// Print the daemon version.
     Version,
+    /// Read-only preflight for the bootstrap and local First Key commands.
+    #[command(hide = true)]
+    CheckState,
     /// Bridge standard input/output to the local Machine API socket.
     #[command(hide = true)]
     DialStdio,
@@ -194,9 +198,6 @@ impl InstallArgs {
 fn main() -> ExitCode {
     ployz_core::ensure_tls_provider();
     let args = Args::parse();
-    if args.command.is_none() {
-        StartupRefusal::beside(&args.socket).clear();
-    }
     let dial_stdio = matches!(args.command, Some(Command::DialStdio));
     let runtime = match runtime() {
         Ok(runtime) => runtime,
@@ -274,12 +275,29 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
             .map_err(io::Error::other)?;
         return Ok(ExitCode::SUCCESS);
     }
+    let system_install = matches!(args.command, Some(Command::Install(_)))
+        && args.data_dir == MachineLayout::production().data_dir();
+    if !system_install {
+        let record = LocalMachineStore::check_data_dir(&args.data_dir)?;
+        match args.command {
+            Some(Command::CheckState) => {
+                println!("{}", record.is_some_and(|record| record.enrolled()));
+                return Ok(ExitCode::SUCCESS);
+            }
+            None => StartupRefusal::beside(&args.socket).clear(),
+            _ => {}
+        }
+    }
     if let Some(Command::InstallUnits {
         bin_dir,
         run_dir,
         systemd_dir,
     }) = &args.command
     {
+        let standard = MachineLayout::production();
+        if args.data_dir != standard.data_dir() {
+            LocalMachineStore::check_data_dir(standard.data_dir())?;
+        }
         ployzd::installer::write_units(bin_dir, run_dir, systemd_dir).map_err(io::Error::other)?;
         if let Err(error) = ployzd::installer::update_cli(bin_dir).await {
             eprintln!(

@@ -93,6 +93,8 @@ pub struct InstallOutcome {
 /// Installation failures name the first stage that did not complete.
 #[derive(Debug, Error)]
 pub enum Error {
+    #[error(transparent)]
+    MachineState(Box<crate::machine::StoreError>),
     #[error("run this command with sudo")]
     NotRoot,
     #[error("another Ployz installation is active")]
@@ -135,6 +137,12 @@ pub enum Error {
     },
     #[error("reconcile previous Machine upgrade")]
     UpgradeReconciliation(#[source] Box<upgrade::Error>),
+}
+
+impl From<crate::machine::StoreError> for Error {
+    fn from(error: crate::machine::StoreError) -> Self {
+        Self::MachineState(Box::new(error))
+    }
 }
 
 /// The waits the installer bounds itself with. `Default` is production's.
@@ -304,12 +312,18 @@ async fn install_at(
     paths: InstallPaths,
 ) -> Result<InstallOutcome, Error> {
     require_root()?;
+    release::check_request(&request.release)?;
     let admission = mutation::MutationGate::new(paths.layout.run_dir(), paths.layout.data_dir());
     let lock = admission.try_installation().map_err(map_admission_error)?;
+    crate::machine::LocalMachineStore::check_data_dir(paths.layout.data_dir())?;
+    let installed = installed_release(&paths).await?;
     upgrade::reconcile_for_install(&admission, paths.layout.data_dir())
         .await
         .map_err(map_upgrade_reconciliation)?;
-    install_locked(source, request, &paths, &lock, |_| Ok(())).await
+    install_locked(source, request, &paths, &lock, installed.as_ref(), |_| {
+        Ok(())
+    })
+    .await
 }
 
 async fn install_locked(
@@ -317,12 +331,12 @@ async fn install_locked(
     request: InstallRequest,
     paths: &InstallPaths,
     _lock: &mutation::InstallationGuard,
+    installed: Option<&MachineVersion>,
     mut progress: impl FnMut(MachineUpgradeStage) -> Result<(), Error>,
 ) -> Result<InstallOutcome, Error> {
     let installation_only = matches!(request.mode, InstallMode::InstallationOnly);
     verify_system(installation_only)?;
-    let installed = installed_release(paths).await?;
-    let target = resolve_release(&request.release, source, installed.as_ref()).await?;
+    let target = resolve_release(&request.release, source, installed).await?;
 
     progress(MachineUpgradeStage::Preparing)?;
     match &request.mode {
@@ -350,12 +364,9 @@ async fn install_locked(
         }
     }
 
-    let downgrade = installed
-        .as_ref()
-        .is_some_and(|installed| target < *installed);
+    let downgrade = installed.is_some_and(|installed| target < *installed);
     let mut restart_required = !paths.systemd_dir.join(Unit::Ployz.name()).is_file();
-    restart_required |=
-        install_binaries(source, paths, installed.as_ref(), &target, &mut progress).await?;
+    restart_required |= install_binaries(source, paths, installed, &target, &mut progress).await?;
     let started = Instant::now();
     install_units(paths).await?;
     if !installation_only {

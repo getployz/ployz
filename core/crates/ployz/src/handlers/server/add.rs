@@ -55,9 +55,10 @@ pub(in crate::handlers) fn add(
         let entry_answers = entry.answers_for_itself(&entry_id);
         require_a_pin(own_device.is_some() || entry_answers, &shown)?;
         if !no_install {
+            let cluster = crate::enrollment::observe_enrollment(&mut entry).await?;
+            machine::check_cluster(&cluster.machines)?;
             super::provision::provision(root, &storage).await?;
         }
-        let snapshot = crate::enrollment::observe_enrollment(&mut entry).await?;
         let mut target_client = if no_install {
             helpers::connect_direct(matches, &connection).await?
         } else {
@@ -66,6 +67,8 @@ pub(in crate::handlers) fn add(
         let (details, mut token) =
             machine::inspect_token(&mut target_client, token_request.clone()).await?;
         require_another_entry(entry_id, token.id, &shown)?;
+        let snapshot = crate::enrollment::observe_enrollment(&mut entry).await?;
+        machine::check_cluster(&snapshot.machines)?;
         // Before the reset, so a taken name leaves the Server as it was.
         let name = machine::machine_name(requested_name, &token);
         require_free_name(&snapshot, token.id, &name, &shown)?;

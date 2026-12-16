@@ -51,6 +51,15 @@ class Download(unittest.TestCase):
             "https://staging.example.test/ployz/releases/download/v0.3.4/",
         )
 
+    @mock.patch("platform.system", return_value="Linux")
+    def test_exact_releases_select_only_their_own_daemon_archive(self, _system):
+        for machine, arch in [("x86_64", "amd64"), ("aarch64", "arm64")]:
+            with mock.patch("platform.machine", return_value=machine):
+                for version, prefix in [("0.4.4", "ployzd"), ("1.0.0-beta.1", "ployzd_v1")]:
+                    with self.subTest(machine=machine, version=version):
+                        self.assertEqual(releases.release_archive("ployzd", version)[0], f"{prefix}_linux_{arch}.tar.gz")
+                        self.assertEqual(releases.release_archive("ployz", version)[0], f"ployz_linux_{arch}.tar.gz")
+
     def staged(self, environment):
         with mock.patch.dict(os.environ, environment, clear=True):
             return releases.staged(), releases.mirror_environment()

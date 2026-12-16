@@ -1865,6 +1865,7 @@ fn upgrade_error(error: ployzd_core::installer::upgrade::Error) -> Result<RpcErr
         | Error::Launch(_)
         | Error::InspectWorker(_)
         | Error::WorkerEvidence(_)
+        | Error::MachineState(_)
         | Error::NotActive(_)
         | Error::Upgrade(_)
         | Error::Admission(mutation::Error::Io(_)) => RpcErrorCode::Internal,
@@ -1922,6 +1923,7 @@ fn store_error(error: StoreError) -> RpcError {
             RpcErrorCode::InvalidArgument
         }
         StoreError::Io(_)
+        | StoreError::IncompatibleRecord
         | StoreError::Json(_)
         | StoreError::UnsafeDataDirectory(_)
         | StoreError::UnownedDataDirectory(_)
@@ -1953,7 +1955,7 @@ fn respond(response: impl Into<RpcResponse>) -> Answer {
     ))
 }
 
-fn invalid_request(error: impl std::error::Error + 'static) -> Status {
+pub(super) fn invalid_request(error: impl std::error::Error + 'static) -> Status {
     ployz_core::caused_status(tonic::Code::InvalidArgument, &error)
 }
 

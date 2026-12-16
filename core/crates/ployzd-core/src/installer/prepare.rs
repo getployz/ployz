@@ -69,6 +69,7 @@ pub(super) async fn prepare_at(
     skip_zfs: bool,
     docker: impl AsyncFnOnce() -> Result<(), String>,
 ) -> Result<(), Error> {
+    crate::machine::LocalMachineStore::check_data_dir(paths.layout.data_dir())?;
     let Some(held) = lock(paths, Wait::No)? else {
         println!("Host preparation is already running");
         return Ok(());
@@ -740,6 +741,7 @@ fn remove_dir(dir: &Path) -> Result<(), Error> {
 }
 
 pub(super) fn discard_at(paths: &InstallPaths) -> Result<(), Error> {
+    crate::machine::LocalMachineStore::check_data_dir(paths.layout.data_dir())?;
     let _lock = lock(paths, Wait::Yes)?;
     let mut job = match Job::open(paths) {
         Fact::Known(job) => job,

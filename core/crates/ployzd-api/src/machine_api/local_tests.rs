@@ -263,48 +263,6 @@ async fn runtime_changes_without_a_cluster_store_is_unavailable() {
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
-/// 0.4 withdrew `ployz.runtime.watch.v1`. The daemon neither advertises it nor serves its
-/// path, so an older caller gets the gRPC status any route a daemon lacks gets, and names
-/// the capability from its own catalog.
-#[tokio::test]
-async fn the_withdrawn_runtime_watch_is_unadvertised_and_refused_naming_it() {
-    use tower::ServiceExt;
-    let withdrawn_path = "/ployz.rpc.v1.MachineRpc/RuntimeWatch";
-    let withdrawn = "ployz.runtime.watch.v1";
-    assert!(!ployz_core::served_capabilities().contains(withdrawn));
-    assert_eq!(ployz_core::capability_of(withdrawn_path), None);
-
-    let data_dir = std::env::temp_dir().join(format!(
-        "ployzd-withdrawn-watch-{}",
-        ployz_core::MachineId::random()
-    ));
-    std::fs::create_dir_all(&data_dir).unwrap();
-    let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
-    let socket = crate::machine_api::test_socket::socket_in(&data_dir);
-    let (_client, server) = crate::machine_api::test_socket::served(
-        crate::machine_api::MachineApi::from_local(MachineService::with_cluster(store, None)),
-        &socket,
-    )
-    .await;
-    let request = tonic::codegen::http::Request::builder()
-        .method("POST")
-        .uri(format!("http://machine.invalid{withdrawn_path}"))
-        .header("content-type", "application/grpc")
-        .header("te", "trailers")
-        .body(tonic::body::Body::empty())
-        .unwrap();
-    let response = crate::machine_api::test_socket::channel_to(&socket)
-        .await
-        .oneshot(request)
-        .await
-        .unwrap();
-    let status = tonic::Status::from_header_map(response.headers()).expect("a gRPC status");
-    assert_eq!(status.code(), Code::Unimplemented);
-    assert!(status.message().contains(withdrawn), "{status:?}");
-    server.abort();
-    let _ = std::fs::remove_dir_all(data_dir);
-}
-
 #[tokio::test]
 async fn tail_logs_reads_each_target_from_its_live_source_without_the_observer() {
     use futures_util::StreamExt;

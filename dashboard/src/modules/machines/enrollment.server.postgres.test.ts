@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { inspect } from "node:util";
 import { testConfigEnvironment } from "#/test/config-environment";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
+import { allocateEnrollment } from "@ployz/sdk";
 import type { Client, ConfigCommand, ConfigStore, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, MachineRow, Row } from "@ployz/sdk";
 import { registerRequestFromEnrollmentIdentity } from "./enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
@@ -73,7 +74,7 @@ const snapshot: EnrollmentSnapshot = { network: "10.42.0.0/16", machines: [], ta
 /** The Organization's Cluster once `assignment`'s Machine joined: it lists it running its daemon. */
 const joinedSnapshot = (assignment: EnrollmentAssignment | undefined): EnrollmentSnapshot => {
   if (!assignment) throw new Error("Assignment missing");
-  return { ...snapshot, machines: [{ ...assignment.machine, runtime: { ...assignment.machine.runtime, daemon_version: "0.3.15" } }] };
+  return { ...snapshot, machines: [{ ...assignment.machine, runtime: { ...assignment.machine.runtime, daemon_version: "1.0.0" } }] };
 };
 /** An assignment as Cloud saves it: without the claims it adds only to the Register it dispatches. */
 const asSaved = (assignment: EnrollmentAssignment | undefined): EnrollmentAssignment => {
@@ -87,7 +88,7 @@ const enrollmentSettings = {
 
 function identity(index: number) {
   return {
-    protocolVersion: 1 as const,
+    protocolVersion: 2 as const,
     machineId: Schema.decodeUnknownSync(rustMachineIdSchema)((index + 1).toString(16).padStart(32, "0")),
     initialPolicy: {
       labels: {},
@@ -101,6 +102,11 @@ function identity(index: number) {
     publicIp: `203.0.113.${index + 1}`,
     requestedStorage: "none" as const,
   };
+}
+
+function serverAt(index: number, version: string) {
+  const { machine } = allocateEnrollment(registerRequestFromEnrollmentIdentity(identity(index)), snapshot, []);
+  return { ...machine, runtime: { ...machine.runtime, daemon_version: version } };
 }
 
 function fakeSession(database: PostgresTestHarness["database"]) {
@@ -662,6 +668,20 @@ describe("organization enrollment coordinator", () => {
     expect(CANNOT_KEEP_DOORS).toBe("This Server's Ployz can't keep the Cluster's Doors. Upgrade ployz on it and rerun the join command.");
   });
 
+  it("refuses a mixed Cluster before allocating or registering, but ignores unpublished assignments", async () => {
+    const fake = fakeSession(harness.database);
+    const founder = await pendingFounder(fake);
+    await fake.coordinator.publish({ ...founder, capability });
+    await fake.coordinator.completeFounding(founder);
+    const join = { token: await issueToken(), identity: identity(1) };
+    fake.cluster.snapshot = { ...snapshot, machines: [serverAt(0, "1.0.0"), serverAt(2, "0.4.0")] };
+    expect(await fake.coordinator.enroll(join)).toMatchObject({ failure: { _tag: "Conflict", userFacing: true } });
+    expect((await harness.pool.query("select assignments from enrollment_allocation")).rows).toEqual([]);
+    expect(fake.published).toEqual([]);
+    fake.cluster.snapshot = { ...snapshot, machines: [serverAt(0, "1.0.0"), serverAt(2, "")] };
+    expect(await fake.coordinator.enroll(join)).toMatchObject({ success: { kind: "join" } });
+  });
+
   it("refuses a joined Server's rerun with other options, and says how to proceed", async () => {
     const fake = fakeSession(harness.database);
     const founder = await pendingFounder(fake);
@@ -670,7 +690,7 @@ describe("organization enrollment coordinator", () => {
     const first = await fake.coordinator.enroll({ token: await issueToken(), identity: identity(1) });
     const registered = fake.published[0]?.machine;
     if (!Result.isSuccess(first) || !registered) throw new Error("expected a join");
-    fake.cluster.snapshot = { ...snapshot, machines: [{ ...registered, runtime: { ...registered.runtime, daemon_version: "0.9.0" } }] };
+    fake.cluster.snapshot = { ...snapshot, machines: [{ ...registered, runtime: { ...registered.runtime, daemon_version: "1.0.0" } }] };
     const changed = await fake.coordinator.enroll({ token: await issueToken(), identity: { ...identity(1), requestedStorage: "zfs" } });
     expect(changed).toMatchObject({ failure: { _tag: "Conflict", userFacing: true, message: expect.stringContaining("ployz-uninstall") } });
     expect(fake.registerCalls()).toBe(1);
@@ -1013,6 +1033,15 @@ describe("organization enrollment coordinator", () => {
       expect(await fake.coordinator.publish({ ...attempt, capability }))
         .toMatchObject({ failure: { _tag: "Conflict", message: CLUSTER_NOT_FRESH } });
       await expectReleased(fake, attempt);
+    });
+
+    it("keeps no connection to a founder running another release line", async () => {
+      const fake = fakeSession(harness.database);
+      const attempt = await pendingFounder(fake);
+      fake.cluster.snapshot = { ...snapshot, machines: [serverAt(0, "0.4.0")] };
+      expect(await fake.coordinator.publish({ ...attempt, capability }))
+        .toMatchObject({ failure: { _tag: "Conflict", userFacing: true } });
+      expect(await dialRows()).toEqual([]);
     });
 
     it("publishes a founder that trusts the Device its First Key named", async () => {
@@ -1915,7 +1944,7 @@ describe("organization enrollment coordinator", () => {
     const registered = fake.published[0]?.machine;
     if (!Result.isSuccess(first) || first.success.kind !== "join" || !registered) throw new Error("expected a join");
     // The Server joined and published its own row; its publish callback to Cloud was lost.
-    const joined = { ...registered, runtime: { ...registered.runtime, daemon_version: "0.9.0" } };
+    const joined = { ...registered, runtime: { ...registered.runtime, daemon_version: "1.0.0" } };
     fake.cluster.snapshot = { ...snapshot, machines: [joined], target_versions: { machines: 7 } };
     for (const rerun of [token, await issueToken()]) {
       expect(await fake.coordinator.enroll({ token: rerun, identity: identity(1) })).toMatchObject({

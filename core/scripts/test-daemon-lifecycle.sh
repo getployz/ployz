@@ -115,7 +115,7 @@ run_uninstall() {
         PLOYZ_FLEET_TOKEN_FILE="$TMP/etc/fleet-token" bash "$ROOT/scripts/uninstall.sh"
 }
 
-for SCENARIO in symlink-failure dangling-failure fifo-failure directory-failure active late absent checkin-stop-failure worker-stop-failure list-failure daemon-stop-failure wireguard-delete-failure busy; do
+for SCENARIO in incompatible-failure symlink-failure dangling-failure fifo-failure directory-failure active late absent checkin-stop-failure worker-stop-failure list-failure daemon-stop-failure wireguard-delete-failure busy; do
     : > "$LOG"
     mkdir -p "$TMP/state" "$TMP/run"
     touch "$TMP/state/receipt" "$TMP/run/socket"
@@ -124,7 +124,13 @@ for SCENARIO in symlink-failure dangling-failure fifo-failure directory-failure 
     if [ "$SCENARIO" != absent ]; then touch "$TMP/run/checkin" "$TMP/run/worker" "$TMP/run/daemon" "$TMP/run/dns"; fi
     touch "$TMP/systemd/ployz-checkin.service"
     touch "$TMP/runtime-systemd/ployz-dns.service" "$TMP/runtime-systemd/ployz-observe.service"
-    touch "$TMP/install/ployzd" "$TMP/install/ployz-uninstall" "$TMP/install/ployz-corrosion"
+    cat > "$TMP/install/ployzd" <<'EOF'
+#!/bin/sh
+[ "$*" = "--data-dir $PLOYZ_DATA_DIR check-state" ] || exit 2
+[ "$SCENARIO" != incompatible-failure ] || exit 1
+if [ "$SCENARIO" = active ]; then echo true; else echo false; fi
+EOF
+    touch "$TMP/install/ployz-uninstall" "$TMP/install/ployz-corrosion"
     printf 'CLI retained\n' > "$TMP/install/ployz"
     chmod 0755 "$TMP/install/ployzd" "$TMP/install/ployz-uninstall"
     touch "$TMP/docker" "$TMP/images" "$TMP/volumes" "$TMP/docker-config"
@@ -143,7 +149,6 @@ for SCENARIO in symlink-failure dangling-failure fifo-failure directory-failure 
     esac
     if [ "$SCENARIO" = active ]; then
         # An enrolled disk whose install line's key still waits, as after a crash before enrollment spent it.
-        printf '{\n  "enrollment": null,\n  "body": {\n    "phase": "participating"\n  }\n}\n' > "$TMP/state/machine.json"
         printf '{"state":"waiting","key":{"kind":"device","key":"%064d"}}\n' 0 > "$TMP/state-first-key.json"
     fi
     if [ "$SCENARIO" = busy ]; then
@@ -153,6 +158,7 @@ for SCENARIO in symlink-failure dangling-failure fifo-failure directory-failure 
     result=0
     run_uninstall || result=$?
     case "$SCENARIO" in
+        incompatible-failure) [ ! -s "$LOG" ] ;;
         checkin-stop-failure|worker-stop-failure|list-failure) ;;
         *) [ "$(sudo stat -c %u "$TMP/run")" = 0 ] || {
             echo "runtime directory is not root-controlled" >&2

@@ -22,7 +22,7 @@ mod setup_tests;
 use bootstrap::{Bootstrap, Release};
 
 /// Where the installer puts `ployzd` on a Machine.
-const INSTALLED_DAEMON: &str = "/usr/local/bin/ployzd";
+pub(crate) const INSTALLED_DAEMON: &str = "/usr/local/bin/ployzd";
 
 /// Whether this process runs as root.
 #[must_use]
@@ -33,6 +33,8 @@ pub fn process_is_root() -> bool {
 /// A failure while preparing a Machine through the shared daemon installer.
 #[derive(Debug, Error)]
 pub enum ProvisionError {
+    #[error(transparent)]
+    Release(#[from] ployz_core::ValueError),
     #[error("remote machine destination is required")]
     MissingDestination,
     #[error("Machine provisioning requires an SSH destination, not {0}")]
@@ -112,6 +114,10 @@ pub enum ProvisionError {
     /// A bootstrap checksum or version did not match the current CLI release.
     #[error("bootstrap verification: {0}")]
     BootstrapVerification(String),
+    #[error(
+        "This Server runs Ployz {0} on another release line. Use its matching CLI or add a fresh Server."
+    )]
+    IncompatibleDaemon(ployz_core::MachineVersion),
     /// The bootstrap release publishes no signature.
     #[error("Release {0} is not signed, and Ployz installs only signed releases.")]
     BootstrapUnsigned(ployz_core::MachineVersion),
@@ -174,7 +180,8 @@ impl Coded for ProvisionError {
     fn code(&self) -> RpcErrorCode {
         match self {
             ProvisionError::CleanupAfter { primary, .. } => primary.code(),
-            ProvisionError::MissingDestination
+            ProvisionError::Release(_)
+            | ProvisionError::MissingDestination
             | ProvisionError::RemoteTransport(_)
             | ProvisionError::Connection(_)
             | ProvisionError::ZfsWithoutInstaller => RpcErrorCode::InvalidArgument,
@@ -184,6 +191,7 @@ impl Coded for ProvisionError {
             | ProvisionError::HostKeyChanged { .. } => RpcErrorCode::Unauthenticated,
             ProvisionError::UnsupportedOs
             | ProvisionError::UnsupportedArchitecture(_)
+            | ProvisionError::IncompatibleDaemon(_)
             | ProvisionError::BootstrapUnsigned(_) => RpcErrorCode::Unsupported,
             ProvisionError::SshClientMissing
             | ProvisionError::Whoami(_)
@@ -721,14 +729,10 @@ impl Remote {
         Ok(RemoteHost { user, architecture })
     }
 
-    /// Whether the host's installed `ployzd` is this CLI's release, as it is when an earlier
-    /// attempt installed it.
-    async fn installed_is_current(&self) -> bool {
+    async fn installed_is_current(&self) -> Result<bool, ProvisionError> {
         let mut command = self.ssh();
         command.arg(format!("{INSTALLED_DAEMON} version"));
-        bootstrap::verify_command_version("check installed daemon", command, self.version_timeout)
-            .await
-            .is_ok()
+        bootstrap::installed_is_current(command, self.version_timeout).await
     }
 
     /// Run the installer with the host's installed `ployzd`, which is this CLI's release, so
@@ -926,9 +930,10 @@ pub async fn provision_target(
     version: &str,
     storage: &StoragePreparation,
 ) -> Result<(), ProvisionError> {
+    ployz_core::MachineRelease::parse_for_install(version)?;
     let remote = Remote::from_target(target)?;
     let host = remote.preflight().await?;
-    if remote.installed_is_current().await {
+    if remote.installed_is_current().await? {
         return remote.install_installed(&host, version, storage).await;
     }
     let release = Release::verify(&host.architecture).await?;
@@ -979,6 +984,7 @@ pub async fn provision_local(
     version: &str,
     storage: &StoragePreparation,
 ) -> Result<(), ProvisionError> {
+    ployz_core::MachineRelease::parse_for_install(version)?;
     let group_user = env::var("SUDO_USER").ok().filter(|user| !user.is_empty());
     provision_local_with(
         version,
@@ -1010,6 +1016,9 @@ async fn provision_local_with(
     if env::consts::OS != "linux" {
         return Err(ProvisionError::UnsupportedOs);
     }
+    let mut command = Command::new(INSTALLED_DAEMON);
+    command.arg("version");
+    bootstrap::installed_is_current(command, bootstrap::VERSION_TIMEOUT).await?;
     let bootstrap = Release::verify(env::consts::ARCH).await?.download().await?;
     install_local(&bootstrap, version, preparation).await
 }

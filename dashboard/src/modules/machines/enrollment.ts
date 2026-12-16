@@ -13,7 +13,7 @@ export class JoinApprovalRequired extends Data.TaggedError("JoinApprovalRequired
 
 export const ENROLLMENT_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 export const ENROLL_NOT_YET_RETRY_AFTER_SECONDS = 2;
-export const ENROLLMENT_PROTOCOL_VERSION = 1 as const;
+export const ENROLLMENT_PROTOCOL_VERSION = 2 as const;
 
 /** The CLI names its Organization by ID, the dashboard by the slug in its URL. */
 const OrganizationId = Uuid;

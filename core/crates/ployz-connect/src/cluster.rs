@@ -1161,6 +1161,16 @@ pub fn unanswered_by(machine: impl std::fmt::Display, error: RpcError) -> RpcErr
 }
 
 fn status_error(status: tonic::Status, path: &str, target: Option<&MachineTarget>) -> ConnectError {
+    if path == op::DescribeContract::PATH
+        && status.code() == tonic::Code::Unimplemented
+        && status.message().is_empty()
+        && status.details().is_empty()
+    {
+        return tonic::Status::unimplemented(
+            "This Server does not serve Ployz 1.x Machine RPC. Use a CLI from the Server's release line.",
+        )
+        .into();
+    }
     let error = TransportError::from(status);
     ConnectError::Rpc(match target {
         Some(target) => error.name_refusal(path, target),

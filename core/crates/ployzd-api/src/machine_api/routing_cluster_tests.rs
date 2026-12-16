@@ -1,5 +1,4 @@
 use std::{
-    collections::BTreeSet,
     net::{Ipv4Addr, TcpListener},
     time::Duration,
 };
@@ -7,10 +6,7 @@ use std::{
 use crate::machine_api::MachineProxy;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
-use ployz_core::{
-    FanoutOutcome, FanoutResponse, Machine, MachineId, MachineName, WireGuardPublicKey,
-    encode_grpc_frame, grpc_frames,
-};
+use ployz_core::{Machine, MachineId, MachineName, WireGuardPublicKey, encode_grpc_frame};
 use ployzd_core::corrosion::{CorrosionConfig, ReplicatedStore};
 use tokio::{net::TcpListener as TokioTcpListener, sync::oneshot, task::JoinHandle};
 use tokio_stream::wrappers::TcpListenerStream;
@@ -26,7 +22,7 @@ use crate::test_dir::TestDir;
 
 #[tokio::test]
 #[ignore = "requires Docker and the pinned Corrosion image"]
-async fn replicated_entry_routes_and_returns_partial_fanout() {
+async fn replicated_entry_routes_by_name_and_id() {
     let root = TestDir::new("ployzd-proxy");
     let entry_gossip = unused_address();
     let mut entry_corrosion = CorrosionConfig::new(
@@ -105,7 +101,7 @@ async fn replicated_entry_routes_and_returns_partial_fanout() {
         );
     }
     let opaque = encode_grpc_frame(br#"{"future_field":{"untouched":true}}"#);
-    let direct = request("machine", remote.name.as_str(), opaque.clone());
+    let direct = request(remote.name.as_str(), opaque.clone());
     let response = Service::<http::Request<Body>>::call(&mut entry, direct)
         .await
         .unwrap();
@@ -114,17 +110,15 @@ async fn replicated_entry_routes_and_returns_partial_fanout() {
         opaque
     );
 
-    let response = Service::<http::Request<Body>>::call(
-        &mut entry,
-        request("machine", "duplicate", opaque.clone()),
-    )
-    .await
-    .unwrap();
+    let response =
+        Service::<http::Request<Body>>::call(&mut entry, request("duplicate", opaque.clone()))
+            .await
+            .unwrap();
     assert_eq!(response.headers().get("grpc-status").unwrap(), "3");
 
     let response = Service::<http::Request<Body>>::call(
         &mut entry,
-        request("machine", remote.id.as_str(), opaque.clone()),
+        request(remote.id.as_str(), opaque.clone()),
     )
     .await
     .unwrap();
@@ -142,51 +136,8 @@ async fn replicated_entry_routes_and_returns_partial_fanout() {
         opaque
     );
 
-    let mut fanout = request("machines", local.name.as_str(), opaque.clone());
-    fanout
-        .headers_mut()
-        .append("machines", remote.name.as_str().parse().unwrap());
-    let response = Service::<http::Request<Body>>::call(&mut entry, fanout)
-        .await
-        .unwrap();
-    let outcomes = decode_outcomes(response).await;
-    assert_eq!(outcomes.len(), 2);
-    assert_eq!(
-        outcomes
-            .iter()
-            .map(|outcome| outcome.machine_id().unwrap())
-            .collect::<BTreeSet<_>>(),
-        BTreeSet::from([local.id, remote.id])
-    );
-    assert!(outcomes.iter().all(|outcome| {
-        matches!(
-            &outcome.outcome,
-            Some(FanoutOutcome::FramedPayload(payload)) if payload == &opaque
-        )
-    }));
-
     let _ = remote_shutdown.send(());
     remote_server.await.unwrap().unwrap();
-
-    let mut fanout = request("machines", local.name.as_str(), opaque.clone());
-    fanout
-        .headers_mut()
-        .append("machines", remote.name.as_str().parse().unwrap());
-    let outcomes = decode_outcomes(
-        Service::<http::Request<Body>>::call(&mut entry, fanout)
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(outcomes.len(), 2);
-    assert!(outcomes.iter().any(|outcome| {
-        outcome.machine_id().unwrap() == local.id
-            && matches!(outcome.outcome, Some(FanoutOutcome::FramedPayload(_)))
-    }));
-    assert!(outcomes.iter().any(|outcome| {
-        outcome.machine_id().unwrap() == remote.id
-            && matches!(outcome.outcome, Some(FanoutOutcome::Failure(_)))
-    }));
 
     for (shutdown, server) in other_targets {
         let _ = shutdown.send(());
@@ -224,15 +175,6 @@ fn start_target(
     (shutdown, server)
 }
 
-async fn decode_outcomes(response: http::Response<Body>) -> Vec<FanoutResponse> {
-    let merged = response.into_body().collect().await.unwrap().to_bytes();
-    grpc_frames(&merged)
-        .unwrap()
-        .into_iter()
-        .map(|frame| FanoutResponse::decode_grpc_frame(frame).unwrap())
-        .collect()
-}
-
 async fn wait_for_machines<'a>(
     store: &ReplicatedStore,
     expected: impl IntoIterator<Item = &'a Machine>,
@@ -258,11 +200,11 @@ async fn wait_for_machines<'a>(
     .expect("both Corrosion peers should replicate every Machine observation");
 }
 
-fn request(header: &str, target: &str, body: Vec<u8>) -> http::Request<Body> {
+fn request(target: &str, body: Vec<u8>) -> http::Request<Body> {
     http::Request::builder()
-        .uri("/ployz.rpc.v1.MachineRpc/Inspect")
+        .uri("/ployz.rpc.v2.MachineRpc/Inspect")
         .header("content-type", "application/grpc")
-        .header(header, target)
+        .header("machine", target)
         .body(Body::new(Full::new(Bytes::from(body))))
         .unwrap()
 }

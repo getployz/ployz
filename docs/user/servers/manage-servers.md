@@ -909,12 +909,12 @@ Ployz Cloud runs the upgrade, so it follows your organization's channel. Naming 
 release on that channel and never moves a server to an older release than it runs. To get
 prereleases, [choose Beta](#choose-stable-or-beta-releases).
 
-With `--connect` and a server's SSH address, the upgrade runs from your computer instead of Ployz
-Cloud. There you can name an exact version like `0.3.0-beta.7`, even one older than the server
-runs:
+With `--connect` and a server's SSH address, the upgrade runs from your computer. Choose an exact
+version on the same release line as the CLI and the server. You can also choose an older release
+on that line. For example, with a 0.4 CLI and a 0.4 server, you can run
 
 ```sh
-ployz server upgrade 0.3.0-beta.7 web-1 --connect ssh://root@203.0.113.10
+ployz server upgrade 0.4.3 web-1 --connect ssh://root@203.0.113.10
 ```
 
 Only SSH, the server itself, or an [approved device](#approve-a-device) can name an exact version.

@@ -404,6 +404,9 @@ enum Action {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct State {
+    /// Result of `LocalMachineStore::check_data_dir`. The disk format stays
+    /// fixed. This model checks statement order across processes, not JSON.
+    incompatible: bool,
     /// `upgrade-attempt.json`.
     receipt: Option<Outcome>,
     /// `.upgrade-active` names the attempt.
@@ -489,6 +492,8 @@ impl State {
     reason = "each flag removes one independent guard"
 )]
 struct Broken {
+    /// `installer::install_at` checks the disk only after `reconcile_for_install`.
+    late_install_check: bool,
     /// `try_mutation` takes no shared lock (`ployzd::mutation::MutationGate::try_mutation`), so it does not see another
     /// process holding the lock.
     mutation_ignores_lock: bool,
@@ -922,7 +927,10 @@ impl UpgradeAttempt {
             }
             Action::WorkerLocks => {
                 state.holder = Some(Holder::Worker);
-                if state.receipt_terminal() && !broken.worker_ignores_terminal {
+                // `installer::upgrade::work` checks under the lock before writing Running.
+                if state.incompatible
+                    || (state.receipt_terminal() && !broken.worker_ignores_terminal)
+                {
                     state.worker = Worker::Refusing;
                 } else {
                     state.receipt = Some(Outcome::Running);
@@ -1003,8 +1011,18 @@ impl UpgradeAttempt {
     /// `ployzd::installer::upgrade::replay`). A new request and `ployzd install` try the lock and, holding it, run
     /// `reconcile_locked`.
     fn start(&self, state: &mut State, caller: Caller) {
+        // `Daemon::start` checks before Observe, the socket and reconcile.
+        if caller == Caller::DaemonStart && state.incompatible {
+            return;
+        }
         if !caller.settles() {
             if state.lock_free() {
+                if caller == Caller::Install
+                    && state.incompatible
+                    && !self.broken.late_install_check
+                {
+                    return;
+                }
                 self.reconcile_locked(state, caller, state.receipt);
             } else {
                 state.took = Some(Branch::CallerBusy);
@@ -1133,6 +1151,11 @@ impl UpgradeAttempt {
                 }
             }
             At::Decide => {
+                if state.incompatible {
+                    Self::release(state);
+                    state.install = None;
+                    return;
+                }
                 let busy = match (reader.caller, state.receipt) {
                     // `ployzd::installer::upgrade::request_locked`, then at its `active` check.
                     (Caller::NewRequest, receipt) => {
@@ -1190,6 +1213,7 @@ impl Model for UpgradeAttempt {
     /// ``ployzd_api::machine_api::local_tests::upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary`` and ``ployzd_api::build_tests::durable_upgrade_marker_refuses_build_before_execution`` write it.
     fn init_states(&self) -> Vec<State> {
         let start = State {
+            incompatible: false,
             receipt: None,
             marker: false,
             holder: None,
@@ -1209,6 +1233,17 @@ impl Model for UpgradeAttempt {
             start,
             State {
                 marker: true,
+                ..start
+            },
+            // A 0.x daemon died after launch. Its worker, a direct install and
+            // a daemon restart can all be the next process to run.
+            State {
+                incompatible: true,
+                receipt: Some(Outcome::Accepted),
+                marker: true,
+                daemon: Daemon::Down,
+                request: Request::Done,
+                worker: Worker::Waiting,
                 ..start
             },
         ]
@@ -1323,6 +1358,18 @@ impl Model for UpgradeAttempt {
 
     fn properties(&self) -> Vec<Property<Self>> {
         let mut properties = vec![
+            Property::always(INCOMPATIBLE_UNTOUCHED, |_, state: &State| {
+                !state.incompatible
+                    || (state.receipt == Some(Outcome::Accepted)
+                        && state.marker
+                        && state.daemon == Daemon::Down
+                        && state.took != Some(Branch::InstallGoesOn))
+            }),
+            Property::sometimes(HEALTHY_INSTALL, |_, state: &State| {
+                !state.incompatible
+                    && state.daemon == Daemon::Serving
+                    && state.took == Some(Branch::InstallGoesOn)
+            }),
             Property::always(BUSY_ONLY_WHILE_LIVE, |_, state: &State| {
                 !state.current_answered(Answer::Busy)
                     || !state.lock_free()
@@ -1355,6 +1402,9 @@ impl Model for UpgradeAttempt {
     }
 }
 
+const INCOMPATIBLE_UNTOUCHED: &str =
+    "an incompatible Machine keeps its receipt and marker and never starts or installs";
+const HEALTHY_INSTALL: &str = "a compatible Machine can install while its daemon serves";
 const BUSY_ONLY_WHILE_LIVE: &str = "try_mutation answers Busy only while a process holds the installation lock or the receipt is not terminal";
 const NO_MUTATION_BESIDE_A_LIVE_WORKER: &str =
     "no try_mutation admits while the worker's unit runs and the receipt is not terminal";
@@ -1376,7 +1426,9 @@ fn story(model: &UpgradeAttempt, path: &[(State, Option<Action>)]) -> String {
     for (n, (state, action)) in path.iter().enumerate() {
         let what = led_by.map_or_else(
             || {
-                if state.marker {
+                if state.incompatible {
+                    "A 0.x daemon left an Accepted receipt, its marker and a waiting worker.".to_owned()
+                } else if state.marker {
                     "start: .upgrade-active and no receipt, as ployzd-api's `ployzd_api::machine_api::local_tests::upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary` writes it; the daemon serves".to_owned()
                 } else {
                     "start: no receipt, no marker, no upgrade requested; the daemon serves"
@@ -2022,6 +2074,20 @@ mod tests {
             assert!(checker.discovery(property).is_none(), "{property} breaks");
         }
         harness::assert_reached(COVERAGE, &model, &checker);
+    }
+
+    #[test]
+    fn the_install_check_precedes_reconciliation() {
+        let checker = check(as_is());
+        assert!(checker.discovery(INCOMPATIBLE_UNTOUCHED).is_none());
+        assert!(checker.discovery(HEALTHY_INSTALL).is_some());
+        let late = as_is_without(Broken {
+            late_install_check: true,
+            ..Broken::default()
+        });
+        let path = breaks(late, INCOMPATIBLE_UNTOUCHED);
+        assert!(took_action(&path, Action::Start(Caller::Install)));
+        assert_eq!(last(&path).receipt, Some(Outcome::Interrupted));
     }
 
     /// Without the marker read, a mutation is admitted after the request dropped the lock

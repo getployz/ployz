@@ -340,6 +340,15 @@ async fn run_contract_case(case: &str) {
                 read(&data).unwrap().attempt.outcome,
                 MachineUpgradeOutcome::Accepted
             ));
+            let foreign = RequestMachineUpgradeRequest {
+                attempt_id: MachineUpgradeAttemptId::random(),
+                release: MachineRelease::parse("2.0.0").unwrap(),
+            };
+            assert!(matches!(
+                replay(&foreign, &data, &run).await,
+                Err(Error::Resolve(InstallError::ReleaseSelection(_)))
+            ));
+            assert!(admission.active().unwrap());
             let observed = replay(&request, &data, &run).await.unwrap().unwrap();
             assert_eq!(read(&data).unwrap().attempt, observed);
             assert_eq!(latest(&data, &run).await.unwrap(), Some(observed.clone()));
@@ -391,6 +400,7 @@ async fn upgrade_worker_contract() {
     }
 
     for case in [
+        "incompatible",
         "succeeded",
         "readiness-restored",
         "soak-restored",
@@ -399,6 +409,7 @@ async fn upgrade_worker_contract() {
         "before-activation",
         "already-installed",
         "other-line",
+        "foreign-target",
         "downgrade-before-fence",
         "downgrade-fence-aware",
     ] {
@@ -451,7 +462,6 @@ async fn run_worker_case(root: &Path, case: &str) {
             .unwrap();
         }
         "activation-restored" => fs::write(&paths.systemd_dir, "blocked").unwrap(),
-        "other-line" => mark("broken-1.2.3"),
         "downgrade-before-fence" | "downgrade-fence-aware" => {
             if case == "downgrade-fence-aware" {
                 mark("fence-aware-1.2.3");
@@ -488,10 +498,16 @@ async fn run_worker_case(root: &Path, case: &str) {
     for unit in seeded {
         fs::write(paths.systemd_dir.join(unit), format!("1.2.2 {unit}\n")).unwrap();
     }
+    drop(crate::machine::LocalMachineStore::open(paths.layout.data_dir()).unwrap());
     let units_before = unit_files(&paths);
     let before = fs::read(paths.daemon()).unwrap();
     let attempt_id = MachineUpgradeAttemptId::parse("a".repeat(32)).unwrap();
-    let target = MachineVersion::parse("1.2.3").unwrap();
+    let target = MachineVersion::parse(if case == "foreign-target" {
+        "0.4.0"
+    } else {
+        "1.2.3"
+    })
+    .unwrap();
     write(
         paths.layout.data_dir(),
         &StoredAttempt {
@@ -508,6 +524,64 @@ async fn run_worker_case(root: &Path, case: &str) {
         .mark_active(attempt_id.as_str())
         .unwrap();
     fs::create_dir_all(paths.layout.run_dir()).unwrap();
+    if matches!(case, "incompatible" | "other-line" | "foreign-target") {
+        let data = paths.layout.data_dir();
+        let file = data.join("machine.json");
+        if case == "incompatible" {
+            let old = fs::read_to_string(&file)
+                .unwrap()
+                .replacen("body_v1", "body", 1);
+            fs::write(&file, old).unwrap();
+        }
+        let record = fs::read(&file).unwrap();
+        let source = ReleaseSource::Local(root.join("release"));
+        let request = super::super::InstallRequest {
+            release: MachineRelease::Exact(target),
+            mode: super::super::InstallMode::InstallationOnly,
+        };
+        let receipt = fs::read(data.join(RECEIPT_FILE)).unwrap();
+        let install = super::super::install_at(&source, request, paths.clone()).await;
+        let worker = work(&source, &paths, attempt_id).await;
+        if case == "incompatible" {
+            assert!(matches!(install, Err(InstallError::MachineState(_))));
+            assert!(matches!(worker, Err(Error::MachineState(_))));
+            assert!(matches!(
+                super::super::prepare::prepare_at(&paths, true, async || Ok(())).await,
+                Err(InstallError::MachineState(_))
+            ));
+        } else {
+            assert!(matches!(install, Err(InstallError::ReleaseSelection(_))));
+            assert!(matches!(
+                worker,
+                Err(Error::Resolve(InstallError::ReleaseSelection(_)))
+            ));
+        }
+        assert!(!paths.layout.prepare_dir().exists());
+        assert_eq!(fs::read(data.join(RECEIPT_FILE)).unwrap(), receipt);
+        assert_eq!(
+            fs::read_to_string(data.join(".upgrade-active")).unwrap(),
+            attempt_id.as_str()
+        );
+        assert_eq!(fs::read(file).unwrap(), record);
+        assert_eq!(fs::read(paths.daemon()).unwrap(), before);
+        assert_eq!(unit_files(&paths), units_before);
+        assert!(!root.join("systemctl.log").exists());
+        if case == "foreign-target" {
+            write_script(
+                &root.join("commands/systemctl"),
+                "printf 'LoadState=loaded\\nActiveState=inactive\\n'",
+            );
+            reconcile(data, paths.layout.run_dir()).await.unwrap();
+            assert!(matches!(
+                read(data).unwrap().attempt.outcome,
+                MachineUpgradeOutcome::Interrupted {
+                    stage: MachineUpgradeStage::Launching
+                }
+            ));
+            assert!(!data.join(".upgrade-active").exists());
+        }
+        return;
+    }
     let api = UnixListener::bind(paths.layout.socket()).unwrap();
     tokio::spawn(
         tonic::transport::Server::builder()
@@ -645,12 +719,6 @@ async fn run_worker_case(root: &Path, case: &str) {
             assert_eq!(installed, before);
             assert_eq!(transitions(root), started);
         }
-        "other-line" => {
-            assert_eq!(outcome, failed(unready));
-            assert_eq!(installed, upgraded);
-            assert_eq!(transitions(root), started);
-            assert_ne!(unit_files(&paths), units_before, "no restore across lines");
-        }
         "downgrade-before-fence" => {
             assert_eq!(
                 outcome,
@@ -723,7 +791,7 @@ fn transitions(root: &Path) -> Vec<String> {
 struct FakeMachineApi(PathBuf);
 
 impl tonic::server::NamedService for FakeMachineApi {
-    const NAME: &'static str = "ployz.rpc.v1.MachineRpc";
+    const NAME: &'static str = "ployz.rpc.v2.MachineRpc";
 }
 
 impl tonic::codegen::Service<http::Request<tonic::body::Body>> for FakeMachineApi {

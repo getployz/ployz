@@ -70,14 +70,15 @@ grep -Fq 'release asset set differs' "$TMP/error"
 for directory in / "$ROOT" "$ROOT/scripts"; do
     [ "$(cd "$directory" && bash -c 'source "$1"; release_archives | wc -l' _ "$ROOT/scripts/release-archives.sh")" -eq 6 ]
 done
-touch "$TMP/dist/retired_linux_amd64.tar.gz"
+cp "$TMP/dist/$(release_archive ployzd linux amd64)" "$TMP/dist/ployzd_linux_amd64.tar.gz"
+(cd "$TMP/dist" && sha256sum ployzd_linux_amd64.tar.gz >> checksums.txt)
 if DIST="$TMP/dist" bash "$ROOT/scripts/verify-release.sh" artifacts > "$TMP/error" 2>&1; then
-    echo 'accepted an extra release archive' >&2
+    echo 'accepted a 0.x daemon alias in a 1.x release' >&2
     exit 1
 fi
 grep -Fq 'archive set differs' "$TMP/error"
 if PATH="$TMP/bin:$PATH" DIST="$TMP/dist" bash "$ROOT/scripts/publish-github-release.sh" v1.2.3 > "$TMP/error" 2>&1; then
-    echo 'published an extra release archive' >&2
+    echo 'published a 0.x daemon alias in a 1.x release' >&2
     exit 1
 fi
 grep -Fq 'release asset set differs' "$TMP/error"

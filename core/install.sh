@@ -220,6 +220,24 @@ install_cli() {
     installed_version=$("$tmp_dir/ployz" --version) || error "Cannot run ployz"
     [ "$installed_version" = "$version" ] || error "Release binary ployz has version $installed_version, expected $version"
 
+    # On a Server the CLI can be part of the installed release. Ask the signed
+    # daemon from this release before replacing it, even for a join line.
+    case "$version:$archive" in
+        1.*:ployz_linux_*)
+            if [ -e /var/lib/ployz ] || [ -L /var/lib/ployz ]; then
+                daemon=ployzd_v1_${archive#ployz_}
+                curl -fsSL -o "$tmp_dir/$daemon" "$base_url/$daemon" || error "Failed to download $daemon"
+                verify_checksum "$daemon" "$tmp_dir/checksums.txt" "$tmp_dir" || error "Daemon checksum verification failed"
+                tar -xzf "$tmp_dir/$daemon" -C "$tmp_dir" ployzd || error "Daemon archive is incomplete"
+                if [ "$(id -u)" = 0 ]; then
+                    "$tmp_dir/ployzd" check-state >/dev/null
+                else
+                    sudo "$tmp_dir/ployzd" check-state >/dev/null
+                fi
+            fi
+            ;;
+    esac
+
     if [ -w "$INSTALL_BIN_DIR" ]; then
         install -m 0755 "$tmp_dir/ployz" "$INSTALL_BIN_DIR/"
     else

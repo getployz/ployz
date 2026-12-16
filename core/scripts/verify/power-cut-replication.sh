@@ -41,7 +41,7 @@ certify() {
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj "/CN=$host" \
       -addext "subjectAltName=DNS:$host" -keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
     request=$(jq -cn --arg host "$host" --rawfile chain "$dir/cert.pem" --rawfile key "$dir/key.pem" \
-      '{protocol_major: 1, command: "publish_certificate_material", payload: {hostname: $host,
+      '{command: "publish_certificate_material", payload: {hostname: $host,
         change: {action: "set", certificate_chain_pem: $chain, private_key_pem: $key}}}')
     vc cli "$run" -- debug local-rpc "$request" >/dev/null
   done

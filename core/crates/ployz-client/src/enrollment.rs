@@ -127,6 +127,7 @@ fn checked_registration(
     assignment: &EnrollmentAssignment,
     snapshot: &ployz_core::EnrollmentSnapshot,
 ) -> Result<RegisterRequest, RpcError> {
+    machine::check_cluster(&snapshot.machines)?;
     let mut saved = assignment.clone();
     saved.request.capabilities = Vec::new();
     saved.request.first_key = None;
@@ -321,6 +322,20 @@ mod tests {
 
         let resumed = super::checked_registration(&saved, &joined).unwrap();
         assert_eq!(resumed.assigned_subnet, Some(saved.machine.subnet));
+
+        let mut incompatible = joined.clone();
+        incompatible
+            .machines
+            .first_mut()
+            .unwrap()
+            .runtime
+            .daemon_version = "0.4.0".into();
+        assert_eq!(
+            super::checked_registration(&saved, &incompatible)
+                .unwrap_err()
+                .code,
+            ployz_core::RpcErrorCode::Unsupported
+        );
 
         let mut impostor = saved;
         impostor.request.public_key = WireGuardPublicKey([8; 32]);

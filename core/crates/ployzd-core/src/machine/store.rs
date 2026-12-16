@@ -2,8 +2,8 @@
 
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    io::{self, Read, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
@@ -26,8 +26,8 @@ use crate::management::ManagementSecret;
 use crate::network::{DiscoveredNetwork, WireGuardPrivateKey, allocate_machine_subnet};
 use crate::sealing_key::{Floors, KeyFile, OpenError, SealingKey};
 use crate::written::{
-    Content, Encoding, Json, Verdict, Written, file_holds, inspect, keep_aside, kept_index,
-    plain_file, remove_written,
+    Content, Encoding, Inspection, Json, Verdict, Written, file_holds, inspect, keep_aside,
+    kept_index, remove_written,
 };
 use ployz_core::first_key::{FirstKey, FirstKeyError, FirstKeyFile};
 
@@ -237,6 +237,41 @@ impl InterruptedReset {
 }
 
 impl LocalMachineStore {
+    /// Check the disk before starting any writer. A restart can run while its
+    /// installer holds the installation lock, so this takes neither lock.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an incompatible record or a directory a fresh Machine cannot claim.
+    pub fn check_data_dir(data_dir: &Path) -> Result<Option<LocalMachineRecord>, StoreError> {
+        validate_data_dir(data_dir)?;
+        if data_dir.is_symlink() {
+            validate_data_dir(&fs::canonicalize(data_dir)?)?;
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+            .open(path(data_dir));
+        let mut file = match file {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                claim_data_dir(data_dir)?;
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.nlink() > 1 {
+            return Err(StoreError::IncompatibleRecord);
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        // A serde error can quote a private field from the record.
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| StoreError::IncompatibleRecord)
+    }
+
     /// # Errors
     ///
     /// Returns [`StoreError::ResetInterrupted`] when the record is Resetting:
@@ -255,8 +290,7 @@ impl LocalMachineStore {
     ) -> Result<Opened, StoreError> {
         let data_dir = data_dir.as_ref().to_owned();
         let run_dir = run_dir.as_ref().to_owned();
-        validate_data_dir(&data_dir)?;
-        claim_data_dir(&data_dir)?;
+        Self::check_data_dir(&data_dir)?;
         fs::create_dir_all(&data_dir)?;
         fs::set_permissions(&data_dir, fs::Permissions::from_mode(0o711))?;
         let lock = OpenOptions::new()
@@ -264,6 +298,7 @@ impl LocalMachineStore {
             .truncate(false)
             .write(true)
             .mode(0o600)
+            .custom_flags(nix::libc::O_NOFOLLOW)
             .open(data_dir.join(LOCK_FILE_NAME))?;
         fs2::FileExt::try_lock_exclusive(&lock).map_err(|error| {
             if error.kind() == io::ErrorKind::WouldBlock {
@@ -272,9 +307,9 @@ impl LocalMachineStore {
                 StoreError::Io(error)
             }
         })?;
-        let record = match fs::read(path(&data_dir)) {
-            Ok(data) => vet_device_slots(&data_dir, serde_json::from_slice(&data)?)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        let record = match Self::check_data_dir(&data_dir)? {
+            Some(record) => record,
+            None => {
                 clear_temporary(&data_dir)?;
                 let record = LocalMachineRecord::fresh(
                     LocalMachineBody::Uninitialized {
@@ -285,7 +320,6 @@ impl LocalMachineStore {
                 save(&data_dir, &record)?;
                 record
             }
-            Err(error) => return Err(error.into()),
         };
 
         let mut store = Self {
@@ -1572,9 +1606,7 @@ fn claim_data_dir(data_dir: &Path) -> Result<(), StoreError> {
             let names = entries
                 .map(|entry| Ok(entry?.file_name()))
                 .collect::<io::Result<Vec<_>>>()?;
-            let owns_directory = names.iter().any(|name| name == STATE_FILE_NAME)
-                || holds_only_ours(data_dir, &names)?;
-            if owns_directory {
+            if holds_only_ours(data_dir, &names)? {
                 Ok(())
             } else {
                 Err(StoreError::UnownedDataDirectory(data_dir.to_owned()))
@@ -1591,17 +1623,34 @@ fn holds_only_ours(data_dir: &Path, names: &[std::ffi::OsString]) -> io::Result<
         // The daemon starts `ployzd observe` before it claims this directory, so the
         // Observe Store can already be here on a Machine's first start.
         let path = data_dir.join(name);
-        // First open keeps whatever a staged record holds that Ployz didn't write aside, and
-        // never removes what it kept.
-        let ours = ((name == TEMPORARY_FILE_NAME || kept_temporary(name)) && plain_file(&path)?)
+        let ours = ((name == TEMPORARY_FILE_NAME || kept_temporary(name))
+            && staged_first_write(&path)?)
             || (name == LOCK_FILE_NAME && holds(&path, &Written::new(Content::Empty, false))?)
-            || name == PREPARE_DIR_NAME
+            || (name == PREPARE_DIR_NAME && fs::symlink_metadata(&path)?.is_dir())
             || (name == OBSERVE_DIR_NAME && crate::observe::layout::holds_only_store(data_dir)?);
         if !ours {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+fn staged_first_write(path: &Path) -> io::Result<bool> {
+    const FIRST_WRITE: &[u8] = b"{\n  \"body_v1\": {\n    \"phase\": \"uninitialized\"";
+    Ok(match inspect(path, Some(&temporary_record()))? {
+        Inspection::Absent
+        | Inspection::File {
+            verdict: Verdict::Ours,
+            ..
+        } => true,
+        Inspection::File { bytes, .. } => {
+            FIRST_WRITE.starts_with(&bytes)
+                || (bytes.starts_with(FIRST_WRITE)
+                    && serde_json::from_slice::<LocalMachineRecord>(&bytes)
+                        .is_err_and(|e| e.is_eof()))
+        }
+        Inspection::Odd => false,
+    })
 }
 
 /// Whether the file at `path` holds what `written` describes, or is gone.
@@ -1620,28 +1669,13 @@ fn temporary_record() -> Written {
         Content::Json(Box::new(Json {
             identity: |_: &LocalMachineRecord| (),
             named: (),
-            retired: &[("trusted_snapshot", new_trusted_snapshot)],
+            retired: &[],
             valid: LocalMachineRecord::is_new,
             widest: LocalMachineRecord::clone,
             encoding: Encoding::PrettyLine,
         })),
         true,
     )
-}
-
-/// Whether `value` is the `trusted_snapshot` v0.4.0-beta.2 wrote in a new record: its
-/// `TrustedSnapshot`, holding no members and no keys.
-fn new_trusted_snapshot(value: &serde_json::Value) -> bool {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct TrustedSnapshot {
-        #[serde(default)]
-        members: Vec<serde_json::Value>,
-        #[serde(default)]
-        keys: std::collections::BTreeMap<String, serde_json::Value>,
-    }
-    serde_json::from_value::<TrustedSnapshot>(value.clone())
-        .is_ok_and(|snapshot| snapshot.members.is_empty() && snapshot.keys.is_empty())
 }
 
 /// Clears what a first write a stop cut short left staged, under the store's lock. A new record
@@ -1665,30 +1699,6 @@ fn clear_temporary(data_dir: &Path) -> Result<(), StoreError> {
 /// Whether `name` is one [`clear_temporary`] keeps a staged record aside under.
 fn kept_temporary(name: &std::ffi::OsStr) -> bool {
     kept_index(name, &format!("{TEMPORARY_FILE_NAME}.kept-")).is_some()
-}
-
-/// Mixed-version handling, deletable once no Machine runs a record from before Devices
-/// were Full-only. Until then a daemon accepted any label from any Management Client, so
-/// Cloud could write a `device-<code>` slot that [`LocalMachineRecord::management_scope`]
-/// now reads as Full. The first open by this daemon tombstones every live `device-` slot and marks
-/// the record vetted in the same write, so Devices approved afterwards stay approved.
-fn vet_device_slots(
-    data_dir: &Path,
-    mut record: LocalMachineRecord,
-) -> Result<LocalMachineRecord, StoreError> {
-    if record.device_slots_vetted {
-        return Ok(record);
-    }
-    for (label, slot) in &mut record.management_clients {
-        if DeviceCode::reserves(label)
-            && let ManagementClientSlot::Live(was) = *slot
-        {
-            *slot = ManagementClientSlot::Cleared { was };
-        }
-    }
-    record.device_slots_vetted = true;
-    save(data_dir, &record)?;
-    Ok(record)
 }
 
 /// Where the Machine record lives under `data_dir`.
@@ -1741,6 +1751,7 @@ fn write_record(path: &Path, record: &LocalMachineRecord) -> Result<(), StoreErr
         .truncate(true)
         .write(true)
         .mode(0o600)
+        .custom_flags(nix::libc::O_NOFOLLOW)
         .open(path)?;
     file.set_permissions(fs::Permissions::from_mode(0o600))?;
     serde_json::to_writer_pretty(&mut file, record)?;
@@ -2029,6 +2040,10 @@ pub enum StoreError {
     AlreadyRunning(PathBuf),
     #[error("refusing to clear broad data directory {}", display_data_directory(.0))]
     UnsafeDataDirectory(PathBuf),
+    #[error(
+        "Cannot read this Server's Machine record as Ployz 1.x. Use a fresh Server for a new Cluster."
+    )]
+    IncompatibleRecord,
     #[error("refusing to claim nonempty data directory {}", display_data_directory(.0))]
     UnownedDataDirectory(PathBuf),
     #[error("local Machine record changed before clearing data directory {}", display_data_directory(.0))]
@@ -2138,7 +2153,7 @@ mod rediscover_tests {
         PublicIpUpdate,
     };
 
-    use super::{LocalMachineStore, Rediscovered, STATE_FILE_NAME};
+    use super::{LocalMachineStore, Rediscovered};
     use crate::network::DiscoveredNetwork;
 
     const OLD_IP: &str = "198.51.100.7";
@@ -2294,65 +2309,6 @@ mod rediscover_tests {
         assert_eq!(machine.public_ip, None);
         assert_eq!(machine.advertised_endpoints, own);
     }
-
-    /// A record as `daemon_version` left it, with nothing pinned on disk.
-    fn rewritten_without_pins(
-        dir: &tempfile::TempDir,
-        store: LocalMachineStore,
-        daemon_version: &str,
-    ) -> LocalMachineStore {
-        drop(store);
-        let path = dir.path().join("data").join(STATE_FILE_NAME);
-        let mut json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert!(
-            json.as_object_mut()
-                .unwrap()
-                .remove("pinned_addresses")
-                .is_some()
-        );
-        *json
-            .pointer_mut("/body/machine/runtime/daemon_version")
-            .unwrap() = daemon_version.into();
-        std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
-        LocalMachineStore::open(dir.path().join("data")).unwrap()
-    }
-
-    #[test]
-    fn addresses_from_before_pins_existed_survive_rediscovery() {
-        let (dir, store) = founded(PinnedAddresses::default());
-        let mut store = rewritten_without_pins(&dir, store, "0.3.0-beta.6");
-
-        assert_eq!(
-            store.rediscover(moved_host()).unwrap(),
-            Rediscovered::Unchanged
-        );
-        let store = reopened(&dir, store);
-        let machine = store.record().machine().unwrap();
-        assert_eq!(machine.public_ip, Some(ip(OLD_IP)));
-        assert_eq!(
-            machine.advertised_endpoints,
-            endpoints(&["10.0.0.4", OLD_IP])
-        );
-        assert_eq!(
-            store.record().pinned_addresses(),
-            PinnedAddresses {
-                public_ip: true,
-                advertised_endpoints: true,
-            }
-        );
-    }
-
-    #[test]
-    fn a_pinning_daemons_record_without_pins_is_rediscovered() {
-        let (dir, store) = founded(PinnedAddresses::default());
-        let mut store = rewritten_without_pins(&dir, store, "0.3.0-beta.7");
-
-        assert!(matches!(
-            store.rediscover(moved_host()).unwrap(),
-            Rediscovered::Updated(_)
-        ));
-    }
 }
 
 #[cfg(test)]
@@ -2393,21 +2349,6 @@ mod device_slot_tests {
         LocalMachineStore::open(dir.path().join("data")).unwrap()
     }
 
-    fn reopened_unvetted(dir: &tempfile::TempDir, store: LocalMachineStore) -> LocalMachineStore {
-        drop(store);
-        let path = dir.path().join("data").join(STATE_FILE_NAME);
-        let mut json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert!(
-            json.as_object_mut()
-                .unwrap()
-                .remove("device_slots_vetted")
-                .is_some()
-        );
-        std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
-        LocalMachineStore::open(dir.path().join("data")).unwrap()
-    }
-
     /// A Device slot an older daemon approved, after a downgrade, for a key this record
     /// also holds as a CI grant.
     #[test]
@@ -2443,23 +2384,8 @@ mod device_slot_tests {
     }
 
     #[test]
-    fn a_device_slot_from_before_vetting_stops_granting_access() {
+    fn an_approved_device_survives_reopening() {
         let (dir, store) = founded();
-
-        let store = reopened_unvetted(&dir, store);
-
-        let record = store.record();
-        assert_eq!(record.management_scope(&key().into()), None);
-        assert_eq!(record.devices().count(), 0);
-        assert!(record.clears_management_client(&key().into()));
-    }
-
-    #[test]
-    fn vetting_runs_once_so_a_later_approval_survives_reopening() {
-        let (dir, store) = founded();
-        let mut store = reopened_unvetted(&dir, store);
-        assert!(store.approve_device(key()).unwrap());
-
         let store = reopened(&dir, store);
 
         assert_eq!(

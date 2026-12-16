@@ -967,8 +967,8 @@ pub(super) fn upgrade_command(command: Command) -> Command {
                     positional("version", false)
                         .required_unless_present("all")
                         .value_name("VERSION")
-                        .value_parser(clap::value_parser!(ployz_core::MachineRelease))
-                        .help("stable, beta, or an exact version such as 0.3.0; with --all, the Release Channel [default: the Organization's]"),
+                        .value_parser(ployz_core::MachineRelease::parse_for_install)
+                        .help("stable, beta, or an exact version on this release line; with --all, the Release Channel [default: the Organization's]"),
                 )
                 .arg(
                     positional("server", false)
@@ -1023,8 +1023,8 @@ pub(super) fn provisioning_flags(command: Command) -> Command {
                 .env(env::DAEMON_VERSION)
                 .hide_env_values(true)
                 .default_value(env!("CARGO_PKG_VERSION"))
-                .value_parser(clap::value_parser!(ployz_core::MachineRelease))
-                .help("Daemon release to install: stable, beta, or an exact version"),
+                .value_parser(ployz_core::MachineRelease::parse_for_install)
+                .help("Daemon release to install: stable, beta, or an exact version on this release line"),
         )
         .arg(
             many("wg-endpoint", None)

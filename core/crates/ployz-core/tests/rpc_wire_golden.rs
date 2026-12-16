@@ -61,7 +61,7 @@ fn membership_and_machine_dtos_keep_their_wire_text() {
         MachineList => json!({ "enrollment": null, "machines": [] });
         ContractDescription => json!({
             "machine_id": MACHINE_ID,
-            "protocol_major": 1,
+            "protocol_major": 2,
             "daemon_version": "0.0.0",
             "capabilities": [],
         });

@@ -197,6 +197,28 @@ async fn add_through_cloud_at(
 }
 
 #[tokio::test]
+async fn a_registration_with_an_incompatible_peer_never_reaches_the_joiner() {
+    let mut registration = registration();
+    let mut founder = founder_machine();
+    founder.runtime.daemon_version = "0.4.0".into();
+    registration.visible_peers.push(founder);
+    let enroll = EnrollListen::start(json!({
+        "kind": "join", "storage": "none", "pairing": { "secret": PAIRING },
+        "registration": registration,
+    }))
+    .await;
+    let daemon = JoinDaemon::new(registration);
+    let output = add_through_cloud(daemon.clone(), &enroll).await;
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("0.4.0"),
+        "{output:?}"
+    );
+    assert_eq!(daemon.join_attempts(), 0);
+    assert!(enroll.publications().is_empty());
+}
+
+#[tokio::test]
 async fn an_approved_join_relays_the_joiners_confirmation_through_cloud() {
     let registration = approved_registration();
     let join = json!({
@@ -790,7 +812,7 @@ async fn cloud_init_retries_not_yet_then_joins() {
     assert_eq!(posts.first(), posts.get(1));
     assert_eq!(
         posts.first().and_then(|post| post.get("protocolVersion")),
-        Some(&json!(1))
+        Some(&json!(2))
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -1625,6 +1647,38 @@ async fn a_token_of_another_kind_is_refused_before_any_request() {
         assert!(!stdout.contains(token), "{expected:?}: {stdout}");
         assert_eq!(cloud.paths(), Vec::<String>::new(), "{expected:?}");
     }
+}
+
+#[tokio::test]
+async fn standalone_cannot_reset_a_server_from_another_line() {
+    let home = tempfile::tempdir().unwrap();
+    let daemon = JoinDaemon::new(registration()).participating();
+    daemon.set_daemon_version("0.4.0");
+    let address = serve_machine(daemon.clone()).await;
+    let output = harness::cli()
+        .args([
+            "server",
+            "add",
+            "--standalone",
+            &format!("tcp://{address}"),
+            "--cluster-name",
+            "acme",
+            "--no-install",
+            "--yes",
+            "--json",
+        ])
+        .env("PLOYZ_CONFIG", home.path().join("config.yaml"))
+        .output()
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        answer.pointer("/error/code"),
+        Some(&serde_json::json!("unsupported")),
+        "{output:?}"
+    );
+    assert_eq!(daemon.reset_count(), 0);
+    assert!(daemon.initialize_requests().is_empty());
 }
 
 #[tokio::test]

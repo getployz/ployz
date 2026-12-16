@@ -180,7 +180,7 @@ async fn upgrade_cli_reports_a_missing_release_as_not_found() {
     service.machines = vec![server];
     service.upgrade_outcome = Some(MachineUpgradeOutcome::Failed {
         stage: ployz_core::MachineUpgradeStage::Acquiring,
-        error: "release selection: no such release 9.9.9".into(),
+        error: "release selection: no such release 1.99.99".into(),
     });
     let (address, rpc) = super::support::serve_discovery(service).await;
     let home = tempfile::tempdir().unwrap();
@@ -194,7 +194,7 @@ async fn upgrade_cli_reports_a_missing_release_as_not_found() {
             &format!("tcp://{address}"),
             "server",
             "upgrade",
-            "9.9.9",
+            "1.99.99",
             "machine-1",
         ])
         .output()
@@ -210,7 +210,7 @@ async fn upgrade_cli_reports_a_missing_release_as_not_found() {
     );
     assert_eq!(
         result.pointer("/follow_up_error/message"),
-        Some(&serde_json::json!("No Ployz release 9.9.9.")),
+        Some(&serde_json::json!("No Ployz release 1.99.99.")),
         "{result}"
     );
     rpc.abort();

@@ -45,7 +45,10 @@ fn machine_record_is_created_once_and_reopened_with_private_permissions() {
     );
     drop(created);
 
-    let reopened = LocalMachineStore::open(&dir.0).unwrap();
+    let links = tempfile::tempdir().unwrap();
+    let link = links.path().join("disk");
+    std::os::unix::fs::symlink(&dir.0, &link).unwrap();
+    let reopened = LocalMachineStore::open(&link).unwrap();
     assert_eq!(reopened.record().id(), machine_id);
     assert_eq!(reopened.record().phase(), LocalMachinePhase::Uninitialized);
 }
@@ -253,7 +256,7 @@ async fn record_written_by_a_later_daemon_reopens_with_every_known_value() {
     let path = dir.0.join("machine.json");
     let mut persisted: serde_json::Value =
         serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    for pointer in ["/body/machine", ""] {
+    for pointer in ["/body_v1/machine", ""] {
         persisted
             .pointer_mut(pointer)
             .and_then(serde_json::Value::as_object_mut)
@@ -388,30 +391,31 @@ async fn reopening_a_participating_machine_refreshes_runtime_metadata() {
 
     let path = dir.0.join("machine.json");
     let mut stale: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    *stale.pointer_mut("/body/machine/runtime").unwrap() = serde_json::to_value(MachineRuntime {
-        daemon_version: "stale".into(),
-        docker_version: "stale".into(),
-        hostname: "stale".into(),
-        architecture: "stale".into(),
-        os_pretty_name: "stale".into(),
-        kernel_version: "stale".into(),
-        memory_total_bytes: None,
-        building: None,
-        legacy_running_builds: 0,
-        sealing: None,
-        store_filesystem: None,
-        store_syncs_commits: None,
-        capabilities: Default::default(),
-        device_enforcement: None,
-        management_identity: None,
-        leaving: false,
-        storage: None,
-        docker_disk_flags: None,
-        legacy_docker_disk: None,
-        health: None,
-        host_posture: None,
-    })
-    .unwrap();
+    *stale.pointer_mut("/body_v1/machine/runtime").unwrap() =
+        serde_json::to_value(MachineRuntime {
+            daemon_version: "stale".into(),
+            docker_version: "stale".into(),
+            hostname: "stale".into(),
+            architecture: "stale".into(),
+            os_pretty_name: "stale".into(),
+            kernel_version: "stale".into(),
+            memory_total_bytes: None,
+            building: None,
+            legacy_running_builds: 0,
+            sealing: None,
+            store_filesystem: None,
+            store_syncs_commits: None,
+            capabilities: Default::default(),
+            device_enforcement: None,
+            management_identity: None,
+            leaving: false,
+            storage: None,
+            docker_disk_flags: None,
+            legacy_docker_disk: None,
+            health: None,
+            host_posture: None,
+        })
+        .unwrap();
     fs::write(&path, serde_json::to_vec_pretty(&stale).unwrap()).unwrap();
 
     let reopened = LocalMachineStore::open(&dir.0).unwrap();
@@ -833,8 +837,11 @@ fn a_record_kept_aside_takes_no_restart_down_and_is_kept_once() {
 fn a_second_interrupted_write_is_kept_beside_the_first() {
     let dir = TestDir::new("ployzd-state");
     fs::create_dir_all(&dir.0).unwrap();
-    fs::write(dir.0.join(".machine.json.tmp.kept-1"), b"notes").unwrap();
-    fs::write(dir.0.join(".machine.json.tmp"), b"other notes").unwrap();
+    let written = new_record();
+    let first = written.get(..written.len() / 2).unwrap();
+    let second = written.get(..written.len() / 3).unwrap();
+    fs::write(dir.0.join(".machine.json.tmp.kept-1"), first).unwrap();
+    fs::write(dir.0.join(".machine.json.tmp"), second).unwrap();
 
     drop(LocalMachineStore::open(&dir.0).unwrap());
 
@@ -842,30 +849,74 @@ fn a_second_interrupted_write_is_kept_beside_the_first() {
     assert_eq!(
         kept_records(&dir.0),
         [
-            (".machine.json.tmp.kept-1".to_owned(), b"notes".to_vec()),
-            (
-                ".machine.json.tmp.kept-2".to_owned(),
-                b"other notes".to_vec()
-            ),
+            (".machine.json.tmp.kept-1".to_owned(), first.to_vec()),
+            (".machine.json.tmp.kept-2".to_owned(), second.to_vec()),
         ]
     );
 }
 
 #[test]
+fn incompatible_records_are_never_claimed_or_moved_aside() {
+    let v1 = String::from_utf8(new_record()).unwrap();
+    let old = v1.replacen("body_v1", "body", 1);
+    let unknown = v1.replacen("body_v1", "body_v2", 1);
+    let hybrid = v1.replacen('{', r#"{"body":{"phase":"uninitialized"},"#, 1);
+    let malformed = v1.replace("uninitialized", "private-text");
+    for name in ["machine.json", ".machine.json.tmp"] {
+        for bytes in [
+            &old,
+            old.get(..old.len() / 2).unwrap(),
+            &unknown,
+            &hybrid,
+            &malformed,
+            "notes",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            let Err(error) = LocalMachineStore::open(dir.path()) else {
+                panic!("claimed {name}")
+            };
+            assert!(!error.to_string().contains("private-text"));
+            assert_eq!(fs::read_to_string(path).unwrap(), bytes);
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+    }
+}
+
+#[test]
+fn the_record_and_setup_directory_must_not_be_symlinks() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = root.path().join("outside");
+    fs::write(&outside, new_record()).unwrap();
+    for name in [
+        "machine.json",
+        ".machine.json.tmp",
+        "prepare",
+        ".ployzd.lock",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join(name);
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert!(LocalMachineStore::open(dir.path()).is_err());
+        assert_eq!(fs::read_link(link).unwrap(), outside);
+    }
+}
+
+#[test]
 fn interrupted_initial_write_is_recovered_and_kept_aside() {
     let written = new_record();
-    let cut = written.get(..written.len() / 2).unwrap();
-    assert_eq!(open_with_staged(cut).as_deref(), Some(cut));
+    for len in [1, 7, written.len() / 2, written.len() - 2] {
+        let cut = written.get(..len).unwrap();
+        assert!(open_with_staged(cut).as_deref() == Some(cut));
+    }
 }
 
 #[test]
 fn a_new_record_staged_whole_is_cleared() {
-    assert_eq!(open_with_staged(&new_record()), None);
-}
-
-#[test]
-fn a_staged_record_holding_what_ployz_never_writes_is_kept_aside() {
-    assert_eq!(open_with_staged(b"notes").as_deref(), Some(&b"notes"[..]));
+    let written = new_record();
+    assert_eq!(open_with_staged(&written), None);
+    assert_eq!(open_with_staged(written.strip_suffix(b"\n").unwrap()), None);
 }
 
 #[test]
@@ -939,7 +990,7 @@ fn opening_joining_without_a_machine_or_key_fails() {
     fs::write(
         dir.0.join("machine.json"),
         serde_json::to_vec(&serde_json::json!({
-            "body": {
+            "body_v1": {
                 "phase": "joining",
                 "bootstrap": [],
                 "min_store_version": { "actor": 1 }
@@ -961,7 +1012,7 @@ fn opening_joining_without_a_machine_or_key_fails() {
     fs::write(
         dir.0.join("machine.json"),
         serde_json::to_vec(&serde_json::json!({
-            "body": {
+            "body_v1": {
                 "phase": "joining",
                 "machine": assigned,
                 "bootstrap": [],
@@ -981,7 +1032,7 @@ fn uninitialized_cannot_persist_a_machine() {
     assert!(store.record().machine().is_none());
     let persisted: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.0.join("machine.json")).unwrap()).unwrap();
-    let body = persisted.get("body").expect("persisted body");
+    let body = persisted.get("body_v1").expect("persisted body");
     assert_eq!(
         body.get("phase").and_then(serde_json::Value::as_str),
         Some("uninitialized")
@@ -1060,14 +1111,14 @@ fn legal_bodies_round_trip() {
         .unwrap(),
     ];
     let founder = serde_json::to_value(&records[2]).unwrap();
-    let founder = founder.get("body").unwrap().as_object().unwrap();
+    let founder = founder.get("body_v1").unwrap().as_object().unwrap();
     assert_eq!(
         founder.get("origin").and_then(serde_json::Value::as_str),
         Some("founder")
     );
     assert!(founder.get("bootstrap").is_none());
     let join = serde_json::to_value(&records[3]).unwrap();
-    let join = join.get("body").unwrap().as_object().unwrap();
+    let join = join.get("body_v1").unwrap().as_object().unwrap();
     assert_eq!(
         join.get("origin").and_then(serde_json::Value::as_str),
         Some("join")
@@ -1098,7 +1149,7 @@ fn pre_616_participating_authority_shape_is_not_migrated() {
     )
     .unwrap();
     let mut legacy = serde_json::to_value(record).unwrap();
-    let body = legacy.get_mut("body").unwrap().as_object_mut().unwrap();
+    let body = legacy.get_mut("body_v1").unwrap().as_object_mut().unwrap();
     body.remove("origin");
     body.insert("founding_cluster".into(), serde_json::Value::Null);
 
@@ -1132,25 +1183,29 @@ fn local_record_decoding_rejects_incoherent_identity_and_empty_join_payloads() {
         WireGuardPrivateKey::generate().public_key(),
     );
     let valid = serde_json::json!({
-        "body": { "phase": "joining", "machine": machine, "bootstrap": [peer] },
+        "body_v1": { "phase": "joining", "machine": machine, "bootstrap": [peer] },
         "wireguard_private_key": key,
         "management_secret": ManagementSecret::generate(),
         "management_clients": {},
+        "pinned_addresses": {"public_ip":false,"advertised_endpoints":false},
     });
     assert!(serde_json::from_value::<LocalMachineRecord>(valid.clone()).is_ok());
     for (path, value) in [
         (
-            "/body/machine/public_key",
+            "/body_v1/machine/public_key",
             serde_json::to_value(WireGuardPrivateKey::generate().public_key()).unwrap(),
         ),
-        ("/body/machine/advertised_endpoints", serde_json::json!([])),
-        ("/body/bootstrap", serde_json::json!([])),
+        (
+            "/body_v1/machine/advertised_endpoints",
+            serde_json::json!([]),
+        ),
+        ("/body_v1/bootstrap", serde_json::json!([])),
     ] {
         let mut malformed = valid.clone();
         *malformed.pointer_mut(path).unwrap() = value;
         for phase in ["joining", "participating", "resetting"] {
             let mut record = malformed.clone();
-            let body = record.get_mut("body").unwrap();
+            let body = record.get_mut("body_v1").unwrap();
             if phase == "participating" {
                 *body.get_mut("phase").unwrap() = serde_json::json!(phase);
                 body.as_object_mut()
@@ -1365,7 +1420,7 @@ async fn a_founding_keeps_what_granted_it_across_reopens() {
         let mut persisted: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let kept = persisted
-            .pointer_mut("/body/cluster")
+            .pointer_mut("/body_v1/cluster")
             .and_then(serde_json::Value::as_object_mut)
             .unwrap()
             .remove("grant");

@@ -25,8 +25,7 @@ use std::{
 
 use hyper_util::rt::TokioIo;
 use ployz_core::{
-    CodecError, FramingError, MachineId, MachineTarget, Retry, RoutingMetadataError, RpcError,
-    RpcErrorCode, apply_one_target,
+    CodecError, MachineId, MachineTarget, Retry, RpcError, RpcErrorCode, apply_one_target,
 };
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -836,7 +835,6 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
         | ConnectError::MissingMachineDetails
         | ConnectError::SshClientMissing
         | ConnectError::SshProbe { .. }
-        | ConnectError::Routing(_)
         | ConnectError::Join(_)
         | ConnectError::ProxyUnsupported(_)
         | ConnectError::UnsupportedNetwork(_)
@@ -846,7 +844,6 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
         | ConnectError::Path { .. }
         | ConnectError::AllFailed { .. }
         | ConnectError::Codec(_)
-        | ConnectError::Framing(_)
         | ConnectError::Value(_)) => error_chain::rpc_error(RpcErrorCode::Internal, &error),
     }
 }
@@ -1108,8 +1105,6 @@ pub enum ConnectError {
         status: std::process::ExitStatus,
         failure: SshFailure,
     },
-    #[error("Machine RPC routing metadata is invalid.")]
-    Routing(#[from] RoutingMetadataError),
     #[error("The connection task failed.")]
     Join(#[from] tokio::task::JoinError),
     #[error("proxy dialing is unsupported over {0}")]
@@ -1147,8 +1142,6 @@ pub enum ConnectError {
     /// The daemon's own error, kept as the source so the causes it sent stay in the chain.
     #[error("{0}")]
     Remote(#[source] RpcError),
-    #[error("Machine RPC framing failed.")]
-    Framing(#[from] FramingError),
     #[error("Machine RPC identity failed.")]
     Value(#[from] ployz_core::ValueError),
 }
@@ -1187,10 +1180,8 @@ impl Coded for ConnectError {
             | ConnectError::MissingMachineDetails
             | ConnectError::SshClientMissing
             | ConnectError::SshProbe { .. }
-            | ConnectError::Routing(_)
             | ConnectError::Path { .. }
-            | ConnectError::AllFailed { last: None, .. }
-            | ConnectError::Framing(_) => RpcErrorCode::Unavailable,
+            | ConnectError::AllFailed { last: None, .. } => RpcErrorCode::Unavailable,
         }
     }
 
@@ -1379,10 +1370,8 @@ impl ConnectError {
             | Self::OlderMachine
             | Self::ClientCleared
             | Self::TunnelNeedsFull
-            | Self::Routing(_)
             | Self::Codec(_)
             | Self::Remote(_)
-            | Self::Framing(_)
             | Self::Value(_) => none,
         }
     }

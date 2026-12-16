@@ -11,7 +11,7 @@ fn bytes(byte: u8) -> Value {
 /// Every field set to a value other than its default, as today's daemon writes it.
 fn golden() -> Value {
     json!({
-        "body": {"phase": "uninitialized", "id": "a".repeat(32)},
+        "body_v1": {"phase": "uninitialized", "id": "a".repeat(32)},
         "wireguard_private_key": bytes(7),
         "management_secret": bytes(9),
         "management_clients": {"cloud": {"state": "active", "accepted": bytes(1)}},
@@ -19,7 +19,6 @@ fn golden() -> Value {
         "selected_endpoints": {"b".repeat(32): "192.0.2.4:51820"},
         "pinned_addresses": {"public_ip": true, "advertised_endpoints": true},
         "push_target": "https://cloud.example/push",
-        "device_slots_vetted": false,
         "device_enforcement": true,
         "trusted_machines": [{
             "id": "c".repeat(32),
@@ -63,10 +62,9 @@ fn populated() -> LocalMachineRecord {
 /// What a record born today holds apart from the identity, key and secret it is given.
 fn born_defaults(body: Value) -> Value {
     json!({
-        "body": body,
+        "body_v1": body,
         "management_clients": {},
         "pinned_addresses": {"public_ip": false, "advertised_endpoints": false},
-        "device_slots_vetted": true,
         "device_enforcement": false,
         "trusted_machines": [],
         "membership_cluster": null,
@@ -116,14 +114,14 @@ const PEER: &str = concat!(
     r#""build_concurrency":null}"#,
 );
 
-/// A record's bytes as the daemon serializes them: `body`, then the keys and the defaults
+/// A record's bytes as the daemon serializes them: `body_v1`, then the keys and the defaults
 /// a record born today holds.
 fn record_text(body: &str) -> String {
     format!(
         concat!(
-            r#"{{"body":{body},"wireguard_private_key":{private},"management_secret":{secret},"#,
+            r#"{{"body_v1":{body},"wireguard_private_key":{private},"management_secret":{secret},"#,
             r#""management_clients":{{}},"pinned_addresses":{{"public_ip":false,"advertised_endpoints":false}},"#,
-            r#""device_slots_vetted":true,"device_enforcement":false,"trusted_machines":[],"#,
+            r#""device_enforcement":false,"trusted_machines":[],"#,
             r#""membership_cluster":null,"enrollment":null}}"#,
         ),
         body = body,
@@ -163,6 +161,11 @@ fn phase_bodies() -> Vec<(String, String)> {
 fn a_record_in_each_phase_reads_and_writes_back_byte_for_byte() {
     for (name, body) in phase_bodies() {
         let text = record_text(&body);
+        let legacy = text.replacen("body_v1", "body", 1);
+        assert!(
+            serde_json::from_str::<LocalMachineRecord>(&legacy).is_err(),
+            "{name}"
+        );
         let record: LocalMachineRecord = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_string(&record).unwrap(), text, "{name}");
     }
@@ -281,7 +284,6 @@ fn resetting_keeps_every_field_but_the_body() {
         selected_endpoints,
         pinned_addresses,
         push_target,
-        device_slots_vetted,
         filters_peers,
         trusted_machines,
         passkeys,
@@ -302,7 +304,6 @@ fn resetting_keeps_every_field_but_the_body() {
         selected_endpoints: kept_endpoints,
         pinned_addresses: kept_pins,
         push_target: kept_push_target,
-        device_slots_vetted: kept_vetted,
         filters_peers: kept_filter,
         trusted_machines: kept_trusted,
         passkeys: kept_passkeys,
@@ -327,7 +328,6 @@ fn resetting_keeps_every_field_but_the_body() {
     assert_eq!(kept_endpoints, selected_endpoints);
     assert_eq!(kept_pins, pinned_addresses);
     assert_eq!(kept_push_target, push_target);
-    assert_eq!(kept_vetted, device_slots_vetted);
     assert_eq!(kept_filter, filters_peers);
     assert_eq!(kept_trusted, trusted_machines);
     assert_eq!(kept_passkeys, passkeys);

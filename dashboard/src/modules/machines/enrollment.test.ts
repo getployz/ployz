@@ -32,7 +32,7 @@ describe("versioned enrollment identity", () => {
       accepts_ingress: false,
     };
     const identity = Schema.decodeUnknownSync(enrollmentIdentitySchema)({
-      protocolVersion: 1,
+      protocolVersion: 2,
       machineId: Schema.decodeUnknownSync(rustMachineIdSchema)("c".repeat(32)),
       name: "builder",
       publicKey: display,
@@ -45,9 +45,9 @@ describe("versioned enrollment identity", () => {
     );
   });
 
-  it("requires protocol version 1 and a rust Machine identity", () => {
+  it("requires protocol version 2 and a rust Machine identity", () => {
     const valid = {
-      protocolVersion: 1,
+      protocolVersion: 2,
       machineId: Schema.decodeUnknownSync(rustMachineIdSchema)("c".repeat(32)),
       initialPolicy: {
         labels: {},
@@ -67,7 +67,7 @@ describe("versioned enrollment identity", () => {
       Option.isNone(
         Schema.decodeUnknownOption(enrollmentIdentitySchema)({
           ...valid,
-          protocolVersion: 2,
+          protocolVersion: 1,
         }),
       ),
     ).toBe(true);
@@ -83,7 +83,7 @@ describe("versioned enrollment identity", () => {
 
   it.each([null, "203.0.113.10"])("maps enrollment public IP %s without Cloud allocation", (publicIp) => {
     const request = registerRequestFromEnrollmentIdentity({
-      protocolVersion: 1,
+      protocolVersion: 2,
       machineId: Schema.decodeUnknownSync(rustMachineIdSchema)("c".repeat(32)),
       initialPolicy: {
         labels: {},
@@ -105,7 +105,7 @@ describe("versioned enrollment identity", () => {
 
   it("accepts a joiner's capability claim but leaves it out of the saved assignment's request", () => {
     const identity = {
-      protocolVersion: 1,
+      protocolVersion: 2,
       machineId,
       initialPolicy: { labels: {}, accepts_builds: true, accepts_services: true, accepts_ingress: true },
       name: "node-1",

@@ -200,7 +200,7 @@ pub enum LocalMachinePrior {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "LocalMachineRecordWire")]
 pub struct LocalMachineRecord {
-    /// Phase-tagged lifecycle body.
+    #[serde(rename = "body_v1")]
     body: LocalMachineBody,
     /// WireGuard private key; required in every phase.
     pub wireguard_private_key: WireGuardPrivateKey,
@@ -213,15 +213,10 @@ pub struct LocalMachineRecord {
     pub wireguard_mtu: Option<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub selected_endpoints: BTreeMap<MachineId, SelectedEndpoint>,
-    /// Always written, so only a record from 0.3.0-beta.7 or earlier lacks it.
     pinned_addresses: PinnedAddresses,
     /// Where the observe process pushes crash events. Absent means buffer only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     push_target: Option<Url>,
-    /// Whether every live `device-` slot was written through Device approval. Absent on
-    /// records from before Devices were Full-only, when any client could name one.
-    #[serde(default)]
-    device_slots_vetted: bool,
     /// Whether only trusted Members peer here. Every enrollment sets it. Written under its
     /// old name, so an older daemon that reads this record enforces too.
     #[serde(default, rename = "device_enforcement")]
@@ -415,7 +410,7 @@ impl LocalMachineRecord {
     /// Whether this disk enrolled: it joins or participates, or names the enrollment it
     /// took, also while resetting.
     #[must_use]
-    pub(crate) fn enrolled(&self) -> bool {
+    pub fn enrolled(&self) -> bool {
         self.enrollment.is_some()
             || matches!(
                 self.body.live(),
@@ -797,7 +792,6 @@ impl LocalMachineRecord {
             selected_endpoints: BTreeMap::new(),
             pinned_addresses: PinnedAddresses::default(),
             push_target: None,
-            device_slots_vetted: true,
             filters_peers: false,
             trusted_machines: Vec::new(),
             passkeys: Vec::new(),
@@ -817,8 +811,6 @@ impl LocalMachineRecord {
             && *self
                 == Self {
                     management_secret: self.management_secret.clone(),
-                    // Releases before Devices were Full-only wrote it unset.
-                    device_slots_vetted: self.device_slots_vetted,
                     ..Self::fresh(self.body.clone(), self.wireguard_private_key.clone())
                 }
     }

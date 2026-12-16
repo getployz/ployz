@@ -15,7 +15,7 @@ use crate::coded::Coded;
 pub use ployz_core::EnrollStage;
 
 const DEFAULT_RETRY_AFTER: u64 = 2;
-const PROTOCOL_VERSION: u8 = 1;
+const PROTOCOL_VERSION: u8 = 2;
 const RECOVERY_SUPPORT: u8 = 1;
 /// How long an enroll request waits for Cloud's answer. Cloud reads its database
 /// unbounded, then may spend 10s reaching the Cluster, so the client's 15s default
@@ -2490,7 +2490,7 @@ mod tests {
             Default::default(),
         );
         let json = serde_json::to_value(&identity).unwrap();
-        assert_eq!(json.get("protocolVersion"), Some(&serde_json::json!(1)));
+        assert_eq!(json.get("protocolVersion"), Some(&serde_json::json!(2)));
         assert_eq!(
             json.get("publicKey"),
             Some(&serde_json::json!(

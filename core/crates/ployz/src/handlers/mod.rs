@@ -1440,23 +1440,23 @@ mod tests {
     }
 
     #[test]
-    fn retired_daemon_channels_are_rejected() {
-        for channel in ["latest", "nightly"] {
-            let error = command()
-                .try_get_matches_from([
-                    "ployz",
-                    "server",
-                    "add",
-                    "root@example.com",
-                    "--version",
-                    channel,
-                ])
-                .unwrap_err();
-            assert_eq!(
-                error.kind(),
-                clap::error::ErrorKind::ValueValidation,
-                "{channel}"
-            );
+    fn install_and_upgrade_reject_retired_channels_and_other_release_lines() {
+        for release in ["latest", "nightly", "0.4.0", "2.0.0-beta.1"] {
+            for args in [
+                &["add", "root@example.com", "--version", release][..],
+                &["upgrade", release, "web-1"],
+            ] {
+                let error = command()
+                    .try_get_matches_from(
+                        ["ployz", "server"].into_iter().chain(args.iter().copied()),
+                    )
+                    .unwrap_err();
+                assert_eq!(
+                    error.kind(),
+                    clap::error::ErrorKind::ValueValidation,
+                    "{args:?}"
+                );
+            }
         }
     }
 }

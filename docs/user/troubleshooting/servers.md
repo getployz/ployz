@@ -711,7 +711,9 @@ Upgrades and installs still run while storage is degraded.
 
 ## A command says a server is down
 
-`ployz ps`, `ployz server ls`, `ployz metrics` and `ployz logs` print
+`ployz server ls` lists a down server and exits 0 if the list is complete.
+
+`ployz ps`, `ployz metrics` and `ployz logs` print
 `! web-2 is down. If it's gone: ployz server forget web-2` for a server the
 others have stopped hearing from, and exit 3 because the answer is incomplete. With `--json`,
 the server is listed under `omitted` with `"reason": "down"`. A server that is up but didn't

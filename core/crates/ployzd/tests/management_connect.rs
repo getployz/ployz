@@ -451,12 +451,9 @@ async fn a_management_proof_admits_only_the_connection_it_was_made_on() {
         .unwrap()
         .capability
         .unwrap();
+    let client = SecretKey::from_bytes(capability.client_secret()).public();
     local
-        .activate_management_client(ClientKey::from_bytes(
-            *SecretKey::from_bytes(capability.client_secret())
-                .public()
-                .as_bytes(),
-        ))
+        .activate_management_client(ClientKey::from_bytes(*client.as_bytes()))
         .await
         .unwrap();
     let endpoint = management::bind(
@@ -486,9 +483,20 @@ async fn a_management_proof_admits_only_the_connection_it_was_made_on() {
         .connect(machine.clone(), MANAGEMENT_ALPN)
         .await
         .unwrap();
-    let proof = ployz_connect::connect::management_proof(&original, &capability)
-        .unwrap()
-        .to_bytes();
+    let proof = ployz_connect::connect::management_proof(&original, &capability).unwrap();
+
+    let label = b"ployz management client proof v1";
+    let mut exporter = [0; 32];
+    original
+        .export_keying_material(&mut exporter, label, &[])
+        .unwrap();
+    client
+        .verify(
+            &[label.as_slice(), &exporter].concat(),
+            &iroh::Signature::from_bytes(proof.last_chunk().unwrap()),
+        )
+        .expect("the client signs the released label and this connection's exporter");
+
     let replayed = eavesdropper
         .connect(machine, MANAGEMENT_ALPN)
         .await
@@ -1079,7 +1087,7 @@ async fn v0_3_4_tunnel(
     let connection = client.connect(machine.clone(), TUNNEL_ALPN).await.unwrap();
     let (mut send, mut recv) = connection.open_bi().await.unwrap();
     let proof = ployz_connect::connect::management_proof(&connection, capability).unwrap();
-    send.write_all(&proof.to_bytes()).await.unwrap();
+    send.write_all(&proof).await.unwrap();
     send.write_u8(u8::try_from(target.len()).unwrap())
         .await
         .unwrap();
@@ -1275,6 +1283,7 @@ async fn contract() {
     config.save_management_capability(&capability).unwrap();
     let activated = connector.connect(&connection(&capability)).await.unwrap();
     let activated_connection = observed.recv().await.unwrap();
+    incompatible_calls_keep_the_saved_key(activated.clone(), &local).await;
     activate(activated.clone()).await;
     assert_eq!(
         local.record().accepted_client(&cloud()),
@@ -1310,9 +1319,7 @@ async fn contract() {
     // A proof that arrives after rotation is judged by the record it arrives under.
     let (mut send, _recv) = waiting.open_bi().await.unwrap();
     send.write_all(
-        &ployz_connect::connect::management_proof(&waiting, &delayed_capability)
-            .unwrap()
-            .to_bytes(),
+        &ployz_connect::connect::management_proof(&waiting, &delayed_capability).unwrap(),
     )
     .await
     .unwrap();
@@ -2135,6 +2142,75 @@ async fn rotate(channel: Channel) -> ManagementCapability {
         .unwrap()
         .capability
         .unwrap()
+}
+
+async fn incompatible_calls_keep_the_saved_key(channel: Channel, local: &LocalMachine) {
+    let previous = local.record().accepted_client(&cloud());
+    let mut write = tonic::Request::new(
+        op::SetManagementClient::into_request(SetManagementClientRequest::Set { label: cloud() })
+            .encode()
+            .unwrap(),
+    );
+    write
+        .metadata_mut()
+        .insert("machines", "*".parse().unwrap());
+    let error = MachineRpcClient::new(channel.clone())
+        .set_management_client(write)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+    assert_eq!(local.record().accepted_client(&cloud()), previous);
+
+    let upgrade = OpaquePayload::from_json(&serde_json::json!({
+        "protocol_major": 1,
+        "command": "request_machine_upgrade",
+        "payload": {"attempt_id": "a".repeat(32), "release": "1.2.3", "extra": true},
+        "future_metadata": true,
+    }))
+    .unwrap();
+    let mut grpc = tonic::client::Grpc::new(channel.clone());
+    for path in [
+        "/ployz.rpc.v2.MachineRpc/Unknown",
+        "/ployz.rpc.v1.MachineRpc/RequestMachineUpgrade",
+    ] {
+        grpc.ready().await.unwrap();
+        let error = grpc
+            .unary(
+                tonic::Request::new(upgrade.clone()),
+                http::uri::PathAndQuery::from_static(path),
+                tonic::codec::ProstCodec::<OpaquePayload, OpaquePayload>::default(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), tonic::Code::Unimplemented);
+        assert_eq!(local.record().accepted_client(&cloud()), previous);
+        if path.starts_with("/ployz.rpc.v1.") {
+            assert!(error.message().contains(env!("CARGO_PKG_VERSION")));
+            assert!(!error.details().is_empty());
+        }
+    }
+
+    let error = MachineRpcClient::new(channel.clone())
+        .request_machine_upgrade(
+            op::Inspect::into_request(ployz_core::InspectRequest::default())
+                .encode()
+                .unwrap(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+    assert_eq!(local.record().accepted_client(&cloud()), previous);
+
+    let error = MachineRpcClient::new(channel)
+        .request_machine_upgrade(upgrade)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
+    assert!(
+        error.message().contains("unsupported protocol major 1"),
+        "{error}"
+    );
+    assert_eq!(local.record().accepted_client(&cloud()), previous);
 }
 
 async fn activate(channel: Channel) {

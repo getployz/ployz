@@ -205,7 +205,7 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
         })
         .into_iter()
         .flatten();
-    behind_the_cluster(env!("CARGO_PKG_VERSION"), releases)?;
+    check_install_version(env!("CARGO_PKG_VERSION"), releases)?;
     let founds_over_ssh = founds && matches.get_one::<String>("destination").is_some();
     let passkeys = if founds_over_ssh {
         let account = runtime.block_on(passkey::yours(
@@ -641,20 +641,25 @@ async fn paste(
     wait_joined(out, acting, &minted.id, another).await
 }
 
-/// A Server added from here runs this CLI's release, so a CLI older than the newest Server
-/// would add one behind the rest: refused. A release that isn't a published version, or
-/// a Cluster Cloud couldn't read, refuses nothing.
-fn behind_the_cluster(cli: &str, releases: impl Iterator<Item = String>) -> Result<(), Error> {
+fn check_install_version(cli: &str, releases: impl Iterator<Item = String>) -> Result<(), Error> {
     let Ok(cli) = MachineVersion::parse(cli) else {
         return Ok(());
     };
-    let Some(newest) = releases
-        .filter_map(|release| MachineVersion::parse(release).ok())
-        .max()
-        .filter(|newest| *newest > cli)
-    else {
+    let mut newest = cli.clone();
+    for server in releases.filter_map(|release| MachineVersion::parse(release).ok()) {
+        if server.line() != cli.line() {
+            return Err(Error::coded(
+                RpcErrorCode::Unsupported,
+                format!(
+                    "This Cluster includes a Server running Ployz {server}. Use a CLI from its release line or start a fresh Cluster."
+                ),
+            ));
+        }
+        newest = newest.max(server);
+    }
+    if newest == cli {
         return Ok(());
-    };
+    }
     let update = format!("curl -fsSL {INSTALLER_URL} | sh");
     Err(Error::coded(
         RpcErrorCode::Unsupported,
@@ -914,7 +919,7 @@ mod tests {
                 .into_iter()
         };
         let refused =
-            behind_the_cluster("0.4.0-beta.3", releases(&["0.4.0-beta.3", "0.4.0-beta.10"]))
+            check_install_version("0.4.0-beta.3", releases(&["0.4.0-beta.3", "0.4.0-beta.10"]))
                 .unwrap_err()
                 .report();
         assert!(
@@ -924,18 +929,20 @@ mod tests {
             "{}",
             refused.message
         );
+        let mixed = check_install_version("1.0.0", releases(&["0.4.0", "1.0.0"])).unwrap_err();
+        assert_eq!(mixed.report().code, RpcErrorCode::Unsupported);
         for allowed in [
             &["0.4.0-beta.3"][..],
-            &["0.3.19", "0.4.0-beta.2"],
+            &["0.4.0-beta.1", "0.4.0-beta.2"],
             &["dev", ""],
             &[],
         ] {
             assert!(
-                behind_the_cluster("0.4.0-beta.3", releases(allowed)).is_ok(),
+                check_install_version("0.4.0-beta.3", releases(allowed)).is_ok(),
                 "{allowed:?}"
             );
         }
-        assert!(behind_the_cluster("dev", releases(&["9.9.9"])).is_ok());
+        assert!(check_install_version("dev", releases(&["9.9.9"])).is_ok());
     }
 
     fn device_line() -> ployz_core::first_key::LineKey {
@@ -1011,7 +1018,7 @@ mod tests {
             "--cluster-name",
             "acme",
             "--version",
-            "0.3.0",
+            "1.3.0",
             "--reset",
             "--yes",
             "--ingress-closed",
@@ -1125,7 +1132,7 @@ mod tests {
                 &["--storage", "zfs:/dev/disk/by-id/virtio data"],
                 &["--storage", "zfs:/dev/disk/by-id/virtio data"],
             ),
-            (&["--version", "0.3.0"], &["--version", "0.3.0"]),
+            (&["--version", "1.3.0"], &["--version", "1.3.0"]),
             (&["--cluster-name", "acme"], &["--cluster-name", "acme"]),
             (
                 &["--ingress-closed", "--yes", "--reset"],
@@ -1157,7 +1164,7 @@ mod tests {
                 "--ingress-closed",
                 "--yes",
                 "--version",
-                "0.3.0",
+                "1.3.0",
                 "--label-add",
                 "k=a b",
                 "--storage",
@@ -1167,7 +1174,7 @@ mod tests {
             ])
             .unwrap(),
             format!(
-                "curl -fsSL https://ployz.sh/ | sh -s -- {version} && sudo --preserve-env=PLOYZ_ENROLL_TOKEN ployz server add --key {} --name web-1 --storage 'zfs:/dev/x y' --label-add 'k=a b' --version 0.3.0 --yes --ingress-closed",
+                "curl -fsSL https://ployz.sh/ | sh -s -- {version} && sudo --preserve-env=PLOYZ_ENROLL_TOKEN ployz server add --key {} --name web-1 --storage 'zfs:/dev/x y' --label-add 'k=a b' --version 1.3.0 --yes --ingress-closed",
                 device_line()
             )
         );
@@ -1260,7 +1267,7 @@ mod tests {
                 "--network",
                 "10.9.0.0/16",
                 "--version",
-                "0.3.0",
+                "1.3.0",
             ],
             &[
                 "--token-stdin",
@@ -1305,7 +1312,7 @@ mod tests {
     fn an_environment_sourced_version_is_pasted_and_a_default_is_not() {
         const CHILD: &str = "PLOYZ_PIN_ENV_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            for (version, pasted_flag) in [(Some("9.9.9"), true), (None, false)] {
+            for (version, pasted_flag) in [(Some("1.9.9"), true), (None, false)] {
                 let mut child = std::process::Command::new(std::env::current_exe().unwrap());
                 child
                     .args([
@@ -1331,7 +1338,7 @@ mod tests {
         }
         let shape = shaped(&[]).unwrap();
         if std::env::var(CHILD).unwrap() == "given" {
-            assert_eq!(shape, ["--version", "9.9.9"]);
+            assert_eq!(shape, ["--version", "1.9.9"]);
         } else {
             assert!(shape.is_empty(), "{shape:?}");
         }

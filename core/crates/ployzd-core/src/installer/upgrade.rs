@@ -24,6 +24,8 @@ const LAUNCH_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Error)]
 pub enum Error {
+    #[error(transparent)]
+    MachineState(#[from] crate::machine::StoreError),
     /// No receipt exists for the requested attempt.
     #[error("no Machine upgrade attempt was found")]
     NotFound,
@@ -99,6 +101,7 @@ pub(crate) async fn replay(
     data_dir: &Path,
     run_dir: &Path,
 ) -> Result<Option<MachineUpgradeAttempt>, Error> {
+    super::release::check_request(&request.release).map_err(Error::Resolve)?;
     let Some(stored) = read_optional(data_dir)? else {
         return Ok(None);
     };
@@ -228,6 +231,9 @@ async fn request_locked(
     data_dir: &Path,
     run_dir: &Path,
 ) -> Result<MachineUpgradeAttempt, Error> {
+    let installed = super::release::installed_release(&InstallPaths::system(data_dir, run_dir))
+        .await
+        .map_err(Error::Resolve)?;
     let admission = mutation::MutationGate::new(run_dir, data_dir);
     if let Some(mut stored) = read_optional(data_dir)? {
         if stored.attempt.attempt_id == request.attempt_id {
@@ -246,9 +252,6 @@ async fn request_locked(
     if admission.active()? {
         return Err(Error::Busy);
     }
-    let installed = super::release::installed_release(&InstallPaths::system(data_dir, run_dir))
-        .await
-        .map_err(Error::Resolve)?;
     let target = super::release::resolve_release(
         &request.release,
         &ReleaseSource::Published,
@@ -366,10 +369,16 @@ async fn work(
     let data_dir = paths.layout.data_dir();
     let admission = mutation::MutationGate::new(paths.layout.run_dir(), data_dir);
     let guard = admission.lock_installation()?;
+    crate::machine::LocalMachineStore::check_data_dir(data_dir)?;
     let mut stored = read(data_dir)?;
     if stored.attempt.attempt_id != attempt_id || stored.attempt.is_terminal() {
         return Err(Error::NotActive(attempt_id));
     }
+    super::release::check_request(&stored.requested).map_err(Error::Resolve)?;
+    super::release::check_version(&stored.attempt.target).map_err(Error::Resolve)?;
+    let installed = super::release::installed_release(paths)
+        .await
+        .map_err(Error::Resolve)?;
     let target = stored.attempt.target.clone();
     let mut stage = MachineUpgradeStage::Preparing;
     stored.attempt.outcome = MachineUpgradeOutcome::Running {
@@ -381,6 +390,7 @@ async fn work(
         source,
         paths,
         &guard,
+        installed,
         &target,
         |install_stage| {
             stage = install_stage;

@@ -52,14 +52,11 @@ def resolve(source, commands, core):
     return version
 
 
-# Each published archive and the executables taken from it.
-ARCHIVES = {"ployzd": ["ployzd", "ployz-uninstall"], "ployz": ["ployz"]}
+MANIFEST = Path(__file__).resolve().parents[2] / "crates/ployz-core/release-archives.txt"
 ARCHES = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
 
-def archive_name(name):
-    """The daemon's archive for the Machines, which run Linux on this host's arch, or x86_64 as Boat does when this
-    host isn't Linux; the CLI's for this host."""
+def release_archive(name, version):
     linux = platform.system() == "Linux"
     if name == "ployzd":
         system, arch = "linux", platform.machine() if linux else "x86_64"
@@ -67,7 +64,15 @@ def archive_name(name):
         system, arch = {"Linux": "linux", "Darwin": "macos"}.get(platform.system()), platform.machine()
     if not system or arch not in ARCHES:
         raise RuntimeError(f"No published {name} archive for {platform.system()} {platform.machine()}")
-    return f"{name}_{system}_{ARCHES[arch]}.tar.gz"
+    for line in MANIFEST.read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        product, os_name, machine, archive, members = line.split()
+        if (product, os_name, machine) == (name, system, ARCHES[arch]):
+            if name == "ployzd" and version.startswith("0."):
+                archive = f"ployzd_linux_{machine}.tar.gz"
+            return archive, members.split(",")
+    raise RuntimeError(f"No published {name} archive for {system} {arch}")
 
 
 def acquire(version, commands, artifacts, name="ployzd"):
@@ -84,7 +89,8 @@ def acquire(version, commands, artifacts, name="ployzd"):
             temporary.replace(checksums)
         expected = {line.split()[1]: line.split()[0] for line in checksums.read_text().splitlines()}
         hashes = {}
-        archive = cache / archive_name(name)
+        filename, members = release_archive(name, version)
+        archive = cache / filename
         checksum = expected.get(archive.name)
         if not checksum or not re.fullmatch(r"[0-9a-fA-F]{64}", checksum):
             raise RuntimeError(f"Missing release checksum for {archive.name}")
@@ -95,7 +101,7 @@ def acquire(version, commands, artifacts, name="ployzd"):
                 raise RuntimeError(f"Release checksum mismatch: {archive.name}")
             temporary.replace(archive)
         with tarfile.open(archive) as bundle:
-            for member in ARCHIVES[name]:
+            for member in members:
                 entry = next((entry for entry in bundle.getmembers()
                               if entry.isfile() and Path(entry.name).name == member), None)
                 if entry is None:

@@ -151,27 +151,37 @@ export const insertEnrollmentToken = Effect.fn("MachineEnrollment.insertToken")(
   },
 );
 
-/** How long the dashboard's line waits to read which releases the Servers run before it refuses nothing. */
-const NEWEST_RELEASE_WAIT_MS = 3_000;
+const SERVER_RELEASES_TIMEOUT_MS = 3_000;
 
-/** The newest published release a Server runs, or null when Cloud can't read the Cluster in time. */
-const newestServerRelease = Effect.fn("MachineEnrollment.newestServerRelease")(function* (organizationId: string) {
+const serverReleases = Effect.fn("MachineEnrollment.serverReleases")(function* (organizationId: string) {
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
-  if (opened.status !== "connected") return null;
-  // ListMachines, which an entry too old for runtime rows serves too, so its Servers' releases still count.
-  const { machines } = yield* opened.connected.listMachines().pipe(Effect.timeout(NEWEST_RELEASE_WAIT_MS));
-  return machines
-    .map(({ machine }) => machine.runtime.daemon_version)
+  if (opened.status !== "connected") return [];
+  const { machines } = yield* opened.connected.listMachines().pipe(Effect.timeout(SERVER_RELEASES_TIMEOUT_MS));
+  return machines.map(({ machine }) => machine.runtime.daemon_version);
+}, Effect.scoped, Effect.orElseSucceed(() => []));
+
+function requireSameLine(installs: string, releases: readonly string[]) {
+  const line = releaseLine(installs);
+  const other = releases.find((release) => {
+    const server = releaseLine(release);
+    return server !== null && server !== line;
+  });
+  return other === undefined ? Effect.void : Effect.fail(new Conflict({
+    message: `A Server runs Ployz ${other}, which cannot join the same Cluster as Ployz ${installs}. Use a fresh Cluster for this release line.`,
+    userFacing: true,
+  }));
+}
+
+function checkCluster(snapshot: EnrollmentSnapshot) {
+  return requireSameLine(ployzVersion(), snapshot.machines.map((machine) => machine.runtime.daemon_version));
+}
+
+export const checkInstallVersion = Effect.fn("MachineEnrollment.checkInstallVersion")(function* (organizationId: string, installs: string) {
+  const releases = yield* serverReleases(organizationId);
+  yield* requireSameLine(installs, releases);
+  const newest = releases
     .filter((release) => releaseLine(release) !== null)
     .reduce<string | null>((newest, release) => newest === null || (compareVersions(release, newest) ?? 0) > 0 ? release : newest, null);
-}, Effect.scoped, Effect.orElseSucceed(() => null));
-
-/**
- * The dashboard's line installs the release this Cloud's SDK speaks, so a Cloud older than the newest Server would add
- * one behind the rest: refused, as the CLI refuses a CLI older than the Cluster.
- */
-export const refuseBehindCluster = Effect.fn("MachineEnrollment.refuseBehindCluster")(function* (organizationId: string, installs: string) {
-  const newest = yield* newestServerRelease(organizationId);
   const order = newest === null ? null : compareVersions(installs, newest);
   if (newest === null || order === null || order >= 0) return;
   return yield* new Conflict({
@@ -205,7 +215,7 @@ const issueEnrollmentToken = Effect.fn("MachineEnrollment.issue")(
 export const mintMachineEnrollment = Effect.fn("MachineEnrollment.mint")(
   function* (actor: Actor, input: MintMachineEnrollmentInput) {
     const { organization } = yield* authorizeEnrollmentOrganization(actor, input);
-    yield* refuseBehindCluster(organization.id, ployzVersion());
+    yield* checkInstallVersion(organization.id, ployzVersion());
     const { token, expiresAt, ingressClosed } = yield* issueEnrollmentToken(actor, input, "dashboard");
     return { token, expiresAt: expiresAt.toISOString(), ingressClosed };
   },
@@ -636,6 +646,7 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
       if (observed.kind === "no_connection") return yield* refuse("attempt_replaced");
       if (observed.kind === "unreachable") return yield* unreachable();
       const { session, snapshot } = observed;
+      yield* checkCluster(snapshot);
       const database = yield* Database;
       const assignment = yield* database.transaction(Effect.gen(function* () {
         const { drizzle } = yield* Database;
@@ -734,6 +745,7 @@ const freshnessRead = <A>(read: Effect.Effect<A, PloyzSdkError>) => clusterRead(
 const readCluster = Effect.fn("MachineEnrollment.readCluster")(function* (session: PloyzSession) {
   const details = yield* freshnessRead(session.inspect());
   const snapshot = yield* freshnessRead(session.observeEnrollment());
+  yield* checkCluster(snapshot);
   return { details, snapshot };
 });
 
@@ -965,6 +977,7 @@ export const publishMachineEnrollment = Effect.fn("MachineEnrollment.publishCand
           const [, observed] = yield* Effect.all([reach, observeClusterEnrollment(token.organizationId)], { concurrency: "unbounded" });
           if (observed.kind === "no_connection") return yield* refuse("attempt_replaced");
           if (observed.kind === "unreachable") return yield* notJoinedYet();
+          yield* checkCluster(observed.snapshot);
           if (!joinedOrganizationCluster(observed.snapshot, input.machineId, token.claimedPublicKey)) return yield* notJoinedYet();
           yield* publish(saving);
           return false;

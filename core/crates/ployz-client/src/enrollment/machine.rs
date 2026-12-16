@@ -12,8 +12,8 @@ use std::{
 use ployz_core::{
     AdvertisedEndpoint, EnrollForRecoveryRequest, EnrollRequest, Enrolled, Hint, InspectRequest,
     LeaveRequest, Left, LocalMachinePhase, MACHINE_START_WAIT, Machine, MachineDetails,
-    MachineName, MachineToken, PinnedAddresses, PublicIpDiscovery, RecoverySeed, Rpc, RpcErrorCode,
-    TokenRequest, op,
+    MachineName, MachineToken, MachineVersion, PinnedAddresses, PublicIpDiscovery, RecoverySeed,
+    Rpc, RpcError, RpcErrorCode, TokenRequest, op,
 };
 
 use crate::{
@@ -106,6 +106,30 @@ pub fn pinned(request: &InspectRequest) -> PinnedAddresses {
     )
 }
 
+pub fn require_release_line(release: &str) -> Result<(), RpcError> {
+    let server = MachineVersion::parse(release).map_err(|_| {
+        RpcError::unsupported(
+            "This Server did not report a valid Ployz release. Enrollment stopped.",
+        )
+    })?;
+    if !server.on_current_line() {
+        return Err(RpcError::unsupported(format!(
+            "This Server runs Ployz {server} on another release line. Use its matching CLI or add a fresh Server."
+        )));
+    }
+    Ok(())
+}
+
+pub fn check_cluster<'a>(machines: impl IntoIterator<Item = &'a Machine>) -> Result<(), RpcError> {
+    for machine in machines {
+        let version = &machine.runtime.daemon_version;
+        if !version.is_empty() {
+            require_release_line(version)?;
+        }
+    }
+    Ok(())
+}
+
 /// Inspect a newcomer for the token a Cluster registers it with.
 pub async fn inspect_token(
     client: &mut Client,
@@ -123,6 +147,7 @@ pub async fn inspect_token(
             ),
         )
     })?;
+    require_release_line(&token.runtime.daemon_version)?;
     let token = joining_as_approved(&details, token);
     Ok((details, token))
 }

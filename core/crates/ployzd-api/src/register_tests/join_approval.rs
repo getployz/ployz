@@ -1512,7 +1512,7 @@ async fn a_saved_bootstrap_peer_it_does_not_trust_is_not_offered_after_restart()
         subnet: "10.210.77.0/24".parse().unwrap(),
         ..cluster.admitting.clone()
     };
-    row.pointer_mut("/body/bootstrap")
+    row.pointer_mut("/body_v1/bootstrap")
         .and_then(serde_json::Value::as_array_mut)
         .unwrap()
         .push(serde_json::to_value(&unapproved).unwrap());

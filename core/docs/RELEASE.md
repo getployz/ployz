@@ -113,12 +113,31 @@ Apex and channel URLs must serve these bodies.
 
 ## Machine daemon
 
-`ployzd install` on Linux installs or replaces a Machine daemon. It accepts `--version stable`, `--version beta`, or an exact version. A channel reads the daemon's own line pointer, `ployz.sh/v<major>/<channel>`, and keeps an installed daemon that is newer than the pointer; only an exact version moves a Machine backwards or across lines. Use `--software-only` for ordinary replacement after the Machine has already been prepared. Setup downloads and verifies the CLI release's daemon as a temporary bootstrap, then that daemon installs the selected Machine release through this interface.
+The unpublished `1.0.0-beta.1` trial is for fresh clusters only. Keep it off
+published channels. A 1.x Machine requires `body_v1` in `machine.json`.
+A 0.x daemon requires `body`. Neither release converts the other record.
+On a Linux Server the bootstrap checks the disk with the signed daemon
+before replacing the CLI. The installer and upgrade worker check under the
+installation lock before changing an upgrade receipt. Direct preparation and
+discard check before creating their own lock in the data directory.
+
+On a nonempty disk, First Key setup and uninstall need an installed daemon
+that can read the record. If the check fails, leave the record and keys in
+place. Never rename the field to bypass a refusal.
+
+The [release manifest](../crates/ployz-core/release-archives.txt) names the
+two daemon archives `ployzd_v1_linux_amd64.tar.gz` and `ployzd_v1_linux_arm64.tar.gz`.
+Never add a 0.x alias to the archives or checksums. An installed 0.x daemon
+looks up its own archive name in the signed checksums before it replaces
+itself, even when the operator requests an exact version. The four CLI
+archive names stay the same.
+
+`ployzd install` on Linux installs or replaces a Machine daemon. It accepts `--version stable`, `--version beta`, or an exact version. A channel reads the daemon's own line pointer, `ployz.sh/v<major>/<channel>`, and keeps an installed daemon that is newer than the pointer. The requested version and any installed daemon must be on the installer's release line. An exact version can move a Machine backwards within that line. Use `--software-only` for ordinary replacement after the Machine has already been prepared. Setup downloads and verifies the CLI release's daemon as a temporary bootstrap, then that daemon installs the selected Machine release through this interface.
 
 ## Management transport
 
-Each of the six archives contains a single binary, covered by `checksums.txt`;
-the CLI installer and Machine installation copy one file. The iroh
+Each CLI archive contains `ployz`. Each daemon archive contains `ployzd`
+and `ployz-uninstall`. Signed checksums cover all six archives. The iroh
 management transport is in-process in the CLI, the daemon, and every native SDK
 binding, so no helper is packaged and no extra systemd unit is installed.
 

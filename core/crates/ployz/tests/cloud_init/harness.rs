@@ -740,6 +740,7 @@ impl FakeMachine for JoinDaemon {
                     inspect.advertised_endpoints.clone()
                 },
                 runtime: ployz_core::MachineRuntime {
+                    daemon_version: self.inner.daemon_version.lock().unwrap().clone(),
                     capabilities: self
                         .inner
                         .takes_restrictions

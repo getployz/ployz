@@ -31,8 +31,6 @@ use crate::cluster::{Call, Wait, setup_outcome};
 
 const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(16 * 60);
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
-// The first release whose relay protocol a 0.3.0 CLI and Ployz Cloud speak.
-const RELAY_SINCE: &str = "0.3.0-beta.7";
 // The daemon restarts itself mid-upgrade; its socket vanishing is expected.
 const RESTART: crate::setup_retry::Expected =
     crate::setup_retry::Expected("Waiting for ployzd to restart…");
@@ -885,13 +883,7 @@ fn confirm_downgrades(
         .map(|(machine, running)| format!("Server {} from {running}", machine.name))
         .collect::<Vec<_>>()
         .join(", ");
-    let relay = MachineVersion::parse(RELAY_SINCE).expect("RELAY_SINCE is a release version");
-    let breaks = if *target < relay {
-        "A newer CLI and Ployz Cloud can't reach a Server on it through the relay, so \
-         upgrading it again may take SSH."
-    } else {
-        "A newer CLI or Ployz Cloud may need what the older release lacks."
-    };
+    let breaks = "A newer CLI or Ployz Cloud may need what the older release lacks.";
     if crate::ui::can_prompt() {
         crate::ui::note(breaks);
     }
@@ -2133,20 +2125,18 @@ mod tests {
         machine
     }
 
-    /// `server upgrade 0.3.0` without `--allow-downgrade`, which asks before a downgrade.
-    fn asks() -> Option<Rerun> {
+    fn without_allow_downgrade() -> Option<Rerun> {
         let root = crate::cli::command()
-            .try_get_matches_from(["ployz", "server", "upgrade", "0.3.0", "b"])
+            .try_get_matches_from(["ployz", "server", "upgrade", "1.3.0", "b"])
             .unwrap();
         Some(Rerun::again(&root))
     }
 
     #[test]
     fn an_older_target_needs_allow_downgrade_without_a_terminal() {
-        // #2991: `server upgrade 0.3.0-beta.6` moved a beta.7 Server back with no prompt.
-        let older = MachineRelease::parse("0.3.0").unwrap();
-        let servers = [running('a', "0.3.0"), running('b', "0.3.1")];
-        let refused = confirm_downgrades(&servers, &older, asks())
+        let older = MachineRelease::parse("1.3.0").unwrap();
+        let servers = [running('a', "1.3.0"), running('b', "1.3.1")];
+        let refused = confirm_downgrades(&servers, &older, without_allow_downgrade())
             .unwrap_err()
             .report();
         assert_eq!(refused.code, RpcErrorCode::ConfirmationRequired);
@@ -2159,32 +2149,27 @@ mod tests {
             refused.message
         );
         assert!(confirm_downgrades(&servers, &older, None).is_ok());
-        assert!(!refused.message.contains("relay"), "{}", refused.message);
-
-        // Below the relay cut-off the refusal says what the downgrade cuts off.
-        let past_relay = MachineRelease::parse("0.3.0-beta.6").unwrap();
-        let refused = confirm_downgrades(&[running('b', "0.3.0-beta.7")], &past_relay, asks())
-            .unwrap_err()
-            .report();
-        assert!(
-            refused.message.contains("through the relay"),
-            "{}",
-            refused.message
-        );
     }
 
     #[test]
     fn a_same_or_newer_target_never_asks() {
-        for target in ["0.3.1", "0.3.2", "stable", "beta"] {
+        for target in ["1.3.1", "1.3.2", "stable", "beta"] {
             let release = MachineRelease::parse(target).unwrap();
             assert!(
-                confirm_downgrades(&[running('a', "0.3.1")], &release, asks()).is_ok(),
+                confirm_downgrades(
+                    &[running('a', "1.3.1")],
+                    &release,
+                    without_allow_downgrade()
+                )
+                .is_ok(),
                 "{target}"
             );
         }
         // A version Ployz never published can't be compared, so the daemon decides.
-        let older = MachineRelease::parse("0.3.0").unwrap();
-        assert!(confirm_downgrades(&[running('a', "dev")], &older, asks()).is_ok());
+        let older = MachineRelease::parse("1.3.0").unwrap();
+        assert!(
+            confirm_downgrades(&[running('a', "dev")], &older, without_allow_downgrade()).is_ok()
+        );
     }
 
     fn machine(id: char, subnet: u8) -> Machine {

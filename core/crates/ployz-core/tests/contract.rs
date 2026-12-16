@@ -9,21 +9,19 @@ use ployz_core::{
     ContainerId, ContainerKind, ContainerLabels, ContainerRuntimeObservation, ContractDescription,
     DESCRIBE_CONTRACT_CAPABILITY, DescribeContractRequest, DiskSpace, DockerVolumeName,
     ENSURE_IMAGE_INGEST_CAPABILITY, EnsureImageIngestRequest, ExposedPort, ExtraHost,
-    FORGET_MACHINE_CAPABILITY, FanoutFailure, FanoutOutcome, FanoutResponse, ForgetRequest,
-    Forgotten, FramingError, HealthObservation, ImageDigest, ImageIngestDestination,
-    ImageIngestOpened, ImageIngestReason, ImagePulled, ImageRemoval, ImageRemovalOutcome,
-    ImageSummary, ImagesRemoved, IngressHost, InspectBuildGrantRequest, InspectRequest,
-    LEAVE_MACHINE_CAPABILITY, LIST_IMAGES_CAPABILITY, LeaveRequest, Left, LeftPhase,
-    ListImagesRequest, MachineFailure, MachineGateway, MachineId, MachineImages, MachineName,
-    MachineRelease, MachineSubnet, MachineSuccess, MachineUpdate, MachineUpgradeAttempt,
-    MachineUpgradeAttemptId, MachineUpgradeOutcome, MachineUpgradeStage, MachineVersion,
-    ManagementAddress, NameMatches, Namespace, OpaquePayload, PROTOCOL_MAJOR,
+    FORGET_MACHINE_CAPABILITY, ForgetRequest, Forgotten, FramingError, HealthObservation,
+    ImageDigest, ImageIngestDestination, ImageIngestOpened, ImageIngestReason, ImagePulled,
+    ImageRemoval, ImageRemovalOutcome, ImageSummary, ImagesRemoved, IngressHost,
+    InspectBuildGrantRequest, InspectRequest, LEAVE_MACHINE_CAPABILITY, LIST_IMAGES_CAPABILITY,
+    LeaveRequest, Left, LeftPhase, ListImagesRequest, MachineFailure, MachineGateway, MachineId,
+    MachineImages, MachineName, MachineRelease, MachineSubnet, MachineSuccess, MachineUpdate,
+    MachineUpgradeAttempt, MachineUpgradeAttemptId, MachineUpgradeOutcome, MachineUpgradeStage,
+    MachineVersion, ManagementAddress, NameMatches, Namespace, OpaquePayload, PROTOCOL_MAJOR,
     PULL_IMAGE_FROM_MACHINE_CAPABILITY, PartialResult, PortPublication, PruneImagesRequest,
     PublicIpDiscovery, PublicIpUpdate, PublishCertificateMaterialRequest,
     PullImageFromMachineRequest, RequestMachineUpgradeRequest, ResolvedServiceSpec, ResponseKind,
     RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, RpcResponseBody, RunRotation, ServiceId,
-    ServiceName, TokenRequest, UpdateMachineRequest, VolumeSource, encode_grpc_frame, grpc_frames,
-    labels, op,
+    ServiceName, TokenRequest, UpdateMachineRequest, VolumeSource, grpc_frame_length, labels, op,
 };
 use prost::Message;
 use serde_json::{Value, json};
@@ -561,7 +559,7 @@ fn unknown_observation_variants_preserve_the_raw_value() {
 fn additive_fields_are_accepted_on_requests_and_responses() {
     let request = OpaquePayload::new(
         serde_json::to_vec(&json!({
-            "protocol_major": 1,
+            "protocol_major": 2,
             "command": "describe_contract",
             "payload": {},
             "future_request_metadata": true
@@ -574,7 +572,7 @@ fn additive_fields_are_accepted_on_requests_and_responses() {
     );
 
     let response: RpcResponse = serde_json::from_value(json!({
-        "protocol_major": 1,
+        "protocol_major": 2,
         "kind": "future_response",
         "payload": { "answer": 42 },
         "future_response_metadata": true
@@ -594,7 +592,7 @@ fn additive_fields_are_accepted_on_requests_and_responses() {
 #[test]
 fn unknown_commands_are_rejected_with_a_typed_error() {
     let payload = OpaquePayload::new(
-        br#"{"protocol_major":1,"command":"future_mutation","payload":{}}"#.to_vec(),
+        br#"{"protocol_major":2,"command":"future_mutation","payload":{}}"#.to_vec(),
     );
 
     assert!(matches!(
@@ -606,24 +604,24 @@ fn unknown_commands_are_rejected_with_a_typed_error() {
 #[test]
 fn incompatible_protocol_majors_are_rejected_explicitly() {
     let payload = OpaquePayload::new(
-        br#"{"protocol_major":2,"command":"describe_contract","payload":{}}"#.to_vec(),
+        br#"{"protocol_major":1,"command":"describe_contract","payload":{}}"#.to_vec(),
     );
 
     assert!(matches!(
         payload.decode_request(),
         Err(CodecError::UnsupportedProtocolMajor {
-            requested: 2,
+            requested: 1,
             supported: PROTOCOL_MAJOR
         })
     ));
 
     let response = OpaquePayload::new(
-        br#"{"protocol_major":2,"kind":"future_response","payload":{}}"#.to_vec(),
+        br#"{"protocol_major":1,"kind":"future_response","payload":{}}"#.to_vec(),
     );
     assert!(matches!(
         response.decode_response(),
         Err(CodecError::UnsupportedProtocolMajor {
-            requested: 2,
+            requested: 1,
             supported: PROTOCOL_MAJOR
         })
     ));
@@ -649,7 +647,7 @@ fn per_machine_capability_fixture_is_stable_and_additive() {
         serde_json::to_string(&description).unwrap(),
         concat!(
             "{\"machine_id\":\"0123456789abcdef0123456789abcdef\",",
-            "\"protocol_major\":1,\"daemon_version\":\"0.1.0\",",
+            "\"protocol_major\":2,\"daemon_version\":\"0.1.0\",",
             "\"capabilities\":[\"ployz.containers.inspect.v1\",",
             "\"ployz.rpc.describe-contract.v1\"]}"
         )
@@ -657,7 +655,7 @@ fn per_machine_capability_fixture_is_stable_and_additive() {
 
     let with_future_field: ContractDescription = serde_json::from_value(json!({
         "machine_id": MACHINE_ID,
-        "protocol_major": 1,
+        "protocol_major": 2,
         "daemon_version": "0.2.0",
         "capabilities": [DESCRIBE_CONTRACT_CAPABILITY, "vendor.future.contract.v1"],
         "build_revision": "future"
@@ -1037,7 +1035,7 @@ fn publish_certificate_material_contract_is_exact_and_never_prints_the_key() {
     assert_eq!(
         serde_json::to_value(&set).unwrap(),
         json!({
-            "protocol_major": 1,
+            "protocol_major": 2,
             "command": "publish_certificate_material",
             "payload": {
                 "hostname": "*.opaque.ployz.example",
@@ -1087,39 +1085,13 @@ fn publish_certificate_material_contract_is_exact_and_never_prints_the_key() {
 }
 
 #[test]
-fn fanout_frames_preserve_opaque_messages_and_type_target_failures() {
-    let machine_id = MachineId::parse(MACHINE_ID).unwrap();
-    let machine_name = MachineName::parse("machine-a").unwrap();
-    let original = encode_grpc_frame(br#"{\"future\":true}"#);
-    let success = FanoutResponse::success(&machine_id, &machine_name, original.clone()).unwrap();
-    let encoded = success.encode_grpc_frame();
-
-    let frames = grpc_frames(&encoded).unwrap();
-    let [outer] = frames.as_slice() else {
-        panic!("expected one outer gRPC frame")
-    };
-    let decoded = FanoutResponse::decode_grpc_frame(outer).unwrap();
-    assert_eq!(decoded.machine_id().unwrap(), machine_id);
-    assert_eq!(decoded.machine_name().unwrap(), machine_name);
-    assert!(matches!(
-        decoded.outcome,
-        Some(FanoutOutcome::FramedPayload(ref payload)) if payload == &original
-    ));
-
-    let failure = FanoutFailure {
-        code: tonic::Code::Unavailable as u32,
-        message: "connection refused".into(),
-        details: vec![1, 2, 3],
-    };
-    let decoded = FanoutResponse::decode_grpc_frame(
-        &FanoutResponse::failure(&machine_id, &machine_name, failure.clone()).encode_grpc_frame(),
-    )
-    .unwrap();
-    assert_eq!(decoded.outcome, Some(FanoutOutcome::Failure(failure)));
-
-    assert_eq!(grpc_frames(&[0, 0]), Err(FramingError::TruncatedHeader));
+fn incomplete_grpc_frames_are_rejected() {
     assert_eq!(
-        grpc_frames(&[0, 0, 0, 0, 4, 1, 2, 3]),
+        grpc_frame_length(&[0, 0]),
+        Err(FramingError::TruncatedHeader)
+    );
+    assert_eq!(
+        grpc_frame_length(&[0, 0, 0, 0, 4, 1, 2, 3]),
         Err(FramingError::TruncatedMessage {
             declared: 4,
             available: 3,

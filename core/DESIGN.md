@@ -23,6 +23,17 @@ enrollment, the release source, and the Internal DNS spec and probe. The CLI
 is a client courtesy with ordinary deprecation. The Observe Store is
 disposable and outside the promise.
 
+**The unpublished 1.0 trial.** Only fresh Clusters participate. The 0.x
+promise stays on 0.x. Machine RPC uses `ployz.rpc.v2.MachineRpc` and protocol
+major 2. Each line serves only its own service, including bidirectional streams.
+Requests and responses with an envelope must also carry that line's major.
+Cloud enrollment uses identity protocol 2. Cloud rejects other protocol
+versions with HTTP 426 before claiming a token.
+A staged management key can first activate on a method the entry knows.
+Bidirectional streams have no envelope. The service path identifies their
+protocol. Capability names, the management proof, port forwarding and Build
+Grants keep their wire formats. The rules below apply within a line.
+
 **Before 0.3.0.** 0.3.0 is the first release the promise covers. A Machine on
 a 0.2 release or a 0.3.0 beta is outside it, yet still upgrades to 0.3.0 in
 place without re-enrolling. On 0.2 or 0.3.0-beta.6 and earlier, the first

@@ -377,6 +377,13 @@ where
         let undo = (local.is_none() && !runs_assigned)
             .then(|| Hint::Undo(super::output::forget_unarrived(assigned.id)));
         let undoable = |error: Error| error.hint(undo.clone());
+        machine::check_cluster(
+            join.registration
+                .visible_peers
+                .iter()
+                .chain([&join.registration.assigned_machine]),
+        )
+        .map_err(|error| undoable(error.into()))?;
         if local.is_none()
             && unlisted_participation(&details, &assigned).is_err()
             && another_cluster(&details, &join.registration)
@@ -1189,6 +1196,7 @@ where
     if daemon.daemon_version == env!("CARGO_PKG_VERSION") {
         return Ok(client);
     }
+    machine::require_release_line(&daemon.daemon_version)?;
     if !installs_here(plan, &client) {
         return Err(Error::usage(format!(
             "daemon version synchronization requires running ployz server add on the Server itself; connected through {}",

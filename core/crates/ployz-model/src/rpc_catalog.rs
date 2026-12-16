@@ -60,7 +60,7 @@
 macro_rules! rpc_catalog {
     ($consumer:ident) => {
         $consumer! {
-            package "ployz.rpc.v1"
+            package "ployz.rpc.v2"
             unary {
                 DescribeContract: (describe_contract, DescribeContractRequest, ContractDescription, DESCRIBE_CONTRACT_CAPABILITY, "ployz.rpc.describe-contract.v1", Always, Operator),
                 Inspect: (inspect, InspectRequest, MachineDetails, INSPECT_MACHINE_CAPABILITY, "ployz.machine.inspect.v1", Always, Operator),

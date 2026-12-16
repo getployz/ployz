@@ -157,6 +157,7 @@ impl Daemon {
     ///
     /// If construction, binding, or required planes fail.
     pub async fn start(config: DaemonConfig) -> Result<Self, Error> {
+        LocalMachineStore::check_data_dir(&config.data_dir)?;
         // The Observe Store outlives the daemon, so it starts before anything
         // here can fail, and the daemon does not exit before it has started.
         let observe = (config.units == UnitSupervision::Systemd).then(|| {
@@ -1346,6 +1347,20 @@ exit 0
         assert!(second.is_err());
         first.request_stop();
         first.wait().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn incompatible_state_refuses_start_before_claiming_the_socket() {
+        let root = TestDir::new("ployzd-incompatible");
+        let (config, socket) = test_config(&root.0, ContainerMode::Absent);
+        fs::create_dir(&config.data_dir).unwrap();
+        fs::write(config.data_dir.join("machine.json"), b"{}").unwrap();
+        fs::write(config.data_dir.join("upgrade-attempt.json"), b"unreadable").unwrap();
+        assert!(matches!(
+            Daemon::start(config).await,
+            Err(Error::Store(StoreError::IncompatibleRecord))
+        ));
+        assert!(!socket.parent().unwrap().exists());
     }
 
     #[tokio::test]
