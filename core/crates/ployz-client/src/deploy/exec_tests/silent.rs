@@ -707,11 +707,20 @@ async fn a_dependency_check_names_an_up_machine_the_client_couldnt_dial_as_an_ob
     };
     let client = live_and_second(std::sync::Arc::default(), pair).await;
 
-    let (outcome, _) = execute_named(plan, &client).await;
+    let (outcome, warnings) = execute_named(plan, &client).await;
 
     assert!(
         matches!(outcome, DeployOutcome::Success { .. }),
         "{outcome:?}"
+    );
+    let gaps: Vec<_> = warnings
+        .iter()
+        .filter_map(DeployWarning::observation_gap)
+        .map(|(id, gap)| (id, gap.reason))
+        .collect();
+    assert_eq!(
+        gaps,
+        [(machine('2'), ployz_core::ObservationGapReason::Failed)]
     );
 }
 

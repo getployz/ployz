@@ -833,7 +833,11 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
         | ConnectError::SshSessionsInUse
         | ConnectError::Io(_)
         | ConnectError::Dial(_)) => {
-            error_chain::rpc_error(RpcErrorCode::Unavailable, &error).unreached()
+            let failure = error_chain::rpc_error(RpcErrorCode::Unavailable, &error);
+            RpcError::unanswered_target(failure.code, failure.message)
+                .with_causes(failure.cause)
+                .undialed_target()
+                .unreached()
         }
         error @ (ConnectError::MissingMachineDetails
         | ConnectError::SshClientMissing
