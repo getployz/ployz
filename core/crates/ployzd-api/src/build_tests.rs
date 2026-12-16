@@ -36,30 +36,23 @@ struct Fixture {
     address: String,
     server: tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
     building: tokio::sync::watch::Receiver<bool>,
-    _host_builder: HostBuilder,
+    _host_builder: fs::File,
 }
 
-/// This user's builder name is shared by every process on the host, and a Buildx process
-/// naming it keeps a quarantined slot from recovering, whichever test started it. Holding
-/// this runs one Fixture at a time, however the tests are launched.
-struct HostBuilder(fs::File);
-
-impl HostBuilder {
-    async fn take() -> Self {
-        let path = std::env::temp_dir().join(format!("{}-tests.lock", ployz_build::builder_name()));
-        tokio::task::spawn_blocking(move || {
-            let file = fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(path)
-                .unwrap();
-            rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive).unwrap();
-            Self(file)
-        })
-        .await
-        .unwrap()
-    }
+async fn take_host_builder() -> fs::File {
+    let path = std::env::temp_dir().join(format!("{}-tests.lock", ployz_build::builder_name()));
+    tokio::task::spawn_blocking(move || {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+            .unwrap();
+        rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive).unwrap();
+        file
+    })
+    .await
+    .unwrap()
 }
 
 impl Fixture {
@@ -70,7 +63,7 @@ impl Fixture {
         Self::with(update, None).await
     }
     async fn with(update: impl FnOnce(&mut HostPolicy), sealing_key_dir: Option<PathBuf>) -> Self {
-        let host_builder = HostBuilder::take().await;
+        let host_builder = take_host_builder().await;
         let root =
             std::env::temp_dir().join(format!("ployz-remote-build-test-{}", MachineId::random()));
         fs::create_dir_all(&root).unwrap();
@@ -340,7 +333,6 @@ impl Drop for Fixture {
 /// A dummy value the tests seal; it never leaves the test root.
 const OPENED_TOKEN: &str = "opened-token-0123456789";
 
-/// How long a wait for something bound to happen gives it on a loaded runner.
 const SETTLES: Duration = Duration::from_secs(30);
 
 async fn event(response: &mut tonic::Streaming<OpaquePayload>) -> Event {
