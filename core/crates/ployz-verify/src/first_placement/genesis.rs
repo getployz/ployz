@@ -5,7 +5,7 @@
 
 use super::{TWO_WRITERS, machine_id};
 use crate::harness::{Narrated, breaks, check};
-use ployz_decide::volume_admit::{Create, End, Entry, Tag, create, first_writer};
+use ployz_decide::volume_admit::{Create, End, Entry, InitialRoot, Tag, create, first_writer};
 use stateright::{Checker, Model, Property};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -73,6 +73,8 @@ enum Action {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Genesis {
     Signed,
+    AdoptOnA,
+    AdoptAnywhere,
     CensusOnly,
     UnsignedPrepare,
     IgnoreTarget,
@@ -92,10 +94,18 @@ impl Model for Genesis {
     fn init_states(&self) -> Vec<State> {
         [Disk::Fresh, Disk::Adopted, Disk::Forgotten, Disk::Trashed]
             .into_iter()
-            .filter(|a| *self == Self::Signed || *a == Disk::Fresh)
+            .filter(|a| match self {
+                Self::Signed | Self::AdoptOnA => true,
+                Self::AdoptAnywhere => *a == Disk::Adopted,
+                _ => *a == Disk::Fresh,
+            })
             .map(|a| State {
                 a,
-                d: Disk::Fresh,
+                d: if matches!(self, Self::AdoptOnA | Self::AdoptAnywhere) {
+                    Disk::Adopted
+                } else {
+                    Disk::Fresh
+                },
                 view_of_a: View::Present,
                 refused: None,
             })
@@ -128,7 +138,14 @@ impl Model for Genesis {
                     Server::A => (&mut s.a, machine_id(0)),
                     Server::D => (&mut s.d, machine_id(3)),
                 };
+                let adopting = matches!(self, Self::AdoptOnA | Self::AdoptAnywhere);
+                let root = match *disk {
+                    Disk::Adopted => InitialRoot::Unstamped,
+                    Disk::Fresh => InitialRoot::Missing,
+                    _ => InitialRoot::Matching,
+                };
                 let allowed = match (self, action) {
+                    (Self::AdoptAnywhere, _) => true,
                     (Self::UnsignedPrepare, Action::Prepare(_)) | (Self::IgnoreTarget, _) => true,
                     (Self::CensusOnly, _) => {
                         to == Server::A
@@ -139,9 +156,10 @@ impl Model for Genesis {
                             }
                     }
                     _ => first_writer(
-                        Some(machine_id(0)),
+                        (!adopting).then(|| machine_id(0)),
+                        adopting.then(|| machine_id(0)),
                         here,
-                        *disk == Disk::Adopted,
+                        root,
                         *disk == Disk::Forgotten,
                     ),
                 };
@@ -150,7 +168,12 @@ impl Model for Genesis {
                         Ok(Create::Make) if matches!(action, Action::Prepare(_)) => {
                             *disk = Disk::Unsigned
                         }
-                        Ok(Create::Make) if *disk == Disk::Fresh => *disk = Disk::ReplyLost,
+                        Ok(Create::Make)
+                            if (adopting && *disk == Disk::Adopted)
+                                || (!adopting && *disk == Disk::Fresh) =>
+                        {
+                            *disk = Disk::ReplyLost
+                        }
                         Ok(Create::Make) => *disk = Disk::Replaced,
                         Ok(Create::Exists) if *disk == Disk::Restarted => *disk = Disk::Reused,
                         Ok(Create::Exists) | Err(_) => {}
@@ -188,7 +211,14 @@ impl Narrated for Genesis {
 #[test]
 fn signed_birth_has_one_first_writer() {
     check(Genesis::Signed).assert_properties();
-    assert!(!first_writer(None, machine_id(0), false, false));
+    check(Genesis::AdoptOnA).assert_properties();
+    assert!(!first_writer(
+        None,
+        None,
+        machine_id(0),
+        InitialRoot::Missing,
+        false
+    ));
 }
 
 #[test]
@@ -198,6 +228,7 @@ fn losing_a_fence_allows_two_writers() {
         Genesis::CensusOnly,
         Genesis::UnsignedPrepare,
         Genesis::IgnoreTarget,
+        Genesis::AdoptAnywhere,
     ] {
         breaks(broken, TWO_WRITERS);
     }

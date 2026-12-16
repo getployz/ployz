@@ -51,16 +51,29 @@ pub enum Refused {
     OtherStep,
 }
 
-/// Only the Server named by the signed birth may create its first Writer.
-/// Adoption and a forgotten copy both rule out a fresh start.
+/// The local data proven before creating a Volume, adopting it or starting its first Writer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InitialRoot {
+    Missing,
+    Unstamped,
+    Matching,
+}
+
+/// A fresh birth names where data may begin. An adoption names where it already exists.
 #[must_use]
 pub fn first_writer(
     first_on: Option<ployz_core::MachineId>,
+    adopts: Option<ployz_core::MachineId>,
     here: ployz_core::MachineId,
-    adopted: bool,
+    root: InitialRoot,
     forgotten: bool,
 ) -> bool {
-    first_on == Some(here) && !adopted && !forgotten
+    !forgotten
+        && match (first_on, adopts) {
+            (Some(id), None) => id == here && root != InitialRoot::Unstamped,
+            (None, Some(id)) => id == here && root != InitialRoot::Missing,
+            _ => false,
+        }
 }
 
 /// Whether a Create may make the root of a birth tagged `tag`.

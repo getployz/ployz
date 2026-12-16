@@ -271,22 +271,26 @@ impl LocalMachine {
                         .birth()
                         .ok_or(Error::Unavailable("missing Volume birth for Baton genesis"))?;
                     if VolumeOrigin::of(birth).ok().as_ref() != Some(origin)
-                        || !ployz_decide::volume_admit::first_writer(
-                            birth.first_on,
-                            membership.id(),
-                            birth.adopts.is_some(),
-                            lifecycle.forgot_here(volume).await?,
-                        )
+                        || !matches!(self.local_copy(name).await?, Some(ployz_core::VolumeCopy::Root {
+                            origin: Some(held), readonly: false, ..
+                        }) if held == *origin)
                     {
+                        return Err(Error::Unavailable(
+                            "cannot prove a first writer for this Volume",
+                        ));
+                    }
+                    if !ployz_decide::volume_admit::first_writer(
+                        birth.first_on,
+                        birth.adopts,
+                        membership.id(),
+                        ployz_decide::volume_admit::InitialRoot::Matching,
+                        lifecycle.forgot_here(volume).await?,
+                    ) {
                         return Err(Error::Unavailable(
                             "this Server is not the Volume's first writer",
                         ));
                     }
-                    if !matches!(self.local_copy(name).await?, Some(ployz_core::VolumeCopy::Root {
-                        origin: Some(held), readonly: false, ..
-                    }) if held == *origin)
-                        || !self.peer_copies(name).await?.is_empty()
-                    {
+                    if !self.peer_copies(name).await?.is_empty() {
                         return Err(Error::Unavailable(
                             "cannot prove a first writer for this Volume",
                         ));

@@ -362,6 +362,7 @@ impl LocalMachine {
         creation: Option<(ployz_core::Admission, &[String])>,
     ) -> Result<(), Error> {
         use ployz_core::{CopyRole, KnownCopy, SwitchError, VolumeCopy};
+        use ployz_decide::volume_admit::{InitialRoot, first_writer};
         if held.is_empty() {
             return unread.map_or(Ok(()), Err);
         }
@@ -382,7 +383,25 @@ impl LocalMachine {
             } = held;
             let expected = ployz_core::VolumeOrigin::expected(birth.as_ref(), name)
                 .map_err(|_| Error::Unavailable("invalid Volume birth"))?;
-            if let Some(VolumeCopy::Root { origin, .. }) = &copy
+            let adopting = matches!(
+                &copy,
+                Some(VolumeCopy::Root {
+                    origin: None,
+                    readonly: false,
+                    ..
+                })
+            ) && birth.as_ref().is_some_and(|birth| {
+                first_writer(
+                    birth.first_on,
+                    birth.adopts,
+                    record.id(),
+                    InitialRoot::Unstamped,
+                    forgot,
+                )
+            }) && creation
+                .is_none_or(|(admission, _)| admission == ployz_core::Admission::Signed);
+            if !adopting
+                && let Some(VolumeCopy::Root { origin, .. }) = &copy
                 && origin.unwrap_or_else(|| ployz_core::VolumeOrigin::legacy(name)) != expected
             {
                 return Err(Error::Unavailable("local Volume holds a different origin"));
@@ -422,7 +441,9 @@ impl LocalMachine {
                     readonly: false,
                     ..
                 })
-            ) && elsewhere.iter().any(|other| other.role != CopyRole::Slot)
+            ) && elsewhere
+                .iter()
+                .any(|other| adopting || other.role != CopyRole::Slot)
             {
                 return Err(Error::Unavailable(
                     "another Server may still write this Volume",
@@ -449,10 +470,11 @@ impl LocalMachine {
                         ));
                     }
                     if exclusive.iter().any(|mount| mount == name.as_str())
-                        && !ployz_decide::volume_admit::first_writer(
+                        && !first_writer(
                             birth.first_on,
+                            birth.adopts,
                             record.id(),
-                            birth.adopts.is_some(),
+                            InitialRoot::Missing,
                             forgot,
                         )
                     {
