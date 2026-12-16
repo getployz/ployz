@@ -29,6 +29,7 @@ tracing = "0.1.44"
 test-support = []
 
 [dev-dependencies]
+ployz-build = { path = ".", features = ["test-support"] }
 tempfile = "3.27.0"
 
 [lints]

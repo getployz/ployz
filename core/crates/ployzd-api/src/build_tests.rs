@@ -36,23 +36,13 @@ struct Fixture {
     address: String,
     server: tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
     building: tokio::sync::watch::Receiver<bool>,
-    _host_builder: fs::File,
+    _host_builder: ployz_build::test_support::HostBuilder,
 }
 
-async fn take_host_builder() -> fs::File {
-    let path = std::env::temp_dir().join(format!("{}-tests.lock", ployz_build::builder_name()));
-    tokio::task::spawn_blocking(move || {
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path)
-            .unwrap();
-        rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive).unwrap();
-        file
-    })
-    .await
-    .unwrap()
+async fn take_host_builder() -> ployz_build::test_support::HostBuilder {
+    tokio::task::spawn_blocking(ployz_build::test_support::hold_host_builder)
+        .await
+        .unwrap()
 }
 
 impl Fixture {

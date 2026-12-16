@@ -1063,6 +1063,7 @@ mod tests {
     #[tokio::test]
     async fn startup_recovers_an_abandoned_builder_without_a_build_request() {
         use std::os::unix::fs::PermissionsExt as _;
+        let _host_builder = ployz_build::test_support::hold_host_builder();
         let root = TestDir::new("ployzd-builder-restart");
         let (config, socket) = test_config(&root.0, ContainerMode::Absent);
         fs::set_permissions(&root.0, fs::Permissions::from_mode(0o700)).unwrap();
@@ -1121,6 +1122,7 @@ exit 0
     #[tokio::test]
     async fn startup_reports_ready_without_waiting_for_workers_to_stop() {
         use std::os::unix::fs::PermissionsExt as _;
+        let _host_builder = ployz_build::test_support::hold_host_builder();
         let root = TestDir::new("ployzd-builder-slow-stop");
         let (config, _socket) = test_config(&root.0, ContainerMode::Absent);
         fs::set_permissions(&root.0, fs::Permissions::from_mode(0o700)).unwrap();

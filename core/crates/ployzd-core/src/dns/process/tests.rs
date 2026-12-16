@@ -129,7 +129,15 @@ impl Harness {
     }
 
     async fn answers(&self) -> Option<Vec<Ipv4Addr>> {
-        ask_udp(self.listen(), INTERNAL, SILENCE)
+        self.answers_within(SILENCE).await
+    }
+
+    async fn answered(&self) -> Option<Vec<Ipv4Addr>> {
+        self.answers_within(SETTLE).await
+    }
+
+    async fn answers_within(&self, within: Duration) -> Option<Vec<Ipv4Addr>> {
+        ask_udp(self.listen(), INTERNAL, within)
             .await
             .map(|message| a_records(&message))
     }
@@ -266,7 +274,7 @@ async fn a_copy_sent_out_leaves_the_answers() {
     }
     harness.wait_for_replicas(1).await;
     assert_eq!(
-        harness.answers().await,
+        harness.answered().await,
         Some(vec![Ipv4Addr::new(10, 210, 1, 1)])
     );
 
@@ -285,7 +293,7 @@ async fn keeps_the_last_projection_while_corrosion_is_down() {
     harness.cluster.stop();
     wait_for_status(&harness.keeper, "reconnecting to Corrosion").await;
     for _ in 0..5 {
-        assert_eq!(harness.answers().await.map(|a| a.len()), Some(2));
+        assert_eq!(harness.answered().await.map(|a| a.len()), Some(2));
         harness.ticks(1).await;
     }
 
@@ -406,7 +414,7 @@ async fn a_renamed_cluster_moves_its_alias_on_the_refresh() {
 }
 
 async fn code_of(harness: &Harness, name: &str) -> ResponseCode {
-    ask_udp(harness.listen(), name, SILENCE)
+    ask_udp(harness.listen(), name, SETTLE)
         .await
         .expect("an answer")
         .metadata
@@ -452,7 +460,7 @@ async fn a_failed_rebuild_is_retried_on_the_tick() {
     harness.cluster.fail_snapshots(true);
     harness.publish_replicas(3).await;
     harness.ticks(4).await;
-    assert_eq!(harness.answers().await.map(|a| a.len()), Some(2));
+    assert_eq!(harness.answered().await.map(|a| a.len()), Some(2));
 
     harness.cluster.fail_snapshots(false);
     harness.wait_for_replicas(3).await;
@@ -577,7 +585,7 @@ async fn a_re_read_from_before_a_withdrawal_cannot_restore_it() {
     stale.wait().await;
 
     next.wait().await;
-    assert_eq!(harness.answers().await.map(|a| a.len()), Some(1));
+    assert_eq!(harness.answered().await.map(|a| a.len()), Some(1));
     next.wait().await;
 
     shutdown.cancel();

@@ -52,6 +52,8 @@ mod sealed;
 pub use sealed::{SealedStaging, Staged, sealed_file, valid_name};
 mod solve;
 pub use solve::PlainRenderer;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
