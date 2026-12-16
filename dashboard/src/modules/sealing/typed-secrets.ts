@@ -1,8 +1,11 @@
+import type { InputRules } from "@ployz/sdk";
+import { inputRuleError } from "#/lib/input-rules";
+
 const typed = new Map<string, string>();
 
 const keyOf = (environment: string, service: string, key: string) => JSON.stringify([environment, service, key]);
 
-export type Awaiting = { readonly service: string; readonly key: string; readonly input: string };
+export type Awaiting = { readonly service: string; readonly key: string; readonly input: string; readonly rules?: InputRules };
 type Asker = (environment: string, awaiting: readonly Awaiting[]) => Promise<boolean>;
 let asker: Asker | null = null;
 
@@ -15,6 +18,15 @@ export const typedSecrets = {
   },
   forget(environment: string, service: string, key: string) {
     typed.delete(keyOf(environment, service, key));
+  },
+  broken(item: Awaiting, value: string) {
+    return value === "" ? null : inputRuleError(item.key, item.rules ?? {}, value);
+  },
+  ready(awaiting: readonly Awaiting[], values: ReadonlyMap<string, string>) {
+    return awaiting.every((item) => {
+      const value = values.get(item.input) ?? "";
+      return value !== "" && typedSecrets.broken(item, value) === null;
+    });
   },
   byInput(awaiting: readonly Awaiting[]) {
     const inputs = new Map<string, Awaiting[]>();

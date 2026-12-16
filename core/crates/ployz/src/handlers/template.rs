@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use clap::{ArgAction, ArgMatches, Command};
+use ployz_core::config::{InputFormat, InputRules};
 use ployz_core::{Hint, RpcErrorCode};
 use ployz_store::{
-    AddDomain, Hostname, TemplateDomainChoice, TemplateIndex, TemplateInput, TemplateInputFormat,
-    TemplateInputKind, TemplatePlanQuery, TemplateSpec,
+    AddDomain, Hostname, TemplateDomainChoice, TemplateIndex, TemplateInput, TemplateInputKind,
+    TemplatePlanQuery, TemplateSpec,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -153,7 +154,7 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         .iter()
         .map(|i| {
             let req = if i.required { "required" } else { "optional" };
-            let rules = input_rules(i)
+            let rules = input_rules(&i.rules)
                 .into_iter()
                 .map(|rule| format!(", {rule}"))
                 .collect::<String>();
@@ -291,7 +292,7 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
             && def.required
             && !user_secrets.contains_key(&def.key)
         {
-            let rules = input_rules(def);
+            let rules = input_rules(&def.rules);
             let question = if rules.is_empty() {
                 format!("Secret value for {}", def.key)
             } else {
@@ -585,21 +586,21 @@ fn parse_input_value(def: &TemplateInput, raw: &str) -> Result<Value, Error> {
     }
 }
 
-fn input_rules(input: &TemplateInput) -> Vec<String> {
-    let mut rules = Vec::new();
-    match (input.min_length, input.max_length) {
-        (Some(min), Some(max)) => rules.push(format!("{min}-{max} characters")),
-        (Some(min), None) => rules.push(format!("at least {min} characters")),
-        (None, Some(max)) => rules.push(format!("at most {max} characters")),
+fn input_rules(rules: &InputRules) -> Vec<String> {
+    let mut shown = Vec::new();
+    match (rules.min_length, rules.max_length) {
+        (Some(min), Some(max)) => shown.push(format!("{min}-{max} characters")),
+        (Some(min), None) => shown.push(format!("at least {min} characters")),
+        (None, Some(max)) => shown.push(format!("at most {max} characters")),
         (None, None) => {}
     }
-    if input.format == Some(TemplateInputFormat::Email) {
-        rules.push("an email address".to_owned());
+    if rules.format == Some(InputFormat::Email) {
+        shown.push("an email address".to_owned());
     }
-    if let Some(pattern) = &input.pattern {
-        rules.push(format!("matching {pattern}"));
+    if let Some(pattern) = &rules.pattern {
+        shown.push(format!("matching {pattern}"));
     }
-    rules
+    shown
 }
 
 fn trim_trailing_newline(text: &mut String) {
