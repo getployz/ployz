@@ -17,7 +17,6 @@ use super::{
 };
 
 use crate::{
-    corrosion::{ClusterContext, ClusterSealing, ReplicatedStore},
     docker::ContainerRuntime,
     host_capacity, host_facts,
     network::{NetworkError, discover_network},
@@ -34,9 +33,8 @@ pub struct LocalMachine {
     /// The call this handle serves. An Operator's starts are checked against who admitted
     /// each Container.
     call: Call,
-    cluster: Option<ClusterContext>,
     /// The daemon's shared Machines view, which route reads use instead of the store.
-    machines: Option<crate::corrosion::MachineView>,
+    machines: Option<crate::owners::MachineView>,
     containers: Option<ContainerRuntime>,
     without_docker_or_volume_plugin: bool,
     plugin: crate::storage::Plugin,
@@ -69,8 +67,19 @@ pub struct LocalMachine {
     #[cfg(any(test, feature = "test-support"))]
     peers: Option<PeerInspect>,
     #[cfg(any(test, feature = "test-support"))]
+    pub(crate) inventory_for_test: Option<PeerInventory>,
+    #[cfg(any(test, feature = "test-support"))]
     ensure_pause: Option<container::EnsurePause>,
 }
+
+#[cfg(any(test, feature = "test-support"))]
+pub type PeerInventory = Arc<
+    dyn Fn() -> futures_util::future::BoxFuture<
+            'static,
+            Result<Vec<ployz_core::ContainerObservation>, Error>,
+        > + Send
+        + Sync,
+>;
 
 const PEER_INSPECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -87,11 +96,9 @@ pub type PeerInspect = std::sync::Arc<
 
 mod admission;
 mod backup;
-mod backup_restore;
 mod baton;
 mod bound;
 mod call;
-mod denials;
 mod departure;
 mod directory;
 mod enroll;
@@ -103,7 +110,6 @@ pub(crate) use order::Claims;
 mod consumption;
 mod container;
 mod forget;
-mod ingress_doors;
 mod login;
 mod preview_close;
 mod private_access;
@@ -150,7 +156,7 @@ mod volume_copy;
 #[derive(Debug, Error)]
 pub enum Error {
     #[error(
-        "The Server cannot read the verified Cluster membership yet. Try again when Waypost is available."
+        "The Server cannot read the verified Cluster membership yet. Try again when the assigned Servers agree."
     )]
     DirectoryUnavailable,
     #[error(transparent)]
@@ -207,8 +213,8 @@ pub enum Error {
     NotParticipating,
     #[error("a Restore refused Deploy run {0} for this Service on this Server")]
     RunRestored(DeploymentLogId),
-    #[error("Cluster store is not available")]
-    ClusterStoreUnavailable,
+    #[error("{0}")]
+    Unavailable(&'static str),
     #[error("this Server has not received the Cluster network yet")]
     ClusterNetworkPending,
     #[error(transparent)]
@@ -289,8 +295,6 @@ pub enum Error {
     #[error(transparent)]
     RecordOwner(#[from] RecordOwnerStopped),
     #[error(transparent)]
-    Cluster(#[from] crate::corrosion::Error),
-    #[error(transparent)]
     IngressProxyServiceSpec(#[from] ployz_core::IngressProxyServiceSpecError),
     #[error("This isn't a router spec Ployz builds.")]
     PrivateAccessRouterSpec,
@@ -351,8 +355,6 @@ pub enum Error {
         capability = ployz_core::SET_CLUSTER_DOORS_CAPABILITY
     )]
     JoinerCannotFollowDoors { joiner: MachineName },
-    #[error("could not read the Cluster's declared Doors")]
-    DeclaredDoorsUnread(#[source] crate::corrosion::Error),
     #[error(transparent)]
     Admission(#[from] crate::mutation::Error),
     #[error(transparent)]
@@ -374,7 +376,6 @@ impl LocalMachine {
             approvals: owner.restart_approvals(),
             owner,
             call: Call::daemon(),
-            cluster: None,
             machines: None,
             containers: None,
             without_docker_or_volume_plugin: false,
@@ -395,6 +396,8 @@ impl LocalMachine {
             fence_parked: Arc::new(tokio::sync::watch::channel(0).0),
             #[cfg(any(test, feature = "test-support"))]
             peers: None,
+            #[cfg(any(test, feature = "test-support"))]
+            inventory_for_test: None,
             #[cfg(any(test, feature = "test-support"))]
             ensure_pause: None,
         }
@@ -476,28 +479,16 @@ impl LocalMachine {
     }
 
     #[must_use]
-    pub fn with_cluster_context(mut self, cluster: Option<ClusterContext>) -> Self {
-        self.cluster = cluster;
-        self
-    }
-
-    #[must_use]
-    pub fn with_machine_view(mut self, machines: Option<crate::corrosion::MachineView>) -> Self {
+    pub fn with_machine_view(mut self, machines: Option<crate::owners::MachineView>) -> Self {
         self.machines = machines;
         self
     }
 
-    /// The Cluster `replicated` and `admin` reach, answering for this Machine's record.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
-    pub fn with_cluster(
-        self,
-        cluster: Option<(ReplicatedStore, crate::corrosion::AdminClient)>,
-    ) -> Self {
-        let owner = self.owner.clone();
-        self.with_cluster_context(
-            cluster.map(|(replicated, admin)| ClusterContext::new(replicated, admin, owner)),
-        )
+    pub fn with_peer_containers_for_test(mut self, read: PeerInventory) -> Self {
+        self.inventory_for_test = Some(read);
+        self
     }
 
     #[must_use]
@@ -537,7 +528,7 @@ impl LocalMachine {
 
     #[must_use]
     pub fn has_cluster(&self) -> bool {
-        self.cluster.is_some()
+        self.record().has_cluster_identity()
     }
 
     #[must_use]
@@ -550,9 +541,7 @@ impl LocalMachine {
         self.containers.as_ref().ok_or(Error::DockerUnavailable)
     }
 
-    /// Place again the Private Access router and the Ingress doors this Machine held before
-    /// the daemon stopped. A step that fails is warned about and the other still runs, and
-    /// what it could not place stays as it is until the operator asks again.
+    /// Restore the previously approved local Private Access router.
     pub async fn restore_held_at_boot(&self) {
         if let Err(error) = self.restore_private_access().await {
             tracing::warn!(
@@ -560,17 +549,13 @@ impl LocalMachine {
                 "could not place the Private Access router this Machine held again; it stays as it is until the next `ployz private-access on`"
             );
         }
-        let unplaced = match self.restore_doors().await {
-            Ok(Some(set)) => set.failure.map(|failure| failure.error.message),
-            Ok(None) => None,
-            Err(error) => Some(ployz_core::error_chain::inline(&error)),
-        };
-        if let Some(error) = unplaced {
-            tracing::warn!(
-                %error,
-                "could not place the Ingress doors this Machine held again; they stay as they are until the next `ployz ingress use`"
-            );
-        }
+    }
+
+    pub async fn set_ingress_doors(
+        &self,
+        _request: ployz_core::SetIngressDoorsRequest,
+    ) -> Result<ployz_core::IngressDoorsSet, Error> {
+        Err(Error::Unavailable("Ingress routing is unavailable."))
     }
 
     /// The persisted Local Machine record as last published by its owner.
@@ -613,56 +598,21 @@ impl LocalMachine {
         Err(Error::OnlyCloudManagesSlots)
     }
 
-    /// The Machines whose proxies must ack a route change, and those reported Down.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ClusterStoreUnavailable`] without a Cluster store, and
-    /// [`Error::Cluster`] when the Machine list cannot be read.
     pub(crate) async fn route_membership(&self) -> Result<crate::route_acks::Membership, Error> {
-        let cluster = self
-            .cluster
-            .as_ref()
-            .ok_or(Error::ClusterStoreUnavailable)?;
-        let (machines, disabled) = tokio::try_join!(
-            cluster.replicated.machines(),
-            cluster.replicated.disabled_proxies()
-        )?;
-        Ok(crate::route_acks::sample_ackers(
-            &machines,
-            &disabled,
-            &self.record().id(),
-            &cluster.admin,
-        )
-        .await)
+        self.viewed_route_membership().await
     }
 
-    /// [`Self::route_membership`] from the daemon's shared Machines view, for the route
-    /// reads a waiter polls. It reads the store only until the view first answers.
-    ///
     /// # Errors
-    ///
-    /// As [`Self::route_membership`].
+    /// Refuses a missing or disputed local membership.
     pub async fn viewed_route_membership(&self) -> Result<crate::route_acks::Membership, Error> {
-        let Some(viewed) = self
+        let record = self.record();
+        record.require_participating()?;
+        let view = self
             .machines
             .as_ref()
-            .and_then(crate::corrosion::MachineView::current)
-        else {
-            return self.route_membership().await;
-        };
-        let cluster = self
-            .cluster
-            .as_ref()
-            .ok_or(Error::ClusterStoreUnavailable)?;
-        let disabled = cluster.replicated.disabled_proxies().await?;
-        Ok(crate::route_acks::sample_ackers(
-            &viewed,
-            &disabled,
-            &self.record().id(),
-            &cluster.admin,
-        )
-        .await)
+            .and_then(crate::owners::MachineView::current);
+        let projected = crate::owners::ViewedMachines::reproject(&record, view.as_deref());
+        Ok(crate::route_acks::required_ackers(&projected))
     }
 
     /// `container` as `machine` observes it now, with the environment and Config content
@@ -677,20 +627,18 @@ impl LocalMachine {
         if let Some(peers) = &self.peers {
             return peers(machine, container).await;
         }
-        let inspected = async {
-            let peer = self.replicated().ok()?.peer(&machine).await.ok()??;
-            crate::mesh_peer::inspect_peer(
-                &peer.name,
-                peer.management_address(),
-                container,
-                PEER_INSPECT_TIMEOUT,
-            )
-            .await
-        };
-        tokio::time::timeout(PEER_INSPECT_TIMEOUT, inspected)
-            .await
-            .ok()
-            .flatten()
+        let before = self.record();
+        let peer = before.assignments().iter().find(|row| row.id == machine)?;
+        let result = crate::mesh_peer::inspect_peer(
+            &peer.name,
+            peer.management_address(),
+            container,
+            PEER_INSPECT_TIMEOUT,
+        )
+        .await?;
+        let after = self.record();
+        (after.accepts_machine(peer) && before.directory_checkpoint == after.directory_checkpoint)
+            .then_some(result)
     }
 
     /// The network committed when this Machine founded or joined its Cluster.
@@ -704,37 +652,12 @@ impl LocalMachine {
             .ok_or(Error::ClusterNetworkPending)
     }
 
-    pub fn replicated(&self) -> Result<&ReplicatedStore, Error> {
-        self.cluster
-            .as_ref()
-            .map(|cluster| &cluster.replicated)
-            .ok_or(Error::ClusterStoreUnavailable)
-    }
-
-    /// The Doors the Cluster declares on this Machine's own replica. `None` when it
-    /// declares none, the value is unreadable, or the replica can't be asked: the
-    /// Doors this Machine held then stay as they were.
-    pub async fn declared_doors(&self) -> Option<ployz_core::IngressDoors> {
-        let replicated = self.replicated().ok()?;
-        match replicated.cluster_doors().await {
-            Ok(declared) => declared.followed(),
-            Err(error) => {
-                tracing::warn!(
-                    error = %ployz_core::error_chain::inline(&error),
-                    "could not read the Cluster's declared Doors"
-                );
-                None
-            }
-        }
-    }
-
     /// Live Observation of this Machine's identity, Local Machine Phase, and
     /// advertised reachability.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Network`] when endpoint discovery fails, [`Error::Cluster`]
-    /// when store version lookup fails, [`Error::DockerUnavailable`] when requested
+    /// Returns [`Error::Network`] when endpoint discovery fails, [`Error::DockerUnavailable`] when requested
     /// telemetry cannot reach Docker, or a Docker error when a telemetry probe fails.
     pub async fn inspect(&self, request: InspectRequest) -> Result<MachineDetails, Error> {
         let record = self.record();
@@ -754,10 +677,7 @@ impl LocalMachine {
         } else {
             discover_network(PublicIpDiscovery::Auto).await?.endpoints
         };
-        let store_version = match &self.cluster {
-            Some(cluster) => cluster.replicated.version().await?,
-            None => BTreeMap::new(),
-        };
+        let store_version = BTreeMap::new();
         let telemetry = match request.telemetry {
             ployz_core::InspectTelemetry::None => None,
             ployz_core::InspectTelemetry::BridgeCapacity => {
@@ -788,9 +708,20 @@ impl LocalMachine {
                     None
                 }
             };
-        let sealing = self.sealing(record.phase()).await;
+        let sealing = if record.has_cluster_identity() {
+            SealingKey::observe(self.owner.data_dir()).map(|file| match file.held() {
+                Some(public_key) => ployz_core::Sealing::Held { public_key },
+                None => ployz_core::Sealing::NeedsAccess,
+            })
+        } else {
+            None
+        };
         let rtts = if request.include_rtts && record.phase() == LocalMachinePhase::Participating {
-            let samples = super::waypost::samples(self.owner.run_dir()).await;
+            let samples = self
+                .machines
+                .as_ref()
+                .map(crate::owners::MachineView::rtts)
+                .unwrap_or_default();
             self.trusted_rtts(&samples)
         } else {
             Vec::new()
@@ -822,7 +753,7 @@ impl LocalMachine {
         &self,
         samples: &BTreeMap<String, Duration>,
     ) -> Vec<ployz_core::RttObservation> {
-        use super::waypost::{eligible, owner};
+        use super::waypost::owner;
         use ployz_core::authority::Member;
 
         let record = self.record();
@@ -832,9 +763,13 @@ impl LocalMachine {
         let viewed = self
             .machines
             .as_ref()
-            .and_then(crate::corrosion::MachineView::current);
-        eligible(record.assignments(), &member)
-            .map(|(pin, _)| ployz_core::RttObservation {
+            .and_then(crate::owners::MachineView::current);
+        record
+            .assignments()
+            .iter()
+            .map(Member::from)
+            .filter(|pin| pin.id != member.id)
+            .map(|pin| ployz_core::RttObservation {
                 machine_id: pin.id,
                 name: viewed
                     .as_ref()
@@ -876,33 +811,6 @@ impl LocalMachine {
             return None;
         }
         SealingKey::load(self.owner.data_dir()).ok().flatten()
-    }
-
-    /// The key this Machine's file holds, or, when it holds none, the key a recovery
-    /// awaits as Generate reads it, and otherwise that it needs access. `None` when the
-    /// file or the Cluster's Sealing could not be read.
-    async fn sealing(&self, phase: LocalMachinePhase) -> Option<ployz_core::Sealing> {
-        if !has_cluster_identity(&phase) {
-            return None;
-        }
-        SealingKey::observe(self.owner.data_dir())?
-            .sealing(self.cluster_sealing())
-            .await
-            .inspect_err(|error| {
-                tracing::warn!(%error, "could not read whether the Cluster awaits recovery");
-            })
-            .ok()
-    }
-
-    /// The Cluster's Sealing as Generate reads it, or `None` with no Cluster store.
-    async fn cluster_sealing(&self) -> Result<Option<ClusterSealing>, crate::corrosion::Error> {
-        let Ok(replicated) = self.replicated() else {
-            return Ok(None);
-        };
-        replicated
-            .cluster_sealing(self.record().recovery_seed())
-            .await
-            .map(Some)
     }
 
     async fn token(
@@ -1005,10 +913,7 @@ impl LocalMachine {
     /// # Errors
     ///
     /// Returns [`Error::EmptyUpdate`] when no field is set,
-    /// [`Error::ClusterStoreUnavailable`] when the Cluster store is missing,
-    /// [`Error::RecordOwner`] when the record owner has stopped,
-    /// [`Error::Store`] when the update is not legal, and [`Error::Cluster`]
-    /// when listing visible Machines fails.
+    /// or fails if the Machine lacks a current verified assignment or the update cannot be saved.
     pub async fn update_machine(
         &self,
         request: UpdateMachineRequest,
@@ -1033,8 +938,14 @@ impl LocalMachine {
         if request.update.is_empty() {
             return Err(Error::EmptyUpdate);
         }
-        let replicated = self.replicated()?;
-        let visible = replicated.machines().await?.observations;
+        let record = self.record();
+        record.require_participating()?;
+        let view = self
+            .machines
+            .as_ref()
+            .and_then(crate::owners::MachineView::current);
+        let visible =
+            crate::owners::ViewedMachines::reproject(&record, view.as_deref()).observations;
         let update = request.update;
         // The Machine publisher wakes on the changed record and publishes it.
         let machine = self

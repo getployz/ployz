@@ -7,12 +7,12 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use ployzd_core::{
-    corrosion::ClusterLink,
     docker::ContainerRuntime,
     machine::{LocalMachine, LocalMachineRecord, RecordOwner},
+    owners::MachineView,
 };
 
-/// Whether this Machine has caught up to the Cluster: planes that act on Cluster rows wait
+/// Planes that act on Cluster state wait for an undisputed local assignment
 /// for it, and give up when the daemon shuts down.
 #[derive(Clone)]
 pub(super) struct Participation {
@@ -37,7 +37,7 @@ impl Participation {
         tokio::select! {
             biased;
             () = self.shutdown.cancelled() => Ok(false),
-            changed = records.wait_for(|record| record.phase() == LocalMachinePhase::Participating) => {
+            changed = records.wait_for(|record| record.phase() == LocalMachinePhase::Participating && !record.assignments().is_empty()) => {
                 Ok(changed.is_ok() && !self.shutdown.is_cancelled())
             }
         }
@@ -72,13 +72,12 @@ pub(super) fn serving_local(
     owner: RecordOwner,
     containers: Option<ContainerRuntime>,
     plugin: ployzd_core::storage::Plugin,
-    link: Option<&ClusterLink>,
+    link: Option<&MachineView>,
 ) -> LocalMachine {
     LocalMachine::new(owner)
         .with_containers(containers)
         .with_plugin(plugin)
-        .with_cluster_context(link.map(|link| link.context.clone()))
-        .with_machine_view(link.map(|link| link.view.clone()))
+        .with_machine_view(link.cloned())
 }
 
 #[cfg(test)]

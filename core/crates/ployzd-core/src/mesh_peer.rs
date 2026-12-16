@@ -49,6 +49,14 @@ impl LocalMachine {
         &self,
         service: Option<&QualifiedService>,
     ) -> Result<Vec<ContainerObservation>, Error> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(read) = &self.inventory_for_test {
+            let mut rows = read().await?;
+            if let Some(service) = service {
+                rows.retain(|row| row.identity() == *service);
+            }
+            return Ok(rows);
+        }
         self.peer_inventory(|owner, mut client| async move {
             let request = ListContainersRequest {
                 namespace: service.map(|service| service.namespace.clone()),

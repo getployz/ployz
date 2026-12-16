@@ -85,10 +85,7 @@ enum Installing {
     /// It founds the Cluster, so it participates at once.
     Founding(FoundingCluster),
     /// Only the signed approval provides first-contact anchors.
-    Joining {
-        roster: RosterIdentity,
-        min_store_version: std::collections::BTreeMap<String, i64>,
-    },
+    Joining { roster: RosterIdentity },
 }
 
 /// What an enrollment installs: the Machine, how it takes part, the Cluster's key with
@@ -389,12 +386,52 @@ impl LocalMachineStore {
 
     pub(super) fn replace_directory(
         &mut self,
-        directory: &waypost::Directory,
+        directory: &super::waypost::directory::Directory,
     ) -> Result<(), StoreError> {
         if self.record.phase() == LocalMachinePhase::Resetting {
             return Err(StoreError::AlreadyResetting);
         }
         self.commit_if_changed(|record| record.apply_directory(directory))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_assignments_for_test(&mut self, machines: Vec<Machine>) {
+        self.record.set_assignments_for_test(machines);
+    }
+
+    pub(super) fn commit_facts(
+        &mut self,
+        facts: Vec<super::waypost::directory::Fact>,
+    ) -> Result<(), StoreError> {
+        use super::waypost::directory::invalid;
+        if self.record.phase() == LocalMachinePhase::Resetting {
+            return Err(StoreError::AlreadyResetting);
+        }
+        let mut next = self
+            .record
+            .read_directory(&self.data_dir)?
+            .ok_or_else(invalid)?;
+        // A crash can leave a signed extension ahead of the checkpoint.
+        // Install it before retrying another decision against that revision.
+        if next != *self.record.history {
+            self.replace_directory(&next)?;
+            return Err(invalid().into());
+        }
+        for item in facts {
+            next.push(item)?;
+        }
+        if next == *self.record.history {
+            return Ok(());
+        }
+        let mut updated = self.record.clone();
+        updated.apply_directory(&next)?;
+        next.write(&self.data_dir, &updated)?;
+        if let Err(error) = save(&self.data_dir, &updated) {
+            self.record.journal_active.clear();
+            return Err(error);
+        }
+        self.record = updated;
+        Ok(())
     }
 
     fn refresh_on_open(&mut self) -> Result<(), StoreError> {
@@ -634,7 +671,7 @@ impl LocalMachineStore {
     ) -> Result<Enrolled, StoreError> {
         let Registered {
             assigned_machine: mut machine,
-            target_versions,
+            target_versions: _,
             sealing_key,
             devices: _,
             grants: _,
@@ -702,10 +739,7 @@ impl LocalMachineStore {
         machine.runtime = crate::host_facts::local_runtime_blocking(&self.data_dir);
         Ok(Enrolled {
             machine,
-            installing: Installing::Joining {
-                roster,
-                min_store_version: target_versions,
-            },
+            installing: Installing::Joining { roster },
             sealing_key: Some(sealing_key),
             floors,
             keys,
@@ -736,19 +770,16 @@ impl LocalMachineStore {
             ployz_core::authority::join::windows(approval, now).map_err(StoreError::JoinRefused)?;
         }
         self.set_sealing_key(installation.sealing_key.as_ref())?;
+        let data = self.data_dir.clone();
         self.commit(|installed| {
             installed.body = match installation.installing {
                 Installing::Founding(cluster) => LocalMachineBody::Participating {
                     machine: installation.machine,
                     origin: ParticipationOrigin::Founder { cluster },
                 },
-                Installing::Joining {
-                    roster,
-                    min_store_version,
-                } => LocalMachineBody::Joining {
+                Installing::Joining { roster } => LocalMachineBody::Joining {
                     roster,
                     machine: installation.machine,
-                    min_store_version,
                     awaits_restrictions: true,
                 },
             };
@@ -788,7 +819,7 @@ impl LocalMachineStore {
                         }),
                     )
                 }));
-            Ok(())
+            installed.start_directory(&data)
         })
     }
 

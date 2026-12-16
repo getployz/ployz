@@ -138,6 +138,7 @@ fn without_profile(assignment: &Machine) -> Machine {
 
 #[derive(Clone)]
 pub struct MachineView {
+    link: Option<waypost::Node>,
     latest: watch::Receiver<MachinesSnapshot>,
     topology: watch::Receiver<()>,
 }
@@ -152,6 +153,7 @@ impl MachineView {
     ) -> Self {
         let (publish, latest) = watch::channel::<MachinesSnapshot>(None);
         let (moved, topology) = watch::channel(());
+        let link = Some(node.clone());
         let mut records = local.watch();
         let mut sealing = local.sealing();
         tokio::spawn(async move {
@@ -216,7 +218,19 @@ impl MachineView {
             publish.send_replace(None);
             moved.send_replace(());
         });
-        Self { latest, topology }
+        Self {
+            link,
+            latest,
+            topology,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn rtts(&self) -> BTreeMap<String, Duration> {
+        self.link
+            .as_ref()
+            .map(waypost::Node::rtts)
+            .unwrap_or_default()
     }
 
     #[must_use]
@@ -239,7 +253,11 @@ impl MachineView {
     pub fn fixed(viewed: ViewedMachines) -> Self {
         let (_, latest) = watch::channel(Some(Arc::new(viewed)));
         let (_, topology) = watch::channel(());
-        Self { latest, topology }
+        Self {
+            link: None,
+            latest,
+            topology,
+        }
     }
 }
 

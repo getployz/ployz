@@ -49,7 +49,6 @@ pub struct MachineService {
     pub(crate) endpoint_chooser: Option<ployzd_core::network::EndpointChooser>,
     pub(crate) published_routes:
         tokio::sync::watch::Receiver<ployzd_core::ingress::PublishedRoutes>,
-    pub(crate) route_hints: ployzd_core::ingress::RouteHints,
     pub(crate) paths: ployzd_core::network::PathBook,
     /// The daemon's shared Machines view, which ListMachines answers from.
     pub(crate) machines: Option<MachineView>,
@@ -119,7 +118,6 @@ impl MachineService {
                 ployzd_core::ingress::PublishedRoutes::default(),
             )
             .1,
-            route_hints: ployzd_core::ingress::RouteHints::default(),
         }
     }
 
@@ -1005,6 +1003,11 @@ impl MachineRpc for MachineService {
     }
 
     async fn read_live_routes(&self, request: Request<OpaquePayload>) -> Answer {
+        if self.published_routes.has_changed().is_err() {
+            return local_error(LocalMachineError::Unavailable(
+                "Route publication is unavailable.",
+            ));
+        }
         let request = expect::<op::ReadLiveRoutes>(request)?;
         let Some(waits) = self.local.route_waits() else {
             return respond(RpcError::unavailable(
@@ -1064,6 +1067,11 @@ impl MachineRpc for MachineService {
     }
 
     async fn read_routed_addresses(&self, request: Request<OpaquePayload>) -> Answer {
+        if self.published_routes.has_changed().is_err() {
+            return local_error(LocalMachineError::Unavailable(
+                "Route publication is unavailable.",
+            ));
+        }
         expect::<op::ReadRoutedAddresses>(request)?;
         respond(RoutedAddresses {
             routes: self.published_routes.borrow().addresses.clone(),
@@ -1071,6 +1079,11 @@ impl MachineRpc for MachineService {
     }
 
     async fn read_routed_copies(&self, request: Request<OpaquePayload>) -> Answer {
+        if self.published_routes.has_changed().is_err() {
+            return local_error(LocalMachineError::Unavailable(
+                "Route publication is unavailable.",
+            ));
+        }
         const MAX_WAIT_FOR_CHANGE: Duration = Duration::from_millis(1000);
 
         let request = expect::<op::ReadRoutedCopies>(request)?;
@@ -1096,9 +1109,10 @@ impl MachineRpc for MachineService {
     }
 
     async fn push_route_hint(&self, request: Request<OpaquePayload>) -> Answer {
-        let request = expect::<op::PushRouteHint>(request)?;
-        let _ = self.route_hints.push(request.containers);
-        respond(ployz_core::PushRouteHintResponse {})
+        expect::<op::PushRouteHint>(request)?;
+        local_error(LocalMachineError::Unavailable(
+            "Route publication is unavailable.",
+        ))
     }
 
     async fn read_cluster_name(&self, request: Request<OpaquePayload>) -> Answer {

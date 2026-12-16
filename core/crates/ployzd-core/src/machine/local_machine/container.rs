@@ -41,7 +41,6 @@ use crate::docker::{
 };
 use crate::docker_image::{Credential, ImagePull};
 use crate::host_facts::{STORAGE_OBSERVATION_TIMEOUT, local_storage};
-use crate::images::DoorSpecs;
 use ployz_decide::handoff::{self, RunEffect, StopBy};
 use ployz_decide::rotation::{RotationWant, in_rotation, in_rotation_refusal};
 use ployz_decide::volume_delete::{Designated, VolumeDelete, volume_delete};
@@ -1722,7 +1721,6 @@ impl LocalMachine {
         #[cfg(any(test, feature = "test-support"))]
         self.pause_for_test(EnsurePausePoint::BeforeWork).await;
         let ensured = match want {
-            // An older CLI deploys the Caddy spec itself. The doors route places it.
             ContainerWant::Running {
                 container: RunTarget::New(new),
                 ..
@@ -1732,7 +1730,7 @@ impl LocalMachine {
             )
             .is_ingress_door() =>
             {
-                self.translate_legacy_door(new).await
+                Err(Error::Unavailable("Ingress routing is unavailable."))
             }
             ContainerWant::Out {
                 container,
@@ -1815,89 +1813,6 @@ impl LocalMachine {
                 })
             }
             other => other,
-        }
-    }
-
-    /// A legacy Deploy of the Ingress Proxy, answered by placing the daemon's own doors.
-    /// The CLI's Caddy spec never reaches Docker: only the daemon's Caddy does, in the
-    /// holder's network, under the slot the CLI asked for.
-    async fn translate_legacy_door(&self, new: NewContainer) -> Result<EnsuredContainer, Error> {
-        let capability = Some(ployz_core::SET_INGRESS_DOORS_CAPABILITY.to_owned());
-        let locator = ContainerLocator::Key(new.slot.clone());
-        let legacy_caddy = new.slot.namespace == Namespace::system()
-            && ployz_core::validate_ingress_service_spec(&new.resolved_spec).ok()
-                == Some(ployz_core::IngressWiring::LegacyProxy);
-        if !legacy_caddy {
-            return Ok(EnsuredContainer::Refused {
-                now: self.container_now(&locator).await?,
-                refusal: ContainerRefusal {
-                    reason: ContainerRefusalReason::InvalidIngress,
-                    message: "upgrade the ployz CLI to change this Server's Ingress Proxy".into(),
-                    capability,
-                    last_in: None,
-                },
-            });
-        }
-        let record = self.record();
-        let Some(machine) = record.cluster_machine() else {
-            return Ok(EnsuredContainer::Refused {
-                now: self.container_now(&locator).await?,
-                refusal: refuse(
-                    ContainerRefusalReason::NotParticipating,
-                    "Machine is not participating",
-                ),
-            });
-        };
-        if !machine.accepts_ingress {
-            return Ok(EnsuredContainer::Refused {
-                now: self.container_now(&locator).await?,
-                refusal: refuse(
-                    ContainerRefusalReason::NotEligible,
-                    "this Server does not accept ingress",
-                ),
-            });
-        }
-        let set = self
-            .converge_doors(
-                &DoorSpecs::public(new.resolved_spec.service_id),
-                super::ingress_doors::Legacy::Caddy,
-                None,
-            )
-            .await?;
-        match (set.proxy, set.failure) {
-            (Some(proxy), None) => Ok(EnsuredContainer::Ensured {
-                now: ContainerNow::Present(proxy.now),
-                health: None,
-                verified: None,
-                rotation_written: false,
-            }),
-            (_, failure) => {
-                let message = failure.map_or_else(
-                    || "the Ingress Proxy was not placed".to_owned(),
-                    |failure| {
-                        let mut message = format!(
-                            "{:?} stage failed: {}",
-                            failure.stage, failure.error.message
-                        );
-                        for cause in &failure.error.cause {
-                            message.push_str(": ");
-                            message.push_str(cause);
-                        }
-                        message
-                    },
-                );
-                Ok(EnsuredContainer::Refused {
-                    now: self.container_now(&locator).await?,
-                    refusal: ContainerRefusal {
-                        reason: ContainerRefusalReason::InvalidIngress,
-                        message: format!(
-                            "{message}; upgrade the ployz CLI to change this Server's Ingress Proxy"
-                        ),
-                        capability,
-                        last_in: None,
-                    },
-                })
-            }
         }
     }
 
@@ -2728,13 +2643,6 @@ impl LocalMachine {
                         )
                         .await?;
                         Box::pin(self.refuse_second_holder(kind, spec)).await?;
-                        if self.name_refuses(&by, kind, &identity).await? {
-                            return Err(Error::DeployRefused(
-                                ployz_core::authority::AuthorityRefusal::SignedName {
-                                    service: identity,
-                                },
-                            ));
-                        }
                         // Taken last, under the turn that checked the caller, so neither an
                         // admission that never got here nor a create refused above keeps it.
                         if let Some(hook) = &hook {

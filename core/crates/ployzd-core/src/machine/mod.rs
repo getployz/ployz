@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::management::ManagementSecret;
 use crate::network::WireGuardPrivateKey;
 
+pub(crate) mod profile;
 mod record_wire;
 use record_wire::LocalMachineRecordWire;
 
@@ -136,8 +137,6 @@ pub enum LocalMachineBody {
         roster: RosterIdentity,
         machine: Machine,
 
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        min_store_version: BTreeMap<String, i64>,
         /// Joined under the trust its admitting Machine sealed, and still waiting for the
         /// restrictions that Machine answers the confirmation with. It participates only
         /// once `ConfirmJoin` hands them over.
@@ -164,9 +163,6 @@ pub enum LocalMachinePrior {
     },
     Joining {
         machine: Machine,
-
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        min_store_version: BTreeMap<String, i64>,
     },
     Participating {
         machine: Machine,
@@ -219,6 +215,8 @@ pub struct LocalMachineRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     directory_checkpoint: Option<waypost::directory::Checkpoint>,
     #[serde(skip)]
+    history: std::sync::Arc<waypost::directory::Directory>,
+    #[serde(skip)]
     journal_active: Vec<Machine>,
     #[serde(skip)]
     conflicts: Vec<Machine>,
@@ -244,7 +242,7 @@ pub struct LocalMachineRecord {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     removed_grants: Vec<ployz_core::authority::SigningPublicKey>,
     /// Permanent refusals from a local Forget, verified restrictions or a signed
-    /// Waypost report from a trusted Member.
+    /// withdrawal from a trusted Member.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     removed_members: Vec<RemovedMember>,
 }
@@ -370,7 +368,7 @@ impl LocalMachineRecord {
         })
     }
 
-    /// The active assignments at the last applied Waypost revision, ordered by ID.
+    /// The active assignments at the last local commit, ordered by ID.
     #[must_use]
     pub fn assignments(&self) -> &[Machine] {
         if self
@@ -570,8 +568,6 @@ impl LocalMachineRecord {
     }
 }
 
-static EMPTY_STORE_VERSION: BTreeMap<String, i64> = BTreeMap::new();
-
 /// The fields the three live phases share, borrowed from a Body or its Prior.
 /// A Resetting Machine reads them through the phase it left.
 #[derive(Clone, Copy)]
@@ -581,8 +577,6 @@ enum LiveParts<'a> {
     },
     Joining {
         machine: &'a Machine,
-
-        min_store_version: &'a BTreeMap<String, i64>,
     },
     Participating {
         machine: &'a Machine,
@@ -611,30 +605,13 @@ impl<'a> LiveParts<'a> {
             Self::Uninitialized { .. } | Self::Joining { .. } => None,
         }
     }
-
-    fn min_store_version(self) -> &'a BTreeMap<String, i64> {
-        match self {
-            Self::Joining {
-                min_store_version, ..
-            } => min_store_version,
-            Self::Uninitialized { .. } | Self::Participating { .. } => &EMPTY_STORE_VERSION,
-        }
-    }
 }
 
 impl LocalMachinePrior {
     fn live(&self) -> LiveParts<'_> {
         match self {
             Self::Uninitialized { id } => LiveParts::Uninitialized { id: *id },
-            Self::Joining {
-                machine,
-
-                min_store_version,
-            } => LiveParts::Joining {
-                machine,
-
-                min_store_version,
-            },
+            Self::Joining { machine } => LiveParts::Joining { machine },
             Self::Participating { machine, origin } => LiveParts::Participating { machine, origin },
         }
     }
@@ -645,16 +622,7 @@ impl LocalMachineBody {
     fn live(&self) -> LiveParts<'_> {
         match self {
             Self::Uninitialized { id } => LiveParts::Uninitialized { id: *id },
-            Self::Joining {
-                machine,
-
-                min_store_version,
-                ..
-            } => LiveParts::Joining {
-                machine,
-
-                min_store_version,
-            },
+            Self::Joining { machine, .. } => LiveParts::Joining { machine },
             Self::Participating { machine, origin } => LiveParts::Participating { machine, origin },
             Self::Resetting { prior } => prior.live(),
         }
@@ -688,23 +656,10 @@ impl LocalMachineBody {
         }
     }
 
-    fn min_store_version(&self) -> &BTreeMap<String, i64> {
-        self.live().min_store_version()
-    }
-
     fn into_prior(self) -> LocalMachinePrior {
         match self {
             Self::Uninitialized { id } => LocalMachinePrior::Uninitialized { id },
-            Self::Joining {
-                machine,
-
-                min_store_version,
-                ..
-            } => LocalMachinePrior::Joining {
-                machine,
-
-                min_store_version,
-            },
+            Self::Joining { machine, .. } => LocalMachinePrior::Joining { machine },
             Self::Participating { machine, origin } => {
                 LocalMachinePrior::Participating { machine, origin }
             }
@@ -786,6 +741,7 @@ impl LocalMachineRecord {
             pinned_addresses: PinnedAddresses::default(),
             push_target: None,
             directory_checkpoint: None,
+            history: Default::default(),
             journal_active: Vec::new(),
             conflicts: Vec::new(),
             had_peers: false,
@@ -871,7 +827,7 @@ impl LocalMachineRecord {
         if self.phase() != LocalMachinePhase::Participating {
             return Err(LocalMachineError::NotParticipating);
         }
-        if self.directory_checkpoint.is_some() && self.assignments().is_empty() {
+        if self.assignments().is_empty() {
             return Err(LocalMachineError::DirectoryUnavailable);
         }
         Ok(())
@@ -949,35 +905,11 @@ impl LocalMachineRecord {
         self.body.recovery_seed()
     }
 
-    /// A joiner can start private replication once the admitting Server's
-    /// restrictions and this Machine's exact assignment have both arrived.
+    /// Join traffic waits for the sealed restrictions and exact witnessed assignment.
     #[must_use]
     pub fn join_assignment_ready(&self) -> bool {
-        matches!(
-            self.body(),
-            LocalMachineBody::Joining {
-                machine,
-                awaits_restrictions: false,
-                ..
-            } if self.accepts_machine(machine)
-        )
-    }
-
-    /// Corrosion fixes its gossip destinations at startup. Use the same
-    /// active peers that supplied the private routes.
-    #[must_use]
-    pub fn gossip_contacts(&self) -> Vec<ployz_core::ManagementAddress> {
-        self.assignments()
-            .iter()
-            .filter(|row| row.id != self.id())
-            .map(Machine::management_address)
-            .collect()
-    }
-
-    /// Minimum store versions this joiner must reach before participating.
-    #[must_use]
-    pub fn min_store_version(&self) -> &BTreeMap<String, i64> {
-        self.body.min_store_version()
+        matches!(self.body(),LocalMachineBody::Joining { machine, awaits_restrictions, .. }
+            if ployz_decide::member_removal::ready(!*awaits_restrictions,self.accepts_machine(machine)))
     }
 
     fn into_resetting(self) -> Self {
@@ -986,6 +918,7 @@ impl LocalMachineRecord {
                 prior: Box::new(self.body.into_prior()),
             },
             // Reset has no live directory. Reopening this record skips journal replay.
+            history: Default::default(),
             journal_active: Vec::new(),
             conflicts: Vec::new(),
             had_peers: false,

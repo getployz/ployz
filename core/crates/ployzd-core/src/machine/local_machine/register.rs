@@ -3,7 +3,7 @@
 use ployz_core::authority::{JoinApproval, Member, MismatchField, Signed};
 use ployz_core::{RegisterRequest, Registered};
 
-use crate::{corrosion::DeclaredDoors, machine::LocalMachineRecord, sealing_key::SealingKey};
+use crate::{machine::LocalMachineRecord, sealing_key::SealingKey};
 
 use super::{Error, LocalMachine, consumption, join_approval};
 
@@ -29,12 +29,6 @@ impl LocalMachine {
 
     /// The membership turn covers admission, publication and the protected reply.
     async fn publish_assignment(&self, request: RegisterRequest) -> Result<Registered, Error> {
-        let replicated = self.replicated()?;
-        let declared = replicated
-            .cluster_doors()
-            .await
-            .map_err(Error::DeclaredDoorsUnread)?;
-        admit_joiner(&declared, &request)?;
         let record = self.record();
         let network = record
             .roster_network()
@@ -48,7 +42,7 @@ impl LocalMachine {
                 network,
                 machines: Vec::new(),
                 target_versions: Default::default(),
-                doors: declared.followed(),
+                doors: Default::default(),
             },
             &[],
         )?;
@@ -81,6 +75,19 @@ impl LocalMachine {
             .approvals
             .unexpired_admissions(ployz_core::authority::Timestamp::now())
             .await?;
+        let unpublished = admitted
+            .iter()
+            .filter(|row| {
+                !record
+                    .assignments()
+                    .iter()
+                    .any(|assigned| Member::from(assigned) == Member::from(*row))
+            })
+            .count();
+        record
+            .history
+            .reserve_join(unpublished)
+            .map_err(Error::JoinRecord)?;
         let pending = admitted
             .iter()
             .filter(|joiner| !record.removes_member(joiner.id, Some(joiner.public_key)))
@@ -108,7 +115,7 @@ impl LocalMachine {
         let registration = consumption::StoredRegistration {
             first_key: request.first_key,
             assigned_machine: assignment.machine,
-            target_versions: replicated.version().await?,
+            target_versions: Default::default(),
             sealing_key,
             devices: self.record().devices().collect(),
             grants: self
@@ -229,29 +236,6 @@ impl consumption::JoinReceipt {
                 .join_approval
                 .as_ref()
                 .is_none_or(|approval| approval == &self.approval))
-    }
-}
-
-/// Refuse a joiner whose client can't follow the Cluster's declared Doors, judged on
-/// this Machine's own replica. Such a client would open the Public Door, so only an
-/// undeclared Cluster or one declared Public admits it.
-fn admit_joiner(declared: &DeclaredDoors, request: &RegisterRequest) -> Result<(), Error> {
-    let follows = request
-        .capabilities
-        .iter()
-        .any(|claimed| claimed == ployz_core::SET_CLUSTER_DOORS_CAPABILITY);
-    let admitted = follows
-        || match declared {
-            DeclaredDoors::Undeclared => true,
-            DeclaredDoors::Declared(doors) => doors.is_public_only(),
-            DeclaredDoors::Unreadable => false,
-        };
-    if admitted {
-        Ok(())
-    } else {
-        Err(Error::JoinerCannotFollowDoors {
-            joiner: request.name.clone(),
-        })
     }
 }
 

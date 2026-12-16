@@ -46,7 +46,7 @@ impl Grant {
         if bytes.len() > 64 * 1024 {
             return Err(AuthorityRefusal::Malformed {
                 purpose: Purpose::Join,
-                problem: "the membership proof exceeds Waypost's 64 KiB limit".into(),
+                problem: "the membership proof exceeds 64 KiB".into(),
             });
         }
         Ok(())

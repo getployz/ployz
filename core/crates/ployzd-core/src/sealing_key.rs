@@ -3,14 +3,13 @@
 use std::{fmt, fs, io, path::Path};
 
 use ployz_core::{
-    Ciphertext, PlatformPurpose, SealedSealingKey, Sealing, SealingPublicKey, WireGuardPublicKey,
+    Ciphertext, PlatformPurpose, SealedSealingKey, SealingPublicKey, WireGuardPublicKey,
     hpke_suite::{self, OpenAs, OpenFailed, SealAs},
     separation,
 };
 use thiserror::Error;
 use zeroize::{Zeroize as _, Zeroizing};
 
-use crate::corrosion::ClusterSealing;
 use crate::network::WireGuardPrivateKey;
 
 const FILE_NAME: &str = "sealing.key";
@@ -87,35 +86,6 @@ impl KeyFile<SealingPublicKey> {
         match self {
             Self::Held(public_key) => Some(public_key),
             Self::Absent | Self::Unusable => None,
-        }
-    }
-
-    /// This Machine's Sealing: the key its file holds, or, when the file holds
-    /// none, what `cluster` reads of the Cluster's Sealing. `cluster` is
-    /// awaited only then, so a held key never waits on or fails with a
-    /// Cluster read.
-    ///
-    /// # Errors
-    /// Returns `cluster`'s error.
-    pub(crate) async fn sealing<E>(
-        self,
-        cluster: impl Future<Output = Result<Option<ClusterSealing>, E>>,
-    ) -> Result<Sealing, E> {
-        match self {
-            Self::Held(public_key) => Ok(Sealing::Held { public_key }),
-            Self::Absent | Self::Unusable => cluster.await.map(lacking_key),
-        }
-    }
-}
-
-/// What a Machine whose key file holds no key reports, given the Cluster's
-/// Sealing as it reads it (`None` with no Cluster store): the key a recovery
-/// awaits, and otherwise that it needs access.
-pub(crate) fn lacking_key(cluster: Option<ClusterSealing>) -> Sealing {
-    match cluster {
-        Some(ClusterSealing::AwaitsRecovery(public_key)) => Sealing::AwaitsRecovery { public_key },
-        Some(ClusterSealing::Published { .. } | ClusterSealing::Unsealed) | None => {
-            Sealing::NeedsAccess
         }
     }
 }
@@ -890,54 +860,6 @@ mod tests {
         assert_eq!(KeyFile::Held(public_key).held(), Some(public_key));
         assert_eq!(KeyFile::<SealingPublicKey>::Absent.held(), None);
         assert_eq!(KeyFile::<SealingPublicKey>::Unusable.held(), None);
-    }
-
-    #[test]
-    fn a_machine_lacking_the_key_reports_only_an_awaited_key() {
-        let published = SealingKey::generate().public_key();
-        let awaited = SealingKey::generate().public_key();
-
-        assert_eq!(lacking_key(None), Sealing::NeedsAccess);
-        assert_eq!(
-            lacking_key(Some(ClusterSealing::Unsealed)),
-            Sealing::NeedsAccess
-        );
-        assert_eq!(
-            lacking_key(Some(ClusterSealing::Published {
-                key: published,
-                superseded: Some(awaited),
-            })),
-            Sealing::NeedsAccess
-        );
-        assert_eq!(
-            lacking_key(Some(ClusterSealing::AwaitsRecovery(awaited))),
-            Sealing::AwaitsRecovery {
-                public_key: awaited
-            }
-        );
-    }
-
-    #[tokio::test]
-    async fn a_held_key_reads_no_cluster_and_a_missing_one_reads_it() {
-        let held = SealingKey::generate().public_key();
-        let awaited = SealingKey::generate().public_key();
-        let unread = async { unreachable!("a held key reads no Cluster") };
-        let awaits = || async { Ok::<_, ()>(Some(ClusterSealing::AwaitsRecovery(awaited))) };
-
-        assert_eq!(
-            KeyFile::Held(held).sealing::<()>(unread).await,
-            Ok(Sealing::Held { public_key: held })
-        );
-        for file in [KeyFile::Absent, KeyFile::Unusable] {
-            assert_eq!(
-                file.sealing(awaits()).await,
-                Ok(Sealing::AwaitsRecovery {
-                    public_key: awaited
-                }),
-                "{file:?}"
-            );
-            assert_eq!(file.sealing(async { Err("unread") }).await, Err("unread"));
-        }
     }
 
     #[test]

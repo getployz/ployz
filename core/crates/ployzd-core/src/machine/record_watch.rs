@@ -10,7 +10,7 @@ use ployz_core::{LocalMachinePhase, ManagementAddress};
 use rustix::fs::inotify::{self, ReadFlags, WatchFlags};
 use tokio::io::{Interest, unix::AsyncFd};
 
-use super::{LocalMachineRecord, LocalMachineStore, StoreError, store, waypost::JOURNAL};
+use super::{LocalMachineRecord, LocalMachineStore, StoreError, store, waypost::directory::FILE};
 
 pub(super) struct RecordWatch(AsyncFd<OwnedFd>);
 
@@ -31,43 +31,9 @@ impl RecordWatch {
         Ok(Self(AsyncFd::new(fd)?))
     }
 
-    fn volume(data: &Path) -> io::Result<Self> {
-        let watch = Self::new(data)?;
-        // SQLite keeps the WAL open across commits. A reader can itself close
-        // a writable handle, so watching CLOSE_WRITE here would wake us again.
-        inotify::add_watch(
-            watch.0.get_ref(),
-            data.join(JOURNAL),
-            WatchFlags::MODIFY
-                | WatchFlags::MOVED_TO
-                | WatchFlags::MOVED_FROM
-                | WatchFlags::DELETE
-                | WatchFlags::DELETE_SELF
-                | WatchFlags::MOVE_SELF,
-        )?;
-        Ok(watch)
-    }
-
-    /// The daemon and Waypost wake from the same commit. Arm the watch before
-    /// checking for the listener so neither startup order loses the wake.
-    pub(super) async fn wait_for_file(path: &Path) -> io::Result<()> {
-        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        let file = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-        let watch = Self::new(parent)?;
-        while !path.try_exists()?
-            && watch
-                .changed_if(|name| name == file.as_encoded_bytes())
-                .await?
-        {}
-        Ok(())
-    }
-
     pub(super) async fn changed(&self) -> io::Result<bool> {
-        self.changed_if(|name| {
-            name == store::STATE_FILE_NAME.as_bytes()
-                || matches!(name, b"owners.db" | b"owners.db-wal")
-        })
-        .await
+        self.changed_if(|name| name == store::STATE_FILE_NAME.as_bytes() || name == FILE.as_bytes())
+            .await
     }
 
     async fn changed_if(&self, matches: impl Fn(&[u8]) -> bool) -> io::Result<bool> {
@@ -101,7 +67,7 @@ impl RecordWatch {
 
 impl LocalMachineRecord {
     /// A separate process can read refusals from the record alone. It needs
-    /// the matching journal before it can use any positive assignment.
+    /// the matching signed history before it can use any positive assignment.
     pub(crate) fn load_membership(&mut self, data: &Path) -> Result<(), StoreError> {
         let directory = self
             .read_directory(data)?
@@ -117,7 +83,7 @@ impl LocalMachineStore {
         data: PathBuf,
         source: ManagementAddress,
     ) -> io::ErrorKind {
-        let Ok(watch) = RecordWatch::volume(&data) else {
+        let Ok(watch) = RecordWatch::new(&data) else {
             return io::ErrorKind::ConnectionAborted;
         };
         let mut pair = None;

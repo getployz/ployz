@@ -17,7 +17,6 @@ use ployz_core::{
 use ployzd::{
     daemon::{ContainerMode, Daemon, DaemonConfig, Error},
     diag,
-    dns::{self, DnsExit},
     installer::{InstallMode, InstallRequest, Readiness},
     machine::LocalMachineStore,
     management::{ManagementConfig, Relay},
@@ -40,8 +39,6 @@ struct Args {
     data_dir: PathBuf,
     #[arg(long, default_value_os_t = MachineLayout::production().socket())]
     socket: PathBuf,
-    #[arg(long = "dns-upstream", value_name = "ADDR")]
-    dns_upstreams: Vec<SocketAddr>,
     #[arg(long, hide = true)]
     machine_api_address: Option<SocketAddr>,
     /// UDP port of the management transport; tests pass 0 to avoid the fixed port.
@@ -69,13 +66,6 @@ enum Command {
     /// Bridge standard input/output to the local Machine API socket.
     #[command(hide = true)]
     DialStdio,
-    /// Serve Internal DNS from the spec the daemon publishes under its run directory.
-    #[command(hide = true)]
-    Dns {
-        /// Exit 0 without serving; tells an older daemon this release serves DNS itself.
-        #[arg(long, hide = true)]
-        probe: bool,
-    },
     /// Serve the Docker Volume plugin on its systemd socket.
     VolumePlugin,
     /// Sample metrics, settle container exits and ship crash reports.
@@ -265,9 +255,6 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
         dial_stdio(&args.socket).await?;
         return Ok(ExitCode::SUCCESS);
     }
-    if matches!(args.command, Some(Command::Dns { probe: true })) {
-        return Ok(ExitCode::SUCCESS);
-    }
     let run_dir = MachineLayout::run_dir_of(&args.socket);
     if let Some(Command::UpgradeWorker { attempt }) = args.command {
         ployzd::installer::upgrade::run_worker(attempt, &args.data_dir, &run_dir)
@@ -373,16 +360,9 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
         drop(socket.claim);
         return Ok(ExitCode::SUCCESS);
     }
-    if matches!(args.command, Some(Command::Dns { .. })) {
-        return Ok(match dns::serve(&run_dir).await? {
-            DnsExit::Abdicated => ExitCode::from(dns::ABDICATED),
-            DnsExit::Stopped | DnsExit::SpecChanged => ExitCode::SUCCESS,
-        });
-    }
     let daemon = Daemon::start(DaemonConfig {
         data_dir: args.data_dir,
         socket: args.socket,
-        dns_upstreams: args.dns_upstreams,
         units: UnitSupervision::detect(),
         machine_api_address: args.machine_api_address,
         containerd_socket: args.containerd_socket,
