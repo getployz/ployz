@@ -102,7 +102,7 @@ impl Routes {
     pub(super) fn to(&self, machine: &str) -> Option<(&Connection, &Held)> {
         let machine = MachineId::parse(machine).ok()?;
         let (index, held) = self.held.get(&machine)?;
-        Some((&self.connections[*index], held))
+        Some((self.connections.get(*index)?, held))
     }
 
     /// Drop `machine`'s held client, so its next call dials the same connection again.

@@ -372,7 +372,7 @@ mod tests {
         let original = ApprovingCluster::new(1).admitting;
         let (mut current, scans) = announce(&original, 1);
         let before = current.request(&original).unwrap();
-        let mut replacement = original.clone();
+        let mut replacement = original;
         replacement.waypost_key = ployz_core::WaypostPublicKey([4; 32]);
         let (after, _) = announce(&replacement, 1);
         assert!(current.reconcile(after));

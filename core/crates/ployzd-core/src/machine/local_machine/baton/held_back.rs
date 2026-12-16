@@ -76,17 +76,6 @@ impl LocalMachine {
         result
     }
 
-    pub(super) async fn answers(&self, machine: MachineId) -> bool {
-        let Ok(record) = self.inventory_record() else {
-            return false;
-        };
-        let Some(peer) = record.assignments().iter().find(|peer| peer.id == machine) else {
-            return false;
-        };
-        crate::mesh_peer::answers(peer.management_address(), PEER_ASK).await
-            && self.check_inventory_record(&record).is_ok()
-    }
-
     pub(super) async fn record_on(
         &self,
         machine: MachineId,

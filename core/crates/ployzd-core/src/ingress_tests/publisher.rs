@@ -458,7 +458,7 @@ async fn a_proxy_ack_waits_for_dns_and_rechecks_both_running_consumers() {
     let prior = scan.borrow().clone();
     scan.send_modify(|current| {
         current.containers = Some(Arc::new(vec![
-            prior.containers.as_ref().unwrap()[0].clone(),
+            prior.containers.as_ref().unwrap().first().unwrap().clone(),
         ]));
     });
     assert_eq!(

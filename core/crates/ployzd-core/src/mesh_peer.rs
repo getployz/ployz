@@ -115,11 +115,6 @@ impl LocalMachine {
         .await
     }
 
-    pub(crate) async fn peer_volumes(&self) -> Result<Vec<DockerVolume>, Error> {
-        self.peer_inventory(|owner, client| volumes_on(owner, client, None))
-            .await
-    }
-
     // Docker can omit a mirror slot or a writer that has not registered yet.
     pub(crate) async fn peer_copies(
         &self,
@@ -237,22 +232,6 @@ pub(crate) async fn baton_status(
     }
 }
 
-pub(crate) async fn answers(address: ManagementAddress, bound: Duration) -> bool {
-    let address = SocketAddr::new(IpAddr::V6(address.0), MACHINE_API_PORT);
-    match crate::progress::remote(tokio::time::timeout(bound, baton_status_on(address))).await {
-        Ok(answer) => answered(&answer),
-        Err(_) => false,
-    }
-}
-
-fn answered<T>(answer: &Result<T, PeerError>) -> bool {
-    match answer {
-        Ok(_) | Err(PeerError::Codec(_) | PeerError::Inventory) => true,
-        Err(PeerError::Rpc(status)) => status.code() != tonic::Code::Unavailable,
-        Err(PeerError::Connect(_)) => false,
-    }
-}
-
 async fn baton_status_on(address: SocketAddr) -> Result<ployz_core::baton::BatonStatus, PeerError> {
     let channel = Endpoint::from_shared(format!("http://{address}"))?
         .connect()
@@ -311,7 +290,7 @@ pub(crate) fn supersedes(newer: &ResolvedServiceSpec, current: &ResolvedServiceS
 
 #[cfg(test)]
 mod answer_tests {
-    use super::{PeerError, answered, proven_copy};
+    use super::proven_copy;
     use ployz_core::{PoolBy, PoolRead, VolumeCopyView};
 
     #[test]
@@ -340,16 +319,5 @@ mod answer_tests {
         };
         assert_eq!(proven_copy(pool("ONLINE")).unwrap(), None);
         assert!(proven_copy(pool("FAULTED")).is_err());
-    }
-
-    #[test]
-    fn a_peer_that_refuses_a_baton_read_still_answers() {
-        assert!(answered::<()>(&Err(PeerError::Rpc(
-            tonic::Status::internal("the store isn't open")
-        ))));
-        assert!(!answered::<()>(&Err(PeerError::Rpc(
-            tonic::Status::unavailable("connection refused")
-        ))));
-        assert!(answered(&Ok(())));
     }
 }

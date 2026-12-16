@@ -332,8 +332,8 @@ where
         });
         channels.insert(machine, memory_channel(service, false).await.0);
     }
-    let entry_id = machines[0];
-    let routes = machines[1..]
+    let (&entry_id, peers) = machines.split_first().expect("a fleet needs an entry");
+    let routes = peers
         .iter()
         .chain(undialable)
         .map(|machine| {
@@ -342,7 +342,10 @@ where
         })
         .collect();
     let fleet = Fleet {
-        entry: channels[&entry_id].clone(),
+        entry: channels
+            .get(&entry_id)
+            .expect("a channel for the entry")
+            .clone(),
         channels,
     };
     let mut client = Client::new(

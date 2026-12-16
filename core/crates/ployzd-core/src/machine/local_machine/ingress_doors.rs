@@ -169,9 +169,10 @@ impl LocalMachine {
             Ok(set) => set,
             Err(error) => {
                 let error = self.undo(containers, &effects, error).await;
-                let error = match &error {
-                    Error::Docker(inner) => RpcError::from(inner),
-                    _ => RpcError::caused(RpcErrorCode::Internal, &error),
+                let error = if let Error::Docker(inner) = &error {
+                    RpcError::from(inner)
+                } else {
+                    RpcError::caused(RpcErrorCode::Internal, &error)
                 };
                 return Ok(IngressDoorsSet {
                     failure: Some(IngressDoorsFailure { stage, error }),

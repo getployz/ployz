@@ -369,10 +369,10 @@ async fn reset_restarts_and_keeps_recovery_available_without_container_admission
     let local = LocalMachine::new(owner)
         .with_containers(Some(runtime))
         .with_plugin(plugin);
-    assert!(local.peer_volumes().await.unwrap().is_empty());
+    assert!(local.peer_containers(None).await.unwrap().is_empty());
     let left = local.leave(LeaveRequest {}).await.unwrap();
     assert!(matches!(
-        local.peer_volumes().await,
+        local.peer_containers(None).await,
         Err(LocalMachineError::Unavailable(_))
     ));
     assert!(
