@@ -19,11 +19,6 @@ export const SignedStep: Schema.Codec<Signed> = Schema.Struct({
   admission: Schema.optionalKey(Receipt),
 });
 
-/**
- * `version` carrying the receipt a Server gave for admitting it, and no other. A Server that admitted none, or answered
- * something that isn't a receipt, leaves it carrying none. Its bundle's witness, if any, stays where it is.
- */
 export function withAdmission(version: Signed, admitted: { readonly receipt: ReceiptProof } | null | undefined): Signed {
-  const { admission: _, ...plain } = version;
-  return admitted != null && isReceipt(admitted.receipt) ? { ...plain, admission: admitted.receipt } : plain;
+  return admitted != null && isReceipt(admitted.receipt) ? { ...version, admission: admitted.receipt } : version;
 }

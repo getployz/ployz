@@ -5,7 +5,7 @@ import { SignedStep, withAdmission } from "./signed-schema";
 
 const WITNESS = "a1".repeat(96);
 const ADMISSION = "b2".repeat(96);
-const STALE = "c3".repeat(96);
+
 
 const grant: Signed = {
   body: JSON.stringify({ cluster: "CQkJ", key: "11".repeat(32), issued_at: 1_765_000_000_000, expires_at: 1_765_000_900_000 }),
@@ -43,10 +43,12 @@ describe("a version's admission", () => {
   });
 
   it.each([
-    ["admitted none", null],
-    ["answered no entry", undefined],
-    ["answered something that isn't a receipt", { receipt: "not hex" }],
-  ])("is gone when the Server %s, even one Cloud kept from before", (_, admitted) => {
-    expect(withAdmission({ ...step, admission: STALE }, admitted)).toEqual(step);
+    ["did not admit it locally", null],
+    ["is offline", undefined],
+    ["returned a malformed answer", { receipt: "not hex" }],
+  ])("keeps the existing proof when the answering Server %s", (_, admitted) => {
+    const held = { ...step, admission: ADMISSION };
+    expect(withAdmission(held, admitted)).toEqual(held);
+    expect(withAdmission(step, admitted)).toEqual(step);
   });
 });
