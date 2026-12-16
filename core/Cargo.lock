@@ -7782,7 +7782,7 @@ dependencies = [
 [[package]]
 name = "waypost"
 version = "0.1.0"
-source = "git+https://github.com/nick-potts/waypost?rev=a4f6057463b4e2a7ddb8282a98f7d81808d5e280#a4f6057463b4e2a7ddb8282a98f7d81808d5e280"
+source = "git+https://github.com/nick-potts/waypost?rev=d2285ec0b0975daf4a847b9f1853189c9d33277f#d2285ec0b0975daf4a847b9f1853189c9d33277f"
 dependencies = [
  "anyhow",
  "iroh",
@@ -7795,7 +7795,7 @@ dependencies = [
 [[package]]
 name = "waypost-readers"
 version = "0.1.0"
-source = "git+https://github.com/nick-potts/waypost?rev=a4f6057463b4e2a7ddb8282a98f7d81808d5e280#a4f6057463b4e2a7ddb8282a98f7d81808d5e280"
+source = "git+https://github.com/nick-potts/waypost?rev=d2285ec0b0975daf4a847b9f1853189c9d33277f#d2285ec0b0975daf4a847b9f1853189c9d33277f"
 dependencies = [
  "iroh",
  "tokio",

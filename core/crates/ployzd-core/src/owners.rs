@@ -22,10 +22,11 @@ struct Report {
     profile: Profile,
 }
 
-type Pinned = BTreeMap<String, (iroh::EndpointId, Option<waypost::Change>)>;
+type Pinned = BTreeMap<String, (iroh::EndpointId, Option<u64>, Option<waypost::Change>)>;
 
 fn read_profile(assigned: &Machine, pinned: &Pinned) -> Option<Profile> {
-    let (pin, change) = pinned.get(assigned.id.as_str())?;
+    let (pin, link, change) = pinned.get(assigned.id.as_str())?;
+    (*link)?;
     if pin.as_bytes() != &assigned.waypost_key.0 {
         return None;
     }
@@ -158,7 +159,6 @@ impl MachineView {
         let mut sealing = local.sealing();
         tokio::spawn(async move {
             let mut published = None;
-            let mut links = Vec::new();
             let mut next = None;
             loop {
                 let snapshot = match next.take() {
@@ -172,7 +172,6 @@ impl MachineView {
                         (None, Pinned::new())
                     }
                 };
-                let connected = node.peers(None).await;
                 let record = Arc::clone(&records.borrow_and_update());
                 let own = live.observe(&record, *sealing.borrow_and_update());
                 if published.as_ref() != Some(&own) {
@@ -182,25 +181,18 @@ impl MachineView {
                     if assigned.id == record.id() {
                         return own.as_ref().map(Profile::from);
                     }
-                    if connected
-                        .binary_search_by(|name| name.as_str().cmp(assigned.id.as_str()))
-                        .is_err()
-                    {
-                        return None;
-                    }
                     read_profile(assigned, &pinned)
                 });
                 let changed = publish
                     .borrow()
                     .as_ref()
                     .is_none_or(|old| !old.same_topology(&view));
-                if links != connected || publish.borrow().as_deref() != Some(&view) {
+                if publish.borrow().as_deref() != Some(&view) {
                     publish.send_replace(Some(Arc::new(view)));
                     if changed {
                         moved.send_replace(());
                     }
                 }
-                links = connected;
                 next = tokio::select! {
                     () = shutdown.cancelled() => break,
                     () = publish.closed() => break,
@@ -211,7 +203,6 @@ impl MachineView {
                     Ok(()) = sealing.changed() => None,
                     () = live.changed() => None,
                     () = tokio::time::sleep(Duration::from_secs(1)), if published.is_none() || revision.is_none() => None,
-                    _ = node.peers(Some(links.clone())) => None,
                     result = node.watch_key(TOPIC, KEY, revision), if revision.is_some() => Some(result),
                 };
             }
@@ -322,8 +313,11 @@ mod tests {
             value: serde_json::to_string(&report).unwrap(),
             deleted: false,
         };
-        let mut pinned = BTreeMap::from([(change.owner.clone(), (pin, Some(change)))]);
+        let mut pinned = BTreeMap::from([(change.owner.clone(), (pin, Some(1), Some(change)))]);
         assert_eq!(read_profile(&machine, &pinned), Some(report.profile));
+        pinned.get_mut(machine.id.as_str()).unwrap().1 = None;
+        assert_eq!(read_profile(&machine, &pinned), None);
+        pinned.get_mut(machine.id.as_str()).unwrap().1 = Some(2);
         let mut moved = machine.clone();
         moved.subnet = "10.211.5.0/24".parse().unwrap();
         assert_eq!(read_profile(&moved, &pinned), None);
@@ -332,7 +326,7 @@ mod tests {
         assert_eq!(read_profile(&machine, &pinned), None);
         let entry = pinned.get_mut(machine.id.as_str()).unwrap();
         entry.0 = pin;
-        entry.1.as_mut().unwrap().deleted = true;
+        entry.2.as_mut().unwrap().deleted = true;
         assert_eq!(read_profile(&machine, &pinned), None);
     }
 }
