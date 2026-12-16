@@ -1112,7 +1112,9 @@ mod tests {
                 .iter()
                 .any(|entry| entry.name.as_str() == "healthy")
         );
-        reply["Ok"]["slot_bound_bytes"] = json!(4096);
+        *reply
+            .pointer_mut("/Ok/slot_bound_bytes")
+            .expect("slot in storage report") = json!(4096);
         plugin.reply(STORAGE_INSPECT_ROUTE, reply);
         assert!(matches!(
             runtime.list_volumes(&machine).await,

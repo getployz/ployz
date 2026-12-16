@@ -649,7 +649,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let mut store = founder(dir.path(), "a");
-        let remote = LocalMachineStore::open(&dir.path().join("b")).unwrap();
+        let remote = LocalMachineStore::open(dir.path().join("b")).unwrap();
         let mut cluster = ApprovingCluster::new(1);
         cluster.admitting = store.record().machine().unwrap().clone();
         store.approve_device(cluster.device()).unwrap();

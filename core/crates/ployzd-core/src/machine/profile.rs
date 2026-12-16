@@ -157,7 +157,12 @@ mod tests {
         let wire = to_value(Profile::from(&ApprovingCluster::new(1).admitting)).unwrap();
         for field in ["leaving", "daemon_version"] {
             let mut partial = wire.clone();
-            partial["runtime"].as_object_mut().unwrap().remove(field);
+            partial
+                .get_mut("runtime")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
             assert!(from_value::<Profile>(partial).is_err(), "{field}");
         }
     }
@@ -179,7 +184,10 @@ mod tests {
             ("private_key", json!("unexpected")),
         ] {
             let mut broken = wire.clone();
-            broken[field] = invalid;
+            broken
+                .as_object_mut()
+                .unwrap()
+                .insert(field.to_owned(), invalid);
             assert!(from_value::<Profile>(broken).is_err(), "{field}");
         }
     }
