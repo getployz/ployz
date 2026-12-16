@@ -88,7 +88,6 @@ pub enum UuidVersion {
 }
 
 impl Uuid {
-    /// The UUID made from 16 random `bytes`.
     #[must_use]
     pub fn made_from(self, bytes: [u8; 16]) -> String {
         let UuidVersion::V4 = self.uuid;
@@ -117,7 +116,6 @@ pub enum KeyEncoding {
     Hex,
 }
 
-/// Why text that calls `secret`, `keypair` or `uuid` is not a generated value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum GeneratorError {
     #[error(
@@ -158,8 +156,8 @@ pub const MIN_LENGTH: u16 = 8;
 pub const MAX_LENGTH: u16 = 256;
 
 impl Generator {
-    /// The generator `text` asks for: `None` when it calls none of `secret`,
-    /// `keypair` and `uuid`, so it is ordinary text. `$${{ secret() }}` is the literal text, as
+    /// The generator `text` asks for: `None` when it calls none of `secret`, `keypair`
+    /// and `uuid`, so it is ordinary text. `$${{ secret() }}` is the literal text, as
     /// for references.
     ///
     /// # Errors

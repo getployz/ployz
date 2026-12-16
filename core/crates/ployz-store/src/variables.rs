@@ -4,9 +4,8 @@
 //! it; a new secret arrives as `{"secret": "…"}` and is sealed before it is stored.
 //! `{"secret": {"generate": true}}` has the Store make a random secret and seal it, so
 //! its value never leaves the Store; a variable that already holds a sealed secret keeps it.
-//! `${{ secret(32, "a-zA-Z") }}` or `${{ uuid() }}` as the whole value has the Store
-//! make a plain value, once per Environment: a copy, Sync or Follow brings only the
-//! [`Generator`].
+//! `${{ secret(32, "a-zA-Z") }}` as the whole value has the Store make a plain value,
+//! once per Environment: a copy, Sync or Follow brings only the [`Generator`].
 //! `exported` marks a variable other Services are meant to reference.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -87,10 +86,8 @@ enum Input {
     ClientSealed(ClientSealedValue, Option<GeneratedWrite>),
     /// `{"secret": {"generate": true | "${{ secret(…) }}"}}`: a random secret, unless a
     /// sealed one is stored already.
-    Generate(Generator),
-    /// `${{ secret(…) }}` or `${{ uuid() }}`: a plain value the Store makes, unless one
-    /// is stored already.
-    Generated(Generator),
+    GenerateSealed(Generator),
+    GeneratePlain(Generator),
     Asked(String),
 }
 
@@ -196,7 +193,7 @@ pub(crate) fn set(
         .find(|variable| key.names(&variable.key));
     let asked_keypair = match &input {
         Some(
-            Input::Generate(Generator::Keypair(keypair))
+            Input::GenerateSealed(Generator::Keypair(keypair))
             | Input::ClientSealed(
                 _,
                 Some(GeneratedWrite {
@@ -218,7 +215,7 @@ pub(crate) fn set(
         (Some(Input::Keep), Some(current)) if secret(current) => kept(current),
         (Some(Input::Keep), _) => return Err(invalid(key, "it holds no secret to keep")),
         // Only a person's browser makes a Pending value, so Cloud never sees it.
-        (Some(Input::Generate(_)), Some(current))
+        (Some(Input::GenerateSealed(_)), Some(current))
             if matches!(current.value, VariableValue::Pending { .. }) =>
         {
             let variable = format!("{service}.{key}");
@@ -228,7 +225,7 @@ pub(crate) fn set(
             ));
         }
         // A retried edit must not rotate a secret its referrers and a database already use.
-        (Some(Input::Generate(_)), Some(current))
+        (Some(Input::GenerateSealed(_)), Some(current))
             if matches!(current.value, VariableValue::Sealed { .. }) =>
         {
             kept(current)
@@ -239,15 +236,15 @@ pub(crate) fn set(
             kept(current)
         }
         (Some(Input::Asked(input)), _) => (VariableValue::AwaitsInput { input }, None),
-        (Some(Input::Generate(generator @ Generator::Keypair(_))), _) => {
+        (Some(Input::GenerateSealed(generator @ Generator::Keypair(_))), _) => {
             (VariableValue::Pending { generator }, None)
         }
-        (Some(Input::Generate(generator)), _)
+        (Some(Input::GenerateSealed(generator)), _)
             if sealer.recipient.is_none() && sealer.awaits_server =>
         {
             (VariableValue::Pending { generator }, None)
         }
-        (Some(Input::Generate(generator)), _) => {
+        (Some(Input::GenerateSealed(generator)), _) => {
             let sealed = sealer.seal(
                 &environment.summary.id,
                 &environment.service(service)?.id,
@@ -263,7 +260,7 @@ pub(crate) fn set(
                 None,
             )
         }
-        (Some(Input::Text(_) | Input::Generated(_)), Some(current)) if secret(current) => {
+        (Some(Input::Text(_) | Input::GeneratePlain(_)), Some(current)) if secret(current) => {
             return Err(error::conflict(
                 format!(
                     "{key} is a secret, and a secret never becomes plain text: set a new secret, or unset it first"
@@ -273,12 +270,12 @@ pub(crate) fn set(
         }
         // Asking again for the generator a variable has keeps its value: a retried edit or
         // a re-applied patch must not rotate a password a database already initialized with.
-        (Some(Input::Generated(generator)), Some(current))
+        (Some(Input::GeneratePlain(generator)), Some(current))
             if current.generator() == Some(&generator) && !current.awaits_value() =>
         {
             kept(current)
         }
-        (Some(Input::Generated(generator)), _) => (generated_value(generator)?, None),
+        (Some(Input::GeneratePlain(generator)), _) => (generated_value(generator)?, None),
         (Some(Input::Text(text)), _) => {
             let old = current.map_or(&[][..], |current| current.value.parts());
             let (labels, removed) = (environment.shown_names(), environment.removed_names());
@@ -1006,7 +1003,7 @@ pub(crate) fn new_generated_secret(
     value: &Value,
 ) -> Result<Option<NewGeneratedSecret>, RpcError> {
     match parse(key, value.clone())? {
-        (Some(Input::Generate(generator)), exported) => Ok(Some(NewGeneratedSecret {
+        (Some(Input::GenerateSealed(generator)), exported) => Ok(Some(NewGeneratedSecret {
             generator,
             exported,
         })),
@@ -1016,7 +1013,7 @@ pub(crate) fn new_generated_secret(
                 | Input::Keep
                 | Input::Seal(_)
                 | Input::ClientSealed(..)
-                | Input::Generated(_)
+                | Input::GeneratePlain(_)
                 | Input::Asked(_),
             )
             | None,
@@ -1060,8 +1057,8 @@ pub(crate) fn new_secret(key: &VariableKey, value: &Value) -> Result<Option<NewS
                 Input::Text(_)
                 | Input::Keep
                 | Input::ClientSealed(..)
-                | Input::Generate(_)
-                | Input::Generated(_)
+                | Input::GenerateSealed(_)
+                | Input::GeneratePlain(_)
                 | Input::Asked(_),
             )
             | None,
@@ -1103,7 +1100,7 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
     match value {
         Value::String(text) => match Generator::parse(&text) {
             Ok(Some(generator @ (Generator::Characters(_) | Generator::Uuid(_)))) => {
-                Ok(Input::Generated(generator))
+                Ok(Input::GeneratePlain(generator))
             }
             Ok(Some(Generator::Keypair(_))) => Err(invalid(
                 key,
@@ -1124,9 +1121,11 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
             }
             Some(Value::Object(asked)) if asked.len() == 1 && asked.contains_key("generate") => {
                 match asked.get("generate") {
-                    Some(Value::Bool(true)) => Ok(Input::Generate(default_secret_generator())),
+                    Some(Value::Bool(true)) => {
+                        Ok(Input::GenerateSealed(default_secret_generator()))
+                    }
                     Some(Value::String(spec)) => match Generator::parse(spec) {
-                        Ok(Some(generator)) => Ok(Input::Generate(generator)),
+                        Ok(Some(generator)) => Ok(Input::GenerateSealed(generator)),
                         Ok(None) => Err(invalid(
                             key,
                             "generate takes true or a secret(…) call, such as ${{ secret(32) }}",
