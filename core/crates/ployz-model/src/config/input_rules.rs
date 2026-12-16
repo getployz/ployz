@@ -3,7 +3,6 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// What a value a person types for a template input must be.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InputRules {
@@ -29,7 +28,6 @@ pub enum InputFormat {
     Email,
 }
 
-/// The rule a value broke. It never holds the value.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum InputRuleBroken {
     TooShort(u32),
@@ -57,8 +55,6 @@ impl InputRules {
         *self == Self::default()
     }
 
-    /// # Errors
-    /// The first rule `text` breaks.
     pub fn check(&self, text: &str) -> Result<(), InputRuleBroken> {
         let length = text.chars().count();
         if let Some(min) = self.min_length
@@ -84,9 +80,7 @@ impl InputRules {
         Ok(())
     }
 
-    /// # Errors
-    /// Why the rules can't hold for any value.
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn can_hold(&self) -> Result<(), String> {
         if let (Some(min), Some(max)) = (self.min_length, self.max_length)
             && min > max
         {

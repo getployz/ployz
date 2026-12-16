@@ -1124,7 +1124,7 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
                     None => InputRules::default(),
                     Some(rules) => serde_json::from_value::<InputRules>(rules.clone())
                         .ok()
-                        .filter(|rules| rules.validate().is_ok())
+                        .filter(|rules| rules.can_hold().is_ok())
                         .ok_or_else(|| invalid(key, "awaitInput's rules don't parse"))?,
                 };
                 match asked.get("awaitInput") {

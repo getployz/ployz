@@ -1502,7 +1502,7 @@ fn validate_input_rules(input: &TemplateInput) -> Result<(), RpcError> {
             "Input {key}: minLength, maxLength, pattern and format apply only to string and secret inputs"
         ));
     }
-    if let Err(why) = input.rules.validate() {
+    if let Err(why) = input.rules.can_hold() {
         return invalid(format!("Input {key}: {why}"));
     }
     if let Some(default) = &input.default {
