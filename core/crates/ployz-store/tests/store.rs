@@ -1026,12 +1026,25 @@ fn a_healthcheck_sets_by_path_command_or_object_and_unsets_to_none() {
         value(&store, &who, "web.healthcheck"),
         json!({ "path": "/up", "timeoutSeconds": 45 })
     );
+    write(set(
+        "web.healthcheck",
+        json!({ "path": "/up", "port": "9000", "timeoutSeconds": 3600 }),
+    ))
+    .unwrap();
+    write(set("web.healthcheck", json!("/ready"))).unwrap();
+    assert_eq!(
+        value(&store, &who, "web.healthcheck"),
+        json!({ "path": "/ready", "port": 9000, "timeoutSeconds": 3600 })
+    );
     for bad in [
+        json!({ "path": "/x", "port": 0 }),
+        json!({ "path": "/x", "port": 65536 }),
+        json!({ "command": "true", "port": 80 }),
         json!("up"),
         json!({ "path": "/x", "timeoutSeconds": 0 }),
         json!(3),
         json!({ "command": " " }),
-        json!({ "command": "true", "timeoutSeconds": 301 }),
+        json!({ "command": "true", "timeoutSeconds": 3601 }),
         json!({ "command": "true", "path": "/up" }),
         json!({ "timeoutSeconds": 30 }),
     ] {

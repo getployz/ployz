@@ -593,6 +593,10 @@ pub enum ServiceHealthcheck {
     None,
     Http {
         path: String,
+        /// None probes the port the domains send traffic to, else PORT.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        port: Option<u16>,
         timeout_seconds: u16,
     },
     Command {

@@ -55,7 +55,8 @@ If your app listens on a fixed port, like 3000, do one of these and deploy:
 - add a `PORT` [variable](variables.md) set to `3000`, or
 - click the pencil on the domain, set **Target port** to `3000`, and click **Save domain**.
 
-Either way the healthcheck follows, since it checks the port your domains send traffic to.
+Either way the healthcheck follows, since it checks the port your domains send traffic to unless
+you give it a **Port** of its own.
 
 The domain's row shows where traffic goes: **→ Uses PORT** or **→ Port 3000**. Ployz doesn't
 send traffic to the port your image exposes, but the deployment warns when none of its domains

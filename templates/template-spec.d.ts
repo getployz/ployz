@@ -97,12 +97,12 @@ export type TemplateEnvEntry = {
 /**
  * Text with `${{ service.KEY }}` references, `${{ inputs.KEY }}`, or a generated
  * secret as the whole value: `${{ secret(32, "a-zA-Z0-9") }}` for random
- * characters, or `${{ keypair("ed25519", "PUBLIC_KEY") }}` for an Ed25519 private
- * key whose public key goes in the plain variable `PUBLIC_KEY` of this Service,
- * which other Services can reference. A keypair's optional third argument is the
- * encoding of both halves: `"base64url"` (the default, unpadded), `"base64"` or
- * `"hex"`. Both are made and the private key sealed where the template is
- * installed, never in Ployz Cloud.
+ * characters, `${{ uuid() }}` for a random version 4 UUID, or
+ * `${{ keypair("ed25519", "PUBLIC_KEY") }}` for an Ed25519 private key whose
+ * public key goes in the plain variable `PUBLIC_KEY` of this Service, which other
+ * Services can reference. A keypair's optional third argument is the encoding of
+ * both halves: `"base64url"` (the default, unpadded), `"base64"` or `"hex"`. Each
+ * is made, and sealed, where the template is installed, never in Ployz Cloud.
  */
 value: string, exported?: boolean, secret?: boolean, };
 
@@ -112,7 +112,11 @@ export type TemplateGroup = { name: string, members: Array<string>, children?: A
 
 export type TemplateHealthcheck = TemplateHttpHealthcheck | TemplateCommandHealthcheck;
 
-export type TemplateHttpHealthcheck = { path: string, timeoutSeconds?: number, };
+export type TemplateHttpHealthcheck = { path: string,
+/**
+ * None probes `public.port`, else the port the domains share, else PORT.
+ */
+port?: number, timeoutSeconds?: number, };
 
 export type TemplateIndex = { templates: Array<TemplateIndexEntry>, };
 

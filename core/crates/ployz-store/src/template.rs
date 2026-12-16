@@ -248,6 +248,10 @@ impl TemplateDomain {
 #[serde(rename_all = "camelCase")]
 pub struct TemplateHttpHealthcheck {
     pub path: String,
+    /// None probes `public.port`, else the port the domains share, else PORT.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub timeout_seconds: Option<u16>,
@@ -323,12 +327,12 @@ impl TemplateLogin {
 pub struct TemplateEnvEntry {
     /// Text with `${{ service.KEY }}` references, `${{ inputs.KEY }}`, or a generated
     /// secret as the whole value: `${{ secret(32, "a-zA-Z0-9") }}` for random
-    /// characters, or `${{ keypair("ed25519", "PUBLIC_KEY") }}` for an Ed25519 private
-    /// key whose public key goes in the plain variable `PUBLIC_KEY` of this Service,
-    /// which other Services can reference. A keypair's optional third argument is the
-    /// encoding of both halves: `"base64url"` (the default, unpadded), `"base64"` or
-    /// `"hex"`. Both are made and the private key sealed where the template is
-    /// installed, never in Ployz Cloud.
+    /// characters, `${{ uuid() }}` for a random version 4 UUID, or
+    /// `${{ keypair("ed25519", "PUBLIC_KEY") }}` for an Ed25519 private key whose
+    /// public key goes in the plain variable `PUBLIC_KEY` of this Service, which other
+    /// Services can reference. A keypair's optional third argument is the encoding of
+    /// both halves: `"base64url"` (the default, unpadded), `"base64"` or `"hex"`. Each
+    /// is made, and sealed, where the template is installed, never in Ployz Cloud.
     pub value: String,
     #[serde(default, skip_serializing_if = "is_false")]
     #[ts(as = "Option<bool>", optional)]
@@ -1127,6 +1131,17 @@ pub(crate) fn plan_named(
             settings.insert("preDeployTimeout".to_owned(), json!(pre_deploy_timeout));
         }
         if let Some(healthcheck) = &service.healthcheck {
+            let healthcheck = match healthcheck {
+                TemplateHealthcheck::Http(http) => {
+                    TemplateHealthcheck::Http(TemplateHttpHealthcheck {
+                        port: http
+                            .port
+                            .or_else(|| service.public.as_ref().and_then(|public| public.port)),
+                        ..http.clone()
+                    })
+                }
+                TemplateHealthcheck::Command(_) => healthcheck.clone(),
+            };
             settings.insert(
                 "healthcheck".to_owned(),
                 serde_json::to_value(healthcheck)
@@ -2199,7 +2214,9 @@ fn resolve_config_file_content(
     ctx: &ResolveContext<'_>,
     tainted_secrets: &BTreeSet<(String, String)>,
 ) -> Result<String, RpcError> {
-    if (file.content.contains("secret(") || file.content.contains("keypair("))
+    if ["secret(", "keypair(", "uuid("]
+        .iter()
+        .any(|call| file.content.contains(call))
         && file.content.contains("${{")
     {
         let trimmed = file.content.trim();
