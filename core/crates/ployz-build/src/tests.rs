@@ -687,6 +687,7 @@ esac
         panic!("the build swallowed {signal} after returning");
     }
     use std::os::unix::process::ExitStatusExt as _;
+    crate::test_support::hold_for(0);
     for (signal, number) in [("-INT", 2), ("-TERM", 15)] {
         let directory =
             std::env::temp_dir().join(format!("ployz-signal-home-{}-{number}", std::process::id()));
@@ -697,6 +698,7 @@ esac
                 "tests::executing_a_build_does_not_change_process_signal_handlers",
             ])
             .env(CHILD, signal)
+            .env(crate::test_support::HELD_BY_PARENT, "1")
             .env("HOME", &directory)
             .status()
             .unwrap();

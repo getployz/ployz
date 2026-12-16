@@ -1,7 +1,3 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static HELD: AtomicUsize = AtomicUsize::new(0);
-
 /// This user's builder, held by one test at a time across every test process on the host.
 pub struct HostBuilder {
     _file: std::fs::File,
@@ -21,20 +17,16 @@ pub fn hold_host_builder() -> HostBuilder {
         .expect("open the host builder lock");
     rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)
         .expect("lock the host builder");
-    HELD.fetch_add(1, Ordering::SeqCst);
     HostBuilder { _file: file }
 }
 
-impl Drop for HostBuilder {
-    fn drop(&mut self) {
-        HELD.fetch_sub(1, Ordering::SeqCst);
-    }
-}
+#[cfg(test)]
+pub(crate) const HELD_BY_PARENT: &str = "PLOYZ_BUILD_TEST_HOST_BUILDER_HELD";
 
 #[cfg(test)]
 pub(crate) fn hold_for(slot: usize) {
     static UNTIL_EXIT: std::sync::OnceLock<HostBuilder> = std::sync::OnceLock::new();
-    if slot == 0 && HELD.load(Ordering::SeqCst) == 0 {
+    if slot == 0 && std::env::var_os(HELD_BY_PARENT).is_none() {
         UNTIL_EXIT.get_or_init(hold_host_builder);
     }
 }
