@@ -238,3 +238,6 @@ impl Embedded {
         result
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -137,7 +137,7 @@ mod tests {
         cluster.sealing_key = crate::sealing_key::SealingKey::load(data).unwrap().unwrap();
         store.approve_device(cluster.device()).unwrap();
         let owner = RecordOwner::spawn(store).unwrap();
-        let issue = |machine| {
+        let issue = |machine: &ployz_core::Machine| {
             let approval = Signed::sign(&cluster.approve(machine), &cluster.signer).unwrap();
             let grant =
                 Grant::witness(cluster.admitting.id, approval, &key(&owner.record())).unwrap();
