@@ -476,9 +476,9 @@ fn shown(answer: &LogsAnswer) -> Vec<(String, Vec<String>)> {
 }
 
 async fn ask_logs(service: support::DeployService, queries: Vec<LogsAsk>) -> Vec<LogsAnswer> {
-    let (address, server) = support::listening(service.with_web_containers()).await;
+    let (fleet, server) = support::serve_fleet(service.with_web_containers()).await;
     let session = crate::sdk::connect_connections(
-        vec![crate::context::Connection::tcp(address)],
+        fleet.connections(),
         Arc::new(crate::connect::SystemConnector::default()),
     )
     .await

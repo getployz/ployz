@@ -1778,13 +1778,11 @@ async fn a_deploy_with_a_reused_build_still_recreates_the_services_its_claim_lis
         .try_update(|parts| parts.rotation = Some(ployz_core::CopyRotation::In))
         .unwrap();
     service.listed_containers().lock().unwrap().push(running);
-    let (address, server) = support::listening(service).await;
-    let session = crate::sdk::connect_connections(
-        vec![Connection::tcp(address)],
-        Arc::new(SystemConnector::default()),
-    )
-    .await
-    .unwrap();
+    let (fleet, server) = support::serve_fleet(service).await;
+    let session =
+        crate::sdk::connect_connections(fleet.connections(), Arc::new(SystemConnector::default()))
+            .await
+            .unwrap();
     let built = session
         .prepare(PreparationInput {
             deployment: claimed.input.clone(),
@@ -1986,13 +1984,11 @@ async fn a_same_commit_redeploy_of_services_sharing_a_dockerfile_builds_nothing(
         .with_exec_exit(0);
     let builds = Arc::new(support::BuildFixture::default());
     service.builds = Some(builds.clone());
-    let (address, server) = support::listening(service).await;
-    let session = crate::sdk::connect_connections(
-        vec![Connection::tcp(address)],
-        Arc::new(SystemConnector::default()),
-    )
-    .await
-    .unwrap();
+    let (fleet, server) = support::serve_fleet(service).await;
+    let session =
+        crate::sdk::connect_connections(fleet.connections(), Arc::new(SystemConnector::default()))
+            .await
+            .unwrap();
     let checkouts = || Sources {
         checkouts: services
             .iter()

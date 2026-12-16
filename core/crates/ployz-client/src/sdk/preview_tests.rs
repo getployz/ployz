@@ -5,7 +5,7 @@ use ployz_core::authority::RuleId;
 use ployz_core::{
     DockerVolumeName, MachineRpcServer, OpaquePayload, PreviewsHeld, RpcRequestBody, VolumeRemoved,
 };
-use ployz_testkit::fake_machine::{Fake, FakeMachine, reply, target};
+use ployz_testkit::fake_machine::{Fake, FakeMachine, reply};
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Response, Status, transport::Server};
@@ -24,7 +24,9 @@ struct Held {
     kept: Vec<DockerVolumeName>,
 }
 
+/// One Server of the Cluster, answering on its own socket as `this`.
 struct Previews {
+    this: MachineId,
     cluster: DeployService,
     held: Held,
 }
@@ -54,9 +56,9 @@ impl FakeMachine for Previews {
 
     async fn list_previews(
         &self,
-        request: Request<OpaquePayload>,
+        _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine = target(&request)?;
+        let machine = self.this;
         let open = self.held.open.lock().unwrap().get(&machine).cloned();
         let closing = self.held.closing.lock().unwrap().get(&machine).cloned();
         reply(PreviewsHeld {
@@ -69,7 +71,7 @@ impl FakeMachine for Previews {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine = target(&request)?;
+        let machine = self.this;
         let RpcRequestBody::ClosePreview(close) =
             request.into_inner().decode_request().unwrap().body
         else {
@@ -95,7 +97,7 @@ impl FakeMachine for Previews {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine = target(&request)?;
+        let machine = self.this;
         let RpcRequestBody::RemoveVolume(remove) =
             request.into_inner().decode_request().unwrap().body
         else {
@@ -112,29 +114,42 @@ impl FakeMachine for Previews {
 
 type Serving = tokio::task::JoinHandle<Result<(), tonic::transport::Error>>;
 
-/// A Cluster of `machines`, each holding what `held` says, its entry reporting Sealing
-/// key `sealed` if any, and how to reach it.
+/// A Cluster of `machines`, each holding what `held` says on a socket of its own and
+/// reporting Sealing key `sealed` if any, and a connection to each, the entry's first.
 async fn serve(
     machines: Vec<MachineObservation>,
     held: Held,
     sealed: Option<ployz_core::SealingPublicKey>,
-) -> (Connection, Serving) {
-    let cluster = DeployService::empty().with_machines(machines);
-    let previews = Previews {
-        cluster: match sealed {
-            Some(key) => cluster.sealed_with(key),
-            None => cluster,
-        },
-        held,
+) -> (Vec<Connection>, Serving) {
+    let cluster = DeployService::empty().with_machines(machines.clone());
+    let cluster = match sealed {
+        Some(key) => cluster.sealed_with(key),
+        None => cluster,
     };
-    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = tcp.local_addr().unwrap();
-    let server = tokio::spawn(
-        Server::builder()
-            .add_service(MachineRpcServer::new(Fake(previews)))
-            .serve_with_incoming(TcpListenerStream::new(tcp)),
-    );
-    (Connection::tcp(address), server)
+    let mut served = tokio::task::JoinSet::new();
+    let mut connections = Vec::new();
+    for observed in &machines {
+        let this = observed.machine.id;
+        let previews = Previews {
+            this,
+            cluster: cluster.answering_as(this),
+            held: held.clone(),
+        };
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        connections.push(Connection::tcp(tcp.local_addr().unwrap()).with_machine_id(this));
+        served.spawn(
+            Server::builder()
+                .add_service(MachineRpcServer::new(Fake(previews)))
+                .serve_with_incoming(TcpListenerStream::new(tcp)),
+        );
+    }
+    let server = tokio::spawn(async move {
+        while let Some(ended) = served.join_next().await {
+            ended.expect("a fake Server's task panicked")?;
+        }
+        Ok(())
+    });
+    (connections, server)
 }
 
 /// The Sealing key Cloud recorded for the Organization's Cluster.
@@ -152,9 +167,9 @@ async fn dialled(
         Option<crate::connect::ClusterExpectation>,
     ),
 ) -> (Session, Serving) {
-    let (connection, server) = serve(machines, held, sealed).await;
+    let (connections, server) = serve(machines, held, sealed).await;
     let connector = Arc::new(SystemConnector::default());
-    let session = connect_expecting(vec![connection], connector, expect)
+    let session = connect_expecting(connections, connector, expect)
         .await
         .unwrap();
     (session, server)
@@ -386,8 +401,8 @@ async fn a_sweep_closes_an_unheld_preview_only_on_servers_it_ties_to_the_organiz
     let store = Arc::new(ConfigStore::open("sqlite::memory:", key).unwrap());
     let who = Actor::system(ployz_store::OrganizationId::parse("org").unwrap());
     let cluster = recorded();
-    let sweep = |connection: Connection, expect| {
-        close_unheld_previews(Arc::clone(&store), who.clone(), vec![connection], expect)
+    let sweep = |connections: Vec<Connection>, expect| {
+        close_unheld_previews(Arc::clone(&store), who.clone(), connections, expect)
     };
     // No Sealing key recorded, as for an enrollment candidate; and one recorded, past an
     // entry that shows none, which a dial that allows it still reaches.
