@@ -687,8 +687,16 @@ mod receipts {
             Err(AuthorityRefusal::Expired),
             "a session that lapsed after it was verified admits nothing at commit"
         );
+        drop(log);
+        let log = ConsumptionLog::spawn(dir.path()).unwrap();
+        let earlier = ISSUED + 2 * MINUTE;
+        assert_eq!(
+            admit(&log, earlier, false, Admit::Record).await,
+            Err(AuthorityRefusal::Expired),
+            "the refused attempt kept its clock floor across restart and rollback"
+        );
         assert!(
-            admit(&log, late, true, Admit::Record).await.is_ok(),
+            admit(&log, earlier, true, Admit::Record).await.is_ok(),
             "a receipt from inside the window still stands"
         );
         assert_eq!(
