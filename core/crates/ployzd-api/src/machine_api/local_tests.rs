@@ -4612,6 +4612,12 @@ mod ensure_container {
     use super::*;
     use ployzd_core::docker::test_support::{FakeDocker, ordinary_source, spec_with_sources};
 
+    async fn device_service(prefix: &str) -> (std::path::PathBuf, MachineService, FakeDocker) {
+        let fixture = device_enforcement::enforced(prefix).await;
+        let service = fixture.as_device();
+        (fixture.data_dir, service, fixture.fake)
+    }
+
     fn spec(image: &str) -> Value {
         spec_with(image, vec![])
     }
@@ -4703,7 +4709,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_running_want_creates_in_the_slot_once_and_resends_change_nothing() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-run").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-run").await;
         let spec = spec("example.test/api:1");
 
         let first = ensure(&service, run_new("k1", spec.clone())).await;
@@ -4736,7 +4742,7 @@ mod ensure_container {
     #[tokio::test]
     #[expect(clippy::indexing_slicing, reason = "JSON fixture edits")]
     async fn a_prepared_image_is_never_pulled_again_at_creation() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-prepared").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-prepared").await;
         let mut spec = spec("example.test/api:1");
         spec["container"]["pull_policy"] = json!("always");
         let pulls = |fake: &ployzd_core::docker::test_support::FakeDocker| {
@@ -4759,7 +4765,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_slot_holding_another_spec_refuses_and_shows_the_occupant() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-occupied").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-occupied").await;
         let first = ensure(&service, run_new("k1", spec("example.test/api:1"))).await;
         let occupant = present(&first).container_id;
         let seen = requests(&fake).len();
@@ -4785,7 +4791,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_running_want_for_an_existing_container_starts_it() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-start").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-start").await;
         let id = present(&ensure(&service, run_new("k1", spec("example.test/api:1"))).await)
             .container_id;
         set_state(&fake, &id, json!({"Status":"exited", "ExitCode":0}));
@@ -4809,7 +4815,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_stopped_want_stops_a_running_container_and_holds_a_stopped_one_without_a_drain() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-stop").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-stop").await;
         let id = present(&ensure(&service, run_new("k1", spec("example.test/api:1"))).await)
             .container_id;
         let seen = requests(&fake).len();
@@ -4843,7 +4849,7 @@ mod ensure_container {
     #[tokio::test]
     #[ignore = "perf probe: prints the p95 of 200 admitted stops"]
     async fn admission_turn_floor() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-turn-floor").await;
+        let (data_dir, service, fake) = device_service("ployzd-turn-floor").await;
         let id = present(&ensure(&service, run_new("k1", spec("example.test/api:1"))).await)
             .container_id;
         set_state(&fake, &id, json!({"Status":"exited", "ExitCode":0}));
@@ -4862,7 +4868,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_gone_want_stops_then_removes_and_a_resend_reads_absent() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-gone").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-gone").await;
         let spec = spec_with("example.test/api:1", vec![ordinary_source("data")]);
         fake.volumes.lock().unwrap().insert(
             "data".into(),
@@ -4914,7 +4920,7 @@ mod ensure_container {
     /// image must leave another Service's create free to run.
     #[tokio::test]
     async fn a_pull_in_flight_holds_up_no_create() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-pull-beside").await;
+        let (data_dir, service, fake) = device_service("ployzd-pull-beside").await;
         *fake.gated_pulls.lock().unwrap() = Some("example.test/big".to_owned());
         let held = fake.pull_gate.write().await;
         let pull = tokio::spawn({
@@ -4953,7 +4959,7 @@ mod ensure_container {
     /// the others, not after them.
     #[tokio::test]
     async fn stops_of_two_containers_on_one_machine_overlap() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-overlap").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-overlap").await;
         let first = present(&ensure(&service, run_new("k1", spec("example.test/api:1"))).await)
             .container_id;
         let second = present(&ensure(&service, run_new("k2", spec("example.test/api:1"))).await)
@@ -5000,8 +5006,7 @@ mod ensure_container {
     /// exited, so nothing new runs beside a copy that may still write.
     #[tokio::test]
     async fn a_start_waits_for_a_stop_in_flight_to_end() {
-        let (data_dir, _store, service, fake) =
-            fake_docker_service("ployzd-ensure-start-after").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-start-after").await;
         let kept = present(&ensure(&service, run_new("k2", spec("example.test/api:1"))).await)
             .container_id;
         ensure(
@@ -5056,7 +5061,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_resent_hook_want_after_the_hook_exited_runs_it_once_and_returns_its_exit() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-hook").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-hook").await;
         let hook = json!({"want":{"state":"running", "rotation":"pending", "container":{"new":{
             "slot":{"namespace":"app", "service":"api", "kind":"pre_deploy_hook", "creation_key":"h1"},
             "resolved_spec":spec("example.test/api:1"), "gen":1}}}});
@@ -5087,7 +5092,7 @@ mod ensure_container {
     #[tokio::test]
     async fn replies_redact_env_and_config_values_even_on_a_refusal() {
         use std::os::unix::fs::MetadataExt;
-        let (data_dir, _store, service, _fake) = fake_docker_service("ployzd-ensure-redact").await;
+        let (data_dir, service, _fake) = device_service("ployzd-ensure-redact").await;
         let owner = std::fs::metadata(&data_dir).unwrap();
         let secret_spec = |image: &str| {
             json!({
@@ -5146,8 +5151,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_gone_want_by_id_for_a_container_docker_lost_deletes_its_spec() {
-        let (data_dir, _store, service, fake) =
-            fake_docker_service("ployzd-ensure-gone-lost").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-gone-lost").await;
         let id = present(&ensure(&service, run_new("k1", spec("example.test/api:1"))).await)
             .container_id;
         let (name, container) = {
@@ -5203,21 +5207,23 @@ mod ensure_container {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture edits")]
     async fn a_request_past_tonic_s_default_4_mib_still_creates_the_container() {
         use std::os::unix::fs::MetadataExt;
-        let (data_dir, _store, service, _fake) = fake_docker_service("ployzd-ensure-large").await;
-        let owner = std::fs::metadata(&data_dir).unwrap();
-        let mut spec = spec("example.test/api:1");
+        let fixture = device_enforcement::enforced("ployzd-ensure-large").await;
+        let owner = std::fs::metadata(&fixture.data_dir).unwrap();
+        let mut spec = spec(device_enforcement::PINNED);
         spec["configs"] = json!([{"name":"bulk/a", "content":vec![b'x'; 2 * 1024 * 1024]}]);
         spec["container"]["config_mounts"] = json!([{
             "config_name":"bulk/a", "target":"/etc/bulk/a", "uid":owner.uid(), "gid":owner.gid()
         }]);
-        let request =
-            op::EnsureContainer::into_request(serde_json::from_value(run_new("k1", spec)).unwrap())
-                .encode()
-                .unwrap();
+        let version = fixture.version(&spec);
+        let mut body = run_new("k1", spec);
+        body["versions"] = json!([version]);
+        let request = op::EnsureContainer::into_request(serde_json::from_value(body).unwrap())
+            .encode()
+            .unwrap();
         assert!(request.json.len() > 4 * 1024 * 1024);
         let (client, server) = crate::machine_api::test_socket::served(
-            crate::machine_api::MachineApi::from_local(service),
-            &crate::machine_api::test_socket::socket_in(&data_dir),
+            crate::machine_api::MachineApi::from_local(fixture.service),
+            &crate::machine_api::test_socket::socket_in(&fixture.data_dir),
         )
         .await;
 
@@ -5238,7 +5244,7 @@ mod ensure_container {
 
         present(&reply);
         server.abort();
-        std::fs::remove_dir_all(data_dir).unwrap();
+        std::fs::remove_dir_all(fixture.data_dir).unwrap();
     }
 
     #[tokio::test]
@@ -5315,17 +5321,17 @@ mod ensure_container {
 
         use super::*;
 
-        struct Enforced {
-            data_dir: std::path::PathBuf,
+        pub(super) struct Enforced {
+            pub(super) data_dir: std::path::PathBuf,
             store: RecordOwner,
-            service: MachineService,
-            fake: FakeDocker,
+            pub(super) service: MachineService,
+            pub(super) fake: FakeDocker,
             runtime: ployzd_core::docker::ContainerRuntime,
             signer: Signer,
             cluster: SealingPublicKey,
         }
 
-        async fn enforced(prefix: &str) -> Enforced {
+        pub(super) async fn enforced(prefix: &str) -> Enforced {
             enforce(fake_docker_service_keeping_runtime(prefix).await).await
         }
 
@@ -5373,6 +5379,11 @@ mod ensure_container {
         }
 
         impl Enforced {
+            pub(super) fn as_device(&self) -> MachineService {
+                let key = DeviceKey::from(self.signer.public());
+                self.service.clone().with_management_client(key.into())
+            }
+
             /// The service a restarted daemon builds over the same record and Docker.
             fn restarted(&self) -> MachineService {
                 let mut service = MachineService::new(self.store.clone())
@@ -5653,12 +5664,12 @@ mod ensure_container {
             std::fs::remove_dir_all(&fixture.data_dir).unwrap();
         }
 
-        const PINNED: &str = "example.test/api@sha256:00000000000000000000000000000000000000000000000000000000000000aa";
+        pub(super) const PINNED: &str = "example.test/api@sha256:00000000000000000000000000000000000000000000000000000000000000aa";
 
         impl Enforced {
             /// A version of `spec` for its Service in Namespace `app`, signed by this
             /// Machine's Device.
-            fn version(&self, spec: &Value) -> Signed<ServiceVersion> {
+            pub(super) fn version(&self, spec: &Value) -> Signed<ServiceVersion> {
                 self.version_at(spec, Timestamp::now(), false)
             }
 
@@ -5826,7 +5837,7 @@ mod ensure_container {
             let seen = requests(&fixture.fake).len();
 
             deploy_versions(
-                &fixture.service,
+                &fixture.as_device(),
                 new_want("service_container", "k1", &approved),
                 &[forget],
                 false,
@@ -6160,12 +6171,9 @@ mod ensure_container {
         #[tokio::test]
         async fn a_device_removed_after_its_call_arrived_creates_nothing_on_its_own_connection() {
             let fixture = enforced("ployzd-device-connection-spec").await;
-            let service = &fixture.service;
             let pinned = reaching(PINNED);
             let device = DeviceKey::from(fixture.signer.public());
-            let direct = service
-                .clone()
-                .with_management_client(ployz_core::ClientKey::from(device));
+            let direct = fixture.as_device();
 
             ensure(&direct, run_new("k1", pinned.clone())).await;
             fixture
@@ -6197,14 +6205,21 @@ mod ensure_container {
 
         #[tokio::test]
         #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
-        async fn full_access_runs_a_spec_no_key_can_sign() {
+        async fn full_local_access_refuses_a_spec_no_key_can_sign() {
             let fixture = enforced("ployzd-unsignable-spec").await;
             // A negative number, Docker's "no limit", has no place in a signed body.
             let mut unlimited = spec(PINNED);
             unlimited["container"]["resources"]["ulimits"] =
                 json!({"nofile": {"soft": -1, "hard": -1}});
 
-            present(&ensure(&fixture.service, run_new("k1", unlimited)).await);
+            let seen = requests(&fixture.fake).len();
+            let want = new_want("service_container", "k1", &unlimited);
+            deploy_refused(
+                deploy_versions(&fixture.service, want, &[], false).await,
+                "Nothing signed this deploy",
+            );
+            assert_eq!(pulls(&fixture.fake, seen), 0);
+            assert_eq!(creates(&fixture.fake, seen), 0);
             std::fs::remove_dir_all(fixture.data_dir).unwrap();
         }
 
