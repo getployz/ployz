@@ -1,8 +1,12 @@
-//! Two settled grants from different entries overlap. X has a private anchor
-//! for A. During quarantine only a verified withdrawal of rival Y may repair X.
-//! The network may lose every attempt. Progress asks for a path once it heals.
+//! A and B settle overlapping approvals in separate partitions. X visits A
+//! over a pinned control address even after A withdraws the ordinary route.
+//! Y is symmetric. We follow one caller and one source, with authenticated
+//! bindings, atomic directory commits and signature checks as inputs. A sent
+//! reply cannot be recalled. Stable contact means one fresh exchange succeeds,
+//! not that every schedule delivers it. See Embedded::refresh, Request::scope,
+//! LocalMachine::receive_facts and LocalMachineRecord::apply_directory.
 
-use ployz_decide::member_removal::{Standing, standings};
+use ployz_decide::member_removal::{Import, Standing, Visit, import, rivals, standings, visit};
 
 use super::{
     C as X, Checker, ENTRY as A, FRESH_ID, LazyLock, MachineId, Member, Model, Narrated, Property,
@@ -42,39 +46,72 @@ fn disputed(site: &Site) -> bool {
     site.pins.contains(&X) && site.pins.contains(&Y)
 }
 
-fn active(site: &Site, member: &Member) -> bool {
+fn standing(site: &Site, member: &Member) -> Standing {
     site.pins
         .iter()
         .zip(standings(&site.pins, &site.removed))
-        .any(|(pin, standing)| pin == member && standing == Standing::Active)
+        .find_map(|(pin, standing)| (pin == member).then_some(standing))
+        .unwrap_or(Standing::Removed)
+}
+
+fn active(site: &Site, member: &Member) -> bool {
+    standing(site, member) == Standing::Active
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Reply {
+    Warning,
+    SignedY,
+    InvalidSignature,
+    Unconfirmed,
+    Unrelated,
+    Conflicting,
 }
 
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 enum Pull {
     #[default]
-    Idle,
     Armed,
+    Idle,
     Requested,
-    SignedY,
-    Conflicting,
-    Invalid,
+    Staged {
+        reply: Reply,
+        complete: bool,
+        stale: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+enum Evidence {
+    #[default]
+    Unknown,
+    Grant,
+    Warning,
 }
 
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
 struct State {
     a: Site,
+    b: Site,
     x: Site,
     pull: Pull,
-    // History independent of the record rebuilt on restart.
-    learned_at_a: bool,
-    learned_at_x: bool,
+    // Facts survive a restart. A warning names Y but never pins it.
+    evidence: Evidence,
     accepted: bool,
     unauthorized: bool,
+    leaked_inventory: bool,
+}
+
+impl State {
+    fn isolated(&self) -> bool {
+        disputed(&self.x) || (self.evidence == Evidence::Warning && !denied(&self.x, &Y))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     LearnYAtA,
+    LearnXAtB,
     LearnYAtX,
     ForgetY,
     ForgetX,
@@ -82,52 +119,80 @@ enum Action {
     Request,
     Lose,
     Incomplete,
-    InvalidSignature,
-    ConflictingResolutions,
     Receive,
+    Inject(Reply),
+    AdvanceRevision,
     MembershipTurn,
     RestartX,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
+    NoNotice,
+    RevealInventory,
+    PinRival,
+    LoseWarning,
     ParkRetry,
     MissConflict,
     ServeForgotten,
     TrustInvalid,
+    TrustUnconfirmed,
+    TrustPartial,
+    TrustUnrelated,
     SelectRivalOnly,
     StaleIssuer,
+    StaleRevision,
     ActiveHoldersOnly,
     DropActiveWhenQuarantined,
+    OmitWarnedHolder,
     ActivateOnReceipt,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Conflict(Variant<Fault>);
 
+const NOTICE: &str = "after both entries withdraw, X can isolate through A without a rival grant";
+const PRIVATE: &str = "a disputed caller receives no ordinary inventory";
 const PROGRESS: &str = "a responsive trusted holder can repair X";
 const AUTHORITY: &str = "only a trusted holder can serve a signed denial to an admitted peer";
 const VOLUMES: &str = "both disputed grants remain possible volume holders";
-const QUARANTINE: &str =
-    "X still counts undenied A and B as possible volume holders while disputed";
+const QUARANTINE: &str = "X counts every undenied holder even with only a warning";
 const LINKS: &str = "disputed peers and an excluded local machine have no normal links";
 
 impl Conflict {
-    fn holders<'a>(&self, local: &Member, site: &'a Site) -> impl Iterator<Item = &'a Member> {
-        let quarantined = !active(site, local);
-        site.pins.iter().filter(move |pin| match self.0.proposal() {
-            Some(Fault::ActiveHoldersOnly) => active(site, pin),
-            Some(Fault::DropActiveWhenQuarantined) if quarantined => !active(site, pin),
-            _ => true,
-        })
+    fn holders(&self, site: &Site, isolated: bool, warned: bool) -> Vec<MachineId> {
+        let mut ids: Vec<_> = site
+            .pins
+            .iter()
+            .filter(|pin| match self.0.proposal() {
+                Some(Fault::ActiveHoldersOnly) => active(site, pin),
+                Some(Fault::DropActiveWhenQuarantined) if isolated => !active(site, pin),
+                _ => true,
+            })
+            .map(|pin| pin.id)
+            .collect();
+        if warned && !denied(site, &Y) && self.0.proposal() != Some(Fault::OmitWarnedHolder) {
+            ids.push(Y.id);
+        }
+        ids
     }
 
     fn links(&self, s: &State, local: &Member, site: &Site) -> Vec<Member> {
-        if self.0.proposal() == Some(Fault::ActivateOnReceipt)
-            && local == &*X
-            && s.pull == Pull::SignedY
-        {
-            return vec![B.clone()];
+        if local == &*X {
+            if self.0.proposal() == Some(Fault::ActivateOnReceipt)
+                && matches!(
+                    s.pull,
+                    Pull::Staged {
+                        reply: Reply::SignedY,
+                        ..
+                    }
+                )
+            {
+                return vec![B.clone()];
+            }
+            if s.evidence == Evidence::Warning && !denied(site, &Y) {
+                return Vec::new();
+            }
         }
         site.pins
             .iter()
@@ -136,23 +201,56 @@ impl Conflict {
             .collect()
     }
 
-    fn can_repair(&self, s: &State) -> bool {
-        use Action::*;
-        if !disputed(&s.x) || !s.x.pins.contains(&A) || !denied(&s.a, &Y) || denied(&s.a, &X) {
-            return true;
+    fn scope(&self, s: &State) -> Option<Visit> {
+        let mut caller = standing(&s.a, &X);
+        if caller == Standing::Removed && self.0.proposal() == Some(Fault::ServeForgotten) {
+            caller = Standing::Active;
         }
-        // Drain any delayed invalid reply, then take one successful round.
+        let target = s.isolated().then_some(Y.id);
+        match visit(active(&s.a, &A), caller, target) {
+            Some(Visit::Conflict) if self.0.proposal() == Some(Fault::NoNotice) => None,
+            Some(Visit::Conflict) if self.0.proposal() == Some(Fault::RevealInventory) => {
+                Some(Visit::Inventory)
+            }
+            scope => scope,
+        }
+    }
+
+    // Drain a delayed response, then try one uninterrupted refresh. No restart,
+    // new announcement or grant delivery may be needed to make progress.
+    fn refresh(&self, s: &State) -> State {
+        use Action::*;
         let mut current = s.clone();
         for action in [MembershipTurn, Request, Receive, MembershipTurn] {
             let mut offered = Vec::new();
             self.actions(&current, &mut offered);
             if offered.contains(&action) {
-                let Some(next) = self.next_state(&current, action) else {
-                    return false;
-                };
-                current = next;
+                current = self.next_state(&current, action).unwrap();
             }
         }
+        current
+    }
+
+    fn can_warn(&self, s: &State) -> bool {
+        if !disputed(&s.a) || !disputed(&s.b) || !active(&s.x, &A) || s.evidence == Evidence::Grant
+        {
+            return true;
+        }
+        let refreshed = self.refresh(s);
+        let restarted = self.next_state(&refreshed, Action::RestartX).unwrap();
+        [&refreshed, &restarted].into_iter().all(|state| {
+            state.evidence == Evidence::Warning
+                && !state.x.pins.contains(&Y)
+                && !state.leaked_inventory
+                && self.links(state, &X, &state.x).is_empty()
+        })
+    }
+
+    fn can_repair(&self, s: &State) -> bool {
+        if !s.isolated() || !active(&s.x, &A) || !denied(&s.a, &Y) || denied(&s.a, &X) {
+            return true;
+        }
+        let current = self.refresh(s);
         let links = self.links(&current, &X, &current.x);
         current.accepted && links.contains(&A) && !links.contains(&Y)
     }
@@ -164,20 +262,30 @@ impl Model for Conflict {
 
     fn init_states(&self) -> Vec<State> {
         let mut s = State::default();
-        for site in [&mut s.a, &mut s.x] {
+        for (site, issuer, member) in [(&mut s.a, &*A, &*X), (&mut s.b, &*B, &*Y)] {
             site.pins = vec![A.clone(), B.clone()];
-            assert!(permits_grant(&A, &X, &site.pins, &site.removed));
-            site.pins.push(X.clone());
+            assert!(permits_grant(issuer, member, &site.pins, &site.removed));
+            site.pins.push(member.clone());
+            assert!(active(site, member));
         }
+        s.x = s.a.clone();
         vec![s]
     }
 
     fn actions(&self, s: &State, actions: &mut Vec<Action>) {
         use Action::*;
-        if !s.learned_at_a {
+        if !s.a.pins.contains(&Y) && !denied(&s.a, &Y) {
             actions.push(LearnYAtA);
         }
-        if !s.learned_at_x {
+        if !s.b.pins.contains(&X) {
+            actions.push(LearnXAtB);
+        }
+        // Separate schedule with an independently delivered grant before healing.
+        if s.evidence == Evidence::Unknown
+            && !s.a.pins.contains(&Y)
+            && !denied(&s.a, &Y)
+            && s.pull == Pull::Armed
+        {
             actions.push(LearnYAtX);
         }
         if s.a.pins.contains(&Y) {
@@ -193,93 +301,151 @@ impl Model for Conflict {
         match s.pull {
             Pull::Idle => {}
             Pull::Armed => {
-                if active(&s.x, &A) {
+                if active(&s.x, &A) && !s.accepted {
                     actions.push(Request);
                 }
             }
             Pull::Requested => {
-                actions.extend([Lose, Incomplete, InvalidSignature, ConflictingResolutions]);
-                if (active(&s.a, &X) || self.0.proposal() == Some(Fault::ServeForgotten))
-                    && denied(&s.a, &Y)
-                {
-                    actions.push(Receive);
+                actions.push(Lose);
+                match self.scope(s) {
+                    Some(Visit::Conflict) if rivals(&X, &Y) && disputed(&s.a) => {
+                        actions.extend([Receive, Incomplete])
+                    }
+                    Some(Visit::Resolution(id)) if id == Y.id && denied(&s.a, &Y) => {
+                        actions.extend([Receive, Incomplete])
+                    }
+                    Some(Visit::Inventory) => actions.push(Receive),
+                    _ => {}
+                }
+                actions.push(Inject(Reply::InvalidSignature));
+                if s.isolated() {
+                    actions.extend([
+                        Inject(Reply::Conflicting),
+                        Inject(Reply::Unrelated),
+                        Inject(Reply::Unconfirmed),
+                    ]);
                 }
             }
-            Pull::SignedY | Pull::Conflicting | Pull::Invalid => actions.push(MembershipTurn),
+            Pull::Staged { stale, .. } => {
+                actions.push(MembershipTurn);
+                if !stale {
+                    actions.push(AdvanceRevision);
+                }
+            }
         }
     }
 
     fn next_state(&self, last: &State, action: Action) -> Option<State> {
         use Action::*;
         let mut s = last.clone();
+        let fault = self.0.proposal();
         match action {
-            LearnYAtA | LearnYAtX => {
-                let site = if action == LearnYAtA {
-                    &mut s.a
-                } else {
-                    &mut s.x
+            LearnYAtA | LearnXAtB | LearnYAtX => {
+                let (site, issuer, member) = match action {
+                    LearnXAtB => (&mut s.b, &*A, &*X),
+                    LearnYAtA => (&mut s.a, &*B, &*Y),
+                    _ => (&mut s.x, &*B, &*Y),
                 };
-                if !permits_grant(&B, &Y, &site.pins, &site.removed) {
+                if !permits_grant(issuer, member, &site.pins, &site.removed) {
                     return None;
                 }
-                site.pins.push(Y.clone());
+                site.pins.push(member.clone());
                 if action == LearnYAtX {
-                    s.learned_at_x = true;
-                    if self.0.proposal() != Some(Fault::MissConflict) {
-                        s.pull = Pull::Armed;
+                    s.evidence = Evidence::Grant;
+                    if fault == Some(Fault::MissConflict) {
+                        s.pull = Pull::Idle;
                     }
-                } else {
-                    s.learned_at_a = true;
                 }
             }
             ForgetY => forget(&mut s.a, &Y),
             ForgetX => forget(&mut s.a, &X),
             RemoveIssuer => forget(&mut s.x, &A),
             Request => s.pull = Pull::Requested,
-            Lose | Incomplete => {
-                s.pull = if self.0.proposal() == Some(Fault::ParkRetry) {
+            Lose => {
+                s.pull = if fault == Some(Fault::ParkRetry) {
                     Pull::Idle
                 } else {
                     Pull::Armed
                 };
             }
-            ConflictingResolutions => s.pull = Pull::Conflicting,
-            InvalidSignature => s.pull = Pull::Invalid,
-            Receive => {
-                // A later Forget X cannot recall a reply already on the wire.
-                s.unauthorized |= denied(&last.a, &X) || !last.learned_at_a || !denied(&last.a, &Y);
-                s.pull = Pull::SignedY;
+            Receive | Incomplete | Inject(_) => {
+                let reply = if let Inject(reply) = action {
+                    reply
+                } else {
+                    s.unauthorized |= denied(&last.a, &X);
+                    match self.scope(last)? {
+                        Visit::Inventory => {
+                            s.leaked_inventory |= disputed(&last.a) || last.isolated();
+                            s.pull = Pull::Armed;
+                            return Some(s);
+                        }
+                        Visit::Conflict => Reply::Warning,
+                        Visit::Resolution(_) => Reply::SignedY,
+                    }
+                };
+                s.pull = Pull::Staged {
+                    reply,
+                    complete: action != Incomplete,
+                    stale: false,
+                };
+            }
+            AdvanceRevision => {
+                let Pull::Staged { stale, .. } = &mut s.pull else {
+                    return None;
+                };
+                *stale = true;
             }
             MembershipTurn => {
-                let current = active(&s.x, &A) || self.0.proposal() == Some(Fault::StaleIssuer);
-                let resolution = match s.pull {
-                    Pull::SignedY => true,
-                    Pull::Conflicting => self.0.proposal() == Some(Fault::SelectRivalOnly),
-                    Pull::Invalid => self.0.proposal() == Some(Fault::TrustInvalid),
-                    Pull::Idle | Pull::Armed | Pull::Requested => return None,
+                let Pull::Staged {
+                    reply,
+                    complete,
+                    stale,
+                } = s.pull
+                else {
+                    return None;
                 };
-                if resolution && current {
-                    s.unauthorized |= denied(&last.x, &A) || last.pull != Pull::SignedY;
+                let current = active(&s.x, &A) || fault == Some(Fault::StaleIssuer);
+                let changed = stale && fault != Some(Fault::StaleRevision);
+                let mode = import(0, u64::from(changed), current, complete);
+                s.pull = Pull::Armed;
+                if mode == Import::Refuse {
+                    return Some(s);
+                }
+                let verified = match reply {
+                    Reply::Warning | Reply::SignedY => true,
+                    Reply::Conflicting => fault == Some(Fault::SelectRivalOnly),
+                    Reply::InvalidSignature => fault == Some(Fault::TrustInvalid),
+                    Reply::Unconfirmed => fault == Some(Fault::TrustUnconfirmed),
+                    Reply::Unrelated => fault == Some(Fault::TrustUnrelated),
+                };
+                if !verified {
+                    return Some(s);
+                }
+                if !s.isolated() {
+                    s.unauthorized |= stale || denied(&last.x, &A) || reply != Reply::Warning;
+                    s.evidence = Evidence::Warning;
+                    if fault == Some(Fault::PinRival) {
+                        s.x.pins.push(Y.clone());
+                    }
+                } else if mode == Import::Complete || fault == Some(Fault::TrustPartial) {
+                    s.unauthorized |=
+                        stale || denied(&last.x, &A) || !complete || reply != Reply::SignedY;
                     forget(&mut s.x, &Y);
                     s.accepted = true;
                     s.pull = Pull::Idle;
-                } else {
-                    s.pull = Pull::Armed;
                 }
             }
             RestartX => {
-                // Replay the original grants, including any now withdrawn.
                 let mut pins = vec![A.clone(), B.clone(), X.clone()];
-                if s.learned_at_x {
+                if s.evidence == Evidence::Grant {
                     pins.push(Y.clone());
                 }
                 merge(&mut s.x.removed, &mut pins, &[]);
                 s.x.pins = pins;
-                s.pull = if disputed(&s.x) {
-                    Pull::Armed
-                } else {
-                    Pull::Idle
-                };
+                if fault == Some(Fault::LoseWarning) && s.evidence == Evidence::Warning {
+                    s.evidence = Evidence::Unknown;
+                }
+                s.pull = Pull::Armed;
             }
         }
         Some(s)
@@ -288,39 +454,40 @@ impl Model for Conflict {
     fn properties(&self) -> Vec<Property<Self>> {
         vec![
             Property::always(LINKS, |m: &Self, s: &State| {
-                let a = m.links(s, &A, &s.a);
                 let x = m.links(s, &X, &s.x);
-                (!disputed(&s.a) || (!a.contains(&X) && !a.contains(&Y)))
-                    && (!disputed(&s.x) || x.is_empty())
-                    && (!denied(&s.a, &X) || !a.contains(&X))
-                    && (!denied(&s.a, &Y) || !a.contains(&Y))
+                [(&*A, &s.a), (&*B, &s.b)].into_iter().all(|(entry, site)| {
+                    let links = m.links(s, entry, site);
+                    [&*X, &*Y].into_iter().all(|peer| {
+                        (!disputed(site) && !denied(site, peer)) || !links.contains(peer)
+                    })
+                }) && (!s.isolated() || x.is_empty())
                     && (!denied(&s.x, &A) || !x.contains(&A))
                     && (!s.accepted || (x.contains(&B) && !x.contains(&Y)))
             }),
             Property::always(VOLUMES, |m: &Self, s: &State| {
-                [(s.learned_at_a, &*A, &s.a), (s.learned_at_x, &*X, &s.x)]
-                    .into_iter()
-                    .all(|(learned, local, site)| {
-                        !learned
-                            || denied(site, &X)
-                            || denied(site, &Y)
-                            || [&*X, &*Y]
-                                .into_iter()
-                                .all(|member| m.holders(local, site).any(|h| h == member))
-                    })
+                [&s.a, &s.b, &s.x].into_iter().all(|site| {
+                    !disputed(site)
+                        || [&*X, &*Y]
+                            .into_iter()
+                            .all(|member| m.holders(site, false, false).contains(&member.id))
+                })
             }),
             Property::always(QUARANTINE, |m: &Self, s: &State| {
-                !s.learned_at_x
-                    || denied(&s.x, &Y)
-                    || [&*A, &*B].into_iter().all(|member| {
-                        denied(&s.x, member) || m.holders(&X, &s.x).any(|h| h == member)
-                    })
+                let holders = m.holders(&s.x, s.isolated(), s.evidence == Evidence::Warning);
+                !s.isolated()
+                    || [&*A, &*B, &*X, &*Y]
+                        .into_iter()
+                        .all(|member| denied(&s.x, member) || holders.contains(&member.id))
+            }),
+            Property::always(PRIVATE, |_, s: &State| {
+                !s.leaked_inventory && (s.evidence != Evidence::Warning || !s.x.pins.contains(&Y))
             }),
             Property::always(AUTHORITY, |_, s: &State| {
                 !s.unauthorized
                     && s.accepted == denied(&s.x, &Y)
                     && (!s.accepted || denied(&s.a, &Y))
             }),
+            Property::always(NOTICE, Self::can_warn),
             Property::always(PROGRESS, Self::can_repair),
         ]
     }
@@ -346,16 +513,40 @@ fn excluded_machine_repairs_only_from_a_current_holder() {
         checker.max_depth()
     );
     checker.assert_properties();
+    harness::first_path(
+        model,
+        "both entries withdraw and X isolates on a private warning",
+        |m, s| {
+            disputed(&s.a)
+                && disputed(&s.b)
+                && active(&s.x, &A)
+                && s.evidence == Evidence::Warning
+                && !s.x.pins.contains(&Y)
+                && !s.leaked_inventory
+                && m.links(s, &X, &s.x).is_empty()
+        },
+        true,
+        |_| true,
+        true,
+    )
+    .expect("a warning reaches X without a grant");
     let path = harness::follow(
         model,
         &[
-            LearnYAtX,
             Request,
-            Lose,
             LearnYAtA,
+            LearnXAtB,
+            Lose,
+            Request,
+            Incomplete,
+            MembershipTurn,
+            RestartX,
             ForgetY,
             Request,
             Incomplete,
+            MembershipTurn,
+            Request,
+            Lose,
             Request,
             Receive,
             MembershipTurn,
@@ -363,8 +554,18 @@ fn excluded_machine_repairs_only_from_a_current_holder() {
         ],
     );
     let end = harness::last(&path);
-    assert!(end.accepted && active(&end.x, &X) && !active(&end.x, &Y));
+    assert!(end.evidence == Evidence::Warning && end.accepted && active(&end.x, &X));
     for (fault, property) in [
+        (Fault::NoNotice, NOTICE),
+        (Fault::RevealInventory, PRIVATE),
+        (Fault::PinRival, PRIVATE),
+        (Fault::LoseWarning, NOTICE),
+        (Fault::ParkRetry, NOTICE),
+        (Fault::OmitWarnedHolder, QUARANTINE),
+        (Fault::TrustUnconfirmed, AUTHORITY),
+        (Fault::TrustPartial, AUTHORITY),
+        (Fault::TrustUnrelated, AUTHORITY),
+        (Fault::StaleRevision, AUTHORITY),
         (Fault::ParkRetry, PROGRESS),
         (Fault::MissConflict, PROGRESS),
         (Fault::ServeForgotten, AUTHORITY),
@@ -376,6 +577,19 @@ fn excluded_machine_repairs_only_from_a_current_holder() {
         (Fault::ActivateOnReceipt, LINKS),
     ] {
         harness::breaks(Conflict(Variant::Proposed(fault)), property);
+    }
+    // The shortest failure can be a warning or an ordinary visit. Also
+    // require a failure that actually restores a warned caller's links.
+    for fault in [
+        Fault::ServeForgotten,
+        Fault::TrustInvalid,
+        Fault::StaleIssuer,
+        Fault::StaleRevision,
+    ] {
+        harness::breaks_where(Conflict(Variant::Proposed(fault)), AUTHORITY, |path| {
+            let end = harness::last(path);
+            end.evidence == Evidence::Warning && end.accepted
+        });
     }
 }
 
