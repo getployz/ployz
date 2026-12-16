@@ -150,7 +150,7 @@ async fn a_disputed_joiner_recovers_only_the_losing_binding_through_a_still_pinn
     let y_id = y.local.record().id();
     assert!(pull(&x, &a, None).await.unwrap());
     assert!(pull(&y, &b, None).await.unwrap());
-    // Each contender sees the rival before the two entries reconcile.
+    // B has not yet admitted X. It must not disclose any grants.
     assert!(pull(&x, &b, None).await.is_err());
     assert!(pull(&b, &a, None).await.unwrap());
     assert!(pull(&a, &b, None).await.unwrap());
@@ -159,26 +159,18 @@ async fn a_disputed_joiner_recovers_only_the_losing_binding_through_a_still_pinn
         assert_eq!(site.local.record().assignments().len(), 2);
     }
     let b_member = owner(&b.local.record()).unwrap();
+    // N is approved after the collision. Neither isolated contender knows it.
+    let n = attached(enroll(&a.local, &root.join("n"), 3).await).await;
+    assert!(pull(&n, &a, None).await.unwrap());
     for (receiver, source) in [(&x, &a), (&y, &b)] {
-        let pending = source.local.record().history.facts.clone();
-        let receiver_record = receiver.local.record();
-        receiver
-            .local
-            .receive_facts(
-                owner(&source.local.record()).unwrap(),
-                receiver_record.history.revision(),
-                None,
-                pending,
-                true,
-            )
-            .await
-            .unwrap();
+        assert!(pull(receiver, source, None).await.unwrap());
         assert!(receiver.local.record().assignments().is_empty());
         assert_eq!(receiver.local.record().unroutable_members().count(), 4);
         assert!(pull(receiver, source, None).await.is_err());
     }
     assert!(pull(&x, &a, Some(y_id)).await.is_err());
-    forget(&a.local, y_id).await;
+    forget(&n.local, y_id).await;
+    assert!(pull(&a, &n, None).await.unwrap());
     // The owner will not serve a member that it removed.
     assert!(pull(&y, &a, Some(x_id)).await.is_err());
     let unrelated = MachineId::random();
@@ -192,7 +184,7 @@ async fn a_disputed_joiner_recovers_only_the_losing_binding_through_a_still_pinn
     assert!(pull(&x, &a, None).await.unwrap());
     assert!(x.local.record().removes_member(unrelated, None));
     assert!(y.local.record().assignments().is_empty());
-    for site in [x, y, a, b] {
+    for site in [x, y, a, b, n] {
         site.router.shutdown().await.unwrap();
     }
 }
@@ -323,21 +315,7 @@ async fn an_old_signing_device_cannot_veto_an_independent_join() {
     let root = dir.path();
     let a = attached(entry(&root.join("a"))).await;
     let b = enroll(&a.local, &root.join("b"), 1).await;
-    a.local
-        .owner()
-        .mutate(|store| {
-            store
-                .approve_device(ApprovingCluster::new(2).device())
-                .unwrap();
-            store
-                .remove_by_code(
-                    &crate::machine::KeyChangeHeld::for_test(),
-                    ApprovingCluster::new(1).device().code(),
-                )
-                .unwrap();
-        })
-        .await
-        .unwrap();
+    replace_signer(&a.local).await;
     let d = attached(enroll_by(&a.local, &root.join("d"), 4, 2).await).await;
     pull(&d, &a, None).await.unwrap();
     let record = d.local.record();
@@ -379,4 +357,49 @@ async fn a_checkpoint_write_failure_forces_reopen_before_serving_more_members() 
     let store = LocalMachineStore::open(&path).unwrap();
     assert!(store.record().removes_member(id, None));
     assert_eq!(store.record().assignments().len(), 1);
+}
+
+async fn replace_signer(local: &LocalMachine) {
+    local
+        .owner()
+        .mutate(|store| {
+            store
+                .approve_device(ApprovingCluster::new(2).device())
+                .unwrap();
+            store
+                .remove_by_code(
+                    &crate::machine::KeyChangeHeld::for_test(),
+                    ApprovingCluster::new(1).device().code(),
+                )
+                .unwrap();
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_missed_withdrawal_survives_the_loss_of_its_authors_signing_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let a = attached(entry(&root.join("a"))).await;
+    let y = enroll(&a.local, &root.join("y"), 1).await;
+    let p = attached(enroll(&a.local, &root.join("p"), 2).await).await;
+    assert!(pull(&p, &a, None).await.unwrap());
+    assert!(
+        p.local
+            .record()
+            .accepts_machine(y.record().machine().unwrap())
+    );
+    let b = attached(enroll(&a.local, &root.join("b"), 3).await).await;
+    assert!(pull(&b, &a, None).await.unwrap());
+    forget(&b.local, y.record().id()).await;
+    assert!(pull(&a, &b, None).await.unwrap());
+    replace_signer(&p.local).await;
+    pull(&p, &a, None).await.unwrap();
+    let record = p.local.record();
+    assert!(record.removes_member(y.record().id(), None));
+    assert!(!record.accepts_machine(b.local.record().machine().unwrap()));
+    for site in [a, b, p] {
+        site.router.shutdown().await.unwrap();
+    }
 }
