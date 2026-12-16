@@ -56,7 +56,18 @@ impl Reach {
         let view = signed_view(containers);
         let carried = carried_in_view(&self.routed, &view, incomplete);
         let is_down = |machine: &MachineId| self.down.contains(machine);
-        let routes = proxy_routes(&view, |id| is_down(id) || stale.contains(id), &carried);
+        let kept: BTreeSet<_> = carried
+            .values()
+            .flatten()
+            .map(|routed| routed.as_observation())
+            .filter(|row| stale.contains(&row.machine_id))
+            .map(|row| (row.machine_id, row.container_id))
+            .collect();
+        let eligible = view.iter().filter(|copy| {
+            let row = copy.as_observation();
+            !stale.contains(&row.machine_id) || kept.contains(&(row.machine_id, row.container_id))
+        });
+        let routes = proxy_routes(eligible, is_down, &carried);
         let reachable = reachable_routes(
             &routes,
             view.iter().map(ServiceContainer::as_observation),

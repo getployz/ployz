@@ -140,8 +140,8 @@ fn same_endpoint(routed: &ServingContainer, container: &ServiceContainer) -> boo
 /// starts one. A Service with no observed copy has no route, and neither the
 /// Ingress Proxy Service nor its holder ever has one.
 #[must_use]
-pub fn proxy_routes(
-    containers: &[ServiceContainer],
+pub fn proxy_routes<'view>(
+    containers: impl IntoIterator<Item = &'view ServiceContainer>,
     is_down: impl Fn(&MachineId) -> bool,
     current: &ProxyRoutes,
 ) -> ProxyRoutes {

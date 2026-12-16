@@ -382,6 +382,32 @@ fn an_unsigned_copy_publishes_no_hostname_and_is_never_acked() {
 }
 
 #[test]
+fn a_stale_scan_keeps_the_healthy_copies_already_serving_beside_another_owner() {
+    let a = machine('a');
+    let b = machine('b');
+    let mut reach = Reach::new(a);
+    let known = service_containers([copy(1, a, CopyRotation::In), copy(2, b, CopyRotation::In)]);
+    let current = reach.pass(&known, &BTreeSet::new(), &BTreeSet::new());
+    let serving = routed_ids(&current.reachable);
+    assert_eq!(serving.len(), 2);
+    reach.keep(current.routes);
+
+    let latest = service_containers([
+        copy(1, a, CopyRotation::In),
+        copy(2, b, CopyRotation::In),
+        copy(3, b, CopyRotation::In),
+    ]);
+    let stale = reach.pass(&latest, &BTreeSet::new(), &BTreeSet::from([b]));
+    assert_eq!(routed_ids(&stale.reachable), serving);
+    reach.keep(stale.routes);
+    let fresh = reach.pass(&latest, &BTreeSet::new(), &BTreeSet::new());
+    assert_eq!(routed_ids(&fresh.reachable).len(), 3);
+    reach.update_down(BTreeSet::from([b]));
+    let lost = reach.pass(&latest, &BTreeSet::new(), &BTreeSet::from([b]));
+    assert_eq!(routed_ids(&lost.reachable).len(), 1);
+}
+
+#[test]
 fn a_proxy_that_never_routed_a_service_starts_no_route_through_a_down_machine() {
     let fresh = pass(
         [copy(1, machine('a'), CopyRotation::In)],
