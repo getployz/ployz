@@ -1,6 +1,6 @@
 # Waypost or nothing
 
-**Proposed on 16 December 2026. Awaiting approval. No spike has started.**
+**Approved on 16 December 2026 for a private spike through checkpoint 1.** Stop there for review. The later checkpoints and all publication work remain on hold.
 
 Delete Corrosion in the first local change on a fresh 1.0 branch. Embed one Waypost node in `ployzd`. Give the node authenticated connections, direct visits and replaceable observations from each owner. Keep every decision about trust, placement, serving and storage in Ployz.
 
@@ -27,7 +27,7 @@ After approval, freeze both starting commits, the installed control packages, su
 
 The reference pair for the full cost is Ployz `d49a0d5e8c` and Waypost `c395dc271d`. Also report the change from the actual two branch points. Debit the proof once. Check that improvements unrelated to this replacement cannot manufacture the saving.
 
-1. Remove [the entire Corrosion module](../crates/ployzd-core/src/corrosion/), schema, dependency, service, launcher, configuration, admin client, migrations, ports, release image and test fixtures upfront. Remove its baked lab image and doctor assumptions too. Keep the old control image intact elsewhere. Use compile errors as the list of decisions still missing.
+1. Remove the entire `ployzd-core/src/corrosion/` module, schema, dependency, service, launcher, configuration, admin client, migrations, ports, release image and test fixtures upfront. Remove its baked lab image and doctor assumptions too. Keep the old control image intact elsewhere. Use compile errors as the list of decisions still missing.
 2. Do not introduce a store-shaped adapter, empty success, fake membership, implicit fallback or dual write. During private development an unfinished operation is explicitly unavailable. It earns no test credit. Leave 0.x installation, upgrades, Cloud and data untouched. Reject a mixed line before claiming enrollment or writing disk.
 3. Work in two local repositories. Waypost's generic transport and owner tests can proceed alongside Ployz's deletion and policy work. Pin an immutable revision at each checkpoint. Preserve the existing review stacks without changing them. No public 1.0 branch, deployment, release, stack surgery or merge follows from approving this design.
 
@@ -204,7 +204,7 @@ Use the frozen baseline first and matched release builds for comparable operatio
 | 2 | Bytes for one changed observation, profile visibility, repair after a gap, DNS and live route recovery, deploy duration and request failures |
 | 3 | Transfer and recovery time, acknowledgement gaps, restore correctness, challenge and TLS adoption, cumulative boot, join, inventory, deploy and host costs |
 
-Keep the [original operation targets](waypost-1.0.md#performance-contract) and the [unresolved measurements](../.verify/waypost-roster/bench/README.md) for landing review. Above 1.20 times a comparable baseline is a miss. Record uncertainty, missing equivalents and required absolute budgets. Investigate each regression for up to 30 minutes initially, document it and continue unless it threatens availability or correctness. No extra memory tuning, replacement of failed observations or optimization of deleted code. Count a missed acknowledgement, lost service or unavailable recovery as a safety or availability failure.
+Keep the original operation targets and the [unresolved measurements](../.verify/waypost-roster/bench/README.md) for landing review. Above 1.20 times a comparable baseline is a miss. Record uncertainty, missing equivalents and required absolute budgets. Investigate each regression for up to 30 minutes initially, document it and continue unless it threatens availability or correctness. No extra memory tuning, replacement of failed observations or optimization of deleted code. Count a missed acknowledgement, lost service or unavailable recovery as a safety or availability failure.
 
 ### Hard gate before any landing work
 

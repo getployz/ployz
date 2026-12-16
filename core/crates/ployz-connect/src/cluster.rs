@@ -803,9 +803,8 @@ impl Client {
             .collect()
     }
 
-    /// Best-effort parallel push of fresher Container observations to `targets` so
-    /// Ingress Proxies can reload Caddy without waiting for Corrosion gossip. Older
-    /// daemons refusing `ployz.serving.routes.hint.v1` and transient errors are ignored.
+    /// Send best-effort routing hints. A serving acknowledgement still requires
+    /// a separate check of the proxy's loaded configuration.
     pub async fn push_route_hints(
         &self,
         targets: impl IntoIterator<Item = MachineId>,
