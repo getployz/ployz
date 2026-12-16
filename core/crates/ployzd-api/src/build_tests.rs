@@ -36,6 +36,30 @@ struct Fixture {
     address: String,
     server: tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
     building: tokio::sync::watch::Receiver<bool>,
+    _host_builder: HostBuilder,
+}
+
+/// This user's builder name is shared by every process on the host, and a Buildx process
+/// naming it keeps a quarantined slot from recovering, whichever test started it. Holding
+/// this runs one Fixture at a time, however the tests are launched.
+struct HostBuilder(fs::File);
+
+impl HostBuilder {
+    async fn take() -> Self {
+        let path = std::env::temp_dir().join(format!("{}-tests.lock", ployz_build::builder_name()));
+        tokio::task::spawn_blocking(move || {
+            let file = fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(path)
+                .unwrap();
+            rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive).unwrap();
+            Self(file)
+        })
+        .await
+        .unwrap()
+    }
 }
 
 impl Fixture {
@@ -46,6 +70,7 @@ impl Fixture {
         Self::with(update, None).await
     }
     async fn with(update: impl FnOnce(&mut HostPolicy), sealing_key_dir: Option<PathBuf>) -> Self {
+        let host_builder = HostBuilder::take().await;
         let root =
             std::env::temp_dir().join(format!("ployz-remote-build-test-{}", MachineId::random()));
         fs::create_dir_all(&root).unwrap();
@@ -123,6 +148,7 @@ impl Fixture {
             address,
             server,
             building,
+            _host_builder: host_builder,
         }
     }
     /// Trust a Device whose key also holds Cloud's slot, and serve this Machine to it as its
@@ -314,8 +340,11 @@ impl Drop for Fixture {
 /// A dummy value the tests seal; it never leaves the test root.
 const OPENED_TOKEN: &str = "opened-token-0123456789";
 
+/// How long a wait for something bound to happen gives it on a loaded runner.
+const SETTLES: Duration = Duration::from_secs(30);
+
 async fn event(response: &mut tonic::Streaming<OpaquePayload>) -> Event {
-    let frame = tokio::time::timeout(Duration::from_secs(10), response.message())
+    let frame = tokio::time::timeout(SETTLES, response.message())
         .await
         .unwrap()
         .unwrap()
@@ -392,13 +421,10 @@ async fn a_running_build_reads_as_building_until_it_ends() {
     let fixture = Fixture::new().await;
     let mut building = fixture.building.clone();
     let reads = async |building: &mut tokio::sync::watch::Receiver<bool>, expected| {
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            building.wait_for(|now| *now == expected),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("building never read {expected}"))
-        .unwrap();
+        tokio::time::timeout(SETTLES, building.wait_for(|now| *now == expected))
+            .await
+            .unwrap_or_else(|_| panic!("building never read {expected}"))
+            .unwrap();
     };
     reads(&mut building, false).await;
     let (first, mut response) = fixture.request(Output::Load).await;
@@ -462,7 +488,7 @@ async fn active_build_refuses_upgrade_but_not_machine_mutations() {
     assert!(matches!(event(&mut response).await, Event::Admitted { .. }));
 
     let updated = tokio::time::timeout(
-        Duration::from_secs(2),
+        SETTLES,
         fixture.local.update_machine(
             serde_json::from_value(serde_json::json!({
                 "update": {
@@ -500,7 +526,7 @@ async fn active_build_refuses_upgrade_but_not_machine_mutations() {
     ));
 
     tokio::time::timeout(
-        Duration::from_secs(2),
+        SETTLES,
         fixture.local.update_machine(
             serde_json::from_value(serde_json::json!({"update": {"name": "renamed"}})).unwrap(),
         ),
@@ -509,7 +535,7 @@ async fn active_build_refuses_upgrade_but_not_machine_mutations() {
     .expect("Machine rename waited for active Build execution")
     .unwrap();
     tokio::time::timeout(
-        Duration::from_secs(2),
+        SETTLES,
         fixture
             .local
             .set_management_client(ployz_core::SetManagementClientRequest::Clear {
@@ -652,11 +678,9 @@ async fn builds_at_once(fixture: &Fixture, count: usize) -> (Vec<bool>, String) 
     };
     let (queued, mut waiting) = mpsc::channel(count);
     let rest = async {
-        until_fake_docker(Duration::from_secs(10), || {
-            fixture.root.join("executed").exists()
-        })
-        .await
-        .unwrap();
+        until_fake_docker(SETTLES, || fixture.root.join("executed").exists())
+            .await
+            .unwrap();
         let release = async {
             for _ in 1..count {
                 waiting.recv().await.unwrap();
@@ -771,7 +795,7 @@ async fn retained_build_images_do_not_block_same_machine_mutation() {
     .unwrap();
 
     tokio::time::timeout(
-        Duration::from_secs(2),
+        SETTLES,
         fixture
             .local
             .set_management_client(ployz_core::SetManagementClientRequest::Clear {
@@ -875,7 +899,7 @@ case "$1 $2" in
     case "$4" in id-*)
       : > "$root/stop-started"
       waited=0; while [ -f "$root/slow-stop" ] && [ $waited -lt 110 ]; do sleep 0.1; waited=$((waited + 1)); done
-      waited=0; while [ -f "$root/hold-stop" ] && [ $waited -lt 600 ]; do sleep 0.05; waited=$((waited + 1)); done
+      waited=0; while [ -f "$root/hold-stop" ] && [ $waited -lt 2400 ]; do sleep 0.05; waited=$((waited + 1)); done
       : > "$root/stop-ended" ;;
     esac
     if [ -f "$root/fail-cleanup" ] && {{ [ -f "$root/executed" ] || [ -f "$root/checking" ]; }}; then exit 1; fi
@@ -1059,7 +1083,7 @@ async fn upload_timeout_stops_before_execution_and_releases_admission() {
         remote::decode::<Event>(&responses.next().await.unwrap().unwrap()).unwrap(),
         Event::Admitted { .. }
     ));
-    let terminal = tokio::time::timeout(Duration::from_secs(5), async {
+    let terminal = tokio::time::timeout(SETTLES, async {
         loop {
             if let Event::Finished(outcome) =
                 remote::decode(&responses.next().await.unwrap().unwrap()).unwrap()
@@ -1130,19 +1154,23 @@ async fn terminal_failures_preserve_completed_images_and_uncertain_targets() {
 
 #[tokio::test]
 async fn queued_disconnect_cancellation_expiry_and_full_queue_never_upload() {
+    const QUEUE_TIMEOUT: Duration = Duration::from_secs(60);
     let fixture = Fixture::with_policy(|policy| {
         policy.queue_capacity = 1;
-        policy.queue_timeout = Some(Duration::from_millis(200));
+        policy.queue_timeout = Some(QUEUE_TIMEOUT);
+        policy.active_timeout = QUEUE_TIMEOUT * 10;
     })
     .await;
     let (active, mut response) = fixture.request(Output::Load).await;
-    assert!(matches!(event(&mut response).await, Event::Admitted { .. }));
+    let admitted = event(&mut response).await;
+    assert!(matches!(admitted, Event::Admitted { .. }), "{admitted:?}");
     for action in ["disconnect", "cancel", "early-upload", "expire"] {
         let (waiting, mut queued) = fixture.request(Output::Load).await;
-        assert!(matches!(
-            event(&mut queued).await,
-            Event::Progress(Progress::Stage(Stage::Queued))
-        ));
+        let heard = event(&mut queued).await;
+        assert!(
+            matches!(heard, Event::Progress(Progress::Stage(Stage::Queued))),
+            "{heard:?}"
+        );
         let (_full, mut rejected) = fixture.request(Output::Load).await;
         assert!(
             matches!(terminal(&mut rejected).await, Outcome::Failed { stage: Stage::Queued, message, work, .. } if message.contains("full") && work.0.get("api") == Some(&ployz_build::TargetEvidence::Unattempted))
@@ -1157,7 +1185,11 @@ async fn queued_disconnect_cancellation_expiry_and_full_queue_never_upload() {
                 .send(remote::encode(&Input::Data(vec![1])).unwrap())
                 .await
                 .unwrap(),
-            "expire" => {}
+            "expire" => {
+                tokio::time::pause();
+                tokio::time::advance(QUEUE_TIMEOUT).await;
+                tokio::time::resume();
+            }
             _ => unreachable!(),
         }
         let Outcome::Failed {
@@ -1336,7 +1368,7 @@ async fn dropping_completed_build_releases_only_its_temporary_tags() {
         .await
         .unwrap();
         let next = tokio::time::timeout(
-            Duration::from_secs(5),
+            SETTLES,
             ployz_connect::build::execute_remote_images(
                 fixture.capture(),
                 &client,
@@ -1357,7 +1389,7 @@ async fn dropping_completed_build_releases_only_its_temporary_tags() {
         } else {
             drop(images);
         }
-        until_fake_docker(Duration::from_secs(3), || {
+        until_fake_docker(SETTLES, || {
             fs::read_to_string(fixture.root.join("released-tags"))
                 .unwrap_or_default()
                 .lines()
@@ -1688,11 +1720,9 @@ async fn a_running_build_whose_device_goes_has_stopped_when_its_removal_returns(
     }));
     fs::write(fixture.root.join("hold-build"), "").unwrap();
     let remove = async {
-        until_fake_docker(Duration::from_secs(10), || {
-            fixture.root.join("executed").exists()
-        })
-        .await
-        .unwrap();
+        until_fake_docker(SETTLES, || fixture.root.join("executed").exists())
+            .await
+            .unwrap();
         fixture.remove(device).await;
         let building = *fixture.building.borrow();
         let mut opened = Vec::new();
@@ -1757,7 +1787,7 @@ async fn a_queued_build_ends_with_its_device() {
 
     fixture.remove(device).await;
 
-    let result = tokio::time::timeout(Duration::from_secs(10), execution)
+    let result = tokio::time::timeout(SETTLES, execution)
         .await
         .expect("the queued Build waited for a slot once its Device's removal returned")
         .unwrap();
@@ -1783,11 +1813,9 @@ async fn a_removal_says_when_a_build_cannot_confirm_it_stopped() {
     fs::write(fixture.root.join("hold-build"), "").unwrap();
     fs::write(fixture.root.join("fail-cleanup"), "").unwrap();
     let remove = async {
-        until_fake_docker(Duration::from_secs(10), || {
-            fixture.root.join("executed").exists()
-        })
-        .await
-        .unwrap();
+        until_fake_docker(SETTLES, || fixture.root.join("executed").exists())
+            .await
+            .unwrap();
         let removed = fixture
             .local
             .clone()
@@ -2002,7 +2030,7 @@ async fn builds_go_on_after_startup_cleanup_fails_or_panics() {
             fixture.service.builds.clean_up_abandoned();
         }
         let (_sender, mut response) = fixture.request(Output::Load).await;
-        let admitted = tokio::time::timeout(Duration::from_secs(30), async {
+        let admitted = tokio::time::timeout(SETTLES, async {
             loop {
                 match event(&mut response).await {
                     Event::Admitted { .. } => return,
@@ -2063,21 +2091,19 @@ async fn an_admission_recovering_a_slot_queues_and_holds_no_one_else_back() {
     abandon_slot_zero(&fixture.root);
 
     let (recovering, mut recovering_response) = fixture.request(Output::Load).await;
-    assert!(matches!(
-        event(&mut recovering_response).await,
-        Event::Progress(Progress::Stage(Stage::Queued))
-    ));
-    let started = until_fake_docker(Duration::from_secs(10), || {
-        fixture.root.join("stop-started").exists()
-    })
-    .await;
+    let queued = event(&mut recovering_response).await;
+    assert!(
+        matches!(queued, Event::Progress(Progress::Stage(Stage::Queued))),
+        "{queued:?}"
+    );
+    let started = until_fake_docker(SETTLES, || fixture.root.join("stop-started").exists()).await;
     assert!(started.is_ok(), "the recovery never stopped the worker");
     // The worker stops only after this Build ends: held across the stop, the
     // gate would leave it waiting here until the timeout.
     let capture = fixture.capture();
     let client = client(&fixture).await;
     let result = tokio::time::timeout(
-        Duration::from_secs(20),
+        SETTLES,
         ployz_connect::build::execute_remote_images(
             capture,
             &client,
@@ -2098,7 +2124,7 @@ async fn an_admission_recovering_a_slot_queues_and_holds_no_one_else_back() {
     drop(result);
 
     drop((recovering, recovering_response));
-    let freed = until_fake_docker(Duration::from_secs(5), || {
+    let freed = until_fake_docker(SETTLES, || {
         fixture
             .local
             .owner()
@@ -2122,10 +2148,7 @@ async fn a_build_waits_for_a_recovery_its_requester_left() {
         event(&mut left_response).await,
         Event::Progress(Progress::Stage(Stage::Queued))
     ));
-    let started = until_fake_docker(Duration::from_secs(10), || {
-        fixture.root.join("stop-started").exists()
-    })
-    .await;
+    let started = until_fake_docker(SETTLES, || fixture.root.join("stop-started").exists()).await;
     assert!(started.is_ok(), "the recovery never stopped the worker");
     drop((left, left_response));
 
@@ -2163,19 +2186,22 @@ async fn a_build_waits_for_a_recovery_its_requester_left() {
 /// recovery included.
 #[tokio::test]
 async fn the_queue_timeout_covers_a_recovery_wait() {
-    let queue_timeout = Duration::from_millis(250);
+    let queue_timeout = Duration::from_secs(60);
     let fixture = Fixture::with_policy(|policy| {
         policy.queue_timeout = Some(queue_timeout);
     })
     .await;
     abandon_slot_zero(&fixture.root);
-    tokio::time::pause();
     let (_sender, mut response) = fixture.request(Output::Load).await;
-    assert!(matches!(
-        event(&mut response).await,
-        Event::Progress(Progress::Stage(Stage::Queued))
-    ));
-    tokio::time::advance(queue_timeout * 2).await;
+    let queued = event(&mut response).await;
+    assert!(
+        matches!(queued, Event::Progress(Progress::Stage(Stage::Queued))),
+        "{queued:?}"
+    );
+    // Paused only once the request waits: while paused, the runtime idling on socket IO
+    // would jump the clock past the deadline before the request had queued.
+    tokio::time::pause();
+    tokio::time::advance(queue_timeout).await;
     tokio::time::resume();
     let outcome = terminal(&mut response).await;
     assert!(

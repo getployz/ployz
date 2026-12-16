@@ -54,11 +54,9 @@ async fn running_build_finishes_after_build_acceptance_is_revoked() {
     .unwrap();
     fs::write(fixture.root.join("hold-build"), "").unwrap();
     let revoke = async {
-        until_fake_docker(Duration::from_secs(10), || {
-            fixture.root.join("executed").exists()
-        })
-        .await
-        .unwrap();
+        until_fake_docker(SETTLES, || fixture.root.join("executed").exists())
+            .await
+            .unwrap();
         fixture
             .local
             .update_machine(
@@ -218,11 +216,9 @@ async fn capability_check_cancellation_confirms_cleanup_or_retains_quarantine() 
             }]))
             .await;
         assert!(matches!(event(&mut response).await, Event::Admitted { .. }));
-        until_fake_docker(Duration::from_secs(5), || {
-            fixture.root.join("checking").exists()
-        })
-        .await
-        .unwrap();
+        until_fake_docker(SETTLES, || fixture.root.join("checking").exists())
+            .await
+            .unwrap();
         sender
             .send(remote::encode(&Input::Cancel).unwrap())
             .await
