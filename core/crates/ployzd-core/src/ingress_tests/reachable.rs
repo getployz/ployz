@@ -405,6 +405,63 @@ fn a_stale_scan_keeps_the_healthy_copies_already_serving_beside_another_owner() 
     assert_eq!(routed_ids(&lost.reachable).len(), 1);
 }
 
+/// A copy whose service path has no result stays carried, but a client reaches it only
+/// while no copy on a measured Machine can serve.
+#[test]
+fn an_unmeasured_copy_yields_to_a_measured_one_and_is_the_last_route_without_one() {
+    let [a, b, c] = [machine('a'), machine('b'), machine('c')];
+    let here = copy(1, a, CopyRotation::In);
+    let there = copy(2, b, CopyRotation::In);
+    let other = copy(3, c, CopyRotation::In);
+    let mut reach = Reach::new(a);
+    let mut step =
+        |copies: &[&ContainerObservation], stale: &[MachineId], unmeasured: &[MachineId]| {
+            let containers = service_containers(copies.iter().map(|copy| (*copy).clone()));
+            reach.update_unmeasured(unmeasured.iter().copied().collect());
+            let pass = reach.pass(
+                &containers,
+                &BTreeSet::new(),
+                &stale.iter().chain(unmeasured).copied().collect(),
+            );
+            let seen = (routed_ids(&pass.routes), routed_ids(&pass.reachable));
+            reach.keep(pass.routes);
+            seen
+        };
+    let ids = |ids: &[u8]| ids.iter().copied().collect::<BTreeSet<_>>();
+
+    assert_eq!(
+        step(&[&here, &there], &[], &[]),
+        (ids(&[1, 2]), ids(&[1, 2]))
+    );
+    // B's probe could not be sent: its copy stays carried while A's serves.
+    assert_eq!(step(&[&here, &there], &[], &[b]), (ids(&[1, 2]), ids(&[1])));
+    assert_eq!(step(&[&here, &there], &[], &[b]), (ids(&[1, 2]), ids(&[1])));
+    // A's copy is withdrawn: B's carried copy is the last route.
+    let stopping = observed(here.clone(), withdrawn());
+    assert_eq!(step(&[&stopping, &there], &[], &[b]).1, ids(&[2]));
+    // A round trip to B lets it serve beside A again.
+    assert_eq!(
+        step(&[&here, &there], &[], &[]),
+        (ids(&[1, 2]), ids(&[1, 2]))
+    );
+    // A stale scan over a working path keeps B's carried copy serving.
+    assert_eq!(
+        step(&[&here, &there], &[b], &[]),
+        (ids(&[1, 2]), ids(&[1, 2]))
+    );
+    // The measured alternative is remote.
+    assert_eq!(step(&[&there, &other], &[], &[]).1, ids(&[2, 3]));
+    assert_eq!(
+        step(&[&there, &other], &[], &[b]),
+        (ids(&[2, 3]), ids(&[3]))
+    );
+    // With no measured alternative, B's copy is the last route.
+    assert_eq!(step(&[&there], &[], &[b]), (ids(&[2]), ids(&[2])));
+    // No result never starts a route: C's copy left the view, so nothing carries it.
+    assert_eq!(step(&[&other], &[], &[c]), (ids(&[]), ids(&[])));
+    assert_eq!(step(&[&here, &other], &[], &[c]), (ids(&[1]), ids(&[1])));
+}
+
 #[test]
 fn a_proxy_that_never_routed_a_service_starts_no_route_through_a_down_machine() {
     let fresh = pass(

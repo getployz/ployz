@@ -24,6 +24,7 @@ pub struct Reach {
     local_id: MachineId,
     owners: BTreeMap<MachineId, Member>,
     down: BTreeSet<MachineId>,
+    unmeasured: BTreeSet<MachineId>,
     /// Kept while no copy of a Service is reachable.
     routed: ProxyRoutes,
 }
@@ -35,6 +36,7 @@ impl Reach {
             local_id,
             owners: BTreeMap::new(),
             down: BTreeSet::new(),
+            unmeasured: BTreeSet::new(),
             routed: ProxyRoutes::new(),
         }
     }
@@ -61,6 +63,11 @@ impl Reach {
     pub fn update_down(&mut self, mut down: BTreeSet<MachineId>) {
         down.remove(&self.local_id);
         self.down = down;
+    }
+
+    pub fn update_unmeasured(&mut self, mut unmeasured: BTreeSet<MachineId>) {
+        unmeasured.remove(&self.local_id);
+        self.unmeasured = unmeasured;
     }
 
     /// The routes the observed `containers` give, carrying the route kept by [`Self::keep`].
