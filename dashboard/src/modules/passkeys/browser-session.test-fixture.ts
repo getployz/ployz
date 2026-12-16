@@ -3,7 +3,6 @@ import { vi } from "vitest";
 import type { Approval, HeldSession, SessionStore } from "./browser-session";
 import * as statement from "./passkey-statement";
 
-/** A witness receipt as a Server serializes one: 96 bytes in lowercase hex. */
 export const RECEIPT = "ab".repeat(96);
 
 export function memorySessions(

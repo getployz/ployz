@@ -413,7 +413,6 @@ pub(crate) struct SessionAdmit {
     pub index: usize,
     pub issued_at: Timestamp,
     pub expires_at: Timestamp,
-    /// The witness and version it would receipt.
     pub witness: SessionWitness,
     pub version: ployz_core::authority::VersionBodyDigest,
     /// Whether a receipt it carries, checked against this Server's Members, holds for it.
