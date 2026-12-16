@@ -28,6 +28,7 @@ mod live_stats;
 mod managed_service;
 mod observe;
 pub(crate) use observe::published_spec;
+pub use observe::redacted_container;
 mod peer_pull;
 mod peer_sent;
 mod placement;
@@ -389,7 +390,7 @@ impl RotationTurn<'_> {
         &self.rotation
     }
 
-    /// Record `rotation` and republish observations at once, without a Docker event.
+    /// Record `rotation` and wake the local observer, without a Docker event.
     ///
     /// # Errors
     ///
@@ -1617,8 +1618,14 @@ pub enum Error {
     Sealed(#[from] crate::sealed_env::OpenError),
     #[error(transparent)]
     SpecStore(#[from] SpecStoreError),
-    #[error(transparent)]
-    ReplicatedStore(#[from] crate::corrosion::Error),
+    #[error("could not inspect managed Container {id} during inventory")]
+    ContainerUnread {
+        id: ContainerId,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("could not inspect local Volume copies")]
+    VolumeCopiesUnread(#[source] Box<RpcError>),
     #[error("managed container is missing {0}")]
     MissingField(&'static str),
     #[error("managed container is missing label {0}")]
@@ -1880,6 +1887,8 @@ impl Error {
             | Self::WorkNotAccepted => RpcErrorCode::Conflict,
             Self::ProvisionedStorageUnsupported | Self::UnsupportedImageStore => RpcErrorCode::Unsupported,
             Self::VolumeCreatedButUnverified { .. }
+            | Self::ContainerUnread { .. }
+            | Self::VolumeCopiesUnread(_)
             | Self::StorageUnobservable
             | Self::VolumePluginListFailed(_)
             | Self::VolumeIncarnationUnread { .. }
@@ -1924,7 +1933,6 @@ impl Error {
             | Self::AdmissionUnread(_)
             | Self::Network(_)
             | Self::SpecStore(_)
-            | Self::ReplicatedStore(_)
             | Self::Clock(_)
             | Self::LimitsUnapplied { .. }
             | Self::StoppedAfterLimitsUpdate(_)
@@ -3617,7 +3625,7 @@ async fn a_container_bollard_cannot_decode_is_still_started_and_stopped() {
 mod sealed_output_tests {
     use ployz_core::{
         ContainerDetails, EnvValue, LastHealthCheck, LogBody, LogEntry, LogsOptions, Machine,
-        OpaquePayload, Row, RowOp, RuntimeChange, SealedScope,
+        SealedScope,
     };
 
     use super::test_support::{FakeDocker, container_request, fake_runtime_with, machine};
@@ -3892,12 +3900,6 @@ mod sealed_output_tests {
         )
         .await;
         let published = observe::redacted_container(&details.container);
-        let frame = OpaquePayload::from_json(&RuntimeChange::Rows {
-            ops: vec![RowOp::Put(Row::Container(published.clone()))],
-            at: chrono::Utc::now().to_rfc3339(),
-        })
-        .unwrap();
-
         assert!(matches!(
             details.container.runtime,
             ContainerRuntimeObservation::Unknown { .. }
@@ -3906,10 +3908,6 @@ mod sealed_output_tests {
             serde_json::to_string(&details.container).unwrap(),
             details.container.runtime.to_string(),
             serde_json::to_string(&published).unwrap(),
-            frame
-                .decode_json::<serde_json::Value>()
-                .unwrap()
-                .to_string(),
         ] {
             assert!(!shown.contains(OPENED), "{shown}");
             assert!(shown.contains("future-status"), "{shown}");

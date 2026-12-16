@@ -5,7 +5,7 @@ use std::{
 };
 
 use bollard::query_parameters::EventsOptionsBuilder;
-use futures_util::StreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 use ployz_core::{
     CADDY_ADMIN_ENV, ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation,
     CopyPlace, DockerVolume, DockerVolumeName, DockerVolumeStorageObservation, LocalMachinePhase,
@@ -18,7 +18,6 @@ use super::{
     doors::{Door, DoorFacts, door_facts},
     recovery,
 };
-use crate::corrosion::{LocalContainerSnapshot, LocalVolumeSnapshot, ReplicatedStore};
 use crate::machine::RecordOwner;
 
 const RESCAN_INTERVAL: Duration = Duration::from_secs(30);
@@ -28,7 +27,6 @@ const INSPECTS_AT_ONCE: usize = 8;
 
 #[derive(Clone)]
 pub(super) struct ObservationSink {
-    replicated: ReplicatedStore,
     local: RecordOwner,
     plugin: crate::storage::Plugin,
     rescan_interval: Duration,
@@ -40,15 +38,9 @@ pub(super) struct ObservationSink {
 
 impl ContainerRuntime {
     #[must_use]
-    pub fn replicating(
-        self,
-        replicated: ReplicatedStore,
-        local: RecordOwner,
-        plugin: crate::storage::Plugin,
-    ) -> Self {
+    pub fn observing(self, local: RecordOwner, plugin: crate::storage::Plugin) -> Self {
         self.configured(|settings| {
             settings.sink = Some(ObservationSink {
-                replicated,
                 local,
                 plugin,
                 rescan_interval: RESCAN_INTERVAL,
@@ -109,7 +101,7 @@ impl ContainerRuntime {
         })
     }
 
-    /// Turns `true` once this process has published its container observations
+    /// Turns `true` once this process has completed a local Container scan
     /// while participating, and stays `true` across watch retries.
     #[must_use]
     pub fn first_synced(&self) -> tokio::sync::watch::Receiver<bool> {
@@ -279,9 +271,7 @@ impl ContainerRuntime {
     async fn sync_observations(&self, sink: &ObservationSink) -> Result<(), Error> {
         let machine_id = sink.local.record().id();
         let creates = self.docker.creates();
-        let inventory = self.observation().managed_inventory().await?;
-        let mut live = LocalContainerSnapshot::from_inventory(inventory);
-        let container_ids = live.ids().cloned().collect::<Vec<_>>();
+        let container_ids = self.observation().managed_inventory().await?;
         let mut doors = Vec::new();
         let mut at_rest = Vec::new();
         let mut complete = true;
@@ -300,7 +290,6 @@ impl ContainerRuntime {
                     ) {
                         at_rest.push(*container_id);
                     }
-                    live.observed(redacted_container(&observation));
                     match door {
                         Some(Ok(Some(facts))) => doors.push(facts),
                         Some(Ok(None)) | None => {}
@@ -322,38 +311,24 @@ impl ContainerRuntime {
                 }
             }
         }
-        let publication = sink.replicated.machine_publication().await;
         let local = sink.local.record();
         if local.phase() != LocalMachinePhase::Participating || local.id() != machine_id {
             return Ok(());
         }
-        let existing = publication.local_containers(&machine_id).await?;
-        let changes = local_container_changes(&existing, &live);
-        publication
-            .apply_container_rows(&machine_id, &changes.deletions, &changes.upserts)
-            .await?;
-        self.first_synced
-            .send_if_modified(|synced| !std::mem::replace(synced, true));
-        // The daemon starts an Ingress door unasked only while this Machine participates and
-        // accepts ingress. It starts an existing holder or Caddy, or restarts a Caddy or
-        // connector left in its owner's old network; it never creates, replaces, moves or
-        // removes one.
-        // Started after the guard drops, so a slow Docker start never stalls publication.
-        // A reset that takes the guard meanwhile removes the container anyway. The record
-        // is read again here, so a policy change that committed during publication holds.
-        drop(publication);
-        let local = sink.local.record();
-        if local.phase() == LocalMachinePhase::Participating
-            && local
-                .machine()
-                .is_some_and(|machine| machine.accepts_ingress)
+        if complete {
+            self.first_synced
+                .send_if_modified(|synced| !std::mem::replace(synced, true));
+        }
+        if local
+            .machine()
+            .is_some_and(|machine| machine.accepts_ingress)
             && let Some(repair) = recovery::plan(&doors, complete)
         {
             // Off the event loop, so a slow Docker start never delays later scans.
             let runtime = self.clone();
             tokio::spawn(async move { runtime.lifecycle().recover(repair, creates).await });
         }
-        if local.phase() == LocalMachinePhase::Participating && !at_rest.is_empty() {
+        if !at_rest.is_empty() {
             let runtime = self.clone();
             let gate = sink.local.mutation_gate().clone();
             tokio::spawn(async move {
@@ -451,8 +426,6 @@ impl ContainerRuntime {
             });
             std::mem::replace(published, read) != read
         });
-        let machine_id = sink.local.record().id();
-        let listed = self.volumes().list_volumes(&machine_id).await;
         let inspected = sink
             .plugin
             .call::<ployz_core::StorageCapacity>(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
@@ -464,69 +437,102 @@ impl ContainerRuntime {
             });
             std::mem::replace(published, read.clone()) != read
         });
-        let VolumeInventory {
-            mut volumes,
-            failures,
-            ..
-        } = listed?;
-        match inspected {
-            Ok(capacity) => observe_copies(&machine_id, &mut volumes, &capacity.copies),
-            Err(error) => {
-                eprintln!("Volume copies unobserved, Docker Volumes stay writers: {error}");
-            }
-        }
-        let mut live = LocalVolumeSnapshot::from_inventory(
-            failures.into_iter().map(|failure| failure.id.name),
-        );
-        for volume in volumes {
-            live.observed(volume);
-        }
-        let publication = sink.replicated.machine_publication().await;
-        let local = sink.local.record();
-        if local.phase() != LocalMachinePhase::Participating || local.id() != machine_id {
-            return Ok(());
-        }
-        let existing = publication.local_volumes(&machine_id).await?;
-        let changes = local_volume_changes(&existing, &live);
-        publication
-            .apply_volume_rows(
-                &machine_id,
-                &changes.deletions,
-                &changes.upserts,
-                &changes.incomplete,
-            )
+        Ok(())
+    }
+
+    /// A direct inventory must account for every managed ID, even if a spec is unreadable.
+    /// Callers must redact the result before returning it to a peer.
+    pub async fn list_containers(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<Vec<ContainerObservation>, Error> {
+        futures_util::stream::iter(self.observation().managed_inventory().await?)
+            .map(|id| async move {
+                self.observation()
+                    .inspect_managed(&id, machine_id)
+                    .await
+                    .map_err(|source| Error::ContainerUnread {
+                        id,
+                        source: Box::new(source),
+                    })
+            })
+            .buffered(INSPECTS_AT_ONCE)
+            .try_collect()
             .await
-            .map_err(Error::from)
+    }
+
+    /// Docker cannot see mirror slots or roots that lost their Docker metadata.
+    pub async fn list_volumes(&self, machine_id: &MachineId) -> Result<VolumeInventory, Error> {
+        let sink = self
+            .settings
+            .sink
+            .as_ref()
+            .ok_or(Error::StorageUnobservable)?;
+        let mut inventory = self.volumes().list_volumes(machine_id).await?;
+        let capacity = sink
+            .plugin
+            .call::<ployz_core::StorageCapacity>(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
+            .await
+            .map_err(|error| Error::VolumeCopiesUnread(Box::new(error)))?;
+        // A root and slot of the same name share one map key. Refuse an incomplete census.
+        let slot_bytes = capacity
+            .copies
+            .values()
+            .filter(|copy| matches!(copy.place(), CopyPlace::Slot(_)))
+            .map(|copy| copy.maximum_bytes.get())
+            .try_fold(0_u64, u64::checked_add);
+        if slot_bytes != Some(capacity.slot_bound_bytes)
+            || capacity.volumes.keys().any(|name| {
+                !matches!(
+                    capacity
+                        .copies
+                        .get(name)
+                        .map(ployz_core::ProvisionedCopy::place),
+                    Some(CopyPlace::Writer | CopyPlace::Switching)
+                )
+            })
+        {
+            return Err(Error::StorageUnobservable);
+        }
+        observe_copies(machine_id, &mut inventory, capacity.copies)?;
+        Ok(inventory)
     }
 }
 
-/// Every Docker Volume the plugin holds carries its role, and every slot, which Docker
-/// never lists, joins the observation as a read-only copy under the mirror root.
 fn observe_copies(
-    machine_id: &ployz_core::MachineId,
-    volumes: &mut Vec<DockerVolume>,
-    copies: &std::collections::BTreeMap<DockerVolumeName, ployz_core::ProvisionedCopy>,
-) {
-    for volume in volumes.iter_mut() {
-        volume.storage.set_copy(copies.get(&volume.id.name));
+    machine_id: &MachineId,
+    inventory: &mut VolumeInventory,
+    mut copies: std::collections::BTreeMap<DockerVolumeName, ployz_core::ProvisionedCopy>,
+) -> Result<(), Error> {
+    for volume in &mut inventory.volumes {
+        let copy = copies.remove(&volume.id.name);
+        if matches!(
+            volume.storage,
+            DockerVolumeStorageObservation::Provisioned { .. }
+        ) != copy.is_some()
+        {
+            return Err(Error::StorageUnobservable);
+        }
+        volume.storage.set_copy(copy.as_ref());
+    }
+    for failure in &inventory.failures {
+        copies.remove(&failure.id.name);
     }
     for (name, copy) in copies {
-        let place @ CopyPlace::Slot(_) = copy.place() else {
-            continue;
+        let path = match copy.place() {
+            CopyPlace::Slot(_) => crate::dataset_layout::slot_fs_mountpoint(&name),
+            CopyPlace::Writer | CopyPlace::Switching => {
+                crate::dataset_layout::root_mountpoint(&name)
+            }
         };
-        if volumes.iter().any(|volume| volume.id.name == *name) {
-            continue;
-        }
-        let (Ok(mountpoint), Some(bound_bytes)) = (
-            ployz_core::MachinePath::parse(crate::dataset_layout::slot_fs_mountpoint(name)),
-            std::num::NonZeroU64::new(copy.maximum_bytes.get()),
-        ) else {
-            continue;
-        };
-        volumes.push(DockerVolume {
+        let mountpoint =
+            ployz_core::MachinePath::parse(path).map_err(|_| Error::StorageUnobservable)?;
+        let bound_bytes = std::num::NonZeroU64::new(copy.maximum_bytes.get())
+            .ok_or(Error::StorageUnobservable)?;
+        inventory.volumes.push(DockerVolume {
             id: ployz_core::DockerVolumeId {
                 machine_id: *machine_id,
-                name: name.clone(),
+                name,
             },
             options: Default::default(),
             labels: Default::default(),
@@ -534,14 +540,17 @@ fn observe_copies(
                 mountpoint,
                 bound_bytes,
                 copy.used_bytes,
-                Some(place),
+                Some(copy.place()),
             ),
         });
     }
+    Ok(())
 }
 
-pub(crate) fn redacted_container(observation: &ContainerObservation) -> ContainerObservation {
+#[must_use]
+pub fn redacted_container(observation: &ContainerObservation) -> ContainerObservation {
     let mut parts = observation.clone().into_parts();
+    parts.labels.remove(labels::SEALED_ENV);
     parts.resolved_spec = published_spec(parts.resolved_spec);
     ContainerObservation::try_from(parts)
         .expect("environment redaction preserves Container identity")
@@ -549,73 +558,18 @@ pub(crate) fn redacted_container(observation: &ContainerObservation) -> Containe
 
 /// A spec as this Machine publishes it: no environment and no Config content.
 pub(crate) fn published_spec(mut spec: ResolvedServiceSpec) -> ResolvedServiceSpec {
+    let admin = format!(
+        "unix/{}/caddy/admin.sock",
+        ployz_core::INGRESS_RUNTIME_MOUNT
+    );
     spec.container
         .environment
-        .retain(|key, _| key == CADDY_ADMIN_ENV);
+        .retain(|key, value| key == CADDY_ADMIN_ENV && value.text() == Some(admin.as_str()));
     if let Some(hook) = &mut spec.pre_deploy {
         hook.environment.clear();
     }
     spec.mount_graph.redact_config_content();
     spec
-}
-
-struct LocalContainerChanges {
-    deletions: Vec<ContainerId>,
-    upserts: Vec<ContainerObservation>,
-}
-
-fn local_container_changes(
-    existing: &LocalContainerSnapshot,
-    current: &LocalContainerSnapshot,
-) -> LocalContainerChanges {
-    LocalContainerChanges {
-        deletions: existing
-            .inventory
-            .iter()
-            .filter(|id| !current.inventory.contains(id))
-            .cloned()
-            .collect(),
-        upserts: current
-            .observations
-            .values()
-            .filter(|observation| {
-                existing.observations.get(&observation.container_id) != Some(observation)
-            })
-            .cloned()
-            .collect(),
-    }
-}
-
-struct LocalVolumeChanges {
-    deletions: Vec<DockerVolumeName>,
-    upserts: Vec<DockerVolume>,
-    incomplete: Vec<DockerVolumeName>,
-}
-
-fn local_volume_changes(
-    existing: &LocalVolumeSnapshot,
-    current: &LocalVolumeSnapshot,
-) -> LocalVolumeChanges {
-    LocalVolumeChanges {
-        deletions: existing
-            .iter()
-            .filter(|(name, _)| current.get(name).is_none())
-            .map(|(name, _)| name)
-            .cloned()
-            .collect(),
-        upserts: current
-            .iter()
-            .filter_map(|(_, volume)| volume)
-            .filter(|volume| existing.get(&volume.id.name).flatten() != Some(volume))
-            .cloned()
-            .collect(),
-        incomplete: current
-            .iter()
-            .filter(|(name, volume)| volume.is_none() && existing.get(name) != Some(None))
-            .map(|(name, _)| name)
-            .cloned()
-            .collect(),
-    }
 }
 
 fn storage_health(
@@ -651,16 +605,15 @@ mod tests {
     use ployz_core::{ContainerId, ContainerObservation, CopyRole, DockerVolume, DockerVolumeName};
     use serde_json::json;
 
-    use super::{
-        local_container_changes, local_volume_changes, observe_copies, redacted_container,
-    };
-    use crate::corrosion::{LocalContainerSnapshot, LocalVolumeSnapshot};
+    use super::{observe_copies, redacted_container};
+    use ployz_core::VolumeInventory;
 
     #[test]
     fn publication_redacts_service_and_hook_environment_values() {
         let observation: ContainerObservation = serde_json::from_value(json!({
             "container_id": "a".repeat(64),
             "display_name": "api-test",
+            "labels": {(ployz_core::labels::SEALED_ENV): "private-record"},
             "machine_id": "b".repeat(32),
             "namespace": "app",
             "kind": "service_container",
@@ -671,7 +624,7 @@ mod tests {
                 "mode": { "mode": "replicated", "replicas": 1 },
                 "container": {
                     "image": "alpine:3.23.3",
-                    "environment": { "TOKEN": "service-secret" },
+                    "environment": { "TOKEN": "service-secret", "CADDY_ADMIN": "private" },
                     "pull_policy": "missing"
                 },
                 "pre_deploy": {
@@ -684,6 +637,7 @@ mod tests {
 
         let redacted = redacted_container(&observation);
         assert!(redacted.resolved_spec.container.environment.is_empty());
+        assert!(!redacted.labels.contains_key(ployz_core::labels::SEALED_ENV));
         assert!(
             redacted
                 .resolved_spec
@@ -812,130 +766,6 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_diff_upserts_changes_and_deletes_only_absent_ids() {
-        let observation: ContainerObservation = serde_json::from_value(json!({
-            "container_id": "a".repeat(64),
-            "display_name": "api-test",
-            "machine_id": "b".repeat(32),
-            "namespace": "app",
-            "kind": "service_container",
-            "runtime": { "state": "created" },
-            "resolved_spec": {
-                "service_id": "c".repeat(32),
-                "name": "api",
-                "mode": { "mode": "replicated", "replicas": 1 },
-                "container": { "image": "alpine:3.23.3", "pull_policy": "missing" }
-            }
-        }))
-        .unwrap();
-        let stable = observation.clone();
-        let mut stale = observation.clone();
-        stale
-            .try_update(|parts| parts.container_id = ContainerId::parse("b".repeat(64)).unwrap())
-            .unwrap();
-        let mut old_changed = observation.clone();
-        old_changed
-            .try_update(|parts| parts.container_id = ContainerId::parse("c".repeat(64)).unwrap())
-            .unwrap();
-        let mut changed = old_changed.clone();
-        changed
-            .try_update(|parts| parts.display_name = "renamed".into())
-            .unwrap();
-        let mut new = observation;
-        new.try_update(|parts| parts.container_id = ContainerId::parse("d".repeat(64)).unwrap())
-            .unwrap();
-
-        let existing = LocalContainerSnapshot {
-            inventory: [stable.clone(), stale.clone(), old_changed.clone()]
-                .into_iter()
-                .map(|item| item.container_id)
-                .collect(),
-            observations: [stable.clone(), stale.clone(), old_changed]
-                .into_iter()
-                .map(|item| (item.container_id, item))
-                .collect::<BTreeMap<_, _>>(),
-        };
-        let current = LocalContainerSnapshot {
-            inventory: [stable.clone(), changed.clone(), new.clone()]
-                .into_iter()
-                .map(|item| item.container_id)
-                .collect(),
-            observations: [stable, changed.clone(), new.clone()]
-                .into_iter()
-                .map(|item| (item.container_id, item))
-                .collect::<BTreeMap<_, _>>(),
-        };
-        let changes = local_container_changes(&existing, &current);
-
-        assert_eq!(changes.deletions, vec![stale.container_id]);
-        assert_eq!(changes.upserts, vec![changed, new]);
-    }
-
-    #[test]
-    fn volume_snapshot_diff_upserts_changes_and_deletes_only_absent_names() {
-        let machine_id = ployz_core::MachineId::parse("b".repeat(32)).unwrap();
-        let volume = |name: &str, driver: &str| DockerVolume {
-            id: ployz_core::DockerVolumeId {
-                machine_id,
-                name: DockerVolumeName::parse(name).unwrap(),
-            },
-            options: BTreeMap::new(),
-            labels: BTreeMap::new(),
-            storage: ployz_core::DockerVolumeStorageObservation::Plain {
-                driver: driver.into(),
-            },
-        };
-        let stable = volume("a-stable", "local");
-        let stale = volume("b-stale", "local");
-        let old_changed = volume("c-changed", "local");
-        let changed = volume("c-changed", "custom");
-        let new = volume("d-new", "local");
-
-        let mut existing = LocalVolumeSnapshot::default();
-        for volume in [stable.clone(), stale.clone(), old_changed] {
-            existing.observed(volume);
-        }
-        let mut current = LocalVolumeSnapshot::default();
-        for volume in [stable, changed.clone(), new.clone()] {
-            current.observed(volume);
-        }
-        let changes = local_volume_changes(&existing, &current);
-
-        assert_eq!(changes.deletions, vec![stale.id.name]);
-        assert_eq!(changes.upserts, vec![changed, new]);
-    }
-
-    #[test]
-    fn unavailable_volume_becomes_incomplete_instead_of_deleted_or_stale() {
-        let machine_id = ployz_core::MachineId::parse("b".repeat(32)).unwrap();
-        let name = DockerVolumeName::parse("data").unwrap();
-        let observed = DockerVolume {
-            id: ployz_core::DockerVolumeId {
-                machine_id,
-                name: name.clone(),
-            },
-            options: BTreeMap::new(),
-            labels: BTreeMap::new(),
-            storage: ployz_core::DockerVolumeStorageObservation::Provisioned {
-                mountpoint: ployz_core::MachinePath::parse("/var/lib/ployz-volumes/data").unwrap(),
-                bound_bytes: std::num::NonZeroU64::new(1024).unwrap(),
-                used_bytes: 512,
-                role: None,
-                slot_role: None,
-            },
-        };
-        let mut existing = LocalVolumeSnapshot::default();
-        existing.observed(observed);
-        let current = LocalVolumeSnapshot::from_inventory([name.clone()]);
-
-        let changes = local_volume_changes(&existing, &current);
-
-        assert!(changes.deletions.is_empty());
-        assert!(changes.upserts.is_empty());
-        assert_eq!(changes.incomplete, vec![name]);
-    }
-
-    #[test]
     fn a_slots_recorded_role_reaches_its_observation_listed_or_not() {
         use ployz_core::{CopyPlace, DockerVolumeStorageObservation::Provisioned, SlotRole};
         let machine_id = ployz_core::MachineId::parse("b".repeat(32)).unwrap();
@@ -975,9 +805,12 @@ mod tests {
             ),
             (name("unmarked"), copy(CopyPlace::Slot(None), 4)),
         ]);
-        let mut volumes = vec![listed("kept"), listed("old")];
+        let mut inventory = VolumeInventory {
+            volumes: vec![listed("kept"), listed("old")],
+            ..Default::default()
+        };
 
-        observe_copies(&machine_id, &mut volumes, &copies);
+        observe_copies(&machine_id, &mut inventory, copies).unwrap();
 
         let pair = |volume: &DockerVolume| match &volume.storage {
             Provisioned {
@@ -988,7 +821,8 @@ mod tests {
             } => (*role, *slot_role, *used_bytes),
             other => panic!("not provisioned: {other:?}"),
         };
-        let seen: Vec<_> = volumes
+        let seen: Vec<_> = inventory
+            .volumes
             .iter()
             .map(|volume| (volume.id.name.to_string(), pair(volume)))
             .collect();
@@ -1014,21 +848,25 @@ mod tests {
         use ployz_core::DockerVolumeStorageObservation::Provisioned;
         let machine_id = ployz_core::MachineId::parse("b".repeat(32)).unwrap();
         let name = DockerVolumeName::parse("stray").unwrap();
-        let mut volumes = vec![DockerVolume {
-            id: ployz_core::DockerVolumeId {
-                machine_id,
-                name: name.clone(),
-            },
-            options: BTreeMap::new(),
-            labels: BTreeMap::new(),
-            storage: Provisioned {
-                mountpoint: ployz_core::MachinePath::parse("/var/lib/ployz-volumes/stray").unwrap(),
-                bound_bytes: std::num::NonZeroU64::new(1024).unwrap(),
-                used_bytes: 0,
-                role: None,
-                slot_role: None,
-            },
-        }];
+        let mut inventory = VolumeInventory {
+            volumes: vec![DockerVolume {
+                id: ployz_core::DockerVolumeId {
+                    machine_id,
+                    name: name.clone(),
+                },
+                options: BTreeMap::new(),
+                labels: BTreeMap::new(),
+                storage: Provisioned {
+                    mountpoint: ployz_core::MachinePath::parse("/var/lib/ployz-volumes/stray")
+                        .unwrap(),
+                    bound_bytes: std::num::NonZeroU64::new(1024).unwrap(),
+                    used_bytes: 0,
+                    role: None,
+                    slot_role: None,
+                },
+            }],
+            ..Default::default()
+        };
         for (role, slot_role) in [
             ("writer", "mirror"),
             ("writer", "old_copy"),
@@ -1041,14 +879,15 @@ mod tests {
             .unwrap();
             observe_copies(
                 &machine_id,
-                &mut volumes,
-                &BTreeMap::from([(name.clone(), copy)]),
-            );
+                &mut inventory,
+                BTreeMap::from([(name.clone(), copy)]),
+            )
+            .unwrap();
             let Provisioned {
                 role: seen_role,
                 slot_role: seen_slot_role,
                 ..
-            } = &volumes.first().unwrap().storage
+            } = &inventory.volumes.first().unwrap().storage
             else {
                 panic!("not provisioned");
             };
@@ -1106,9 +945,12 @@ mod tests {
             (name("data"), copy(CopyPlace::Switching, 512)),
             (name("mirror"), copy(CopyPlace::Slot(None), 300)),
         ]);
-        let mut volumes = vec![provisioned("data", None), plain.clone()];
+        let mut inventory = VolumeInventory {
+            volumes: vec![provisioned("data", None), plain.clone()],
+            ..Default::default()
+        };
 
-        observe_copies(&machine_id, &mut volumes, &copies);
+        observe_copies(&machine_id, &mut inventory, copies.clone()).unwrap();
 
         let mut slot = provisioned("mirror", Some(CopyRole::Slot));
         slot.storage = ployz_core::DockerVolumeStorageObservation::Provisioned {
@@ -1119,37 +961,33 @@ mod tests {
             slot_role: None,
         };
         assert_eq!(
-            volumes,
+            inventory.volumes,
             vec![provisioned("data", Some(CopyRole::Switching)), plain, slot]
         );
 
-        observe_copies(&machine_id, &mut volumes, &copies);
-        assert_eq!(volumes.len(), 3, "a listed slot is not added twice");
+        observe_copies(&machine_id, &mut inventory, copies).unwrap();
+        assert_eq!(
+            inventory.volumes.len(),
+            3,
+            "a listed slot is not added twice"
+        );
     }
 
-    struct Replicating {
-        runtime: super::ContainerRuntime,
-        replicated: crate::corrosion::ReplicatedStore,
-        corrosion: tokio::task::JoinHandle<()>,
-        container_id: ContainerId,
-        data_dir: std::path::PathBuf,
-    }
+    async fn observing(
+        plugin: crate::storage::Plugin,
+    ) -> (
+        super::ContainerRuntime,
+        ployz_core::MachineId,
+        ContainerId,
+        crate::test_dir::TestDir,
+    ) {
+        use ployz_core::{AdvertisedEndpoint, MachineName};
 
-    async fn wall_clock(duration: std::time::Duration) {
-        // real-wait: the fake Docker and Corrosion answer over loopback sockets, and paused time would jump past their replies.
-        tokio::time::sleep(duration).await;
-    }
-
-    async fn replicating(rescan: std::time::Duration) -> Replicating {
-        use ployz_core::{AdvertisedEndpoint, MachineId, MachineName};
-
-        use crate::corrosion::fake_cluster::{corrosion_db, identity_store};
         use crate::docker::test_support::runtime_with_running_container;
         use crate::machine::{LocalMachineStore, RecordOwner};
 
-        let data_dir =
-            std::env::temp_dir().join(format!("ployzd-rotation-{}", MachineId::random()));
-        let mut store = LocalMachineStore::open(&data_dir).unwrap();
+        let data_dir = crate::test_dir::TestDir::new("ployzd-observe");
+        let mut store = LocalMachineStore::open(&data_dir.0).unwrap();
         store
             .enroll(ployz_core::EnrollRequest {
                 role: ployz_core::EnrollAs::Founder {
@@ -1166,58 +1004,29 @@ mod tests {
                 pinned: Default::default(),
             })
             .unwrap();
+        let machine_id = store.record().id();
         let owner = RecordOwner::spawn(store).unwrap();
-        let (replicated, corrosion) = identity_store(corrosion_db()).await;
         let (runtime, _fake, container_id) = runtime_with_running_container().await;
-        let runtime = runtime
-            .replicating(replicated.clone(), owner, crate::storage::Plugin::default())
-            .with_rescan_interval(rescan);
-        Replicating {
-            runtime,
-            replicated,
-            corrosion,
+        (
+            runtime.observing(owner, plugin),
+            machine_id,
             container_id,
             data_dir,
-        }
+        )
     }
 
     #[tokio::test]
-    async fn rotation_write_wakes_sync() {
-        use std::time::Duration;
-
+    async fn direct_read_sees_rotation_without_a_docker_event() {
         use ployz_core::CopyRotation;
-        use tokio_util::sync::CancellationToken;
-
-        let Replicating {
-            runtime,
-            replicated,
-            corrosion,
-            container_id: id,
-            data_dir,
-        } = replicating(Duration::from_secs(3600)).await;
-        let shutdown = CancellationToken::new();
-        let publisher = tokio::spawn({
-            let (runtime, shutdown) = (runtime.clone(), shutdown.clone());
-            async move { runtime.publish_observations(shutdown).await }
-        });
-        let published = || async {
-            replicated
-                .container(&id)
-                .await
-                .unwrap()
-                .map(|observation| observation.rotation().clone())
+        let (runtime, machine, id, _dir) = observing(crate::storage::Plugin::default()).await;
+        let read = async || {
+            let containers = runtime.list_containers(&machine).await.unwrap();
+            assert_eq!(containers.len(), 1);
+            let observed = containers.first().unwrap();
+            assert_eq!(observed.container_id, id);
+            observed.rotation().clone()
         };
-        let wait_for = |rotation: CopyRotation| async move {
-            tokio::time::timeout(Duration::from_secs(5), async {
-                while published().await.as_ref() != Some(&rotation) {
-                    wall_clock(Duration::from_millis(20)).await;
-                }
-            })
-            .await
-            .unwrap_or_else(|_| panic!("{rotation:?} was never published"));
-        };
-
-        wait_for(CopyRotation::Pending).await;
+        assert_eq!(read().await, CopyRotation::Pending);
         runtime
             .lifecycle()
             .rotation_turn(&id)
@@ -1226,80 +1035,112 @@ mod tests {
             .write(&CopyRotation::In, None)
             .await
             .unwrap();
-        wait_for(CopyRotation::In).await;
+        assert_eq!(read().await, CopyRotation::In);
+    }
 
-        shutdown.cancel();
-        publisher.await.unwrap().unwrap();
-        corrosion.abort();
-        let _ = std::fs::remove_dir_all(data_dir);
+    #[tokio::test]
+    async fn a_missing_spec_blocks_inventory_and_readiness() {
+        let (runtime, machine, id, _dir) = observing(crate::storage::Plugin::default()).await;
+        runtime.specs.remove(&id).await.unwrap();
+        let error = runtime.list_containers(&machine).await.unwrap_err();
+        assert_eq!(error.rpc_code(), ployz_core::RpcErrorCode::Unavailable);
+        assert!(
+            matches!(error, super::Error::ContainerUnread { id: missing, .. } if missing == id)
+        );
+        runtime
+            .sync_observations(runtime.settings.sink.as_ref().unwrap())
+            .await
+            .unwrap();
+        assert!(!*runtime.first_synced().borrow());
+    }
+
+    #[tokio::test]
+    async fn direct_volumes_include_storage_only_copies_and_keep_failed_inspections() {
+        use crate::volume_copy::STORAGE_INSPECT_ROUTE;
+        let plugin = crate::storage::test_support::FakePlugin::default();
+        let directory = tempfile::tempdir().unwrap();
+        let (served, server) = plugin.serve(directory.path());
+        let (runtime, machine, _, _dir) = observing(served).await;
+        assert!(matches!(
+            runtime.list_volumes(&machine).await,
+            Err(super::Error::VolumeCopiesUnread(_))
+        ));
+        let mut reply = json!({"Ok": {
+            "backing": {"type":"fixed","pool_size_bytes":4294967296_u64},
+            "unmanaged_used_bytes":0,
+            "volumes":{"healthy":1073741824,"unavailable":1024,"root":2048},
+            "copies":{
+                "healthy":{"role":"writer","maximum_bytes":1073741824,"used_bytes":4096},
+                "unavailable":{"role":"writer","maximum_bytes":1024,"used_bytes":0},
+                "root":{"role":"switching","maximum_bytes":2048,"used_bytes":12},
+                "mirror":{"role":"slot","slot_role":"mirror","maximum_bytes":2048,"used_bytes":11}
+            },
+            "slot_bound_bytes":2048
+        }});
+        plugin.reply(STORAGE_INSPECT_ROUTE, reply.clone());
+        let inventory = runtime.list_volumes(&machine).await.unwrap();
+        let find = |name: &str| {
+            inventory
+                .volumes
+                .iter()
+                .find(|volume| volume.id.name.as_str() == name)
+        };
+        assert!(
+            inventory
+                .failures
+                .iter()
+                .any(|failure| failure.id.name.as_str() == "unavailable")
+        );
+        assert!(find("unavailable").is_none());
+        assert_eq!(
+            find("root").unwrap().storage.copy_place(),
+            Some(ployz_core::CopyPlace::Switching)
+        );
+        assert_eq!(
+            find("mirror").unwrap().storage.copy_place(),
+            Some(ployz_core::CopyPlace::Slot(Some(
+                ployz_core::SlotRole::Mirror
+            )))
+        );
+        assert_eq!(
+            find("healthy").unwrap().storage.copy_place(),
+            Some(ployz_core::CopyPlace::Writer)
+        );
+        assert!(
+            inventory
+                .incarnations
+                .iter()
+                .any(|entry| entry.name.as_str() == "healthy")
+        );
+        reply["Ok"]["slot_bound_bytes"] = json!(4096);
+        plugin.reply(STORAGE_INSPECT_ROUTE, reply);
+        assert!(matches!(
+            runtime.list_volumes(&machine).await,
+            Err(super::Error::StorageUnobservable)
+        ));
+        server.abort();
     }
 
     #[tokio::test]
     async fn first_sync_signals_once() {
-        use std::time::Duration;
-
-        use tokio_util::sync::CancellationToken;
-
-        let Replicating {
-            runtime,
-            replicated,
-            corrosion,
-            container_id,
-            data_dir,
-        } = replicating(Duration::from_millis(20)).await;
-        let sink = runtime.settings.sink.clone().unwrap();
+        let (runtime, _, _, _dir) = observing(crate::storage::Plugin::default()).await;
+        let sink = runtime.settings.sink.as_ref().unwrap();
         let mut synced = runtime.first_synced();
-        let run_awhile = async |watcher: tokio::task::JoinHandle<()>,
-                                shutdown: CancellationToken| {
-            wall_clock(Duration::from_millis(200)).await;
-            shutdown.cancel();
-            watcher.await.unwrap();
-        };
-        let volumes = |shutdown: CancellationToken| {
-            let (runtime, sink) = (runtime.clone(), sink.clone());
-            tokio::spawn(async move {
-                runtime
-                    .watch_volume_observations(&sink, &shutdown)
-                    .await
-                    .unwrap();
-            })
-        };
-        let containers = |shutdown: CancellationToken| {
-            let (runtime, sink) = (runtime.clone(), sink.clone());
-            tokio::spawn(async move {
-                runtime.watch_observations(&sink, &shutdown).await.unwrap();
-            })
-        };
-
-        let shutdown = CancellationToken::new();
-        run_awhile(volumes(shutdown.clone()), shutdown).await;
-        assert!(
-            !*synced.borrow_and_update(),
-            "the Volume observer never signals"
-        );
-
-        let shutdown = CancellationToken::new();
-        let first = containers(shutdown.clone());
-        tokio::time::timeout(Duration::from_secs(5), synced.changed())
+        runtime.sync_volume_observations(sink).await.unwrap();
+        assert!(!*synced.borrow_and_update());
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let observer = tokio::spawn({
+            let (runtime, shutdown) = (runtime.clone(), shutdown.clone());
+            async move { runtime.publish_observations(shutdown).await }
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(5), synced.changed())
             .await
-            .expect("the first sync signals")
+            .unwrap()
             .unwrap();
         assert!(*synced.borrow_and_update());
-        assert!(
-            replicated.container(&container_id).await.unwrap().is_some(),
-            "the signal follows the published observation"
-        );
-        run_awhile(first, shutdown).await;
-
-        let shutdown = CancellationToken::new();
-        run_awhile(containers(shutdown.clone()), shutdown).await;
-        assert!(
-            !synced.has_changed().unwrap(),
-            "rescans and a retried watch leave the signal as it was"
-        );
-        assert!(*synced.borrow());
-
-        corrosion.abort();
-        let _ = std::fs::remove_dir_all(data_dir);
+        shutdown.cancel();
+        observer.await.unwrap().unwrap();
+        runtime.sync_observations(sink).await.unwrap();
+        assert!(!synced.has_changed().unwrap());
     }
 }
