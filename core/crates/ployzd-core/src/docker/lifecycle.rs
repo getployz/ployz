@@ -919,7 +919,7 @@ impl Lifecycle {
                         return Ok(existing);
                     }
                     // Docker reserves the name before an inspect finds the Container, so an
-                    // empty slot under a conflict is a create a dead daemon left running.
+                    // empty slot under a conflict is a create a dead ployzd left running.
                     if retried {
                         return Err(Error::SlotNameStillCreating(display_name));
                     }
@@ -2023,9 +2023,6 @@ mod tests {
         assert_eq!(adopted.container_id, first.container_id);
     }
 
-    /// A daemon that died inside Docker's create leaves the name reserved while no inspect
-    /// finds it. The resend creates again once the name frees, and answers retryable
-    /// while it is still held, never as a slot another spec took.
     #[tokio::test]
     async fn a_resend_behind_a_create_docker_has_not_finished_creates_or_waits() {
         let namespace = Namespace::parse("app").unwrap();
@@ -2045,7 +2042,7 @@ mod tests {
                 ..FakeDocker::default()
             })
             .await;
-            fake.reserved_names
+            fake.conflicts_before_create
                 .lock()
                 .unwrap()
                 .insert(name.clone(), conflicts);
