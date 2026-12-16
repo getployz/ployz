@@ -236,14 +236,14 @@ mod rule_f {
     }
 
     #[test]
-    fn a_restarted_proxy_routes_in_copies_on_down_machines() {
+    fn a_restarted_proxy_waits_for_a_private_path_before_adding_a_route() {
         let routes = next(
             [copy(1, machine('a'), CopyRotation::In)],
             &[machine('a')],
             &ProxyRoutes::new(),
         );
 
-        assert_eq!(ids(&routes), Some(BTreeSet::from([1])));
+        assert_eq!(ids(&routes), Some(BTreeSet::new()));
     }
 
     #[test]
