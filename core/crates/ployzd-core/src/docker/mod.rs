@@ -27,7 +27,7 @@ mod live_stats;
 mod managed_service;
 mod observe;
 pub(crate) use observe::published_spec;
-pub use observe::redacted_container;
+pub use observe::{Scans, redacted_container};
 mod peer_pull;
 mod peer_sent;
 mod placement;
@@ -436,6 +436,7 @@ pub struct ContainerRuntime {
     doors: Doors,
     lifecycle: Lifecycle,
     first_synced: watch::Sender<bool>,
+    scans: watch::Sender<Scans>,
 }
 
 /// What the builders set, which the handles are assembled from.
@@ -511,6 +512,7 @@ impl ContainerRuntime {
             specs,
             settings,
             first_synced: watch::Sender::new(false),
+            scans: watch::Sender::new(Scans::default()),
         }
     }
 
