@@ -1,6 +1,6 @@
 # Waypost or nothing
 
-**Approved on 16 December 2026 for a private spike through checkpoint 1.** Stop there for review. The later checkpoints and all publication work remain on hold.
+**The private spike stops at checkpoint 1 for review.** [The checkpoint report](waypost-cp1.md) records the verified changes, failed availability checks and remaining work. Later checkpoints and publication remain on hold.
 
 Delete Corrosion in the first local change on a fresh 1.0 branch. Embed one Waypost node in `ployzd`. Give the node authenticated connections, direct visits and replaceable observations from each owner. Keep every decision about trust, placement, serving and storage in Ployz.
 
@@ -142,12 +142,14 @@ Run one integrated campaign on an immutable pair at each checkpoint. Reuse its i
 
 ### 1. Join and survive removal
 
+The conflict and decision checks below ran on the local pair. The [report](waypost-cp1.md) separates four-Server observations from in-process and model evidence. The overall campaign remains open. The local scope excluded hosted Boat, and the heavy-write exercise missed acknowledgments.
+
 **Build after the initial deletion.** Connect the embedded node to existing approval, enrollment and Machine records. Implement one fact exchange, exact commit and withdrawal, pinned bootstrap, a minimal owner view, direct reads, WireGuard peers and enough real deploy and storage behavior to run the signed database. Remove the old version-floor startup gate. Fresh founders have an explicit identity. An empty view never elects a founder.
 
 - [ ] Join B and C through A. Drop the restrictions reply and restart the CLI. Require one settlement, the same recipient and no new trust. Stop validation, interrupt initial storage creation, restart after commit and before reply, restore an older history and try a foreign identity. Only genuinely fresh, unfinished initialization can resume as fresh.
 - [ ] Partition C, Forget C on A, restart A, heal and add D through B with A offline. Reintroduce C's old grant and profile. Verify exact kernel peers, no stale stream or data transfer and no cleanup on C. A new approved ID must work. Cut the last writer's connection during the PostgreSQL probe and prove that nobody promotes a replacement.
-- [ ] Have two entries approve the same subnet. Both contenders remain visible as possible holders. Neither routes or places. A disputed self loses ordinary links. Recovery uses a restricted visit to a pinned, still-eligible contact that already admits it. Accept only the relevant signed resolution after a local recheck. Removing the other contender restores only the right binding. Removing the caller, a stale source or two conflicting resolutions cannot grant authority.
-- [ ] Check `join_consumption`, `assignment` including first start and conflict, `member_removal`, `removal_marks`, `approval_binding` and the fact import and readiness transitions. Break denial precedence, allow a partial import and replay a stale commit. Each must fail. Stop if the smallest safe exchange still needs a second policy engine.
+- [x] Have two entries approve the same subnet. Both contenders remain visible as possible holders. Neither routes or places. A disputed self loses ordinary links. Recovery uses a restricted visit to a pinned, still-eligible contact that already admits it. Accept only the relevant signed resolution after a local recheck. Removing the other contender restores only the right binding. Removing the caller, a stale source or two conflicting resolutions cannot grant authority.
+- [x] Check `join_consumption`, `assignment` including first start and conflict, `member_removal`, `removal_marks`, `approval_binding` and the fact import and readiness transitions. Break denial precedence, allow a partial import and replay a stale commit. Each must fail. Stop if the smallest safe exchange still needs a second policy engine.
 
 ### 2. Deploy and keep serving
 
@@ -194,17 +196,19 @@ Every row is **open for the replacement**. No prior run certifies a new boundary
 
 Keep the accepted residuals separate. Cloud can reorder or substitute work without disclosure. A compromised approval page can mislead someone deliberately approving. Log masking can miss encoded values, values shorter than six bytes and Docker's 16 KiB splits. Fix small issues that need a rare deliberate action. Record larger ones once. No residual excuses automatic disclosure or a new trust grant.
 
-## Review the cost once per checkpoint
+## When to measure
 
-Use the frozen baseline first and matched release builds for comparable operations. Reuse earlier controls only when the operation, data, topology and clocks match. Record five alternating groups, 30 samples after warmup for repeatable operations and one event per group for single transitions. Use the median group p95 or the median bounded elapsed time. Keep failures and censored attempts. No fresh cluster per edit or per review commit.
+Prioritize architectural simplification and deletion. Use Stateright to check the ordering rules and targeted real installations to verify the behavior that changes. Keep the correctness, authorization, isolation, recovery and data-safety requirements at every checkpoint. A missed acknowledgment, lost service or unavailable recovery stays open even when a timing comparison looks good.
 
-| Checkpoint | Measures collected during the same campaign |
+| Checkpoint | Scope |
 |---|---|
-| 1 | Cold boot, confirmed join to agreeing views, withdrawal to installed peers, direct read p95, idle processes, CPU and memory |
-| 2 | Bytes for one changed observation, profile visibility, repair after a gap, DNS and live route recovery, deploy duration and request failures |
-| 3 | Transfer and recovery time, acknowledgement gaps, restore correctness, challenge and TLS adoption, cumulative boot, join, inventory, deploy and host costs |
+| 1 | Finish the existing five-pair series for cold boot, join to agreement, withdrawal, direct reads and idle costs. Preserve failures, censored attempts and open regressions in the [checkpoint report](waypost-cp1.md). Stop for review. |
+| 2 | Focus on removing duplicate paths and proving deploy, repair and serving with real workloads and Stateright. Record visible stalls and failures during those exercises. Skip the comparative benchmark campaign. |
+| 3 | Once feature complete, run the exhaustive comparison against the original releases. Include the checkpoint 1 measures, observation traffic, profile visibility, repair after a gap, DNS and route recovery, deployment, request failures, transfer and recovery time, acknowledgment gaps, restore correctness, challenge and TLS adoption, and total host costs. |
 
-Keep the original operation targets and the [unresolved measurements](../.verify/waypost-roster/bench/README.md) for landing review. Above 1.20 times a comparable baseline is a miss. Record uncertainty, missing equivalents and required absolute budgets. Investigate each regression for up to 30 minutes initially, document it and continue unless it threatens availability or correctness. No extra memory tuning, replacement of failed observations or optimization of deleted code. Count a missed acknowledgement, lost service or unavailable recovery as a safety or availability failure.
+For the final comparison use matched release builds, topology, workload, clocks and data. Alternate the order over five matched groups. Use 30 samples after warmup and the median group p95 for repeatable operations. Use one event per group and the median bounded elapsed time for transitions. Keep every failure and censored attempt. Do not benchmark each intermediate implementation.
+
+Retain the original targets and the [earlier unresolved measurements](../.verify/waypost-roster/bench/README.md) for landing review. Above 1.20 times a comparable baseline is a miss. Report uncertainty, missing equivalents and required absolute budgets. Limit the initial investigation of each performance regression to 30 minutes. Document it and continue unless it threatens availability or correctness. Avoid tuning paths scheduled for deletion.
 
 ### Hard gate before any landing work
 
@@ -227,4 +231,4 @@ These are provisional review boundaries. They are **not** implementation phases 
 
 The spike deletes Corrosion on day one. The eventual review series may present the deletions beside their callers in a different order. Do not leave an installable intermediate release with two stores. Verify native GitHub stack membership and order, exact Waypost pin, tree equivalence, focused checks and CI on the review series. Repeat affected live proof when a split changes behavior. Keep the existing proof stack intact. No merge without separate owner approval.
 
-**Stop here.** Approval of this plan would authorize the private experiment only. Implementation, publication, migration and release have not begun under this proposal.
+**Stop at checkpoint 1.** The owner approved the private experiment through this checkpoint only. Further implementation, publication, migration and release need separate approval.
