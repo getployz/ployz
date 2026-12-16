@@ -1392,7 +1392,9 @@ impl ProjectionInputs {
 
     fn table(&mut self) -> Table {
         let containers = service_containers(self.observations.iter().cloned());
-        let pass = self.reach.pass(&containers, &self.incomplete);
+        let pass = self
+            .reach
+            .pass(&containers, &self.incomplete, &BTreeSet::new());
         let table = Table::of(&self.observations, &pass.reachable, self.cluster.clone());
         self.reach.keep(pass.routes);
         table

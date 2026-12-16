@@ -147,7 +147,7 @@ impl Harness {
         caddies: &[ContainerObservation],
     ) -> std::io::Result<PublishedRoutes> {
         let containers = service_containers(copies);
-        let pass = Reach::new(local.id).pass(&containers, &BTreeSet::new());
+        let pass = Reach::new(local.id).pass(&containers, &BTreeSet::new(), &BTreeSet::new());
         self.publisher
             .apply(local, &pass, &BTreeMap::new(), caddies)
             .await
@@ -444,7 +444,7 @@ async fn a_proxy_ack_waits_for_dns_and_rechecks_both_running_consumers() {
     view.inspect_for_test(&machine, Some(rows.clone()));
     let (_record, records) = watch::channel(Arc::new(record));
     let (_owner, views) = watch::channel(Some(Arc::new(view)));
-    let (_scan, scans) = watch::channel(Scans {
+    let (scan, scans) = watch::channel(Scans {
         containers: Some(Arc::new(rows)),
         volumes: None,
     });
@@ -454,6 +454,19 @@ async fn a_proxy_ack_waits_for_dns_and_rechecks_both_running_consumers() {
     assert_eq!(read().await.evidence, RouteEvidence::Unknown);
     assert!(harness.live_marker().is_some(), "HTTP was loaded");
     helper.poll();
+    assert_eq!(read().await.evidence, settled(&[1]));
+    let prior = scan.borrow().clone();
+    scan.send_modify(|current| {
+        current.containers = Some(Arc::new(vec![
+            prior.containers.as_ref().unwrap()[0].clone(),
+        ]));
+    });
+    assert_eq!(
+        read().await.evidence,
+        RouteEvidence::Unknown,
+        "Docker no longer lists the copy"
+    );
+    scan.send_replace(prior);
     assert_eq!(read().await.evidence, settled(&[1]));
     harness.admin.lock().unwrap().config = "{}".to_owned();
     assert_eq!(read().await.evidence, RouteEvidence::Unknown);

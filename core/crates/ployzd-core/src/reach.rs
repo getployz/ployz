@@ -46,15 +46,17 @@ impl Reach {
     ///
     /// Only a copy admitted signed is routed now or carried from an earlier pass, so an
     /// unsigned copy never stands in for a signed one that is Pending or on a Down Machine.
+    /// A stale scan can retain an existing route but cannot introduce a new one.
     pub fn pass(
         &self,
         containers: &[ServiceContainer],
         incomplete: &BTreeSet<ContainerId>,
+        stale: &BTreeSet<MachineId>,
     ) -> ReachPass {
         let view = signed_view(containers);
         let carried = carried_in_view(&self.routed, &view, incomplete);
         let is_down = |machine: &MachineId| self.down.contains(machine);
-        let routes = proxy_routes(&view, is_down, &carried);
+        let routes = proxy_routes(&view, |id| is_down(id) || stale.contains(id), &carried);
         let reachable = reachable_routes(
             &routes,
             view.iter().map(ServiceContainer::as_observation),

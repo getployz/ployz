@@ -93,7 +93,7 @@ async fn apply(
     caddies: &[ContainerObservation],
 ) -> std::io::Result<crate::ingress::PublishedRoutes> {
     let containers = service_containers(copies);
-    let pass = Reach::new(local.id).pass(&containers, &Default::default());
+    let pass = Reach::new(local.id).pass(&containers, &Default::default(), &Default::default());
     publisher
         .apply(local, &pass, &BTreeMap::new(), caddies)
         .await

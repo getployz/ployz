@@ -109,7 +109,7 @@ impl Serving {
         mut self,
         mut records: watch::Receiver<Arc<LocalMachineRecord>>,
         mut views: watch::Receiver<MachinesSnapshot>,
-        scans: watch::Receiver<Scans>,
+        mut scans: watch::Receiver<Scans>,
         shutdown: CancellationToken,
     ) -> io::Result<()> {
         let local = records.borrow().id();
@@ -122,7 +122,7 @@ impl Serving {
         loop {
             let record = records.borrow_and_update().clone();
             let view = views.borrow_and_update().clone();
-            let caddies = scans.borrow().containers.clone();
+            let inspected = scans.borrow_and_update().containers.clone();
             let warming = first
                 && tokio::time::Instant::now() < warm
                 && !record.assignments().is_empty()
@@ -139,7 +139,7 @@ impl Serving {
                     .apply(
                         &record,
                         view.as_deref(),
-                        caddies.as_deref().map_or(&[], Vec::as_slice),
+                        inspected.as_deref().map(Vec::as_slice),
                         &mut reach,
                     )
                     .await
@@ -153,10 +153,10 @@ impl Serving {
                 };
             }
             let mut answer = None;
-            if let (Some(routes), Some(caddies)) = (&loaded, caddies) {
+            if let (Some(routes), Some(caddies)) = (&loaded, &inspected) {
                 let (dns, http) = tokio::join!(
                     self.dns.confirmed(),
-                    self.publisher.recheck(&local, &caddies)
+                    self.publisher.recheck(&local, caddies)
                 );
                 if !http {
                     dirty = true;
@@ -164,12 +164,14 @@ impl Serving {
                     answer = Some(routes.clone());
                 }
             }
-            let (Ok(record_changed), Ok(view_changed)) =
-                (records.has_changed(), views.has_changed())
-            else {
+            let (Ok(record_changed), Ok(view_changed), Ok(scan_changed)) = (
+                records.has_changed(),
+                views.has_changed(),
+                scans.has_changed(),
+            ) else {
                 break;
             };
-            let obsolete = record_changed || view_changed;
+            let obsolete = record_changed || view_changed || scan_changed;
             if obsolete {
                 answer = None;
                 dirty = true;
@@ -184,6 +186,7 @@ impl Serving {
                 () = shutdown.cancelled() => break,
                 update = records.changed() => { if update.is_err() {break}; dirty = true; }
                 update = views.changed() => { if update.is_err() {break}; dirty = true; }
+                update = scans.changed() => { if update.is_err() {break}; dirty = true; }
                 request = self.checks.recv() => {
                     let Some(request) = request else {break};
                     pending = Some(request);
@@ -210,7 +213,7 @@ impl Serving {
         &mut self,
         record: &LocalMachineRecord,
         view: Option<&ViewedMachines>,
-        caddies: &[ContainerObservation],
+        inspected: Option<&[ContainerObservation]>,
         reach: &mut Reach,
     ) -> io::Result<Option<PublishedRoutes>> {
         let Some(own) = record.machine() else {
@@ -223,13 +226,16 @@ impl Serving {
         });
         let mut observations = Vec::new();
         let mut missing = BTreeSet::new();
+        let mut stale = BTreeSet::new();
         let mut complete = !machines.observations.is_empty() && machines.incomplete_ids.is_empty();
         if let Some(view) = view {
             let collisions = view.collisions(record);
             complete &= collisions.is_empty();
             for machine in &machines.observations {
                 let (rows, known) = view.containers(machine);
-                complete &= known;
+                if !known || (machine.id == own.id && Some(rows) != inspected) {
+                    stale.insert(machine.id);
+                }
                 if machine.id != own.id && !view.heard.private.contains(&machine.id) {
                     missing.insert(machine.id);
                 }
@@ -243,10 +249,10 @@ impl Serving {
             local.accepts_ingress = false;
             complete = false;
         }
-        complete &= missing.is_empty();
+        complete &= missing.is_empty() && stale.is_empty();
         reach.update_down(missing);
         let containers = service_containers(observations.iter().cloned());
-        let pass = reach.pass(&containers, &BTreeSet::new());
+        let pass = reach.pass(&containers, &BTreeSet::new(), &stale);
         let regions = machines
             .observations
             .iter()
@@ -257,7 +263,7 @@ impl Serving {
             .publish(record, &observations, &pass.reachable, None);
         let routes = self
             .publisher
-            .apply(&local, &pass, &regions, caddies)
+            .apply(&local, &pass, &regions, inspected.unwrap_or_default())
             .await?;
         dns?;
         reach.keep(pass.routes);
