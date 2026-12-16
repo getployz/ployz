@@ -30,7 +30,6 @@ use crate::domain::{
 };
 
 const USER_AGENT_VALUE: &str = "PloyzUptime/1 (+https://ployz.dev/uptime)";
-/// The header a login domain's gate reads the pass from.
 const LOGIN_PASS_HEADER: &str = "Ployz-Uptime-Pass";
 
 #[derive(Clone, Copy, Debug)]
@@ -278,7 +277,6 @@ impl<R: Resolve> Prober<R> {
         is_global(ip)
     }
 
-    /// `login_pass` goes only over a verified TLS connection to the host it was minted for.
     async fn request<S>(
         &self,
         run: &mut Run,

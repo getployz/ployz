@@ -34,7 +34,7 @@ pub(crate) fn renderer_projection() -> IngressProjection {
             http,
             https,
             login: None,
-            health: None,
+            health_path: None,
             user_headers: Default::default(),
         })
     };

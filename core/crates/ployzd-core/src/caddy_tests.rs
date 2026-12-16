@@ -2068,12 +2068,12 @@ fn a_login_site_asks_the_gate_before_its_app_and_strips_who_signed_in() {
         )
         .unwrap(),
     );
-    site.publication.as_mut().unwrap().health = Some("/healthz".to_owned());
+    site.publication.as_mut().unwrap().health_path = Some("/healthz".to_owned());
     let unhealthy = {
         let mut projection = projection.clone();
         for site in &mut projection.sites {
             if let Some(publication) = &mut site.publication {
-                publication.health = None;
+                publication.health_path = None;
             }
         }
         config(&projection)

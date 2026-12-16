@@ -75,7 +75,6 @@ const setup = Effect.fn(function* () {
       on conflict (environment_id, node_id) do update set deployment_id = excluded.deployment_id, node = excluded.node`);
   };
   const sync = syncUptimeChecks(ORGANIZATION, ENVIRONMENT).pipe(Effect.provide(services));
-  /** A sync whose Servers answer `passes`, or don't answer. */
   const syncReading = (passes: Record<string, string> | "unreachable") => syncUptimeChecks(ORGANIZATION, ENVIRONMENT).pipe(
     Effect.provideService(OrganizationRuntime, withRows({
       cancel: () => Effect.void,

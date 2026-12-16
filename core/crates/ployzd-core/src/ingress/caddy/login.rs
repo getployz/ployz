@@ -14,7 +14,7 @@ use crate::ingress::projection::IngressSite;
 pub(super) struct LoginSite<'a> {
     pub(super) host: &'a IngressHost,
     pub(super) login: &'a IngressLogin,
-    pub(super) health: Option<&'a str>,
+    pub(super) health_path: Option<&'a str>,
 }
 
 pub(super) fn strip_user_headers(site: &IngressSite) -> Option<Value> {
@@ -102,16 +102,16 @@ impl LoginSite<'_> {
     fn gate_headers(&self) -> Value {
         let encode = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         let login = serde_json::to_vec(self.login).expect("a login serializes");
-        let mut set = json!({
-            HOST_HEADER: [self.host.as_str()],
-            LOGIN_HEADER: [encode(&login)],
-            URI_HEADER: ["{http.request.orig_uri}"],
-            REQUEST_HEADER: ["{http.request.uuid}"],
-            METHOD_HEADER: ["{http.request.method}"],
-        });
-        match self.health {
+        let mut set = serde_json::Map::from_iter([
+            (HOST_HEADER.to_owned(), json!([self.host.as_str()])),
+            (LOGIN_HEADER.to_owned(), json!([encode(&login)])),
+            (URI_HEADER.to_owned(), json!(["{http.request.orig_uri}"])),
+            (REQUEST_HEADER.to_owned(), json!(["{http.request.uuid}"])),
+            (METHOD_HEADER.to_owned(), json!(["{http.request.method}"])),
+        ]);
+        match self.health_path {
             Some(health) => {
-                set[HEALTH_HEADER] = json!([encode(health.as_bytes())]);
+                set.insert(HEALTH_HEADER.to_owned(), json!([encode(health.as_bytes())]));
                 json!({"set": set})
             }
             None => json!({"set": set, "delete": [HEALTH_HEADER]}),

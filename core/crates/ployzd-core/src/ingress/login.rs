@@ -126,7 +126,7 @@ async fn no_store(mut response: Response) -> Response {
 struct Site {
     host: IngressHost,
     login: IngressLogin,
-    health: Option<String>,
+    health_path: Option<String>,
     request: String,
     html: bool,
 }
@@ -141,7 +141,7 @@ impl Site {
         Some(Self {
             host: IngressHost::parse(text(HOST_HEADER)?).ok()?,
             login: serde_json::from_slice(&login).ok()?,
-            health,
+            health_path: health,
             request: text(REQUEST_HEADER).unwrap_or_default().to_owned(),
             html: text(header::ACCEPT.as_str()).is_some_and(|accept| accept.contains("text/html")),
         })
@@ -252,11 +252,10 @@ enum Visitor {
 }
 
 impl<A: Authority> Gate<A> {
-    /// Ployz's own uptime check: a GET or HEAD for exactly the health check path the
-    /// Service's signed spec names, carrying this host's uptime pass.
     fn uptime_probe(&self, site: &Site, headers: &HeaderMap, uri: &str) -> bool {
         let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
-        let (Some(health), Some(presented)) = (site.health.as_deref(), text(UPTIME_PASS_HEADER))
+        let (Some(health), Some(presented)) =
+            (site.health_path.as_deref(), text(UPTIME_PASS_HEADER))
         else {
             return false;
         };

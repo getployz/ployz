@@ -7,8 +7,6 @@ use super::{LocalMachine, session_end::ApprovalClock};
 use crate::ingress::login::{Authority, CookieMac, PassMac, Refused, mint_uptime_pass};
 
 impl LocalMachine {
-    /// The pass Ployz's uptime check shows each hostname's login gate. None while this
-    /// Machine holds no Sealing Key.
     pub async fn read_uptime_passes(
         &self,
         request: ReadUptimePassesRequest,

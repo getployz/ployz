@@ -323,14 +323,10 @@ pub struct BadTarget {
     why: &'static str,
 }
 
-/// What a login domain's gate takes from Ployz's uptime check on the health check path, from
-/// `uptime_check.login_pass`. Never printed.
 #[derive(Clone, Eq, PartialEq)]
 pub struct LoginPass(Arc<str>);
 
 impl LoginPass {
-    /// # Errors
-    /// The pass is empty or holds anything but URL-safe base64.
     pub fn parse(pass: &str) -> Result<LoginPass, BadLoginPass> {
         if pass.is_empty()
             || pass.len() > 128

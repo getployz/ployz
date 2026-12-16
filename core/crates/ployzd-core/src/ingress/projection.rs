@@ -53,8 +53,7 @@ pub(crate) struct IngressPublication {
     /// Ordered Serving Container endpoints published over HTTPS.
     pub(super) https: Option<Vec<IngressEndpoint>>,
     pub(super) login: Option<IngressLogin>,
-    /// The HTTP health check path every copy's spec names, which Ployz's uptime check probes.
-    pub(super) health: Option<String>,
+    pub(super) health_path: Option<String>,
     pub(super) user_headers: BTreeSet<UserHeader>,
 }
 
@@ -163,8 +162,8 @@ impl IngressSite {
     }
 
     #[must_use]
-    pub(super) fn health(&self) -> Option<&str> {
-        self.publication.as_ref()?.health.as_deref()
+    pub(super) fn health_path(&self) -> Option<&str> {
+        self.publication.as_ref()?.health_path.as_deref()
     }
 
     #[must_use]
@@ -269,7 +268,7 @@ impl IngressProjection {
                         .get_mut(hostname)
                         .expect("published hostname was collected above");
                     site.logins.push(login.clone());
-                    site.healths.push(http_health_path(observation));
+                    site.health_paths.push(http_health_path(observation));
                     site.publish(owner.clone(), *http_protocol)
                         .push(IngressEndpoint {
                             address,
@@ -331,7 +330,7 @@ struct SiteBuilder {
     http: Option<Vec<IngressEndpoint>>,
     https: Option<Vec<IngressEndpoint>>,
     logins: Vec<Option<IngressLogin>>,
-    healths: Vec<Option<String>>,
+    health_paths: Vec<Option<String>>,
     certificate: Option<ProjectedCertificate>,
 }
 
@@ -369,9 +368,9 @@ impl SiteBuilder {
         })
     }
 
-    fn agreed_health(&self) -> Option<String> {
-        let first = self.healths.first()?;
-        self.healths
+    fn agreed_health_path(&self) -> Option<String> {
+        let first = self.health_paths.first()?;
+        self.health_paths
             .iter()
             .all(|health| health == first)
             .then(|| first.clone())
@@ -384,14 +383,14 @@ impl SiteBuilder {
         user_headers: &BTreeMap<QualifiedService, BTreeSet<UserHeader>>,
     ) -> IngressSite {
         let login = self.strictest_login();
-        let health = self.agreed_health();
+        let health_path = self.agreed_health_path();
         let publication = self.owner.map(|owner| IngressPublication {
             user_headers: user_headers.get(&owner).cloned().unwrap_or_default(),
             owner,
             http: self.http,
             https: self.https,
             login,
-            health,
+            health_path,
         });
         IngressSite {
             hostname,
@@ -483,7 +482,7 @@ mod tests {
                 http,
                 https,
                 login: None,
-                health: None,
+                health_path: None,
                 user_headers: BTreeSet::new(),
             }),
             certificate: (material || challenge).then(|| ProjectedCertificate {
@@ -660,7 +659,7 @@ mod tests {
     #[test]
     fn the_uptime_check_passes_the_gate_only_on_a_health_path_every_copy_names() {
         let path = |path: &str| Some(path.to_owned());
-        for (healths, agreed) in [
+        for (health_paths, agreed) in [
             (vec![path("/up"), path("/up")], path("/up")),
             (vec![path("/up"), path("/healthz")], None),
             (vec![path("/up"), None], None),
@@ -668,10 +667,10 @@ mod tests {
             (vec![], None),
         ] {
             let site = SiteBuilder {
-                healths: healths.clone(),
+                health_paths: health_paths.clone(),
                 ..SiteBuilder::default()
             };
-            assert_eq!(site.agreed_health(), agreed, "{healths:?}");
+            assert_eq!(site.agreed_health_path(), agreed, "{health_paths:?}");
         }
     }
 }

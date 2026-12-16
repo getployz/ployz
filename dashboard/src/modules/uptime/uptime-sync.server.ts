@@ -31,8 +31,7 @@ type WantedCheck = {
   readonly name: string;
   readonly url: string;
   readonly expect: UptimeExpect;
-  /** The hostname, when it is behind the Ployz login and only its pass reaches the health check path. */
-  readonly gated: string | null;
+  readonly gatedHostname: string | null;
 };
 
 /**
@@ -51,8 +50,8 @@ const wantedCheck = Effect.fn("Uptime.wantedCheck")(function* (row: { serviceId:
   const { path, expect }: { path: string; expect: UptimeExpect } = healthcheck.type === "http"
     ? { path: healthcheck.path, expect: "below_400" }
     : { path: "/", expect: "below_500" };
-  const gated = login !== undefined && login !== null && healthcheck.type === "http" ? hostname : null;
-  return { serviceId: row.serviceId, name: service.slug, url: `https://${hostname}${path}`, expect, gated } satisfies WantedCheck;
+  const gatedHostname = login !== undefined && login !== null && healthcheck.type === "http" ? hostname : null;
+  return { serviceId: row.serviceId, name: service.slug, url: `https://${hostname}${path}`, expect, gatedHostname } satisfies WantedCheck;
 });
 
 /**
@@ -67,18 +66,14 @@ const updateUptimeCheck = Effect.fn("Uptime.updateCheck")(function* (check: type
   }));
 });
 
-/**
- * Each gated hostname's uptime pass, from a Server, which derives it from the Cluster's Sealing Key. Empty when no
- * Server answers, so a check keeps the pass it has.
- */
 const readLoginPasses = Effect.fn("Uptime.readLoginPasses")(function* (organizationId: string, hostnames: readonly string[]) {
   const runtime = yield* Effect.serviceOption(OrganizationRuntime);
-  if (hostnames.length === 0 || Option.isNone(runtime)) return new Map<string, string>();
+  if (hostnames.length === 0 || Option.isNone(runtime)) return null;
   const session = yield* runtime.value.open(organizationId);
-  if (session.status !== "connected") return new Map<string, string>();
+  if (session.status !== "connected") return null;
   return new Map(Object.entries(yield* session.connected.readUptimePasses(hostnames)));
 }, Effect.scoped, Effect.catch((error) =>
-  Effect.logWarning("Read no uptime passes; login domains keep the passes they have.", error).pipe(Effect.as(new Map<string, string>()))));
+  Effect.logWarning("Read no uptime passes; login domains keep the passes they have.", error).pipe(Effect.as(null))));
 
 /**
  * Make `environmentId`'s uptime checks match its Applied State: one per Service with a public domain. Creates the
@@ -91,7 +86,7 @@ export const syncUptimeChecks = Effect.fn("Uptime.sync")(function* (organization
   const gated: string[] = [];
   for (const row of yield* appliedServices(organizationId, environmentId)) {
     const check = yield* wantedCheck(row);
-    if (check?.gated) gated.push(check.gated);
+    if (check?.gatedHostname) gated.push(check.gatedHostname);
   }
   const passes = yield* readLoginPasses(organizationId, gated);
   yield* database.transaction(Effect.gen(function* () {
@@ -107,7 +102,8 @@ export const syncUptimeChecks = Effect.fn("Uptime.sync")(function* (organization
     }
     const existing = yield* drizzle.select().from(uptimeCheck)
       .where(and(eq(uptimeCheck.organizationId, organizationId), eq(uptimeCheck.environmentId, environmentId)));
-    const passOf = (want: WantedCheck, held: string | null) => want.gated === null ? null : passes.get(want.gated) ?? held;
+    const passOf = (want: WantedCheck, held: string | null) =>
+      want.gatedHostname === null ? null : passes?.get(want.gatedHostname) ?? held;
     for (const check of existing) {
       const want = wanted.get(check.serviceId);
       wanted.delete(check.serviceId);
@@ -116,7 +112,7 @@ export const syncUptimeChecks = Effect.fn("Uptime.sync")(function* (organization
         yield* resolveByResource(organizationId, "service", check.serviceId, { kinds: ["uptime"] });
         continue;
       }
-      const loginPass = passOf(want, new URL(check.url).hostname === want.gated ? check.loginPass : null);
+      const loginPass = passOf(want, new URL(check.url).hostname === want.gatedHostname ? check.loginPass : null);
       if (want.url !== check.url || want.expect !== check.expect || loginPass !== check.loginPass) yield* updateUptimeCheck(check, want, loginPass);
     }
     if (wanted.size > 0) {
