@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use clap::{ArgAction, ArgMatches, Command};
 use ployz_core::{Hint, RpcErrorCode};
 use ployz_store::{
-    AddDomain, Hostname, TemplateDomainChoice, TemplateIndex, TemplateInput, TemplateInputKind,
-    TemplatePlanQuery, TemplateSpec,
+    AddDomain, Hostname, TemplateDomainChoice, TemplateIndex, TemplateInput, TemplateInputFormat,
+    TemplateInputKind, TemplatePlanQuery, TemplateSpec,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -153,7 +153,11 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         .iter()
         .map(|i| {
             let req = if i.required { "required" } else { "optional" };
-            format!("{} ({:?}, {req})", i.key, i.kind)
+            let rules = input_rules(i)
+                .into_iter()
+                .map(|rule| format!(", {rule}"))
+                .collect::<String>();
+            format!("{} ({:?}, {req}{rules})", i.key, i.kind)
         })
         .collect::<Vec<_>>()
         .join(", ");
@@ -254,6 +258,8 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
             | InputError::NotText { .. }) => other.into(),
         })?;
         trim_trailing_newline(&mut text);
+        def.check_text(&text)
+            .map_err(|err| Error::usage(err.message))?;
         user_secrets.insert(key.to_owned(), text);
     }
 
@@ -285,8 +291,14 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
             && def.required
             && !user_secrets.contains_key(&def.key)
         {
+            let rules = input_rules(def);
+            let question = if rules.is_empty() {
+                format!("Secret value for {}", def.key)
+            } else {
+                format!("Secret value for {} ({})", def.key, rules.join(", "))
+            };
             let value = ui::secret(
-                &format!("Secret value for {}", def.key),
+                &question,
                 |why| {
                     Error::secret_required(format!(
                         "{}: Ployz can't ask for the secret, as {why}. Pass --secret-file {}=PATH.",
@@ -295,6 +307,8 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
                 },
                 "Cancelled. Nothing was staged.",
             )?;
+            def.check_text(&value)
+                .map_err(|err| Error::usage(err.message))?;
             user_secrets.insert(def.key.clone(), value);
         }
     }
@@ -569,6 +583,23 @@ fn parse_input_value(def: &TemplateInput, raw: &str) -> Result<Value, Error> {
             def.key
         ))),
     }
+}
+
+fn input_rules(input: &TemplateInput) -> Vec<String> {
+    let mut rules = Vec::new();
+    match (input.min_length, input.max_length) {
+        (Some(min), Some(max)) => rules.push(format!("{min}-{max} characters")),
+        (Some(min), None) => rules.push(format!("at least {min} characters")),
+        (None, Some(max)) => rules.push(format!("at most {max} characters")),
+        (None, None) => {}
+    }
+    if input.format == Some(TemplateInputFormat::Email) {
+        rules.push("an email address".to_owned());
+    }
+    if let Some(pattern) = &input.pattern {
+        rules.push(format!("matching {pattern}"));
+    }
+    rules
 }
 
 fn trim_trailing_newline(text: &mut String) {

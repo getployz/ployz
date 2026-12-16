@@ -66,6 +66,11 @@ environment is refused.
   Pass `--file -` to read JSON from stdin. A field this version of Ployz doesn't read is refused,
   so a misspelled field never installs silently.
 
+A template can put rules on a text or secret input: a minimum or maximum length, a pattern the
+whole value must match, or an email address. `ployz template show` lists them beside each input.
+A value that breaks one is refused before anything is staged, by the CLI, the dashboard's form and
+MCP alike, with the rule it broke and never the value.
+
 Each Service a template installs records the template's ID and version, and the variant when the
 template has variants.
 

@@ -12,9 +12,9 @@ use ployz_store::{
     EnvironmentName, EnvironmentQuery, EnvironmentRef, Hostname, OrganizationId, ProjectId,
     ProjectName, SealingRecipient, SettingPath, TemplateBuild, TemplateConfig, TemplateConfigFile,
     TemplateDomain, TemplateDomainChoice, TemplateEnvEntry, TemplateGroup, TemplateHealthcheck,
-    TemplateHttpHealthcheck, TemplateInput, TemplateInputKind, TemplateMount, TemplatePlanQuery,
-    TemplatePublic, TemplateSecretKind, TemplateService, TemplateSource, TemplateSpec,
-    TemplateVolume, Trusted, template_catalog, validate_template_spec,
+    TemplateHttpHealthcheck, TemplateInput, TemplateInputFormat, TemplateInputKind, TemplateMount,
+    TemplatePlanQuery, TemplatePublic, TemplateSecretKind, TemplateService, TemplateSource,
+    TemplateSpec, TemplateVolume, Trusted, template_catalog, validate_template_spec,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -124,7 +124,7 @@ fn every_catalog_template_plans_commits_and_lowers_cleanly() {
 }
 
 #[test]
-fn the_catalog_check_installs_a_template_that_references_a_keypair_s_public_key() {
+fn the_catalog_check_installs_a_template_with_a_keypair_s_public_key_and_required_inputs() {
     let dir = tempfile::tempdir().unwrap();
     let entry = json!({
         "id": "relay",
@@ -151,9 +151,21 @@ fn the_catalog_check_installs_a_template_that_references_a_keypair_s_public_key(
         "category": "networking",
         "appVersion": "1",
         "icon": "relay",
+        "inputs": [
+            { "key": "EMAIL", "label": "Email", "kind": "string", "required": true, "format": "email" },
+            { "key": "NAME", "label": "Name", "kind": "string", "required": true, "minLength": 12, "pattern": "[a-z]+" },
+            { "key": "SHORT_EMAIL", "label": "Email", "kind": "string", "required": true, "format": "email", "maxLength": 12 },
+            { "key": "MID_EMAIL", "label": "Email", "kind": "string", "required": true, "format": "email", "minLength": 8, "maxLength": 16 },
+            { "key": "CODE", "label": "Code", "kind": "string", "required": true, "pattern": "[0-9]{6}" },
+            { "key": "PORT", "label": "Port", "kind": "number", "required": true, "min": 1024 },
+            { "key": "MODE", "label": "Mode", "kind": "select", "required": true, "options": ["a", "b"] },
+            { "key": "PASSWORD", "label": "Password", "kind": "secret", "required": true, "minLength": 16 },
+        ],
         "services": [
             service("relay", json!({
                 "RELAY_SECRET_KEY": { "value": r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}"# },
+                "ADMIN": { "value": "${{ inputs.EMAIL }} ${{ inputs.SHORT_EMAIL }} ${{ inputs.MID_EMAIL }} ${{ inputs.CODE }} ${{ inputs.NAME }} ${{ inputs.PORT }} ${{ inputs.MODE }}" },
+                "PASSWORD": { "value": "${{ inputs.PASSWORD }}" },
             })),
             service("web", json!({
                 "TRUSTED_RELAY": { "value": "${{ relay.RELAY_PUBLIC_KEY }}" },
@@ -168,9 +180,17 @@ fn the_catalog_check_installs_a_template_that_references_a_keypair_s_public_key(
     std::fs::create_dir_all(dir.path().join("templates/relay")).unwrap();
     std::fs::write(dir.path().join("templates/relay/1.json"), spec.to_string()).unwrap();
 
+    let checked = catalog::check(dir.path());
+    let [(id, Ok(missing))] = checked.as_slice() else {
+        panic!("{checked:?}");
+    };
+    assert_eq!(id, "relay");
     assert_eq!(
-        catalog::check(dir.path()),
-        vec![("relay".to_owned(), Ok(Vec::new()))]
+        missing
+            .iter()
+            .map(|secret| secret.input_key.as_str())
+            .collect::<Vec<_>>(),
+        ["PASSWORD"]
     );
 }
 
@@ -463,6 +483,10 @@ fn a_secret_input_two_services_read_awaits_one_answer_per_install() {
         min: None,
         max: None,
         options: Vec::new(),
+        min_length: None,
+        max_length: None,
+        pattern: None,
+        format: None,
     });
     let awaiting = |spec| {
         let plan = store.read(&who, &TemplatePlanQuery::of(spec)).unwrap();
@@ -500,6 +524,10 @@ fn refuses_plaintext_secret_in_plan_query_and_supports_client_slots() {
         min: None,
         max: None,
         options: Vec::new(),
+        min_length: None,
+        max_length: None,
+        pattern: None,
+        format: None,
     });
 
     // 1. Plaintext in `inputs` is refused.
@@ -880,6 +908,10 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
                 min: None,
                 max: None,
                 options: Vec::new(),
+                min_length: None,
+                max_length: None,
+                pattern: None,
+                format: None,
             },
             TemplateInput {
                 key: "B".to_owned(),
@@ -891,6 +923,10 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
                 min: None,
                 max: None,
                 options: Vec::new(),
+                min_length: None,
+                max_length: None,
+                pattern: None,
+                format: None,
             },
         ],
         services: vec![TemplateService {
@@ -1259,6 +1295,10 @@ fn select_input_interpolates_service_image_and_rejects_unapproved_option() {
             min: None,
             max: None,
             options: vec!["18".to_owned(), "17".to_owned()],
+            min_length: None,
+            max_length: None,
+            pattern: None,
+            format: None,
         }],
     );
 
@@ -1315,6 +1355,130 @@ fn select_input_interpolates_service_image_and_rejects_unapproved_option() {
 }
 
 #[test]
+fn input_rules_refuse_a_value_that_breaks_them_and_a_spec_whose_rules_cannot_hold() {
+    let (store, who) = shop();
+    let rules = |input: TemplateInput| {
+        let mut env = BTreeMap::new();
+        env.insert(
+            "VALUE".to_owned(),
+            env_val(&format!("${{{{ inputs.{} }}}}", input.key)),
+        );
+        let mut spec = base_spec(vec![image_service("app", env)]);
+        spec.inputs.push(input);
+        spec
+    };
+    let input = |kind, rule: fn(&mut TemplateInput)| {
+        let mut input = TemplateInput {
+            key: "ADMIN".to_owned(),
+            label: "Admin".to_owned(),
+            hint: None,
+            kind,
+            required: true,
+            default: None,
+            min: None,
+            max: None,
+            options: Vec::new(),
+            min_length: None,
+            max_length: None,
+            pattern: None,
+            format: None,
+        };
+        rule(&mut input);
+        input
+    };
+    let plan = |spec: TemplateSpec, value: &str| {
+        store.read(
+            &who,
+            &TemplatePlanQuery {
+                inputs: BTreeMap::from([("ADMIN".to_owned(), json!(value))]),
+                ..TemplatePlanQuery::of(spec)
+            },
+        )
+    };
+
+    let password = rules(input(TemplateInputKind::String, |i| {
+        i.min_length = Some(8);
+        i.max_length = Some(12);
+    }));
+    let email = rules(input(TemplateInputKind::String, |i| {
+        i.format = Some(TemplateInputFormat::Email);
+    }));
+    let slug = rules(input(TemplateInputKind::String, |i| {
+        i.pattern = Some("[a-z]+".to_owned());
+    }));
+    for (spec, value, refused) in [
+        (&password, "short", Some("at least 8 characters")),
+        (
+            &password,
+            "much-too-long-value",
+            Some("at most 12 characters"),
+        ),
+        (&password, "just-right", None),
+        (&email, "admin", Some("email address")),
+        (&email, "admin@localhost", Some("email address")),
+        (&email, "a b@example.com", Some("email address")),
+        (&email, "admin@example.com", None),
+        (&slug, "abc1", Some("must match [a-z]+")),
+        (&slug, "1abc", Some("must match [a-z]+")),
+        (&slug, "abc", None),
+    ] {
+        let result = plan(spec.clone(), value);
+        match refused {
+            Some(why) => {
+                let err = result.expect_err(value);
+                assert_eq!(err.code, RpcErrorCode::InvalidArgument, "{value}");
+                assert!(err.message.contains(why), "{value}: {}", err.message);
+                assert!(!err.message.contains(value), "{}", err.message);
+            }
+            None => assert!(result.is_ok(), "{value}: {result:?}"),
+        }
+    }
+
+    for (spec, why) in [
+        (
+            rules(input(TemplateInputKind::Number, |i| i.min_length = Some(1))),
+            "apply only to string and secret inputs",
+        ),
+        (
+            rules(input(TemplateInputKind::Secret, |i| {
+                i.min_length = Some(9);
+                i.max_length = Some(8);
+            })),
+            "minLength 9 is more than maxLength 8",
+        ),
+        (
+            rules(input(TemplateInputKind::String, |i| {
+                i.pattern = Some("(".to_owned());
+            })),
+            "pattern doesn't compile",
+        ),
+        (
+            rules(input(TemplateInputKind::String, |i| {
+                i.pattern = Some("a)|(?:b".to_owned());
+            })),
+            "pattern doesn't compile",
+        ),
+        (
+            rules(input(TemplateInputKind::String, |i| {
+                i.min_length = Some(3);
+                i.default = Some(json!(42));
+            })),
+            "default breaks its rules",
+        ),
+        (
+            rules(input(TemplateInputKind::String, |i| {
+                i.format = Some(TemplateInputFormat::Email);
+                i.default = Some(json!("nobody"));
+            })),
+            "default breaks its rules",
+        ),
+    ] {
+        let err = validate_template_spec(&spec).expect_err(why);
+        assert!(err.message.contains(why), "{why}: {}", err.message);
+    }
+}
+
+#[test]
 fn service_image_interpolation_refuses_unsafe_inputs_and_refs() {
     let cases = [
         (
@@ -1331,6 +1495,10 @@ fn service_image_interpolation_refuses_unsafe_inputs_and_refs() {
                     min: None,
                     max: None,
                     options: Vec::new(),
+                    min_length: None,
+                    max_length: None,
+                    pattern: None,
+                    format: None,
                 }],
             ),
             "select",
@@ -1349,6 +1517,10 @@ fn service_image_interpolation_refuses_unsafe_inputs_and_refs() {
                     min: None,
                     max: None,
                     options: vec!["18".to_owned(), "17".to_owned()],
+                    min_length: None,
+                    max_length: None,
+                    pattern: None,
+                    format: None,
                 }],
             ),
             "default",
@@ -1382,6 +1554,10 @@ fn service_image_interpolation_refuses_unsafe_inputs_and_refs() {
                     min: None,
                     max: None,
                     options: vec!["18".to_owned(), "17 alpine".to_owned()],
+                    min_length: None,
+                    max_length: None,
+                    pattern: None,
+                    format: None,
                 }],
             ),
             "whitespace",

@@ -15,6 +15,7 @@ import {
 } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
 import { SourcePickerLayout } from "./source-picker-layout";
+import { inputRuleError } from "./template-input-rules";
 
 export type TemplateConfigureSubmission = {
   name?: string;
@@ -107,6 +108,13 @@ export function TemplateConfigureForm({
         if (input.required) {
           nextErrors[input.key] = `${input.label} is required.`;
         }
+        continue;
+      }
+      const ruleError = input.kind === "secret" || input.kind === "string"
+        ? inputRuleError(input, input.kind === "secret" ? raw : text)
+        : null;
+      if (ruleError !== null) {
+        nextErrors[input.key] = ruleError;
         continue;
       }
       if (input.kind === "secret") {
@@ -271,7 +279,8 @@ export function TemplateConfigureForm({
                 <Input
                   id={fieldId}
                   type={input.kind === "secret" ? "password" : input.kind === "number" ? "number" : "text"}
-                  autoComplete={input.kind === "secret" ? "new-password" : "off"}
+                  autoComplete={input.kind === "secret" ? "new-password" : input.format === "email" ? "email" : "off"}
+                  inputMode={input.format === "email" ? "email" : undefined}
                   min={input.min}
                   max={input.max}
                   value={current}

@@ -161,10 +161,10 @@ pub use template::{
     EveryPath, MissingTemplateSecret, PlannedTemplateGroup, TEMPLATE_FEATURES, TemplateBuild,
     TemplateCommandHealthcheck, TemplateConfig, TemplateConfigFile, TemplateDomain,
     TemplateDomainChoice, TemplateEnvEntry, TemplateFeature, TemplateGroup, TemplateHealthcheck,
-    TemplateHttpHealthcheck, TemplateInput, TemplateInputKind, TemplateLogin, TemplateMount,
-    TemplatePlanQuery, TemplatePlanView, TemplatePublic, TemplateSecretKind, TemplateSecretSlot,
-    TemplateService, TemplateSource, TemplateSpec, TemplateVolume, created, unsupported_features,
-    validate_template_spec,
+    TemplateHttpHealthcheck, TemplateInput, TemplateInputFormat, TemplateInputKind, TemplateLogin,
+    TemplateMount, TemplatePlanQuery, TemplatePlanView, TemplatePublic, TemplateSecretKind,
+    TemplateSecretSlot, TemplateService, TemplateSource, TemplateSpec, TemplateVolume, created,
+    unsupported_features, validate_template_spec,
 };
 pub use template_catalog::{TemplateIndex, TemplateIndexEntry, TemplateVariant};
 pub use trusted::{
