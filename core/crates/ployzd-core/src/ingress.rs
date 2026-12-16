@@ -1,18 +1,37 @@
-//! Local ingress login, access logs and route evidence.
+//! Local ingress: the Caddy config this Server serves, its login gate, access logs and the
+//! route evidence its acks rest on.
+//!
+//! Caddy runs on its own and reads the last config written here when it starts, so it keeps
+//! serving while `ployzd` is stopped. A route counts as served only once the admin of the
+//! one running local Caddy reports the marker of the load that carried it. A written file
+//! alone never does.
 
-use ployz_core::{ContainerAddress, ContainerId, QualifiedService};
-use ployz_decide::caddy_load::RouteEvidence;
+use ployz_core::{
+    ContainerAddress, ContainerId, ContainerObservation, Machine, MachineId, QualifiedService,
+    Region,
+};
+use ployz_decide::caddy_load::{
+    self as load, Applied, CaddyFile, Input, Probe, RouteEvidence, Through,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
+use tokio::sync::watch;
 
+mod caddy;
+mod error_page;
 pub mod login;
-
-#[cfg(test)]
 mod projection;
-#[cfg(test)]
 mod publication_trace;
+
+use caddy::{Admin, Marker};
+use projection::{
+    AckedCopies, IngressProjection, Listeners, RoutedAddresses, acked_copies, dials,
+    prepare_directory,
+};
 
 /// The run dir's subdirectory the Ingress Proxy's runtime mount shows.
 const RUNTIME_DIR: &str = "ingress";
@@ -31,6 +50,323 @@ pub struct PublishedRoutes {
     /// `None` while this process can't confirm what Caddy serves.
     pub addresses: Option<BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>>,
     pub with_door: Option<BTreeMap<QualifiedService, BTreeSet<ContainerId>>>,
+}
+
+/// One pass's config: the projection, or `None` for a Server that takes no ingress, which
+/// listens nowhere. `caddy` is the one running local Caddy it is for.
+#[derive(Eq, PartialEq)]
+struct CaddyInput {
+    projection: Option<IngressProjection>,
+    caddy: Option<ContainerId>,
+    marker: Marker,
+}
+
+impl Input for CaddyInput {
+    type Caddy = ContainerId;
+    type Marker = Marker;
+
+    /// The trace page's values are left out: a reload for them alone would clear Caddy's
+    /// passive health counts, so the page keeps its values until a route changes (#2522).
+    fn serves_as(&self, other: &Self) -> bool {
+        self.caddy == other.caddy
+            && match (&self.projection, &other.projection) {
+                (Some(this), Some(other)) => {
+                    this.machine == other.machine && this.sites == other.sites
+                }
+                (None, None) => true,
+                (Some(_), None) | (None, Some(_)) => false,
+            }
+    }
+
+    fn caddy(&self) -> Option<&ContainerId> {
+        self.caddy.as_ref()
+    }
+
+    fn marker(&self) -> &Marker {
+        &self.marker
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct Served {
+    public: RoutedAddresses,
+    with_door: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
+}
+
+type CaddyLoad = load::CaddyLoad<CaddyInput, Served>;
+type PassOutcome = load::PassOutcome<CaddyInput, Served>;
+
+/// Which Caddy an admin answer can be pinned to.
+enum Caddy {
+    /// No local Caddy runs, so a restart reads the file.
+    None,
+    One(ContainerId),
+    /// More than one runs, so an answer on the shared admin socket names neither.
+    Ambiguous,
+}
+
+impl Caddy {
+    fn of(local: &MachineId, caddies: &[ContainerObservation]) -> Self {
+        let mut running = caddies.iter().filter(|caddy| {
+            caddy.machine_id == *local && caddy.is_system_ingress() && caddy.runtime.is_running()
+        });
+        match (running.next(), running.next()) {
+            (None, _) => Self::None,
+            (Some(caddy), None) => Self::One(caddy.container_id),
+            (Some(_), Some(_)) => Self::Ambiguous,
+        }
+    }
+}
+
+/// Renders this Server's ingress config and loads it into the local Caddy.
+pub struct Publisher {
+    config_file: PathBuf,
+    admin: Admin,
+    load: CaddyLoad,
+    routes: watch::Sender<PublishedRoutes>,
+}
+
+impl Publisher {
+    /// The Caddy config under `data_dir` and its admin and Tunnel origin under `run_dir`,
+    /// at the paths the system Caddy's mounts show it.
+    ///
+    /// # Errors
+    ///
+    /// Returns when a runtime directory can't be made.
+    pub fn new(data_dir: &Path, run_dir: &Path) -> io::Result<Self> {
+        let socket = run_dir.join(caddy::ADMIN_SOCKET);
+        prepare_directory(
+            socket
+                .parent()
+                .ok_or_else(|| io::Error::other("Caddy admin socket has no parent"))?,
+        )?;
+        // Caddy makes no parent of a socket. Others may enter to reach it but list nothing.
+        let tunnel = run_dir.join(caddy::TUNNEL_DIR);
+        std::fs::create_dir_all(&tunnel)?;
+        std::fs::set_permissions(&tunnel, std::fs::Permissions::from_mode(0o711))?;
+        Ok(Self {
+            config_file: data_dir.join(caddy::CONFIG_FILE),
+            admin: Admin::new(socket)?,
+            load: CaddyLoad::Unapplied,
+            routes: watch::Sender::new(PublishedRoutes::default()),
+        })
+    }
+
+    /// What this proxy routes, for acks and drains. Evidence widens before each load is
+    /// sent, so an answer read during a load covers both configs.
+    #[must_use]
+    pub fn subscribe(&self) -> watch::Receiver<PublishedRoutes> {
+        self.routes.subscribe()
+    }
+
+    /// Serve `pass` through the one running local Caddy in `caddies`, the system ingress
+    /// Containers Docker reports on this Server.
+    ///
+    /// # Errors
+    ///
+    /// Returns when the pass left a running Caddy unconfirmed; call again after a backoff.
+    /// The published routes stay bounded either way.
+    pub async fn apply(
+        &mut self,
+        local: &Machine,
+        pass: &crate::reach::ReachPass,
+        regions: &BTreeMap<MachineId, Region>,
+        caddies: &[ContainerObservation],
+    ) -> io::Result<PublishedRoutes> {
+        let projection = local.accepts_ingress.then(|| {
+            IngressProjection::derive_with_regions(local, &pass.view, &pass.reachable, regions)
+        });
+        let (acked, served) = projection
+            .as_ref()
+            .map_or_else(Default::default, |projection| {
+                let with_door = dials(projection, &pass.routes, Listeners::WithDoor)
+                    .into_iter()
+                    .map(|(service, dialed)| (service, dialed.into_keys().collect()))
+                    .collect();
+                let public = dials(projection, &pass.routes, Listeners::Public);
+                (
+                    acked_copies(projection, &pass.routes),
+                    Served { public, with_door },
+                )
+            });
+        let caddy = Caddy::of(&local.id, caddies);
+        let input = CaddyInput {
+            projection,
+            caddy: match caddy {
+                Caddy::One(id) => Some(id),
+                Caddy::None | Caddy::Ambiguous => None,
+            },
+            marker: Marker::fresh(),
+        };
+        let pinned = matches!(caddy, Caddy::One(_)) && self.admin.answers().await;
+        let result = if pinned {
+            self.through_admin(input, &acked, served).await
+        } else {
+            let written = self.through_file(input, &acked).await;
+            written.and(match caddy {
+                Caddy::None => Ok(()),
+                Caddy::One(_) => Err(io::Error::other("Caddy runs but its admin does not answer")),
+                Caddy::Ambiguous => Err(io::Error::other(
+                    "more than one Caddy runs here, so no load can be confirmed",
+                )),
+            })
+        };
+        let (public, with_door) = self
+            .load
+            .claim(pinned, false)
+            .map(|served| (Some(served.public), Some(served.with_door)))
+            .unwrap_or_default();
+        self.routes.send_if_modified(|routes| {
+            let changed = routes.addresses != public || routes.with_door != with_door;
+            routes.addresses = public;
+            routes.with_door = with_door;
+            changed
+        });
+        result?;
+        self.routes.send_modify(|routes| routes.count += 1);
+        Ok(self.routes.borrow().clone())
+    }
+
+    /// Whether the one running local Caddy in `caddies` still serves the last confirmed
+    /// load. Read it just before answering live from [`Self::subscribe`]. A Caddy that took
+    /// another config leaves the routes unknown until the next [`Self::apply`].
+    pub async fn recheck(&mut self, local: &MachineId, caddies: &[ContainerObservation]) -> bool {
+        let loaded = match &self.load {
+            load::CaddyLoad::Loaded { input, .. } | load::CaddyLoad::Served { input, .. } => input,
+            load::CaddyLoad::Unapplied | load::CaddyLoad::Written { .. } => return false,
+        };
+        let same_caddy =
+            matches!(Caddy::of(local, caddies), Caddy::One(id) if Some(&id) == loaded.caddy());
+        if same_caddy && self.admin.marker().await.ok().flatten().as_ref() == Some(loaded.marker())
+        {
+            return true;
+        }
+        self.load = CaddyLoad::Unapplied;
+        self.routes.send_modify(|routes| {
+            routes.evidence = RouteEvidence::Unknown;
+            routes.addresses = None;
+            routes.with_door = None;
+        });
+        false
+    }
+
+    /// Write the file a starting Caddy reads. No route counts as served from it.
+    async fn through_file(&mut self, input: CaddyInput, acked: &AckedCopies) -> io::Result<()> {
+        let routes_bounded = self.routes.borrow().evidence != RouteEvidence::Unknown;
+        if self.load.skip(&input, Through::File { routes_bounded }) {
+            return Ok(());
+        }
+        self.widen(acked);
+        let config = caddy::render(input.projection.as_ref(), &input.marker);
+        let written = off_runtime({
+            let path = self.config_file.clone();
+            move || caddy::write_config(&path, &config)
+        })
+        .await;
+        let pass = match written {
+            Ok(()) => PassOutcome::Written { input },
+            Err(_) => PassOutcome::WriteFailed,
+        };
+        self.load = std::mem::replace(&mut self.load, CaddyLoad::Unapplied).after(pass);
+        written
+    }
+
+    async fn through_admin(
+        &mut self,
+        input: CaddyInput,
+        acked: &AckedCopies,
+        served: Served,
+    ) -> io::Result<()> {
+        let live = match self.admin.marker().await {
+            Ok(live) => live,
+            Err(error) => {
+                self.after(PassOutcome::Unanswered);
+                return Err(io::Error::other(error));
+            }
+        };
+        if self.load.skip(
+            &input,
+            Through::Admin {
+                live: live.as_ref(),
+            },
+        ) {
+            self.after(PassOutcome::Cached { addresses: served });
+            self.settle(acked);
+            return Ok(());
+        }
+        self.widen(acked);
+        let config = caddy::render(input.projection.as_ref(), &input.marker);
+        let (applied, result) = match self.admin.load(&config).await {
+            Ok(()) => {
+                let written = off_runtime({
+                    let path = self.config_file.clone();
+                    move || caddy::write_config(&path, &config)
+                })
+                .await;
+                match written {
+                    Ok(()) => (Applied::Ok, Ok(())),
+                    Err(error) => (Applied::AfterServing(CaddyFile::Stale), Err(error)),
+                }
+            }
+            Err(error @ (caddy::Error::Http(_) | caddy::Error::Superseded)) => {
+                (Applied::MayHaveLanded, Err(io::Error::other(error)))
+            }
+            Err(
+                error @ (caddy::Error::Admin(_)
+                | caddy::Error::Io(_)
+                | caddy::Error::Json(_)
+                | caddy::Error::Unconfirmed(_)),
+            ) => (
+                Applied::BeforeServing(Probe::Unchanged),
+                Err(io::Error::other(error)),
+            ),
+        };
+        let marker_after = self.admin.marker_after().await;
+        let confirmed = applied == Applied::Ok && marker_after.as_ref() == Some(&input.marker);
+        self.after(PassOutcome::Loaded {
+            input,
+            addresses: served,
+            applied,
+            marker_after,
+        });
+        if confirmed {
+            self.settle(acked);
+            return Ok(());
+        }
+        result.and(Err(io::Error::other(
+            "Caddy restarted or took another load before its config file was written",
+        )))
+    }
+
+    fn after(&mut self, pass: PassOutcome) {
+        self.load = std::mem::replace(&mut self.load, CaddyLoad::Unapplied).after(pass);
+    }
+
+    fn widen(&self, next: &AckedCopies) {
+        self.routes.send_if_modified(|routes| {
+            let widened = routes.evidence.clone().widened(next);
+            let changed = widened != routes.evidence;
+            routes.evidence = widened;
+            changed
+        });
+    }
+
+    /// Caddy and the file a restart reads both route exactly `acked`.
+    fn settle(&self, acked: &AckedCopies) {
+        let settled = RouteEvidence::settled(acked);
+        self.routes.send_if_modified(|routes| {
+            let changed = routes.evidence != settled;
+            routes.evidence = settled;
+            changed
+        });
+    }
+}
+
+/// File work that fsyncs runs on a blocking thread, so a slow disk never stalls the runtime.
+async fn off_runtime(work: impl FnOnce() -> io::Result<()> + Send + 'static) -> io::Result<()> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(io::Error::other)?
 }
 
 #[cfg(test)]

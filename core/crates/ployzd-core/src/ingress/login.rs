@@ -40,7 +40,7 @@ pub(crate) const LOGIN_HEADER: &str = "Ployz-Login";
 pub(crate) const URI_HEADER: &str = "Ployz-Login-Uri";
 pub(crate) const REQUEST_HEADER: &str = "Ployz-Request-Id";
 pub(crate) const USER_HEADER: &str = "Ployz-User";
-const APP_COOKIES_WITHOUT_LOGIN_HEADER: &str = "ployz-cookie";
+pub(crate) const APP_COOKIES_WITHOUT_LOGIN_HEADER: &str = "ployz-cookie";
 
 pub trait Authority: Send + Sync + 'static {
     fn trusted(&self) -> TrustedKeys;

@@ -2,17 +2,20 @@
 
 use ployz_core::{
     ContainerAddress, ContainerId, ContainerObservation, HttpProtocol, IngressHost, IngressLogin,
-    KeptNames, LoginPaths, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService,
-    Region, ServiceContainer, ServingContainer, UserHeader, hostname_owners, published_hostnames,
+    LoginPaths, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService, Region,
+    ServiceContainer, ServingContainer, UserHeader, hostname_owners, published_hostnames,
 };
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs, io,
     num::NonZeroU16,
+    os::unix::fs::PermissionsExt,
+    path::Path,
 };
 
 use super::publication_trace::PublicationTrace;
-use crate::reach::Reach;
+use crate::filesystem::set_ployz_group;
 
 /// Fully derived observer-local input to ingress rendering and application.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -66,6 +69,19 @@ impl IngressSite {
         }
     }
 
+    /// The endpoints the public HTTP listener proxies to. Without certificates an HTTPS
+    /// route is never served in plain HTTP, so an HTTPS-only hostname answers like one
+    /// nothing publishes.
+    #[must_use]
+    pub(super) fn http(&self) -> Option<&[IngressEndpoint]> {
+        self.route(HttpProtocol::Http)
+    }
+
+    #[must_use]
+    pub(super) fn login(&self) -> Option<&IngressLogin> {
+        self.publication.as_ref()?.login.as_ref()
+    }
+
     /// The endpoints the loopback listener proxies to. The door terminates TLS itself, so
     /// material does not matter: the HTTPS route is what the visitor asked for through the
     /// door, and an HTTP-only hostname serves its HTTP route to the visitor the door sends on.
@@ -77,7 +93,15 @@ impl IngressSite {
 }
 
 impl IngressProjection {
-    fn derive_with_regions(
+    pub(super) fn trace(&self, owner: &QualifiedService) -> &PublicationTrace {
+        static UNKNOWN: PublicationTrace = PublicationTrace {
+            deploy: None,
+            placement: BTreeMap::new(),
+        };
+        self.traces.get(owner).unwrap_or(&UNKNOWN)
+    }
+
+    pub(super) fn derive_with_regions(
         machine: &Machine,
         containers: &[ServiceContainer],
         routes: &ProxyRoutes,
@@ -241,16 +265,18 @@ fn container_order(
     )
 }
 
-type RoutedAddresses = BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>;
-type AckedCopies = BTreeMap<QualifiedService, BTreeSet<ContainerId>>;
+pub(super) type RoutedAddresses =
+    BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>;
+pub(super) type AckedCopies = BTreeMap<QualifiedService, BTreeSet<ContainerId>>;
 
+#[cfg(test)]
 pub(super) fn next_pass(
     machine: &Machine,
     containers: &[ServiceContainer],
     incomplete: &BTreeSet<ContainerId>,
     regions: &BTreeMap<MachineId, Region>,
-    reach: &Reach,
-    kept: &KeptNames,
+    reach: &crate::reach::Reach,
+    kept: &ployz_core::KeptNames,
 ) -> (ProxyRoutes, IngressProjection) {
     let pass = reach.pass(containers, incomplete, kept);
     let projection =
@@ -258,13 +284,15 @@ pub(super) fn next_pass(
     (pass.routes, projection)
 }
 
+/// The copies of `routes` a proxy serving `projection` acks: each one that publishes no
+/// hostname its Service owns, or that a listener dials.
 pub(super) fn acked_copies(projection: &IngressProjection, routes: &ProxyRoutes) -> AckedCopies {
     let owned: BTreeSet<_> = projection
         .sites
         .iter()
         .filter_map(|site| Some((&site.publication.as_ref()?.owner, &site.hostname)))
         .collect();
-    let dialed = dials(projection, routes);
+    let dialed = dials(projection, routes, Listeners::WithDoor);
     routes
         .iter()
         .map(|(service, route)| {
@@ -295,17 +323,27 @@ fn publishes_owned_hostname(
     })
 }
 
-fn dials(projection: &IngressProjection, routes: &ProxyRoutes) -> RoutedAddresses {
+/// Which listeners count as dialing a copy: the public one alone, or with the Tunnel door.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Listeners {
+    Public,
+    WithDoor,
+}
+
+pub(super) fn dials(
+    projection: &IngressProjection,
+    routes: &ProxyRoutes,
+    listeners: Listeners,
+) -> RoutedAddresses {
     let proxied: BTreeSet<_> = projection
         .sites
         .iter()
         .filter_map(|site| {
             let owner = &site.publication.as_ref()?.owner;
-            let endpoints = site
-                .route(HttpProtocol::Http)
-                .into_iter()
-                .chain(site.door())
+            let door = (listeners == Listeners::WithDoor)
+                .then(|| site.door())
                 .flatten();
+            let endpoints = site.http().into_iter().chain(door).flatten();
             Some(endpoints.map(move |endpoint| (owner, endpoint.address)))
         })
         .flatten()
@@ -321,6 +359,12 @@ fn dials(projection: &IngressProjection, routes: &ProxyRoutes) -> RoutedAddresse
             (!addresses.is_empty()).then(|| (service.clone(), addresses))
         })
         .collect()
+}
+
+pub(super) fn prepare_directory(path: &Path) -> io::Result<()> {
+    fs::create_dir_all(path)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o750))?;
+    set_ployz_group(path)
 }
 
 #[cfg(test)]

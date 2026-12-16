@@ -312,6 +312,8 @@ mod rule_f {
     }
 }
 
+#[path = "ingress_tests/publisher.rs"]
+mod publisher;
 #[path = "ingress_tests/reachable.rs"]
 mod reachable;
 #[test]

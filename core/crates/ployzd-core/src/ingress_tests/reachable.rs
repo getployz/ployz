@@ -16,11 +16,11 @@ use crate::{
     reach::Reach,
 };
 
-fn machine(id: char) -> MachineId {
+pub(super) fn machine(id: char) -> MachineId {
     MachineId::parse(id.to_string().repeat(32)).unwrap()
 }
 
-fn local() -> Machine {
+pub(super) fn local() -> Machine {
     Machine {
         labels: Default::default(),
         accepts_builds: true,
@@ -39,7 +39,7 @@ fn local() -> Machine {
     }
 }
 
-fn copy(suffix: u8, machine: MachineId, rotation: CopyRotation) -> ContainerObservation {
+pub(super) fn copy(suffix: u8, machine: MachineId, rotation: CopyRotation) -> ContainerObservation {
     let resolved_spec: ResolvedServiceSpec = serde_json::from_value(json!({
         "service_id": "a".repeat(32),
         "name": "api",

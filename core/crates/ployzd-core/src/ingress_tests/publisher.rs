@@ -1,0 +1,385 @@
+//! What the Publisher claims Caddy serves, against an admin that answers as Caddy's does.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+
+use axum::{
+    body::Bytes,
+    http::{HeaderMap, Method, StatusCode, Uri, header},
+    response::{IntoResponse, Response},
+};
+use ployz_core::{
+    ContainerId, ContainerObservation, CopyRotation, HttpProtocol, KeptNames, Machine, Namespace,
+    PortPublication, QualifiedService, ServiceName, service_containers,
+};
+use ployz_decide::caddy_load::RouteEvidence;
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use super::reachable::{copy, local, machine};
+use crate::{
+    ingress::{PublishedRoutes, Publisher, caddy},
+    reach::Reach,
+    test_dir::TestDir,
+};
+
+/// The parts of Caddy's admin the Publisher talks to: the config under an ETag, and the
+/// HTTP app's `@id`.
+#[derive(Default)]
+struct Admin {
+    config: String,
+    etag: u64,
+    refuse: bool,
+}
+
+async fn admin(
+    state: axum::extract::State<Arc<Mutex<Admin>>>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let mut admin = state.lock().unwrap();
+    match (method, uri.path()) {
+        (Method::GET, "/config/") => (
+            [(header::ETAG, format!("\"{}\"", admin.etag))],
+            admin.config.clone(),
+        )
+            .into_response(),
+        (Method::POST, "/config/") => {
+            let current = format!("\"{}\"", admin.etag);
+            if headers.get(header::IF_MATCH).and_then(|v| v.to_str().ok()) != Some(&current) {
+                return StatusCode::PRECONDITION_FAILED.into_response();
+            }
+            if admin.refuse {
+                return (StatusCode::BAD_REQUEST, "loading config: refused").into_response();
+            }
+            admin.config = String::from_utf8(body.to_vec()).unwrap();
+            admin.etag += 1;
+            StatusCode::OK.into_response()
+        }
+        (Method::GET, "/config/apps/http/@id") => match marker(&admin.config) {
+            Some(marker) => Value::from(marker).to_string().into_response(),
+            None => StatusCode::BAD_REQUEST.into_response(),
+        },
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+fn marker(config: &str) -> Option<String> {
+    let config: Value = serde_json::from_str(config).ok()?;
+    Some(config.pointer("/apps/http/@id")?.as_str()?.to_owned())
+}
+
+struct Harness {
+    dir: TestDir,
+    publisher: Publisher,
+    admin: Arc<Mutex<Admin>>,
+    serving: Option<CancellationToken>,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let dir = TestDir::new("ingress-publisher");
+        let publisher = Publisher::new(&dir.0.join("data"), &dir.0.join("run")).unwrap();
+        Self {
+            dir,
+            publisher,
+            admin: Arc::default(),
+            serving: None,
+        }
+    }
+
+    fn config_file(&self) -> PathBuf {
+        self.dir.0.join("data").join(caddy::CONFIG_FILE)
+    }
+
+    fn file(&self) -> String {
+        std::fs::read_to_string(self.config_file()).unwrap()
+    }
+
+    /// A Caddy whose admin answers on the socket, as one starting from `config` would.
+    fn start_caddy(&mut self, config: &str) {
+        self.stop_caddy();
+        *self.admin.lock().unwrap() = Admin {
+            config: config.to_owned(),
+            etag: 0,
+            refuse: false,
+        };
+        let socket = self.dir.0.join("run").join(caddy::ADMIN_SOCKET);
+        let _ = std::fs::remove_file(&socket);
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let router = axum::Router::new()
+            .fallback(admin)
+            .with_state(Arc::clone(&self.admin));
+        let stop = CancellationToken::new();
+        tokio::spawn(
+            axum::serve(listener, router)
+                .with_graceful_shutdown(stop.clone().cancelled_owned())
+                .into_future(),
+        );
+        self.serving = Some(stop);
+    }
+
+    fn stop_caddy(&mut self) {
+        if let Some(stop) = self.serving.take() {
+            stop.cancel();
+            let _ = std::fs::remove_file(self.dir.0.join("run").join(caddy::ADMIN_SOCKET));
+        }
+    }
+
+    fn live_marker(&self) -> Option<String> {
+        marker(&self.admin.lock().unwrap().config)
+    }
+
+    async fn apply(
+        &mut self,
+        local: &Machine,
+        copies: Vec<ContainerObservation>,
+        caddies: &[ContainerObservation],
+    ) -> std::io::Result<PublishedRoutes> {
+        let containers = service_containers(copies);
+        let pass = Reach::new(local.id).pass(&containers, &BTreeSet::new(), &KeptNames::default());
+        self.publisher
+            .apply(local, &pass, &BTreeMap::new(), caddies)
+            .await
+    }
+}
+
+fn caddy_container(suffix: u8) -> ContainerObservation {
+    let mut caddy = copy(suffix, machine('a'), CopyRotation::In);
+    caddy
+        .try_update(|parts| {
+            parts.namespace = Namespace::system();
+            parts.resolved_spec.name = ServiceName::parse("ingress").unwrap();
+            parts.resolved_spec.ports.clear();
+        })
+        .unwrap();
+    assert!(caddy.is_system_ingress());
+    caddy
+}
+
+fn api() -> QualifiedService {
+    QualifiedService::parse("app/api").unwrap()
+}
+
+fn id(suffix: u8) -> ContainerId {
+    ContainerId::parse(format!("{suffix:x}").repeat(64)).unwrap()
+}
+
+fn settled(copies: &[u8]) -> RouteEvidence<QualifiedService, ContainerId> {
+    RouteEvidence::settled(&BTreeMap::from([(
+        api(),
+        copies.iter().copied().map(id).collect(),
+    )]))
+}
+
+fn dialed(routes: &PublishedRoutes) -> Option<BTreeSet<ContainerId>> {
+    let addresses = routes.addresses.as_ref()?;
+    Some(
+        addresses
+            .get(&api())
+            .map(|copies| copies.keys().copied().collect())
+            .unwrap_or_default(),
+    )
+}
+
+fn https_only(mut copy: ContainerObservation) -> ContainerObservation {
+    copy.try_update(|parts| {
+        for port in &mut parts.resolved_spec.ports {
+            if let PortPublication::Ingress { http_protocol, .. } = port {
+                *http_protocol = HttpProtocol::Https;
+            }
+        }
+    })
+    .unwrap();
+    copy
+}
+
+#[tokio::test]
+async fn only_a_load_the_one_running_caddy_reports_acks_its_routes() {
+    let mut harness = Harness::new();
+    harness.start_caddy("{}");
+    let caddy = [caddy_container(0xc)];
+
+    let routes = harness
+        .apply(
+            &local(),
+            vec![copy(1, machine('a'), CopyRotation::In)],
+            &caddy,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(routes.evidence, settled(&[1]));
+    assert_eq!(dialed(&routes), Some(BTreeSet::from([id(1)])));
+    // A restart reads the same load.
+    assert_eq!(marker(&harness.file()), harness.live_marker());
+    assert!(harness.publisher.recheck(&machine('a'), &caddy).await);
+}
+
+#[tokio::test]
+async fn a_file_written_while_no_caddy_runs_acks_nothing() {
+    let mut harness = Harness::new();
+
+    let routes = harness
+        .apply(&local(), vec![copy(1, machine('a'), CopyRotation::In)], &[])
+        .await
+        .unwrap();
+
+    assert!(
+        marker(&harness.file()).is_some(),
+        "a starting Caddy reads it"
+    );
+    assert_eq!(routes.evidence, RouteEvidence::Unknown);
+    assert_eq!(routes.addresses, None);
+    assert_eq!(routes.with_door, None);
+}
+
+#[tokio::test]
+async fn a_silent_or_unpinned_admin_never_acks() {
+    let mut harness = Harness::new();
+    harness.start_caddy("{}");
+    let copies = || vec![copy(1, machine('a'), CopyRotation::In)];
+
+    // An admin answers, but Docker reports no running Caddy to pin it to.
+    let unpinned = harness.apply(&local(), copies(), &[]).await.unwrap();
+    // Two Caddies share the admin socket, so the answer names neither.
+    let two = [caddy_container(0xc), caddy_container(0xd)];
+    let ambiguous = harness.apply(&local(), copies(), &two).await;
+    harness.stop_caddy();
+    let silent = harness
+        .apply(&local(), copies(), &[caddy_container(0xc)])
+        .await;
+
+    assert!(ambiguous.is_err() && silent.is_err());
+    assert_eq!(harness.live_marker(), None, "nothing was loaded");
+    for routes in [unpinned, harness.publisher.subscribe().borrow().clone()] {
+        assert_eq!(routes.evidence, RouteEvidence::Unknown);
+        assert_eq!(routes.addresses, None);
+    }
+}
+
+#[tokio::test]
+async fn a_refused_load_keeps_the_last_safe_file_and_never_acks_the_new_route() {
+    let mut harness = Harness::new();
+    harness.start_caddy("{}");
+    let caddy = [caddy_container(0xc)];
+    harness
+        .apply(
+            &local(),
+            vec![copy(1, machine('a'), CopyRotation::In)],
+            &caddy,
+        )
+        .await
+        .unwrap();
+    let safe = harness.file();
+    harness.admin.lock().unwrap().refuse = true;
+
+    let refused = harness
+        .apply(
+            &local(),
+            vec![
+                copy(1, machine('a'), CopyRotation::In),
+                copy(2, machine('a'), CopyRotation::In),
+            ],
+            &caddy,
+        )
+        .await;
+
+    assert!(refused.is_err());
+    assert_eq!(harness.file(), safe);
+    let routes = harness.publisher.subscribe().borrow().clone();
+    // Caddy still serves copy 1; copy 2 may only be possibly routed.
+    assert_eq!(dialed(&routes), Some(BTreeSet::from([id(1)])));
+    assert_ne!(routes.evidence, settled(&[1, 2]));
+    assert_ne!(routes.evidence, settled(&[1]));
+}
+
+#[tokio::test]
+async fn a_changed_caddy_or_a_foreign_load_drops_the_ack_until_loaded_again() {
+    let mut harness = Harness::new();
+    harness.start_caddy("{}");
+    let first = [caddy_container(0xc)];
+    let copies = || vec![copy(1, machine('a'), CopyRotation::In)];
+    harness.apply(&local(), copies(), &first).await.unwrap();
+
+    // A replacement Caddy took the socket: the old load names another Container.
+    let replaced = [caddy_container(0xd)];
+    assert!(!harness.publisher.recheck(&machine('a'), &replaced).await);
+    assert_eq!(
+        harness.publisher.subscribe().borrow().evidence,
+        RouteEvidence::Unknown
+    );
+    let reloaded = harness.apply(&local(), copies(), &replaced).await.unwrap();
+    assert_eq!(reloaded.evidence, settled(&[1]));
+
+    // Something else loaded Caddy.
+    harness.admin.lock().unwrap().config = r#"{"apps":{"http":{"@id":"other"}}}"#.to_owned();
+    assert!(!harness.publisher.recheck(&machine('a'), &replaced).await);
+    let routes = harness.publisher.subscribe().borrow().clone();
+    assert_eq!(routes.evidence, RouteEvidence::Unknown);
+    assert_eq!(routes.addresses, None);
+}
+
+#[tokio::test]
+async fn a_server_taking_no_ingress_acks_empty_routes_only_once_caddy_loaded_them() {
+    let mut harness = Harness::new();
+    let off = Machine {
+        accepts_ingress: false,
+        ..local()
+    };
+    let copies = || vec![copy(1, machine('a'), CopyRotation::In)];
+
+    let unloaded = harness.apply(&off, copies(), &[]).await.unwrap();
+    assert_eq!(unloaded.addresses, None);
+    harness.start_caddy("{}");
+    let loaded = harness
+        .apply(&off, copies(), &[caddy_container(0xc)])
+        .await
+        .unwrap();
+
+    assert_eq!(loaded.addresses, Some(BTreeMap::new()));
+    assert_eq!(loaded.with_door, Some(BTreeMap::new()));
+    let file: Value = serde_json::from_str(&harness.file()).unwrap();
+    assert_eq!(
+        file.pointer("/apps/http/servers"),
+        Some(&serde_json::json!({}))
+    );
+}
+
+#[tokio::test]
+async fn an_https_route_without_certificates_is_never_served_in_plain_http() {
+    let mut harness = Harness::new();
+    harness.start_caddy("{}");
+
+    let routes = harness
+        .apply(
+            &local(),
+            vec![https_only(copy(1, machine('a'), CopyRotation::In))],
+            &[caddy_container(0xc)],
+        )
+        .await
+        .unwrap();
+
+    // Only the Tunnel door, which terminates TLS itself, dials it.
+    assert_eq!(dialed(&routes), Some(BTreeSet::new()));
+    assert_eq!(
+        routes.with_door.unwrap().get(&api()),
+        Some(&BTreeSet::from([id(1)]))
+    );
+    let config: Value = serde_json::from_str(&harness.file()).unwrap();
+    let servers = config.pointer("/apps/http/servers").unwrap();
+    assert!(
+        !servers.to_string().contains(":443"),
+        "no listener answers HTTPS without a certificate"
+    );
+    let public = servers.pointer("/srv1/routes").unwrap().to_string();
+    assert!(!public.contains("10.210.1.2:80"), "{public}");
+}
+
+#[path = "real_caddy.rs"]
+mod real_caddy;
