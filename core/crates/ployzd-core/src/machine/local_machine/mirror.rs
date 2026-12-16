@@ -638,44 +638,63 @@ mod tests {
     #[tokio::test]
     async fn forgotten_receiver_loses_its_address_even_in_a_frozen_view() {
         use crate::{
-            corrosion::{AdminClient, MachineView, ViewedMachines, fake_cluster},
-            machine::{RecordOwner, test_support::founder},
+            machine::{
+                LocalMachineStore, RecordOwner,
+                test_support::{ApprovingCluster, founder},
+            },
+            owners::{MachineView, ViewedMachines},
+            volume_send::Recipients,
         };
-        use ployz_core::RemovedMember;
+        use ployz_core::{ForgetRequest, Forgotten};
 
         let dir = tempfile::tempdir().unwrap();
         let mut store = founder(dir.path(), "a");
-        let remote = founder(&dir.path().join("b"), "b");
-        let peer = remote.record().machine().unwrap();
-        store.trust_members(vec![peer.into()]).unwrap();
-        let (replicated, _cluster) = fake_cluster::store().await;
-        replicated.publish_local_machine(peer).await.unwrap();
-        let local = LocalMachine::new(RecordOwner::spawn(store).unwrap())
-            .with_cluster(Some((replicated, AdminClient::new("/no/such/admin.sock"))));
-        let view = ViewedMachines::new(local.replicated().unwrap().machines().await.unwrap());
-        let local = local.with_machine_view(Some(MachineView::fixed(Some(view.into()))));
+        let remote = LocalMachineStore::open(&dir.path().join("b")).unwrap();
+        let mut cluster = ApprovingCluster::new(1);
+        cluster.admitting = store.record().machine().unwrap().clone();
+        store.approve_device(cluster.device()).unwrap();
+        let local = LocalMachine::new(RecordOwner::spawn(store).unwrap());
+        cluster.sealing_key = local.held_sealing_key(local.record().phase()).unwrap();
+        let approval = Signed::sign(&cluster.approval(remote.record()), &cluster.signer).unwrap();
+        local.publish_member(&approval).await.unwrap();
+        let view = ViewedMachines::new(local.record().assignments().to_vec(), Vec::new());
+        let local = local.with_machine_view(Some(MachineView::fixed(view)));
+        let peer = cluster.assigned(remote.record());
         let id = peer.id;
         let address = peer.management_address();
         assert_eq!(local.machine_at(&address), Some(id));
         assert_eq!(local.machine_address(&id).unwrap(), address);
-        use crate::volume_send::Recipients;
         let mut removed = local
             .admission(IpAddr::V6(address.0))
             .await
             .unwrap()
             .unwrap();
-        let forget = |id| {
-            local.owner().mutate(move |store| {
-                store.remove_members(&[RemovedMember {
-                    id,
-                    public_key: None,
-                }])
+        let forget = |machine_id| {
+            local.forget(ForgetRequest {
+                machine_id,
+                approval: None,
             })
         };
-        forget(MachineId::random()).await.unwrap().unwrap();
+        assert_eq!(
+            forget(MachineId::random()).await.unwrap(),
+            Forgotten::Forgotten
+        );
         assert_eq!(local.machine_address(&id).unwrap(), address);
         assert!(futures_util::poll!(&mut removed).is_pending());
-        forget(id).await.unwrap().unwrap();
+        assert_eq!(forget(id).await.unwrap(), Forgotten::Forgotten);
+        assert!(local.record().removes_member(id, None));
+        assert!(
+            local
+                .record()
+                .removes_member(MachineId::random(), Some(peer.public_key))
+        );
+        assert!(
+            local
+                .admission(IpAddr::V6(address.0))
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(local.machine_at(&address), None);
         assert!(local.machine_address(&id).is_err());
         local.owner().close().await.unwrap();
