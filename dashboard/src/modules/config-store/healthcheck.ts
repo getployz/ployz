@@ -16,14 +16,14 @@ export function healthcheckOf(value: JsonValue | undefined): Healthcheck | null 
   return Option.match(decode(value), {
     onNone: () => null,
     onSome: (shown) => "path" in shown
-      ? { kind: "path", text: shown.path, timeoutSeconds: shown.timeoutSeconds, ...(shown.port === undefined ? {} : { port: shown.port }) }
+      ? { kind: "path", text: shown.path, timeoutSeconds: shown.timeoutSeconds, port: shown.port }
       : isArgs(shown.command)
         ? { kind: "command", text: joinArgs(shown.command), timeoutSeconds: shown.timeoutSeconds, direct: true }
         : { kind: "command", text: shown.command, timeoutSeconds: shown.timeoutSeconds },
   });
 }
 
-export const healthcheckValue = ({ kind, text, timeoutSeconds, direct, port }: Healthcheck): JsonValue =>
-  kind === "path"
-    ? { path: text, ...(port === undefined ? {} : { port }), timeoutSeconds }
-    : { command: direct ? splitArgs(text) : text, timeoutSeconds };
+export function healthcheckValue({ kind, text, timeoutSeconds, direct, port }: Healthcheck): JsonValue {
+  if (kind === "command") return { command: direct ? splitArgs(text) : text, timeoutSeconds };
+  return port === undefined ? { path: text, timeoutSeconds } : { path: text, port, timeoutSeconds };
+}
