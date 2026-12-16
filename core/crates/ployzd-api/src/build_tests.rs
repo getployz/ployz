@@ -475,7 +475,7 @@ async fn build_concurrency_bounds_simultaneous_builds_on_separate_slots() {
 
 #[tokio::test]
 async fn active_build_refuses_upgrade_but_not_machine_mutations() {
-    let fixture = Fixture::new().await;
+    let fixture = Fixture::with_policy(|policy| policy.active_timeout = SETTLES * 10).await;
     let (sender, mut response) = fixture.request(Output::Load).await;
     assert!(matches!(event(&mut response).await, Event::Admitted { .. }));
 
