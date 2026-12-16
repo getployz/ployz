@@ -819,7 +819,7 @@ impl Session {
             .await
     }
 
-    /// Inspect `machine` through the entry, as [`Self::inspect`] does the entry itself.
+    /// Resolve `machine` to one ID and inspect it over its own connection.
     ///
     /// # Errors
     /// Returns `invalid_argument` for a malformed Machine Target, cancellation, or the

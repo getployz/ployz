@@ -146,7 +146,7 @@ pub fn proxy_service(services: &[ServiceObservation]) -> ServiceId {
 /// What one Server's daemon answered, or why it wasn't asked to the end.
 type Answer = crate::deploy::Answer<IngressDoorsSet>;
 
-/// A Server that serves SetClusterDoors, reached through the entry.
+/// A Server that accepts SetClusterDoors on its own connection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Declarer {
     pub machine: MachineId,

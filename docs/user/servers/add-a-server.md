@@ -465,6 +465,11 @@ On a server that runs firewalld (`systemctl is-active firewalld` says `active`),
 [A server that runs firewalld doesn't answer your other servers](../troubleshooting/servers.md#a-server-that-runs-firewalld-doesnt-answer-your-other-servers)
 shows.
 
+If you filter traffic inside `ployz-wg`, allow IPv4 echo requests and replies between the
+servers' private gateways. Ployz uses these to check the path your services take. Blocking
+them can keep a server out of private DNS and stall a rolling deploy even when you can
+still manage the server. You don't need to allow public pings.
+
 ## IPv6-only servers
 
 A server whose only route out is IPv6 sets up and runs Ployz like any other. The install line
