@@ -227,6 +227,10 @@ impl Session {
         self.refused.clone()
     }
 
+    pub(super) fn shares_channel(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.channel, &other.channel)
+    }
+
     /// The channel the latest dial opened.
     pub(super) fn channel(&self) -> Channel {
         self.channel

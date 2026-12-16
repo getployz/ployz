@@ -236,6 +236,17 @@ impl Client {
         Ok(Some(client))
     }
 
+    async fn release_failed_route(&self, route: &Self, error: &mut TransportError) {
+        if error.failed_route()
+            && let Some(machine) = route.session.entry()
+            && let Some((_, held)) = self.routes.to(machine.as_str())
+        {
+            held.lock()
+                .await
+                .take_if(|client| client.session.shares_channel(&route.session));
+        }
+    }
+
     /// What the first dial confirmed about the entry's Cluster; None when it expected none.
     /// A redial checks the Cluster again but leaves this as the first dial found it.
     #[must_use]
@@ -408,12 +419,15 @@ impl Client {
             } else {
                 Box::pin(input)
             };
-        let opened = routed
+        let mut opened = routed
             .as_ref()
             .unwrap_or(self)
             .session
             .open(Op::PATH, Op::GZIP, tonic::Request::new(input))
             .await;
+        if let (Some(route), Err(error)) = (&routed, &mut opened) {
+            self.release_failed_route(route, error).await;
+        }
         match target {
             Some(target) => opened.map_err(|error| error.name_refusal(Op::PATH, target)),
             None => opened,
@@ -518,13 +532,17 @@ impl Client {
         payload: OpaquePayload,
         target: Option<&MachineTarget>,
     ) -> Result<ployz_core::RpcResponse, ConnectError> {
-        self.routed(target)
-            .await?
+        let routed = self.routed(target).await?;
+        let mut response = routed
             .as_ref()
             .unwrap_or(self)
             .session
             .answered_once(path, payload, target)
-            .await
+            .await;
+        if let (Some(route), Err(ConnectError::Rpc(error))) = (&routed, &mut response) {
+            self.release_failed_route(route, error).await;
+        }
+        response
     }
 
     /// List Docker Volumes on each Machine that invites an RPC.

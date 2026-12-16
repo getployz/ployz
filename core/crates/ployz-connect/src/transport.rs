@@ -268,6 +268,21 @@ impl Connector for SystemConnector {
 struct SessionClosed;
 
 const SESSION_CLOSED_REASON: &str = "session_closed";
+const INTERRUPTED_CALL: &str = "interrupted_call";
+
+/// A local transport failure ended an in-flight call with no retryable status.
+/// Its public code is Unavailable, but only the operation can decide to resend it.
+#[must_use]
+pub fn interrupted_call(error: &RpcError) -> bool {
+    error.details.get("reason").and_then(Value::as_str) == Some(INTERRUPTED_CALL)
+}
+
+/// No connection in this client's route set names the target. Restarting a Server
+/// cannot give the client a route it never held.
+#[must_use]
+pub fn missing_route(error: &RpcError) -> bool {
+    error.never_reached() && error.details.get("route").and_then(Value::as_str) == Some("none")
+}
 
 /// The call failed on a channel whose one stream had closed: resending it on
 /// that channel can never reach a daemon.
@@ -295,7 +310,7 @@ fn configure_endpoint(endpoint: Endpoint, timeout: Duration) -> Result<Endpoint,
         .initial_connection_window_size(ployz_core::RPC_CONNECTION_WINDOW_BYTES))
 }
 
-async fn connect_stream(
+pub(crate) async fn connect_stream(
     stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     timeout: Duration,
 ) -> Result<Channel, ConnectError> {
@@ -1548,6 +1563,8 @@ enum Origin {
     /// [`TransportError::to_rpc_error`] marks it for [`on_closed_session`]. It never left
     /// this client, so it is a local failure too.
     SessionClosed,
+    /// The closed stream belonged to a direct route. Its next call dials it again.
+    RouteClosed,
 }
 
 /// A gRPC transport failure. Display is the status message, not Status Debug.
@@ -1598,7 +1615,18 @@ impl TransportError {
     /// a decode failure, is not one.
     #[must_use]
     pub fn connection_lost(&self) -> bool {
-        self.unanswered || self.origin == Origin::SessionClosed
+        self.unanswered || self.closed()
+    }
+
+    fn closed(&self) -> bool {
+        matches!(self.origin, Origin::SessionClosed | Origin::RouteClosed)
+    }
+
+    pub(crate) fn failed_route(&mut self) -> bool {
+        if self.origin == Origin::SessionClosed {
+            self.origin = Origin::RouteClosed;
+        }
+        self.is_local()
     }
 
     fn is_local(&self) -> bool {
@@ -1616,7 +1644,7 @@ impl TransportError {
             unreachable: self.is_unavailable(),
             unreached: self.is_local() || self.budget_expired,
             target_unanswered: self.budget_expired && !self.answered_earlier,
-            target_replied: self.origin != Origin::SessionClosed && !unreplied,
+            target_replied: !self.closed() && !unreplied,
             unreplied,
             target_unreached: false,
         }
@@ -1741,16 +1769,21 @@ impl TransportError {
     #[must_use]
     pub fn to_rpc_error(&self) -> RpcError {
         let code = match self.origin {
-            Origin::Local => RpcErrorCode::Unavailable,
+            Origin::Local | Origin::RouteClosed => RpcErrorCode::Unavailable,
             Origin::Remote | Origin::SessionClosed => rpc_error_code(self.code),
         };
         let error = RpcError::new(code, self.message.clone())
-            .with_details(if self.origin == Origin::SessionClosed {
-                json!({ "reason": SESSION_CLOSED_REASON })
-            } else {
-                self.details.clone()
+            .with_details(match self.origin {
+                Origin::SessionClosed => json!({ "reason": SESSION_CLOSED_REASON }),
+                Origin::Local if rpc_error_code(self.code).retry() == Retry::Never => {
+                    json!({ "reason": INTERRUPTED_CALL })
+                }
+                Origin::Local | Origin::Remote | Origin::RouteClosed => self.details.clone(),
             })
             .with_causes(ployz_core::error_chain::causes(self));
+        if self.origin == Origin::RouteClosed {
+            return error.unreached();
+        }
         match (self.stalled, self.budget_expired) {
             (Some(ployz_core::Stalled(step)), _) => error.stalled_call(step),
             (None, true) => error.timed_out_call(),

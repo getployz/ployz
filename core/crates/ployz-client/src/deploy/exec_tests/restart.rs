@@ -48,7 +48,7 @@ async fn a_machine_that_answered_then_went_silent_keeps_its_answer() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_call_that_ran_out_its_deadline_on_a_slow_machine_is_not_resent() {
+async fn a_spent_deadline_or_missing_route_ends_the_restart_wait_immediately() {
     let machine = machine('1');
     let timed_out = crate::cluster::answered_by(
         &machine,
@@ -59,7 +59,13 @@ async fn a_call_that_ran_out_its_deadline_on_a_slow_machine_is_not_resent() {
     let read = crate::connect::rpc_error(crate::connect::ConnectError::Rpc(
         crate::connect::TransportError::budget_expired("target Machine RPC timed out"),
     ));
-    for error in [timed_out, read] {
+    let missing = crate::cluster::answered_by(
+        &machine,
+        crate::connect::ConnectError::NoRoute {
+            target: machine.to_string(),
+        },
+    );
+    for error in [timed_out, read, missing] {
         let attempts = std::cell::Cell::new(0);
         let started = tokio::time::Instant::now();
         let reported = wait_out_restart(

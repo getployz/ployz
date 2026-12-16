@@ -249,6 +249,43 @@ async fn a_retried_read_redials_its_own_target_never_the_entry() {
     assert_eq!(fleet.dials_of(a), 1, "and left the entry alone");
 }
 
+#[tokio::test(start_paused = true)]
+async fn the_next_shared_call_reopens_only_the_route_whose_stream_closed() {
+    let (a, b) = (id('a'), id('b'));
+    let (fleet, log) = fleet(&[(a, Answer::Lists), (b, Answer::Lists)], &[]).await;
+    let client = client(&fleet, a, &[b]).await;
+    let target = MachineTarget::from(&b);
+    let route = client.routed(Some(&target)).await.unwrap().unwrap();
+    let (socket, silent) = tokio::io::duplex(64 * 1024);
+    let channel = crate::transport::connect_stream(socket, std::time::Duration::from_secs(5))
+        .await
+        .unwrap();
+    drop(silent);
+    let mut rpc = ployz_core::MachineRpcClient::new(channel.clone());
+    let request = op::DescribeContract::into_request(ployz_core::DescribeContractRequest {})
+        .encode()
+        .unwrap();
+    rpc.describe_contract(request).await.unwrap_err();
+    route.session.share(channel);
+
+    let call = || {
+        client.call_shared::<op::ListMachines>(
+            ListMachinesRequest::default(),
+            Call::once().to(&target),
+        )
+    };
+    let failure = crate::transport::rpc_error(call().await.unwrap_err());
+    assert!(log.lock().unwrap().is_empty(), "a once call was retried");
+    call().await.unwrap();
+    assert!(failure.never_reached(), "{failure:?}");
+    assert!(
+        !crate::transport::on_closed_session(&failure),
+        "the entry still works"
+    );
+    assert_eq!(*log.lock().unwrap(), [(b, false)]);
+    assert_eq!(fleet.dials_of(a), 1);
+}
+
 #[tokio::test]
 async fn one_named_failure_stands_among_successful_reads() {
     let (a, b, c, d) = (id('a'), id('b'), id('c'), id('d'));

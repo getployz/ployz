@@ -289,12 +289,13 @@ where
             Ok(value) => return Ok(value),
             Err(error) => error,
         };
-        // An ended client's refusal of its entry never reached the Machine and says nothing
-        // of it: it ends the wait in its own words, still saying what earlier sends may have
-        // done. Other unreached failures, as a refused dial, go through the bookkeeping below
-        // as before.
-        if error.never_reached() && error.code == RpcErrorCode::Unauthenticated {
+        if crate::connect::missing_route(&error)
+            || (error.never_reached() && error.code == RpcErrorCode::Unauthenticated)
+        {
             return Err(still_lost(error, lost.as_ref().or(silent.as_ref())));
+        }
+        if crate::connect::interrupted_call(&error) {
+            return Err(error);
         }
         if error.timed_out() {
             return Err(lost.map_or(error.clone(), |lost| still_lost(error, Some(&lost))));
