@@ -163,14 +163,51 @@ async fn a_disputed_joiner_recovers_only_the_losing_binding_through_a_still_pinn
     let n = attached(enroll(&a.local, &root.join("n"), 3).await).await;
     assert!(pull(&n, &a, None).await.unwrap());
     for (receiver, source) in [(&x, &a), (&y, &b)] {
+        let before = receiver.local.record().history.digest();
         assert!(pull(receiver, source, None).await.unwrap());
+        assert_eq!(receiver.local.record().history.digest(), before);
         assert!(receiver.local.record().assignments().is_empty());
         assert_eq!(receiver.local.record().unroutable_members().count(), 4);
         assert!(pull(receiver, source, None).await.is_err());
     }
+    x.router.shutdown().await.unwrap();
+    x.local.owner().close().await.unwrap();
+    drop(x);
+    let x = attached(local(LocalMachineStore::open(&root.join("x")).unwrap())).await;
+    assert!(x.local.record().assignments().is_empty());
+    assert_eq!(x.local.record().unroutable_members().count(), 4);
     assert!(pull(&x, &a, Some(y_id)).await.is_err());
     forget(&n.local, y_id).await;
     assert!(pull(&a, &n, None).await.unwrap());
+    // Until the current contact confirms the complete removal, X stays
+    // isolated. N's original signature alone cannot establish N's admission.
+    let saved = a.local.record();
+    let from = owner(&saved).unwrap();
+    let incoming = saved
+        .history
+        .facts
+        .iter()
+        .find_map(|fact| match fact {
+            Fact::Deny(report) if report.target.id == y_id => Some(report.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let confirmation = key(&saved).sign(&incoming.reaffirmation(&from).unwrap());
+    for (signature, complete) in [(None, true), (Some(confirmation), false)] {
+        let before = x.local.record().history.revision();
+        x.local
+            .receive_facts(
+                from.clone(),
+                before,
+                Some(y_id),
+                vec![(Fact::Deny(incoming.clone()), signature)],
+                complete,
+            )
+            .await
+            .unwrap();
+        assert!(x.local.record().assignments().is_empty());
+        assert!(!x.local.record().removes_member(y_id, None));
+    }
     // The owner will not serve a member that it removed.
     assert!(pull(&y, &a, Some(x_id)).await.is_err());
     let unrelated = MachineId::random();
@@ -181,6 +218,7 @@ async fn a_disputed_joiner_recovers_only_the_losing_binding_through_a_still_pinn
     assert!(current.accepts_machine(x.local.record().machine().unwrap()));
     assert!(current.removes_member(y_id, None));
     assert!(current.assignments().iter().any(|m| m.id == b_member.id));
+    assert!(!current.accepts_machine(n.local.record().machine().unwrap()));
     assert!(pull(&x, &a, None).await.unwrap());
     assert!(x.local.record().removes_member(unrelated, None));
     assert!(y.local.record().assignments().is_empty());
