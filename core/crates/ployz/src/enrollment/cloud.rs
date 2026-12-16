@@ -459,9 +459,12 @@ where
         let capability = set_cloud_management_client(plan, &mut ready)
             .instrument(crate::trace::phase("joiner.management_client"))
             .await?;
-        let catch_up = super::catch_up::follow_globals(&mut ready, &assigned)
-            .instrument(crate::trace::phase("globals"))
-            .await;
+        let catch_up = async {
+            let mut ready = with_server_access(ready, plan.reach().any_entry().await);
+            super::catch_up::follow_globals(&mut ready, &assigned).await
+        }
+        .instrument(crate::trace::phase("globals"))
+        .await;
         // Cloud may use the replacement after publication, revoking this key.
         // A committed join remains enrolled even when Global catch-up needs a separate retry.
         async {
@@ -779,6 +782,22 @@ where
         let printed = founder_result(&machine, founding, code, &passkeys)
             .and_then(|result| out.answer().committed(result, partial.map_or(Ok(()), Err)));
         Ok(Enrolled { printed })
+    }
+}
+
+/// The joiner's client for Global catch-up: entered at the joiner over the enrollment's own
+/// connection, holding the route `access` holds to each other Server by its exact Machine
+/// ID, with the origin it came with. Without `access`, the other Servers stay unrouted and
+/// catch-up names each as unreached.
+fn with_server_access(joiner: Client, access: Result<Client, Error>) -> Client {
+    match access {
+        Ok(access) => joiner.with_routes(access.routes().clone()),
+        Err(error) => {
+            ui::warn(format!(
+                "Couldn't reach your other Servers for Global catch-up: {error}"
+            ));
+            joiner
+        }
     }
 }
 

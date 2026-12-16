@@ -1011,3 +1011,73 @@ async fn a_reset_line_arms_its_key_after_the_reset_not_before() {
     );
     assert!(matches!(file.peek().unwrap(), Some(FirstKey::Spent { .. })));
 }
+
+/// Global catch-up runs on the joiner's own connection, so each other Server answers over
+/// the exact route Cloud's Server Access holds to it, as Cloud's and not the person's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn catch_up_reads_every_other_server_over_its_server_access_route() {
+    use crate::cluster::Routes;
+    use crate::connect::{SystemConnector, connect_selected_with};
+    use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, Scenario};
+    use std::sync::Arc;
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../dashboard/evals/agent/machines.json");
+    let machines: FleetFile =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let sockets = tempfile::tempdir().unwrap();
+    let fleet = FakeFleet::start(machines, Scenario::default(), sockets.path(), None).unwrap();
+    let name = |name: &str| MachineName::parse(name).unwrap();
+    fleet.online(&name("web-3")).unwrap();
+    let ids: Vec<_> = fleet.sockets().unwrap();
+    let (joined, rest) = ids.split_first().unwrap();
+    let dial = |source, connections| {
+        connect_selected_with(
+            SelectedConnections {
+                source,
+                connections,
+            },
+            Arc::new(SystemConnector::default()),
+        )
+    };
+    let route = |(id, socket): &(ployz_core::MachineId, PathBuf)| {
+        Connection::unix(socket.clone())
+            .unwrap()
+            .with_machine_id(*id)
+    };
+    let joiner = dial(ConnectionSource::Direct, vec![route(joined)])
+        .await
+        .unwrap();
+    let others: Vec<_> = rest.iter().map(route).collect();
+    let access = dial(ConnectionSource::Cloud, others.clone())
+        .await
+        .unwrap()
+        .with_routes(Routes::from_cloud(others, false));
+
+    let mut client = with_server_access(joiner, Ok(access));
+    let machines = client.machines().await.unwrap();
+    let live = client
+        .live_services_from(&machines, ployz_core::EnvironmentValues::Redacted)
+        .await
+        .unwrap();
+
+    let failures: Vec<_> = live
+        .containers
+        .failures
+        .iter()
+        .map(|failure| format!("{}: {}", failure.machine_id, failure.error))
+        .collect();
+    assert!(failures.is_empty(), "{failures:?}");
+    let mut answered: Vec<_> = live
+        .containers
+        .successes
+        .iter()
+        .map(|success| success.machine_id)
+        .collect();
+    answered.sort();
+    assert_eq!(answered, ids.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+    assert_eq!(client.entry_machine(), Some(joined.0));
+    for (other, _) in rest {
+        assert!(!client.answers_for_itself(other));
+    }
+}
