@@ -49,6 +49,10 @@ type Log = Arc<Mutex<Vec<(MachineId, bool)>>>;
 struct Fleet {
     channels: BTreeMap<MachineId, Channel>,
     dials: Mutex<Vec<MachineId>>,
+    /// The Machine whose connection carried each tunnel, and the address it asked for.
+    proxies: Mutex<Vec<(MachineId, String)>>,
+    /// Machines that refuse a tunnel to this client, as one without Full scope there does.
+    refuse_proxy: Vec<MachineId>,
 }
 
 #[tonic::async_trait]
@@ -61,11 +65,19 @@ impl Connector for Fleet {
 
     async fn dial_proxy(
         &self,
-        _: &Connection,
+        connection: &Connection,
         _: &str,
-        _: &str,
+        address: &str,
     ) -> Result<BoxProxyStream, ConnectError> {
-        unreachable!("no proxy in this fleet")
+        let machine = *connection.machine_id().unwrap();
+        self.proxies
+            .lock()
+            .unwrap()
+            .push((machine, address.to_owned()));
+        if self.refuse_proxy.contains(&machine) {
+            return Err(ConnectError::TunnelNeedsFull);
+        }
+        Ok(Box::new(tokio::io::duplex(64).0))
     }
 }
 
@@ -128,6 +140,8 @@ async fn fleet(
     let fleet = Arc::new(Fleet {
         channels,
         dials: Mutex::default(),
+        proxies: Mutex::default(),
+        refuse_proxy: Vec::new(),
     });
     (fleet, log)
 }
@@ -326,4 +340,79 @@ async fn a_stream_with_no_route_is_unavailable_and_a_denial_stays_denied() {
     let swapped = stream(c).await;
     assert_eq!(swapped.code, RpcErrorCode::Unauthenticated, "{swapped:?}");
     assert!(log.lock().unwrap().is_empty(), "nothing was sent");
+}
+
+/// A tunnel to a container goes on its owner's own connection: the entry's route and scope
+/// never stand in for another Server, a missing or swapped route sends nothing, and the
+/// owner's refusal stays its own.
+#[tokio::test]
+async fn a_tunnel_goes_only_on_its_owners_connection() {
+    let (a, b, c, d, e) = (id('a'), id('b'), id('c'), id('d'), id('e'));
+    let (fleet, log) = fleet(
+        &[
+            (a, Answer::Lists),
+            (b, Answer::Lists),
+            (d, Answer::Lists),
+            (e, Answer::Lists),
+        ],
+        &[(d, c)],
+    )
+    .await;
+    let mut fleet = Arc::into_inner(fleet).unwrap();
+    fleet.refuse_proxy = vec![e];
+    let fleet = Arc::new(fleet);
+    let client = client(&fleet, a, &[b, d, e]).await;
+    let proxies = || std::mem::take(&mut *fleet.proxies.lock().unwrap());
+
+    list(&client, b.as_str()).await.unwrap();
+    client.dial_proxy(&b, "tcp", "10.0.0.2:80").await.unwrap();
+    client
+        .clone()
+        .dial_proxy(&b, "tcp", "10.0.0.2:80")
+        .await
+        .unwrap();
+    assert_eq!(
+        proxies(),
+        [(b, "10.0.0.2:80".into()), (b, "10.0.0.2:80".into())]
+    );
+    assert_eq!(
+        fleet.dials_of(b),
+        1,
+        "both tunnels reuse B's held connection"
+    );
+
+    client.dial_proxy(&a, "tcp", "10.0.0.1:80").await.unwrap();
+    assert_eq!(
+        proxies(),
+        [(a, "10.0.0.1:80".into())],
+        "the entry's own tunnel"
+    );
+
+    let unrouted = client.dial_proxy(&c, "tcp", "10.0.0.3:80").await.map(drop);
+    assert!(
+        matches!(&unrouted, Err(ConnectError::NoRoute { target }) if target == c.as_str()),
+        "{unrouted:?}"
+    );
+    let swapped = client.dial_proxy(&d, "tcp", "10.0.0.4:80").await.map(drop);
+    assert!(
+        matches!(swapped, Err(ConnectError::IdentityMismatch { expected, actual }) if expected == d && actual == c),
+        "{swapped:?}"
+    );
+    assert!(
+        proxies().is_empty(),
+        "no tunnel went out, least of all on the entry"
+    );
+
+    let denied = client.dial_proxy(&e, "tcp", "10.0.0.5:80").await.map(drop);
+    assert!(
+        matches!(denied, Err(ConnectError::TunnelNeedsFull)),
+        "{denied:?}"
+    );
+    assert_eq!(
+        proxies(),
+        [(e, "10.0.0.5:80".into())],
+        "E's refusal, not retried elsewhere"
+    );
+    assert_eq!(fleet.dials_of(a), 1, "only the entry's own dial");
+    assert_eq!(*log.lock().unwrap(), [(b, false)]);
 }

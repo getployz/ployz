@@ -740,17 +740,23 @@ impl Client {
         .await
     }
 
+    /// Open a tunnel to `address` on `machine`'s own connection, as a targeted call goes:
+    /// the entry's only when `machine` is the entry, else the held route to that exact ID.
+    /// No other Server's connection or scope stands in for it.
     pub async fn dial_proxy(
         &self,
+        machine: &MachineId,
         network: &str,
         address: &str,
     ) -> Result<BoxProxyStream, ConnectError> {
-        self.session.ended()?;
-        let stream = self
+        let routed = self.routed(Some(&MachineTarget::from(machine))).await?;
+        let client = routed.as_ref().unwrap_or(self);
+        let stream = client
             .session
             .connector()
-            .dial_proxy(self.session.connection(), network, address)
+            .dial_proxy(client.session.connection(), network, address)
             .await;
+        client.session.ended()?;
         self.session.ended()?;
         stream
     }

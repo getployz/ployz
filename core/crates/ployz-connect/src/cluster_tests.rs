@@ -630,7 +630,10 @@ async fn a_call_whose_redial_finds_another_cluster_ends_every_clone() {
             machine_id: machine_id('a')
         })
     );
-    let proxied = client.dial_proxy("tcp", "127.0.0.1:1").await.map(drop);
+    let proxied = client
+        .dial_proxy(&machine_id('a'), "tcp", "127.0.0.1:1")
+        .await
+        .map(drop);
     assert!(in_another_cluster(&proxied), "{proxied:?}");
     let target = machine_id('b');
     let full = client
