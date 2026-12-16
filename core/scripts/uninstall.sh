@@ -133,10 +133,6 @@ EOF
         if [ "${#containers[@]}" -gt 0 ]; then
             docker rm -f "${containers[@]}"
         fi
-        readarray -t corrosion < <(docker ps -aq --filter name=^/ployz-corrosion$)
-        if [ "${#corrosion[@]}" -gt 0 ]; then
-            docker rm -f "${corrosion[@]}"
-        fi
         readarray -t network < <(docker network ls -q --filter name=^ployz$)
         if [ "${#network[@]}" -gt 0 ]; then
             docker network rm "${network[@]}"

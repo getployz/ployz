@@ -27,7 +27,6 @@ if flock -n "$PLOYZ_RUN_DIR/.install.lock" true; then
 fi
 case "$*" in
     'ps -aq --filter label=ployz.managed') echo managed-container ;;
-    'ps -aq --filter name=^/ployz-corrosion$') echo corrosion-container ;;
     'network ls -q --filter name=^ployz$') echo ployz-network ;;
     'info --format {{.DockerRootDir}}') echo "$DOCKER_ROOT" ;;
     'rm -f '*)
@@ -40,6 +39,7 @@ case "$*" in
             exit 1
         }
         ;;
+    *) echo "unsafe cleanup: unexpected docker $*" >> "$LOG"; exit 1 ;;
 esac
 EOF
 cat > "$TMP/bin/systemctl" <<'EOF'
@@ -130,7 +130,7 @@ for SCENARIO in incompatible-failure symlink-failure dangling-failure fifo-failu
 [ "$SCENARIO" != incompatible-failure ] || exit 1
 if [ "$SCENARIO" = active ]; then echo true; else echo false; fi
 EOF
-    touch "$TMP/install/ployz-uninstall" "$TMP/install/ployz-corrosion"
+    touch "$TMP/install/ployz-uninstall" "$TMP/install/ployz-unrelated"
     printf 'CLI retained\n' > "$TMP/install/ployz"
     chmod 0755 "$TMP/install/ployzd" "$TMP/install/ployz-uninstall"
     touch "$TMP/docker" "$TMP/images" "$TMP/volumes" "$TMP/docker-config"
@@ -196,7 +196,6 @@ EOF
         [ "$(ls -A "$TMP/run")" = .install.lock ]
         sudo flock -n "$TMP/run/.install.lock" true
         grep -Fq 'docker rm -f managed-container' "$LOG"
-        grep -Fq 'docker rm -f corrosion-container' "$LOG"
         grep -Fq 'docker network rm ployz-network' "$LOG"
         grep -Fxq 'ip link delete ployz-wg' "$LOG"
         grep -Fxq 'ip link delete ployz' "$LOG"
@@ -226,7 +225,7 @@ EOF
     if grep -q '^unsafe cleanup:' "$LOG"; then exit 1; fi
     if [ "$SCENARIO" = busy ]; then exec {lock_fd}>&-; fi
     [ "$(cat "$TMP/install/ployz")" = 'CLI retained' ]
-    [ -e "$TMP/install/ployz-corrosion" ]
+    [ -e "$TMP/install/ployz-unrelated" ]
     [ -e "$TMP/etc/config.yaml" ]
     [ -f "$TMP/docker" ] && [ -f "$TMP/images" ] && [ -f "$TMP/volumes" ] && [ -f "$TMP/docker-config" ]
     sudo rm -rf "$TMP/run" "$TMP/state" "$TMP/state-first-key.json" "$TMP/state-first-key.lock" "$TMP/checkin" "$TMP/etc"

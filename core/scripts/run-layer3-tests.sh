@@ -95,10 +95,6 @@ run_suite cluster cargo test --locked --no-fail-fast \
     --test cluster \
     -- --ignored --test-threads=1
 
-run_suite replicated_store cargo test --locked --no-fail-fast --package ployzd-core --lib \
-    corrosion::integration_tests::replicated_store_preserves_partial_and_contradictory_observations \
-    -- --ignored --exact --test-threads=1
-
 run_suite deploy_execution cargo test --locked --no-fail-fast --package ployz --lib \
     deploy::exec::cluster_tests::deploy_execution_preserves_partial_effects_and_never_repairs_them \
     -- --ignored --exact --test-threads=1

@@ -4,7 +4,7 @@
 # Run as root on a Server. `setup` moves /var/lib/docker, /var/lib/containerd and
 # /var/lib/ployz onto ext4 over a dm-delay device backed by a loop file with direct I/O,
 # restarting Docker and the daemon once; it does nothing when already set up. `set` then
-# delays every write and every flush on that device, so dockerd, containerd, Corrosion and
+# delays every write and every flush on that device, so dockerd, containerd and
 # ployzd all pay it, as they do on a slow disk. `undo` copies the data back and removes it.
 set -euo pipefail
 IMG=/var/lib/slowdisk.img
@@ -29,10 +29,10 @@ start_all() {
   systemctl start containerd.service docker.socket docker.service
   systemctl start ployz-volume-plugin.socket ployz.socket ployz.service
   for _ in $(seq 1 90); do
-    systemctl is-active -q ployz.service && docker ps --format '{{.Names}}' | grep -q '^ployz-corrosion$' && return
+    systemctl is-active -q ployz.service && docker info >/dev/null && return
     sleep 2
   done
-  echo "the daemon or Corrosion did not come back" >&2
+  echo "the daemon or Docker did not come back" >&2
   exit 1
 }
 
