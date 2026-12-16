@@ -810,26 +810,15 @@ Run it from your computer with Ployz Cloud, or on one of the other servers itsel
 
 You'll see `! Large packets to web-2 are dropped on its mesh path from the Server that answered, so
 calls with large replies to web-2 fail.` in `ployz server ls`. Small requests still reach `web-2`, so
-it answers pings, but its rows may read `Volume support unknown` or `did not answer`. A deploy says
-`! Server web-2: deployment observations are incomplete (containers: target Machine RPC timed out;
-large packets to web-2 are dropped on its mesh path from the Server this command entered by)` and
-leaves `web-2` as it is. From 0.3.8 it deploys on the other servers and exits 3, as when a server
-is down; the replicas on `web-2` keep running until a deploy after the path heals replaces them.
-Before 0.3.8, every deploy that started a replica failed on every server, with
-`list Containers failed`, `Machine web-2 did not answer`.
+it answers pings, but its rows may read `Volume support unknown` or `did not answer`.
 
-While the path stays broken, the confirmations from `web-2`'s proxy that a deploy waits for may stop
-arriving. A server that reads `down` no longer counts toward that wait. Otherwise, after 5 minutes,
-the deploy fails with `proxy on web-2 did not confirm; large packets to web-2 are dropped on its mesh
-path from the Server this command entered by`.
+The CLI reads `ployz server show web-2` over its own connection to `web-2`. Sign in to Ployz Cloud,
+select a context that includes `web-2`, or use `--connect` with that server. A successful read
+tells you the CLI can reach it. The private path between the servers can still be broken.
 
-`ployz server show web-2` still shows it. When `web-2` doesn't answer through the server the command
-entered by within 3 seconds, the CLI reads it over its own connection and prints `! web-2 did not
-answer through the Server this command entered by, so it was read over its own connection.` This
-works signed in to Ployz Cloud, or with a context that lists `web-2`. Without a connection of its
-own, the command fails with `large packets to web-2 are dropped on the mesh path from the Server
-that routed this call`, or `target Machine RPC timed out` if it gives up first; the warning above
-still names the cause.
+If a proxy can't confirm a replacement over that path, the deploy keeps the old copy and
+names the missing confirmation. Seeing a server as down doesn't remove that requirement.
+After the path recovers, run the deploy again.
 
 Something between your servers, often a provider's network or a VPN with a smaller packet size,
 drops packets above a size. From 0.3.7, each server checks every 5 minutes, and at once for a

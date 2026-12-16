@@ -511,8 +511,8 @@ that hold a volume. Until then, names from before the upgrade aren't
 
 ### Volumes from before 0.4
 
-A volume made before your servers ran 0.4 needs one deploy over SSH. Once your servers are on
-0.4, run this once in each environment that has one, at a terminal:
+A volume made before your servers ran 0.4 needs one deploy over SSH. In each environment with
+one of those volumes, use a terminal. For a single server, run
 
 ```sh
 ployz deploy --connect ssh://root@<server>
@@ -520,9 +520,10 @@ ployz deploy --connect ssh://root@<server>
 
 It asks `Use the data marked above?` for each of those volumes, then `Approve …?`. Answer `y` to
 both. It asks `Approve …?` only on an approved device. If your computer isn't one, approve it first
-with `ployz device approve --this-device --connect ssh://root@<server>`, or the servers you didn't
-connect to refuse the deploy. That signed deploy also records where each of those volumes' data
-began, on the server whose containers use it, so afterwards they work like any volume made on 0.4:
+with `ployz device approve --this-device --connect ssh://root@<server>` on each server.
+For several servers, run the deploy with a [context](../cli/overview.md) that lists all their
+connections. A single `--connect` reaches only that host. The signed deploy records where each
+volume's data began, on the server whose containers use it, so afterwards they work like any volume made on 0.4:
 
 - Deploys from CI with a key, **Deploy** in the dashboard and `ployz deploy` all work through
   Ployz Cloud.
@@ -533,9 +534,8 @@ deploy is done, remove it with `ployz volume mirror rm <volume> --on <server>` a
 volume again.
 
 The deploy records it only when every server answers and the containers using a volume run on
-one server. Otherwise the volume keeps working as before but can't move or fail over, and a
-`ployz deploy` that mounts it still needs `--connect ssh://root@<server>`. Run the SSH deploy
-again once every server answers.
+one server. Otherwise the volume keeps working as before but can't move or fail over.
+Continue deploying over SSH and try again once every server answers.
 
 ### Deploy from the dashboard
 
@@ -612,12 +612,14 @@ would take the new container. A server that would refuse it keeps the old one ru
 other server in that step stops its copy either.
 
 `ployz deploy --connect ssh://root@HOST` from a computer with no approved device signs nothing.
-The server you connect to runs what it deploys, but every other server refuses it. Approve this
-computer once with `ployz device approve --this-device --connect ssh://root@HOST`, which reaches
-every server, then deploy again. That covers an organization
-token, a restore, a first deploy to a new server, and a redeploy or rollback of a
-deployment nobody signed, from its page or by [the agent](../account/agent-sidebar.md). Deploy
-from the dashboard, run `ployz deploy` on an approved device, or push under an
+Only that host can receive the command. Approve this computer on each server with
+`ployz device approve --this-device --connect ssh://root@HOST`, changing `HOST` each time.
+Then deploy using a context with those connections or sign in and use Ployz Cloud.
+
+A restore, a first deploy to a new server, or a redeploy or rollback of unsigned work still
+needs approval. An organization token alone can't sign it. This applies to deployments from
+the dashboard and [the agent](../account/agent-sidebar.md) too. Approve the work in the
+dashboard, run `ployz deploy` on an approved device, or push under an
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push). Running
 `ployz deploy` with a device key in a script approves whatever is saved in Ployz Cloud at that
 moment, without anyone looking.
