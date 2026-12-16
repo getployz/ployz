@@ -1616,6 +1616,31 @@ mod private_access {
     }
 }
 
+pub(super) fn inspection(copy: &serde_json::Value) -> serde_json::Value {
+    use serde_json::json;
+    json!({"copy": copy, "pinned": [],
+        "read": {"kind":"pool", "name":"ployz", "health":"ONLINE", "by":"file"}})
+}
+
+/// The direct read sees the same copy as the switch, including after a cut or raise.
+pub(super) fn copy_plugin() -> ployzd_core::storage::test_support::FakePlugin {
+    use ployzd_core::{
+        storage::test_support::FakePlugin,
+        volume_copy::{INSPECT_ROUTE, VOLUME_INSPECT_ROUTE},
+    };
+    use serde_json::json;
+
+    let plugin = FakePlugin::default();
+    let replies = plugin.replies.clone();
+    plugin.on(VOLUME_INSPECT_ROUTE, move || {
+        let mut replies = replies.lock().unwrap();
+        let copy = replies.get(INSPECT_ROUTE).unwrap().get("Ok").unwrap();
+        let view = inspection(copy);
+        replies.insert(VOLUME_INSPECT_ROUTE.into(), json!({"Ok":view}));
+    });
+    plugin
+}
+
 mod set_volume_copy {
     //! The daemon half of SetVolumeCopy against a fake Docker and a fake plugin: the
     //! Container side of the cut and of a Writer start, and the refusals that stop
@@ -1631,24 +1656,6 @@ mod set_volume_copy {
     use serde_json::{Value, json};
 
     const VOLUME: &str = "app_data";
-
-    fn inspection(copy: &Value) -> Value {
-        json!({"copy": copy, "pinned": [],
-            "read": {"kind":"pool", "name":"ployz", "health":"ONLINE", "by":"file"}})
-    }
-
-    /// The direct read sees the same copy as the switch, including after a cut or raise.
-    fn copy_plugin() -> FakePlugin {
-        let plugin = FakePlugin::default();
-        let replies = plugin.replies.clone();
-        plugin.on(VOLUME_INSPECT_ROUTE, move || {
-            let mut replies = replies.lock().unwrap();
-            let copy = replies.get(INSPECT_ROUTE).unwrap().get("Ok").unwrap();
-            let view = inspection(copy);
-            replies.insert(VOLUME_INSPECT_ROUTE.into(), json!({"Ok":view}));
-        });
-        plugin
-    }
 
     async fn full_access(service: MachineService, store: &RecordOwner) -> MachineService {
         let device = ployz_core::DeviceKey::from(

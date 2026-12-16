@@ -94,6 +94,10 @@ struct Fleet {
 
 impl Fleet {
     async fn start() -> Self {
+        Self::with_servers(3).await
+    }
+
+    async fn with_servers(count: u8) -> Self {
         let dir = std::env::temp_dir().join(format!("ployzd-rotation-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
         let inventory = InventoryGate::default();
@@ -130,7 +134,7 @@ impl Fleet {
                 })
             })
         };
-        let stores: Vec<(LocalMachineStore, Machine)> = (1..=3_u8)
+        let stores: Vec<(LocalMachineStore, Machine)> = (1..=count)
             .map(|octet| {
                 let store = enrolled(&dir.join(format!("machine-{octet}")), octet);
                 let row = store.record().machine().unwrap().clone();
