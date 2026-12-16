@@ -30,7 +30,7 @@ use ployzd_core::{
         RecoveryError, Scope, SealingError, StoreError,
     },
     management::build_grant::Minter,
-    network::{ChoiceRefused, EndpointChoice, MACHINE_API_PORT},
+    network::{ChoiceRefused, EndpointChoice},
     owners::MachineView,
     progress::ProgressStream,
     route_acks::Ackers,
@@ -42,7 +42,6 @@ use ployzd_core::{
 pub struct MachineService {
     local: LocalMachine,
     ingest: Arc<ImageIngest>,
-    machine_api_port: u16,
     runtime_changes: Arc<RuntimeChanges>,
     pub(crate) builds: Arc<ployzd_core::build::Runner>,
     pub(crate) grants: Arc<ployzd_core::management::BuildGrants>,
@@ -103,7 +102,6 @@ impl MachineService {
         Self {
             local,
             ingest: ImageIngest::new(None, None),
-            machine_api_port: MACHINE_API_PORT,
             runtime_changes: Arc::default(),
             builds: ployzd_core::build::Runner::new(Default::default(), Default::default())
                 .expect("default Build policy"),
@@ -180,17 +178,6 @@ impl MachineService {
     #[must_use]
     pub(crate) fn local(&self) -> LocalMachine {
         self.local.clone()
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn with_machine_api_port(mut self, port: u16) -> Self {
-        self.machine_api_port = port;
-        self
-    }
-
-    pub(super) fn machine_api_port(&self) -> u16 {
-        self.machine_api_port
     }
 
     fn local_record(&self) -> Arc<LocalMachineRecord> {

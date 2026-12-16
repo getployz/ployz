@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 use tonic::transport::Server;
 
 use crate::{
-    machine_api::{EndsOnShutdown, Listener, MachineApi, mesh::MeshIo},
+    machine_api::{EndsOnShutdown, MachineApi, mesh::MeshIo},
     machine_api_socket::MachineApiSocket,
 };
 use ployzd_core::{
@@ -221,10 +221,6 @@ impl Daemon {
         let local_phase = local_record.phase();
         let local_machine = local_record.machine().cloned();
         let mut network = NetworkPlane::start(&local_record, &config.data_dir).await?;
-        let listener = match config.machine_api_address {
-            None => Listener::Mesh,
-            Some(_) => Listener::Open,
-        };
         let machine_api_listener = match config
             .machine_api_address
             .or_else(|| network.as_ref().map(NetworkPlane::machine_api_address))
@@ -369,7 +365,7 @@ impl Daemon {
         }
         let machine_api = machine_api.build();
         let tcp_machine_api =
-            EndsOnShutdown::new(machine_api.clone().on_listener(listener), shutdown.clone());
+            EndsOnShutdown::new(machine_api.clone(), shutdown.clone());
         let machine_api = EndsOnShutdown::new(machine_api, shutdown.clone());
 
         let rpc = rpc_server().serve_with_incoming_shutdown(
