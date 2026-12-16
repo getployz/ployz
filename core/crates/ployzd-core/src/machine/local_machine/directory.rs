@@ -13,7 +13,7 @@ use ployz_core::{
     MachineId, RemovedMember,
     authority::{JoinApproval, Member, Signed},
 };
-use ployz_decide::member_removal::{Import, import, permits_grant};
+use ployz_decide::member_removal::{Import, import, permits_grant, releases_warning};
 use std::{collections::HashSet, io};
 
 fn witness(record: &LocalMachineRecord, approval: Signed<JoinApproval>) -> Result<Fact, Error> {
@@ -157,7 +157,8 @@ impl LocalMachine {
 impl LocalMachineRecord {
     pub(in crate::machine) fn rivals(&self) -> impl Iterator<Item = MachineId> + '_ {
         let own = owner(self);
-        self.conflicts()
+        self.conflicts
+            .iter()
             .filter_map(move |row| {
                 ployz_decide::member_removal::rivals(own.as_ref()?, &Member::from(row))
                     .then_some(row.id)
@@ -169,7 +170,10 @@ impl LocalMachineRecord {
         self.history.facts.iter().filter_map(|fact| match fact {
             Fact::Dispute(d)
                 if !self.removes_member(d.rival.id, Some(d.rival.public_key))
-                    && !self.conflicts.iter().any(|row| row.id == d.rival.id) =>
+                    && !self
+                        .conflicts
+                        .iter()
+                        .any(|row| Member::from(row) == d.rival) =>
             {
                 Some(d.rival.id)
             }
@@ -185,7 +189,8 @@ impl LocalMachineRecord {
         let Some(own) = owner(self) else {
             return false;
         };
-        if own.id == source.id
+        if self.removes_member(own.id, Some(own.public_key))
+            || own.id == source.id
             || !self
                 .journal_active
                 .iter()
@@ -198,7 +203,7 @@ impl LocalMachineRecord {
         }
         !self.assignments().is_empty()
             || (self.phase() == ployz_core::LocalMachinePhase::Joining
-                && !self.conflicts.iter().any(|row| row.id == own.id)
+                && self.rivals().next().is_none()
                 && self
                     .anchors()
                     .is_ok_and(|contacts| contacts.iter().any(|row| Member::from(row) == *source)))
@@ -229,6 +234,47 @@ impl LocalMachineRecord {
         Some((issuer, candidate))
     }
 
+    fn accepts_withdrawal(
+        &self,
+        source: &Member,
+        report: &Withdrawal,
+        mode: Import,
+        resolution: Option<MachineId>,
+    ) -> bool {
+        if mode != Import::Complete {
+            // Removing one contender can activate another.
+            return !self.conflicts.iter().any(|row| {
+                row.id == report.target.id
+                    || Some(row.public_key) == report.target.public_key
+                    || Some(row.waypost_key) == report.endpoint
+            });
+        }
+        let Some(rival) = resolution else {
+            return true;
+        };
+        if report.target.id == self.id() {
+            return true;
+        }
+        if report.target.id != rival {
+            return self
+                .journal_active
+                .iter()
+                .any(|row| row.id != source.id && report.matches(&Member::from(row)));
+        }
+        self.history.facts.iter().all(|fact| match fact {
+            Fact::Dispute(warning) if warning.rival.id == rival => {
+                report.matches(&warning.rival)
+                    && releases_warning(
+                        &warning.author,
+                        source,
+                        &report.author,
+                        self.removed_members(),
+                    )
+            }
+            _ => true,
+        })
+    }
+
     fn review(
         &self,
         source: &Member,
@@ -251,7 +297,7 @@ impl LocalMachineRecord {
                 Fact::Deny(report)
                     if report.verified(self)
                         && report.confirmed_by(source, signature.as_ref())
-                        && resolution.is_none_or(|id| id == report.target.id) =>
+                        && self.accepts_withdrawal(source, report, mode, resolution) =>
                 {
                     withdrawals.push(item);
                 }

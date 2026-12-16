@@ -87,6 +87,12 @@ impl Withdrawal {
         })
     }
 
+    pub(in crate::machine) fn matches(&self, member: &Member) -> bool {
+        self.target.id == member.id
+            && self.target.public_key == Some(member.public_key)
+            && self.endpoint == Some(member.waypost_key)
+    }
+
     pub(in crate::machine) fn reaffirmation(&self, source: &Member) -> io::Result<Vec<u8>> {
         Ok(serde_json::to_vec(&(
             "ployz.withdraw.reaffirm.v1",

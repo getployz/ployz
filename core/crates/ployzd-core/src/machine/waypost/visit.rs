@@ -1,7 +1,6 @@
-//! Pull missing original evidence on the host's authenticated endpoint. A
-//! resolution visit discloses only withdrawals of the other contender.
+//! Pull missing original evidence on the host's authenticated endpoint.
 
-use std::{io, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, io, sync::Arc, time::Duration};
 
 use iroh::{
     Endpoint, EndpointAddr,
@@ -17,7 +16,9 @@ use tokio::{
 };
 
 use super::{
-    directory::{Directory, Dispute, Fact, Id, MAX_BYTES, MAX_ITEM, MAX_ITEMS, binding, invalid},
+    directory::{
+        Directory, Dispute, Fact, Id, MAX_BYTES, MAX_ITEM, MAX_ITEMS, Withdrawal, binding, invalid,
+    },
     owner,
 };
 use crate::machine::{LocalMachine, LocalMachineRecord, RosterIdentity};
@@ -40,6 +41,7 @@ struct Request {
     caller: Member,
     recipient: Member,
     resolution: Option<MachineId>,
+    contacts: BTreeSet<Id>,
     digest: Id,
 }
 
@@ -55,26 +57,58 @@ impl Request {
             Standing::Active
         } else if record.conflicts.iter().any(matches) {
             Standing::Disputed
-        } else {
+        } else if record
+            .history
+            .facts
+            .iter()
+            .any(|f| matches!(f, Fact::Deny(d) if d.matches(&self.caller)))
+        {
             Standing::Removed
+        } else {
+            return None;
         };
         member_removal::visit(!record.assignments().is_empty(), standing, self.resolution)
     }
 
-    fn warnings(&self, record: &LocalMachineRecord) -> io::Result<Directory> {
-        let mut warnings = Directory::default();
-        for rival in record.conflicts.iter().map(Member::from) {
-            if member_removal::rivals(&self.caller, &rival) {
-                let report = Dispute::issue(record, self.caller.clone(), rival)?;
-                warnings.push(Fact::Dispute(Box::new(report)))?;
+    fn restrictions(&self, record: &LocalMachineRecord, scope: Visit) -> io::Result<Directory> {
+        let mut reply = Directory::default();
+        if scope == Visit::Refusal {
+            let target = ployz_core::RemovedMember {
+                id: self.caller.id,
+                public_key: Some(self.caller.public_key),
+            };
+            reply.push(Fact::Deny(Withdrawal::issue(record, target)?))?;
+        } else if self.resolution.is_some() {
+            for (_, item) in record.history.public() {
+                if let Fact::Deny(d) = item
+                    && (scope == Visit::Resolution(d.target.id)
+                        || d.endpoint.is_some_and(|pin| {
+                            self.contacts.contains(&pin.0) && Some(d.target.id) != self.resolution
+                        }))
+                {
+                    reply.push(item.clone())?;
+                }
+            }
+        } else {
+            for rival in record.conflicts.iter().map(Member::from) {
+                if member_removal::rivals(&self.caller, &rival) {
+                    let report = Dispute::issue(record, self.caller.clone(), rival)?;
+                    reply.push(Fact::Dispute(Box::new(report)))?;
+                }
             }
         }
-        Ok(warnings)
+        if reply.facts.is_empty() {
+            return Err(invalid());
+        }
+        Ok(reply)
     }
 
     fn includes(&self, fact: &Fact) -> bool {
-        self.resolution
-            .is_none_or(|target| matches!(fact,Fact::Deny(report) if report.target.id==target))
+        self.resolution.is_none_or(|target| {
+            matches!(fact, Fact::Deny(d)
+            if d.target.id == target || d.target.id == self.caller.id
+                || d.endpoint.is_some_and(|pin| self.contacts.contains(&pin.0)))
+        })
     }
 }
 
@@ -118,7 +152,10 @@ impl Server {
         let (mut tx, mut rx) = timeout(IDLE, conn.accept_bi())
             .await?
             .map_err(io::Error::other)?;
-        let request: Request = read(&mut rx, 4096, IDLE).await?;
+        let request: Request = read(&mut rx, INVENTORY + 4096, IDLE).await?;
+        if request.contacts.len() > MAX_ITEMS {
+            return Err(invalid());
+        }
         let mut records = self.records.clone();
         let initial = records.borrow_and_update().clone();
         if binding(&request.caller) != Some(conn.remote_id()) {
@@ -138,22 +175,20 @@ impl Server {
         }
         let record = records.borrow_and_update().clone();
         let scope = request.scope(&record).ok_or_else(invalid)?;
-        let warnings;
-        let history = if scope == Visit::Conflict {
-            warnings = request.warnings(&record)?;
-            &warnings
-        } else {
+        let restricted;
+        let history = if scope == Visit::Inventory {
             record.history.as_ref()
+        } else {
+            restricted = request.restrictions(&record, scope)?;
+            &restricted
         };
         let offer = async {
-            let ids: Vec<Id> = match scope {
-                Visit::Conflict => history.index.keys().copied().collect(),
-                Visit::Inventory if history.digest() == request.digest => Vec::new(),
-                Visit::Inventory | Visit::Resolution(_) => history
-                    .public()
-                    .filter(|(_, item)| request.includes(item))
-                    .map(|(id, _)| *id)
-                    .collect(),
+            let ids: Vec<Id> = if scope != Visit::Inventory {
+                history.index.keys().copied().collect()
+            } else if history.digest() == request.digest {
+                Vec::new()
+            } else {
+                history.public().map(|(id, _)| *id).collect()
             };
             send(&mut tx, &ids, INVENTORY).await?;
             let wanted: Vec<Id> = read(&mut rx, INVENTORY, IDLE).await?;
@@ -226,11 +261,17 @@ pub(super) async fn pull(
         caller: owner(record).ok_or_else(invalid)?,
         recipient: source.clone(),
         resolution,
+        contacts: record
+            .journal_active
+            .iter()
+            .filter(|m| resolution.is_some() && m.id != source.id)
+            .map(|m| m.waypost_key.0)
+            .collect(),
         // Wait on the source's last complete offer. A declined old proof
         // can leave two healthy peers with permanently different histories.
         digest: reviewed.unwrap_or_else(|| record.history.digest()),
     };
-    send(&mut tx, &request, 4096).await?;
+    send(&mut tx, &request, INVENTORY + 4096).await?;
     let ids: Vec<Id> = read(&mut rx, INVENTORY, HOLD + IDLE).await?;
     if !ordered(&ids) {
         return Err(invalid());

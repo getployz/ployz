@@ -1,12 +1,14 @@
 //! A and B settle overlapping approvals in separate partitions. X visits A
 //! over a pinned control address even after A withdraws the ordinary route.
-//! Y is symmetric. We follow one caller and one source, with authenticated
-//! bindings, atomic directory commits and signature checks as inputs. A sent
+//! Y is symmetric. X can also consult B after a warning from A. Authenticated
+//! bindings, atomic directory commits and signature checks are inputs. A sent
 //! reply cannot be recalled. Stable contact means one fresh exchange succeeds,
 //! not that every schedule delivers it. See Embedded::refresh, Request::scope,
 //! LocalMachine::receive_facts and LocalMachineRecord::apply_directory.
 
-use ployz_decide::member_removal::{Import, Standing, Visit, import, rivals, standings, visit};
+use ployz_decide::member_removal::{
+    Import, Standing, Visit, import, releases_warning, rivals, standings, visit,
+};
 
 use super::{
     C as X, Checker, ENTRY as A, FRESH_ID, LazyLock, MachineId, Member, Model, Narrated, Property,
@@ -61,6 +63,7 @@ fn active(site: &Site, member: &Member) -> bool {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Reply {
     Warning,
+    Refusal,
     SignedY,
     InvalidSignature,
     Unconfirmed,
@@ -115,6 +118,8 @@ enum Action {
     LearnYAtX,
     ForgetY,
     ForgetX,
+    ForgetYAtB,
+    ConsultB,
     RemoveIssuer,
     Request,
     Lose,
@@ -129,6 +134,8 @@ enum Action {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
     NoNotice,
+    IgnoreRefusal,
+    IgnoreWarningIssuer,
     RevealInventory,
     PinRival,
     LoseWarning,
@@ -152,6 +159,7 @@ enum Fault {
 struct Conflict(Variant<Fault>);
 
 const NOTICE: &str = "after both entries withdraw, X can isolate through A without a rival grant";
+const REVOKED: &str = "a former member can still learn only its own removal from a current source";
 const PRIVATE: &str = "a disputed caller receives no ordinary inventory";
 const PROGRESS: &str = "a responsive trusted holder can repair X";
 const AUTHORITY: &str = "only a trusted holder can serve a signed denial to an admitted peer";
@@ -246,6 +254,14 @@ impl Conflict {
         })
     }
 
+    fn can_withdraw(&self, s: &State) -> bool {
+        if !denied(&s.a, &X) || denied(&s.x, &X) || !active(&s.x, &A) {
+            return true;
+        }
+        let current = self.refresh(s);
+        denied(&current.x, &X) && self.links(&current, &X, &current.x).is_empty()
+    }
+
     fn can_repair(&self, s: &State) -> bool {
         if !s.isolated() || !active(&s.x, &A) || !denied(&s.a, &Y) || denied(&s.a, &X) {
             return true;
@@ -294,6 +310,9 @@ impl Model for Conflict {
         if s.a.pins.contains(&X) {
             actions.push(ForgetX);
         }
+        if disputed(&s.b) {
+            actions.push(ForgetYAtB);
+        }
         if s.x.pins.contains(&A) {
             actions.push(RemoveIssuer);
         }
@@ -301,20 +320,30 @@ impl Model for Conflict {
         match s.pull {
             Pull::Idle => {}
             Pull::Armed => {
-                if active(&s.x, &A) && !s.accepted {
+                if s.evidence == Evidence::Warning
+                    && s.isolated()
+                    && !denied(&s.x, &X)
+                    && active(&s.x, &B)
+                    && denied(&s.b, &Y)
+                    && visit(active(&s.b, &B), standing(&s.b, &X), Some(Y.id))
+                        == Some(Visit::Resolution(Y.id))
+                {
+                    actions.push(ConsultB);
+                }
+                if active(&s.x, &A) && !denied(&s.x, &X) {
                     actions.push(Request);
                 }
             }
             Pull::Requested => {
                 actions.push(Lose);
                 match self.scope(s) {
-                    Some(Visit::Conflict) if rivals(&X, &Y) && disputed(&s.a) => {
+                    Some(Visit::Conflict) if !s.isolated() && rivals(&X, &Y) && disputed(&s.a) => {
                         actions.extend([Receive, Incomplete])
                     }
                     Some(Visit::Resolution(id)) if id == Y.id && denied(&s.a, &Y) => {
                         actions.extend([Receive, Incomplete])
                     }
-                    Some(Visit::Inventory) => actions.push(Receive),
+                    Some(Visit::Inventory | Visit::Refusal) => actions.push(Receive),
                     _ => {}
                 }
                 actions.push(Inject(Reply::InvalidSignature));
@@ -357,6 +386,16 @@ impl Model for Conflict {
                     }
                 }
             }
+            ForgetYAtB => forget(&mut s.b, &Y),
+            ConsultB => {
+                if fault == Some(Fault::IgnoreWarningIssuer)
+                    || releases_warning(&A, &B, &B, &s.x.removed)
+                {
+                    s.unauthorized |= !denied(&s.x, &A);
+                    forget(&mut s.x, &Y);
+                    s.accepted = true;
+                }
+            }
             ForgetY => forget(&mut s.a, &Y),
             ForgetX => forget(&mut s.a, &X),
             RemoveIssuer => forget(&mut s.x, &A),
@@ -372,8 +411,10 @@ impl Model for Conflict {
                 let reply = if let Inject(reply) = action {
                     reply
                 } else {
-                    s.unauthorized |= denied(&last.a, &X);
-                    match self.scope(last)? {
+                    let scope = self.scope(last)?;
+                    s.unauthorized |= denied(&last.a, &X) && scope != Visit::Refusal;
+                    match scope {
+                        Visit::Refusal => Reply::Refusal,
                         Visit::Inventory => {
                             s.leaked_inventory |= disputed(&last.a) || last.isolated();
                             s.pull = Pull::Armed;
@@ -412,6 +453,12 @@ impl Model for Conflict {
                     return Some(s);
                 }
                 let verified = match reply {
+                    Reply::Refusal => {
+                        if fault != Some(Fault::IgnoreRefusal) {
+                            forget(&mut s.x, &X);
+                        }
+                        return Some(s);
+                    }
                     Reply::Warning | Reply::SignedY => true,
                     Reply::Conflicting => fault == Some(Fault::SelectRivalOnly),
                     Reply::InvalidSignature => fault == Some(Fault::TrustInvalid),
@@ -432,7 +479,6 @@ impl Model for Conflict {
                         stale || denied(&last.x, &A) || !complete || reply != Reply::SignedY;
                     forget(&mut s.x, &Y);
                     s.accepted = true;
-                    s.pull = Pull::Idle;
                 }
             }
             RestartX => {
@@ -462,7 +508,8 @@ impl Model for Conflict {
                     })
                 }) && (!s.isolated() || x.is_empty())
                     && (!denied(&s.x, &A) || !x.contains(&A))
-                    && (!s.accepted || (x.contains(&B) && !x.contains(&Y)))
+                    && (!denied(&s.x, &X) || x.is_empty())
+                    && (!s.accepted || denied(&s.x, &X) || (x.contains(&B) && !x.contains(&Y)))
             }),
             Property::always(VOLUMES, |m: &Self, s: &State| {
                 [&s.a, &s.b, &s.x].into_iter().all(|site| {
@@ -485,9 +532,10 @@ impl Model for Conflict {
             Property::always(AUTHORITY, |_, s: &State| {
                 !s.unauthorized
                     && s.accepted == denied(&s.x, &Y)
-                    && (!s.accepted || denied(&s.a, &Y))
+                    && (!s.accepted || denied(&s.a, &Y) || (denied(&s.x, &A) && denied(&s.b, &Y)))
             }),
             Property::always(NOTICE, Self::can_warn),
+            Property::always(REVOKED, Self::can_withdraw),
             Property::always(PROGRESS, Self::can_repair),
         ]
     }
@@ -555,8 +603,27 @@ fn excluded_machine_repairs_only_from_a_current_holder() {
     );
     let end = harness::last(&path);
     assert!(end.evidence == Evidence::Warning && end.accepted && active(&end.x, &X));
+    let alternate = harness::follow(
+        model,
+        &[
+            LearnXAtB,
+            LearnYAtA,
+            Request,
+            Receive,
+            MembershipTurn,
+            ForgetYAtB,
+            ConsultB,
+            RemoveIssuer,
+            ConsultB,
+            RestartX,
+        ],
+    );
+    let end = harness::last(&alternate);
+    assert!(end.accepted && active(&end.x, &X) && !active(&end.x, &A));
     for (fault, property) in [
         (Fault::NoNotice, NOTICE),
+        (Fault::IgnoreRefusal, REVOKED),
+        (Fault::IgnoreWarningIssuer, AUTHORITY),
         (Fault::RevealInventory, PRIVATE),
         (Fault::PinRival, PRIVATE),
         (Fault::LoseWarning, NOTICE),
@@ -613,6 +680,7 @@ fn denial_reserves_both_historical_keys_but_releases_the_network() {
         ..B.clone()
     };
     for rival in [&endpoint_alias, &key_alias, &same_id, &Y] {
+        assert!(rivals(&X, rival));
         assert_eq!(
             standings(&[X.clone(), rival.clone()], &[]),
             [Disputed, Disputed]

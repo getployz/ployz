@@ -67,6 +67,7 @@ pub enum Visit {
     Inventory,
     Conflict,
     Resolution(MachineId),
+    Refusal,
 }
 
 #[must_use]
@@ -74,17 +75,33 @@ pub fn visit(serving: bool, caller: Standing, resolution: Option<MachineId>) -> 
     match (serving, caller, resolution) {
         (true, Standing::Active, None) => Some(Visit::Inventory),
         (true, Standing::Active, Some(id)) => Some(Visit::Resolution(id)),
-        (true, Standing::Disputed, None) => Some(Visit::Conflict),
+        (true, Standing::Disputed, _) => Some(Visit::Conflict),
+        (true, Standing::Removed, _) => Some(Visit::Refusal),
         _ => None,
     }
 }
 
 #[must_use]
 pub fn rivals(one: &Member, other: &Member) -> bool {
-    one.id != other.id
-        && (one.subnet == other.subnet
+    one != other
+        && (one.id == other.id
+            || one.subnet == other.subnet
             || one.public_key == other.public_key
             || one.waypost_key == other.waypost_key)
+}
+
+/// A different contact may relay the warning issuer's own decision.
+/// Otherwise it can release that warning only once the issuer has been removed.
+#[must_use]
+pub fn releases_warning(
+    issuer: &Member,
+    contact: &Member,
+    author: &Member,
+    removed: &[RemovedMember],
+) -> bool {
+    issuer == contact
+        || issuer == author
+        || removes_member(removed, issuer.id, Some(issuer.public_key))
 }
 
 /// Pass distinct verified bindings, including withdrawn history. A withdrawal

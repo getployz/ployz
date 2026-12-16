@@ -171,12 +171,10 @@ impl Embedded {
 
     async fn refresh(&self, record: &LocalMachineRecord, reviewed: &mut [Option<directory::Id>]) {
         let active = !record.assignments().is_empty();
-        let disputed = record.conflicts.iter().any(|row| row.id == record.id());
-        let targets: Vec<_> = if disputed {
-            record.rivals().map(Some).collect()
-        } else {
-            vec![None]
-        };
+        let mut targets: Vec<_> = record.rivals().map(Some).collect();
+        if targets.is_empty() {
+            targets.push(None);
+        }
         let targets = &targets;
         stream::iter(record.journal_active.iter().zip(reviewed))
             .for_each_concurrent(8, |(row, hint)| async move {
@@ -244,7 +242,7 @@ impl Embedded {
                         self.refresh(&record, &mut reviewed).await;
                         tokio::time::sleep(Duration::from_secs(1)).await;
                     }
-                }, if !record.journal_active.is_empty() && (record.journal_active.len()>1 || record.assignments().is_empty())=>{}
+                }, if !record.removes_member(record.id(), None) && record.journal_active.iter().any(|r| r.id != record.id()) => {}
             }
         };
         let _ = self.node.set_peers(Default::default());

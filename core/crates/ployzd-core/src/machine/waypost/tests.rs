@@ -208,7 +208,10 @@ async fn a_disputed_joiner_recovers_only_the_losing_binding_through_a_still_pinn
         assert!(x.local.record().assignments().is_empty());
         assert!(!x.local.record().removes_member(y_id, None));
     }
-    // The owner will not serve a member that it removed.
+    // The removed caller learns only its own refusal, never X's status.
+    assert!(pull(&y, &a, Some(x_id)).await.unwrap());
+    assert!(y.local.record().removes_member(y_id, None));
+    assert!(!y.local.record().removes_member(x_id, None));
     assert!(pull(&y, &a, Some(x_id)).await.is_err());
     let unrelated = MachineId::random();
     forget(&a.local, unrelated).await;
@@ -454,7 +457,7 @@ struct Collision {
 }
 
 impl Collision {
-    async fn new() -> Self {
+    async fn new(initial: LocalMachinePhase) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let a = attached(entry(&root.join("a"))).await;
@@ -462,7 +465,10 @@ impl Collision {
         assert!(pull(&b, &a, None).await.unwrap());
         let x = attached(enroll(&a.local, &root.join("x"), 2).await).await;
         let y = attached(enroll(&b.local, &root.join("y"), 2).await).await;
-        assert!(pull(&x, &a, None).await.unwrap());
+        if initial == LocalMachinePhase::Participating {
+            assert!(pull(&x, &a, None).await.unwrap());
+        }
+        assert_eq!(x.local.record().phase(), initial);
         assert!(pull(&y, &b, None).await.unwrap());
         assert!(pull(&b, &a, None).await.unwrap());
         assert!(pull(&a, &b, None).await.unwrap());
@@ -482,11 +488,16 @@ impl Collision {
 
 #[tokio::test]
 async fn an_isolated_caller_can_still_learn_that_a_recovery_contact_was_removed() {
-    let Collision { a, b, x, y, _dir } = Collision::new().await;
+    let Collision { a, b, x, y, _dir } = Collision::new(LocalMachinePhase::Participating).await;
     let b_id = b.local.record().id();
     let rival = y.local.record().id();
     forget(&a.local, b_id).await;
     forget(&b.local, rival).await;
+    let _ = pull(&x, &b, Some(rival)).await;
+    assert!(
+        x.local.record().assignments().is_empty(),
+        "a stale contact released another entry's warning"
+    );
     let _ = pull(&x, &a, Some(rival)).await;
     let _ = pull(&x, &b, Some(rival)).await;
     let record = x.local.record();
@@ -506,7 +517,7 @@ async fn an_isolated_caller_can_still_learn_that_a_recovery_contact_was_removed(
 
 #[tokio::test]
 async fn opposite_removals_converge_without_reinstalling_the_losing_peers() {
-    let Collision { a, b, x, y, _dir } = Collision::new().await;
+    let Collision { a, b, x, y, _dir } = Collision::new(LocalMachinePhase::Participating).await;
     let x_id = x.local.record().id();
     let y_id = y.local.record().id();
     forget(&a.local, y_id).await;
@@ -525,6 +536,85 @@ async fn opposite_removals_converge_without_reinstalling_the_losing_peers() {
         assert!(record.removes_member(record.id(), None));
         assert_eq!(record.phase(), LocalMachinePhase::Participating);
     }
+    for site in [x, y, a, b] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_dispute_can_heal_after_the_entry_that_warned_us_is_withdrawn() {
+    let Collision { a, b, x, y, _dir } = Collision::new(LocalMachinePhase::Participating).await;
+    let a_id = a.local.record().id();
+    let rival = y.local.record().id();
+    forget(&b.local, a_id).await;
+    forget(&b.local, rival).await;
+    assert!(pull(&x, &b, Some(rival)).await.unwrap());
+    if x.local.record().assignments().is_empty() {
+        assert!(pull(&x, &b, Some(rival)).await.unwrap());
+    }
+    let record = x.local.record();
+    assert!(record.removes_member(a_id, None));
+    assert!(record.removes_member(rival, None));
+    assert_eq!(record.assignments().len(), 2);
+    assert!(record.accepts_machine(b.local.record().machine().unwrap()));
+    for site in [x, y, a, b] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_partial_inventory_must_not_release_a_disputed_binding() {
+    let Collision { a, b, x, y, _dir } = Collision::new(LocalMachinePhase::Participating).await;
+    let y_id = y.local.record().id();
+    forget(&b.local, y_id).await;
+    let saved = b.local.record();
+    let partial = saved
+        .history
+        .facts
+        .iter()
+        .filter(|fact| matches!(fact, Fact::Deny(report) if report.target.id == y_id))
+        .cloned()
+        .map(|fact| (fact, None))
+        .collect();
+    a.local
+        .receive_facts(
+            owner(&saved).unwrap(),
+            a.local.record().history.revision(),
+            None,
+            partial,
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(a.local.record().conflicts().count(), 2);
+    assert_eq!(a.local.record().assignments().len(), 2);
+    assert!(pull(&a, &b, None).await.unwrap());
+    assert_eq!(a.local.record().assignments().len(), 3);
+    assert!(
+        a.local
+            .record()
+            .accepts_machine(x.local.record().machine().unwrap())
+    );
+    for site in [x, y, a, b] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_warning_before_the_join_grant_also_stops_ordinary_imports() {
+    let Collision { a, b, x, y, _dir } = Collision::new(LocalMachinePhase::Joining).await;
+    let rival = y.local.record().id();
+    forget(&b.local, rival).await;
+    let _ = pull(&x, &b, None).await;
+    assert_eq!(x.local.record().phase(), LocalMachinePhase::Joining);
+    assert!(x.local.record().assignments().is_empty());
+    assert!(!x.local.record().removes_member(rival, None));
+    assert!(pull(&a, &b, None).await.unwrap());
+    assert!(pull(&x, &a, Some(rival)).await.unwrap());
+    assert_eq!(x.local.record().phase(), LocalMachinePhase::Joining);
+    assert!(pull(&x, &a, None).await.unwrap());
+    assert_eq!(x.local.record().phase(), LocalMachinePhase::Participating);
+    assert_eq!(x.local.record().assignments().len(), 3);
     for site in [x, y, a, b] {
         site.router.shutdown().await.unwrap();
     }
