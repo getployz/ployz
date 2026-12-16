@@ -54,21 +54,14 @@ impl crate::connect::Connector for Fleet {
         connection: &crate::context::Connection,
     ) -> Result<tonic::transport::Channel, crate::connect::ConnectError> {
         let machine = connection.machine_id().copied().unwrap_or(self.entry);
-        let service = self.service.clone();
+        // The fake answers as the one Server this connection reaches.
+        let service = self.service.answering_as(machine);
         tonic::transport::Channel::from_static("http://memory.invalid")
             .connect_with_connector(tower::service_fn(move |_| {
                 let (client, server) = tokio::io::duplex(64 * 1024);
-                // The fake answers as the Machine its calls name, so each connection names
-                // the one Server it reaches.
-                let rpc = ployz_core::MachineRpcServer::with_interceptor(
-                    ployz_testkit::fake_machine::Fake(service.clone()),
-                    move |mut request: tonic::Request<()>| {
-                        request
-                            .metadata_mut()
-                            .insert("machine", machine.as_str().parse().unwrap());
-                        Ok(request)
-                    },
-                );
+                let rpc = ployz_core::MachineRpcServer::new(ployz_testkit::fake_machine::Fake(
+                    service.clone(),
+                ));
                 tokio::spawn(
                     tonic::transport::Server::builder()
                         .add_service(rpc)
