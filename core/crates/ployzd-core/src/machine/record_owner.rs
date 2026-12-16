@@ -98,7 +98,7 @@ impl RecordOwner {
         let (mailbox, messages) = mpsc::channel::<Message>();
         let (published, record) = watch::channel(Arc::new(store.record().clone()));
         let sealing = store.sealing.subscribe();
-        let (restart, _) = watch::channel(false);
+        let restart = store.restart.clone();
         let data_dir = store.data_dir.clone();
         let run_dir = store.run_dir.clone();
         let admission_lock = Arc::clone(&store.admission_lock);

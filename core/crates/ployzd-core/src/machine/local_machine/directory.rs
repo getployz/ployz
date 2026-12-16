@@ -225,10 +225,10 @@ impl LocalMachineRecord {
         mode: Import,
         resolution: Option<MachineId>,
     ) -> io::Result<Vec<Fact>> {
-        let mut complete = mode == Import::Complete && resolution.is_none();
+        let complete = mode == Import::Complete && resolution.is_none();
         let mut withdrawals = Vec::new();
         let mut grants = Vec::new();
-        let mut known: HashSet<Member> = self.journal_active.iter().map(Member::from).collect();
+        let pins: HashSet<Member> = self.journal_active.iter().map(Member::from).collect();
         for item in facts {
             if self.history.index.contains_key(&item.digest()?) {
                 continue;
@@ -241,24 +241,18 @@ impl LocalMachineRecord {
                     withdrawals.push(item);
                 }
                 Fact::Join(grant) if complete => {
-                    let Some((issuer, member)) = self.verify_grant(grant) else {
-                        complete = false;
-                        continue;
-                    };
-                    grants.push((issuer, member, item));
+                    // An old approval can outlive its signing Device. It
+                    // cannot vouch for a new binding or veto a separate one.
+                    if let Some((issuer, member)) = self.verify_grant(grant) {
+                        grants.push((issuer, member, item));
+                    }
                 }
-                _ => complete = false,
+                _ => continue,
             }
         }
-        let direct: Vec<_> = withdrawals
-            .iter()
-            .filter(|item| matches!(item,Fact::Deny(r) if known.contains(&r.author)))
-            .cloned()
-            .collect();
-        if !complete {
-            return Ok(direct);
-        }
-        // A chain must end at one of our current pins. A cycle cannot introduce itself.
+        let mut known = pins.clone();
+        // Reachability is anchored in our own pins. Two grants naming one
+        // another cannot introduce themselves. Only a complete offer has grants.
         loop {
             let before = known.len();
             for (issuer, member, _) in &grants {
@@ -272,10 +266,11 @@ impl LocalMachineRecord {
                 break;
             }
         }
-        if withdrawals.iter().any(|item|matches!(item,Fact::Deny(r) if !known.contains(&r.author) && !self.removes_member(r.author.id,None))) {
-            return Ok(direct);
-        }
         withdrawals.retain(|item| matches!(item,Fact::Deny(r) if known.contains(&r.author)));
+        grants.retain(|(issuer, _, _)| known.contains(issuer));
+        if grants.is_empty() {
+            return Ok(withdrawals);
+        }
         // Project the whole batch before trusting an issuer introduced by it.
         // A revoked issuer cannot supply another positive decision.
         let mut projected = self.clone();
@@ -290,17 +285,26 @@ impl LocalMachineRecord {
             .apply_directory(&history)
             .map_err(io::Error::other)?;
         let active: Vec<_> = projected.journal_active.iter().map(Member::from).collect();
+        // A withdrawal or a dispute in this very offer can break a
+        // dependency chain. Walk it again using only still-eligible issuers.
         let mut accepted = withdrawals;
-        for (issuer, member, fact) in grants {
-            if projected.removes_member(member.id, Some(member.public_key)) {
-                continue;
+        let mut proven = pins;
+        grants.retain(|(issuer, member, _)| {
+            permits_grant(issuer, member, &active, projected.removed_members())
+        });
+        loop {
+            let before = grants.len();
+            grants.retain(|(issuer, member, item)| {
+                if !proven.contains(issuer) {
+                    return true;
+                }
+                proven.insert(member.clone());
+                accepted.push(item.clone());
+                false
+            });
+            if grants.len() == before {
+                break;
             }
-            if !known.contains(&issuer)
-                || !permits_grant(&issuer, &member, &active, projected.removed_members())
-            {
-                return Ok(direct);
-            }
-            accepted.push(fact);
         }
         Ok(accepted)
     }

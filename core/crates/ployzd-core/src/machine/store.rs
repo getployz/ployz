@@ -40,6 +40,7 @@ pub struct LocalMachineStore {
     pub(super) data_dir: PathBuf,
     pub(super) run_dir: PathBuf,
     record: LocalMachineRecord,
+    pub(super) restart: tokio::sync::watch::Sender<bool>,
     _lock: File,
     // Lock order: admission, then publication/ingress/Docker. Record mutations queue
     // on the record owner and take no lock of their own.
@@ -328,6 +329,7 @@ impl LocalMachineStore {
         let mut store = Self {
             data_dir: data_dir.clone(),
             record,
+            restart: tokio::sync::watch::Sender::new(false),
             _lock: lock,
             admission_lock: Arc::new(tokio::sync::RwLock::new(())),
             run_dir: run_dir.clone(),
@@ -427,7 +429,10 @@ impl LocalMachineStore {
         updated.apply_directory(&next)?;
         next.write(&self.data_dir, &updated)?;
         if let Err(error) = save(&self.data_dir, &updated) {
+            // The signed file is ahead of its checkpoint. Stop using the old
+            // roster now. Reopen verifies the extension before exposing it.
             self.record.journal_active.clear();
+            self.restart.send_replace(true);
             return Err(error);
         }
         self.record = updated;
