@@ -274,8 +274,7 @@ impl Lifecycle {
         Ok(self.specs.forgot(name, origin.to_string()).await?)
     }
 
-    /// Whether the copy of `volume` this Machine last forgot carried the origin `volume`
-    /// expects: its data lives on another Server now.
+    /// Whether this Machine ever forgot the requested Volume origin.
     ///
     /// # Errors
     /// Returns the read's error, or an origin `volume` can't name.
@@ -286,12 +285,9 @@ impl Lifecycle {
         let Some(name) = volume.source.docker_volume_name() else {
             return Ok(false);
         };
-        let Some(forgotten) = self.specs.forgotten(name).await? else {
-            return Ok(false);
-        };
         let expected = ployz_core::VolumeOrigin::expected(volume.source.birth(), name)
             .map_err(|error| Error::InvalidContainerConfig(format!("mount origins: {error}")))?;
-        Ok(forgotten == expected.to_string())
+        Ok(self.specs.forgotten(name, expected.to_string()).await?)
     }
 
     /// Refuse a mounted Provisioned Volume this Machine forgot its copy of and holds no
