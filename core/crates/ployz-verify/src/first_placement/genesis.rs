@@ -33,7 +33,9 @@ impl Disk {
         match self {
             Self::Fresh | Self::Adopted | Self::Forgotten => None,
             Self::Trashed => Some(Entry::Ended(End::Trashed)),
-            _ => Some(Entry::Ready),
+            Self::Unsigned | Self::ReplyLost | Self::Restarted | Self::Reused | Self::Replaced => {
+                Some(Entry::Ready)
+            }
         }
     }
 }

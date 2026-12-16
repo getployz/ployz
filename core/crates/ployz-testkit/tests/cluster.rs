@@ -305,8 +305,7 @@ async fn updates_removes_and_inspects_machine_network_state() {
         async || {
             let machines = cluster.machines(0).await.ok()?;
             let device = cluster.wireguard_dump(0).ok()?;
-            (machines.len() == 1
-                && machines[0].machine.id == first.id
+            (matches!(machines.as_slice(), [survivor] if survivor.machine.id == first.id)
                 && device
                     .peers
                     .iter()

@@ -37,10 +37,11 @@ async fn forget_restores_only_the_surviving_holder() -> Result<(), Box<dyn std::
     }
 
     let nodes = [&a, &b, x, y];
+    let node = |i: usize| *nodes.get(i).expect("one of the four test Servers");
     let routes = |i: usize, active: &[usize]| {
         let wg = cluster.wireguard_dump(i).expect("live WireGuard interface");
-        assert_eq!(wg.public_key, nodes[i].public_key.to_string());
-        let mut expected = active.iter().copied().filter(|&j| j != i).map(|j| nodes[j]);
+        assert_eq!(wg.public_key, node(i).public_key.to_string());
+        let mut expected = active.iter().copied().filter(|&j| j != i).map(|j| node(j));
         wg.peers.len() == expected.clone().count()
             && expected.all(|node| {
                 let subnet = node.subnet.to_string();
@@ -65,12 +66,12 @@ async fn forget_restores_only_the_surviving_holder() -> Result<(), Box<dyn std::
             let assigned = active.iter().all(|&j| {
                 assignments
                     .iter()
-                    .any(|m| Member::from(m) == Member::from(nodes[j]))
+                    .any(|m| Member::from(m) == Member::from(node(j)))
             });
             let listed = active.iter().chain(disputed).all(|&j| {
                 rows.iter().any(|row| {
                     let m = &row.machine;
-                    Member::from(m) == Member::from(nodes[j])
+                    Member::from(m) == Member::from(node(j))
                         && if disputed.contains(&j) {
                             row.membership == Conflict
                                 && !row.invites_rpc()
@@ -100,7 +101,7 @@ async fn forget_restores_only_the_surviving_holder() -> Result<(), Box<dyn std::
     };
     let isolated = async |i: usize| {
         let details = cluster.inspect(i).await.unwrap();
-        assert_eq!(details.id, nodes[i].id);
+        assert_eq!(details.id, node(i).id);
         let reply = cluster.machine_list_reply(i).await.unwrap();
         let withdrawn = matches!(reply.decode_response().unwrap().body, RpcResponseBody::Error(e)
             if e.code == ployz_core::RpcErrorCode::Unavailable);

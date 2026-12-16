@@ -370,10 +370,12 @@ impl Model for Conflict {
         let fault = self.0.proposal();
         match action {
             LearnYAtA | LearnXAtB | LearnYAtX => {
-                let (site, issuer, member) = match action {
-                    LearnXAtB => (&mut s.b, &*A, &*X),
-                    LearnYAtA => (&mut s.a, &*B, &*Y),
-                    _ => (&mut s.x, &*B, &*Y),
+                let (site, issuer, member) = if action == LearnXAtB {
+                    (&mut s.b, &*A, &*X)
+                } else if action == LearnYAtA {
+                    (&mut s.a, &*B, &*Y)
+                } else {
+                    (&mut s.x, &*B, &*Y)
                 };
                 if !permits_grant(issuer, member, &site.pins, &site.removed) {
                     return None;
