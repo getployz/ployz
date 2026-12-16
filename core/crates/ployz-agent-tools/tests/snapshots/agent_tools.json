@@ -2582,7 +2582,6 @@
             "enum": [
               "ployz",
               "docker",
-              "corrosion",
               null
             ],
             "type": "string"

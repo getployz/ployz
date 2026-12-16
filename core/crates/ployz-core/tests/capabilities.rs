@@ -273,7 +273,7 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     ),
     (
         "ployz.serving.routes.hint.v1",
-        "falls back: deploy publish ignores Unsupported and transient errors and waits on Corrosion gossip as before",
+        "falls back: deploy publish ignores Unsupported and transient errors and waits for route observations",
     ),
     (
         "ployz.ingress.doors.v1",

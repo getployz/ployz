@@ -99,7 +99,7 @@ The [Ployz agent](../account/agent-sidebar.md) and `ployz mcp` read logs through
 - With `history`, the lines Ployz Cloud kept, up to 30 days, removed services included, searched
   with `grep` and windowed with `since_minutes` and `until_minutes`.
 - With `build` and a `deployment`, that deployment's build output.
-- With `process`, a server's own `ployz`, `docker` or `corrosion` log.
+- With `process`, a server's own `ployz` or `docker` log.
 
 Each answer holds at most 16 KB, 500 bytes a line, with secrets replaced as below.
 

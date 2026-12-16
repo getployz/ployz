@@ -1,14 +1,6 @@
 //! Fixed network ports owned by Ployz.
 
 pub const MACHINE_API_PORT: u16 = 7569;
-/// Fixed UDP port for Corrosion gossip between Machines.
-pub const CORROSION_GOSSIP_PORT: u16 = 7570;
-/// Fixed TCP port for the Machine-local Corrosion API.
-pub const CORROSION_API_PORT: u16 = 7571;
-/// Where the Machine-local Corrosion API listens: loopback on [`CORROSION_API_PORT`].
-pub const CORROSION_API_ADDRESS: std::net::SocketAddr = std::net::SocketAddr::V4(
-    std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, CORROSION_API_PORT),
-);
 /// Fixed TCP port for direct image transfer between Machines.
 pub const UNREGISTRY_PORT: u16 = 7572;
 /// Fixed UDP port for the iroh management transport.

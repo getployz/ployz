@@ -34,14 +34,12 @@ fn ployz_owned_ports_use_the_fixed_ploy_range() {
     assert_eq!(
         [
             ployz_core::MACHINE_API_PORT,
-            ployz_core::CORROSION_GOSSIP_PORT,
-            ployz_core::CORROSION_API_PORT,
             ployz_core::UNREGISTRY_PORT,
             ployz_core::MANAGEMENT_PORT,
             ployz_core::VOLUME_SEND_PORT,
             ployz_core::WAYPOST_PORT,
         ],
-        [7569, 7570, 7571, 7572, 7573, 7574, 7575]
+        [7569, 7572, 7573, 7574, 7575]
     );
 }
 
@@ -1206,16 +1204,17 @@ fn tail_logs_wire_names_one_target_and_retires_the_split_commands() {
         })
     );
     assert_eq!(
-        wire(json!({ "machine": "corrosion" }))
+        wire(json!({ "machine": "docker" }))
             .decode_request()
             .unwrap(),
         op::TailLogs::into_request(TailLogsRequest {
-            target: LiveLogTarget::Machine(MachineLogService::Corrosion),
+            target: LiveLogTarget::Machine(MachineLogService::Docker),
             options,
         })
     );
     for target in [
         json!({ "machine": "journald" }),
+        json!({ "machine": "corrosion" }),
         json!({ "container": "not-a-container-id" }),
         json!({ "volume": container_id }),
         json!({ "container": container_id, "machine": "ployz" }),

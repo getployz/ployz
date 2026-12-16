@@ -11,7 +11,7 @@ use ipnet::IpNet;
 use ployz_core::{
     AdvertisedEndpoint, Machine, MachineId, MachineName, SelectedEndpoint, WireGuardPublicKey,
 };
-pub use ployz_core::{CORROSION_GOSSIP_PORT, MACHINE_API_PORT, UNREGISTRY_PORT, WIREGUARD_PORT};
+pub use ployz_core::{MACHINE_API_PORT, UNREGISTRY_PORT, WIREGUARD_PORT};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};

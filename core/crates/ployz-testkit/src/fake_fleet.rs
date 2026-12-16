@@ -1519,6 +1519,7 @@ impl MachineState {
                 .parse()
                 .expect("an octet below 256 forms a valid /24"),
             public_key: WireGuardPublicKey([byte; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([byte.wrapping_add(1); 32]),
             public_ip: None,
             advertised_endpoints: Vec::new(),
             runtime: MachineRuntime {

@@ -924,7 +924,7 @@ pub(super) fn machine_logs_command(command: Command) -> Command {
         Arg::new("service")
             .num_args(0..)
             .action(ArgAction::Append)
-            .help("ployz, docker or corrosion [default: ployz]"),
+            .help("ployz or docker [default: ployz]"),
     )
 }
 

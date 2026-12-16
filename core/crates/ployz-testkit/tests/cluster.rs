@@ -1,8 +1,8 @@
 use std::{collections::BTreeSet, process, time::Duration};
 
 use ployz_core::{
-    LocalMachinePhase, Machine, MachineId, MachineName, MachineObservation, MachineUpdate,
-    ManagementAddress, MembershipObservation, PublicIpUpdate, UNREGISTRY_PORT, WireGuardPublicKey,
+    LocalMachinePhase, MachineObservation, MachineUpdate, ManagementAddress, MembershipObservation,
+    PublicIpUpdate, UNREGISTRY_PORT, WireGuardPublicKey,
 };
 use ployz_testkit::{Cluster, ClusterPlan, join_request, poll_until};
 
@@ -82,10 +82,7 @@ async fn join_reaches_participating() {
 
         let admission = cluster.register_second().await.unwrap();
         let confirmation = cluster
-            .join(
-                1,
-                join_request(&first, &admission.registration, cluster.device()),
-            )
+            .join(1, join_request(&admission.registration, cluster.device()))
             .await
             .unwrap();
         cluster.confirm(&admission, 1, confirmation).await.unwrap();
@@ -109,7 +106,7 @@ async fn join_reaches_participating() {
 
 #[tokio::test]
 #[ignore = "informing: requires the privileged Ployz testkit image"]
-async fn a_failed_join_leaves_no_ghost_row() {
+async fn a_failed_join_leaves_no_ghost_member() {
     let plan = ClusterPlan::new(&format!("l3-ghost-{}", process::id()), 2).unwrap();
     let cluster = Cluster::create(plan).unwrap();
     cluster.wait_ready(Duration::from_secs(30)).await.unwrap();
@@ -131,7 +128,7 @@ async fn a_failed_join_leaves_no_ghost_row() {
     registered.assigned_machine.public_key = WireGuardPublicKey([0; 32]);
     assert!(
         cluster
-            .join(1, join_request(&first, &registered, cluster.device()))
+            .join(1, join_request(&registered, cluster.device()))
             .await
             .is_err()
     );
@@ -143,7 +140,6 @@ async fn a_failed_join_leaves_no_ghost_row() {
         .into_iter()
         .map(|observation| observation.machine.id)
         .collect::<BTreeSet<_>>();
-    // The entry publishes a joiner's row only once the joiner confirms its approval.
     assert!(ids.contains(&first.id));
     assert!(!ids.contains(&ghost));
 }
@@ -245,6 +241,7 @@ async fn updates_removes_and_inspects_machine_network_state() {
     assert_eq!(updated.subnet, original.subnet);
     assert_eq!(updated.management_address(), original.management_address());
     assert_eq!(updated.public_key, original.public_key);
+    assert_eq!(updated.waypost_key, original.waypost_key);
     wait_for(&cluster, 0, Duration::from_secs(60), |machines| {
         machines.iter().any(|machine| {
             machine.machine.id == second.id
@@ -265,70 +262,6 @@ async fn updates_removes_and_inspects_machine_network_state() {
         .await
         .unwrap();
     assert_eq!(removed_ip.public_ip, None);
-
-    cluster.block_gossip(0).unwrap();
-    cluster.block_gossip(1).unwrap();
-    let duplicate_name = MachineName::parse("partition-duplicate").unwrap();
-    cluster
-        .update_machine(
-            0,
-            first.id.as_str(),
-            MachineUpdate {
-                name: Some(duplicate_name.clone()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    cluster
-        .update_machine(
-            1,
-            second.id.as_str(),
-            MachineUpdate {
-                name: Some(duplicate_name),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    for (entry, local_id) in [(0, &first.id), (1, &second.id)] {
-        let visible = wait_for(&cluster, entry, Duration::from_secs(10), |machines| {
-            machines.iter().any(|machine| {
-                &machine.machine.id == local_id
-                    && machine.machine.name.as_str() == "partition-duplicate"
-            })
-        })
-        .await;
-        assert_eq!(
-            visible
-                .iter()
-                .filter(|machine| machine.machine.name.as_str() == "partition-duplicate")
-                .count(),
-            1
-        );
-    }
-    cluster.unblock_gossip(0).unwrap();
-    cluster.unblock_gossip(1).unwrap();
-    for entry in 0..2 {
-        let converged = wait_for(&cluster, entry, Duration::from_secs(60), |machines| {
-            machines
-                .iter()
-                .filter(|machine| machine.machine.name.as_str() == "partition-duplicate")
-                .count()
-                == 2
-        })
-        .await;
-        assert!(
-            converged
-                .iter()
-                .any(|machine| machine.machine.id == first.id)
-        );
-        assert!(
-            converged
-                .iter()
-                .any(|machine| machine.machine.id == second.id)
-        );
-    }
 
     for (index, local, peer) in [(0, &first, &second), (1, &second, &first)] {
         let device = cluster.wireguard_dump(index).unwrap();
@@ -354,121 +287,70 @@ async fn updates_removes_and_inspects_machine_network_state() {
     poll_until(Duration::from_secs(60), "RTT samples appear", async || {
         let first_rtts = cluster.inspect_rtts(0).await.unwrap_or_default();
         let second_rtts = cluster.inspect_rtts(1).await.unwrap_or_default();
-        first_rtts.iter().any(|observation| {
-            observation
-                .machine
-                .as_ref()
-                .is_some_and(|peer| peer.id == second.id)
-        }) && second_rtts.iter().any(|observation| {
-            observation
-                .machine
-                .as_ref()
-                .is_some_and(|peer| peer.id == first.id)
-        })
+        first_rtts
+            .iter()
+            .any(|row| row.machine_id == second.id && row.waypost_rtt_ns.is_some())
+            && second_rtts
+                .iter()
+                .any(|row| row.machine_id == first.id && row.waypost_rtt_ns.is_some())
     })
     .await
     .unwrap();
 
-    assert_partitioned_field_collisions_survive_convergence(&cluster, &first).await;
-
-    let target_container = format!("{:0<64}", "target");
-    let other_container = format!("{:0<64}", "other");
-    cluster
-        .seed_container_row(0, &target_container, &second.id)
-        .unwrap();
-    cluster
-        .seed_container_row(0, &other_container, &first.id)
-        .unwrap();
+    let forgotten_key = second.public_key.to_string();
     cluster.forget(0, second.id).await.unwrap();
-    assert!(
-        !cluster
-            .replicated_row_exists(0, "machines", second.id.as_str())
-            .unwrap()
-    );
-    assert!(
-        !cluster
-            .replicated_row_exists(0, "containers", &target_container)
-            .unwrap()
-    );
-    assert!(
-        cluster
-            .replicated_row_exists(0, "containers", &other_container)
-            .unwrap()
-    );
-    assert_eq!(
-        cluster.inspect(1).await.unwrap().phase,
-        ployz_core::LocalMachinePhase::Participating
-    );
-    // A forgotten Server can't bring its row back (63ef89f967): its own view drops it too.
-    wait_for(&cluster, 1, Duration::from_secs(75), |machines| {
-        machines
-            .iter()
-            .all(|machine| machine.machine.id != second.id)
-    })
-    .await;
+    poll_until(
+        Duration::from_secs(75),
+        "survivor removes the forgotten Machine from its roster and WireGuard",
+        async || {
+            let machines = cluster.machines(0).await.ok()?;
+            let device = cluster.wireguard_dump(0).ok()?;
+            (machines.len() == 1
+                && machines[0].machine.id == first.id
+                && device
+                    .peers
+                    .iter()
+                    .all(|peer| peer.public_key != forgotten_key))
+            .then_some(())
+        },
+    )
+    .await
+    .unwrap();
 }
 
-async fn assert_partitioned_field_collisions_survive_convergence(
-    cluster: &Cluster,
-    first: &Machine,
-) {
-    cluster.block_gossip(0).unwrap();
-    cluster.block_gossip(1).unwrap();
-    let mut conflicting = first.clone();
-    conflicting.id = MachineId::random();
-    conflicting.name = MachineName::parse("partition-field-conflict").unwrap();
-    cluster
-        .seed_machine_collision(0, first, &conflicting.id, &conflicting.name)
+#[tokio::test]
+#[ignore = "informing: requires the privileged Ployz testkit image"]
+async fn another_survivor_drops_a_forgotten_offline_peer() {
+    let plan = ClusterPlan::new(&format!("l3-denials-{}", process::id()), 3).unwrap();
+    let cluster = Cluster::create(plan).unwrap();
+    let [entry, _, forgotten] = cluster.initialize_three().await.unwrap();
+    let wait_for_peers = async |expected: BTreeSet<String>| {
+        poll_until(
+            Duration::from_secs(60),
+            "survivor has the expected WireGuard peers",
+            async || {
+                let peers = cluster
+                    .wireguard_dump(1)
+                    .ok()?
+                    .peers
+                    .into_iter()
+                    .map(|peer| peer.public_key)
+                    .collect::<BTreeSet<_>>();
+                (peers == expected).then_some(())
+            },
+        )
         .await
         .unwrap();
-    wait_for(cluster, 0, Duration::from_secs(10), |machines| {
-        machines
-            .iter()
-            .any(|machine| machine.machine.id == conflicting.id)
-    })
+    };
+    let entry_key = entry.public_key.to_string();
+    wait_for_peers(BTreeSet::from([
+        entry_key.clone(),
+        forgotten.public_key.to_string(),
+    ]))
     .await;
-    assert!(
-        cluster
-            .machines(1)
-            .await
-            .unwrap()
-            .iter()
-            .all(|machine| machine.machine.id != conflicting.id)
-    );
-    cluster.unblock_gossip(0).unwrap();
-    cluster.unblock_gossip(1).unwrap();
-    for entry in 0..2 {
-        let converged = wait_for(cluster, entry, Duration::from_secs(60), |machines| {
-            machines
-                .iter()
-                .filter(|machine| machine.machine.subnet == first.subnet)
-                .count()
-                == 2
-                && machines
-                    .iter()
-                    .filter(|machine| {
-                        machine.machine.management_address() == first.management_address()
-                    })
-                    .count()
-                    == 2
-                && machines
-                    .iter()
-                    .filter(|machine| machine.machine.public_key == first.public_key)
-                    .count()
-                    == 2
-        })
-        .await;
-        assert!(
-            converged
-                .iter()
-                .any(|machine| machine.machine.id == first.id)
-        );
-        assert!(
-            converged
-                .iter()
-                .any(|machine| machine.machine.id == conflicting.id)
-        );
-    }
+    cluster.stop(2).unwrap();
+    cluster.forget(0, forgotten.id).await.unwrap();
+    wait_for_peers(BTreeSet::from([entry_key])).await;
 }
 
 async fn wait_for(

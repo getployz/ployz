@@ -250,8 +250,7 @@ pub enum Routed {
     PossiblyIn,
 }
 
-/// Push fresher Container observations to an Ingress Proxy so it can reload Caddy
-/// without waiting for Corrosion gossip.
+/// Push fresher Container observations to an Ingress Proxy so it can reload Caddy.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PushRouteHintRequest {
     #[serde(default)]

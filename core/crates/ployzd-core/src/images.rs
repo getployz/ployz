@@ -40,8 +40,7 @@ pub(crate) const COLLECTOR: PinnedImage = PinnedImage::new(
 );
 
 /// Every image this daemon runs for itself, which Image Cleanup never frees.
-pub(crate) const DAEMON: [&str; 7] = [
-    crate::corrosion::IMAGE,
+pub(crate) const DAEMON: [&str; 6] = [
     PAUSE,
     CADDY,
     CLOUDFLARED,
@@ -50,18 +49,10 @@ pub(crate) const DAEMON: [&str; 7] = [
     crate::docker::UNREGISTRY_IMAGE.as_str(),
 ];
 
-/// The pinned images a Machine needs first, in the order it needs them: Corrosion before its
-/// Machine API serves, then the Ingress Proxy's holder and Caddy. The installer pulls them
-/// while it prepares the host, and an uninitialized daemon [`prefetch`]es them.
-pub(crate) const FIRST: [&str; 3] = [crate::corrosion::IMAGE, PAUSE, CADDY];
+/// The installer and daemon pull the Ingress Proxy's holder before Caddy.
+pub(crate) const FIRST: [&str; 2] = [PAUSE, CADDY];
 
-/// Pull the pinned images a Machine on its way into a Cluster is about to need, one after
-/// another, so the start or Ingress Proxy that needs one finds it here instead of pulling it
-/// while a join waits: on an uninitialized Machine, Corrosion and the Ingress Proxy's holder
-/// and Caddy, during the enrollment handshake; on a joining one that takes ingress, the holder
-/// and Caddy, while it catches up. Ends once Docker has answered each pull or the daemon
-/// stops; a pull that fails is left to the start that needs the image, which pulls it again
-/// and reports.
+/// Pull images during enrollment. A failed pull is retried when the image is needed.
 pub async fn prefetch(
     docker: crate::docker::LocalDocker,
     images: &[&'static str],
@@ -93,7 +84,7 @@ pub fn prefetched(
 ) -> &'static [&'static str] {
     match phase {
         ployz_core::LocalMachinePhase::Uninitialized => &FIRST,
-        ployz_core::LocalMachinePhase::Joining if takes_ingress => &[PAUSE, CADDY],
+        ployz_core::LocalMachinePhase::Joining if takes_ingress => &FIRST,
         ployz_core::LocalMachinePhase::Joining
         | ployz_core::LocalMachinePhase::Participating
         | ployz_core::LocalMachinePhase::Resetting

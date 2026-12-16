@@ -337,7 +337,6 @@ impl From<Level> for LogLevel {
 enum Process {
     Ployz,
     Docker,
-    Corrosion,
 }
 
 impl From<Process> for MachineLogService {
@@ -345,7 +344,6 @@ impl From<Process> for MachineLogService {
         match process {
             Process::Ployz => Self::Ployz,
             Process::Docker => Self::Docker,
-            Process::Corrosion => Self::Corrosion,
         }
     }
 }

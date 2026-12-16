@@ -1,6 +1,6 @@
 //! Path MTU of each mesh peer (#3406). A path that carries small packets but loses large
-//! ones looks healthy to every check that only uses small ones: ping, a TCP connect,
-//! WireGuard handshakes and Corrosion gossip all pass, while any RPC with a large reply
+//! ones looks healthy to every check that only uses small ones: ping, a TCP connect
+//! and WireGuard handshakes all pass, while any RPC with a large reply
 //! stalls until its caller gives up. This plane sends each peer's management address an
 //! ICMPv6 echo the size of the full WireGuard MTU. When it is lost and a small one
 //! crosses, it finds the largest size that crosses and the network plane sets that as

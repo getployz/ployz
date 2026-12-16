@@ -15,8 +15,8 @@ use ployz_core::{
 use crate::dns;
 
 use super::{
-    CORROSION_GOSSIP_PORT, DOCKER_NETWORK_NAME, MACHINE_API_PORT, NetworkError,
-    TUNNEL_NETWORK_NAME, UNREGISTRY_PORT, WIREGUARD_INTERFACE_NAME, WIREGUARD_PORT,
+    DOCKER_NETWORK_NAME, MACHINE_API_PORT, NetworkError, TUNNEL_NETWORK_NAME, UNREGISTRY_PORT,
+    WIREGUARD_INTERFACE_NAME, WIREGUARD_PORT,
     bridge::retired::{Fenced, Retired},
     docker_firewall::{Dockerd, Ipv6Off},
 };
@@ -1058,11 +1058,7 @@ fn management_policy(management_address: ManagementAddress) -> Vec<String> {
     rules.push(format!(
         "! -d {mesh} -p udp --dport {WAYPOST_PORT} -j ACCEPT"
     ));
-    let mesh_only = [
-        ("tcp", MACHINE_API_PORT),
-        ("udp", CORROSION_GOSSIP_PORT),
-        ("udp", WAYPOST_PORT),
-    ];
+    let mesh_only = [("tcp", MACHINE_API_PORT), ("udp", WAYPOST_PORT)];
     for (protocol, port) in mesh_only {
         rules.push(format!(
             "-i {WIREGUARD_INTERFACE_NAME} -s {mesh} -p {protocol} --dport {port} -j ACCEPT"
