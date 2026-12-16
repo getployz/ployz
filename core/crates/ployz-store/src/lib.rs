@@ -489,6 +489,22 @@ impl ConfigStore {
             .write(|tx| deployment::versions::keep_source_built(tx, deployment, runner, built))
     }
 
+    /// Keep the admission receipt each of `admitted` carries beside the signed version
+    /// Deployment `deployment` already holds for its Service, so a later run or Deployment
+    /// of it carries the receipt once the Server that issued it is gone. In-process only.
+    ///
+    /// # Errors
+    /// Returns `conflict` when another runner holds the Deployment, or a storage error.
+    pub fn keep_admitted(
+        &self,
+        deployment: &DeploymentId,
+        runner: &RunnerId,
+        admitted: &[ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>],
+    ) -> Result<(), RpcError> {
+        self.storage
+            .write(|tx| deployment::versions::keep_admitted(tx, deployment, runner, admitted))
+    }
+
     /// Record when steps of Deployment `deployment` ran, replacing what an earlier write
     /// said of the same step. Cloud writes the steps before a runner claims it, and the
     /// runner the rest. In-process only.

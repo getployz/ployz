@@ -14,7 +14,7 @@ use futures_util::StreamExt as _;
 use futures_util::stream::FuturesUnordered;
 use ployz_agent_tools::{LogText, SealedValues, Withheld};
 use ployz_build::remote::SourceAuthority;
-use ployz_core::authority::SourceBuilt;
+use ployz_core::authority::{ServiceVersion, SessionAdmission, Signed, SourceBuilt};
 use ployz_core::{
     ContainerId, ContainerRuntimeObservation, DeployOperation, DeployOutcome, DeployWarning,
     ExecutionError, FailedOperation, HealthFailure, LastRun, MachineId, MachineName, Operator,
@@ -43,6 +43,9 @@ use ployz_core::UploadDigest;
 
 /// How often a running Deployment renews its lease and checks whether it was cancelled.
 const CANCEL_POLL: Duration = Duration::from_secs(2);
+
+/// How long a run waits for the Servers' admission receipts before going on without them.
+const ADMITTED_WAIT: Duration = Duration::from_secs(10);
 
 /// How often a build's new log output is recorded.
 const LOG_FLUSH: Duration = Duration::from_secs(3);
@@ -511,6 +514,48 @@ impl Run {
         }
     }
 
+    /// Keep each receipt a Server answers for a session-signed version of `versions` that
+    /// carries none yet, beside the statement the Store holds, so a later run of it stands
+    /// once that Server is gone. Asks nothing when no session signed one. Failing to keep
+    /// them costs only that.
+    async fn keep_admitted(&self, session: &Session, versions: &[Signed<ServiceVersion>]) {
+        let asked: Vec<_> = (versions.iter())
+            .filter(|version| version.admission.is_none())
+            .filter(|version| SessionAdmission::of(version).is_some())
+            .cloned()
+            .collect();
+        if asked.is_empty() {
+            return;
+        }
+        let answer = match tokio::time::timeout(ADMITTED_WAIT, session.admitted(&asked)).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not ask the Servers for their admission receipts");
+                return;
+            }
+            Err(_) => {
+                tracing::warn!("the Servers didn't answer for their admission receipts in time");
+                return;
+            }
+        };
+        let admitted: Vec<_> = (asked.into_iter().zip(answer.admitted))
+            .filter_map(|(mut version, held)| {
+                version.admission = Some(held?.receipt);
+                Some(version)
+            })
+            .collect();
+        if admitted.is_empty() {
+            return;
+        }
+        let (deployment, runner) = (self.deployment.clone(), self.runner.clone());
+        let stored = self
+            .store_call(move |store| store.keep_admitted(&deployment, &runner, &admitted))
+            .await;
+        if let Err(error) = stored {
+            tracing::warn!(%error, "could not keep the admission receipts the Servers issued");
+        }
+    }
+
     /// Claim the Deployment, with the Intent's options this runner plans it with,
     /// driving it as `operator`.
     async fn claim(&self, operator: Operator) -> Result<Claimed, RpcError> {
@@ -603,11 +648,13 @@ impl Run {
                 spec.container.image.clone_from(image);
             }
         }
-        let versions = claimed
+        let versions: Vec<_> = claimed
             .ran
             .values()
             .flat_map(|pinned| pinned.versions.iter().cloned())
             .collect();
+        // A receipt an earlier run of these versions earned, before this one runs them.
+        self.keep_admitted(session, &versions).await;
         let scrub = Scrub::new(&claimed);
         let earlier = earlier(&targets);
         let mut rules = crate::deploy::RuleProofs::default();
@@ -693,7 +740,7 @@ impl Run {
             log_id,
             ImageCleanup::Auto,
             rules,
-            versions,
+            versions.clone(),
             Some(switch_commit),
         ) {
             Ok(running) => running,
@@ -709,6 +756,7 @@ impl Run {
         verified.extend(rule_built);
         self.keep_verified(verified).await;
         self.keep_source_built(source_built).await;
+        self.keep_admitted(session, &versions).await;
         let (outcome, progress, mut warnings) = match outcome {
             Ok(outcome) => outcome,
             Err(error) => return self.runtime_failed(error).await,
