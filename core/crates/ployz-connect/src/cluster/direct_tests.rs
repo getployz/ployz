@@ -1,0 +1,299 @@
+//! A targeted call goes over this client's own connection to that exact Machine, and
+//! nowhere else: not through the entry, not to another ID, not again after a refusal.
+
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+};
+
+use ployz_core::{
+    ListMachinesRequest, MachineId, MachineList, MachineTarget, ONE_TARGET_BINARY_HEADER,
+    ONE_TARGET_HEADER, OpaquePayload, RpcError, RpcErrorCode, RpcResponse, op,
+};
+use tonic::transport::Channel;
+
+use super::{Call, Client, Reply, Routes, connect_one, fan_out};
+use crate::{
+    connect::test_support,
+    context::{Connection, ConnectionSource},
+    transport::{BoxProxyStream, ConnectError, Connector},
+};
+
+fn id(hex: char) -> MachineId {
+    MachineId::parse(hex.to_string().repeat(32)).unwrap()
+}
+
+fn connection(machine: MachineId) -> Connection {
+    Connection::unix(format!("/fleet/{machine}.sock"))
+        .unwrap()
+        .with_machine_id(machine)
+}
+
+/// How a fake Machine answers a call other than its confirmation.
+#[derive(Clone, Copy)]
+enum Answer {
+    Lists,
+    Refuses,
+    /// Drops the first call, then lists.
+    DropsOnce,
+}
+
+/// Every call a fake Machine got after its confirmation: which Machine, and whether the
+/// request named a target for it to forward to.
+type Log = Arc<Mutex<Vec<(MachineId, bool)>>>;
+
+/// Fake Machines dialled by the Machine ID their connection names, counting each dial.
+struct Fleet {
+    channels: BTreeMap<MachineId, Channel>,
+    dials: Mutex<Vec<MachineId>>,
+}
+
+#[tonic::async_trait]
+impl Connector for Fleet {
+    async fn connect(&self, connection: &Connection) -> Result<Channel, ConnectError> {
+        let machine = *connection.machine_id().unwrap();
+        self.dials.lock().unwrap().push(machine);
+        Ok(self.channels[&machine].clone())
+    }
+
+    async fn dial_proxy(
+        &self,
+        _: &Connection,
+        _: &str,
+        _: &str,
+    ) -> Result<BoxProxyStream, ConnectError> {
+        unreachable!("no proxy in this fleet")
+    }
+}
+
+impl Fleet {
+    fn dials_of(&self, machine: MachineId) -> usize {
+        self.dials
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|dialled| **dialled == machine)
+            .count()
+    }
+}
+
+/// `machines` as fake Machines, each answering as told and describing itself as the ID it
+/// is listed under unless `describes` says otherwise.
+async fn fleet(
+    machines: &[(MachineId, Answer)],
+    describes: &[(MachineId, MachineId)],
+) -> (Arc<Fleet>, Log) {
+    let log = Log::default();
+    let mut channels = BTreeMap::new();
+    for &(machine, answer) in machines {
+        let log = log.clone();
+        let dropped = Arc::new(AtomicU32::new(0));
+        let described = describes
+            .iter()
+            .find(|(listed, _)| *listed == machine)
+            .map_or(machine, |(_, actual)| *actual);
+        let channel = test_support::machine_channel(
+            described,
+            move |request: tonic::Request<OpaquePayload>| {
+                let carried = request.metadata().get(ONE_TARGET_HEADER).is_some()
+                    || request
+                        .metadata()
+                        .get_bin(ONE_TARGET_BINARY_HEADER)
+                        .is_some();
+                log.lock().unwrap().push((machine, carried));
+                let dropped = dropped.clone();
+                async move {
+                    let response = match answer {
+                        Answer::Refuses => RpcResponse::from(RpcError::unauthenticated(
+                            "this Device may not list Servers here",
+                        )),
+                        Answer::DropsOnce if dropped.fetch_add(1, Ordering::SeqCst) == 0 => {
+                            return Err(tonic::Status::unavailable("connection reset"));
+                        }
+                        Answer::Lists | Answer::DropsOnce => RpcResponse::from(MachineList {
+                            enrollment: None,
+                            machines: Vec::new(),
+                        }),
+                    };
+                    Ok(tonic::Response::new(response.encode().unwrap()))
+                }
+            },
+        )
+        .await;
+        channels.insert(machine, channel);
+    }
+    let fleet = Arc::new(Fleet {
+        channels,
+        dials: Mutex::default(),
+    });
+    (fleet, log)
+}
+
+/// A client entering by `entry`, holding a route to each of `routes`.
+async fn client(fleet: &Arc<Fleet>, entry: MachineId, routes: &[MachineId]) -> Client {
+    let connector: Arc<dyn Connector> = fleet.clone();
+    connect_one(
+        &connection(entry),
+        &ConnectionSource::Direct,
+        &connector,
+        false,
+        None,
+    )
+    .await
+    .unwrap()
+    .with_routes(Routes::chosen(
+        routes.iter().copied().map(connection).collect(),
+        false,
+    ))
+}
+
+async fn list(client: &Client, target: &str) -> Result<MachineList, ConnectError> {
+    client
+        .clone()
+        .call::<op::ListMachines>(
+            ListMachinesRequest::default(),
+            Call::read().to(&MachineTarget::parse(target).unwrap()),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn a_direct_denial_stays_denied_and_nothing_reaches_the_entry() {
+    let (a, b) = (id('a'), id('b'));
+    let (fleet, log) = fleet(&[(a, Answer::Lists), (b, Answer::Refuses)], &[]).await;
+    let client = client(&fleet, a, &[a, b]).await;
+
+    let refused = list(&client, b.as_str()).await.unwrap_err();
+
+    assert!(
+        matches!(&refused, ConnectError::Remote(error) if error.code == RpcErrorCode::Unauthenticated),
+        "{refused:?}"
+    );
+    assert_eq!(
+        *log.lock().unwrap(),
+        [(b, false)],
+        "B alone got it, once, naming no target"
+    );
+    assert_eq!(fleet.dials_of(a), 1, "only the entry's own dial");
+}
+
+#[tokio::test]
+async fn a_name_or_an_unrouted_id_is_refused_before_anything_is_sent() {
+    let (a, b, c) = (id('a'), id('b'), id('c'));
+    let (fleet, log) = fleet(&[(a, Answer::Lists), (b, Answer::Lists)], &[]).await;
+    let named = Routes::chosen(vec![connection(b).with_name("machine-b")], false);
+    let client = client(&fleet, a, &[]).await.with_routes(named);
+
+    for target in ["machine-b", c.as_str(), &b.as_str().to_uppercase()] {
+        let refused = list(&client, target).await.unwrap_err();
+        assert!(
+            matches!(&refused, ConnectError::NoRoute { target: named } if named == target),
+            "{target}: {refused:?}"
+        );
+        let refused = crate::transport::rpc_error(refused);
+        assert!(refused.never_reached(), "{refused:?}");
+    }
+    assert!(log.lock().unwrap().is_empty());
+    assert_eq!(fleet.dials_of(b), 0);
+}
+
+#[tokio::test]
+async fn a_route_is_dialled_once_and_only_to_the_machine_it_names() {
+    let (a, b, c, d) = (id('a'), id('b'), id('c'), id('d'));
+    let (fleet, log) = fleet(
+        &[(a, Answer::Lists), (b, Answer::Lists), (c, Answer::Lists)],
+        &[(c, d)],
+    )
+    .await;
+    let client = client(&fleet, a, &[b, c]).await;
+
+    list(&client, b.as_str()).await.unwrap();
+    list(&client.clone(), b.as_str()).await.unwrap();
+    let swapped = list(&client, c.as_str()).await.unwrap_err();
+
+    assert_eq!(fleet.dials_of(b), 1, "both calls reuse B's connection");
+    assert!(
+        matches!(swapped, ConnectError::IdentityMismatch { expected, actual } if expected == c && actual == d),
+        "{swapped:?}"
+    );
+    assert_eq!(*log.lock().unwrap(), [(b, false), (b, false)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_retried_read_redials_its_own_target_never_the_entry() {
+    let (a, b) = (id('a'), id('b'));
+    let (fleet, log) = fleet(&[(a, Answer::Lists), (b, Answer::DropsOnce)], &[]).await;
+    let client = client(&fleet, a, &[b]).await;
+
+    list(&client, b.as_str()).await.unwrap();
+
+    assert_eq!(*log.lock().unwrap(), [(b, false), (b, false)]);
+    assert_eq!(fleet.dials_of(b), 2, "the retry dialled B again");
+    assert_eq!(fleet.dials_of(a), 1, "and left the entry alone");
+}
+
+#[tokio::test]
+async fn one_named_failure_stands_among_successful_reads() {
+    let (a, b, c, d) = (id('a'), id('b'), id('c'), id('d'));
+    let (fleet, log) = fleet(
+        &[(a, Answer::Lists), (b, Answer::Lists), (c, Answer::Refuses)],
+        &[],
+    )
+    .await;
+    let client = client(&fleet, a, &[b, c]).await;
+
+    let read = fan_out([a, b, c, d], |machine| {
+        let client = client.clone();
+        async move {
+            list(&client, machine.as_str())
+                .await
+                .map(Some)
+                .map_err(crate::transport::rpc_error)
+        }
+    })
+    .await;
+
+    let answered: Vec<_> = read
+        .successes
+        .iter()
+        .map(|success| success.machine_id)
+        .collect();
+    assert_eq!(answered, [a, b]);
+    let failed: BTreeMap<_, _> = read
+        .failures
+        .iter()
+        .map(|failure| (failure.machine_id, failure.error.code.clone()))
+        .collect();
+    assert_eq!(
+        failed,
+        BTreeMap::from([
+            (c, RpcErrorCode::Unauthenticated),
+            (d, RpcErrorCode::Unavailable),
+        ])
+    );
+    assert!(read.omissions.is_empty());
+    let mut got = log.lock().unwrap().clone();
+    got.sort();
+    assert_eq!(got, [(a, false), (b, false), (c, false)]);
+}
+
+/// A Server this client holds no route to is unchecked, never read as dead.
+#[tokio::test]
+async fn an_unrouted_server_is_never_read_as_dead() {
+    let (a, b) = (id('a'), id('b'));
+    let (fleet, _log) = fleet(&[(a, Answer::Lists)], &[]).await;
+    let client = client(&fleet, a, &[]).await;
+    let observed = super::tests::machine('b');
+    assert_eq!(observed.machine.id, b);
+
+    let reply = client.reply(&observed).await;
+
+    assert!(
+        matches!(reply, Err(ref error) if error.code == RpcErrorCode::Unavailable),
+        "{reply:?}"
+    );
+    assert!(!matches!(reply, Ok(Reply::Dead)));
+}

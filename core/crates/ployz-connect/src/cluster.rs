@@ -36,7 +36,7 @@ use crate::{
         BoxProxyStream, CONNECT_CONFIRM_TIMEOUT, ClusterCheck, ClusterExpectation, ConnectError,
         Connector, ExpectedCluster, TARGET_RPC_TIMEOUT, TransportError, diagnostics,
         naming_local_refusal, observe_read_timeout, predates_sealing, rpc_error,
-        target_read_timeout, target_request,
+        target_read_timeout,
     },
 };
 
@@ -55,7 +55,7 @@ pub use call::setup_outcome;
 pub use call::{Budgeted, Call, Deadline, Once, Pacing, Repeat, Replay, Wait, Waiting};
 pub use container_health::HealthWaitError;
 pub use fan_out::{fan_out, fan_out_entry_last};
-pub use routes::FullRoutes;
+pub use routes::Routes;
 pub use session::Refusal;
 use session::Session;
 
@@ -79,8 +79,8 @@ pub const LIVE_MUTATION_REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 pub struct Client {
     /// The connection to the entry and what was confirmed behind it.
     session: Session,
-    /// The Full-scope connections a Full call may dial.
-    routes: FullRoutes,
+    /// The connection to each Server a targeted call goes to directly.
+    routes: Routes,
     ssh_named: Arc<BTreeMap<MachineId, Shown>>,
     entry_sealing: Option<ployz_core::Sealing>,
 }
@@ -109,7 +109,7 @@ impl Client {
     ) -> Self {
         Self {
             session: Session::new(channel, connection, source, connector),
-            routes: FullRoutes::default(),
+            routes: Routes::default(),
             ssh_named: Arc::default(),
             entry_sealing: None,
         }
@@ -133,14 +133,14 @@ impl Client {
     }
 
     #[must_use]
-    pub fn with_full_routes(mut self, routes: FullRoutes) -> Self {
+    pub fn with_routes(mut self, routes: Routes) -> Self {
         self.routes = routes;
         self
     }
 
-    /// The Full-scope connections a Full call may dial.
+    /// The connection to each Server a targeted call goes to directly.
     #[must_use]
-    pub fn full_routes(&self) -> &FullRoutes {
+    pub fn routes(&self) -> &Routes {
         &self.routes
     }
 
@@ -151,7 +151,7 @@ impl Client {
 
     /// Whether this client reaches `machine` with Full scope: over SSH or the local
     /// socket, or over a Management connection dialled as a Device when `device` says one
-    /// is held. Only a client [`Self::with_full_routes`] built can.
+    /// is held. Only a client [`Self::with_routes`] built can.
     #[must_use]
     pub fn reaches_full(&self, machine: &MachineId, device: bool) -> bool {
         self.routes.reach(
@@ -196,19 +196,32 @@ impl Client {
         self.session.use_connector(connector);
     }
 
-    async fn full_client(&self, target: &MachineTarget) -> Result<Option<Self>, ConnectError> {
+    /// Whether `target` is the Machine this client's entry confirmed it reaches.
+    fn is_entry(&self, target: &MachineTarget) -> bool {
+        self.session
+            .entry()
+            .is_some_and(|id| id.as_str() == target.as_str())
+    }
+
+    /// The client a call to `target` goes out on: this one for no target or the entry,
+    /// else the held client of the route to that exact Machine ID, dialled on first use and
+    /// confirmed to describe itself as that ID. A target no route names, a name among them,
+    /// is refused before anything is sent: no Server carries a call for another.
+    async fn routed(&self, target: Option<&MachineTarget>) -> Result<Option<Self>, ConnectError> {
         self.session.ended()?;
-        if self.routes.is_empty()
-            || self
-                .session
-                .entry()
-                .is_some_and(|id| id.as_str() == target.as_str())
-        {
-            return Ok(None);
-        }
-        let Some(connection) = self.routes.to(target.as_str()) else {
+        let Some(target) = target.filter(|target| !self.is_entry(target)) else {
             return Ok(None);
         };
+        let Some((connection, held)) = self.routes.to(target.as_str()) else {
+            return Err(ConnectError::NoRoute {
+                target: target.as_str().to_owned(),
+            });
+        };
+        let mut held = held.lock().await;
+        if let Some(client) = held.as_ref() {
+            client.session.ended()?;
+            return Ok(Some(client.clone()));
+        }
         let mut client = Box::pin(connect_one(
             connection,
             self.session.source(),
@@ -219,6 +232,7 @@ impl Client {
         .await?;
         client.session.ending_with(&self.session);
         self.session.ended()?;
+        *held = Some(client.clone());
         Ok(Some(client))
     }
 
@@ -372,12 +386,9 @@ impl Client {
         self.session.entry_id().await
     }
 
-    /// Open the stream `Op` names, on the connection its scope routes to.
-    ///
-    /// A Full RPC with a target dials that target directly, as [`Self::send`] does for a
-    /// unary one; the rest go through the entry with the target named. `input` is the one
-    /// request of a server stream, or the whole feed of a client stream. A client stream
-    /// stops reading its feed once this client ends.
+    /// Open the stream `Op` names on `target`'s own connection, as [`Self::send`] does for
+    /// a unary call. `input` is the one request of a server stream, or the whole feed of a
+    /// client stream. A client stream stops reading its feed once this client ends.
     ///
     /// # Errors
     ///
@@ -387,25 +398,21 @@ impl Client {
         target: Option<&MachineTarget>,
         input: impl tokio_stream::Stream<Item = OpaquePayload> + Send + 'static,
     ) -> Result<Streaming<OpaquePayload>, TransportError> {
-        let direct = if Op::ENTRY_ONLY {
-            None
-        } else {
-            self.direct_client(Op::PATH, target)
-                .await
-                .map_err(TransportError::client_ended)?
-        };
-        let sent_to = if direct.is_some() { None } else { target };
+        let routed = self
+            .routed(target)
+            .await
+            .map_err(TransportError::client_ended)?;
         let input: std::pin::Pin<Box<dyn tokio_stream::Stream<Item = OpaquePayload> + Send>> =
             if Op::CLIENT_STREAM {
                 Box::pin(self.session.until_ended(input))
             } else {
                 Box::pin(input)
             };
-        let opened = direct
+        let opened = routed
             .as_ref()
             .unwrap_or(self)
             .session
-            .open(Op::PATH, Op::GZIP, target_request(input, sent_to))
+            .open(Op::PATH, Op::GZIP, tonic::Request::new(input))
             .await;
         match target {
             Some(target) => opened.map_err(|error| error.name_refusal(Op::PATH, target)),
@@ -503,36 +510,21 @@ impl Client {
             .map_err(ConnectError::Codec)
     }
 
-    /// The one attempt every unary call makes, answered by the daemon's own error when it
-    /// sent one. A Full RPC with a target goes straight to it; the rest enter by this
-    /// client's own channel with the target named.
+    /// The one attempt every unary call makes, on `target`'s own connection, answered by
+    /// the daemon's own error when it sent one.
     async fn send_path(
         &self,
         path: &'static str,
         payload: OpaquePayload,
         target: Option<&MachineTarget>,
     ) -> Result<ployz_core::RpcResponse, ConnectError> {
-        let direct = self.direct_client(path, target).await?;
-        let target = if direct.is_some() { None } else { target };
-        direct
+        self.routed(target)
+            .await?
             .as_ref()
             .unwrap_or(self)
             .session
             .answered_once(path, payload, target)
             .await
-    }
-
-    /// The client that dials `target` itself, when `path` is an RPC only a Full connection
-    /// may send and one is held for it.
-    async fn direct_client(
-        &self,
-        path: &str,
-        target: Option<&MachineTarget>,
-    ) -> Result<Option<Self>, ConnectError> {
-        match target {
-            Some(target) if dials_direct(path) => self.full_client(target).await,
-            _ => Ok(None),
-        }
     }
 
     /// List Docker Volumes on each Machine that invites an RPC.
@@ -1649,9 +1641,6 @@ pub trait StreamRpc {
     const PATH: &'static str;
     /// Whether the caller feeds many requests, not one.
     const CLIENT_STREAM: bool;
-    /// Whether the stream is submitted through the entry even where a Full connection to
-    /// its target is held: a Build's submission is one-shot.
-    const ENTRY_ONLY: bool = false;
     /// Whether the frames come gzip-compressed.
     const GZIP: bool = false;
 }
@@ -1659,13 +1648,11 @@ pub trait StreamRpc {
 impl StreamRpc for op::Build {
     const PATH: &'static str = op::Build::PATH;
     const CLIENT_STREAM: bool = true;
-    const ENTRY_ONLY: bool = true;
 }
 
 impl StreamRpc for op::BuildSource {
     const PATH: &'static str = op::BuildSource::PATH;
     const CLIENT_STREAM: bool = true;
-    const ENTRY_ONLY: bool = true;
 }
 
 impl StreamRpc for op::Exec {
@@ -1682,15 +1669,6 @@ impl StreamRpc for op::RuntimeChanges {
     const PATH: &'static str = op::RuntimeChanges::PATH;
     const CLIENT_STREAM: bool = false;
     const GZIP: bool = true;
-}
-
-/// Whether a call on `path` to a named target goes to that target itself when a Full
-/// connection reaches it: a Full route, or one a Machine refuses every Operator, such as
-/// a build. A call forwarded over the mesh arrives as an Operator's.
-pub fn dials_direct(path: &str) -> bool {
-    ployz_core::scope_of(path) == Some(ployz_core::ManagementScope::Full)
-        || ployz_core::capability_of(path)
-            .is_some_and(ployz_core::authority::coverage::needs_full_caller)
 }
 
 /// Leave on `machine`, then Forget its row through the entry unless it is the entry. Both
@@ -2054,6 +2032,9 @@ impl Client {
     }
 }
 
+#[cfg(test)]
+#[path = "cluster/direct_tests.rs"]
+mod direct_tests;
 #[cfg(test)]
 #[path = "cluster_tests.rs"]
 mod tests;

@@ -151,7 +151,7 @@ impl Repeat<'static> {
 }
 
 impl<'a> Repeat<'a> {
-    /// Send to `target`, through the entry.
+    /// Send to `target` over this client's own connection to it.
     #[must_use]
     pub const fn to<'b>(self, target: &'b MachineTarget) -> Repeat<'b> {
         self.toward(Some(target))
@@ -266,7 +266,7 @@ impl<'a> Once<'a> {
         }
     }
 
-    /// Send to `target`, through the entry.
+    /// Send to `target` over this client's own connection to it.
     #[must_use]
     pub const fn to<'b>(self, target: &'b MachineTarget) -> Once<'b> {
         self.toward(Some(target))
@@ -312,11 +312,11 @@ impl Client {
     /// Issue one unary RPC, as `call` says. The response type is derived from the RPC, so a
     /// request cannot be paired with the wrong response.
     ///
-    /// A call made once sends once. A read or keyed mutation redials the same connection and
-    /// sends again, up to three more times: transient transport drops (`Attempt`, tonic
-    /// `Unavailable` and `DeadlineExceeded`) retry, and so does a failure the entry's router
-    /// reported, on the channel it came back on. Domain `Remote` errors and other gRPC status
-    /// codes are not retried.
+    /// A call made once sends once. A read or keyed mutation redials the same connection to
+    /// the same Machine and sends again, up to three more times: transient transport drops
+    /// (`Attempt`, tonic `Unavailable` and `DeadlineExceeded`) retry. Domain `Remote` errors,
+    /// other gRPC status codes and a target with no route are not retried, and no retry
+    /// goes to another Server.
     ///
     /// # Errors
     ///
@@ -423,10 +423,8 @@ impl Client {
         }
     }
 
-    /// One attempt, after the redial it asks for. Only a deadline spent waiting on a confirmed
-    /// entry is evidence the target is silent; one spent reconnecting to the entry says nothing
-    /// about it. An entry that just reported the target silent on this channel counts as
-    /// confirmed, as one a redial checked does.
+    /// One attempt, after the redial it asks for: of the entry for a call to it, else of the
+    /// target's own route, which the attempt dials again under the same deadline.
     async fn attempt(
         &mut self,
         path: &'static str,
@@ -435,7 +433,9 @@ impl Client {
         redial: bool,
         limit: Limit,
     ) -> Result<RpcResponse, ConnectError> {
-        if redial {
+        if redial && let Some(target) = target.filter(|target| !self.is_entry(target)) {
+            self.routes.redial(target.as_str()).await;
+        } else if redial {
             match limit {
                 Limit::Unbounded => self.session.redial().await?,
                 Limit::Until(deadline, _) => {
@@ -475,11 +475,9 @@ impl Client {
     ) -> Result<RpcResponse, ConnectError> {
         let progress = match (wait.server, target) {
             (Some(server), _) => format!("Could not reach Server {server}"),
-            (None, Some(target)) => format!(
-                "Could not reach Server {} via {}",
-                target.as_str().escape_debug(),
-                self.connection()
-            ),
+            (None, Some(target)) => {
+                format!("Could not reach Server {}", target.as_str().escape_debug())
+            }
             (None, None) => format!("Could not reach {}", self.connection()),
         };
         let mut redial = false;

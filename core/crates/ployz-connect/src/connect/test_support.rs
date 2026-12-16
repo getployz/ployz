@@ -243,6 +243,36 @@ pub async fn confirming_channel() -> Channel {
     memory_channel(service, false).await.0
 }
 
+/// A channel to an in-memory daemon that confirms as Machine `id` and answers every other
+/// call with `rpc`.
+pub async fn machine_channel<F, Fut>(id: ployz_core::MachineId, rpc: F) -> Channel
+where
+    F: Fn(Request<OpaquePayload>) -> Fut + Clone + Send + Sync + 'static,
+    Fut: Future<Output = Result<Response<OpaquePayload>, Status>> + Send + 'static,
+{
+    use ployz_core::{RpcRequestBody, RpcResponse};
+    let described = move |request: Request<OpaquePayload>| {
+        let rpc = rpc.clone();
+        async move {
+            if let RpcRequestBody::DescribeContract(_) =
+                request.get_ref().decode_request().unwrap().body
+            {
+                let response = RpcResponse::from(ployz_core::ContractDescription {
+                    attest: None,
+                    machine_id: id,
+                    protocol_major: ployz_core::PROTOCOL_MAJOR,
+                    daemon_version: "fixture".into(),
+                    capabilities: Default::default(),
+                    sealing: None,
+                });
+                return Ok(Response::new(response.encode().unwrap()));
+            }
+            rpc(request).await
+        }
+    };
+    memory_channel(unary_service(described), false).await.0
+}
+
 /// How a scripted daemon tells a dial its Sealing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Answers {

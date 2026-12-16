@@ -9,7 +9,7 @@ use std::{fs, os::unix::fs::symlink, process::Command as StdCommand, time::Durat
 
 use super::*;
 use crate::context::SshDestination;
-use ployz_core::{ONE_TARGET_BINARY_HEADER, ONE_TARGET_HEADER, Rpc};
+use ployz_core::Rpc;
 use tokio::io::AsyncWriteExt;
 
 #[test]
@@ -94,23 +94,6 @@ async fn target_timeout_becomes_a_typed_partial_failure() {
 
     assert_eq!(error.code, RpcErrorCode::Unavailable);
     assert_eq!(error.message, "target Machine RPC timed out");
-}
-
-#[test]
-fn non_ascii_machine_targets_use_binary_metadata() {
-    let target = MachineTarget::parse("München edge").unwrap();
-    let request = target_request(ployz_core::OpaquePayload::new(Vec::new()), Some(&target));
-
-    assert!(request.metadata().get(ONE_TARGET_HEADER).is_none());
-    assert_eq!(
-        request
-            .metadata()
-            .get_bin(ONE_TARGET_BINARY_HEADER)
-            .unwrap()
-            .to_bytes()
-            .unwrap(),
-        target.as_str()
-    );
 }
 
 /// ssh takes an IPv6 host bare and its port from `-p`; scp still needs the brackets (#3437).
@@ -1183,8 +1166,10 @@ fn a_dropped_connection_keeps_the_network_reason_as_the_deepest_cause() {
     assert_eq!(error_chain::causes(&error), ["connection reset by peer"]);
 }
 
+const MACHINE_2: &str = "22222222222222222222222222222222";
+
 async fn prepare_volumes_answered_with(answer: Result<RpcError, tonic::Status>) -> RpcError {
-    let (client, server) = crate::connect::test_support::rpc_client(move |_| {
+    let (mut client, server) = crate::connect::test_support::rpc_client(move |_| {
         let answer = answer.clone();
         async move {
             let error = answer?;
@@ -1194,10 +1179,11 @@ async fn prepare_volumes_answered_with(answer: Result<RpcError, tonic::Status>) 
         }
     })
     .await;
+    client.enter_at(ployz_core::MachineId::parse(MACHINE_2).unwrap());
     let error = client
         .call_shared::<ployz_core::op::PrepareVolumes>(
             ployz_core::PrepareVolumesRequest { specs: Vec::new() },
-            Call::once().to(&MachineTarget::parse("machine-2").unwrap()),
+            Call::once().to(&MachineTarget::parse(MACHINE_2).unwrap()),
         )
         .await
         .map_err(crate::connect::rpc_error)
@@ -1212,7 +1198,7 @@ async fn a_bare_unimplemented_status_names_the_capability_and_the_target() {
     assert_eq!(error.code, RpcErrorCode::Unsupported);
     assert_eq!(
         error.details,
-        json!({ "capability": "ployz.storage.prepare.v1", "target": "machine-2" })
+        json!({ "capability": "ployz.storage.prepare.v1", "target": MACHINE_2 })
     );
 
     let tail = TransportError::from(tonic::Status::unimplemented("")).name_refusal(

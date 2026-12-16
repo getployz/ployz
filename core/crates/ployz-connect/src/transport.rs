@@ -24,9 +24,7 @@ use std::{
 };
 
 use hyper_util::rt::TokioIo;
-use ployz_core::{
-    CodecError, MachineId, MachineTarget, Retry, RpcError, RpcErrorCode, apply_one_target,
-};
+use ployz_core::{CodecError, MachineId, MachineTarget, Retry, RpcError, RpcErrorCode};
 use serde_json::{Value, json};
 use thiserror::Error;
 use tokio::{
@@ -818,6 +816,9 @@ pub fn rpc_error(error: ConnectError) -> RpcError {
         error @ (ConnectError::IdentityMismatch { .. } | ConnectError::ClusterMismatch { .. }) => {
             RpcError::unauthenticated(error.to_string()).unreached()
         }
+        ConnectError::NoRoute { ref target } => RpcError::unavailable(error.to_string())
+            .with_details(json!({ "target": target, "route": "none" }))
+            .unreached(),
         error @ (ConnectError::ClusterUnverified { .. }
         | ConnectError::PredatesSealing { .. }
         | ConnectError::ClientRefused
@@ -876,14 +877,6 @@ pub async fn apply_timeout<T>(
             }),
         None => future.await,
     }
-}
-
-pub fn target_request<T>(payload: T, target: Option<&MachineTarget>) -> tonic::Request<T> {
-    let mut request = tonic::Request::new(payload);
-    if let Some(target) = target {
-        apply_one_target(request.metadata_mut(), target);
-    }
-    request
 }
 
 /// How long a dial over `transport` may go unconfirmed before the next connection
@@ -1144,6 +1137,13 @@ pub enum ConnectError {
     Remote(#[source] RpcError),
     #[error("Machine RPC identity failed.")]
     Value(#[from] ployz_core::ValueError),
+    /// No connection of this client's own reaches `target` by its exact Machine ID. The call
+    /// went nowhere: no Server, the entry included, is asked to carry it.
+    #[error(
+        "Ployz holds no connection to Server {}, so it sent nothing there. Name the Server by its Machine ID and give a connection to it.",
+        target.escape_debug()
+    )]
+    NoRoute { target: String },
 }
 
 impl Coded for ConnectError {
@@ -1181,6 +1181,7 @@ impl Coded for ConnectError {
             | ConnectError::SshClientMissing
             | ConnectError::SshProbe { .. }
             | ConnectError::Path { .. }
+            | ConnectError::NoRoute { .. }
             | ConnectError::AllFailed { last: None, .. } => RpcErrorCode::Unavailable,
         }
     }
@@ -1357,7 +1358,8 @@ impl ConnectError {
             | Self::Config(_)
             | Self::Connection(_)
             | Self::Context(_)
-            | Self::Path { .. } => Facts {
+            | Self::Path { .. }
+            | Self::NoRoute { .. } => Facts {
                 unreached: true,
                 ..none
             },

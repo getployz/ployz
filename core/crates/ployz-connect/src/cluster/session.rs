@@ -25,7 +25,7 @@ use crate::{
     context::{Connection, ConnectionSource},
     transport::{
         CONNECT_CONFIRM_TIMEOUT, ConnectError, Connector, ExpectedCluster, TransportError,
-        apply_timeout, target_request,
+        apply_timeout,
     },
 };
 
@@ -298,6 +298,8 @@ impl Session {
         tokio_stream::StreamExt::take_while(input, move |_| refused.check().is_ok())
     }
 
+    /// Send `payload` on this Session's own channel. `target` only names the Machine in a
+    /// refusal: the request carries no target, so no daemon forwards it.
     pub(super) async fn answered_once(
         &self,
         path: &'static str,
@@ -311,7 +313,7 @@ impl Session {
         } else {
             payload
         };
-        let request = self.traced(target_request(payload, target));
+        let request = self.traced(tonic::Request::new(payload));
         let codec = ProstCodec::<OpaquePayload, OpaquePayload>::default();
         let response = if progress {
             let opened = grpc.server_streaming(request, PathAndQuery::from_static(path), codec);
