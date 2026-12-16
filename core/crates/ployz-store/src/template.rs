@@ -216,6 +216,7 @@ impl TemplateInput {
 }
 
 fn whole_match(pattern: &str) -> Result<regex::Regex, regex::Error> {
+    regex::Regex::new(pattern)?;
     regex::Regex::new(&format!("^(?:{pattern})$"))
 }
 
@@ -1581,8 +1582,8 @@ fn validate_input_rules(input: &TemplateInput) -> Result<(), RpcError> {
     {
         return invalid(format!("Input {key}: pattern doesn't compile: {err}"));
     }
-    if let Some(Value::String(default)) = &input.default {
-        input.check_text(default).map_err(|err| {
+    if let Some(default) = &input.default {
+        validate_input_value(input, default).map_err(|err| {
             error::invalid(
                 format!("Input {key}'s default breaks its rules: {}", err.message),
                 err.details,

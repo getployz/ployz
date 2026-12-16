@@ -17,6 +17,8 @@ describe("inputRuleError", () => {
     [{ format: "email" as const }, "admin@localhost", "email address"],
     [{ format: "email" as const }, "a b@example.com", "email address"],
     [{ pattern: "[a-z]+" }, "abc1", "must match [a-z]+"],
+    [{ pattern: "(?i)abc" }, "abc", "can't be checked here"],
+    [{ pattern: "a)|(?:b" }, "ax", "can't be checked here"],
   ])("refuses %j for %s", (rules, value, why) => {
     const error = inputRuleError(input(rules), value);
     expect(error).toContain(why);

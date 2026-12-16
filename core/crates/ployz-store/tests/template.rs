@@ -154,6 +154,8 @@ fn the_catalog_check_installs_a_template_with_a_keypair_s_public_key_and_require
         "inputs": [
             { "key": "EMAIL", "label": "Email", "kind": "string", "required": true, "format": "email" },
             { "key": "NAME", "label": "Name", "kind": "string", "required": true, "minLength": 12, "pattern": "[a-z]+" },
+            { "key": "SHORT_EMAIL", "label": "Email", "kind": "string", "required": true, "format": "email", "maxLength": 12 },
+            { "key": "CODE", "label": "Code", "kind": "string", "required": true, "pattern": "[0-9]{6}" },
             { "key": "PORT", "label": "Port", "kind": "number", "required": true, "min": 1024 },
             { "key": "MODE", "label": "Mode", "kind": "select", "required": true, "options": ["a", "b"] },
             { "key": "PASSWORD", "label": "Password", "kind": "secret", "required": true, "minLength": 16 },
@@ -161,7 +163,7 @@ fn the_catalog_check_installs_a_template_with_a_keypair_s_public_key_and_require
         "services": [
             service("relay", json!({
                 "RELAY_SECRET_KEY": { "value": r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}"# },
-                "ADMIN": { "value": "${{ inputs.EMAIL }} ${{ inputs.NAME }} ${{ inputs.PORT }} ${{ inputs.MODE }}" },
+                "ADMIN": { "value": "${{ inputs.EMAIL }} ${{ inputs.SHORT_EMAIL }} ${{ inputs.CODE }} ${{ inputs.NAME }} ${{ inputs.PORT }} ${{ inputs.MODE }}" },
                 "PASSWORD": { "value": "${{ inputs.PASSWORD }}" },
             })),
             service("web", json!({
@@ -1435,6 +1437,19 @@ fn input_rules_refuse_a_value_that_breaks_them_and_a_spec_whose_rules_cannot_hol
                 i.pattern = Some("(".to_owned());
             })),
             "pattern doesn't compile",
+        ),
+        (
+            rules(input(TemplateInputKind::String, |i| {
+                i.pattern = Some("a)|(?:b".to_owned());
+            })),
+            "pattern doesn't compile",
+        ),
+        (
+            rules(input(TemplateInputKind::String, |i| {
+                i.min_length = Some(3);
+                i.default = Some(json!(42));
+            })),
+            "default breaks its rules",
         ),
         (
             rules(input(TemplateInputKind::String, |i| {

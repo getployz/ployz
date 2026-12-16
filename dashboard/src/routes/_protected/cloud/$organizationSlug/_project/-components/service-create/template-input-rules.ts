@@ -11,14 +11,17 @@ export function inputRuleError(input: TemplateInput, text: string): string | nul
   if (input.format === "email" && !isEmail(text)) {
     return `${input.label} must be an email address.`;
   }
-  if (input.pattern !== undefined && wholeMatch(input.pattern)?.test(text) === false) {
-    return `${input.label} must match ${input.pattern}.`;
+  if (input.pattern !== undefined) {
+    const pattern = wholeMatch(input.pattern);
+    if (pattern === null) return `${input.label} can't be checked here. Install it with the CLI.`;
+    if (!pattern.test(text)) return `${input.label} must match ${input.pattern}.`;
   }
   return null;
 }
 
 function wholeMatch(pattern: string): RegExp | null {
   try {
+    new RegExp(pattern, "u");
     return new RegExp(`^(?:${pattern})$`, "u");
   } catch {
     return null;

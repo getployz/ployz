@@ -194,18 +194,24 @@ fn filled(input: &TemplateInput) -> Result<Value, String> {
             .map(|option| Value::String(option.clone()))
             .ok_or_else(|| format!("select input {} has no options", input.key)),
         TemplateInputKind::String | TemplateInputKind::Secret => {
-            let email = (input.format == Some(TemplateInputFormat::Email))
-                .then(|| "admin@example.com".to_owned());
-            email
+            let emails = (input.format == Some(TemplateInputFormat::Email))
+                .then_some(["admin@example.com", "a@b.co"])
                 .into_iter()
-                .chain(["ployz", "Ployz1", "12345"].map(|base| {
-                    let min = input.min_length.map_or(0, |min| min as usize);
-                    let max = input.max_length.map_or(usize::MAX, |max| max as usize);
-                    base.chars()
-                        .cycle()
-                        .take(min.max(base.len()).min(max))
-                        .collect()
-                }))
+                .flatten()
+                .map(str::to_owned);
+            let shortest = input.min_length.map_or(1, |min| min.max(1) as usize);
+            let longest = input
+                .max_length
+                .map_or(usize::MAX, |max| max as usize)
+                .min(shortest + 64);
+            let stems = ["ployz", "Ployz1", "0123456789"]
+                .into_iter()
+                .flat_map(|stem| {
+                    (shortest..=longest)
+                        .map(move |length| stem.chars().cycle().take(length).collect())
+                });
+            emails
+                .chain(stems)
                 .find(|text| input.check_text(text).is_ok())
                 .map(Value::String)
                 .ok_or_else(|| {
