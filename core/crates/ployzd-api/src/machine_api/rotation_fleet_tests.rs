@@ -140,7 +140,11 @@ impl Fleet {
         let members: Vec<_> = stores.iter().map(|(_, row)| row.clone()).collect();
         let machines = MachineView::fixed(ViewedMachines::new(members.clone(), Vec::new()));
         let mut nodes = Vec::new();
+        let device = ployz_core::DeviceKey::from(
+            ployz_core::authority::Signer::from_seed(&[7; 32]).public(),
+        );
         for (mut local, row) in stores {
+            local.approve_device(device).unwrap();
             local.set_assignments_for_test(members.clone());
             let owner = RecordOwner::spawn(local).unwrap();
             let (runtime, fake) = fake_runtime_with(FakeDocker {
@@ -152,6 +156,7 @@ impl Fleet {
             .await;
             let runtime = runtime.observing(owner.clone(), ployzd_core::storage::Plugin::default());
             let mut service = MachineService::new(owner)
+                .with_management_client(device.into())
                 .with_machines(machines.clone())
                 .with_optional_containers(Some(runtime.clone()));
             let readers = Arc::clone(&runtimes);
