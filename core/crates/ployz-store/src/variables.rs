@@ -13,11 +13,11 @@ use std::fmt;
 
 use ployz_core::config::{
     Characters, ClientSealedValue, CompiledEnvironmentIntent, CompiledNodeConfig, Generator,
-    Keypair, PlainText, ResolveVariablesInput, ResolveVariablesResult, ResolvedConfigFile,
-    ResolverValue, SavedServiceIntent, SavedVariableIntent, SavedVariableValue, SecretCiphertext,
-    ServiceEnvValue, ValueFingerprint, ValuePart, ValuePartOwner, VariableProducer, VariableValue,
-    is_deleted_owner, parse_variable_template, render_variable_parts, resolve_config_file,
-    resolve_variables,
+    InputRules, Keypair, PlainText, ResolveVariablesInput, ResolveVariablesResult,
+    ResolvedConfigFile, ResolverValue, SavedServiceIntent, SavedVariableIntent, SavedVariableValue,
+    SecretCiphertext, ServiceEnvValue, ValueFingerprint, ValuePart, ValuePartOwner,
+    VariableProducer, VariableValue, is_deleted_owner, parse_variable_template,
+    render_variable_parts, resolve_config_file, resolve_variables,
 };
 use ployz_core::{ConfigFileName, EnvPart, EnvValue, RpcError, SealedScope, ServiceName, Template};
 use ring::rand::{SecureRandom as _, SystemRandom};
@@ -88,7 +88,7 @@ enum Input {
     /// sealed one is stored already.
     GenerateSealed(Generator),
     GeneratePlain(Generator),
-    Asked(String),
+    Asked(String, InputRules),
 }
 
 /// A variable's value as reads show it: text with references by Service name,
@@ -230,12 +230,14 @@ pub(crate) fn set(
         {
             kept(current)
         }
-        (Some(Input::Asked(_)), Some(current))
+        (Some(Input::Asked(..)), Some(current))
             if matches!(current.value, VariableValue::Sealed { .. }) =>
         {
             kept(current)
         }
-        (Some(Input::Asked(input)), _) => (VariableValue::AwaitsInput { input }, None),
+        (Some(Input::Asked(input, rules)), _) => {
+            (VariableValue::AwaitsInput { input, rules }, None)
+        }
         (Some(Input::GenerateSealed(generator @ Generator::Keypair(_))), _) => {
             (VariableValue::Pending { generator }, None)
         }
@@ -1014,7 +1016,7 @@ pub(crate) fn new_generated_secret(
                 | Input::Seal(_)
                 | Input::ClientSealed(..)
                 | Input::GeneratePlain(_)
-                | Input::Asked(_),
+                | Input::Asked(..),
             )
             | None,
             _,
@@ -1059,7 +1061,7 @@ pub(crate) fn new_secret(key: &VariableKey, value: &Value) -> Result<Option<NewS
                 | Input::ClientSealed(..)
                 | Input::GenerateSealed(_)
                 | Input::GeneratePlain(_)
-                | Input::Asked(_),
+                | Input::Asked(..),
             )
             | None,
             _,
@@ -1111,10 +1113,22 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
         },
         Value::Object(fields) if fields.len() == 1 => match fields.get("secret") {
             Some(Value::Bool(_)) => Ok(Input::Keep),
-            Some(Value::Object(asked)) if asked.len() == 1 && asked.contains_key("awaitInput") => {
+            Some(Value::Object(asked))
+                if asked.contains_key("awaitInput")
+                    && asked
+                        .keys()
+                        .all(|field| field == "awaitInput" || field == "rules") =>
+            {
+                let rules = match asked.get("rules") {
+                    None => InputRules::default(),
+                    Some(rules) => serde_json::from_value::<InputRules>(rules.clone())
+                        .ok()
+                        .filter(|rules| rules.can_hold().is_ok())
+                        .ok_or_else(|| invalid(key, "awaitInput's rules don't parse"))?,
+                };
                 match asked.get("awaitInput") {
                     Some(Value::String(input)) if input_name(input) => {
-                        Ok(Input::Asked(input.clone()))
+                        Ok(Input::Asked(input.clone(), rules))
                     }
                     _ => Err(invalid(key, "awaitInput takes the template input's name")),
                 }

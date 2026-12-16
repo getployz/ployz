@@ -2301,9 +2301,7 @@ fn keep_sealed(
                         | VariableValue::Pending { generator } => VariableValue::Pending {
                             generator: generator.clone(),
                         },
-                        VariableValue::AwaitsInput { input } => VariableValue::AwaitsInput {
-                            input: input.clone(),
-                        },
+                        awaiting @ VariableValue::AwaitsInput { .. } => awaiting.clone(),
                         VariableValue::Plain { .. }
                         | VariableValue::Generated { .. }
                         | VariableValue::Arriving { .. }

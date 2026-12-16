@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { TemplateInput } from "@ployz/sdk";
-import { inputRuleError } from "./template-input-rules";
-
-const input = (rules: Partial<TemplateInput>): TemplateInput => ({
-  key: "ADMIN",
-  label: "Admin",
-  kind: "secret",
-  required: true,
-  ...rules,
-});
+import type { InputRules } from "@ployz/sdk";
+import { inputRuleError } from "./input-rules";
 
 describe("inputRuleError", () => {
   it.each([
@@ -20,7 +12,7 @@ describe("inputRuleError", () => {
     [{ pattern: "(?i)abc" }, "abc", "can't be checked here"],
     [{ pattern: "a)|(?:b" }, "ax", "can't be checked here"],
   ])("refuses %j for %s", (rules, value, why) => {
-    const error = inputRuleError(input(rules), value);
+    const error = inputRuleError("Admin", rules satisfies InputRules, value);
     expect(error).toContain(why);
     expect(error).not.toContain(value);
   });
@@ -30,6 +22,6 @@ describe("inputRuleError", () => {
     [{ format: "email" as const }, "admin@example.com"],
     [{ pattern: "[a-z]+" }, "abc"],
   ])("accepts %j for %s", (rules, value) => {
-    expect(inputRuleError(input(rules), value)).toBeNull();
+    expect(inputRuleError("Admin", rules satisfies InputRules, value)).toBeNull();
   });
 });

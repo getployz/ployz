@@ -16,4 +16,11 @@ describe("typedSecrets", () => {
     typedSecrets.forget("env", "gitea", "ADMIN_PASSWORD");
     expect(typedSecrets.get("env", "gitea", "ADMIN_PASSWORD")).toBeUndefined();
   });
+
+  it("waits for a value that keeps the input's rules", () => {
+    const awaiting = [{ service: "web", key: "ADMIN_PASSWORD", input: "install:ADMIN_PASSWORD", rules: { minLength: 12 } }];
+    expect(typedSecrets.ready(awaiting, new Map())).toBe(false);
+    expect(typedSecrets.ready(awaiting, new Map([["install:ADMIN_PASSWORD", "short"]]))).toBe(false);
+    expect(typedSecrets.ready(awaiting, new Map([["install:ADMIN_PASSWORD", "long-enough-pass"]]))).toBe(true);
+  });
 });

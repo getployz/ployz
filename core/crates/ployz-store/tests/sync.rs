@@ -412,7 +412,8 @@ fn a_sync_stays_within_its_project() {
 fn a_copy_and_a_sync_still_need_one_answer_for_a_shared_template_input() {
     let (store, who) = shop(false);
     let input = "install-1:ADMIN_PASSWORD";
-    let awaiting = json!({ "secret": { "awaitInput": input } });
+    let rules = json!({ "minLength": 12, "format": "email" });
+    let awaiting = json!({ "secret": { "awaitInput": input, "rules": rules } });
     set(
         &store,
         &who,
@@ -440,6 +441,7 @@ fn a_copy_and_a_sync_still_need_one_answer_for_a_shared_template_input() {
         assert_eq!(pending.len(), 2);
         for item in pending {
             assert_eq!(item["input"], input);
+            assert_eq!(item["rules"], rules);
         }
     }
 }
