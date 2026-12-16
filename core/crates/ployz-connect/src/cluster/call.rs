@@ -388,12 +388,10 @@ impl Client {
                 Err(error) => error,
             };
             if error.timed_out() {
-                return Err(match error {
-                    ConnectError::Rpc(timeout) if replied => {
-                        ConnectError::Rpc(timeout.after_a_reply())
-                    }
-                    error => error,
-                });
+                if replied && let ConnectError::Rpc(timeout) = error {
+                    return Err(ConnectError::Rpc(timeout.after_a_reply()));
+                }
+                return Err(error);
             }
             if error.retry() != Retry::Now {
                 return Err(keep_lost_call(lost, error));
