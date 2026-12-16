@@ -1214,7 +1214,7 @@ fn tail_logs_wire_names_one_target_and_retires_the_split_commands() {
     );
     for target in [
         json!({ "machine": "journald" }),
-        json!({ "machine": "corrosion" }),
+        json!({ "machine": "waypost" }),
         json!({ "container": "not-a-container-id" }),
         json!({ "volume": container_id }),
         json!({ "container": container_id, "machine": "ployz" }),

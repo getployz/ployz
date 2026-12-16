@@ -354,8 +354,8 @@ pub enum HeldIngress<'snapshot> {
 /// ([`crate::connect::target_read_timeout`]) is an observation gap a Deploy goes on
 /// without, whatever its membership reads: Suspect, undialed while its daemon is stopped
 /// (#3396), behind a path dropping large packets (#3510), or Up with a daemon that took
-/// the call and never replied, as a frozen one does while its Corrosion keeps it Up. A
-/// Machine that answers within the deadline, even with an error, is no gap.
+/// the call and never replied. A Machine that answers within the deadline, even with an
+/// error, is no gap.
 #[must_use]
 pub fn listing_gap(error: &RpcError) -> bool {
     error.target_unanswered()

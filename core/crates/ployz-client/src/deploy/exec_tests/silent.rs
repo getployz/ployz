@@ -622,8 +622,7 @@ fn names_the_second(error: &RpcError) {
     );
 }
 
-/// A frozen daemon takes the call and never replies while its Corrosion keeps it Up, so
-/// membership never explains its silence: the read's deadline does.
+/// A read must time out even when membership still reports the silent Machine as Up.
 #[tokio::test(start_paused = true)]
 async fn an_up_machine_that_never_lists_does_not_stop_a_run_on_a_live_one() {
     let ensured = std::sync::Arc::default();

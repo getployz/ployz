@@ -671,9 +671,7 @@ impl FakeMachine for JoinDaemon {
             ));
         }
         if consume_transient_failure(&self.inner.startup_inspect_failures) {
-            return Err(Status::unavailable(
-                "first startup is still pulling Corrosion",
-            ));
+            return Err(Status::unavailable("first startup is still in progress"));
         }
         let targeted = request
             .metadata()

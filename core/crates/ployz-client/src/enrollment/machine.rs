@@ -463,7 +463,7 @@ fn unconfirmed_removal(departing: &MachineDetails, reason: &str) -> String {
 #[must_use]
 pub fn readiness_timeout_message(message: &str) -> String {
     format!(
-        "{message}; check `journalctl -u ployz`, which names what the daemon is stuck on, such as an image registry this Server can't reach (a first Corrosion image pull can also take several minutes); if it shows ployzd `refusing to` change a network, follow the safe recovery that line ends with"
+        "{message}. Check `journalctl -u ployz` on the Server for the cause. If ployzd refuses to change a network, follow the recovery instructions in that log entry."
     )
 }
 
@@ -584,7 +584,7 @@ mod tests {
         assert!(message.contains("still joining"), "{message}");
         assert!(message.contains("UDP 7575"), "{message}");
         assert!(message.contains("UDP 51820"), "{message}");
-        assert!(!message.contains("Corrosion"), "{message}");
+        assert!(!message.contains("journalctl"), "{message}");
     }
 
     #[test]

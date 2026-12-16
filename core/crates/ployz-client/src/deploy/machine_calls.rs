@@ -216,7 +216,7 @@ pub trait CopyLifecycle: Session {
         answer_of(&read, 0)
     }
     /// Best-effort parallel push of fresher Container observations to live Ingress Proxy
-    /// Machines so Caddy reloads without waiting for Corrosion gossip.
+    /// Machines to prompt a Caddy reload.
     async fn push_route_hints(&self, proxies: &[MachineId], observations: &[ContainerObservation]);
 }
 
