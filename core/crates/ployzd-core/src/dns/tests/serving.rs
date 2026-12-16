@@ -3,6 +3,7 @@
 
 use std::{
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+    os::fd::{AsFd, OwnedFd},
     path::Path,
     time::Duration,
 };
@@ -23,7 +24,7 @@ use super::{addresses_of, binding, observation, running, unfiltered_table};
 use crate::{
     dns::{
         forward::{Handler, Upstreams, served_at},
-        process::{Follower, bind, serve_on},
+        process::{Follower, adopt, bind, serve_on},
         projection::Answers,
         publication::{Admission, Binding, Publication, PublicationFile, Refused, Table},
         service::DnsService,
@@ -39,6 +40,8 @@ pub(crate) struct Helper {
     server: Server<Handler>,
     answers: Answers,
     follower: Follower,
+    /// What systemd's fd store would hold: copies of the pair it serves on.
+    stored: Vec<(String, OwnedFd)>,
 }
 
 impl Helper {
@@ -55,6 +58,24 @@ impl Helper {
 
     fn start_for(listen: SocketAddrV4, run_dir: &Path, binding: Binding) -> Self {
         let (udp, tcp) = bind(listen).unwrap();
+        Self::on(udp, tcp, run_dir, binding)
+    }
+
+    /// The next process, started with what the previous one stored.
+    fn adopting(stored: Vec<(String, OwnedFd)>, listen: SocketAddrV4, run_dir: &Path) -> Self {
+        let (kept, stale) = adopt(stored, listen);
+        assert!(stale.is_empty());
+        let (udp, tcp) = kept.expect("the stored pair");
+        Self::on(udp, tcp, run_dir, binding())
+    }
+
+    fn on(
+        udp: std::net::UdpSocket,
+        tcp: std::net::TcpListener,
+        run_dir: &Path,
+        binding: Binding,
+    ) -> Self {
+        let stored = stored(&udp, &tcp);
         let answers = Answers::unloaded(binding.subnet.into());
         let mut follower = Follower::new(run_dir, binding, &answers);
         follower.check(&answers);
@@ -63,6 +84,7 @@ impl Helper {
             server,
             answers,
             follower,
+            stored,
         }
     }
 
@@ -70,9 +92,22 @@ impl Helper {
         self.follower.check(&self.answers);
     }
 
-    pub(crate) async fn stop(mut self) {
-        self.server.shutdown_gracefully().await.unwrap();
+    pub(crate) async fn stop(self) {
+        self.restart().await;
     }
+
+    /// Stop, handing on what the store holds.
+    async fn restart(mut self) -> Vec<(String, OwnedFd)> {
+        self.server.shutdown_gracefully().await.unwrap();
+        self.stored
+    }
+}
+
+fn stored(udp: &std::net::UdpSocket, tcp: &std::net::TcpListener) -> Vec<(String, OwnedFd)> {
+    vec![
+        ("udp".to_owned(), udp.as_fd().try_clone_to_owned().unwrap()),
+        ("tcp".to_owned(), tcp.as_fd().try_clone_to_owned().unwrap()),
+    ]
 }
 
 fn api_table() -> Table {
@@ -480,5 +515,99 @@ fn other_binding() -> Binding {
     Binding {
         machine: MachineId::parse("f".repeat(32)).unwrap(),
         subnet: "10.210.9.0/24".parse().unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn a_query_sent_while_the_helper_restarts_is_answered_by_the_next_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let run_dir = dir.path();
+    let listen = free_loopback();
+    let publisher = daemon(run_dir, listen);
+    publisher.converge(Some(binding())).await.unwrap();
+    publisher.publish_table(binding(), api_table()).unwrap();
+    let mut helper = Helper::start(listen, run_dir);
+    helper.poll();
+    assert!(publisher.confirmed().await);
+
+    let stored = helper.restart().await;
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let mut query = Message::query();
+    query.add_query(WireQuery::query(
+        Name::from_ascii(API).unwrap(),
+        RecordType::A,
+    ));
+    client
+        .send_to(&query.to_vec().unwrap(), SocketAddr::V4(listen))
+        .await
+        .unwrap();
+    let helper = Helper::adopting(stored, listen, run_dir);
+    let mut buf = [0u8; 4096];
+    let (len, _) = tokio::time::timeout(Duration::from_secs(2), client.recv_from(&mut buf))
+        .await
+        .expect("an answer to the query sent during the restart")
+        .expect("no port-unreachable during the restart");
+    let answer = Message::from_vec(buf.get(..len).unwrap()).unwrap();
+    assert_eq!(
+        addresses_of(answer.answers),
+        vec![Ipv4Addr::new(10, 210, 1, 2)]
+    );
+    helper.stop().await;
+}
+
+#[test]
+fn a_helper_adopts_only_one_stored_pair_bound_where_it_listens() {
+    let listen = free_loopback();
+    let (udp, tcp) = bind(listen).unwrap();
+    let elsewhere = free_loopback();
+    let (old_udp, old_tcp) = bind(elsewhere).unwrap();
+    let pair = || stored(&udp, &tcp);
+    let named = |name: &str, fd: OwnedFd| (name.to_owned(), fd);
+    let cases: Vec<(&str, Vec<(String, OwnedFd)>, bool, Vec<&str>)> = vec![
+        ("the pair, names ignored", pair(), true, vec![]),
+        (
+            "an earlier subnet's pair",
+            stored(&old_udp, &old_tcp),
+            false,
+            vec!["udp", "tcp"],
+        ),
+        (
+            "a half pair",
+            pair().into_iter().take(1).collect(),
+            false,
+            vec!["udp"],
+        ),
+        (
+            "duplicates",
+            pair()
+                .into_iter()
+                .chain(
+                    stored(&udp, &tcp)
+                        .into_iter()
+                        .map(|(name, fd)| named(&format!("{name}-again"), fd)),
+                )
+                .collect(),
+            true,
+            vec!["udp-again", "tcp-again"],
+        ),
+        (
+            "an old pair beside the right one",
+            stored(&old_udp, &old_tcp)
+                .into_iter()
+                .map(|(name, fd)| named(&format!("old-{name}"), fd))
+                .chain(pair())
+                .collect(),
+            true,
+            vec!["old-udp", "old-tcp"],
+        ),
+    ];
+    for (case, inherited, adopted, expected_stale) in cases {
+        let (kept, stale) = adopt(inherited, listen);
+        assert_eq!(kept.is_some(), adopted, "{case}");
+        if let Some((udp, tcp)) = kept {
+            assert_eq!(udp.local_addr().unwrap(), SocketAddr::V4(listen), "{case}");
+            assert_eq!(tcp.local_addr().unwrap(), SocketAddr::V4(listen), "{case}");
+        }
+        assert_eq!(stale, expected_stale, "{case}");
     }
 }

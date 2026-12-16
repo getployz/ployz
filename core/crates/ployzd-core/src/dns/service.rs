@@ -313,9 +313,9 @@ impl DnsService {
     }
 }
 
-/// `FileDescriptorStoreMax` stays at the value earlier units set, though nothing is
-/// stored: systemd 255 aborts when a reload lowers it under a running unit
-/// (systemd/systemd#35288).
+/// `FileDescriptorStoreMax` holds the helper's port 53 pair across restarts; a
+/// stop, reset included, flushes it. systemd 255 aborts when a reload lowers it
+/// under a running unit (systemd/systemd#35288).
 fn unit_text(
     exe: &Path,
     socket: &Path,

@@ -3,7 +3,8 @@
 
 use std::{
     io,
-    net::{SocketAddr, SocketAddrV4},
+    net::{SocketAddr, SocketAddrV4, TcpListener, UdpSocket},
+    os::fd::{AsFd, OwnedFd},
     path::Path,
     time::Duration,
 };
@@ -30,6 +31,8 @@ const TCP_RESPONSE_BUFFER: usize = 32;
 ///
 /// Before any publication for `binding` loads, internal names answer SERVFAIL and
 /// other names still forward. An absent or unreadable file keeps the answers served.
+/// Under systemd the sockets outlive the process in the unit's fd store, so a
+/// restart queues queries rather than refusing them.
 ///
 /// # Errors
 ///
@@ -42,22 +45,32 @@ pub async fn serve(run_dir: &Path, binding: Binding, upstreams: &[SocketAddr]) -
     let mut follower = Follower::new(run_dir, binding, &answers);
     follower.check(&answers);
     let listen = binding.listen();
-    let (udp, tcp) = loop {
-        match bind(listen) {
-            Ok(bound) => break bound,
-            Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
-                status(&format!("waiting for {listen}"));
+    let (udp, tcp) = match kept_for(listen) {
+        Some(kept) => kept,
+        None => loop {
+            match bind(listen) {
+                Ok(bound) => break bound,
+                Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+                    status(&format!("waiting for {listen}"));
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
-        }
-        tokio::select! {
-            () = tokio::time::sleep(BIND_RETRY) => {}
-            _ = interrupt.recv() => return Ok(()),
-            _ = terminate.recv() => return Ok(()),
-        }
+            tokio::select! {
+                () = tokio::time::sleep(BIND_RETRY) => {}
+                _ = interrupt.recv() => return Ok(()),
+                _ = terminate.recv() => return Ok(()),
+            }
+        },
     };
+    keep(&udp, &tcp, listen);
     let upstreams = Upstreams::of(upstreams, Path::new("/etc/resolv.conf"), *listen.ip());
-    let mut server = serve_on(udp, tcp, answers.clone(), upstreams.clone())?;
+    // The server gets copies, so its sockets closing at exit never closes the port.
+    let mut server = serve_on(
+        udp.try_clone()?,
+        tcp.try_clone()?,
+        answers.clone(),
+        upstreams.clone(),
+    )?;
     if let Err(error) = sd_notify::notify(&[NotifyState::Ready]) {
         eprintln!("Internal DNS could not notify systemd: {error}");
     }
@@ -84,8 +97,8 @@ pub async fn serve(run_dir: &Path, binding: Binding, upstreams: &[SocketAddr]) -
 
 /// A server answering from `answers` on already bound sockets.
 pub(super) fn serve_on(
-    udp: std::net::UdpSocket,
-    tcp: std::net::TcpListener,
+    udp: UdpSocket,
+    tcp: TcpListener,
     answers: Answers,
     upstreams: Upstreams,
 ) -> io::Result<Server<Handler>> {
@@ -102,9 +115,7 @@ pub(super) fn serve_on(
 /// Bind `listen` for UDP and TCP with `IP_FREEBIND`, so the bind succeeds before
 /// the bridge that owns the gateway address exists. Neither socket uses
 /// `SO_REUSEPORT`, so a second helper fails with `EADDRINUSE`.
-pub(super) fn bind(
-    listen: SocketAddrV4,
-) -> io::Result<(std::net::UdpSocket, std::net::TcpListener)> {
+pub(super) fn bind(listen: SocketAddrV4) -> io::Result<(UdpSocket, TcpListener)> {
     let udp = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
     udp.set_freebind_v4(true)?;
     udp.set_nonblocking(true)?;
@@ -120,6 +131,98 @@ pub(super) fn bind(
     tcp.bind(&SockAddr::from(listen))?;
     tcp.listen(TCP_BACKLOG)?;
     Ok((udp.into(), tcp.into()))
+}
+
+/// The pair systemd's fd store kept for `listen` across a restart, so queries sent
+/// while no helper runs wait in the socket instead of meeting port-unreachable.
+/// Every other stored socket, an earlier subnet's pair included, leaves the store.
+/// Without systemd nothing was passed and nothing is kept.
+fn kept_for(listen: SocketAddrV4) -> Option<(UdpSocket, TcpListener)> {
+    let names: Vec<String> = std::env::var("LISTEN_FDNAMES")
+        .map(|names| names.split(':').map(str::to_owned).collect())
+        .unwrap_or_default();
+    // listenfd adopts the raw fds; this crate forbids `unsafe`.
+    let mut passed = listenfd::ListenFd::from_env();
+    let mut inherited = Vec::new();
+    let mut stale = Vec::new();
+    for index in 0..passed.len() {
+        let name = names.get(index).cloned().unwrap_or_default();
+        let fd = match passed.take_udp_socket(index) {
+            Ok(udp) => udp.map(OwnedFd::from),
+            Err(_) => passed
+                .take_tcp_listener(index)
+                .ok()
+                .flatten()
+                .map(OwnedFd::from),
+        };
+        match fd {
+            Some(fd) => inherited.push((name, fd)),
+            None => stale.push(name),
+        }
+    }
+    let (kept, unmatched) = adopt(inherited, listen);
+    stale.extend(unmatched);
+    for name in stale.iter().filter(|name| !name.is_empty()) {
+        if let Err(error) =
+            sd_notify::notify(&[NotifyState::FdStoreRemove, NotifyState::FdName(name)])
+        {
+            eprintln!("Internal DNS could not drop the stored socket {name}: {error}");
+        }
+    }
+    if kept.is_some() {
+        status(&format!("kept listening on {listen} across a restart"));
+    }
+    kept
+}
+
+/// One UDP socket and one TCP listener bound to `listen`, judged by the kernel
+/// rather than by name, and the names of every other fd.
+pub(super) fn adopt(
+    inherited: Vec<(String, OwnedFd)>,
+    listen: SocketAddrV4,
+) -> (Option<(UdpSocket, TcpListener)>, Vec<String>) {
+    let mut udp = None;
+    let mut tcp = None;
+    let mut stale = Vec::new();
+    for (name, fd) in inherited {
+        let socket = Socket::from(fd);
+        let slot = match socket.r#type() {
+            Ok(Type::DGRAM) => &mut udp,
+            Ok(Type::STREAM) => &mut tcp,
+            _ => {
+                stale.push(name);
+                continue;
+            }
+        };
+        let here = socket.local_addr().ok().and_then(|addr| addr.as_socket())
+            == Some(SocketAddr::V4(listen));
+        if here && slot.is_none() {
+            *slot = Some((name, socket));
+        } else {
+            stale.push(name);
+        }
+    }
+    match (udp, tcp) {
+        (Some((_, udp)), Some((_, tcp))) => (Some((udp.into(), tcp.into())), stale),
+        (udp, tcp) => {
+            stale.extend(udp.into_iter().chain(tcp).map(|(name, _)| name));
+            (None, stale)
+        }
+    }
+}
+
+/// Park copies of the pair in systemd's fd store, after any stale entry left it,
+/// so the next helper adopts them. systemd ignores a copy of an fd it holds.
+fn keep(udp: &UdpSocket, tcp: &TcpListener, listen: SocketAddrV4) {
+    let suffix = format!("{}-{}", listen.ip(), listen.port());
+    for (kind, fd) in [("udp", udp.as_fd()), ("tcp", tcp.as_fd())] {
+        let name = format!("{kind}-{suffix}");
+        if let Err(error) =
+            sd_notify::notify_with_fds(&[NotifyState::FdStore, NotifyState::FdName(&name)], &[fd])
+        {
+            eprintln!("Internal DNS could not keep {name} across a restart: {error}");
+        }
+    }
 }
 
 /// Loads each new publication for one binding into the answers.

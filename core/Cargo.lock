@@ -5135,6 +5135,7 @@ dependencies = [
  "hyper-util",
  "ipnet",
  "iroh",
+ "listenfd",
  "nix 0.29.0",
  "object_store",
  "opentelemetry",
