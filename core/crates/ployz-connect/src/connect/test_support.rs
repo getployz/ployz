@@ -212,6 +212,150 @@ where
     connected_client(service, true).await
 }
 
+/// In-memory daemons a fleet client dials, each on its own channel by the Machine ID its
+/// connection names. A connection that names no Machine is the entry's.
+struct Fleet {
+    entry: Channel,
+    channels: std::collections::BTreeMap<ployz_core::MachineId, Channel>,
+}
+
+#[tonic::async_trait]
+impl Connector for Fleet {
+    async fn connect(&self, connection: &Connection) -> Result<Channel, ConnectError> {
+        let Some(machine) = connection.machine_id() else {
+            return Ok(self.entry.clone());
+        };
+        self.channels.get(machine).cloned().ok_or_else(|| {
+            ConnectError::Io(std::io::Error::new(
+                std::io::ErrorKind::ConnectionRefused,
+                format!("{machine} refused the connection"),
+            ))
+        })
+    }
+
+    async fn dial_proxy(
+        &self,
+        _: &Connection,
+        _: &str,
+        _: &str,
+    ) -> Result<BoxProxyStream, ConnectError> {
+        unreachable!("this fleet opens no proxy")
+    }
+}
+
+fn contract(machine_id: ployz_core::MachineId) -> ployz_core::RpcResponse {
+    ployz_core::RpcResponse::from(ployz_core::ContractDescription {
+        attest: None,
+        machine_id,
+        protocol_major: ployz_core::PROTOCOL_MAJOR,
+        daemon_version: "fixture".into(),
+        capabilities: Default::default(),
+        sealing: None,
+    })
+}
+
+/// A client entering at `machines[0]` over `entry` and holding a route to each other
+/// Machine, every one an in-memory daemon on its own connection. Each confirms as its own
+/// ID and answers every other call with `unary`, told which Machine it is; nothing
+/// carries a call for another. Unary calls only: see [`fleet_routes`].
+pub async fn fleet_client<U, UFut>(
+    entry: Connection,
+    machines: &[ployz_core::MachineId],
+    unary: U,
+) -> Client
+where
+    U: Fn(ployz_core::MachineId, Request<OpaquePayload>) -> UFut + Clone + Send + Sync + 'static,
+    UFut: Future<Output = Result<Response<OpaquePayload>, Status>> + Send + 'static,
+{
+    fleet_routes(
+        entry,
+        machines,
+        &[],
+        unary,
+        &[],
+        |_, _: Request<tonic::Streaming<OpaquePayload>>| async {
+            Err::<Response<futures_util::stream::Empty<Result<OpaquePayload, Status>>>, _>(
+                Status::unimplemented("this fleet serves no stream"),
+            )
+        },
+    )
+    .await
+}
+
+/// [`fleet_client`] whose daemons answer the calls on `streams` with `stream`, and which
+/// also holds a route to each of `undialable`, whose dial is refused.
+pub async fn fleet_routes<U, UFut, F, Fut, S>(
+    entry: Connection,
+    machines: &[ployz_core::MachineId],
+    undialable: &[ployz_core::MachineId],
+    unary: U,
+    streams: &'static [&'static str],
+    stream: F,
+) -> Client
+where
+    U: Fn(ployz_core::MachineId, Request<OpaquePayload>) -> UFut + Clone + Send + Sync + 'static,
+    UFut: Future<Output = Result<Response<OpaquePayload>, Status>> + Send + 'static,
+    F: Fn(ployz_core::MachineId, Request<tonic::Streaming<OpaquePayload>>) -> Fut
+        + Clone
+        + Send
+        + Sync
+        + 'static,
+    Fut: Future<Output = Result<Response<S>, Status>> + Send + 'static,
+    S: Stream<Item = Result<OpaquePayload, Status>> + Send + 'static,
+{
+    let mut channels = std::collections::BTreeMap::new();
+    for &machine in machines {
+        let unary = unary.clone();
+        let unary = tower::service_fn(move |request: Request<OpaquePayload>| {
+            let unary = unary.clone();
+            async move {
+                if let ployz_core::RpcRequestBody::DescribeContract(_) =
+                    request.get_ref().decode_request().unwrap().body
+                {
+                    return Ok(Response::new(contract(machine).encode().unwrap()));
+                }
+                unary(machine, request).await
+            }
+        });
+        let stream = stream.clone();
+        let stream = tower::service_fn(move |request| stream(machine, request));
+        let service = tower::service_fn(move |request: http::Request<tonic::body::Body>| {
+            let (unary, stream) = (unary.clone(), stream.clone());
+            async move {
+                let mut grpc = tonic::server::Grpc::new(ProstCodec::default());
+                Ok::<_, Infallible>(if streams.contains(&request.uri().path()) {
+                    grpc.streaming(stream, request).await
+                } else {
+                    grpc.unary(unary, request).await
+                })
+            }
+        });
+        channels.insert(machine, memory_channel(service, false).await.0);
+    }
+    let entry_id = machines[0];
+    let routes = machines[1..]
+        .iter()
+        .chain(undialable)
+        .map(|machine| {
+            Connection::tcp(std::net::SocketAddr::from(([127, 0, 0, 1], 1)))
+                .with_machine_id(*machine)
+        })
+        .collect();
+    let fleet = Fleet {
+        entry: channels[&entry_id].clone(),
+        channels,
+    };
+    let mut client = Client::new(
+        fleet.entry.clone(),
+        entry,
+        ConnectionSource::Direct,
+        Arc::new(fleet),
+    )
+    .with_routes(crate::cluster::Routes::chosen(routes, false));
+    client.enter_at(entry_id);
+    client
+}
+
 /// A channel to an in-memory daemon that answers only its own confirmation.
 pub async fn confirming_channel() -> Channel {
     use ployz_core::{RpcRequestBody, RpcResponse};
@@ -250,22 +394,13 @@ where
     F: Fn(Request<OpaquePayload>) -> Fut + Clone + Send + Sync + 'static,
     Fut: Future<Output = Result<Response<OpaquePayload>, Status>> + Send + 'static,
 {
-    use ployz_core::{RpcRequestBody, RpcResponse};
     let described = move |request: Request<OpaquePayload>| {
         let rpc = rpc.clone();
         async move {
-            if let RpcRequestBody::DescribeContract(_) =
+            if let ployz_core::RpcRequestBody::DescribeContract(_) =
                 request.get_ref().decode_request().unwrap().body
             {
-                let response = RpcResponse::from(ployz_core::ContractDescription {
-                    attest: None,
-                    machine_id: id,
-                    protocol_major: ployz_core::PROTOCOL_MAJOR,
-                    daemon_version: "fixture".into(),
-                    capabilities: Default::default(),
-                    sealing: None,
-                });
-                return Ok(Response::new(response.encode().unwrap()));
+                return Ok(Response::new(contract(id).encode().unwrap()));
             }
             rpc(request).await
         }

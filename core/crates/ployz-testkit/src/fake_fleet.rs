@@ -340,6 +340,21 @@ impl FakeFleet {
         let id = self.shared.lock()?.machine(name)?.id;
         Ok(self.shared.socket_path(id))
     }
+
+    /// Every Machine's ID with the socket it answers on while online: the connection a
+    /// client holds to call that Machine directly.
+    ///
+    /// # Errors
+    /// Returns an error when the state lock is poisoned.
+    pub fn sockets(&self) -> Result<Vec<(MachineId, PathBuf)>, FakeFleetError> {
+        Ok(self
+            .shared
+            .lock()?
+            .machines
+            .iter()
+            .map(|machine| (machine.id, self.shared.socket_path(machine.id)))
+            .collect())
+    }
 }
 
 impl Drop for FakeFleet {

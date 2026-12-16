@@ -604,7 +604,7 @@ async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_while_it
 
     let release = Arc::new(tokio::sync::Notify::new());
     let next_after = Arc::clone(&release);
-    let (client, server) =
+    let (mut client, server) =
         crate::connect::test_support::rpc_stream_client(move |_: Request<OpaquePayload>| {
             let next_after = Arc::clone(&next_after);
             async move {
@@ -643,6 +643,7 @@ async fn a_pull_shows_only_on_the_rows_that_run_its_image_on_its_server_while_it
             }
         })
         .await;
+    client.enter_at(machine('1'));
     let mut web = spec(None, None, None);
     web.container.pull_policy = ployz_core::PullPolicy::Always;
     let plan = vec![
@@ -764,7 +765,7 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
 
     let captured = Arc::new(Mutex::new(Vec::<EnsureContainerRequest>::new()));
     let requests = captured.clone();
-    let (client, server) =
+    let (mut client, server) =
         crate::connect::test_support::rpc_client(move |rpc: Request<OpaquePayload>| {
             let requests = requests.clone();
             async move {
@@ -883,6 +884,7 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
             }
         })
         .await;
+    client.enter_at(machine('1'));
     execute_with(
         &[DeployOperation::RemoveContainer {
             machine_id: machine('1'),
@@ -1113,7 +1115,7 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
     let keys = Arc::new(Mutex::new(Vec::new()));
     let captured = keys.clone();
     let listed_target = target.clone();
-    let (client, server) =
+    let (mut client, server) =
         crate::connect::test_support::rpc_client(move |rpc: Request<OpaquePayload>| {
             let remote = remote.clone();
             let captured = captured.clone();
@@ -1236,6 +1238,7 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
             }
         })
         .await;
+    client.enter_at(machine('1'));
     let snapshot = |used| DeploySnapshot {
         machines: vec![MachineObservation::new(
             target.clone(),

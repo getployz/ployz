@@ -1294,102 +1294,99 @@ async fn drain_reading_only(
     let turned_off = Arc::new(AtomicBool::new(false));
     let machines = [drained.clone(), peer]
         .map(|machine| MachineObservation::new(machine, MembershipObservation::Up));
-    let (mut client, server) = crate::connect::test_support::rpc_client({
-        let asked = asked.clone();
-        move |rpc: Request<OpaquePayload>| {
-            let (asked, listings, machines) = (asked.clone(), listings.clone(), machines.clone());
-            let (metrics, elsewhere) = (metrics.clone(), elsewhere.clone());
-            let turned_off = turned_off.clone();
-            let selected = rpc
-                .metadata()
-                .get(ployz_core::ONE_TARGET_HEADER)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned);
-            async move {
-                #[expect(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "fixture answers only the reads a Drain makes"
-                )]
-                let response = match rpc.into_inner().decode_request().unwrap().body {
-                    RpcRequestBody::UpdateMachine(update)
-                        if update.update.accepts_services == Some(false) =>
-                    {
-                        asked.lock().unwrap().push("services off".to_owned());
-                        match look(0, &metrics) {
-                            Look::Fails => {
-                                return Ok(Response::new(
-                                    RpcResponse::from(RpcError::new(
-                                        ployz_core::RpcErrorCode::Unavailable,
-                                        "this Server's Cluster store isn't ready",
-                                    ))
-                                    .encode()
-                                    .unwrap(),
-                                ));
+    // The client enters at the peer and holds a route to the drained Server.
+    let mut client = crate::connect::test_support::fleet_client(
+        crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap()),
+        &[peer_id, drained_id],
+        {
+            let asked = asked.clone();
+            move |served: MachineId, rpc: Request<OpaquePayload>| {
+                let (asked, listings, machines) =
+                    (asked.clone(), listings.clone(), machines.clone());
+                let (metrics, elsewhere) = (metrics.clone(), elsewhere.clone());
+                let turned_off = turned_off.clone();
+                async move {
+                    #[expect(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "fixture answers only the reads a Drain makes"
+                    )]
+                    let response = match rpc.into_inner().decode_request().unwrap().body {
+                        RpcRequestBody::UpdateMachine(update)
+                            if update.update.accepts_services == Some(false) =>
+                        {
+                            asked.lock().unwrap().push("services off".to_owned());
+                            match look(0, &metrics) {
+                                Look::Fails => {
+                                    return Ok(Response::new(
+                                        RpcResponse::from(RpcError::new(
+                                            ployz_core::RpcErrorCode::Unavailable,
+                                            "this Server's Cluster store isn't ready",
+                                        ))
+                                        .encode()
+                                        .unwrap(),
+                                    ));
+                                }
+                                Look::Hangs => {
+                                    turned_off.store(true, Ordering::SeqCst);
+                                    std::future::pending::<()>().await;
+                                }
+                                Look::Lists(_) | Look::Unlisted => {}
                             }
-                            Look::Hangs => {
-                                turned_off.store(true, Ordering::SeqCst);
+                            turned_off.store(true, Ordering::SeqCst);
+                            let mut machine = machines[0].machine.clone();
+                            machine.accepts_services = false;
+                            RpcResponse::from(MachineUpdated { machine })
+                        }
+                        RpcRequestBody::ListMachines(_) => {
+                            let before = listings.fetch_add(1, Ordering::SeqCst) + 1;
+                            let look = look(before, &metrics);
+                            if matches!(look, Look::Hangs) {
                                 std::future::pending::<()>().await;
                             }
-                            Look::Lists(_) | Look::Unlisted => {}
+                            let unlisted = matches!(look, Look::Unlisted);
+                            let off = turned_off.load(Ordering::SeqCst);
+                            RpcResponse::from(MachineList {
+                                enrollment: None,
+                                machines: machines
+                                    .into_iter()
+                                    .filter(|seen| !(unlisted && seen.machine.id == drained_id))
+                                    .map(|mut seen| {
+                                        if off && seen.machine.id == drained_id {
+                                            seen.machine.accepts_services = false;
+                                        }
+                                        seen
+                                    })
+                                    .collect(),
+                            })
                         }
-                        turned_off.store(true, Ordering::SeqCst);
-                        let mut machine = machines[0].machine.clone();
-                        machine.accepts_services = false;
-                        RpcResponse::from(MachineUpdated { machine })
-                    }
-                    RpcRequestBody::ListMachines(_) => {
-                        let before = listings.fetch_add(1, Ordering::SeqCst) + 1;
-                        let look = look(before, &metrics);
-                        if matches!(look, Look::Hangs) {
-                            std::future::pending::<()>().await;
+                        RpcRequestBody::ListContainers(_) if served == peer_id => {
+                            RpcResponse::from(ContainerList {
+                                containers: vec![elsewhere],
+                            })
                         }
-                        let unlisted = matches!(look, Look::Unlisted);
-                        let off = turned_off.load(Ordering::SeqCst);
-                        RpcResponse::from(MachineList {
-                            enrollment: None,
-                            machines: machines
-                                .into_iter()
-                                .filter(|seen| !(unlisted && seen.machine.id == drained_id))
-                                .map(|mut seen| {
-                                    if off && seen.machine.id == drained_id {
-                                        seen.machine.accepts_services = false;
-                                    }
-                                    seen
-                                })
-                                .collect(),
-                        })
-                    }
-                    RpcRequestBody::ListContainers(_)
-                        if selected.as_deref() == Some(peer_id.as_str()) =>
-                    {
-                        RpcResponse::from(ContainerList {
-                            containers: vec![elsewhere],
-                        })
-                    }
-                    RpcRequestBody::ListContainers(_)
-                        if selected.as_deref() == Some(drained_id.as_str()) =>
-                    {
-                        match look(listings.load(Ordering::SeqCst), &metrics) {
-                            Look::Lists(containers) => {
-                                RpcResponse::from(ContainerList { containers })
-                            }
-                            Look::Fails | Look::Unlisted | Look::Hangs => {
-                                RpcResponse::from(RpcError::new(
-                                    ployz_core::RpcErrorCode::Internal,
-                                    "the Server did not list its Containers",
-                                ))
+                        RpcRequestBody::ListContainers(_) if served == drained_id => {
+                            match look(listings.load(Ordering::SeqCst), &metrics) {
+                                Look::Lists(containers) => {
+                                    RpcResponse::from(ContainerList { containers })
+                                }
+                                Look::Fails | Look::Unlisted | Look::Hangs => {
+                                    RpcResponse::from(RpcError::new(
+                                        ployz_core::RpcErrorCode::Internal,
+                                        "the Server did not list its Containers",
+                                    ))
+                                }
                             }
                         }
-                    }
-                    other => {
-                        asked.lock().unwrap().push(format!("{other:?}"));
-                        panic!("the Drain asked for more than a read: {other:?}")
-                    }
-                };
-                Ok(Response::new(response.encode().unwrap()))
+                        other => {
+                            asked.lock().unwrap().push(format!("{other:?}"));
+                            panic!("the Drain asked for more than a read: {other:?}")
+                        }
+                    };
+                    Ok(Response::new(response.encode().unwrap()))
+                }
             }
-        }
-    })
+        },
+    )
     .await;
 
     let drained = client
@@ -1401,7 +1398,6 @@ async fn drain_reading_only(
             &mut |_| {},
         )
         .await;
-    server.abort();
     let asked = asked.lock().unwrap().clone();
     (drained, asked)
 }
