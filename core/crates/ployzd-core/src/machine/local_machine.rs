@@ -110,6 +110,7 @@ pub(crate) use order::Claims;
 mod consumption;
 mod container;
 mod forget;
+mod ingress_doors;
 mod login;
 mod preview_close;
 mod private_access;
@@ -545,13 +546,6 @@ impl LocalMachine {
                 "could not place the Private Access router this Machine held again; it stays as it is until the next `ployz private-access on`"
             );
         }
-    }
-
-    pub async fn set_ingress_doors(
-        &self,
-        _request: ployz_core::SetIngressDoorsRequest,
-    ) -> Result<ployz_core::IngressDoorsSet, Error> {
-        Err(Error::Unavailable("Ingress routing is unavailable."))
     }
 
     /// The persisted Local Machine record as last published by its owner.

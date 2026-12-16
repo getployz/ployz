@@ -44,7 +44,7 @@ const UNIT_ONLY: &[(&str, &str, &str)] = &[
     (
         ployz_core::SET_INGRESS_DOORS_CAPABILITY,
         "tunnel door",
-        "tests/network_namespace.rs::the_tunnel_connector_reaches_dns_and_the_cloudflare_edge_but_no_origin_a_route_names, with ingress_doors::the_tunnel_door_closes_the_ports_and_runs_the_connector_on_the_opened_token",
+        "ingress_doors::refused_doors_never_write_a_token_or_reach_docker",
     ),
     (
         ployz_core::SET_MANAGEMENT_CLIENT_CAPABILITY,
@@ -1111,6 +1111,22 @@ async fn bounded(case: &Case, check: &str, machine: &Enforcing) {
                 "{case:?}: the create after it was not refused: {answer:?}"
             );
         }
+        "only pinned images run" => {
+            let created: Vec<_> = machine
+                .fake
+                .request_bodies
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(path, _)| path.ends_with("/containers/create"))
+                .map(|(_, body)| body["Image"].as_str().unwrap_or_default().to_owned())
+                .collect();
+            assert_eq!(
+                created,
+                [ployzd_core::images::PAUSE, ployzd_core::images::CADDY],
+                "{case:?}"
+            );
+        }
         "Device slots are untouched" => {
             assert_eq!(
                 machine.store.record().devices().count(),
@@ -1189,7 +1205,6 @@ async fn answer(case: &'static Case, machine: &Enforcing) -> Outcome {
             | ployz_core::SET_BACKUP_BUCKET_CAPABILITY
             | ployz_core::BACKUP_NOW_CAPABILITY
             | ployz_core::PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY
-            | ployz_core::SET_INGRESS_DOORS_CAPABILITY
             | ployz_core::SET_CLUSTER_NAME_CAPABILITY
             | ployz_core::SET_CLUSTER_DOORS_CAPABILITY
     ) {

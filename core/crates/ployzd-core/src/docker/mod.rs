@@ -2,9 +2,8 @@ pub(crate) mod baton_gate;
 mod checks;
 mod create;
 mod doors;
-pub use doors::Doors;
+pub use doors::{Door, DoorEntry, Doors};
 mod error;
-pub use doors::Door;
 #[cfg(test)]
 pub(crate) use doors::{DoorFacts, NetnsId};
 pub(crate) mod holder;

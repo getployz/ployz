@@ -893,13 +893,173 @@ fn assert_unavailable(answer: tonic::Response<ployz_core::OpaquePayload>) {
 
 mod ingress_doors {
     use super::*;
+    use axum::http::Method;
     use ployz_core::{
-        IngressDoors, OPERATOR_SCOPE_HEADER, PlatformPurpose, SetIngressDoorsRequest,
-        authority::Signer,
+        DoorChange, IngressDoors, IngressDoorsSet, OPERATOR_SCOPE_HEADER, PlatformPurpose,
+        QualifiedService, RpcError, SetIngressDoorsRequest, authority::Signer,
     };
     use ployzd_core::images::DoorSpecs;
-    use serde_json::json;
+    use serde_json::{Value, json};
+    use tonic::Status;
 
+    fn proxy_id() -> ServiceId {
+        ServiceId::parse("c".repeat(32)).unwrap()
+    }
+
+    fn doors_request() -> Value {
+        json!({"doors": ["public"], "proxy_service": proxy_id()})
+    }
+
+    /// The route's answer: a `Status` fails the call, an `RpcError` answers it.
+    async fn set_doors(
+        service: &MachineService,
+        body: Value,
+        operator: bool,
+    ) -> Result<Result<IngressDoorsSet, RpcError>, Status> {
+        let mut request = Request::new(
+            op::SetIngressDoors::into_request(serde_json::from_value(body).unwrap())
+                .encode()
+                .unwrap(),
+        );
+        if operator {
+            request
+                .metadata_mut()
+                .insert(OPERATOR_SCOPE_HEADER, "1".parse().unwrap());
+        }
+        let response = service
+            .set_ingress_doors(request)
+            .await?
+            .into_inner()
+            .decode_response()
+            .unwrap();
+        if let RpcResponseBody::Error(error) = response.body {
+            return Ok(Err(error));
+        }
+        let shown = format!("{response:?}");
+        Ok(Ok(response
+            .decode::<op::SetIngressDoors>()
+            .unwrap_or_else(|error| panic!("{error}: {shown}"))))
+    }
+
+    fn docker_calls(fake: &ployzd_core::docker::test_support::FakeDocker) -> usize {
+        fake.requests.lock().unwrap().len()
+    }
+
+    async fn no_ingress(store: &RecordOwner) {
+        store
+            .mutate(|store| {
+                store.update(
+                    serde_json::from_value(json!({"accepts_ingress": false})).unwrap(),
+                    &[],
+                )
+            })
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_route_places_both_doors_and_then_changes_nothing() {
+        let (data_dir, _store, service, fake, runtime) =
+            fake_docker_service_keeping_runtime("ployzd-doors-place").await;
+        let set = set_doors(&service, doors_request(), false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(set.failure, None, "{set:?}");
+        let holder = set.holder.unwrap();
+        let proxy = set.proxy.unwrap();
+        assert_eq!(holder.change, DoorChange::Created);
+        assert_eq!(proxy.change, DoorChange::Created);
+        assert_eq!(
+            holder.now.identity(),
+            QualifiedService::system_ingress_holder()
+        );
+        assert_eq!(proxy.now.identity(), QualifiedService::system_ingress());
+        assert!(matches!(
+            holder.now.runtime,
+            ContainerRuntimeObservation::Running { .. }
+        ));
+        assert!(matches!(
+            proxy.now.runtime,
+            ContainerRuntimeObservation::Running { .. }
+        ));
+        let specs = DoorSpecs::public(proxy_id());
+        assert_eq!(proxy.now.resolved_spec, specs.proxy);
+        assert_eq!(holder.now.resolved_spec, specs.holder);
+        let inventory = runtime
+            .doors()
+            .door_inventory(&service.local.record().id())
+            .await
+            .unwrap();
+        assert_eq!(inventory.len(), 2);
+        let caddy = inventory
+            .iter()
+            .find(|entry| entry.facts.door == ployzd_core::docker::Door::Proxy)
+            .unwrap();
+        assert_eq!(caddy.facts.joined_to, Some(holder.now.container_id));
+
+        let seen = docker_calls(&fake);
+        let again = set_doors(&service, doors_request(), false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(again.failure, None, "{again:?}");
+        assert_eq!(again.holder.unwrap().change, DoorChange::Unchanged);
+        assert_eq!(again.proxy.unwrap().change, DoorChange::Unchanged);
+        assert!(again.retired.is_empty());
+        let since = fake.requests.lock().unwrap().split_off(seen);
+        assert!(
+            since.iter().all(|(method, _)| *method == Method::GET),
+            "a converged Machine is only read: {since:?}"
+        );
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_operator_under_enforcement_places_the_pinned_doors() {
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-doors-enforced").await;
+        store
+            .mutate(|store| store.trust_members(Vec::new()).unwrap())
+            .await
+            .unwrap();
+        let set = set_doors(&service, doors_request(), true)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(set.failure.is_none(), "{set:?}");
+        let specs = DoorSpecs::public(proxy_id());
+        assert_eq!(set.proxy.unwrap().now.resolved_spec, specs.proxy);
+        let images: Vec<String> = fake
+            .request_bodies
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(path, _)| path.ends_with("/containers/create"))
+            .map(|(_, body)| body["Image"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        assert_eq!(
+            images,
+            [ployzd_core::images::PAUSE, ployzd_core::images::CADDY],
+            "the doors run the daemon's pins and nothing else"
+        );
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_machine_without_the_ingress_role_refuses_the_route() {
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-doors-role").await;
+        no_ingress(&store).await;
+        let seen = docker_calls(&fake);
+        let error = set_doors(&service, doors_request(), false)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.code, RpcErrorCode::Conflict, "{}", error.message);
+        assert!(error.message.contains("role"), "{}", error.message);
+        assert_eq!(docker_calls(&fake), seen);
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
     #[tokio::test]
     async fn refused_doors_never_write_a_token_or_reach_docker() {
         let (data_dir, store, service, fake, _runtime, cluster) =
@@ -930,7 +1090,7 @@ mod ingress_doors {
         let sealed = cluster.seal_platform(PlatformPurpose::IngressTunnel, b"cf-token");
         let proxy_service = ServiceId::random();
         for (client, doors, sealed_token) in [
-            (&service, IngressDoors::public(), None),
+            (&service, IngressDoors::public(), Some(sealed.clone())),
             (&service, IngressDoors::closed(), None),
             (&service, IngressDoors::tunnel(), Some(sealed.clone())),
             (&caller, IngressDoors::tunnel(), Some(sealed)),
@@ -948,19 +1108,6 @@ mod ingress_doors {
             );
             assert!(!data_dir.join("root/run/ployz/tunnel/token").exists());
         }
-        let mut operator = Request::new(
-            op::SetIngressDoors::into_request(SetIngressDoorsRequest {
-                doors: IngressDoors::public(),
-                proxy_service,
-                sealed_token: None,
-            })
-            .encode()
-            .unwrap(),
-        );
-        operator
-            .metadata_mut()
-            .insert(OPERATOR_SCOPE_HEADER, "1".parse().unwrap());
-        assert_unavailable(service.set_ingress_doors(operator).await.unwrap());
         assert!(fake.requests.lock().unwrap().is_empty());
         std::fs::remove_dir_all(data_dir).unwrap();
     }
