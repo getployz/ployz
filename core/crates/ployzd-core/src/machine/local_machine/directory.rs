@@ -177,7 +177,7 @@ impl LocalMachineRecord {
             {
                 Some(d.rival.id)
             }
-            _ => None,
+            Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => None,
         })
     }
 
@@ -271,7 +271,7 @@ impl LocalMachineRecord {
                         self.removed_members(),
                     )
             }
-            _ => true,
+            Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => true,
         })
     }
 
@@ -316,7 +316,7 @@ impl LocalMachineRecord {
                         grants.push((issuer, member, item));
                     }
                 }
-                _ => continue,
+                Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => continue,
             }
         }
         let mut known = pins.clone();

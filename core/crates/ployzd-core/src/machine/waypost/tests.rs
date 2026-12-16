@@ -110,7 +110,8 @@ async fn pull(
     source: &Embedded,
     resolution: Option<MachineId>,
 ) -> std::io::Result<bool> {
-    let addr = EndpointAddr::new(source.ep.id()).with_ip_addr(source.ep.bound_sockets()[0]);
+    let addr =
+        EndpointAddr::new(source.ep.id()).with_ip_addr(*source.ep.bound_sockets().first().unwrap());
     visit::pull(
         &receiver.local,
         &receiver.local.record(),
@@ -173,7 +174,7 @@ async fn a_disputed_joiner_recovers_only_the_losing_binding_through_a_still_pinn
     x.router.shutdown().await.unwrap();
     x.local.owner().close().await.unwrap();
     drop(x);
-    let x = attached(local(LocalMachineStore::open(&root.join("x")).unwrap())).await;
+    let x = attached(local(LocalMachineStore::open(root.join("x")).unwrap())).await;
     assert!(x.local.record().assignments().is_empty());
     assert_eq!(x.local.record().unroutable_members().count(), 4);
     assert!(pull(&x, &a, Some(y_id)).await.is_err());
@@ -189,7 +190,7 @@ async fn a_disputed_joiner_recovers_only_the_losing_binding_through_a_still_pinn
         .iter()
         .find_map(|fact| match fact {
             Fact::Deny(report) if report.target.id == y_id => Some(report.clone()),
-            _ => None,
+            Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => None,
         })
         .unwrap();
     let confirmation = key(&saved).sign(&incoming.reaffirmation(&from).unwrap());
@@ -211,6 +212,13 @@ async fn a_disputed_joiner_recovers_only_the_losing_binding_through_a_still_pinn
     // The removed caller learns only its own refusal, never X's status.
     assert!(pull(&y, &a, Some(x_id)).await.unwrap());
     assert!(y.local.record().removes_member(y_id, None));
+    assert!(
+        y.local
+            .record()
+            .history
+            .facts
+            .contains(&Fact::Deny(incoming))
+    );
     assert!(!y.local.record().removes_member(x_id, None));
     assert!(pull(&y, &a, Some(x_id)).await.is_err());
     let unrelated = MachineId::random();

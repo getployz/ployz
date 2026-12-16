@@ -68,7 +68,7 @@ impl Withdrawal {
     pub(in crate::machine) fn issue(
         record: &LocalMachineRecord,
         target: RemovedMember,
-    ) -> io::Result<Self> {
+    ) -> io::Result<Box<Self>> {
         let author = super::owner(record)
             .filter(|own| own.id != target.id && !record.assignments().is_empty())
             .ok_or_else(invalid)?;
@@ -79,12 +79,12 @@ impl Withdrawal {
             .find(|row| row.id == target.id)
             .map(|row| row.waypost_key);
         let signature = key(record).sign(&Self::message(record, &author, target, endpoint)?);
-        Ok(Self {
+        Ok(Box::new(Self {
             author,
             target,
             endpoint,
             signature,
-        })
+        }))
     }
 
     pub(in crate::machine) fn matches(&self, member: &Member) -> bool {
@@ -184,7 +184,7 @@ impl Dispute {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(in crate::machine) enum Fact {
     Join(Box<Grant>),
-    Deny(Withdrawal),
+    Deny(Box<Withdrawal>),
     Dispute(Box<Dispute>),
 }
 
@@ -239,9 +239,13 @@ impl Directory {
         Self::inventory(self.public().map(|(id, _)| id))
     }
 
+    pub(super) fn get(&self, id: &Id) -> Option<&Fact> {
+        self.facts.get(*self.index.get(id)?)
+    }
+
     pub(super) fn public(&self) -> impl Iterator<Item = (&Id, &Fact)> {
         self.index.iter().filter_map(|(id, i)| {
-            let item = &self.facts[*i];
+            let item = self.facts.get(*i).expect("index created at append");
             (!matches!(item, Fact::Dispute(_))).then_some((id, item))
         })
     }

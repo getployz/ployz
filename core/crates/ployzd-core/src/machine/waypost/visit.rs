@@ -16,9 +16,7 @@ use tokio::{
 };
 
 use super::{
-    directory::{
-        Directory, Dispute, Fact, Id, MAX_BYTES, MAX_ITEM, MAX_ITEMS, Withdrawal, binding, invalid,
-    },
+    directory::{Directory, Dispute, Fact, Id, MAX_BYTES, MAX_ITEM, MAX_ITEMS, binding, invalid},
     owner,
 };
 use crate::machine::{LocalMachine, LocalMachineRecord, RosterIdentity};
@@ -46,6 +44,14 @@ struct Request {
 }
 
 impl Request {
+    fn refusal<'r>(&self, record: &'r LocalMachineRecord) -> Option<&'r Fact> {
+        record
+            .history
+            .facts
+            .iter()
+            .find(|f| matches!(f, Fact::Deny(d) if d.matches(&self.caller)))
+    }
+
     fn scope(&self, record: &LocalMachineRecord) -> Option<Visit> {
         if record.roster() != Some(self.installation)
             || owner(record).as_ref() != Some(&self.recipient)
@@ -57,12 +63,7 @@ impl Request {
             Standing::Active
         } else if record.conflicts.iter().any(matches) {
             Standing::Disputed
-        } else if record
-            .history
-            .facts
-            .iter()
-            .any(|f| matches!(f, Fact::Deny(d) if d.matches(&self.caller)))
-        {
+        } else if self.refusal(record).is_some() {
             Standing::Removed
         } else {
             return None;
@@ -73,11 +74,7 @@ impl Request {
     fn restrictions(&self, record: &LocalMachineRecord, scope: Visit) -> io::Result<Directory> {
         let mut reply = Directory::default();
         if scope == Visit::Refusal {
-            let target = ployz_core::RemovedMember {
-                id: self.caller.id,
-                public_key: Some(self.caller.public_key),
-            };
-            reply.push(Fact::Deny(Withdrawal::issue(record, target)?))?;
+            reply.push(self.refusal(record).ok_or_else(invalid)?.clone())?;
         } else if self.resolution.is_some() {
             for (_, item) in record.history.public() {
                 if let Fact::Deny(d) = item
@@ -199,12 +196,12 @@ impl Server {
                 if ids.binary_search(&id).is_err() {
                     return Err(invalid());
                 }
-                let item = &history.facts[history.index[&id]];
+                let item = history.get(&id).ok_or_else(invalid)?;
                 let signature = match item {
                     Fact::Deny(report) if report.author != request.recipient => {
                         Some(super::key(&record).sign(&report.reaffirmation(&request.recipient)?))
                     }
-                    _ => None,
+                    Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => None,
                 };
                 send(&mut tx, &(item, signature), MAX_ITEM).await?;
             }
@@ -235,7 +232,7 @@ impl ProtocolHandler for Server {
 }
 
 fn ordered(ids: &[Id]) -> bool {
-    ids.len() <= MAX_ITEMS && ids.windows(2).all(|pair| pair[0] < pair[1])
+    ids.len() <= MAX_ITEMS && ids.is_sorted_by(|left, right| left < right)
 }
 
 pub(super) async fn pull(
