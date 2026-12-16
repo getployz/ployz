@@ -1748,6 +1748,8 @@ pub enum Error {
     ContainerNotFound(ContainerId),
     #[error("Docker name '{0}' is occupied by incompatible creation inputs")]
     SlotNameOccupied(String),
+    #[error("Docker is still creating a Container named '{0}'")]
+    SlotNameStillCreating(String),
     /// A listing adopted the copy from before rotation while a rotation write read it.
     #[error("container {0}'s rotation changed while it was being written")]
     RotationMoved(ContainerId),
@@ -1892,7 +1894,8 @@ impl Error {
             | Self::Sealed(crate::sealed_env::OpenError::KeyMissing)
             | Self::RegistryLogin(crate::docker_image::LoginRefused::Unread(_))
             | Self::AdmissionUnavailable(_)
-            | Self::AddressFence(_) => {
+            | Self::AddressFence(_)
+            | Self::SlotNameStillCreating(_) => {
                 RpcErrorCode::Unavailable
             }
             Self::Sealed(_) | Self::MissingPreDeployHook
