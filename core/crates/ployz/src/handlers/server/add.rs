@@ -233,7 +233,8 @@ pub(in crate::handlers) fn add(
         ))?;
 
         let catch_up = runtime.block_on(async {
-            let mut entry = super::super::reconnect_client(matches, Some(&context_name)).await?;
+            let entry = super::super::reconnect_client(matches, Some(&context_name)).await?;
+            let mut entry = with_added_route(entry, &connection);
             Ok::<_, Error>(crate::enrollment::catch_up::follow_globals(&mut entry, &assigned).await)
         })?;
         catch_up.map_err(|error| {
@@ -249,6 +250,31 @@ pub(in crate::handlers) fn add(
         json!({ "server": crate::enrollment::output::server_json(&assigned) }),
         follow_up,
     )
+}
+
+/// `entry`, whose routes the person chose, also holding `added`: the connection this add
+/// reached the new Server over, naming its exact Machine ID. `--connect` leaves it out of
+/// the saved context, and catch-up calls the new Server over it, never through the entry.
+fn with_added_route(
+    entry: crate::connect::Client,
+    added: &crate::context::Connection,
+) -> crate::connect::Client {
+    let routes = entry.routes();
+    if routes
+        .connections()
+        .iter()
+        .any(|route| route.machine_id() == added.machine_id())
+    {
+        return entry;
+    }
+    let connections = routes
+        .connections()
+        .iter()
+        .cloned()
+        .chain([added.clone()])
+        .collect();
+    let routes = crate::cluster::Routes::chosen(connections, routes.single());
+    entry.with_routes(routes)
 }
 
 /// The Devices whose join approval the new Server accepts: this computer's own key, and the

@@ -5,8 +5,8 @@
 use std::{collections::BTreeMap, fs, process::Output};
 
 use super::harness::{
-    EnrollListen, EventLog, JoinDaemon, PAIRING, founder_machine, ingress_on, registration,
-    serve_machine,
+    EnrollListen, EventLog, JoinDaemon, PAIRING, founder_machine, ingress_on, other_server,
+    registration, serve_access, serve_machine, signed_in_join,
 };
 use ployz::context::{Config, Connection, Context};
 use ployz_core::{
@@ -64,16 +64,20 @@ async fn cloud_join_retries_target_readiness_and_reports_failure() {
 
 #[tokio::test]
 async fn machine_add_retries_target_readiness_and_reports_failure() {
-    let (recovered, entry, target) = machine_add(Fault::Transient, Fault::Healthy).await;
-    assert!(recovered.status.success());
+    let (recovered, _, target) = machine_add(Fault::Transient, Fault::Healthy).await;
+    assert!(
+        recovered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&recovered.stderr)
+    );
     // The Ingress Proxy reads only the role, once more after the transient failure.
-    assert_eq!(entry.target_inspect_attempts(), 2);
+    assert_eq!(target.target_inspect_attempts(), 2);
     target.join_request();
 
-    let (failed, entry, target) = machine_add(Fault::Permanent, Fault::Healthy).await;
+    let (failed, _, target) = machine_add(Fault::Permanent, Fault::Healthy).await;
     assert!(!failed.status.success());
-    assert_eq!(entry.target_inspect_attempts(), 1);
-    assert_eq!(entry.ensure_attempts(), 0);
+    assert_eq!(target.target_inspect_attempts(), 1);
+    assert_eq!(target.ensure_attempts(), 0);
     assert!(String::from_utf8_lossy(&failed.stdout).contains("Added Server joiner"));
     assert_joined_with_incomplete_catch_up(&failed);
     target.join_request();
@@ -92,7 +96,12 @@ async fn cloud_join_reports_a_failed_catch_up() {
 async fn machine_add_reports_a_failed_catch_up() {
     let (failed, entry, target) = machine_add(Fault::Healthy, Fault::Permanent).await;
     assert!(!failed.status.success());
-    assert_eq!(entry.ensure_attempts(), 1);
+    assert_eq!(target.ensure_attempts(), 1);
+    assert_eq!(
+        entry.ensure_attempts(),
+        0,
+        "nothing reaches the new Server through the entry"
+    );
     assert!(String::from_utf8_lossy(&failed.stdout).contains("Added Server joiner"));
     assert_joined_with_incomplete_catch_up(&failed);
     target.join_request();
@@ -119,7 +128,7 @@ async fn an_incompatible_peer_in_the_snapshot_stops_the_add_before_registration(
 #[tokio::test]
 async fn machine_add_reports_omitted_targets_before_catch_up() {
     for membership in [MembershipObservation::Down, MembershipObservation::Unknown] {
-        let (output, entry, target) = machine_add_with(
+        let (output, _, target) = machine_add_with(
             Fault::Healthy,
             Fault::Healthy,
             |entry| entry.with_membership(membership),
@@ -133,8 +142,8 @@ async fn machine_add_reports_omitted_targets_before_catch_up() {
             "{stderr}"
         );
         assert!(stderr.contains("remains a Cluster member"), "{stderr}");
-        assert_eq!(entry.target_inspect_attempts(), 0);
-        assert_eq!(entry.ensure_attempts(), 0);
+        assert_eq!(target.target_inspect_attempts(), 0);
+        assert_eq!(target.ensure_attempts(), 0);
         target.join_request();
     }
 }
@@ -167,31 +176,15 @@ async fn cloud_join_with(
         daemon(
             JoinDaemon::new(registration)
                 .with_peers(vec![founder.clone()])
-                .with_containers(globals_on(&founder))
                 .revoked_on_publication(events),
         ),
         target_failures,
         ensure_failures,
     );
     let address = serve_machine(daemon.clone()).await;
-    let output = super::harness::device_cli()
-        .args([
-            "--connect",
-            &format!("ssh://root@{address}"),
-            "server",
-            "add",
-            "--token-file",
-            super::harness::token_file(),
-            "--cloud-url",
-            &enroll.url,
-            "--name",
-            "joiner",
-            "--yes",
-        ])
-        .args(extra_args)
-        .output()
-        .await
-        .unwrap();
+    let access = serve_access(other_server(&founder).with_containers(globals_on(&founder))).await;
+    let args = [&["--name", "joiner", "--yes"], extra_args].concat();
+    let output = signed_in_join(address, &enroll, vec![access], &args).await;
     assert_eq!(
         enroll.callbacks().len(),
         1,
@@ -215,17 +208,17 @@ async fn machine_add_with(
 ) -> (Output, JoinDaemon, JoinDaemon) {
     let founder = founder_machine();
     let registration = registration();
-    let entry = with_faults(
-        entry(
-            JoinDaemon::new(registration.clone())
-                .with_peers(vec![founder.clone()])
-                .with_id(founder.id)
-                .with_containers(globals_on(&founder)),
-        ),
+    let entry = entry(
+        JoinDaemon::new(registration.clone())
+            .with_peers(vec![founder.clone()])
+            .with_id(founder.id)
+            .with_containers(globals_on(&founder)),
+    );
+    let target = with_faults(
+        JoinDaemon::new(registration).with_peers(vec![founder.clone()]),
         target_failures,
         ensure_failures,
     );
-    let target = JoinDaemon::new(registration).with_peers(vec![founder.clone()]);
     let entry_address = serve_machine(entry.clone()).await;
     let target_address = serve_machine(target.clone()).await;
     let root = std::env::temp_dir().join(format!(

@@ -1252,29 +1252,24 @@ async fn a_server_that_never_answers_does_not_hold_up_the_join() {
         "registration": registration,
     }))
     .await;
-    let daemon = JoinDaemon::new(registration)
-        .with_peers(vec![founder.clone(), unreachable.clone()])
-        .with_containers(vec![ingress_on(&founder)])
-        .fail_list_on(unreachable.id);
+    let daemon =
+        JoinDaemon::new(registration).with_peers(vec![founder.clone(), unreachable.clone()]);
     let machine_addr = serve_machine(daemon.clone()).await;
+    let access = vec![
+        harness::serve_access(
+            harness::other_server(&founder).with_containers(vec![ingress_on(&founder)]),
+        )
+        .await,
+        harness::serve_access(harness::other_server(&unreachable).failing_list()).await,
+    ];
 
-    let output = harness::device_cli()
-        .args([
-            "--connect",
-            &format!("ssh://root@{machine_addr}"),
-            "server",
-            "add",
-            "--token-file",
-            harness::token_file(),
-            "--cloud-url",
-            &enroll.url,
-            "--name",
-            "joiner",
-            "--yes",
-        ])
-        .output()
-        .await
-        .unwrap();
+    let output = harness::signed_in_join(
+        machine_addr,
+        &enroll,
+        access,
+        &["--name", "joiner", "--yes"],
+    )
+    .await;
     assert!(
         output.status.success(),
         "{}",
@@ -1304,32 +1299,22 @@ async fn join_ingress_rejection_is_durable_and_skips_a_user_global() {
         "registration": registration,
     }))
     .await;
-    let daemon = JoinDaemon::new(registration)
-        .with_peers(vec![founder.clone()])
-        .with_containers(vec![
+    let daemon = JoinDaemon::new(registration).with_peers(vec![founder.clone()]);
+    let machine_addr = serve_machine(daemon.clone()).await;
+    let founder_access =
+        harness::serve_access(harness::other_server(&founder).with_containers(vec![
             ingress_on(&founder),
             global_on(&founder, "app", "api"),
-        ]);
-    let machine_addr = serve_machine(daemon.clone()).await;
+        ]))
+        .await;
 
-    let output = harness::device_cli()
-        .args([
-            "--connect",
-            &format!("ssh://root@{machine_addr}"),
-            "server",
-            "add",
-            "--token-file",
-            harness::token_file(),
-            "--cloud-url",
-            &enroll.url,
-            "--name",
-            "joiner",
-            "--accepts-ingress=false",
-            "--yes",
-        ])
-        .output()
-        .await
-        .unwrap();
+    let output = harness::signed_in_join(
+        machine_addr,
+        &enroll,
+        vec![founder_access],
+        &["--name", "joiner", "--accepts-ingress=false", "--yes"],
+    )
+    .await;
     assert!(
         output.status.success(),
         "stderr: {}\nstdout: {}",
@@ -1367,27 +1352,20 @@ async fn join_fails_visibly_when_expected_ingress_cannot_be_placed() {
     .await;
     let daemon = JoinDaemon::new(registration.clone())
         .with_peers(vec![founder.clone()])
-        .with_containers(vec![ingress_on(&founder)])
         .fail_ensure();
     let machine_addr = serve_machine(daemon).await;
+    let founder_access = harness::serve_access(
+        harness::other_server(&founder).with_containers(vec![ingress_on(&founder)]),
+    )
+    .await;
 
-    let output = harness::device_cli()
-        .args([
-            "--connect",
-            &format!("ssh://root@{machine_addr}"),
-            "server",
-            "add",
-            "--token-file",
-            harness::token_file(),
-            "--cloud-url",
-            &enroll.url,
-            "--name",
-            "joiner",
-            "--yes",
-        ])
-        .output()
-        .await
-        .unwrap();
+    let output = harness::signed_in_join(
+        machine_addr,
+        &enroll,
+        vec![founder_access],
+        &["--name", "joiner", "--yes"],
+    )
+    .await;
     assert_eq!(
         output.status.code(),
         Some(3),
@@ -1425,26 +1403,20 @@ async fn join_starts_created_ingress_before_success() {
         .unwrap();
     let daemon = JoinDaemon::new(registration)
         .with_peers(vec![founder.clone()])
-        .with_containers(vec![ingress_on(&founder), created]);
+        .with_containers(vec![created]);
     let machine_addr = serve_machine(daemon.clone()).await;
+    let founder_access = harness::serve_access(
+        harness::other_server(&founder).with_containers(vec![ingress_on(&founder)]),
+    )
+    .await;
 
-    let output = harness::device_cli()
-        .args([
-            "--connect",
-            &format!("ssh://root@{machine_addr}"),
-            "server",
-            "add",
-            "--token-file",
-            harness::token_file(),
-            "--cloud-url",
-            &enroll.url,
-            "--name",
-            "joiner",
-            "--yes",
-        ])
-        .output()
-        .await
-        .unwrap();
+    let output = harness::signed_in_join(
+        machine_addr,
+        &enroll,
+        vec![founder_access],
+        &["--name", "joiner", "--yes"],
+    )
+    .await;
     assert!(
         output.status.success(),
         "stderr: {}\nstdout: {}",
@@ -1486,27 +1458,19 @@ async fn join_against_founder(
         "registration": registration,
     }))
     .await;
-    let daemon = JoinDaemon::new(registration.clone())
-        .with_peers(vec![founder.clone()])
-        .with_containers(vec![ingress_on(founder)]);
+    let daemon = JoinDaemon::new(registration.clone()).with_peers(vec![founder.clone()]);
     let machine_addr = serve_machine(daemon.clone()).await;
-    let output = harness::device_cli()
-        .args([
-            "--connect",
-            &format!("ssh://root@{machine_addr}"),
-            "server",
-            "add",
-            "--token-file",
-            harness::token_file(),
-            "--cloud-url",
-            &enroll.url,
-            "--name",
-            "joiner",
-            "--yes",
-        ])
-        .output()
-        .await
-        .unwrap();
+    let founder_access = harness::serve_access(
+        harness::other_server(founder).with_containers(vec![ingress_on(founder)]),
+    )
+    .await;
+    let output = harness::signed_in_join(
+        machine_addr,
+        &enroll,
+        vec![founder_access],
+        &["--name", "joiner", "--yes"],
+    )
+    .await;
     assert!(
         output.status.success(),
         "stderr: {}\nstdout: {}",

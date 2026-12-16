@@ -46,7 +46,8 @@ use crate::support::inspect_telemetry as inspect_telemetry_fixture;
 
 pub use enroll_http::{CallbackReply, EnrollListen, EventLog, ReportReply};
 pub use servers::{
-    DEVICE_SEED, cli, device_cli, serve_local_machine, serve_machine, serve_restarting_machine,
+    DEVICE_SEED, cli, device_cli, serve_access, serve_local_machine, serve_machine,
+    serve_restarting_machine, signed_in_join,
 };
 
 pub const TOKEN: &str = "pmet_test";
@@ -141,7 +142,11 @@ struct JoinInner {
     transient_target_inspect_failures: AtomicUsize,
     fail_ensure: AtomicBool,
     fail_target_inspect: AtomicBool,
-    fail_list_on: Mutex<Option<MachineId>>,
+    /// Answers its own Container list as unreachable.
+    fail_list: AtomicBool,
+    /// Whether catch-up has listed this joined Server's Containers, which it does before it
+    /// reads the Server's role.
+    listed_since_join: AtomicBool,
     assigned_membership: Mutex<MembershipObservation>,
     own_id: Mutex<Option<MachineId>>,
     recovery_rpcs: AtomicBool,
@@ -203,7 +208,8 @@ impl JoinDaemon {
                 transient_target_inspect_failures: AtomicUsize::new(0),
                 fail_ensure: AtomicBool::new(false),
                 fail_target_inspect: AtomicBool::new(false),
-                fail_list_on: Mutex::new(None),
+                fail_list: AtomicBool::new(false),
+                listed_since_join: AtomicBool::new(false),
                 assigned_membership: Mutex::new(MembershipObservation::Up),
                 own_id: Mutex::new(None),
                 recovery_rpcs: AtomicBool::new(false),
@@ -316,13 +322,14 @@ impl JoinDaemon {
         self
     }
 
-    /// The Machine this daemon describes itself as.
+    /// The Machine this daemon describes itself as: the one it holds, which a join replaces
+    /// with the Machine Cloud assigned.
     fn id(&self) -> MachineId {
         self.inner
             .own_id
             .lock()
             .unwrap()
-            .unwrap_or(self.inner.registration.assigned_machine.id)
+            .unwrap_or_else(|| self.inner.current_machine.lock().unwrap().id)
     }
 
     /// Answer a member enroll whose registration carries no capsule as ployzd does: refused,
@@ -458,7 +465,7 @@ impl JoinDaemon {
         self
     }
 
-    /// Make this many targeted Inspect attempts transiently unavailable.
+    /// Make this many of catch-up's role reads transiently unavailable.
     pub fn transient_target_inspect_failures(self, failures: usize) -> Self {
         self.inner
             .transient_target_inspect_failures
@@ -466,8 +473,9 @@ impl JoinDaemon {
         self
     }
 
-    pub fn fail_list_on(self, machine_id: MachineId) -> Self {
-        *self.inner.fail_list_on.lock().unwrap() = Some(machine_id);
+    /// Answer every Container list as unreachable, as a Server that never answers does.
+    pub fn failing_list(self) -> Self {
+        self.inner.fail_list.store(true, Ordering::SeqCst);
         self
     }
 
@@ -489,7 +497,7 @@ impl JoinDaemon {
         self.inner.ensure_attempts.load(Ordering::SeqCst)
     }
 
-    /// Count targeted Inspect attempts received by this fake daemon.
+    /// Count catch-up's reads of this joined Server's role.
     pub fn target_inspect_attempts(&self) -> usize {
         self.inner.target_inspect_attempts.load(Ordering::SeqCst)
     }
@@ -673,10 +681,18 @@ impl FakeMachine for JoinDaemon {
         if consume_transient_failure(&self.inner.startup_inspect_failures) {
             return Err(Status::unavailable("first startup is still in progress"));
         }
-        let targeted = request
-            .metadata()
-            .contains_key(ployz_core::ONE_TARGET_HEADER);
-        if targeted {
+        let request = request
+            .into_inner()
+            .decode_request()
+            .map_err(|error| Status::invalid_argument(error.to_string()))?;
+        let RpcRequestBody::Inspect(inspect) = request.body else {
+            return Err(Status::invalid_argument("expected Inspect"));
+        };
+        let joined = self.inner.joined.load(Ordering::SeqCst);
+        // A plain Inspect after catch-up observed this joined Server is it reading the role.
+        if self.inner.listed_since_join.load(Ordering::SeqCst)
+            && inspect == ployz_core::InspectRequest::default()
+        {
             self.inner
                 .target_inspect_attempts
                 .fetch_add(1, Ordering::SeqCst);
@@ -689,14 +705,6 @@ impl FakeMachine for JoinDaemon {
                 return Err(Status::unavailable("target Machine is not ready"));
             }
         }
-        let request = request
-            .into_inner()
-            .decode_request()
-            .map_err(|error| Status::invalid_argument(error.to_string()))?;
-        let RpcRequestBody::Inspect(inspect) = request.body else {
-            return Err(Status::invalid_argument("expected Inspect"));
-        };
-        let joined = targeted || self.inner.joined.load(Ordering::SeqCst);
         let telemetry = inspect_telemetry_fixture::observation(inspect.telemetry);
         let sealing = self.inner.current_machine.lock().unwrap().runtime.sealing;
         reply(MachineDetails {
@@ -945,20 +953,12 @@ impl FakeMachine for JoinDaemon {
     }
     async fn list_containers(
         &self,
-        request: Request<OpaquePayload>,
+        _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let target = request
-            .metadata()
-            .get(ployz_core::ONE_TARGET_HEADER)
-            .and_then(|value| value.to_str().ok());
-        if self
-            .inner
-            .fail_list_on
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|machine_id| target == Some(machine_id.as_str()))
-        {
+        if self.inner.joined.load(Ordering::SeqCst) {
+            self.inner.listed_since_join.store(true, Ordering::SeqCst);
+        }
+        if self.inner.fail_list.load(Ordering::SeqCst) {
             return reply(RpcError::unavailable("unreachable"));
         }
         reply(ContainerList {
@@ -1413,6 +1413,18 @@ fn joiner_machine() -> Machine {
         join_approval: None,
         build_concurrency: None,
     }
+}
+
+/// `machine` as another Server of the Cluster, already participating.
+pub fn other_server(machine: &Machine) -> JoinDaemon {
+    JoinDaemon::new(Registered {
+        assigned_machine: machine.clone(),
+        sealing_key: None,
+        devices: Vec::new(),
+        grants: Vec::new(),
+        restrictions: None,
+    })
+    .participating()
 }
 
 pub fn founder_machine() -> Machine {
