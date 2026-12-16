@@ -3,6 +3,7 @@ import { runsPloyz03 } from "#/modules/runtime/daemon-compat";
 import type { EnvironmentRef, JsonValue, Parent, PlanView, RuleView } from "@ployz/sdk";
 import { type Against, type CommitAsked, reopens, sourceNeed } from "@ployz/sdk/authority";
 import { Effect, Fiber } from "effect";
+import { withAdmission } from "#/lib/signed-schema";
 import { callStore } from "#/modules/config-store/config-store.server";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import type { Actor } from "#/modules/identity/actor";
@@ -354,8 +355,8 @@ const admitted = (organizationId: string, parents: Readonly<Record<string, Paren
   if (signed.length === 0) return parents;
   const session = yield* (yield* OrganizationRuntime).open(organizationId);
   if (session.status !== "connected") return parents;
-  const at = yield* clusterRead(session.connected.admittedAt(signed.map(([, parent]) => parent.statement)));
-  return { ...parents, ...Object.fromEntries(signed.map(([name, parent], index) => [name, { ...parent, admitted_at: at[index] ?? null }])) };
+  const admissions = yield* clusterRead(session.connected.admitted(signed.map(([, parent]) => parent.statement)));
+  return { ...parents, ...Object.fromEntries(signed.map(([name, parent], index) => [name, { ...parent, statement: withAdmission(parent.statement, admissions[index]) }])) };
 }).pipe(Effect.scoped, Effect.orElseSucceed(() => parents));
 
 /** The Containers of `namespace` that each Server lists itself, or null when Cloud reached none of them. */

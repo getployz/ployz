@@ -395,7 +395,7 @@ export const witnessBrowserSession = Effect.fn("Passkeys.witnessBrowserSession")
   const expect = loaded.sealingPublicKey === null ? null : { sealingPublicKey: loaded.sealingPublicKey, allowUnverified: true };
   return yield* Effect.scoped(Effect.gen(function* () {
     const session = yield* ployz.connect({ connections: loaded.connections, timeoutMs: SERVER_REACH_TIMEOUT_MS, expect });
-    return { witnessed: true, at: (yield* session.witnessSession(input.signed)).at } as const;
+    return { witnessed: true, receipt: (yield* session.witnessSession(input.signed)).receipt } as const;
   })).pipe(
     Effect.tapError((error) => Effect.logWarning("A Server didn't witness a browser session's statement.", { organizationId: organization.id, error })),
     Effect.orElseSucceed(() => ({ witnessed: false }) as const),

@@ -1,10 +1,10 @@
-import type { Signed } from "@ployz/sdk";
+import type { SessionSigned, Signed } from "@ployz/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   approve, type Ask, endSession, forgetIfSessionOver, keepSessionsIn, liveSession, liveSessionIn, onSessionChange, SERVER_CLOCK_AHEAD_MARGIN_MS,
   warmCloudClock,
 } from "./browser-session";
-import { memorySessions, passkeyPrompts } from "./browser-session.test-fixture";
+import { memorySessions, passkeyPrompts, RECEIPT } from "./browser-session.test-fixture";
 import { signingInput } from "./passkey-statement";
 
 const CLUSTER = "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=";
@@ -114,17 +114,40 @@ describe("approving", () => {
     expect(passkey.prompts).toHaveBeenCalledTimes(2);
   });
 
-  it("has a Server witness what Cloud keeps, and signs it with the passkey when none does", async () => {
-    const witness = vi.fn(async () => true);
+  it("has a Server witness what Cloud keeps, and carries its receipt on the exact statement signed", async () => {
+    const witness = vi.fn(async (_: string, _signed: SessionSigned): Promise<string | null> => RECEIPT);
     restore();
     restore = keepSessionsIn(memorySessions(undefined, witness));
     const kept = await approve(ask({ signers: { witnessed: "rule" }, purpose: "rule" }));
     expect(signer(kept.answer)).toBe("session");
-    expect(witness).toHaveBeenCalledWith("acme", { kind: "rule", statement: kept.answer });
+    expect(kept.answer.witness).toBe(RECEIPT);
+    const { witness: _receipt, ...witnessed } = kept.answer;
+    expect(witness).toHaveBeenCalledWith("acme", { kind: "rule", statement: witnessed });
+  });
 
-    witness.mockRejectedValueOnce(new Error("unknown call"));
+  it("puts a bundle's receipt on the bundle each step carries, not on the step", async () => {
+    restore();
+    restore = keepSessionsIn(memorySessions(undefined, async () => RECEIPT));
+    const step = await approve(ask({
+      signers: { witnessed: "bundle" },
+      answer: async (signer, sign) => ({ body: "step", signatures: [], proposal: await sign(JSON.stringify({ cluster: CLUSTER, signer })) }),
+    }));
+    expect(step.answer.witness).toBeUndefined();
+    expect(step.answer.proposal?.witness).toBe(RECEIPT);
+    expect(await step.send(async (sent) => JSON.parse(JSON.stringify(sent)) as Signed)).toEqual(step.answer);
+  });
+
+  it.each([
+    ["refuses", async (): Promise<string | null> => { throw new Error("unknown call"); }],
+    ["has no Server witness it", async () => null],
+    ["answers something that isn't a receipt", async () => "AB".repeat(96)],
+    ["answers a short receipt", async () => "ab".repeat(95)],
+  ])("signs with the passkey, and carries no receipt, when Cloud %s", async (_, witness) => {
+    restore();
+    restore = keepSessionsIn(memorySessions(undefined, witness));
     const refused = await approve(ask({ signers: { witnessed: "rule" }, purpose: "rule" }));
     expect(signer(refused.answer)).toBe("passkey");
+    expect(refused.answer.witness).toBeUndefined();
     expect(passkey.purposes()).toEqual(["session", "rule"]);
     expect(await liveSession(place)).not.toBeNull();
   });
