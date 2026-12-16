@@ -8,6 +8,8 @@ mod machine_admin;
 mod poll;
 pub mod release_key;
 pub mod rotation;
+#[cfg(test)]
+mod subnet_conflict;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
