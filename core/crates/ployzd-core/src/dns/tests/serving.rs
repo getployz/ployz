@@ -563,7 +563,7 @@ fn a_helper_adopts_only_one_stored_pair_bound_where_it_listens() {
     let (old_udp, old_tcp) = bind(elsewhere).unwrap();
     let pair = || stored(&udp, &tcp);
     let named = |name: &str, fd: OwnedFd| (name.to_owned(), fd);
-    let cases: Vec<(&str, Vec<(String, OwnedFd)>, bool, Vec<&str>)> = vec![
+    let cases = [
         ("the pair, names ignored", pair(), true, vec![]),
         (
             "an earlier subnet's pair",

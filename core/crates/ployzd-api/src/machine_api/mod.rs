@@ -311,15 +311,13 @@ async fn refuse_remote(
     if let Some(refused) = refuse_scope(request.uri().path(), scope) {
         return Some(refused);
     }
-    if request.uri().path() == op::SetManagementClient::PATH {
-        if let Err(error) = ployzd_core::machine::LocalMachine::require_slot_authority(
+    if request.uri().path() == op::SetManagementClient::PATH
+        && let Err(error) = ployzd_core::machine::LocalMachine::require_slot_authority(
             ployzd_core::machine::Caller::Management(remote),
             &record,
-        ) {
-            return Some(
-                ployz_core::caused_status(tonic::Code::PermissionDenied, &error).into_http(),
-            );
-        }
+        )
+    {
+        return Some(ployz_core::caused_status(tonic::Code::PermissionDenied, &error).into_http());
     }
     Provenance::new(scope, true).stamp(request.headers_mut());
     None

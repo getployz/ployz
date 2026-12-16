@@ -25,13 +25,11 @@ async fn only_this_server_s_exact_id_reaches_it() {
     let store = ployzd_core::machine::test_support::founder(dir.path(), "entry");
     let owner = ployzd_core::machine::RecordOwner::spawn(store).unwrap();
     let own = owner.record().id();
-    let devices: Vec<_> = (1..=3_u8)
-        .map(|seed| ployz_core::DeviceKey::from(Signer::from_seed(&[seed; 32]).public()))
-        .collect();
-    let approved = devices.clone();
+    let [one, two] =
+        [1, 2].map(|seed| ployz_core::DeviceKey::from(Signer::from_seed(&[seed; 32]).public()));
     owner
         .mutate(move |store| {
-            for device in approved {
+            for device in [one, two] {
                 store.approve_device(device).unwrap();
             }
         })
@@ -58,16 +56,16 @@ async fn only_this_server_s_exact_id_reaches_it() {
 
     let other = "2".repeat(32);
     for target in [other.as_str(), "entry", &own.as_str().to_uppercase()] {
-        let before = format!("{:?}", owner.record());
+        let before = owner.record();
         let status = client
-            .set_device(remove(devices[0], Some(target)))
+            .set_device(remove(one, Some(target)))
             .await
             .unwrap_err();
         assert_eq!(status.code(), tonic::Code::FailedPrecondition, "{target}");
-        assert_eq!(format!("{:?}", owner.record()), before, "{target}");
+        assert!(owner.record() == before, "{target}");
     }
 
-    for (device, target) in [(devices[0], Some(own.as_str())), (devices[1], None)] {
+    for (device, target) in [(one, Some(own.as_str())), (two, None)] {
         let reply = client
             .set_device(remove(device, target))
             .await
