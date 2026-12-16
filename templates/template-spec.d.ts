@@ -106,7 +106,7 @@ export type TemplateEnvEntry = {
  */
 value: string, exported?: boolean, secret?: boolean, };
 
-export type TemplateFeature = "repository" | "domains" | "limits" | "login" | "domain_login";
+export type TemplateFeature = "repository" | "domains" | "limits" | "login" | "domain_login" | "uuid" | "healthcheck_port" | "long_healthcheck";
 
 export type TemplateGroup = { name: string, members: Array<string>, children?: Array<TemplateGroup>, };
 

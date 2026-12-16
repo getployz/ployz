@@ -227,6 +227,9 @@ function features(services: readonly TemplateService[]): TemplateFeature[] {
     if (s.cpuLimit !== undefined || s.memLimit !== undefined) found.add("limits");
     if (s.public?.login !== undefined || (s.domains ?? []).some((d) => d.login !== undefined && d.login !== false)) found.add("login");
     if ((s.domains ?? []).some((d) => (d.login === undefined ? s.public?.login !== undefined : d.login !== false))) found.add("domain_login");
+    if (Object.values(s.env ?? {}).some((e) => /^\$\{\{\s*uuid\s*\(\s*\)\s*\}\}$/.test(e.value.trim()))) found.add("uuid");
+    if (s.healthcheck !== undefined && "path" in s.healthcheck && s.healthcheck.port !== undefined) found.add("healthcheck_port");
+    if ((s.healthcheck?.timeoutSeconds ?? 0) > 300) found.add("long_healthcheck");
   }
   return [...found].sort();
 }

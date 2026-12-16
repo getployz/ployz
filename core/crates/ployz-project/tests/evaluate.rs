@@ -93,6 +93,28 @@ fn a_project_evaluates_to_its_spec_for_each_environment() {
 }
 
 #[test]
+fn a_uuid_a_health_port_and_a_long_health_timeout_are_required() {
+    let dir = project(&[(
+        "ployz.ts",
+        r#"
+import { project, service } from "ployz";
+const relay = service("relay", {
+  image: "acme/relay:1",
+  healthcheck: { path: "/up", port: 9000, timeoutSeconds: 600 },
+  env: { RELAY_ID: " ${{uuid( )}} ", NOTE: "id-${{ uuid }}" },
+});
+const short = service("short", { image: "acme/short:1", healthcheck: { command: "true", timeoutSeconds: 300 } });
+export default project("relay", { services: [relay, short] });
+"#,
+    )]);
+    let spec = run(dir.path(), "staging").unwrap();
+    assert_eq!(
+        spec["requires"],
+        json!(["healthcheck_port", "long_healthcheck", "uuid"])
+    );
+}
+
+#[test]
 fn an_import_outside_the_repository_is_refused() {
     let dir = project(&[(
         "ployz.ts",

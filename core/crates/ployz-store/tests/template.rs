@@ -12,11 +12,12 @@ use ployz_store::{
     Actor, AuthorizedRepository, BatchCommand, Change, ClusterDomain, ClusterDomainStatus,
     ConfigStore, CreateEnvironment, CreateProject, DiffQuery, DomainEvidence, EnvironmentId,
     EnvironmentName, EnvironmentQuery, EnvironmentRef, Hostname, OrganizationId, ProjectId,
-    ProjectName, SealingRecipient, SettingPath, TemplateBuild, TemplateConfig, TemplateConfigFile,
-    TemplateDomain, TemplateDomainChoice, TemplateEnvEntry, TemplateGroup, TemplateHealthcheck,
-    TemplateHttpHealthcheck, TemplateInput, TemplateInputKind, TemplateMount, TemplatePlanQuery,
-    TemplatePublic, TemplateSecretKind, TemplateService, TemplateSource, TemplateSpec,
-    TemplateVolume, Trusted, template_catalog, validate_template_spec,
+    ProjectName, SealingRecipient, SettingPath, TemplateBuild, TemplateCommandHealthcheck,
+    TemplateConfig, TemplateConfigFile, TemplateDomain, TemplateDomainChoice, TemplateEnvEntry,
+    TemplateGroup, TemplateHealthcheck, TemplateHttpHealthcheck, TemplateInput, TemplateInputKind,
+    TemplateMount, TemplatePlanQuery, TemplatePublic, TemplateSecretKind, TemplateService,
+    TemplateSource, TemplateSpec, TemplateVolume, Trusted, template_catalog,
+    validate_template_spec,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -312,6 +313,54 @@ fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_req
         "{}",
         err.message
     );
+}
+
+#[test]
+fn a_uuid_a_health_port_or_a_long_health_timeout_must_be_required() {
+    let http = |port, timeout_seconds| {
+        Some(TemplateHealthcheck::Http(TemplateHttpHealthcheck {
+            path: "/up".to_owned(),
+            port,
+            timeout_seconds,
+        }))
+    };
+    let uuid = image_service(
+        "relay",
+        BTreeMap::from([("RELAY_ID".to_owned(), env_val("${{ uuid() }}"))]),
+    );
+    let mut port = image_service("web", BTreeMap::new());
+    port.healthcheck = http(Some(9000), None);
+    let mut long = image_service("web", BTreeMap::new());
+    long.healthcheck = http(None, Some(301));
+    let mut long_command = image_service("web", BTreeMap::new());
+    long_command.healthcheck = Some(TemplateHealthcheck::Command(TemplateCommandHealthcheck {
+        command: serde_json::from_value(json!("true")).unwrap(),
+        timeout_seconds: Some(3600),
+    }));
+    let mut short = image_service("web", BTreeMap::new());
+    short.healthcheck = http(None, Some(300));
+
+    for (service, feature) in [
+        (uuid, Some("uuid")),
+        (port, Some("healthcheck_port")),
+        (long, Some("long_healthcheck")),
+        (long_command, Some("long_healthcheck")),
+        (short, None),
+    ] {
+        let mut spec = base_spec(vec![service]);
+        let Some(feature) = feature else {
+            validate_template_spec(&spec).unwrap();
+            continue;
+        };
+        let err = validate_template_spec(&spec).unwrap_err();
+        assert!(
+            err.message.contains(&format!("\"{feature}\" in requires")),
+            "{}",
+            err.message
+        );
+        spec.requires = vec![feature.to_owned()];
+        validate_template_spec(&spec).unwrap();
+    }
 }
 
 #[test]
