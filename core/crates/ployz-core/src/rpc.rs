@@ -624,8 +624,6 @@ impl<'de> Deserialize<'de> for RpcResponse {
 
 #[cfg(test)]
 mod set_management_client_wire {
-    use std::collections::BTreeMap;
-
     use super::*;
     use crate::{
         AdvertisedEndpoint, Machine, MachineId, MachineName, ManagementCapability,
@@ -734,7 +732,6 @@ mod set_management_client_wire {
                 pin: None,
                 registration: Registered {
                     assigned_machine: machine(),
-                    target_versions: BTreeMap::new(),
                     sealing_key: None,
                     devices: Vec::new(),
                     grants: Vec::new(),
@@ -750,7 +747,7 @@ mod set_management_client_wire {
         assert_eq!(member.get("wireguard_mtu"), Some(&json!(1380)));
         assert_eq!(
             member.pointer("/as/registration"),
-            Some(&json!({"assigned_machine": machine(), "target_versions": {}}))
+            Some(&json!({"assigned_machine": machine()}))
         );
         for request in [founder, member] {
             assert!(request.get("cloud_pairing").is_none(), "{request}");

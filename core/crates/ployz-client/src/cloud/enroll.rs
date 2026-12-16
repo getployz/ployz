@@ -1379,7 +1379,6 @@ mod tests {
                 join_approval: None,
                 build_concurrency: None,
             },
-            target_versions: Default::default(),
             sealing_key: None,
             devices: Vec::new(),
             grants: Vec::new(),

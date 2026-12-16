@@ -167,7 +167,6 @@ async fn initialize_and_join_persist_the_only_supported_transitions() {
                     registration: Registered {
                         assigned_machine: assigned,
                         visible_peers: vec![initialized],
-                        target_versions: BTreeMap::from([("actor".into(), 4)]),
                         sealing_key: None,
                         devices: Vec::new(),
                         grants: Vec::new(),
@@ -1248,7 +1247,6 @@ async fn join_rejects_empty_local_endpoints_without_changing_the_durable_record(
                     registration: Registered {
                         assigned_machine: assigned,
                         visible_peers: vec![peer],
-                        target_versions: BTreeMap::new(),
                         sealing_key: None,
                         devices: Vec::new(),
                         grants: Vec::new(),

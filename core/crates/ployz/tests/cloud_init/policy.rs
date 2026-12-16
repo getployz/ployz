@@ -11,7 +11,6 @@ async fn cloud_resume_refuses_policy_mismatch_without_editing_the_machine() {
         founder.accepts_ingress = false;
         let registration = Registered {
             assigned_machine: founder.clone(),
-            target_versions: Default::default(),
             sealing_key: None,
             devices: Vec::new(),
             grants: Vec::new(),

@@ -700,7 +700,7 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
       // A confirmation reply can be lost after admission. Only the admitting Server can return its restrictions.
       const joined = snapshot.machines.find((machine) => machine.id === assignment.machine.id);
       const registration = joined && input.identity.joinConfirmation === undefined
-        ? { assigned_machine: joined, target_versions: snapshot.target_versions }
+        ? { assigned_machine: joined }
         : yield* session.register(dispatched(assignment, input.identity)).pipe(Effect.catchTag("PloyzProviderError", (error) => {
           const needsApproval = Schema.is(Schema.Struct({
             code: Schema.Literal("forbidden"),

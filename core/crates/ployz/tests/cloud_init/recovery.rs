@@ -25,7 +25,6 @@ fn initialize(recovery: Option<serde_json::Value>) -> serde_json::Value {
 fn founder_daemon() -> JoinDaemon {
     JoinDaemon::new(Registered {
         assigned_machine: founder_machine(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),

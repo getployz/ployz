@@ -71,7 +71,6 @@ impl LocalMachine {
         let mut snapshot = EnrollmentSnapshot {
             network: local.roster_network().ok_or(Error::ClusterNetworkPending)?,
             machines: Vec::new(),
-            target_versions: BTreeMap::new(),
             doors: None,
         };
         if let Some(projection @ (ListedProjection::Allocation | ListedProjection::Versions)) =

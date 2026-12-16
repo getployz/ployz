@@ -37,7 +37,6 @@ fn identified(
 fn registered(machine: Machine) -> ployz_core::Registered {
     ployz_core::Registered {
         assigned_machine: machine,
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),
@@ -711,7 +710,6 @@ async fn an_add_on_another_cluster_is_refused_only_with_different_observed_keys(
             storage: StorageChoice::None.into(),
             registration: ployz_core::Registered {
                 assigned_machine: assigned,
-                target_versions: Default::default(),
                 devices: Vec::new(),
                 sealing_key: Some(ployz_core::SealedSealingKey::from_bytes(vec![7; 80])),
                 grants: Vec::new(),

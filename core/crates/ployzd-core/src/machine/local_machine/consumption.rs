@@ -270,7 +270,6 @@ pub(crate) enum JoinReply {
 pub(crate) struct StoredRegistration {
     pub first_key: Option<FirstKeyHint>,
     pub assigned_machine: ployz_core::Machine,
-    pub target_versions: std::collections::BTreeMap<String, i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sealing_key: Option<ployz_core::SealedSealingKey>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -283,7 +282,6 @@ impl From<StoredRegistration> for ployz_core::Registered {
     fn from(stored: StoredRegistration) -> Self {
         Self {
             assigned_machine: stored.assigned_machine,
-            target_versions: stored.target_versions,
             sealing_key: stored.sealing_key,
             devices: stored.devices,
             grants: stored.grants,

@@ -397,7 +397,6 @@ mod tests {
         let mut joined = EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: vec![survivor.clone()],
-            target_versions: Default::default(),
             doors: None,
         };
         let returning = assigned_machine("machine-3", 'c');
@@ -477,7 +476,6 @@ mod tests {
         let snapshot = EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: vec![live.clone(), joining.clone()],
-            target_versions: Default::default(),
             doors: None,
         };
         let refusal =

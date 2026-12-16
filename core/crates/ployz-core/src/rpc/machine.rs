@@ -343,7 +343,7 @@ pub enum ListedProjection {
     Doors,
     /// The enrollment snapshot's network and Machines; the listing's own Machines are empty.
     Allocation,
-    /// The enrollment snapshot's network and store versions only.
+    /// The enrollment snapshot's network only.
     Versions,
 }
 
@@ -410,7 +410,6 @@ pub struct UpdateMachineRequest {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct Registered {
     pub assigned_machine: Machine,
-    pub target_versions: BTreeMap<String, i64>,
     /// Cloud omits the capsule when returning an existing directory member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]

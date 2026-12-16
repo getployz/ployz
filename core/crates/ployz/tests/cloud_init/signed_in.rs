@@ -59,7 +59,6 @@ async fn signed_in_server_add_founds_the_cluster_over_ssh_with_a_minted_token() 
     let founder = founder_machine();
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder.clone(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),

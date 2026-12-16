@@ -41,7 +41,6 @@ impl LocalMachine {
             &ployz_core::EnrollmentSnapshot {
                 network,
                 machines: Vec::new(),
-                target_versions: Default::default(),
                 doors: Default::default(),
             },
             &[],
@@ -115,7 +114,6 @@ impl LocalMachine {
         let registration = consumption::StoredRegistration {
             first_key: request.first_key,
             assigned_machine: assignment.machine,
-            target_versions: Default::default(),
             sealing_key,
             devices: self.record().devices().collect(),
             grants: self
@@ -415,7 +413,6 @@ mod tests {
                 reply: JoinReply::Register(Box::new(StoredRegistration {
                     first_key: None,
                     assigned_machine: registration.assigned_machine,
-                    target_versions: registration.target_versions,
                     sealing_key: registration.sealing_key,
                     devices: registration.devices,
                     grants: registration.grants,
@@ -470,7 +467,6 @@ mod tests {
             reply: JoinReply::Register(Box::new(StoredRegistration {
                 first_key: Some(hint),
                 assigned_machine: registration.assigned_machine,
-                target_versions: registration.target_versions,
                 sealing_key: registration.sealing_key.clone(),
                 devices: registration.devices,
                 grants: registration.grants,

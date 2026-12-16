@@ -951,7 +951,6 @@ impl Fleet {
                         .iter()
                         .map(|observation| observation.machine.clone())
                         .collect(),
-                    target_versions: BTreeMap::new(),
                     doors: Some(doors),
                 });
                 unary(

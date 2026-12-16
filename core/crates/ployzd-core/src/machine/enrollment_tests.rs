@@ -335,7 +335,6 @@ async fn a_joiner_participates_only_under_its_admitting_servers_restrictions() {
     let before = local.record();
     let published = Registered {
         assigned_machine: before.machine().unwrap().clone(),
-        target_versions: [("actor".into(), 9)].into(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),

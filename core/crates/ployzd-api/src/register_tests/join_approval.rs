@@ -1694,8 +1694,6 @@ async fn each_listing_projection_answers_its_part_of_the_full_listing_without_ap
         .enrollment
         .unwrap();
     assert_eq!(versions.network, snapshot.network);
-    assert!(versions.target_versions.is_empty());
-    assert!(snapshot.target_versions.is_empty());
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }

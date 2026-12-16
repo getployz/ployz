@@ -736,7 +736,6 @@ impl FakeMachine for DiscoveryService {
         };
         let registered = Registered {
             assigned_machine,
-            target_versions: BTreeMap::new(),
             sealing_key: None,
             devices: Vec::new(),
             grants: Vec::new(),
@@ -813,7 +812,6 @@ impl FakeMachine for DiscoveryService {
                         .iter()
                         .map(|observation| observation.machine.clone())
                         .collect(),
-                    target_versions: BTreeMap::new(),
                     doors: None,
                 }),
             machines,

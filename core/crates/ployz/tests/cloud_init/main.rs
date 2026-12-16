@@ -434,7 +434,6 @@ async fn cloud_founder_advertises_and_pins_the_chosen_public_ip() {
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder,
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),
@@ -653,7 +652,6 @@ async fn cloud_init_initialize_participates() {
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder,
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),
@@ -913,7 +911,6 @@ async fn initialized_machine_yes_refuses_reset_without_explicit_reset() {
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder.clone(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),
@@ -971,7 +968,6 @@ async fn rerun_on_the_founded_machine_does_not_claim_to_found_it() {
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder.clone(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),
@@ -1037,7 +1033,6 @@ async fn invalid_cluster_network_does_not_reset_an_initialized_machine() {
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder.clone(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),

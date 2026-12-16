@@ -913,7 +913,6 @@ impl FakeMachine for JoinDaemon {
             &ployz_core::EnrollmentSnapshot {
                 network: "10.210.0.0/16".parse().unwrap(),
                 machines: self.peers.clone(),
-                target_versions: self.inner.registration.target_versions.clone(),
                 doors: None,
             },
             &[],
@@ -939,7 +938,6 @@ impl FakeMachine for JoinDaemon {
             enrollment: Some(ployz_core::EnrollmentSnapshot {
                 network: "10.210.0.0/16".parse().unwrap(),
                 machines: self.peers.clone(),
-                target_versions: self.inner.registration.target_versions.clone(),
                 doors: None,
             }),
             machines,
@@ -1345,7 +1343,6 @@ pub fn approved_registration() -> Registered {
 pub fn registration() -> Registered {
     Registered {
         assigned_machine: joiner_machine(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),

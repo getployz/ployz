@@ -35,7 +35,6 @@ fn snapshot(seed: u8) -> EnrollmentSnapshot {
     let mut snapshot = EnrollmentSnapshot {
         network: "10.210.0.0/22".parse().unwrap(),
         machines: vec![],
-        target_versions: Default::default(),
         doors: None,
     };
     snapshot.machines.push(

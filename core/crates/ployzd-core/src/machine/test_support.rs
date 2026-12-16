@@ -121,7 +121,6 @@ impl ApprovingCluster {
         };
         Registered {
             assigned_machine: self.assigned(joiner),
-            target_versions: [("actor".into(), 4)].into(),
             sealing_key: Some(sealed.unwrap()),
             devices: Vec::new(),
             grants: Vec::new(),

@@ -328,7 +328,6 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
             unary::<op::Enroll>(json!({
                 "as": {"kind": "member", "registration": {
                     "assigned_machine": machine.machine,
-                    "target_versions": {},
                     "sealing_key": null,
                     "devices": [],
                 }},
@@ -768,7 +767,6 @@ fn fresh_founder() -> Value {
 fn registration(machine: &Enforcing) -> Value {
     json!({
         "assigned_machine": machine.peer,
-        "target_versions": {},
         "sealing_key": null,
         "devices": [],
     })

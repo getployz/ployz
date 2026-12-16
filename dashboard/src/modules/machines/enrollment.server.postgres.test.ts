@@ -72,7 +72,7 @@ const userId = "00000000-0000-4000-8000-000000000402";
 const tokens = ["pmet_founding_cas_a", "pmet_founding_cas_b"];
 const founderMachineId = Schema.decodeUnknownSync(rustMachineIdSchema)("00000000000000000000000000000001");
 const capability = "ployz1:protected-founder";
-const snapshot: EnrollmentSnapshot = { network: "10.42.0.0/16", machines: [], target_versions: {} };
+const snapshot: EnrollmentSnapshot = { network: "10.42.0.0/16", machines: [] };
 /** The Organization's Cluster once `assignment`'s Machine joined: it lists it running its daemon. */
 const joinedSnapshot = (assignment: EnrollmentAssignment | undefined): EnrollmentSnapshot => {
   if (!assignment) throw new Error("Assignment missing");
@@ -186,7 +186,7 @@ function fakeSession(database: PostgresTestHarness["database"]) {
         published.push(assignment);
         await connection.beforeRegister(assignment, entry?.machine_id);
         if (fail.publish) throw new Error("Lost publication response");
-        const registration = { assigned_machine: assignment.machine, target_versions: {} };
+        const registration = { assigned_machine: assignment.machine };
         return assignment.request.join_confirmation
           ? { ...registration, restrictions: { removed_keys: [], removed_members: [], floors: {}, tag: "cd".repeat(32) } }
           : registration;
@@ -2004,11 +2004,11 @@ describe("organization enrollment coordinator", () => {
     const registered = fake.published[0]?.machine;
     if (!Result.isSuccess(first) || first.success.kind !== "join" || !registered) throw new Error("expected a join");
     const joined = { ...registered, runtime: { ...registered.runtime, daemon_version: version } };
-    fake.cluster.snapshot = { ...snapshot, machines: [joined], target_versions: { machines: 7 } };
+    fake.cluster.snapshot = { ...snapshot, machines: [joined] };
     for (const rerun of [token, await issueToken()]) {
       const resumed = await fake.coordinator.enroll({ token: rerun, identity: identity(1) });
       if (Result.isFailure(resumed) || resumed.success.kind !== "join") throw new Error("Expected resumption");
-      expect(resumed.success.registration).toEqual({ assigned_machine: joined, target_versions: { machines: 7 } });
+      expect(resumed.success.registration).toEqual({ assigned_machine: joined });
     }
   });
 

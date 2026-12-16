@@ -3,7 +3,6 @@ use crate::MachineObservation;
 use crate::{Machine, MachineSubnet, RegisterRequest};
 use ipnet::Ipv4Net;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use ts_rs::TS;
 
 /// One Entry Machine’s observation used for operator-scoped allocation.
@@ -14,8 +13,6 @@ pub struct EnrollmentSnapshot {
     pub network: Ipv4Net,
     /// Observed Machines; absence does not prove an assignment is free.
     pub machines: Vec<Machine>,
-    /// Entry Machine store versions to carry into publication and Join.
-    pub target_versions: BTreeMap<String, i64>,
     /// The Doors the operator last declared, as this Entry Machine's replica holds them.
     /// `None` when never declared, when the stored value is unreadable or names a Door
     /// this release doesn't know, or from a daemon that predates the declaration.
@@ -285,7 +282,6 @@ mod tests {
         let mut snapshot = EnrollmentSnapshot {
             network: "10.210.0.0/22".parse().unwrap(),
             machines: vec![],
-            target_versions: BTreeMap::new(),
             doors: None,
         };
         let first = allocate_enrollment(&request(1), &snapshot, &[]).unwrap();
@@ -314,7 +310,6 @@ mod tests {
         let snapshot = EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: vec![],
-            target_versions: BTreeMap::new(),
             doors: None,
         };
         let first = allocate_enrollment(&request(1), &snapshot, &[]).unwrap();
@@ -362,7 +357,6 @@ mod tests {
         let snapshot = EnrollmentSnapshot {
             network: "10.210.0.0/24".parse().unwrap(),
             machines: vec![],
-            target_versions: BTreeMap::new(),
             doors: None,
         };
         let first = allocate_enrollment(&request(1), &snapshot, &[]).unwrap();
@@ -386,7 +380,6 @@ mod tests {
         let snapshot = EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: vec![],
-            target_versions: BTreeMap::new(),
             doors: None,
         };
         let first = allocate_enrollment(&request(1), &snapshot, &[]).unwrap();
@@ -412,7 +405,6 @@ mod tests {
             let mut wire = serde_json::Map::new();
             wire.insert("network".into(), "10.210.0.0/16".into());
             wire.insert("machines".into(), serde_json::json!([]));
-            wire.insert("target_versions".into(), serde_json::json!({}));
             if let Some(doors) = doors {
                 wire.insert("doors".into(), doors);
             }
@@ -441,7 +433,6 @@ mod tests {
         let closed = EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: vec![],
-            target_versions: BTreeMap::new(),
             doors: Some(crate::IngressDoors::closed()),
         };
         assert_eq!(

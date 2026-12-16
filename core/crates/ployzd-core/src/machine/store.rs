@@ -676,7 +676,6 @@ impl LocalMachineStore {
     ) -> Result<Enrolled, StoreError> {
         let Registered {
             assigned_machine: mut machine,
-            target_versions: _,
             sealing_key,
             devices: _,
             grants: _,

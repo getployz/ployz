@@ -263,7 +263,6 @@ mod tests {
         let snapshot = ployz_core::EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: Vec::new(),
-            target_versions: Default::default(),
             doors: None,
         };
         let request = assignment(Vec::new()).request;
@@ -287,7 +286,6 @@ mod tests {
         let empty = ployz_core::EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: Vec::new(),
-            target_versions: Default::default(),
             doors: None,
         };
         let request = assignment(Vec::new()).request;

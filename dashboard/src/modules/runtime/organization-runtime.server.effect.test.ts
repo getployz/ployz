@@ -936,7 +936,7 @@ it.effect("shares one enrollment session among callers that overlap, and opens a
         return asTestDouble<Client>()({
           close: async () => { closed += 1; },
           observeEnrollment: async () => {
-            if (answering) return { machines: [], target_versions: [] };
+            if (answering) return { machines: [] };
             throw new RpcError({ code: "internal", message: "transport error", details: null });
           },
           register: async () => {

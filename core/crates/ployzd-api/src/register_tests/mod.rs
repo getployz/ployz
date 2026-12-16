@@ -101,8 +101,6 @@ async fn register_rpc_exact_replay_returns_the_original_joinable_assignment() {
             .record()
             .accepts_machine(&first.assigned_machine)
     );
-    assert!(first.target_versions.is_empty());
-    assert!(replay.target_versions.is_empty());
 
     let target = LocalMachine::new(target_store).with_empty_storage().await;
     target
