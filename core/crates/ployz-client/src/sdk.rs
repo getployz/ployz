@@ -761,24 +761,30 @@ impl Session {
             .map(ployz_core::authority::SessionAdmission::of)
             .collect();
         let sent: Vec<_> = asked.iter().flatten().copied().collect();
-        let mut answer = if sent.is_empty() {
-            ployz_core::VersionsAdmitted::default()
-        } else {
-            let mut client = self.client()?;
-            self.until_closed(async {
-                client
-                    .admitted(sent)
-                    .await
-                    .map_err(crate::connect::rpc_error)
-            })
-            .await?
-        };
+        let mut answer = self.admissions(sent).await?;
         let mut proofs = answer.admitted.into_iter();
         answer.admitted = asked
             .into_iter()
             .map(|admission| admission.and_then(|_| proofs.next().flatten()))
             .collect();
         Ok(answer)
+    }
+
+    async fn admissions(
+        &self,
+        sent: Vec<ployz_core::authority::SessionAdmission>,
+    ) -> Result<ployz_core::VersionsAdmitted, RpcError> {
+        if sent.is_empty() {
+            return Ok(ployz_core::VersionsAdmitted::default());
+        }
+        let mut client = self.client()?;
+        self.until_closed(async {
+            client
+                .admitted(sent)
+                .await
+                .map_err(crate::connect::rpc_error)
+        })
+        .await
     }
 
     /// Hand the entry Machine a statement a browser's session signed, so it stands after

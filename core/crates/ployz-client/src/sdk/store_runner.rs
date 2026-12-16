@@ -521,20 +521,14 @@ impl Run {
         }
     }
 
-    /// Keep each receipt a Server answers for a session-signed version of `versions` that
-    /// carries none yet, beside the statement the Store holds, so a later run of it stands
-    /// once that Server is gone. Asks nothing when no session signed one. Failing to keep
-    /// them costs only that.
-    async fn keep_admitted(&self, session: &Session, versions: &[Signed<ServiceVersion>]) {
-        let asked: Vec<_> = (versions.iter())
+    /// The current run can present a recovered receipt even if the Store write fails.
+    async fn keep_admitted(&self, session: &Session, versions: &mut [Signed<ServiceVersion>]) {
+        let (sent, asked): (Vec<_>, Vec<_>) = versions
+            .iter_mut()
             .filter(|version| version.admission.is_none())
-            .filter(|version| SessionAdmission::of(version).is_some())
-            .cloned()
-            .collect();
-        if asked.is_empty() {
-            return;
-        }
-        let answer = match tokio::time::timeout(ADMITTED_WAIT, session.admitted(&asked)).await {
+            .filter_map(|version| Some((SessionAdmission::of(version)?, version)))
+            .unzip();
+        let answer = match tokio::time::timeout(ADMITTED_WAIT, session.admissions(sent)).await {
             Ok(Ok(answer)) => answer,
             Ok(Err(error)) => {
                 tracing::warn!(%error, "could not ask the Servers for their admission receipts");
@@ -545,12 +539,13 @@ impl Run {
                 return;
             }
         };
-        let admitted: Vec<_> = (asked.into_iter().zip(answer.admitted))
-            .filter_map(|(mut version, held)| {
-                version.admission = Some(held?.receipt);
-                Some(version)
-            })
-            .collect();
+        let mut admitted = Vec::new();
+        for (version, held) in asked.into_iter().zip(answer.admitted) {
+            if let Some(held) = held {
+                version.admission = Some(held.receipt);
+                admitted.push(version.clone());
+            }
+        }
         if admitted.is_empty() {
             return;
         }
@@ -655,13 +650,12 @@ impl Run {
                 spec.container.image.clone_from(image);
             }
         }
-        let versions: Vec<_> = claimed
+        let mut versions: Vec<_> = claimed
             .ran
             .values()
             .flat_map(|pinned| pinned.versions.iter().cloned())
             .collect();
-        // A receipt an earlier run of these versions earned, before this one runs them.
-        boxed(|| self.keep_admitted(session, &versions)).await;
+        boxed(|| self.keep_admitted(session, &mut versions)).await;
         let scrub = Scrub::new(&claimed);
         let earlier = earlier(&targets);
         let mut rules = crate::deploy::RuleProofs::default();
@@ -765,7 +759,7 @@ impl Run {
         verified.extend(rule_built);
         self.keep_verified(verified).await;
         self.keep_source_built(source_built).await;
-        boxed(|| self.keep_admitted(session, &versions)).await;
+        boxed(|| self.keep_admitted(session, &mut versions)).await;
         let (outcome, progress, mut warnings) = match outcome {
             Ok(outcome) => outcome,
             Err(error) => return boxed(|| self.runtime_failed(error)).await,

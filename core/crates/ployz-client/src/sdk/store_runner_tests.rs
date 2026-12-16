@@ -2942,3 +2942,199 @@ async fn a_no_op_deploy_skips_checking_ingress_while_a_real_deploy_checks_it() {
         noop.steps
     );
 }
+
+/// A Deploy of every Service in `store`'s Environment as `id`, carrying `versions`, claimed.
+async fn deploy_signed(
+    store: &Arc<ConfigStore>,
+    actor: &Actor,
+    id: u128,
+    versions: Vec<ployz_store::PostedVersion>,
+) -> (Run, Claimed) {
+    let deployment = DeploymentId::parse(uuid::Uuid::from_u128(id).to_string()).unwrap();
+    store
+        .write_trusted(
+            actor,
+            &ployz_store::Admit::Deploy(ployz_store::Deploy {
+                id: deployment.clone(),
+                environment: ployz_store::EnvironmentRef::default(),
+                services: Vec::new(),
+                version: None,
+                upload: None,
+                accept_volume_loss: Vec::new(),
+                message: None,
+                prune: false,
+                no_prune: false,
+                versions,
+                copies: Vec::new(),
+                recreate: Vec::new(),
+                rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
+            }),
+            &ployz_store::Trusted::default(),
+        )
+        .unwrap();
+    let run = Run {
+        store: store.clone(),
+        deployment,
+        runner: RunnerId::parse("owner").unwrap(),
+        over: Latch::new(),
+        readers: BTreeMap::new(),
+        steps: std::sync::Mutex::default(),
+        pending_live_at: std::sync::Mutex::default(),
+        lease: RunLease::default(),
+    };
+    let claimed = run.claim(Operator::Cloud).await.unwrap();
+    (run, claimed)
+}
+
+// Catches a run that only stores the receipt it recovers: once the session that signed a
+// version has expired, a Server admits it only with a receipt, so the run must present the
+// receipt another Server answered on this very attempt, on that version alone, and keep it
+// for later runs.
+#[tokio::test]
+async fn a_run_presents_the_admission_receipt_it_recovers_and_keeps_it() {
+    use crate::sdk::test_support as support;
+    use ployz_core::authority::{
+        PayloadDigest, ReceiptProof, ServiceVersion, SessionGrant, SessionTerms, Signer, SignerKey,
+        Timestamp,
+    };
+    use ployz_store::{
+        CreateProject, CreateService, EnvironmentRef, OrganizationId, PlanQuery, PostedVersion,
+        ProjectId, ProjectName, SealingKey, ServiceLineageId, TagPin,
+    };
+    let store =
+        Arc::new(ConfigStore::open("sqlite::memory:", SealingKey::new(b"test").unwrap()).unwrap());
+    let actor = Actor::system(OrganizationId::parse("test").unwrap());
+    store
+        .write(
+            &actor,
+            &CreateProject {
+                id: ProjectId::parse("00000000-0000-4000-8000-000000000001").unwrap(),
+                name: ProjectName::parse("app").unwrap(),
+                default_environment: environment(),
+                region: None,
+            },
+        )
+        .unwrap();
+    for (n, name) in [(5, "web"), (6, "api")] {
+        store
+            .write(
+                &actor,
+                &CreateService {
+                    id: ServiceLineageId::parse(format!("00000000-0000-4000-8000-00000000000{n}"))
+                        .unwrap(),
+                    environment: EnvironmentRef::default(),
+                    name: ServiceName::parse(name).unwrap(),
+                    image: Some("nginx:1".into()),
+                    template: None,
+                },
+            )
+            .unwrap();
+    }
+    let plan = store
+        .read(
+            &actor,
+            &PlanQuery {
+                reapply: Vec::new(),
+                environment: EnvironmentRef::default(),
+                services: Vec::new(),
+                target: true,
+                deployment: None,
+                at: Default::default(),
+            },
+        )
+        .unwrap();
+    // A version of `service` at `image` a browser's session signed, its grant since expired.
+    let browser = Signer::from_seed(&[6; 32]);
+    let grant = Signed::sign(
+        &SessionGrant::drafted(&SessionTerms {
+            cluster: ployz_core::SealingPublicKey::from_bytes([9; 32]),
+            key: browser.public(),
+            issued_at: Timestamp::now(),
+        }),
+        &browser,
+    )
+    .unwrap();
+    let posted = |service: &str, image: &str| {
+        let mut spec = (plan.target.clone().unwrap().into_iter())
+            .find(|spec| spec.name.as_str() == service)
+            .unwrap();
+        spec.container.image = image.to_owned();
+        let statement = Signed::in_session(
+            &ServiceVersion {
+                cluster: ployz_core::SealingPublicKey::from_bytes([9; 32]),
+                namespace: plan.namespace.clone(),
+                service: spec.name.clone(),
+                digest: PayloadDigest::of(&spec, &plan.namespace).unwrap(),
+                signed_at: Timestamp::now(),
+                signer: SignerKey::Session(ployz_core::authority::OwnSession::Session),
+                proposal: None,
+                forget_older: false,
+                parent: None,
+                from: None,
+            },
+            &browser,
+            grant.clone(),
+        )
+        .unwrap();
+        PostedVersion {
+            statement,
+            pin: Some(TagPin {
+                tag: "nginx:1".to_owned(),
+                image: image.to_owned(),
+            }),
+            births: Default::default(),
+            source: None,
+        }
+    };
+    let web = posted("web", &format!("nginx@sha256:{}", "1".repeat(64)));
+    let api = posted("api", &format!("nginx@sha256:{}", "2".repeat(64)));
+    let receipt = ReceiptProof::from_bytes([7; 96]);
+    let admitted = |statement: &Signed<ServiceVersion>| {
+        let mut statement = statement.clone();
+        statement.admission = Some(receipt);
+        statement
+    };
+
+    // Another Server admitted `api`'s version while the session was live; none admitted
+    // `web`'s.
+    let (run, claimed) = deploy_signed(&store, &actor, 60, vec![web.clone(), api.clone()]).await;
+    let service = support::DeployService::new(support::machine('a', "app-1"))
+        .admitted(&api.statement, receipt);
+    let presented = service.presented();
+    let (address, server) = support::listening(service).await;
+    let session = crate::sdk::connect_connections(
+        vec![Connection::tcp(address)],
+        Arc::new(SystemConnector::default()),
+    )
+    .await
+    .unwrap();
+    run.execute(
+        &session,
+        claimed,
+        Vec::new(),
+        BTreeMap::new(),
+        &BTreeMap::new(),
+    )
+    .await
+    .unwrap();
+    session.close().await;
+    server.abort();
+
+    let mut presented = presented.lock().unwrap().clone();
+    presented.sort_by_key(|versions| versions.first().map(|version| version.body.clone()));
+    let mut expected = vec![vec![web.statement.clone()], vec![admitted(&api.statement)]];
+    expected.sort_by_key(|versions| versions.first().map(|version| version.body.clone()));
+    assert_eq!(presented, expected);
+
+    // A later Deployment of the same versions carries the kept receipt from the Store.
+    let (_, later) = deploy_signed(&store, &actor, 61, vec![web.clone(), api.clone()]).await;
+    let kept = |service: &str| {
+        later.ran[&ServiceName::parse(service).unwrap()]
+            .versions
+            .clone()
+    };
+    assert_eq!(kept("api"), vec![admitted(&api.statement)]);
+    assert_eq!(kept("web"), vec![web.statement]);
+}
