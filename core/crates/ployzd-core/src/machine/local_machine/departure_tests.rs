@@ -57,7 +57,11 @@ async fn harness(initialized: bool) -> Harness {
         );
     }
     let (client, _server) = plugin.serve(&data_dir);
-    let (runtime, docker) = fake_runtime_with(FakeDocker::default()).await;
+    let (runtime, docker) = fake_runtime_with(FakeDocker {
+        named_containers: Some(Default::default()),
+        ..Default::default()
+    })
+    .await;
     let owner = RecordOwner::spawn(store).unwrap();
     let local = LocalMachine::new(owner)
         .with_containers(Some(runtime))
@@ -385,6 +389,135 @@ async fn only_the_first_server_can_make_the_exclusive_root() {
 }
 
 #[tokio::test]
+async fn only_the_first_server_can_begin_the_baton() {
+    #[derive(Debug, Clone, Copy)]
+    enum Case {
+        Missing,
+        Elsewhere,
+        Forgotten,
+        OtherOrigin,
+        AfterRemoval,
+        Shared,
+    }
+    use Case::{AfterRemoval, Elsewhere, Forgotten, Missing, OtherOrigin, Shared};
+    let namespace = ployz_core::Namespace::parse("app").unwrap();
+    for case in [
+        Missing,
+        Elsewhere,
+        Forgotten,
+        OtherOrigin,
+        AfterRemoval,
+        Shared,
+    ] {
+        let test = harness(true).await;
+        let here = test.local.record().id();
+        let target = match case {
+            Missing | Shared => None,
+            Elsewhere => Some(MachineId::random()),
+            Forgotten | OtherOrigin | AfterRemoval => Some(here),
+        };
+        let source = fresh_data(target);
+        let origin = ployz_core::VolumeOrigin::of(source.birth().unwrap()).unwrap();
+        let root =
+            |origin| json!({"kind": "root", "readonly": false, "newest": null, "origin": origin});
+        let mut spec = spec_with_sources(vec![source]);
+        if matches!(case, Shared) {
+            spec.container
+                .shared_writes
+                .insert(ployz_core::ServiceVolumeReference::parse("v0").unwrap());
+        }
+        if matches!(case, AfterRemoval) {
+            test.local
+                .owner()
+                .mutate(|store| {
+                    store.remove_members(&[RemovedMember {
+                        id: MachineId::random(),
+                        public_key: None,
+                    }])
+                })
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let copy = match case {
+            AfterRemoval | Shared => json!(null),
+            Missing | Elsewhere | Forgotten | OtherOrigin => root(origin),
+        };
+        test.plugin.reply("Volume.Inspect", inspection(copy));
+        test.plugin
+            .reply("Volume.Copy.Inspect", json!({"Ok": root(origin)}));
+        let created = test
+            .local
+            .create_container(
+                ployz_core::ContainerKind::ServiceContainer,
+                &namespace,
+                &spec,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let containers = test.local.containers().unwrap();
+        if matches!(case, Forgotten) {
+            containers
+                .lifecycle()
+                .forgot(&"app_data".parse().unwrap(), &origin)
+                .await
+                .unwrap();
+        }
+        let mounted = if matches!(case, OtherOrigin) {
+            // Docker and the root agree with one another, but not with the kept spec.
+            let other = ployz_core::VolumeOrigin::of(
+                fresh_data(Some(MachineId::random())).birth().unwrap(),
+            )
+            .unwrap();
+            let mut named = test
+                .docker
+                .named_containers
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap();
+            let container = named.values_mut().next().unwrap();
+            let label = container
+                .pointer_mut("/Config/Labels")
+                .unwrap()
+                .get_mut(ployz_core::labels::VOLUME_ORIGINS)
+                .unwrap();
+            *label = json!(json!({"app_data": other}).to_string());
+            other
+        } else {
+            origin
+        };
+        test.plugin
+            .reply("Volume.Inspect", inspection(root(mounted)));
+        let result = test
+            .local
+            .admit_baton(containers, &created.container_id, None)
+            .await;
+        let batons = containers.lifecycle().batons().await.unwrap();
+        match case {
+            AfterRemoval => {
+                result.unwrap();
+                assert_eq!(batons.len(), 1);
+            }
+            Shared => {
+                result.unwrap();
+                assert!(batons.is_empty());
+            }
+            Missing | Elsewhere | Forgotten | OtherOrigin => {
+                assert!(
+                    matches!(result, Err(Error::Unavailable(_))),
+                    "{case:?}: {result:?}"
+                );
+                assert!(batons.is_empty());
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_unobserved_peer_cannot_be_assumed_to_hold_no_copy() {
     let test = harness(true).await;
     let remote = LocalMachineStore::open(test.data_dir.join("peer")).unwrap();
@@ -423,7 +556,7 @@ async fn every_mount_is_inspected_before_admitting_a_fresh_volume() {
             fresh_data(None),
             json!(null),
             Some(root.clone()),
-            "Volume data was deployed, but no Server in this Cluster holds a copy",
+            "membership changed during peer inspection",
         ),
         (
             provisioned_source("data", 1_073_741_824),
@@ -445,7 +578,16 @@ async fn every_mount_is_inspected_before_admitting_a_fresh_volume() {
         let calls = test.plugin.calls.clone();
         let replies = test.plugin.replies.clone();
         test.plugin.on("Volume.Inspect", move || {
-            if calls.lock().unwrap().last().unwrap().1["name"] != "app_logs" {
+            if calls
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .1
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                != Some("app_logs")
+            {
                 return;
             }
             let reply = if let Some(copy) = &second {

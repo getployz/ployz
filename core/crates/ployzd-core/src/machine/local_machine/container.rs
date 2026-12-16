@@ -290,9 +290,7 @@ impl LocalMachine {
                 .validate_provisioned_volumes(&machine.id, &specs)
                 .await?;
             let inspection = local.inspect_mounts(containers, &mounted).await;
-            local
-                .admit_plain_mounts(&machine.id, inspection, None)
-                .await?;
+            local.admit_plain_mounts(&record, inspection, None).await?;
             let names: Vec<ployz_core::DockerVolumeName> = local
                 .plugin()
                 .call(crate::volume_copy::STORAGE_PREPARE_ROUTE, &requested)
@@ -359,15 +357,15 @@ impl LocalMachine {
     /// once, after `inspection`, and a refusal answers before a mount left unread.
     async fn admit_plain_mounts(
         &self,
-        me: &ployz_core::MachineId,
+        record: &LocalMachineRecord,
         MountInspection { held, unread }: MountInspection<'_>,
-        admitted_by: Option<&super::AdmittedBy>,
+        creation: Option<(ployz_core::Admission, &[String])>,
     ) -> Result<(), Error> {
         use ployz_core::{CopyRole, KnownCopy, SwitchError, VolumeCopy};
         if held.is_empty() {
             return unread.map_or(Ok(()), Err);
         }
-        let record = self.inventory_record()?;
+        self.check_inventory_record(record)?;
         let machine_name = |id: &ployz_core::MachineId| {
             record
                 .assignments()
@@ -417,7 +415,7 @@ impl LocalMachine {
                     role,
                 });
             }
-            self.check_inventory_record(&record)?;
+            self.check_inventory_record(record)?;
             if matches!(
                 copy,
                 Some(VolumeCopy::Root {
@@ -430,22 +428,36 @@ impl LocalMachine {
                     "another Server may still write this Volume",
                 ));
             }
-            let admitted = if copy.is_none() && (forgot || !record.removed_members().is_empty()) {
+            let admitted = if copy.is_none() && forgot {
                 Err(SwitchError::NoWriter)
             } else {
                 ployz_core::admit_plain_mount(copy.as_ref(), &elsewhere)
             };
             match admitted {
                 Ok(()) if copy.is_none() => {
-                    if birth.is_none_or(|birth| birth.adopts.is_some()) {
+                    let Some(birth) = birth.filter(|birth| birth.adopts.is_none()) else {
                         return Err(Error::Unavailable(
                             "a new Volume needs an approved fresh birth",
                         ));
-                    }
-                    if admitted_by.is_some_and(|by| by.admission() != ployz_core::Admission::Signed)
-                    {
+                    };
+                    let Some((admission, exclusive)) = creation else {
+                        continue;
+                    };
+                    if admission != ployz_core::Admission::Signed {
                         return Err(Error::Unavailable(
                             "an initial Volume requires signed creation",
+                        ));
+                    }
+                    if exclusive.iter().any(|mount| mount == name.as_str())
+                        && !ployz_decide::volume_admit::first_writer(
+                            birth.first_on,
+                            record.id(),
+                            birth.adopts.is_some(),
+                            forgot,
+                        )
+                    {
+                        return Err(Error::Unavailable(
+                            "this Server is not the Volume's first writer",
                         ));
                     }
                 }
@@ -455,7 +467,7 @@ impl LocalMachine {
                     let mut copies = elsewhere;
                     if let Some(ployz_core::VolumeCopy::Slot { .. }) = copy {
                         copies.push(KnownCopy {
-                            machine: machine_name(me)?,
+                            machine: machine_name(&record.id())?,
                             role: CopyRole::Slot,
                         });
                     }
@@ -2575,20 +2587,27 @@ impl LocalMachine {
             &spec.to_requested(),
         )
         .map_err(Error::PreviewRefused)?;
-        if ployz_core::PreviewNamespace::of(namespace).is_some() {
+        let exclusive = if ployz_core::PreviewNamespace::of(namespace).is_some() {
             self.approvals
                 .open_preview(namespace)
                 .await?
                 .map_err(Error::PreviewRefused)?;
-        }
-        let by = admitted.by().clone();
+            Vec::new()
+        } else {
+            crate::docker::holder::exclusive(spec)
+        };
         let mounted = spec
             .volume_graph()
             .mounted_provisioned_volumes()
             .filter_map(|volume| Some((volume.source.docker_volume_name()?.clone(), volume)))
             .collect();
         let inspection = self.inspect_mounts(containers, &mounted).await;
-        Box::pin(self.admit_plain_mounts(&machine.id, inspection, Some(&by))).await?;
+        Box::pin(self.admit_plain_mounts(
+            &record,
+            inspection,
+            Some((admitted.by().admission(), &exclusive)),
+        ))
+        .await?;
         let hook = admitted.hook().cloned();
         containers
             .lifecycle()

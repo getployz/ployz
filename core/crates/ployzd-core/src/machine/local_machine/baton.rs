@@ -244,12 +244,44 @@ impl LocalMachine {
         let Some(KeptBaton { birth, record }) = named.as_ref() else {
             if governed.may_begin {
                 let membership = self.inventory_record()?;
-                if !membership.removed_members().is_empty() {
-                    return Err(Error::Unavailable(
-                        "a removed Server may still hold the Baton",
-                    ));
+                if lifecycle
+                    .admitted_by(&governed.container)
+                    .await?
+                    .is_none_or(|by| by.admission() != ployz_core::Admission::Signed)
+                {
+                    return Err(Error::Unavailable("Baton genesis requires signed creation"));
                 }
+                let spec = lifecycle
+                    .kept_spec(&governed.container)
+                    .await?
+                    .ok_or(Error::Unavailable("missing spec for Baton genesis"))?;
                 for (origin, name) in &governed.volumes {
+                    let volume = spec
+                        .volume_graph()
+                        .mounted_provisioned_volumes()
+                        .find(|volume| {
+                            volume.source.docker_volume_name() == Some(name)
+                                && !spec.container.shared_writes.contains(&volume.reference)
+                        })
+                        .ok_or(Error::Unavailable(
+                            "missing exclusive mount for Baton genesis",
+                        ))?;
+                    let birth = volume
+                        .source
+                        .birth()
+                        .ok_or(Error::Unavailable("missing Volume birth for Baton genesis"))?;
+                    if VolumeOrigin::of(birth).ok().as_ref() != Some(origin)
+                        || !ployz_decide::volume_admit::first_writer(
+                            birth.first_on,
+                            membership.id(),
+                            birth.adopts.is_some(),
+                            lifecycle.forgot_here(volume).await?,
+                        )
+                    {
+                        return Err(Error::Unavailable(
+                            "this Server is not the Volume's first writer",
+                        ));
+                    }
                     if !matches!(self.local_copy(name).await?, Some(ployz_core::VolumeCopy::Root {
                         origin: Some(held), readonly: false, ..
                     }) if held == *origin)
