@@ -41,9 +41,13 @@ async fn attached(local: LocalMachine) -> Embedded {
 
 // Go through both Servers. Only the Device can sign the entry's proposed allocation.
 async fn enroll(entry: &LocalMachine, path: &Path, subnet: u8) -> LocalMachine {
+    enroll_by(entry, path, subnet, 1).await
+}
+
+async fn enroll_by(entry: &LocalMachine, path: &Path, subnet: u8, device: u8) -> LocalMachine {
     let joiner = local(LocalMachineStore::open(path).unwrap());
     let record = joiner.record();
-    let signer = ApprovingCluster::new(1);
+    let signer = ApprovingCluster::new(device);
     let mut request = RegisterRequest {
         join_approval: None,
         join_confirmation: None,
@@ -289,4 +293,89 @@ async fn a_committed_withdrawal_survives_a_crash_before_the_record_and_detects_r
     assert!(path.join(FILE).exists());
     fs::write(&file, persisted).unwrap();
     store.complete_reset().unwrap();
+}
+
+#[tokio::test]
+async fn a_departed_founder_cannot_strand_the_next_join_through_a_survivor() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let a = attached(entry(&root.join("a"))).await;
+    let b = attached(enroll(&a.local, &root.join("b"), 1).await).await;
+    assert!(pull(&b, &a, None).await.unwrap());
+    let founder = a.local.record().id();
+    forget(&b.local, founder).await;
+    let d = attached(enroll(&b.local, &root.join("d"), 4).await).await;
+    pull(&d, &b, None).await.unwrap();
+    let record = d.local.record();
+    assert_eq!(record.phase(), LocalMachinePhase::Participating);
+    assert_eq!(record.assignments().len(), 2);
+    assert!(record.removes_member(founder, None));
+    assert!(record.accepts_machine(b.local.record().machine().unwrap()));
+    for site in [a, b, d] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_old_signing_device_cannot_veto_an_independent_join() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let a = attached(entry(&root.join("a"))).await;
+    let b = enroll(&a.local, &root.join("b"), 1).await;
+    a.local
+        .owner()
+        .mutate(|store| {
+            store
+                .approve_device(ApprovingCluster::new(2).device())
+                .unwrap();
+            store
+                .remove_by_code(
+                    &crate::machine::KeyChangeHeld::for_test(),
+                    ApprovingCluster::new(1).device().code(),
+                )
+                .unwrap();
+        })
+        .await
+        .unwrap();
+    let d = attached(enroll_by(&a.local, &root.join("d"), 4, 2).await).await;
+    pull(&d, &a, None).await.unwrap();
+    let record = d.local.record();
+    assert_eq!(record.phase(), LocalMachinePhase::Participating);
+    assert!(record.accepts_machine(b.record().machine().unwrap()));
+    // B is a customer-approved bootstrap pin. D cannot advertise B's unverifiable proof.
+    assert_eq!(record.history.facts.len(), 1);
+    for site in [a, d] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_checkpoint_write_failure_forces_reopen_before_serving_more_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("a");
+    let a = entry(&path);
+    let b = enroll(&a, &root.join("b"), 1).await;
+    let id = b.record().id();
+    let machine = path.join("machine.json");
+    let saved = path.join("before");
+    fs::rename(&machine, &saved).unwrap();
+    fs::create_dir(&machine).unwrap();
+    let mut watch = a.owner().restart_requested();
+    assert!(
+        a.forget(ForgetRequest {
+            machine_id: id,
+            approval: None
+        })
+        .await
+        .is_err()
+    );
+    assert!(a.record().assignments().is_empty());
+    assert!(watch.has_changed().unwrap() && *watch.borrow_and_update());
+    drop(a);
+    fs::remove_dir(&machine).unwrap();
+    fs::rename(saved, machine).unwrap();
+    let store = LocalMachineStore::open(&path).unwrap();
+    assert!(store.record().removes_member(id, None));
+    assert_eq!(store.record().assignments().len(), 1);
 }
