@@ -192,7 +192,7 @@ fn command_healthchecks_are_trimmed_and_bounded() {
         (json!("private\0value"), json!(30)),
         (json!("x".repeat(2001)), json!(30)),
         (json!("true"), json!(0)),
-        (json!("true"), json!(301)),
+        (json!("true"), json!(3601)),
     ] {
         let error = check(command.clone(), timeout.clone()).unwrap_err();
         assert!(!error.message.contains("private"), "{error}");

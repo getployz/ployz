@@ -299,11 +299,15 @@ const NESTED: &[(&str, &[(&str, &str)])] = &[
         "healthcheck",
         &[
             ("path", "HTTP path the check requests, e.g. `/health`."),
+            ("port", "Port the HTTP check calls, if not the domains'."),
             (
                 "command",
                 "Command to run: a string in /bin/sh, an array without a shell.",
             ),
-            ("timeoutSeconds", "How many seconds the check may take."),
+            (
+                "timeoutSeconds",
+                "How many seconds the check may take, up to 3600.",
+            ),
         ],
     ),
     (

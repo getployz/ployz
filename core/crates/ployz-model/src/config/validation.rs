@@ -25,9 +25,7 @@ pub const REPOSITORY_MAX: usize = 300;
 /// The longest Git branch name.
 pub const BRANCH_MAX: usize = 255;
 pub const HEALTHCHECK_PATH_MAX: usize = 500;
-/// The longest a healthcheck may take, in seconds.
-pub const HEALTHCHECK_TIMEOUT_MAX: u16 = 300;
-/// How long a healthcheck takes when its timeout isn't given, in seconds.
+pub const HEALTHCHECK_TIMEOUT_MAX: u16 = 3600;
 pub const HEALTHCHECK_TIMEOUT_DEFAULT: u16 = 300;
 pub const RESTART_POLICIES: [&str; 4] = ["always", "no", "on-failure", "unless-stopped"];
 pub const UPDATE_ORDERS: [&str; 3] = ["start-first", "stop-first", "rolling"];
@@ -376,9 +374,15 @@ impl ServiceSettingInput {
             Self::ReplaceEntrypoint(_) => Ok(()),
             Self::Healthcheck(ServiceHealthcheck::Http {
                 path,
+                port,
                 timeout_seconds,
             }) => {
                 healthcheck_path(path)?;
+                range(
+                    *port != Some(0),
+                    "healthcheck.port",
+                    "Expected a port from 1–65535",
+                )?;
                 timeout(*timeout_seconds)
             }
             Self::Healthcheck(ServiceHealthcheck::Command {
@@ -626,7 +630,7 @@ fn timeout(value: u16) -> Result<(), ConfigError> {
     range(
         (1..=HEALTHCHECK_TIMEOUT_MAX).contains(&value),
         "healthcheck.timeoutSeconds",
-        "Expected 1–300 seconds",
+        expected("healthcheckTimeoutSeconds"),
     )
 }
 
@@ -673,7 +677,7 @@ fn expected(field: &str) -> &'static str {
         "maxRetries" => "Expected a whole number of retries from 0–100",
         "cpuLimit" => "Expected vCPUs above 0 and up to 64, for example 0.5",
         "memLimit" => "Expected GB above 0 and up to 1024, for example 0.5 or 2",
-        "healthcheckTimeoutSeconds" => "Expected 1–300 seconds",
+        "healthcheckTimeoutSeconds" => "Expected 1–3600 seconds",
         "updateOrder" => "Expected start-first, stop-first or rolling",
         "stopSignal" => "Use SIGTERM, SIGINT, SIGQUIT, SIGHUP, SIGUSR1, SIGUSR2 or SIGWINCH.",
         "stopGracePeriod" => "Use 1 to 600 seconds.",
@@ -880,8 +884,16 @@ mod tests {
                 ),
             ),
             (
-                serde_json::json!({"type": "command", "command": "x", "timeoutSeconds": 301}),
-                Err(("healthcheck.timeoutSeconds", "Expected 1–300 seconds")),
+                serde_json::json!({"type": "command", "command": "x", "timeoutSeconds": 3600}),
+                Ok(serde_json::json!({"type": "command", "command": "x", "timeoutSeconds": 3600})),
+            ),
+            (
+                serde_json::json!({"type": "command", "command": "x", "timeoutSeconds": 3601}),
+                Err(("healthcheck.timeoutSeconds", "Expected 1–3600 seconds")),
+            ),
+            (
+                serde_json::json!({"type": "http", "path": "/", "port": 0, "timeoutSeconds": 5}),
+                Err(("healthcheck.port", "Expected a port from 1–65535")),
             ),
             (
                 serde_json::json!({"type": "http", "path": "health", "timeoutSeconds": 5}),

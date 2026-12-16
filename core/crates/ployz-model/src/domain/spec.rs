@@ -309,9 +309,9 @@ fn http_healthcheck_timeout<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<u16, D::Error> {
     let seconds = u16::deserialize(deserializer)?;
-    if !(1..=300).contains(&seconds) {
+    if !(1..=crate::config::HEALTHCHECK_TIMEOUT_MAX).contains(&seconds) {
         return Err(serde::de::Error::custom(
-            "HTTP healthcheck timeout must be 1–300 seconds",
+            "HTTP healthcheck timeout must be 1–3600 seconds",
         ));
     }
     Ok(seconds)

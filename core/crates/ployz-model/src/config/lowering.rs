@@ -19,25 +19,33 @@ use crate::{
     ServiceName, ServiceRemovals, ServiceVolume, ServiceVolumeGraph, UpdateConfig, VolumeDriver,
 };
 
-/// Injected into a Cloud-authored service only when it has no authored PORT.
 pub const DEFAULT_SERVICE_PORT: u16 = 8080;
 
-fn target_port(
-    explicit: Option<u16>,
-    environment: &BTreeMap<String, EnvValue>,
-    path: &str,
-) -> Result<std::num::NonZeroU16, ConfigError> {
-    explicit
-        .or_else(|| {
-            environment
-                .get("PORT")
-                .and_then(EnvValue::text)
-                .and_then(|value| value.parse().ok())
-        })
-        .and_then(std::num::NonZeroU16::new)
-        .ok_or_else(|| {
+struct PortVariable<'a> {
+    environment: &'a BTreeMap<String, EnvValue>,
+    read: bool,
+}
+
+impl PortVariable<'_> {
+    fn target_port(
+        &mut self,
+        explicit: Option<u16>,
+        path: &str,
+    ) -> Result<std::num::NonZeroU16, ConfigError> {
+        let port = match explicit {
+            Some(port) => Some(port),
+            None => {
+                self.read = true;
+                match self.environment.get("PORT") {
+                    None => Some(DEFAULT_SERVICE_PORT),
+                    Some(value) => value.text().and_then(|value| value.parse().ok()),
+                }
+            }
+        };
+        port.and_then(std::num::NonZeroU16::new).ok_or_else(|| {
             ConfigError::at(path, "Expected a target port or PORT variable from 1–65535")
         })
+    }
 }
 
 /// Who a Service's Sealed values open for: only a Deploy that knows its Organization
@@ -410,17 +418,30 @@ fn lower_snapshot(
         }
         ServiceSource::Image { image, .. } => image,
     };
-    let (environment, sealed_identity) = lower_environment(
+    let (mut environment, sealed_identity) = lower_environment(
         snapshot.resolved_env,
         sources.sealed_for,
         snapshot.service_id.as_deref(),
     )?;
+    let mut port_variable = PortVariable {
+        environment: &environment,
+        read: config.routes.is_empty()
+            && !matches!(
+                config.healthcheck,
+                ServiceHealthcheck::Http { port: Some(_), .. }
+            ),
+    };
     let route_ports = config
         .routes
         .iter()
-        .map(|route| target_port(route.target_port, &environment, "routes"))
+        .map(|route| port_variable.target_port(route.target_port, "routes"))
         .collect::<Result<Vec<_>, _>>()?;
-    let healthcheck = lower_healthcheck(&config.healthcheck, &route_ports, &environment)?;
+    let healthcheck = lower_healthcheck(&config.healthcheck, &route_ports, &mut port_variable)?;
+    if port_variable.read {
+        environment
+            .entry("PORT".into())
+            .or_insert_with(|| EnvValue::Text(DEFAULT_SERVICE_PORT.to_string()));
+    }
     let limits = lower_limits(&config, snapshot.replicas)?;
     let LoweredVolumes {
         volumes,
@@ -590,15 +611,11 @@ pub fn lower_placement(
     (placement, regions, rows)
 }
 
-/// The authored variables with the PORT default, and who a Sealed value opens for when any is.
 fn lower_environment(
-    mut environment: BTreeMap<String, EnvValue>,
+    environment: BTreeMap<String, EnvValue>,
     sealed_for: Option<&SealedFor>,
     service_id: Option<&str>,
 ) -> Result<(BTreeMap<String, EnvValue>, Option<SealedIdentity>), ConfigError> {
-    environment
-        .entry("PORT".into())
-        .or_insert_with(|| EnvValue::Text(DEFAULT_SERVICE_PORT.to_string()));
     let sealed_identity = environment
         .values()
         .any(EnvValue::is_sealed)
@@ -610,18 +627,19 @@ fn lower_environment(
 fn lower_healthcheck(
     healthcheck: &ServiceHealthcheck,
     route_ports: &[std::num::NonZeroU16],
-    environment: &BTreeMap<String, EnvValue>,
+    port_variable: &mut PortVariable<'_>,
 ) -> Result<Option<HealthcheckSpec>, ConfigError> {
     Ok(match healthcheck {
         ServiceHealthcheck::None => Some(HealthcheckSpec::Disabled),
         ServiceHealthcheck::Http {
             path,
+            port,
             timeout_seconds,
         } => {
-            // Cloud always sets PORT, so a shared domain target better says where the app listens.
-            let port = match route_ports.split_first() {
-                Some((first, rest)) if rest.iter().all(|port| port == first) => *first,
-                _ => target_port(None, environment, "healthcheck")?,
+            let port = match (port, route_ports.split_first()) {
+                (Some(port), _) => port_variable.target_port(Some(*port), "healthcheck.port")?,
+                (None, Some((first, rest))) if rest.iter().all(|port| port == first) => *first,
+                (None, _) => port_variable.target_port(None, "healthcheck")?,
             };
             Some(HealthcheckSpec::Http(HttpHealthcheck {
                 path: path.clone(),

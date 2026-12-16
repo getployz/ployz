@@ -110,7 +110,11 @@ export type TemplateGroup = { name: string, members: Array<string>, children?: A
 
 export type TemplateHealthcheck = TemplateHttpHealthcheck | TemplateCommandHealthcheck;
 
-export type TemplateHttpHealthcheck = { path: string, timeoutSeconds?: number, };
+export type TemplateHttpHealthcheck = { path: string,
+/**
+ * None probes `public.port`, else the port the domains share, else PORT.
+ */
+port?: number, timeoutSeconds?: number, };
 
 export type TemplateIndex = { templates: Array<TemplateIndexEntry>, };
 

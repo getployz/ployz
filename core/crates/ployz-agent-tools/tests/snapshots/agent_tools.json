@@ -490,8 +490,11 @@
                       "path": {
                         "description": "HTTP path the check requests, e.g. `/health`."
                       },
+                      "port": {
+                        "description": "Port the HTTP check calls, if not the domains'."
+                      },
                       "timeoutSeconds": {
-                        "description": "How many seconds the check may take."
+                        "description": "How many seconds the check may take, up to 3600."
                       }
                     },
                     "required": [
@@ -505,7 +508,7 @@
                         "description": "Command to run: a string in /bin/sh, an array without a shell."
                       },
                       "timeoutSeconds": {
-                        "description": "How many seconds the check may take."
+                        "description": "How many seconds the check may take, up to 3600."
                       }
                     },
                     "required": [
@@ -513,10 +516,11 @@
                     ]
                   }
                 ],
-                "description": "A check a new replica must pass before it takes traffic: an HTTP path on the port the domains send traffic to (PORT with no domains, or when they differ) or a command, and how many seconds it may take (default 300). Text sets the path. Unset turns it off, along with the image's own check.",
+                "description": "A check a new replica must pass before it takes traffic: an HTTP path on its port (default: the domains' port, else PORT) or a command, and how many seconds it may take (default 300). Text sets the path. Unset turns it off, along with the image's own check.",
                 "examples": [
                   {
                     "path": "/health",
+                    "port": 9000,
                     "timeoutSeconds": 30
                   },
                   {
@@ -550,10 +554,16 @@
                     "pattern": "^/[^\\u0000-\\u001f\\u007f-\\u009f]*$",
                     "type": "string"
                   },
+                  "port": {
+                    "description": "Port the HTTP check calls, if not the domains'.",
+                    "maximum": 65535,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "timeoutSeconds": {
                     "default": 300,
-                    "description": "How many seconds the check may take.",
-                    "maximum": 300,
+                    "description": "How many seconds the check may take, up to 3600.",
+                    "maximum": 3600,
                     "minimum": 1,
                     "type": "integer"
                   }

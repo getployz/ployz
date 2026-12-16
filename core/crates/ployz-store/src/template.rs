@@ -227,6 +227,10 @@ impl TemplateDomain {
 #[serde(rename_all = "camelCase")]
 pub struct TemplateHttpHealthcheck {
     pub path: String,
+    /// None probes `public.port`, else the port the domains share, else PORT.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub timeout_seconds: Option<u16>,
@@ -1106,6 +1110,17 @@ pub(crate) fn plan_named(
             settings.insert("preDeployTimeout".to_owned(), json!(pre_deploy_timeout));
         }
         if let Some(healthcheck) = &service.healthcheck {
+            let healthcheck = match healthcheck {
+                TemplateHealthcheck::Http(http) => {
+                    TemplateHealthcheck::Http(TemplateHttpHealthcheck {
+                        port: http
+                            .port
+                            .or_else(|| service.public.as_ref().and_then(|public| public.port)),
+                        ..http.clone()
+                    })
+                }
+                TemplateHealthcheck::Command(_) => healthcheck.clone(),
+            };
             settings.insert(
                 "healthcheck".to_owned(),
                 serde_json::to_value(healthcheck)
