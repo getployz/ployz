@@ -174,7 +174,7 @@ async fn pull_image(
     image: &str,
     auth: Option<&RegistryAuth>,
 ) -> Result<(), Error> {
-    let mut docker_moved = flights.moved();
+    let mut any_pull_moved = flights.any_pull_moved();
     let (_flight, mut pulled) = flights.join(docker, pulled_name(image), auth);
     let mut away = crate::progress::Away::begin();
     loop {
@@ -202,9 +202,7 @@ async fn pull_image(
                     }
                     break;
                 }
-                Ok(()) = docker_moved.changed() => {
-                    // Docker shares its download slots across pulls, so one queued behind
-                    // another hears nothing of its own while those slots move bytes.
+                Ok(()) = any_pull_moved.changed() => {
                     if pulled.borrow().on_registry {
                         crate::progress::moved();
                     }
@@ -263,7 +261,7 @@ mod flight {
     #[derive(Clone, Default)]
     pub(crate) struct Flights {
         table: Arc<Mutex<Table>>,
-        moved: Arc<watch::Sender<u64>>,
+        any_pull_moved: Arc<watch::Sender<u64>>,
     }
 
     #[derive(Default)]
@@ -277,8 +275,8 @@ mod flight {
             self.table.lock().unwrap_or_else(PoisonError::into_inner)
         }
 
-        pub(super) fn moved(&self) -> watch::Receiver<u64> {
-            self.moved.subscribe()
+        pub(super) fn any_pull_moved(&self) -> watch::Receiver<u64> {
+            self.any_pull_moved.subscribe()
         }
 
         pub(super) fn join(
@@ -311,7 +309,14 @@ mod flight {
             let table = self.clone();
             let task = tokio::spawn(
                 async move {
-                    let outcome = pull(&docker, &name, auth.as_ref(), &sender, &table.moved).await;
+                    let outcome = pull(
+                        &docker,
+                        &name,
+                        auth.as_ref(),
+                        &sender,
+                        &table.any_pull_moved,
+                    )
+                    .await;
                     let mut flights = table.lock();
                     if flights
                         .running
@@ -343,7 +348,7 @@ mod flight {
         name: &str,
         auth: Option<&RegistryAuth>,
         sender: &watch::Sender<Pulled>,
-        moved: &watch::Sender<u64>,
+        any_pull_moved: &watch::Sender<u64>,
     ) -> Result<(), Error> {
         let mut downloads = Downloads::default();
         let pull = docker
@@ -368,7 +373,7 @@ mod flight {
                     pulled.phase = Some(downloads.phase());
                     pulled.on_registry = downloads.on_registry();
                 });
-                moved.send_modify(|ticks| *ticks = ticks.wrapping_add(1));
+                any_pull_moved.send_modify(|ticks| *ticks = ticks.wrapping_add(1));
                 std::future::ready(Ok(()))
             });
         crate::trace::docker("pull", pull).await
