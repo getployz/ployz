@@ -324,7 +324,21 @@ async fn fleet(
     }
     let scenario: Scenario = serde_json::from_value(scenario).unwrap();
     let sockets = tempfile::tempdir().unwrap();
+    let ids: Vec<_> = machines
+        .machines
+        .iter()
+        .map(|machine| (machine.name.clone(), machine.id))
+        .collect();
     let fleet = FakeFleet::start(machines, scenario, sockets.path(), None).unwrap();
+    // Entered at web-1, with each Server's own socket as the route to it.
+    let routes = ids
+        .iter()
+        .map(|(name, id)| {
+            Connection::unix(fleet.socket(name).unwrap())
+                .unwrap()
+                .with_machine_id(*id)
+        })
+        .collect();
     let client = connect_selected_with(
         SelectedConnections {
             source: ConnectionSource::Direct,
@@ -333,7 +347,8 @@ async fn fleet(
         Arc::new(SystemConnector::default()),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .with_routes(crate::cluster::Routes::chosen(routes, false));
     let docker = Namespace::parse("app-production")
         .unwrap()
         .volume_name(&DockerVolumeName::parse("pgdata").unwrap());

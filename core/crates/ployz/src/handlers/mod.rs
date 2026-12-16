@@ -680,23 +680,15 @@ async fn connect_context(
     matches: &ArgMatches,
     context: Option<&str>,
 ) -> Result<crate::connect::Client, Error> {
-    Ok(crate::connect::connect_with_ssh_timeout(
-        &config_path(matches)?,
-        crate::cli::connection(matches),
-        context,
-        crate::cli::ssh_timeout(matches),
-    )
-    .await?)
+    Ok(dial_chosen(matches, &config_path(matches)?, context).await?)
 }
 
-/// [`connect_context`], marking each connection as a route the person chose, so a Server
-/// reached over SSH or the local socket [answers for itself](crate::connect::Client::answers_for_itself).
+/// [`connect_context`], waiting for a Cluster that is still coming up to answer.
 async fn connect_context_chosen(
     matches: &ArgMatches,
     context: Option<&str>,
 ) -> Result<crate::connect::Client, Error> {
     let config = config_path(matches)?;
-    let direct = crate::cli::connection(matches);
     crate::setup_retry::run_expecting(
         &mut (),
         &crate::setup_retry::WaitNotices,
@@ -706,26 +698,34 @@ async fn connect_context_chosen(
         )),
         UNANSWERED_WAIT,
         crate::connect::ConnectError::is_setup_retryable,
-        async |_| {
-            let selected = crate::connect::resolve_connections(
-                &config,
-                direct,
-                context,
-                &ployz_core::MachineLayout::production().socket(),
-            )?;
-            let connections = selected.connections.clone();
-            Ok(
-                crate::connect::connect_selected_with(selected, crate::cli::connector(matches))
-                    .await?
-                    .with_full_routes(crate::cluster::FullRoutes::chosen(
-                        connections,
-                        direct.is_some(),
-                    )),
-            )
-        },
+        async |_| dial_chosen(matches, &config, context).await,
     )
     .await
     .map_err(Into::into)
+}
+
+/// A client entering by the explicit connection, the selected context or the local daemon,
+/// holding each of them as the route the person chose to its Server, so a call to that
+/// Server goes over it and one reached over SSH or the local socket
+/// [answers for itself](crate::connect::Client::answers_for_itself).
+async fn dial_chosen(
+    matches: &ArgMatches,
+    config: &std::path::Path,
+    context: Option<&str>,
+) -> Result<crate::connect::Client, crate::connect::ConnectError> {
+    let direct = crate::cli::connection(matches);
+    let selected = crate::connect::resolve_connections(
+        config,
+        direct,
+        context,
+        &ployz_core::MachineLayout::production().socket(),
+    )?;
+    let routes = crate::cluster::Routes::chosen(selected.connections.clone(), direct.is_some());
+    Ok(
+        crate::connect::connect_selected_with(selected, crate::cli::connector(matches))
+            .await?
+            .with_routes(routes),
+    )
 }
 
 const UNANSWERED_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
@@ -736,22 +736,13 @@ async fn reconnect_client(
     context: Option<&str>,
 ) -> Result<crate::connect::Client, Error> {
     let config = config_path(matches)?;
-    let connect = crate::cli::connection(matches);
     crate::setup_retry::run(
         &mut (),
         &crate::setup_retry::WaitNotices,
         "Reconnecting to the Cluster",
         crate::setup_retry::WAIT,
         crate::connect::ConnectError::is_setup_retryable,
-        async |_| {
-            crate::connect::connect_with_ssh_timeout(
-                &config,
-                connect,
-                context,
-                crate::cli::ssh_timeout(matches),
-            )
-            .await
-        },
+        async |_| dial_chosen(matches, &config, context).await,
     )
     .await
     .map_err(Into::into)

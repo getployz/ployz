@@ -12,7 +12,7 @@ use crate::cloud;
 use crate::{
     cloud::account::{Credential, StoreCallError},
     cloud::login::{CredentialStore, LoginError},
-    cluster::{Call, FullRoutes},
+    cluster::{Call, Routes},
     connect::{Client, ConnectError, Connector},
     context::{Connection, ConnectionSource, ContextError, SelectedConnections},
     failure::ConnectFailure,
@@ -38,9 +38,9 @@ pub(crate) async fn connect_entry(
         Access::Direct { signed_out } => return direct_client(matches, context, signed_out).await,
     };
     let access = cloud::account::entry_access(&credential, false).await?;
-    let dialed = match dial_held(matches, access).await {
+    let dialed = match dial(matches, access).await {
         Err(error) if cleared_holder(&error) => {
-            dial_held(
+            dial(
                 matches,
                 cloud::account::entry_access(&credential, true).await?,
             )
@@ -48,7 +48,7 @@ pub(crate) async fn connect_entry(
         }
         dialed => dialed?,
     };
-    dialed.map(|(client, _)| client).ok_or_else(no_servers)
+    dialed.ok_or_else(no_servers)
 }
 
 /// [`connect`] for what needs Full scope: exec, tunnels and the Device roster. The
@@ -87,9 +87,7 @@ pub(super) async fn connect_full(
             let connections = selected.connections.clone();
             crate::connect::connect_selected_with(selected, connector)
                 .await
-                .map(|client| {
-                    client.with_full_routes(FullRoutes::chosen(connections, direct.is_some()))
-                })
+                .map(|client| client.with_routes(Routes::chosen(connections, direct.is_some())))
         }
         Err(error) => Err(error),
     };
@@ -104,7 +102,6 @@ pub(super) async fn connect_full(
     let as_this_device;
     (access.connections, as_this_device) = as_device(access.connections, &key)?;
     access.connections = annotated(std::mem::take(&mut access.connections), &access);
-    let connections = access.connections.clone();
     let mut client = dial(matches, access)
         .await
         .map_err(|error| {
@@ -114,9 +111,6 @@ pub(super) async fn connect_full(
                 error
             }
         })?
-        .map(|client| {
-            client.with_full_routes(FullRoutes::from_cloud(connections, direct.is_some()))
-        })
         .ok_or_else(no_servers)?;
     crate::recovery_copy::offer(&credential, &mut client, &config).await;
     Ok(client)
@@ -166,7 +160,7 @@ pub(super) async fn connect_each(
         routes.push(connection.clone());
     }
     let (client, _) = dialed.into_iter().next().ok_or_else(no_servers)?;
-    Ok(client.with_full_routes(FullRoutes::chosen(routes, false)))
+    Ok(client.with_routes(Routes::chosen(routes, false)))
 }
 
 fn refused_key(error: &Error) -> bool {
@@ -261,47 +255,25 @@ pub(super) async fn connect_or_none(
     matches: &ArgMatches,
     context: Option<&str>,
 ) -> Result<Option<Client>, Error> {
-    Ok(connect_or_none_held(matches, context)
-        .await?
-        .map(|(client, _)| client))
-}
-
-/// [`connect`], with the connections Cloud handed over when it was Cloud that gave them;
-/// `None` for those of `--connect`, a context or the local socket, which cost nothing to read
-/// again.
-pub(super) async fn connect_held(
-    matches: &ArgMatches,
-    context: Option<&str>,
-) -> Result<(Client, Option<Vec<Connection>>), Error> {
-    connect_or_none_held(matches, context)
-        .await?
-        .ok_or_else(no_servers)
-}
-
-async fn connect_or_none_held(
-    matches: &ArgMatches,
-    context: Option<&str>,
-) -> Result<Option<(Client, Option<Vec<Connection>>)>, Error> {
     match access(matches, context).await? {
         Access::Cloud(credential) => {
             let access = cloud::account::server_access(&credential, false).await?;
-            let mut dialed = match dial_held(matches, access).await {
+            let mut dialed = match dial(matches, access).await {
                 Err(error) if cleared_holder(&error) => {
                     let access = cloud::account::server_access(&credential, true).await?;
-                    dial_held(matches, access).await?
+                    dial(matches, access).await?
                 }
                 dialed => dialed?,
             };
-            if let Some((client, _)) = dialed.as_mut() {
+            if let Some(client) = dialed.as_mut() {
                 let config = super::config_path(matches)?;
                 crate::recovery_copy::offer(&credential, client, &config).await;
             }
-            Ok(dialed.map(|(client, held)| (client, Some(held))))
+            Ok(dialed)
         }
-        Access::Direct { signed_out } => Ok(Some((
-            direct_client(matches, context, signed_out).await?,
-            None,
-        ))),
+        Access::Direct { signed_out } => {
+            Ok(Some(direct_client(matches, context, signed_out).await?))
+        }
     }
 }
 
@@ -333,7 +305,7 @@ pub(super) async fn connect_full_avoiding(
     let Some(leaving) = leaving.filter(|leaving| leaving.id == entry) else {
         return Ok((client, entry, false));
     };
-    let routes = client.full_routes().spread();
+    let routes = client.routes().spread();
     let selected = SelectedConnections {
         source: client.connection_source().clone(),
         connections: routes
@@ -352,7 +324,7 @@ pub(super) async fn connect_full_avoiding(
 async fn enter_avoiding(
     matches: &ArgMatches,
     selected: SelectedConnections,
-    routes: Option<FullRoutes>,
+    routes: Option<Routes>,
     leaving: &Machine,
 ) -> Result<(Client, ployz_core::MachineId), Error> {
     let via = selected.source.clone();
@@ -360,7 +332,7 @@ async fn enter_avoiding(
         let mut client =
             crate::connect::connect_selected_with(selected, crate::cli::connector(matches)).await?;
         if let Some(routes) = routes {
-            client = client.with_full_routes(routes);
+            client = client.with_routes(routes);
         }
         let entry = client
             .call::<op::DescribeContract>(ployz_core::DescribeContractRequest {}, Call::read())
@@ -375,34 +347,6 @@ async fn enter_avoiding(
          Connect through another Server, then retry. No changes made.",
         leaving.name
     )))
-}
-
-/// [`connect`] through `machine` alone, or `None` when no connection names it, as with a
-/// local daemon socket or a context that lists only other Servers. `held` are the
-/// connections Cloud already handed over, so it isn't asked again.
-pub(super) async fn connect_only(
-    matches: &ArgMatches,
-    context: Option<&str>,
-    held: Option<&[Connection]>,
-    machine: &ployz_core::MachineId,
-) -> Result<Option<Client>, Error> {
-    let mut selected = match held {
-        Some(connections) => SelectedConnections {
-            source: ConnectionSource::Cloud,
-            connections: connections.to_vec(),
-        },
-        None => entries(matches, context).await?,
-    };
-    selected
-        .connections
-        .retain(|connection| connection.machine_id() == Some(machine));
-    if selected.connections.is_empty() {
-        return Ok(None);
-    }
-    let connector = crate::cli::connector(matches);
-    Ok(Some(
-        crate::connect::connect_selected_with(selected, connector).await?,
-    ))
 }
 
 /// The credential Cloud runs a Server operation under: signed in, with neither `--connect`
@@ -637,19 +581,12 @@ pub(super) async fn entries(
     .map_err(|error| signed_out_unless_configured(error.into(), signed_out))
 }
 
-/// Cloud's dial into this Organization's Servers, or `None` when it has none.
+/// Cloud's dial into this Organization's Servers, holding each connection it handed over as
+/// the route to its Server, or `None` when it has none.
 async fn dial(
     matches: &ArgMatches,
-    access: cloud::account::ServerAccess,
-) -> Result<Option<Client>, Error> {
-    Ok(dial_held(matches, access).await?.map(|(client, _)| client))
-}
-
-/// [`dial`], with the connections Cloud handed over, so a later dial needs no second ask.
-async fn dial_held(
-    matches: &ArgMatches,
     mut access: cloud::account::ServerAccess,
-) -> Result<Option<(Client, Vec<Connection>)>, Error> {
+) -> Result<Option<Client>, Error> {
     if access.connections.is_empty() {
         if access.unreachable.is_empty() && access.refused.is_empty() {
             return Ok(None);
@@ -658,8 +595,8 @@ async fn dial_held(
     }
     let held = held_servers(&access.connections);
     let connections = annotated(std::mem::take(&mut access.connections), &access);
-    match dial_connections(matches, connections.clone()).await {
-        Ok(client) => Ok(Some((client, connections))),
+    match dial_connections(matches, connections).await {
+        Ok(client) => Ok(Some(client)),
         Err(error @ ConnectError::AllFailed { reached: false, .. })
             if !held.is_empty() || !access.unreachable.is_empty() || !access.refused.is_empty() =>
         {
@@ -720,8 +657,11 @@ async fn dial_connections(
         source: ConnectionSource::Cloud,
         connections,
     };
+    let routes = Routes::from_cloud(selected.connections.clone(), false);
     let connector = crate::cli::connector(matches);
-    crate::connect::connect_selected_with(selected, connector).await
+    Ok(crate::connect::connect_selected_with(selected, connector)
+        .await?
+        .with_routes(routes))
 }
 
 pub(super) fn no_servers() -> Error {

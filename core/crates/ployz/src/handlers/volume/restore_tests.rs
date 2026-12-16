@@ -165,10 +165,22 @@ fn restore_refuses_a_server_with_no_copy_or_no_snapshot() {
 }
 
 #[test]
-fn restore_refuses_a_server_outside_the_cluster() {
+fn restore_refuses_a_server_outside_the_cluster_or_a_name_two_servers_share() {
     assert_eq!(
         refused(&[seen("web-1", None)], "web-9"),
         "web-9 is not a Server of this Cluster"
+    );
+    let twin = Seen {
+        id: MachineId::parse("2".repeat(32)).unwrap(),
+        ..seen("web-1", Some(root(false, 1)))
+    };
+    assert_eq!(
+        refused(&[seen("web-1", Some(old_copy(None))), twin], "web-1"),
+        format!(
+            "Several Servers are named web-1. Name one by its Machine ID: {}, {}.",
+            "1".repeat(32),
+            "2".repeat(32)
+        )
     );
 }
 

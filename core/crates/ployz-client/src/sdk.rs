@@ -479,13 +479,16 @@ pub async fn move_choices(
     choices
 }
 
-/// [`connect_connections`] to nonempty `connections`, keeping the connection error.
+/// [`connect_connections`] to nonempty `connections`, keeping the connection error. Each
+/// connection is the route a call to its Server goes over. Its caller handed them over, so
+/// none answers for itself, as with Cloud's Server Access.
 async fn dial(
     connections: Vec<Connection>,
     connector: Arc<dyn Connector>,
     expect: Option<crate::connect::ClusterExpectation>,
 ) -> Result<Session, ConnectError> {
     let named = connections.clone();
+    let routes = crate::cluster::Routes::from_cloud(connections.clone(), false);
     let selected = SelectedConnections {
         source: ConnectionSource::Direct,
         connections,
@@ -496,7 +499,8 @@ async fn dial(
         }
         None => connect_selected_with(selected, connector).await?,
     }
-    .naming_ssh(&named);
+    .naming_ssh(&named)
+    .with_routes(routes);
     Ok(Session {
         inner: Arc::new(SessionInner {
             client: std::sync::Mutex::new(Some(client)),
@@ -820,8 +824,8 @@ impl Session {
         &self,
         machine: &str,
     ) -> Result<ployz_core::MachineDetails, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::Inspect>(
@@ -847,8 +851,8 @@ impl Session {
         machine: &str,
         capability: &str,
     ) -> Result<bool, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::DescribeContract>(
@@ -1309,8 +1313,8 @@ impl Session {
         machine: &str,
         request: ployz_core::baton::SnapshotVolumeRequest,
     ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::SnapshotVolume>(
@@ -1335,8 +1339,8 @@ impl Session {
         &self,
         machine: &str,
     ) -> Result<ployz_core::BucketBackups, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::ListBucketBackups>(
@@ -1362,8 +1366,8 @@ impl Session {
         machine: &str,
         request: ployz_core::BackupNowRequest,
     ) -> Result<ployz_core::BackupNowDone, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::BackupNow>(
@@ -1389,8 +1393,8 @@ impl Session {
         machine: &str,
         request: ployz_core::SetBackupBucketRequest,
     ) -> Result<ployz_core::BackupBucketSet, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::SetBackupBucket>(
@@ -1416,8 +1420,8 @@ impl Session {
         machine: &str,
         name: ployz_core::DockerVolumeName,
     ) -> Result<ployz_core::baton::VolumeSnapshots, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::ListSnapshots>(
@@ -1445,12 +1449,12 @@ impl Session {
     /// `unanswered`: the Machine may have taken the request. One whose entry Machine
     /// could not dial `machine` is not, since `machine` never got it.
     pub async fn volume_switch(&self, machine: &str, request: Value) -> Result<Value, CallError> {
-        let target = resolve_target(machine)?;
         let body: RpcRequestBody = serde_json::from_value(request)
             .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
         let path = volume_switch_path(&body)?;
         let request = ployz_core::RpcRequest::from(body);
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         let response = self
             .until_closed_answered(async {
                 client
@@ -1594,7 +1598,7 @@ impl Session {
         let mut client = self.client()?;
         let cancel = &self.inner.cancel;
         self.until_closed(async {
-            let id = visible_machine_id(&mut client, &target).await?;
+            let id = crate::cluster::exact_machine(&client, &target).await?;
             crate::cluster::wait_for_role(
                 &mut client,
                 &id,
@@ -1726,7 +1730,7 @@ impl Session {
         let mut client = self.client()?;
         let cancel = &self.inner.cancel;
         self.until_closed(async {
-            let id = visible_machine_id(&mut client, &target).await?;
+            let id = crate::cluster::exact_machine(&client, &target).await?;
             crate::global_slot::retire_once_listed_off(&mut client, &id, cancel).await
         })
         .await
@@ -1764,10 +1768,10 @@ impl Session {
         machine: &str,
         container: &str,
     ) -> Result<Value, RpcError> {
-        let target = resolve_target(machine)?;
         let container_id = ployz_core::ContainerId::parse(container)
             .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         let details = self
             .until_closed(async {
                 client
@@ -1860,8 +1864,8 @@ impl Session {
         machine: &str,
         update: ployz_core::MachineUpdate,
     ) -> Result<ployz_core::MachineUpdated, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::UpdateMachine>(
@@ -1881,8 +1885,8 @@ impl Session {
         machine: &str,
         request: ployz_core::WrapRecoveryCopyRequest,
     ) -> Result<ployz_core::WrapRecoveryCopyResponse, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::WrapRecoveryCopy>(
@@ -1902,8 +1906,8 @@ impl Session {
         machine: &str,
         request: ployz_core::RecoverWithCopyRequest,
     ) -> Result<ployz_core::SealingKeyRecovered, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::RecoverWithCopy>(
@@ -1933,8 +1937,8 @@ impl Session {
         machine: &str,
         request: ployz_core::RequestMachineUpgradeRequest,
     ) -> Result<ployz_core::MachineUpgradeAttempt, RpcError> {
-        let target = resolve_target(machine)?;
         let mut client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call::<op::RequestMachineUpgrade>(
@@ -2124,20 +2128,16 @@ fn closed() -> RpcError {
     RpcError::unavailable("client is closed")
 }
 
-/// The ID of the one visible Machine `target` names.
-async fn visible_machine_id(
-    client: &mut Client,
-    target: &MachineTarget,
-) -> Result<ployz_core::MachineId, RpcError> {
-    let machines = client.machines().await?;
-    Ok(crate::cluster::visible_machine(target, &machines)?
-        .machine
-        .id)
-}
-
 /// `machine` as the Machine Target it names, or the `invalid_argument` that says why not.
 fn resolve_target(machine: &str) -> Result<MachineTarget, RpcError> {
     MachineTarget::parse(machine).map_err(|error| RpcError::invalid_argument(error.to_string()))
+}
+
+/// The exact Machine `machine` names, as the target a call to it routes by: see
+/// [`crate::cluster::exact_machine`].
+async fn exact_target(client: &Client, machine: &str) -> Result<MachineTarget, RpcError> {
+    let id = crate::cluster::exact_machine(client, &resolve_target(machine)?).await?;
+    Ok(MachineTarget::from(&id))
 }
 
 /// Capture checkouts off the async runtime.

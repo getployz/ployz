@@ -305,12 +305,13 @@ fn start_anyway_step() -> ployz_core::authority::Signed<ployz_core::authority::C
     signed_confirmation(&ployz_core::authority::Signer::from_seed(&[7; 32]), &terms).unwrap()
 }
 
+/// Server `b`, the one a start-anyway hands the baton to, reached over its own connection.
 fn taking_server(
     runtime: &tokio::runtime::Runtime,
     took: std::sync::Arc<std::sync::Mutex<usize>>,
 ) -> crate::connect::Client {
     use ployz_core::{RpcRequestBody, RpcResponse};
-    let (client, _server) = runtime.block_on(crate::connect::test_support::rpc_client(
+    let (mut client, _server) = runtime.block_on(crate::connect::test_support::rpc_client(
         move |rpc: tonic::Request<ployz_core::OpaquePayload>| {
             let took = std::sync::Arc::clone(&took);
             async move {
@@ -326,6 +327,7 @@ fn taking_server(
             }
         },
     ));
+    client.enter_at(machine('b'));
     client
 }
 

@@ -60,11 +60,24 @@ pub(super) fn plan(
         .iter()
         .filter_map(|seen| Some((seen, seen.copy.as_ref().ok()?.as_ref()?)))
         .collect();
-    let Some(source) = seen.iter().find(|seen| seen.name == from.as_str()) else {
-        return Err(
-            Error::not_found(format!("{from} is not a Server of this Cluster"))
-                .hint(Hint::valid(seen.iter().map(|seen| seen.name.clone()))),
-        );
+    let named = seen
+        .iter()
+        .filter(|seen| seen.name == from.as_str())
+        .collect();
+    let source = match ployz_core::NameMatches::from_matches(named) {
+        ployz_core::NameMatches::One(source) => source,
+        ployz_core::NameMatches::None => {
+            return Err(
+                Error::not_found(format!("{from} is not a Server of this Cluster"))
+                    .hint(Hint::valid(seen.iter().map(|seen| seen.name.clone()))),
+            );
+        }
+        several @ ployz_core::NameMatches::Ambiguous { .. } => {
+            return Err(crate::volume::mirror::ambiguous(
+                from.as_str(),
+                several.iter().map(|seen| seen.id),
+            ));
+        }
     };
     let Some(copy) = source.copy.as_ref().ok().and_then(Option::as_ref) else {
         return Err(Error::not_found(format!(

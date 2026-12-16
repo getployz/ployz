@@ -418,11 +418,20 @@ pub(crate) async fn apply_update(
     recovery: ArgMatches,
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
+    // The update goes to the Server's own route. A seeded endpoint found it by dialing; a
+    // target the seeding never reached keeps the selector, and no route carries it there.
+    let exact = match &seeding {
+        Some(seeding) => seeding.target.as_ref().map_or_else(
+            || selector.clone(),
+            |target| MachineTarget::from(&target.id),
+        ),
+        None => MachineTarget::from(&crate::cluster::exact_machine(client, &selector).await?),
+    };
     let planned = crate::cluster::PlannedChange::of(&update);
     let accepts_ingress = update.accepts_ingress;
     let renamed = update.name.is_some();
     let was_off = match accepts_ingress {
-        Some(true) => ingress_off(client, &selector).await,
+        Some(true) => ingress_off(client, &exact).await,
         Some(false) | None => None,
     };
     let public_ip_removed = update.public_ip == PublicIpUpdate::Remove;
@@ -432,7 +441,7 @@ pub(crate) async fn apply_update(
         .call_shared::<op::UpdateMachine>(
             UpdateMachineRequest { update },
             Call::once()
-                .to(&selector)
+                .to(&exact)
                 .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
         )
         .await

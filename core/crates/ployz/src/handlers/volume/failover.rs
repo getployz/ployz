@@ -204,17 +204,10 @@ fn only_service<'a>(
 }
 
 fn named(machines: &[MachineObservation], target: &str) -> Result<MachineId, Error> {
-    let id = MachineId::parse(target).ok();
-    machines
-        .iter()
-        .find(|observed| Some(observed.machine.id) == id)
-        .or_else(|| {
-            machines
-                .iter()
-                .find(|observed| observed.machine.name.as_str() == target)
-        })
-        .map(|observed| observed.machine.id)
-        .ok_or_else(|| Error::not_found(format!("No Server {target} is in this Cluster.")))
+    let target = ployz_core::MachineTarget::parse(target)?;
+    Ok(crate::cluster::visible_machine(&target, machines)?
+        .machine
+        .id)
 }
 
 fn name_of(machines: &[MachineObservation], id: MachineId) -> String {
