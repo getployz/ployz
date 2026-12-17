@@ -265,6 +265,7 @@ fn named_storage_retries_only_the_same_unambiguous_device_pool() {
                 "foreign" => "single Machine Pool",
                 "ambiguous" => "ambiguous",
                 "other-device" => "not backed solely",
+                "earlier" => "wasn't created by Ployz 1.x",
                 _ => unreachable!(),
             };
             assert!(failure.contains(expected), "{failure}");
@@ -273,7 +274,7 @@ fn named_storage_retries_only_the_same_unambiguous_device_pool() {
         fs::write(root.join("child-completed"), case).unwrap();
         return;
     }
-    for case in ["same", "foreign", "ambiguous", "other-device"] {
+    for case in ["same", "foreign", "ambiguous", "other-device", "earlier"] {
         let root = fixture("existing-device-pool");
         fs::create_dir_all(root.path().join("sys/module/zfs")).unwrap();
         fs::create_dir(root.path().join("commands")).unwrap();
@@ -293,6 +294,7 @@ case "$1" in
     backing="$PLOYZ_INSTALLER_CONTRACT_ROOT/device"
     [ "$PLOYZ_EXISTING_DEVICE_POOL_CONTRACT" != other-device ] || backing=/dev/another
     printf '  pool: ployz-device\nconfig:\n  NAME STATE\n  ployz-device ONLINE\n    %s ONLINE\n' "$backing" ;;
+  get) if [ "$PLOYZ_EXISTING_DEVICE_POOL_CONTRACT" = earlier ]; then echo -; else echo ployz-v1; fi ;;
   *) echo unexpected host change >&2; exit 97 ;;
 esac
 "#,
@@ -1371,6 +1373,8 @@ fn device_creation_commits_ownership_only_after_confirmation() {
         if case == "success" {
             result.unwrap();
             assert!(paths.device_pool.marker().exists());
+            let created = fs::read_to_string(root.join("created")).unwrap();
+            assert!(created.contains("-o comment=ployz-v1 "), "{created}");
         } else {
             assert!(result.is_err());
             assert!(!paths.device_pool.marker().exists());
@@ -1386,10 +1390,11 @@ fn device_creation_commits_ownership_only_after_confirmation() {
             &root.path().join("commands/zpool"),
             r#"
 case "$1" in
- create) [ "$PLOYZ_DEVICE_CREATE_CONTRACT" != create-failed ] || exit 1 ;;
+ create) printf '%s\n' "$*" > "$PLOYZ_INSTALLER_CONTRACT_ROOT/created"; [ "$PLOYZ_DEVICE_CREATE_CONTRACT" != create-failed ] || exit 1 ;;
  list) [ "$PLOYZ_DEVICE_CREATE_CONTRACT" != success ] || printf 'ployz-device\t8589934592\t0\t8589934592\tONLINE\toff\n' ;;
  import) : ;;
  status) printf 'pool: ployz-device\nconfig:\n  %s/device ONLINE\n' "$PLOYZ_INSTALLER_CONTRACT_ROOT" ;;
+ get) echo ployz-v1 ;;
  *) exit 97 ;;
 esac
 "#,
@@ -1500,7 +1505,13 @@ fn named_storage_retry_imports_only_exported_pool_on_the_requested_disk() {
         fs::write(root.join("child-completed"), case).unwrap();
         return;
     }
-    for case in ["exported", "unloaded", "other-device", "file-backing"] {
+    for case in [
+        "exported",
+        "unloaded",
+        "other-device",
+        "file-backing",
+        "earlier",
+    ] {
         let root = fixture(case);
         fs::create_dir(root.path().join("commands")).unwrap();
         if case != "unloaded" {
@@ -1520,9 +1531,12 @@ case "$1" in
    if [ "$#" = 1 ]; then
      backing="$PLOYZ_INSTALLER_CONTRACT_ROOT/device"
      [ "$PLOYZ_DEVICE_IMPORT_CONTRACT" != other-device ] || backing=/dev/other
-     printf 'pool: ployz-device\nconfig:\n  %s ONLINE\n' "$backing"
+     printf 'pool: ployz-device\n'
+     [ "$PLOYZ_DEVICE_IMPORT_CONTRACT" = earlier ] || printf 'comment: ployz-v1\n'
+     printf 'config:\n  %s ONLINE\n' "$backing"
    else : > "$PLOYZ_INSTALLER_CONTRACT_ROOT/imported"; fi ;;
  status) printf 'pool: ployz-device\nconfig:\n  %s/device ONLINE\n' "$PLOYZ_INSTALLER_CONTRACT_ROOT" ;;
+ get) echo ployz-v1 ;;
  *) exit 97 ;;
 esac
 "#,

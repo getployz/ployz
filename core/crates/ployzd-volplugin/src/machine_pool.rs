@@ -130,6 +130,15 @@ pub const ROOT_BACKED_POOL_NAME: &str = "ployz";
 /// The Pool created on a disk explicitly selected during installation.
 pub const DEVICE_BACKED_POOL_NAME: &str = "ployz-device";
 
+/// The `comment` this release line writes on every Pool it creates. The comment lives in the
+/// Pool's label, so a label scan shows it before import and it moves with a detached disk.
+/// Ployz 0.x set no comment, so a Pool without this one may hold another line's data, and
+/// this line never imports, writes or reads it.
+pub const LINE_COMMENT: &str = "ployz-v1";
+
+/// The `zpool create` option that writes [`LINE_COMMENT`].
+pub const LINE_COMMENT_OPTION: &str = "comment=ployz-v1";
+
 /// The `zpool` arguments whose output [`one_usable`] reads.
 pub const ZPOOL_LIST: [&str; 4] = [
     "list",
@@ -139,12 +148,13 @@ pub const ZPOOL_LIST: [&str; 4] = [
 ];
 
 /// The `zpool list` arguments whose output [`imported`] reads: [`ZPOOL_LIST`] with each
-/// Pool's guid on its line, so another Pool imported under the same name reads as changed.
+/// Pool's guid on its line, so another Pool imported under the same name reads as changed,
+/// and its `comment` last.
 pub const ZPOOL_IDS: [&str; 4] = [
     "list",
     "-Hp",
     "-o",
-    "name,guid,size,allocated,free,health,readonly",
+    "name,guid,size,allocated,free,health,readonly,comment",
 ];
 
 /// A writable imported Machine Pool with usable health.
@@ -347,6 +357,8 @@ pub struct Imported {
     pub guid: String,
     pub health: String,
     pub readonly: bool,
+    /// Whether its comment is [`LINE_COMMENT`]; false where [`ZPOOL_LIST`] listed it.
+    pub this_line: bool,
 }
 
 impl Imported {
@@ -625,6 +637,9 @@ pub fn choose(inventory: &Inventory) -> Choice {
         return unproven();
     }
     match imported.iter().find(|imported| imported.pool.name == name) {
+        Some(imported) if !imported.this_line => Choice::Unproven(format!(
+            "its Pool {name} wasn't created by Ployz 1.x and may hold an earlier Ployz's data, which it leaves as it is"
+        )),
         Some(imported) => Choice::Pool {
             imported: imported.clone(),
             by,
@@ -764,16 +779,19 @@ fn parse(line: &str) -> Result<Option<MachinePool>, Error> {
     Ok(imported.usable().then_some(imported.pool))
 }
 
-/// One [`ZPOOL_IDS`] line: a name, a guid of digits, then a [`ZPOOL_LIST`] line's rest.
+/// One [`ZPOOL_IDS`] line: a name, a guid of digits, a [`ZPOOL_LIST`] line's rest, then
+/// the comment, `-` where the Pool has none.
 fn parse_ids(line: &str) -> Result<Imported, Error> {
     let invalid = || Error(format!("invalid ZFS Pool output: {line}"));
     let (name, rest) = line.split_once('\t').ok_or_else(invalid)?;
     let (guid, rest) = rest.split_once('\t').ok_or_else(invalid)?;
+    let (rest, comment) = rest.rsplit_once('\t').ok_or_else(invalid)?;
     if guid.is_empty() || !guid.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(invalid());
     }
     let mut imported = parse_any(&format!("{name}\t{rest}")).map_err(|_| invalid())?;
     imported.guid = guid.to_owned();
+    imported.this_line = comment == LINE_COMMENT;
     Ok(imported)
 }
 
@@ -822,7 +840,29 @@ fn parse_any(line: &str) -> Result<Imported, Error> {
         guid: String::new(),
         health: health.to_owned(),
         readonly: readonly == "on",
+        this_line: false,
     })
+}
+
+/// Whether a `zpool import` label scan shows `pool`, and every block it prints for that
+/// name carries [`LINE_COMMENT`], so it can be imported without taking another release
+/// line's Pool.
+#[must_use]
+pub fn scanned_on_this_line(output: &str, pool: &str) -> bool {
+    let mut found = false;
+    let mut current: Option<bool> = None;
+    for line in output.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix("pool:") {
+            if current == Some(false) {
+                return false;
+            }
+            current = (name.trim() == pool).then_some(false);
+            found |= current.is_some();
+        } else if let (Some(comment), Some(_)) = (line.strip_prefix("comment:"), current) {
+            current = Some(comment.trim() == LINE_COMMENT);
+        }
+    }
+    found && current != Some(false)
 }
 
 #[cfg(test)]
@@ -1092,7 +1132,52 @@ mod tests {
     }
 
     fn pool(name: &str, health: &str, readonly: &str) -> Imported {
-        parse_any(&format!("{name}\t100\t1\t99\t{health}\t{readonly}")).unwrap()
+        parse_ids(&format!(
+            "{name}\t1\t100\t1\t99\t{health}\t{readonly}\t{LINE_COMMENT}"
+        ))
+        .unwrap()
+    }
+
+    /// A Pool Ployz 0.x left, which carries no comment: each of the Pools this line owns
+    /// by its records or as the sole Pool is neither written nor read, so its data and its
+    /// Trash stay as they are.
+    #[test]
+    fn a_pool_without_this_lines_comment_is_neither_read_nor_written() {
+        for (records, name) in [
+            (BACKING, "ployz"),
+            (DEVICE, "ployz-device"),
+            (NONE, "ployz"),
+        ] {
+            let earlier = parse_ids(&format!("{name}\t1\t100\t1\t99\tONLINE\toff\t-")).unwrap();
+            let inventory = inventory(records, &[earlier], Some(name), &[]);
+            let refusal = writable(&inventory).unwrap_err().to_string();
+            assert!(refusal.contains("wasn't created by Ployz 1.x"), "{refusal}");
+            assert!(matches!(read(&inventory, Need::Seal), Read::Unproven(_)));
+            let stamped = self::inventory(records, &[pool(name, "ONLINE", "off")], Some(name), &[]);
+            assert_eq!(writable(&stamped).unwrap().unwrap().name(), name);
+        }
+    }
+
+    #[test]
+    fn a_label_scan_imports_only_a_pool_with_this_lines_comment() {
+        let stamped = format!("{}comment: {LINE_COMMENT}\n", block("ployz"));
+        assert!(scanned_on_this_line(&stamped, "ployz"));
+        assert!(!scanned_on_this_line(&block("ployz"), "ployz"));
+        assert!(!scanned_on_this_line(&stamped, "ployz-device"));
+        let other = format!("{}comment: something else\n", block("ployz"));
+        assert!(!scanned_on_this_line(&other, "ployz"));
+        assert!(!scanned_on_this_line(
+            &format!("{stamped}{}", block("ployz")),
+            "ployz"
+        ));
+        assert!(!scanned_on_this_line(
+            &format!("{}{stamped}", block("ployz")),
+            "ployz"
+        ));
+        assert!(scanned_on_this_line(
+            &format!("{}{stamped}", block("tank")),
+            "ployz"
+        ));
     }
 
     fn inventory(

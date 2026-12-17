@@ -23,11 +23,11 @@ async fn device_pool_recovery_preserves_volumes_through_every_admission_route() 
                 &format!(
                     r#"  zpool)
     case "$*" in
-      import) printf '   pool: ployz-device\n'; exit 0 ;;
+      import) printf '   pool: ployz-device\ncomment: ployz-v1\n'; exit 0 ;;
       'import -N ployz-device') touch '{}/device-imported'; exit 0 ;;
-      'list -Hp -o name,guid,size,allocated,free,health,readonly')
+      'list -Hp -o name,guid,size,allocated,free,health,readonly,comment')
         if [ -e '{}/device-imported' ]; then
-          printf 'ployz-device\t7\t8589934592\t0\t8589934592\tONLINE\toff\n'
+          printf 'ployz-device\t7\t8589934592\t0\t8589934592\tONLINE\toff\tployz-v1\n'
         fi
         exit 0 ;;
     esac
@@ -345,9 +345,9 @@ fn committed_pool_with_slot(
                 &format!(
                     r#"  zpool)
     case "$*" in
-      import) printf '   pool: ployz-device\n'; exit 0 ;;
-      'list -Hp -o name,guid,size,allocated,free,health,readonly')
-        printf 'ployz-device\t7\t{}\t{}\t0\tONLINE\toff\n'
+      import) printf '   pool: ployz-device\ncomment: ployz-v1\n'; exit 0 ;;
+      'list -Hp -o name,guid,size,allocated,free,health,readonly,comment')
+        printf 'ployz-device\t7\t{}\t{}\t0\tONLINE\toff\tployz-v1\n'
         exit 0 ;;
     esac
 "#,
