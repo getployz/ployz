@@ -419,24 +419,6 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
                 "attempt_id": "a".repeat(32), "release": release,
             }))
         }
-        (
-            ployz_core::GENERATE_SEALING_KEY_CAPABILITY,
-            "the Cluster awaits recovery of the key it replaces",
-        ) => {
-            let lost = SealingKey::load(&machine.data_dir)
-                .unwrap()
-                .unwrap()
-                .public_key();
-            SealingKey::set(&machine.data_dir, None).unwrap();
-            unary::<op::GenerateSealingKey>(json!({"replaces": lost}))
-        }
-        (ployz_core::GENERATE_SEALING_KEY_CAPABILITY, "the Cluster already publishes one") => {
-            SealingKey::set(&machine.data_dir, None).unwrap();
-            unary::<op::GenerateSealingKey>(json!({}))
-        }
-        (ployz_core::GENERATE_SEALING_KEY_CAPABILITY, _) => {
-            unary::<op::GenerateSealingKey>(json!({}))
-        }
         (ployz_core::SHARE_SEALING_KEY_CAPABILITY, "no join approval, to a Member") => {
             unary::<op::ShareSealingKey>(json!({
                 "join_approval": null, "machine": peer, "public_key": machine.peer.public_key, "waypost_key": machine.peer.waypost_key,
@@ -1208,8 +1190,7 @@ async fn answer(case: &'static Case, machine: &Enforcing) -> Outcome {
     let answer = send(machine, &sample).await;
     if matches!(
         case.capability,
-        ployz_core::GENERATE_SEALING_KEY_CAPABILITY
-            | ployz_core::PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY
+        ployz_core::PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY
             | ployz_core::SET_CLUSTER_NAME_CAPABILITY
             | ployz_core::SET_CLUSTER_DOORS_CAPABILITY
     ) {

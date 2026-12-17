@@ -316,10 +316,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: a rule build's grant request carries `rule` only to a Machine advertising it. An older daemon ignores `rule`, and under Device enforcement it refuses the Operator's mint, so a rule build there fails closed",
     ),
     (
-        "ployz.sealing.generate.v1",
-        "gated: the Sealing Key backfill reads each Machine's contract first and never picks a generator that lacks it",
-    ),
-    (
         "ployz.sealing.share.v1",
         "gated: the backfill seals from a holder advertising it, and reports a Cluster whose holders all lack it",
     ),
@@ -536,14 +532,6 @@ mod coverage {
             ],
         ),
         ("ployz.private-access.v1", &["on", "off"]),
-        (
-            "ployz.sealing.generate.v1",
-            &[
-                "the Cluster publishes no key",
-                "the Cluster awaits recovery of the key it replaces",
-                "the Cluster already publishes one",
-            ],
-        ),
         (
             "ployz.sealing.install.v1",
             &[

@@ -84,7 +84,6 @@ macro_rules! rpc_catalog {
                 ListMachines: (list_machines, ListMachinesRequest, MachineList, LIST_MACHINES_CAPABILITY, "ployz.machine.list.v1", Always, Operator),
                 UpdateMachine: (update_machine, UpdateMachineRequest, MachineUpdated, UPDATE_MACHINE_CAPABILITY, "ployz.machine.update.v1", Always, Operator),
                 RequestMachineUpgrade: (request_machine_upgrade, RequestMachineUpgradeRequest, MachineUpgradeAttempt, REQUEST_MACHINE_UPGRADE_CAPABILITY, "ployz.machine.upgrade.request.v1", Always, Operator),
-                GenerateSealingKey: (generate_sealing_key, GenerateSealingKeyRequest, SealingKeyHeld, GENERATE_SEALING_KEY_CAPABILITY, "ployz.sealing.generate.v1", Always, Operator),
                 ShareSealingKey: (share_sealing_key, ShareSealingKeyRequest, SealingKeyShared, SHARE_SEALING_KEY_CAPABILITY, "ployz.sealing.share.v1", Always, Operator),
                 InstallSealingKey: (install_sealing_key, InstallSealingKeyRequest, SealingKeyHeld, INSTALL_SEALING_KEY_CAPABILITY, "ployz.sealing.install.v1", Always, Operator),
                 Leave: (leave, LeaveRequest, Left, LEAVE_MACHINE_CAPABILITY, "ployz.machine.leave.v1", Always, Full),

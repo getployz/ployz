@@ -9,8 +9,8 @@
 use std::io;
 
 use ployz_core::{
-    GenerateSealingKeyRequest, InstallSealingKeyRequest, Machine, MachineId, SealingKeyHeld,
-    SealingKeyShared, SealingPublicKey, ShareSealingKeyRequest,
+    InstallSealingKeyRequest, Machine, MachineId, SealingKeyHeld, SealingKeyShared,
+    SealingPublicKey, ShareSealingKeyRequest,
 };
 use thiserror::Error as ThisError;
 
@@ -27,8 +27,6 @@ pub enum Error {
     Unwritable(#[source] io::Error),
     #[error("the Cluster's Sealing public key is {0}")]
     Published(SealingPublicKey),
-    #[error("the Cluster awaits recovery of Sealing public key {0}")]
-    AwaitsRecovery(SealingPublicKey),
     #[error("this Machine holds no Sealing Key")]
     NotHeld,
     #[error("this Machine holds Sealing public key {held}, not {requested}")]
@@ -46,10 +44,6 @@ pub enum Error {
         #[source]
         source: OpenError,
     },
-    #[error(
-        "this Cluster's backups open only with the Sealing Key it lost, so recover that key instead of replacing it"
-    )]
-    BackupsHeld,
     #[error("the sealed Sealing Key is {opened}, not {requested}")]
     SealedAnother {
         opened: SealingPublicKey,
@@ -70,15 +64,6 @@ impl LocalMachine {
             return Ok(None);
         }
         self.approvals.floors_in(key.public_key()).await.map(Some)
-    }
-
-    pub async fn generate_sealing_key(
-        &self,
-        _: GenerateSealingKeyRequest,
-    ) -> Result<SealingKeyHeld, super::Error> {
-        Err(super::Error::Unavailable(
-            "Only a fresh founder can generate a Sealing Key.",
-        ))
     }
 
     /// Seal the Cluster's Sealing Key to a Member that lost its own, with this Machine's

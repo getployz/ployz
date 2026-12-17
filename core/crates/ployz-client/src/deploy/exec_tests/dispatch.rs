@@ -813,7 +813,6 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
                     | RpcRequestBody::ListMachines(_)
                     | RpcRequestBody::UpdateMachine(_)
                     | RpcRequestBody::RequestMachineUpgrade(_)
-                    | RpcRequestBody::GenerateSealingKey(_)
                     | RpcRequestBody::ShareSealingKey(_)
                     | RpcRequestBody::InstallSealingKey(_)
                     | RpcRequestBody::EnrollForRecovery(_)

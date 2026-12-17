@@ -861,15 +861,6 @@ impl MachineRpc for MachineService {
         Ok(Response::new(stream))
     }
 
-    async fn generate_sealing_key(&self, request: Request<OpaquePayload>) -> Answer {
-        sealing_refused(
-            self.at(&request)
-                .generate_sealing_key(expect::<op::GenerateSealingKey>(request)?)
-                .await,
-            ployz_core::GENERATE_SEALING_KEY_CAPABILITY,
-        )
-    }
-
     async fn install_sealing_key(&self, request: Request<OpaquePayload>) -> Answer {
         sealing_refused(
             self.at(&request)
@@ -1644,7 +1635,6 @@ fn sealing_error(error: SealingError) -> RpcError {
             (RpcErrorCode::Internal, Refusal::Unreadable)
         }
         SealingError::Published(_) => (RpcErrorCode::Conflict, Refusal::Published),
-        SealingError::AwaitsRecovery(_) => (RpcErrorCode::Conflict, Refusal::AwaitsRecovery),
         SealingError::NotHeld => (RpcErrorCode::Conflict, Refusal::NotHeld),
         SealingError::HeldAnother { .. } => (RpcErrorCode::Conflict, Refusal::HeldAnother),
         SealingError::UnknownMachine(_) => (RpcErrorCode::NotFound, Refusal::UnknownMachine),
@@ -1655,7 +1645,6 @@ fn sealing_error(error: SealingError) -> RpcError {
         SealingError::SealedAnother { .. } => {
             (RpcErrorCode::InvalidArgument, Refusal::SealedAnother)
         }
-        SealingError::BackupsHeld => (RpcErrorCode::Conflict, Refusal::BackupsHeld),
     };
     RpcError::caused(code, &error).with_evidence(&refusal)
 }
@@ -1669,7 +1658,6 @@ fn sealing_refused(
     match result {
         Err(LocalMachineError::Sealing(
             error @ (SealingError::Published(_)
-            | SealingError::AwaitsRecovery(_)
             | SealingError::Unopenable { .. }
             | SealingError::SealedAnother { .. }),
         )) => {

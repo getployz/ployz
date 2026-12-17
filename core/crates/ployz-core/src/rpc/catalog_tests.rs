@@ -183,14 +183,6 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
-        "GenerateSealingKey",
-        "generate_sealing_key",
-        "ployz.sealing.generate.v1",
-        "Always",
-        "Operator",
-        "Unary",
-    ),
-    (
         "ShareSealingKey",
         "share_sealing_key",
         "ployz.sealing.share.v1",

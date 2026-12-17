@@ -1569,11 +1569,11 @@ impl Session {
             .map_err(RpcError::from)
     }
 
-    /// Give every Participating Machine of a Cluster founded before Sealing Keys the one
-    /// Sealing Key: observe each listed Machine, settle the key from its holders or ask
-    /// `request.generator` for one, then carry it, sealed to each recipient's WireGuard
-    /// key, from a holder to each Machine that needs access. Each Machine RPC is bounded
-    /// and safe to repeat; rerun the whole verb after a `waiting` or a failed Machine.
+    /// Carry the Cluster's Sealing Key to each Participating Machine that lacks it: observe
+    /// each listed Machine, settle the key from its holders, then carry it, sealed to each
+    /// recipient's WireGuard key, from a holder to each Machine that needs access. With no
+    /// holder seen it stops and makes no key. Each Machine RPC is bounded and safe to
+    /// repeat; rerun the whole verb after a failed Machine.
     /// The report carries no ciphertext.
     ///
     /// # Errors

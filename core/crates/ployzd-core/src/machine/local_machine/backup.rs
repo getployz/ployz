@@ -342,19 +342,6 @@ fn raise(
     Ok(opened)
 }
 
-/// Whether this Server knows a backup bucket, from its floor or the Cluster's setting,
-/// so replacing the Sealing Key would strand the bucket's backups.
-#[expect(
-    dead_code,
-    reason = "Sealing Key replacement calls it once rotation reopens"
-)]
-pub(super) fn bucket_known(local: &LocalMachine) -> Result<bool, Error> {
-    if read_held(local.owner.data_dir())?.is_some() {
-        return Ok(true);
-    }
-    Ok(local.record().bucket_approval()?.is_some())
-}
-
 impl LocalMachine {
     pub(super) fn sealing_for_backups(&self) -> Result<SealingKey, BackupError> {
         self.held_sealing_key(self.record().phase())

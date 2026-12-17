@@ -1258,9 +1258,10 @@ impl Client {
         to_json(&attempt)
     }
 
-    /// Give every Participating Machine of a Cluster founded before Sealing Keys the one
-    /// Sealing Key. Each Machine RPC is bounded and safe to repeat; rerun after a
-    /// `waiting` report or a failed Machine. The report carries no ciphertext.
+    /// Carry the Cluster's Sealing Key from a holder to each Participating Machine that
+    /// lacks it. It never makes a key: with no holder seen, the report says so. Each
+    /// Machine RPC is bounded and safe to repeat; rerun after a failed Machine. The report
+    /// carries no ciphertext.
     ///
     /// # Errors
     ///
