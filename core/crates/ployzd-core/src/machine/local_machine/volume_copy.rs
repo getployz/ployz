@@ -197,15 +197,43 @@ impl LocalMachine {
     /// Returns [`Error::CopyRefused`] for a step that does not open here, a Stale refusal
     /// for a gen below the floor of `into`, or the plugin's error.
     pub async fn seed_copy(&self, request: SeedCopyRequest) -> Result<VolumeCopyView, Error> {
-        if request
-            .step
-            .open()
-            .map_err(Error::CopyRefused)?
-            .backup
-            .is_some()
-        {
-            return Err(Error::Unavailable("Backup restores are unavailable."));
+        let into = request.seed.into.clone();
+        match self.admit_copy(request, CopySource::Point).await? {
+            Admitted::Seeded(view) => Ok(*view),
+            Admitted::Backup(request, step) => {
+                match self.keep_restore((*request).clone(), step).await? {
+                    super::backup_restore::Kept::Started | super::backup_restore::Kept::Running => {
+                        Ok(VolumeCopyView::of(None))
+                    }
+                    super::backup_restore::Kept::Landed => {
+                        let view = self
+                            .volume_verb::<VolumeCopyView>(
+                                "InspectVolumeCopy",
+                                crate::volume_copy::VOLUME_INSPECT_ROUTE,
+                                &ployz_core::InspectVolumeCopyRequest {
+                                    name: into,
+                                    prove: false,
+                                },
+                            )
+                            .await?;
+                        match super::backup_restore::carries_birth(&request, &view) {
+                            true => Ok(view),
+                            false => Err(super::backup::BackupError::Restore(
+                                "the restored copy is no longer on this Server".to_owned(),
+                            )
+                            .into()),
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    pub(super) async fn admit_copy(
+        &self,
+        request: SeedCopyRequest,
+        from: CopySource,
+    ) -> Result<Admitted, Error> {
         self.admit_preview_arrival(&request.seed.into).await?;
         let switch = self.lock_switch().await?;
         switch.admit_preview_arrival(&request.seed.into).await?;
@@ -239,6 +267,9 @@ impl LocalMachine {
                 switch.open_preview_arrival(&request.seed.into).await?;
                 switch.approvals.take_copy(&verified).await?;
                 let step = &verified.step;
+                if step.backup.is_some() && from == CopySource::Point {
+                    return Ok(Admitted::Backup(Box::new(request), verified.digest));
+                }
                 let seed = SeedCopy {
                     seed: request.seed,
                     copy: CopyBinding {
@@ -252,12 +283,13 @@ impl LocalMachine {
                             },
                             CopyWindow::Closed => StartWindow::Closed,
                         },
-                        from: CopySource::Point,
+                        from,
                     },
                 };
                 switch
                     .volume_verb::<VolumeCopyView>("SeedCopy", VOLUME_SEED_COPY_ROUTE, &seed)
                     .await
+                    .map(|view| Admitted::Seeded(Box::new(view)))
             })
             .await
     }
@@ -1246,6 +1278,11 @@ fn recorded(copy: Copy, image: Option<&PlacedImage>) -> Result<Copy, Error> {
 
 fn not_routed(message: String) -> RpcError {
     RpcError::conflict(message)
+}
+
+pub(super) enum Admitted {
+    Seeded(Box<VolumeCopyView>),
+    Backup(Box<SeedCopyRequest>, ployz_core::authority::StepDigest),
 }
 
 /// When `verified`'s window closes on the plugin's clock, which reads the wall clock
