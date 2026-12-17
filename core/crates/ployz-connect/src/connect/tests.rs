@@ -406,9 +406,7 @@ fn a_direct_call_tells_each_outcome_apart() {
         ),
         (
             "missing route",
-            ConnectError::NoRoute {
-                target: "machine-2".into(),
-            },
+            ConnectError::NoRoute { target: None },
             Seen {
                 unanswered: true,
                 never_reached: true,

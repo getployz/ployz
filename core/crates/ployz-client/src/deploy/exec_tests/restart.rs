@@ -62,7 +62,7 @@ async fn a_spent_deadline_or_missing_route_ends_the_restart_wait_immediately() {
     let missing = crate::cluster::answered_by(
         &machine,
         crate::connect::ConnectError::NoRoute {
-            target: machine.to_string(),
+            target: Some(machine),
         },
     );
     for error in [timed_out, read, missing] {

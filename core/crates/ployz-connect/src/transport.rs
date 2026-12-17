@@ -1189,13 +1189,14 @@ pub enum ConnectError {
     Remote(#[source] RpcError),
     #[error("Machine RPC identity failed.")]
     Value(#[from] ployz_core::ValueError),
-    /// No connection of this client's own reaches `target` by its exact Machine ID. The call
-    /// went nowhere: no Server, the entry included, is asked to carry it.
+    /// No connection of this client's own reaches the target by its exact Machine ID. The call
+    /// went nowhere: no Server, the entry included, is asked to carry it. `target` is the
+    /// Machine ID asked for, or None when the target was not a Machine ID.
     #[error(
-        "Ployz holds no connection to Server {}, so it sent nothing there. Name the Server by its Machine ID and give a connection to it.",
-        target.escape_debug()
+        "Ployz holds no connection to {}, so it sent nothing there. Name the Server by its Machine ID and give a connection to it.",
+        target.as_ref().map_or_else(|| "that Server".to_owned(), |id| format!("Server {id}"))
     )]
-    NoRoute { target: String },
+    NoRoute { target: Option<MachineId> },
 }
 
 impl Coded for ConnectError {

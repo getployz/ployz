@@ -1192,9 +1192,10 @@ fn a_daemon_that_hangs_up_is_one_json_error_on_piped_stdout() {
     let [value] = values.as_slice() else {
         panic!("stdout is not one JSON value: {values:?}");
     };
+    // No status crossed the wire: a dropped connection is unavailable, never a daemon bug.
     assert_eq!(
         value.pointer("/error/code"),
-        Some(&serde_json::json!("internal")),
+        Some(&serde_json::json!("unavailable")),
         "{value}"
     );
 }

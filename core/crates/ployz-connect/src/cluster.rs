@@ -214,7 +214,7 @@ impl Client {
         }
         let Some((connection, held)) = self.routes.to(target.as_str()) else {
             return Err(ConnectError::NoRoute {
-                target: target.as_str().to_owned(),
+                target: MachineId::parse(target.as_str()).ok(),
             });
         };
         let mut held = held.lock().await;

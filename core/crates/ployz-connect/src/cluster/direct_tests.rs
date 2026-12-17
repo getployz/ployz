@@ -201,10 +201,14 @@ async fn a_name_or_an_unrouted_id_is_refused_before_anything_is_sent() {
     let named = Routes::chosen(vec![connection(b).with_name("machine-b")], false);
     let client = client(&fleet, a, &[]).await.with_routes(named);
 
-    for target in ["machine-b", c.as_str(), &b.as_str().to_uppercase()] {
+    for (target, shown) in [
+        ("machine-b", None),
+        (c.as_str(), Some(c)),
+        (&b.as_str().to_uppercase(), None),
+    ] {
         let refused = list(&client, target).await.unwrap_err();
         assert!(
-            matches!(&refused, ConnectError::NoRoute { target: named } if named == target),
+            matches!(&refused, ConnectError::NoRoute { target: named } if *named == shown),
             "{target}: {refused:?}"
         );
         let refused = crate::transport::rpc_error(refused);
@@ -427,7 +431,7 @@ async fn a_tunnel_goes_only_on_its_owners_connection() {
 
     let unrouted = client.dial_proxy(&c, "tcp", "10.0.0.3:80").await.map(drop);
     assert!(
-        matches!(&unrouted, Err(ConnectError::NoRoute { target }) if target == c.as_str()),
+        matches!(&unrouted, Err(ConnectError::NoRoute { target }) if *target == Some(c)),
         "{unrouted:?}"
     );
     let swapped = client.dial_proxy(&d, "tcp", "10.0.0.4:80").await.map(drop);
