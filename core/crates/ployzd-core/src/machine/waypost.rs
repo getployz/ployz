@@ -128,6 +128,10 @@ impl Embedded {
             crate::owners::KEY,
         )
         .map_err(io::Error::other)?;
+        // The report from before the restart is not a live observation. Withdraw
+        // it before any peer can read it. A fresh report supersedes this.
+        node.replace(crate::owners::TOPIC, &Default::default())
+            .map_err(io::Error::other)?;
         let server = visit::Server {
             records: local.owner().watch(),
             slots: tokio::sync::Semaphore::new(64),

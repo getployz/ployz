@@ -382,6 +382,31 @@ async fn an_old_signing_device_cannot_veto_an_independent_join() {
 }
 
 #[tokio::test]
+async fn a_restart_withdraws_the_last_report_until_a_fresh_one_is_published() {
+    use crate::owners::{KEY, TOPIC};
+    let dir = tempfile::tempdir().unwrap();
+    let host = attached(entry(dir.path())).await;
+    let name = host.local.record().id().to_string();
+    let old = host.node.set(TOPIC, KEY, "before the restart").unwrap();
+    let Embedded {
+        local,
+        node,
+        ep,
+        router,
+    } = host;
+    router.shutdown().await.unwrap();
+    drop(node);
+    ep.close().await;
+
+    let host = attached(local).await;
+    assert_eq!(host.node.get(&name, TOPIC, KEY).unwrap(), None);
+    let fresh = host.node.set(TOPIC, KEY, "after the restart").unwrap();
+    assert!(fresh.version > old.version);
+    assert_eq!(host.node.get(&name, TOPIC, KEY).unwrap(), Some(fresh));
+    host.router.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn losing_the_listener_wakes_an_idle_founder_for_restart() {
     for stopping in [false, true] {
         let dir = tempfile::tempdir().unwrap();
