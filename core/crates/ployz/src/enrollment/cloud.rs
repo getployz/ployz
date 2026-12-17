@@ -12,6 +12,7 @@ use ployz_core::{
     SetPushTargetRequest, StorageChoice, op,
 };
 
+use super::plan::ABANDON_SEALING_KEY;
 use super::recovery::{KEEP_THE_CODE, RECOVERY_CODE_NOT_SAVED, wrap_sealing_key};
 use super::{AskedPolicy, EnrollPlan, founding, machine};
 use crate::cloud::enroll::{
@@ -112,6 +113,13 @@ where
         // daemon would otherwise rediscover, as a direct join does (#3515).
         let token_request = plan.shaping().token_request()?;
         let pinned = machine::pinned(&token_request);
+        // Before anything is installed or reset: Cloud forgets the old key only for a founder
+        // that hands it the new key's backup, so the person must see the new code.
+        if plan.shaping().abandons_sealing_key().is_some() && !shows_code(plan) {
+            return Err(Error::usage(format!(
+                "--{ABANDON_SEALING_KEY} starts a new Cluster with a new recovery code, which this add must show you. Run it at a terminal, or add --show-recovery-code to --json."
+            )));
+        }
 
         (self.progress)(&out, EnrollStage::Installing);
         if let Some(remote) = plan.remote_target()
@@ -161,6 +169,11 @@ where
         report.sizes_from(&identified.machine_token);
         report.step(Step::Storage);
         match outcome {
+            Outcome::Join(_) if plan.shaping().abandons_sealing_key().is_some() => {
+                Err(Error::conflict(format!(
+                    "--{ABANDON_SEALING_KEY} starts a new Cluster, and Ployz Cloud answered with a Cluster to join, so this Server joined nothing. Stop and forget your Organization's Servers first, as Start over in Ployz Cloud shows, then make a new line."
+                )))
+            }
             Outcome::Join(join) => {
                 report.enrolled(join.storage.choice(), false);
                 if cluster_name.is_some() {
@@ -205,7 +218,8 @@ where
             &machine_token,
             requested_storage,
             initial_policy.clone(),
-        );
+        )
+        .abandoning(plan.shaping().abandons_sealing_key());
         if let Some(approval) = machine::joining(&details, &machine_token)
             .and_then(|machine| machine.join_approval.as_ref())
         {
@@ -483,6 +497,7 @@ where
                 &pairing.secret,
                 sealing,
                 None,
+                None,
             )
             .await
         }
@@ -560,6 +575,22 @@ where
             storage,
             recovery,
         } = initialize;
+        let abandons = plan.shaping().abandons_sealing_key();
+        if let Some(key) = abandons
+            && !matches!(recovery, Some(Recovery::BackUp))
+        {
+            // A Cloud that still waits for the old key, or never read the flag: found nothing.
+            let released = match mode {
+                InitializeMode::New => format!(
+                    " {}.",
+                    release_founding(cloud_url, token, details.id, &pairing).await
+                ),
+                InitializeMode::Resume => String::new(),
+            };
+            return Err(Error::conflict(format!(
+                "Ployz Cloud didn't agree to start a new Cluster in place of the one with Sealing Key {key}, so this Server started nothing.{released} Check the key on Start over in Ployz Cloud, and that Ployz Cloud is up to date."
+            )));
+        }
         let claim = pairing.secret.founding_claim();
         let state = match (mode, details.phase) {
             (InitializeMode::Resume, LocalMachinePhase::Participating) => {
@@ -696,13 +727,8 @@ where
                 None => partial = Some(error),
             }
         }
-        let shown = super::recovery::shows_code(
-            plan.shows_recovery_code(),
-            ui::json(),
-            ui::stdout_is_terminal(),
-        );
         let code = match recovery {
-            Some(Recovery::BackUp) if shown => Some(RecoveryCode::generate()),
+            Some(Recovery::BackUp) if shows_code(plan) => Some(RecoveryCode::generate()),
             Some(Recovery::BackUp) => {
                 ui::note("Run ployz recovery rotate to get a recovery code.");
                 None
@@ -755,12 +781,17 @@ where
             &pairing.secret,
             sealing,
             backup.as_ref(),
+            abandons,
         )
         .await
         .map_err(Error::from)
-        .map_err(|error| match &backup {
-            Some(_) => error.context(RECOVERY_CODE_NOT_SAVED),
-            None => error,
+        .map_err(|error| match (&backup, abandons) {
+            // Cloud kept the old key: only this founder finishing makes the new one count.
+            (Some(_), Some(_)) => {
+                error.context(format!("Recovery code not saved. {}", cloud::enroll::AGAIN))
+            }
+            (Some(_), None) => error.context(RECOVERY_CODE_NOT_SAVED),
+            (None, _) => error,
         })?;
         if let Some(backup) = &backup
             && reply.recovery_backup_digest != Some(backup.digest())
@@ -913,6 +944,15 @@ async fn refuse_founding(
     Error::conflict(format!(
         "{found}. An Organization's first Server starts a new Cluster. {next}, then add a Server that isn't in a Cluster with a new token{or_this}."
     ))
+}
+
+/// Whether this add shows a new recovery code: at a terminal, or under `--json` on request.
+fn shows_code(plan: &EnrollPlan) -> bool {
+    super::recovery::shows_code(
+        plan.shows_recovery_code(),
+        ui::json(),
+        ui::stdout_is_terminal(),
+    )
 }
 
 /// Let go of the Founding Claim, and say what that leaves the person to do.

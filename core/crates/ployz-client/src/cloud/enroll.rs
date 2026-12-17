@@ -254,6 +254,9 @@ pub struct EnrollIdentity {
     first_key: Option<ployz_core::first_key::FirstKeyHint>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     approves_join: bool,
+    /// The Sealing Key the person named to give up, founding a new installation in its place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    abandons_sealing_key: Option<SealingPublicKey>,
 }
 
 impl EnrollIdentity {
@@ -283,7 +286,15 @@ impl EnrollIdentity {
             capabilities: crate::enrollment::claims(&token.runtime),
             first_key: token.first_key,
             approves_join: false,
+            abandons_sealing_key: None,
         }
+    }
+
+    /// Ask Cloud to found a new installation in place of the one that holds `key`.
+    #[must_use]
+    pub fn abandoning(mut self, key: Option<SealingPublicKey>) -> Self {
+        self.abandons_sealing_key = key;
+        self
     }
 
     /// Ask Cloud to use only this Server for the join.
@@ -427,6 +438,8 @@ struct EnrollCallback<'a> {
     sealing: Option<Sealing>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recovery_backup: Option<&'a RecoveryBackup>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    abandons_sealing_key: Option<SealingPublicKey>,
 }
 
 /// The founder's Sealing Key wrapped under its recovery code, for Cloud to store.
@@ -553,6 +566,7 @@ pub async fn callback(
     pairing_credential: &PairingCredential,
     sealing: Option<ployz_core::Sealing>,
     recovery_backup: Option<&RecoveryBackup>,
+    abandons_sealing_key: Option<SealingPublicKey>,
 ) -> Result<CallbackReply, Error> {
     let body = EnrollCallback {
         stage: None,
@@ -561,6 +575,7 @@ pub async fn callback(
         pairing_credential,
         sealing: sealing.map(Sealing::from),
         recovery_backup,
+        abandons_sealing_key,
     };
     let reply = post_callback(url, token, &body, "enrollment completion").await?;
     Ok(serde_json::from_slice(&reply)?)
@@ -581,6 +596,7 @@ pub async fn publish(
         pairing_credential,
         sealing: None,
         recovery_backup: None,
+        abandons_sealing_key: None,
     };
     post_callback(url, token, &body, "candidate publication")
         .await
@@ -603,6 +619,7 @@ pub async fn release(
         pairing_credential,
         sealing: None,
         recovery_backup: None,
+        abandons_sealing_key: None,
     };
     let Ok(http) = http_client() else {
         return false;
@@ -1122,9 +1139,17 @@ mod tests {
                         )
                         .await
                     }
-                    _ => callback(&url, &token(), MachineId::random(), &credential, None, None)
-                        .await
-                        .map(drop),
+                    _ => callback(
+                        &url,
+                        &token(),
+                        MachineId::random(),
+                        &credential,
+                        None,
+                        None,
+                        None,
+                    )
+                    .await
+                    .map(drop),
                 };
                 server.await.unwrap();
                 let error = result.unwrap_err();
@@ -1173,9 +1198,17 @@ mod tests {
             .unwrap();
         });
         let credential = PairingCredential::parse("ppair_FAKEpairing").unwrap();
-        let error = callback(&url, &token(), MachineId::random(), &credential, None, None)
-            .await
-            .unwrap_err();
+        let error = callback(
+            &url,
+            &token(),
+            MachineId::random(),
+            &credential,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
         server.await.unwrap();
         assert_eq!(error_chain::row(&error), said);
         assert_eq!(
@@ -1224,9 +1257,17 @@ mod tests {
                 }
             });
             let credential = PairingCredential::parse("ppair_FAKEpairing").unwrap();
-            let error = callback(&url, &token(), MachineId::random(), &credential, None, None)
-                .await
-                .unwrap_err();
+            let error = callback(
+                &url,
+                &token(),
+                MachineId::random(),
+                &credential,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap_err();
             server.abort();
             assert_eq!(
                 error.to_string(),
@@ -1910,6 +1951,7 @@ mod tests {
                         &PairingCredential::parse("pairing-secret").unwrap(),
                         None,
                         None,
+                        None,
                     )
                     .await
                     .unwrap();
@@ -1951,9 +1993,17 @@ mod tests {
                 )
                 .await
             } else {
-                callback(&url, &token(), MachineId::random(), &credential, None, None)
-                    .await
-                    .map(drop)
+                callback(
+                    &url,
+                    &token(),
+                    MachineId::random(),
+                    &credential,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .map(drop)
             };
             result.unwrap();
             server.await.unwrap();
@@ -2025,6 +2075,7 @@ mod tests {
                 &credential,
                 Some(sealing),
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -2080,9 +2131,17 @@ mod tests {
                 )
                 .await
             } else {
-                callback(&url, &token(), MachineId::random(), &credential, None, None)
-                    .await
-                    .map(drop)
+                callback(
+                    &url,
+                    &token(),
+                    MachineId::random(),
+                    &credential,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .map(drop)
             };
             server.abort();
             let error = result.unwrap_err();
@@ -2140,9 +2199,17 @@ mod tests {
                 )
                 .await
             } else {
-                callback(&url, &token(), MachineId::random(), &credential, None, None)
-                    .await
-                    .map(drop)
+                callback(
+                    &url,
+                    &token(),
+                    MachineId::random(),
+                    &credential,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .map(drop)
             };
             let message = result.unwrap_err().to_string();
             assert!(message.contains("ployz server add"), "{message}");
@@ -2169,6 +2236,7 @@ mod tests {
             MachineId::random(),
             &credential,
             Some(ployz_core::Sealing::NeedsAccess),
+            None,
             None,
         )
         .await
@@ -2427,9 +2495,17 @@ mod tests {
                 )
             } else {
                 (
-                    callback(&url, &token(), MachineId::random(), &credential, None, None)
-                        .await
-                        .map(drop),
+                    callback(
+                        &url,
+                        &token(),
+                        MachineId::random(),
+                        &credential,
+                        None,
+                        None,
+                        None,
+                    )
+                    .await
+                    .map(drop),
                     "enrollment completion",
                 )
             };

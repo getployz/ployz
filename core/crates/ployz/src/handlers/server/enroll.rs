@@ -26,7 +26,7 @@ use crate::cloud::login::{CredentialStore, LoginError, Organization};
 use crate::cloud::origin::{CloudOrigin, DEFAULT_CLOUD};
 use crate::enrollment::EnrollPlan;
 use crate::enrollment::cloud::TokenFrom;
-use crate::enrollment::plan::Shaping;
+use crate::enrollment::plan::{ABANDON_SEALING_KEY, Shaping};
 use crate::env;
 use crate::provisioning::Installation;
 
@@ -94,6 +94,13 @@ pub(crate) fn command(command: Command) -> Command {
          open a Door after with ployz ingress use",
     ))
     .arg(switch("reset", None).help("Reset an initialized Server before enrollment"))
+    .arg(
+        value(ABANDON_SEALING_KEY, None)
+            .value_name("SEALING_KEY")
+            .value_parser(|key: &str| ployz_core::SealingPublicKey::try_from(key.to_owned()))
+            .help("Start a new Cluster in place of the one with this Sealing Key, which you no longer have; its sealed values can't be opened again")
+            .conflicts_with_all(["code", "wait", "standalone"]),
+    )
     .arg(
         switch("show-recovery-code", None)
             .help("Print the recovery code under --json when founding a Cluster"),
@@ -196,6 +203,12 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
     let founds = servers
         .as_ref()
         .is_ok_and(|answer| answer.servers.is_empty());
+    if matches.contains_id(ABANDON_SEALING_KEY) && !founds {
+        servers?;
+        return Err(Error::conflict(format!(
+            "--{ABANDON_SEALING_KEY} starts a new Cluster, and your Organization still has Servers. Stop and forget them first, as Start over in Ployz Cloud shows, then run this again."
+        )));
+    }
     let releases = servers
         .map(|answer| {
             answer
@@ -834,7 +847,7 @@ mod tests {
     use super::*;
 
     const SHAPING_SWITCHES: [&str; 3] = ["reset", "yes", "ingress-closed"];
-    const SHAPING_VALUES: [&str; 13] = [
+    const SHAPING_VALUES: [&str; 14] = [
         "name",
         "storage",
         "public-ip",
@@ -848,6 +861,7 @@ mod tests {
         "network",
         "cluster-name",
         "version",
+        ABANDON_SEALING_KEY,
     ];
 
     fn shaping_args(matches: &ArgMatches) -> Result<Vec<String>, Error> {
@@ -1019,6 +1033,8 @@ mod tests {
             "acme",
             "--version",
             "1.3.0",
+            "--abandon-sealing-key",
+            "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
             "--reset",
             "--yes",
             "--ingress-closed",
@@ -1088,7 +1104,7 @@ mod tests {
 
     #[test]
     fn the_pasted_line_repeats_each_given_flag_as_the_command_line_wrote_it() {
-        let cases: [(&[&str], &[&str]); 18] = [
+        let cases: [(&[&str], &[&str]); 19] = [
             (&[], &[]),
             (&["--name", "web-1"], &["--name", "web-1"]),
             (&["--name=web-1"], &["--name", "web-1"]),
@@ -1134,6 +1150,17 @@ mod tests {
             ),
             (&["--version", "1.3.0"], &["--version", "1.3.0"]),
             (&["--cluster-name", "acme"], &["--cluster-name", "acme"]),
+            (
+                &[
+                    "--reset",
+                    "--abandon-sealing-key=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+                ],
+                &[
+                    "--abandon-sealing-key",
+                    "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+                    "--reset",
+                ],
+            ),
             (
                 &["--ingress-closed", "--yes", "--reset"],
                 &["--reset", "--yes", "--ingress-closed"],
