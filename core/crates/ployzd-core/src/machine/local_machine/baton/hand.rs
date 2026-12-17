@@ -1,5 +1,5 @@
 use ployz_core::{
-    BatonAsk, BatonHandRequest, ContainerWant, CopyRotation, DeploymentLogId, DockerVolumeName,
+    BatonAsk, BatonHandRequest, ContainerWant, CopyRotation, DeploymentLogId,
     EnsureContainerRequest, MachineId, QualifiedService, RunTarget, ServiceVolumeGraph,
     VolumeOrigin,
     baton::{
@@ -134,7 +134,14 @@ impl LocalMachine {
                 )));
             }
         }
-        let names = volume_names(containers, &passing.held.volumes).await?;
+        let origins: Vec<VolumeOrigin> = passing.held.volumes.iter().map(|m| m.volume).collect();
+        let names = self
+            .roots_of(
+                &lifecycle.every_governed().await?,
+                &birth.namespace,
+                &origins,
+            )
+            .await?;
         for (successor, mine) in pass.volumes.iter().zip(&passing.held.volumes) {
             if back {
                 continue;
@@ -320,81 +327,67 @@ impl LocalMachine {
         let containers = self.docker()?;
         let lifecycle = containers.lifecycle();
         let landed: Vec<VolumeOrigin> = lands.iter().map(|landing| landing.origin).collect();
-        let here: Vec<Mount<MachineIds>> = carried
+        let here: Vec<VolumeOrigin> = carried
             .volumes
             .iter()
-            .filter(|mount| !landed.contains(&mount.volume))
-            .cloned()
+            .map(|mount| mount.volume)
+            .filter(|volume| !landed.contains(volume))
             .collect();
-        let number = {
-            let _records = RECORDS.lock().await;
-            let batons = lifecycle.batons().await?;
-            let record = batons
-                .iter()
-                .find(|kept| kept.birth == receipt.birth)
-                .map(|kept| kept.record.clone());
-            let asked = Take {
-                proof: Proof::Receipt(carried.clone()),
-                run: carried.run.clone(),
-                me,
-                service: None,
-            };
-            match take(record.as_ref(), &asked) {
-                Ok(held) => {
-                    for (_, name) in volume_names(containers, &here).await? {
-                        self.set_readonly(&name, false).await?;
-                    }
-                    let number = held.number;
-                    lifecycle
-                        .keep_baton(&receipt.birth, &Record::Held(held))
-                        .await?;
-                    number
-                }
-                Err(TakeRefused::Holds { number })
-                    if taken_by(record.as_ref(), carried.number.next(), &carried.run) =>
+        let _records = RECORDS.lock().await;
+        let batons = lifecycle.batons().await?;
+        let record = batons
+            .iter()
+            .find(|kept| kept.birth == receipt.birth)
+            .map(|kept| kept.record.clone());
+        let asked = Take {
+            proof: Proof::Receipt(carried.clone()),
+            run: carried.run.clone(),
+            me,
+            service: None,
+        };
+        let number = match take(record.as_ref(), &asked) {
+            Ok(held) => {
+                lifecycle
+                    .keep_baton(&receipt.birth, &Record::Held(held.clone()))
+                    .await?;
+                held.number
+            }
+            Err(TakeRefused::Holds { number })
+                if taken_by(record.as_ref(), carried.number.next(), &carried.run) =>
+            {
+                if record
+                    .as_ref()
+                    .and_then(Record::held)
+                    .is_some_and(|held| !held.started.is_empty())
                 {
-                    if record
-                        .as_ref()
-                        .and_then(Record::held)
-                        .is_some_and(|held| !held.started.is_empty())
-                    {
-                        return Ok(BatonHanded::Taken { number });
-                    }
-                    number
+                    return Ok(BatonHanded::Taken { number });
                 }
-                Err(refusal) => {
-                    return Err(refused(format!("the Baton couldn't be taken: {refusal:?}")));
-                }
+                number
+            }
+            Err(refusal) => {
+                return Err(refused(format!("the Baton couldn't be taken: {refusal:?}")));
             }
         };
+        // The lock stays held until the roots are writable, so a pass back waits for them
+        // and leaves each read-only, never one a take still lands behind it.
         for landing in &lands {
             self.plugin
                 .call::<()>(crate::volume_copy::MIRROR_LAND_ROUTE, landing)
                 .await?;
         }
-        for (_, name) in volume_names(containers, &here).await? {
+        for (_, name) in self
+            .roots_of(
+                &lifecycle.every_governed().await?,
+                &receipt.birth.namespace,
+                &here,
+            )
+            .await?
+        {
             self.set_readonly(&name, false).await?;
         }
         tracing::info!(birth = ?receipt.birth, number = number.0, "took the Baton from another Server");
         Ok(BatonHanded::Taken { number })
     }
-}
-
-async fn volume_names(
-    containers: &crate::docker::ContainerRuntime,
-    volumes: &[Mount<MachineIds>],
-) -> Result<Vec<(VolumeOrigin, DockerVolumeName)>, Error> {
-    let governed = containers.lifecycle().every_governed().await?;
-    Ok(volumes
-        .iter()
-        .filter_map(|mount| {
-            governed
-                .iter()
-                .flat_map(|other| &other.volumes)
-                .find(|(origin, _)| *origin == mount.volume)
-                .cloned()
-        })
-        .collect())
 }
 
 /// Why `new`, the graph of the version a move starts, doesn't carry the data of `held`
@@ -461,6 +454,126 @@ mod tests {
         assert_eq!(refused.rpc_code(), ployz_core::RpcErrorCode::Conflict);
         assert_eq!(refused.rpc_code().retry(), ployz_core::Retry::Never);
         owner.close().await.unwrap();
+    }
+
+    /// A pass back from a Server whose take landed a root, but no Container ever
+    /// mounted it, leaves that root read-only: Docker hides a landed root until a
+    /// Create takes it up, so no Container or Docker list names it. With no root of
+    /// the Volume here, as after a take cut before its landing, the pass still goes
+    /// back. A root whose origin can't be read refuses the pass and keeps the Baton.
+    #[tokio::test]
+    async fn a_pass_back_leaves_a_landed_root_no_container_mounted_read_only() {
+        use ployz_core::{
+            DeploymentLogId, MachineId, Namespace, SnapshotGuid,
+            authority::Timestamp,
+            baton::{BatonHanded, Held, Mount, Number, Record, ServiceBirth},
+        };
+
+        use crate::volume_copy::{READONLY_ROUTE, STORAGE_INSPECT_ROUTE, VOLUME_INSPECT_ROUTE};
+
+        let landed = VolumeOrigin::parse(&"3".repeat(64)).unwrap();
+        let root = json!({"copy": {"kind": "root", "readonly": false, "epoch": 0,
+            "newest": null, "origin": landed}});
+        for (case, roots, inspect, passed, readonly) in [
+            (
+                "landed root",
+                json!({"app_pgdata-3": 1024}),
+                Some(root.clone()),
+                true,
+                vec![json!({"name": "app_pgdata-3", "readonly": true})],
+            ),
+            ("no root yet", json!({}), Some(root.clone()), true, vec![]),
+            (
+                "origin unread",
+                json!({"app_pgdata-3": 1024}),
+                None,
+                false,
+                vec![],
+            ),
+        ] {
+            let fixture = crate::machine::local_machine::rule_grant::tests::fixture().await;
+            let dir = tempfile::tempdir().unwrap();
+            let (runtime, _docker) =
+                crate::docker::test_support::fake_runtime_with(Default::default()).await;
+            let birth = ServiceBirth {
+                namespace: Namespace::parse("app").unwrap(),
+                made_at: Timestamp::from_millis(1).unwrap(),
+                nonce: BirthNonce::from_bytes([3; 16]),
+            };
+            let held = Held {
+                never_started: false,
+                number: Number(5),
+                branch: None,
+                owner: DeploymentLogId::parse("r1").unwrap(),
+                volumes: vec![Mount {
+                    volume: landed,
+                    point: Some(SnapshotGuid::new(7)),
+                }],
+                started: Vec::new(),
+                skipped: Vec::new(),
+                fault: None,
+                served: false,
+                service: None,
+                moved: true,
+            };
+            runtime
+                .lifecycle()
+                .keep_baton(&birth, &Record::Held(held))
+                .await
+                .unwrap();
+            let plugin = crate::storage::test_support::FakePlugin::default();
+            plugin.reply(
+                STORAGE_INSPECT_ROUTE,
+                json!({"Ok": {
+                "backing": {"type": "fixed", "pool_size_bytes": 4_294_967_296_u64},
+                "unmanaged_used_bytes": 0, "volumes": roots, "slot_bound_bytes": 0}}),
+            );
+            if let Some(inspect) = inspect {
+                plugin.reply(VOLUME_INSPECT_ROUTE, json!({"Ok": inspect}));
+            }
+            plugin.reply(READONLY_ROUTE, json!({"Ok": null}));
+            let (served, _server) = plugin.serve(dir.path());
+            let machine = fixture
+                .machine
+                .clone()
+                .with_containers(Some(runtime.clone()))
+                .with_plugin(served);
+            let answer = machine
+                .baton_hand(super::BatonHandRequest {
+                    ask: super::BatonAsk::Pass {
+                        volume: landed,
+                        number: Number(5),
+                        to: MachineId::random(),
+                        run: DeploymentLogId::parse("r1").unwrap(),
+                        successor: vec![Mount {
+                            volume: VolumeOrigin::parse(&"2".repeat(64)).unwrap(),
+                            point: Some(SnapshotGuid::new(7)),
+                        }],
+                        back: true,
+                        signed: None,
+                    },
+                })
+                .await;
+            assert_eq!(
+                matches!(answer, Ok(BatonHanded::Passed { .. })),
+                passed,
+                "{case}: {answer:?}"
+            );
+            let set: Vec<serde_json::Value> = plugin
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(route, _)| route == READONLY_ROUTE)
+                .map(|(_, request)| request.clone())
+                .collect();
+            assert_eq!(set, readonly, "{case}");
+            let kept = runtime.lifecycle().batons().await.unwrap();
+            let [kept] = kept.as_slice() else {
+                panic!("{case}: {kept:?}");
+            };
+            assert_eq!(kept.record.held().is_some(), !passed, "{case}: {kept:?}");
+        }
     }
 
     fn birth(nonce: BirthNonce) -> VolumeBirth {

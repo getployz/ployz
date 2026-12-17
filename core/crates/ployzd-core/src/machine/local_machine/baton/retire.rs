@@ -121,39 +121,28 @@ impl LocalMachine {
             .iter()
             .map(|mount| mount.volume)
             .collect();
-        let mut names = Vec::new();
         let mut stopped = true;
-        for governed in lifecycle.every_governed().await? {
-            if !governed
-                .origins()
-                .iter()
-                .any(|origin| origins.contains(origin))
-            {
-                continue;
-            }
-            for (origin, name) in &governed.volumes {
-                if origins.contains(origin) && !names.contains(name) {
-                    names.push(name.clone());
-                }
-            }
+        let governed = lifecycle.every_governed().await?;
+        for governed in &governed {
             if governed.running
+                && governed
+                    .origins()
+                    .iter()
+                    .any(|origin| origins.contains(origin))
                 && let Err(error) = lifecycle.stop_stray(&governed.container).await
             {
                 tracing::warn!(container = %governed.container, error = %inline(&error), "a Retire couldn't stop a copy");
                 stopped = false;
             }
         }
-        for (name, managed) in containers.volumes().in_namespace(&birth.namespace).await? {
-            if managed
-                && !names.contains(&name)
-                && self
-                    .root_origin(&name)
-                    .await
-                    .is_some_and(|origin| origins.contains(&origin))
-            {
-                names.push(name);
+        let names: Vec<_> = match self.roots_of(&governed, &birth.namespace, &origins).await {
+            Ok(roots) => roots.into_iter().map(|(_, name)| name).collect(),
+            Err(error) => {
+                tracing::warn!(error = %inline(&error), "a Retire couldn't find every root of its Volumes");
+                stopped = false;
+                Vec::new()
             }
-        }
+        };
         let steps = match lifecycle.active_on(&names, None).await {
             Ok(active) if active.is_empty() && stopped => {
                 let mut steps = Steps::Done { newest: Vec::new() };

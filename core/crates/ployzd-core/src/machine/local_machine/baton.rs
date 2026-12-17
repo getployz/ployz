@@ -771,6 +771,57 @@ impl LocalMachine {
         }
     }
 
+    /// Every root on this Server of `namespace` that holds one of `origins`, mounted by a
+    /// Container or not. A root a Mirror landed stays hidden from Docker until a Create
+    /// takes it up, so only the plugin names it. A root whose origin can't be read fails
+    /// the whole answer rather than reading as someone else's.
+    ///
+    /// # Errors
+    /// The error of a read that failed.
+    pub(super) async fn roots_of(
+        &self,
+        governed: &[Governed],
+        namespace: &ployz_core::Namespace,
+        origins: &[VolumeOrigin],
+    ) -> Result<Vec<(VolumeOrigin, ployz_core::DockerVolumeName)>, Error> {
+        let mut roots: Vec<(VolumeOrigin, ployz_core::DockerVolumeName)> = Vec::new();
+        for root in governed.iter().flat_map(|governed| &governed.volumes) {
+            if origins.contains(&root.0) && !roots.contains(root) {
+                roots.push(root.clone());
+            }
+        }
+        let capacity: ployz_core::StorageCapacity = self
+            .plugin
+            .call(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
+            .await?;
+        let prefix = format!("{namespace}_");
+        for name in capacity.volumes.into_keys() {
+            if !name.as_str().starts_with(&prefix) || roots.iter().any(|(_, known)| *known == name)
+            {
+                continue;
+            }
+            let view: ployz_core::VolumeCopyView = self
+                .plugin
+                .call(
+                    crate::volume_copy::VOLUME_INSPECT_ROUTE,
+                    &ployz_core::InspectVolumeCopyRequest {
+                        name: name.clone(),
+                        prove: false,
+                    },
+                )
+                .await?;
+            if let Some(ployz_core::VolumeCopy::Root {
+                origin: Some(origin),
+                ..
+            }) = view.copy
+                && origins.contains(&origin)
+            {
+                roots.push((origin, name));
+            }
+        }
+        Ok(roots)
+    }
+
     /// After a delete of the Volume born as `origin`, the Baton record here that holds it
     /// passes to nobody: a Retire. Docker refused the delete while any Container used it.
     pub(super) async fn retire_deleted(&self, origin: VolumeOrigin) {
