@@ -502,13 +502,24 @@ fn reverse_proxy(endpoints: &[IngressEndpoint], door: Door) -> Option<Value> {
         // An upstream failing max_fails requests within fail_duration is skipped until they
         // expire, so one stray error never ejects a Service's only upstream.
         "health_checks": {"passive": {"fail_duration": nanos(Duration::from_secs(30)), "max_fails": MAX_FAILS}},
-        // A powered-off upstream never answers the dial; give up fast and retry another.
-        "transport": {
-            "protocol": "http",
-            "dial_timeout": nanos(Duration::from_millis(500)),
-            "response_header_timeout": nanos(Duration::from_secs(60)),
-        },
+        "transport": transport(endpoints.len()),
     }))
+}
+
+fn transport(upstreams: usize) -> Value {
+    let can_fail_over = upstreams > 1;
+    // Two failed dials to each of two lost copies leave 200 ms of a one-second request.
+    let dial_ms = if can_fail_over { 200 } else { 500 };
+    let mut transport = json!({
+        "protocol": "http",
+        "dial_timeout": nanos(Duration::from_millis(dial_ms)),
+        "response_header_timeout": nanos(Duration::from_secs(60)),
+    });
+    if can_fail_over {
+        // A pooled connection bypasses Caddy's dial timeout when the path breaks.
+        transport["keep_alive"] = json!({"enabled": false});
+    }
+    transport
 }
 
 const MAX_FAILS: usize = 2;
