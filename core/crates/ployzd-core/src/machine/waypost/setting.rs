@@ -211,6 +211,15 @@ fn setting<'d>(history: &'d Directory, id: &Id) -> Option<&'d Setting> {
     }
 }
 
+/// A departed author can still narrow. Only a held withdrawal of its exact
+/// binding proves it was ever a Member.
+fn departed(history: &Directory, author: &Member) -> bool {
+    history
+        .facts
+        .iter()
+        .any(|f| matches!(f, Fact::Deny(d) if d.matches(author)))
+}
+
 fn witness(item: &Setting) -> bool {
     named(item).is_some()
 }
@@ -284,14 +293,7 @@ impl LocalMachineRecord {
             return Admission::Refuse;
         }
         let active = self.active(&item.author) || (vouched && !witness(item));
-        // A departed author can still narrow. Only a held withdrawal of its
-        // exact binding proves it was ever a member.
-        let departed = || {
-            history
-                .facts
-                .iter()
-                .any(|f| matches!(f, Fact::Deny(d) if d.matches(&item.author)))
-        };
+        let departed = || departed(history, &item.author);
         let priors = item.after.iter().map(|id| setting(history, id));
         let admission = settings::admit(item, active, departed, priors.clone());
         if admission != Admission::Accept {
@@ -340,13 +342,19 @@ impl LocalMachineRecord {
         }
     }
 
+    /// Whether `item` may vouch for the changes it names: its author is active,
+    /// or it is a clear by an author `history` holds an exact withdrawal of.
+    fn speaks(&self, item: &Setting, history: &Directory) -> bool {
+        self.active(&item.author) || (item.value.clears() && departed(history, &item.author))
+    }
+
     /// A change a departed author signed that no active Member witnessed. It
     /// may enter only as history of a change that counts.
     pub(in crate::machine) fn tentative(&self, item: &Setting) -> bool {
         !self.active(&item.author) && !item.value.clears() && !witness(item)
     }
 
-    /// The changes `candidates` by active authors, clears, and active Members'
+    /// The changes `candidates` that [`Self::speaks`] allows and active Members'
     /// witnesses name, with everything they name in turn among `history` and
     /// `candidates`.
     pub(in crate::machine) fn vouched<'a>(
@@ -356,7 +364,7 @@ impl LocalMachineRecord {
     ) -> BTreeSet<Id> {
         let known: BTreeMap<&Id, &Setting> = settings(history).chain(candidates.clone()).collect();
         let roots = candidates
-            .filter(|(_, item)| !self.tentative(item) && !witness(item))
+            .filter(|(_, item)| self.speaks(item, history) && !witness(item))
             .map(|(id, _)| id)
             .chain(
                 known

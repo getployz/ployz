@@ -651,3 +651,56 @@ async fn a_witness_whose_signer_leaves_unrestated_fails_closed_until_set_again()
         site.router.shutdown().await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn only_an_exact_departed_member_clear_counts_without_the_roster() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    a.local
+        .set_cluster_doors(Some(IngressDoors::public()))
+        .await
+        .unwrap();
+    a.local
+        .set_certificate_policy(host(), Some(CertificateFingerprint([7; 32])))
+        .await
+        .unwrap();
+    assert!(pull(&b, &a, None).await.unwrap());
+    assert!(pull(&c, &a, None).await.unwrap());
+    // D joins through A. C never sees that Join, so to C D is no Member.
+    let d = attached(enroll(&a.local, &_dir.path().join("d"), 4).await).await;
+    assert!(pull(&d, &a, None).await.unwrap());
+    d.local
+        .set_cluster_doors(Some(IngressDoors::closed()))
+        .await
+        .unwrap();
+    d.local.set_cluster_doors(None).await.unwrap();
+    let outsider: Vec<Fact> = changes(&d.local)
+        .into_iter()
+        .filter(|f| matches!(f, Fact::Setting(s) if s.author == owner(&d.local.record()).unwrap()))
+        .collect();
+    assert_eq!(outsider.len(), 2);
+    // A relays them. D's clear is no former Member's clear, and it vouches
+    // for no positive change of its own.
+    let before = c.local.record().history.digest();
+    deliver(&c.local, &a.local, outsider).await;
+    assert_eq!(c.local.record().history.digest(), before);
+    assert_eq!(
+        c.local.record().cluster_doors(),
+        Ok(Declared::Set(IngressDoors::public()))
+    );
+    // A former Member's delayed clear still lands, with the change it replaces.
+    let fingerprint = CertificateFingerprint([8; 32]);
+    a.local
+        .set_certificate_policy(host(), Some(fingerprint))
+        .await
+        .unwrap();
+    a.local.set_certificate_policy(host(), None).await.unwrap();
+    let late: Vec<Fact> = changes(&a.local).into_iter().rev().take(2).collect();
+    withdraw_unwitnessed(&b.local, &a.local).await;
+    deliver(&c.local, &b.local, denies(&b.local)).await;
+    deliver(&c.local, &b.local, late).await;
+    let cleared = policy(&c.local);
+    assert_eq!((&cleared.state, cleared.revision), (&Declared::Cleared, 3));
+    for site in [a, b, c, d] {
+        site.router.shutdown().await.unwrap();
+    }
+}
