@@ -4046,13 +4046,8 @@ mod set_volume_copy {
             .await,
         );
 
-        assert!(
-            refused
-                .message
-                .contains("copied to this Server outside a move"),
-            "{}",
-            refused.message
-        );
+        assert_eq!(refused.code, ployz_core::RpcErrorCode::Conflict);
+        assert!(refused.message.contains("ployz service move"));
         assert!(
             !holder_status(&fake).contains(&json!("running")),
             "the Service started on the promoted copy"

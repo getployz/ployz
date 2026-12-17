@@ -1050,7 +1050,6 @@ async fn a_late_withdrawal_from_an_old_round_keeps_the_new_rounds_answer() {
     );
 }
 
-
 /// An ACME round's next turn was decided on that round and the material it held. A manual set
 /// then a clear starts a new round, and losing the held certificate changes what is owed, so a
 /// renewal turn or rank wait from before never holds the next order back.

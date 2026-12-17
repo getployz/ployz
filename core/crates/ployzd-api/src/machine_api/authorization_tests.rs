@@ -813,6 +813,7 @@ fn unsigned_copy(machine: &Enforcing) -> Value {
     let app = ployz_core::Namespace::parse("app").unwrap();
     let operation = ployz_core::OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap();
     let volume = |name: &str| ployz_core::DockerVolumeName::parse(name).unwrap();
+    let destination = ployz_core::MachineId::parse("a".repeat(32)).unwrap();
     let step = CopyStep {
         cluster,
         namespace: app.clone(),
@@ -821,7 +822,7 @@ fn unsigned_copy(machine: &Enforcing) -> Value {
             index: 0,
         },
         signer: DeviceKey::from(stranger.public()).into(),
-        machine: ployz_core::MachineId::parse("a".repeat(32)).unwrap(),
+        machine: destination,
         source: volume("app_data"),
         origin: ployz_core::VolumeOrigin::legacy(&volume("app_data")),
         point: ployz_core::SnapshotGuid::new(7),
@@ -833,7 +834,8 @@ fn unsigned_copy(machine: &Enforcing) -> Value {
             made_at: Timestamp::now(),
             nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
             adopts: None,
-            first_on: None,
+            first_on: Some(destination),
+            restored: true,
         },
         backup: None,
     };
