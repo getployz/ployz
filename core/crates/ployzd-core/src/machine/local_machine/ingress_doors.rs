@@ -21,7 +21,8 @@ use crate::images::{DoorSpecs, TunnelSpecs};
 use crate::machine::{Declared, LocalMachineRecord};
 
 /// The Cluster's Doors as this Server's retained facts declare them. Missing, cleared
-/// and unreadable stay apart, and only a declaration that names a Door opens it.
+/// and unreadable stay apart, and only a declaration that names a Door opens it, apart
+/// from the Public Door while nothing is declared yet.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum DoorsDeclared {
     Missing,
@@ -54,17 +55,26 @@ impl DoorsDeclared {
         matches!(self, Self::Set(doors) if doors.is_public_only())
     }
 
-    /// Whether a restart may bring back a connector this Server held.
-    fn keeps_tunnel(&self) -> bool {
-        matches!(self, Self::Set(doors) if doors.has(IngressDoor::Tunnel))
+    /// Whether this declaration lets `door` open here. A Cluster that declares nothing yet
+    /// opens only the Public Door, as a Cluster founded open starts: every path that opens
+    /// the Tunnel Door declares it first.
+    fn opens(&self, door: IngressDoor) -> bool {
+        match self {
+            Self::Set(doors) => doors.has(door),
+            Self::Missing => door == IngressDoor::Public,
+            Self::Cleared | Self::Unreadable => false,
+        }
     }
 }
 
-/// Refuse a change that opens a Door while this Server can't take traffic, or after the
-/// Cluster's Doors were withdrawn or while they conflict. Closing every Door narrows
-/// access, so it always proceeds.
+/// Refuse a change that opens a Door while this Server can't take traffic, after the
+/// Cluster's Doors were withdrawn or while they conflict, or that opens a Door the
+/// declaration doesn't name. A Door already `open` here may stay open, so a switch can
+/// keep the Public Door beside the Tunnel Door until every Server's connector runs.
+/// Closing every Door narrows access, so it always proceeds.
 fn admit_change(
     doors: &IngressDoors,
+    open: &IngressDoors,
     declared: &DoorsDeclared,
     routable: bool,
 ) -> Result<(), Error> {
@@ -80,14 +90,25 @@ fn admit_change(
         ));
     }
     match declared {
-        DoorsDeclared::Unreadable => Err(Error::Unavailable(
-            "This Server can't read one agreed set of the Cluster's Doors, so it opens none.",
-        )),
-        DoorsDeclared::Cleared => Err(Error::Unavailable(
-            "The Cluster's Doors were withdrawn, so this Server opens none until they are set again.",
-        )),
-        // A declaration still on its way here: the explicit change stands for it.
-        DoorsDeclared::Missing | DoorsDeclared::Set(_) => Ok(()),
+        DoorsDeclared::Unreadable => {
+            return Err(Error::Unavailable(
+                "This Server can't read one agreed set of the Cluster's Doors, so it opens none.",
+            ));
+        }
+        DoorsDeclared::Cleared => {
+            return Err(Error::Unavailable(
+                "The Cluster's Doors were withdrawn, so this Server opens none until they are set again.",
+            ));
+        }
+        DoorsDeclared::Missing | DoorsDeclared::Set(_) => {}
+    }
+    match doors
+        .0
+        .iter()
+        .find(|door| !open.has(**door) && !declared.opens(**door))
+    {
+        Some(door) => Err(Error::DoorNotDeclared(*door)),
+        None => Ok(()),
     }
 }
 
@@ -275,13 +296,7 @@ struct DoorsHeld {
 /// readable token, since planning without it would retire it. A connector left from a
 /// Tunnel Door this Server closed is not held.
 fn doors_held(inventory: &[DoorEntry], tunnel_closed: bool) -> Option<DoorsHeld> {
-    let newest_of = |door: Door| {
-        newest(
-            inventory
-                .iter()
-                .filter(|entry| entry.facts.door == door && usable(*entry)),
-        )
-    };
+    let newest_of = |door: Door| newest_door(inventory, door);
     let holder = newest_of(Door::Holder)?;
     let proxy = newest(inventory.iter().filter(|entry| {
         entry.facts.door == Door::Proxy && usable(*entry) && entry.facts.joined_to.is_some()
@@ -307,9 +322,36 @@ fn doors_held(inventory: &[DoorEntry], tunnel_closed: bool) -> Option<DoorsHeld>
     })
 }
 
+fn newest_door(inventory: &[DoorEntry], door: Door) -> Option<&DoorEntry> {
+    newest(
+        inventory
+            .iter()
+            .filter(|entry| entry.facts.door == door && usable(*entry)),
+    )
+}
+
+/// The Doors this Server holds open: the Public Door while its newest holder publishes
+/// the host ports, and the Tunnel Door while a connector it didn't close remains.
+fn doors_open(inventory: &[DoorEntry], tunnel_closed: bool) -> IngressDoors {
+    let public = newest_door(inventory, Door::Holder)
+        .is_some_and(|holder| !holder.observation.resolved_spec.ports.is_empty());
+    let tunnel = !tunnel_closed && newest_door(inventory, Door::Tunnel).is_some();
+    IngressDoors(
+        [
+            public.then_some(IngressDoor::Public),
+            tunnel.then_some(IngressDoor::Tunnel),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    )
+}
+
 /// What a restart places: the doors this Server held, or `None`. A held connector comes
 /// back only while the declaration names the Tunnel Door and this Server may take
 /// traffic, so a withdrawn, cleared, missing or conflicting declaration leaves it at rest.
+/// Held host ports the declaration doesn't open close, since Docker would otherwise
+/// publish them again on its own.
 fn restore_target(
     inventory: &[DoorEntry],
     tunnel_closed: bool,
@@ -317,13 +359,27 @@ fn restore_target(
     routable: bool,
 ) -> Option<DoorsHeld> {
     let held = doors_held(inventory, tunnel_closed)?;
-    if held.sealed.is_some() && !(declared.keeps_tunnel() && routable) {
+    if held.sealed.is_some() && !(declared.opens(IngressDoor::Tunnel) && routable) {
         tracing::warn!(
             ?declared,
             routable,
             "this Server held the Tunnel Door open but may not open it now; the connector stays at rest until the next `ployz ingress use`"
         );
         return None;
+    }
+    if !held.specs.holder.ports.is_empty() && !declared.opens(IngressDoor::Public) {
+        tracing::warn!(
+            ?declared,
+            "this Server held the Public Door open but the Cluster doesn't declare it; its host ports close"
+        );
+        return Some(DoorsHeld {
+            specs: DoorSpecs::new(
+                held.specs.proxy.service_id,
+                IngressPorts::Closed,
+                held.sealed.as_ref(),
+            ),
+            sealed: held.sealed,
+        });
     }
     Some(held)
 }
@@ -368,15 +424,24 @@ impl LocalMachine {
     /// Returns [`Error::UnsupportedDoors`] for a Door this release doesn't know,
     /// [`Error::TunnelTokenMissing`] and [`Error::TunnelToken`] for a Tunnel Door
     /// without a token this Cluster opens, a refusal to open a Door on a Server that is
-    /// disputed or can't read the declaration, and the admission errors of a creation. A
-    /// Docker stage that fails is answered in the result's `failure` instead.
+    /// disputed or can't read the declaration, [`Error::DoorNotDeclared`] for a Door the
+    /// declaration doesn't name and this Server doesn't hold open, and the admission
+    /// errors of a creation. A Docker stage that fails is answered in the result's
+    /// `failure` instead.
     pub async fn set_ingress_doors(
         &self,
         request: SetIngressDoorsRequest,
     ) -> Result<IngressDoorsSet, Error> {
         let doors = request.doors;
         let record = self.record();
-        admit_change(&doors, &DoorsDeclared::of(&record), routable(&record))?;
+        // What this Server holds open is read under the turn below, so only the refusals
+        // that don't depend on it are checked before then.
+        admit_change(
+            &doors,
+            &doors,
+            &DoorsDeclared::of(&record),
+            routable(&record),
+        )?;
         let ports = if doors.has(IngressDoor::Public) {
             IngressPorts::Public
         } else {
@@ -403,7 +468,13 @@ impl LocalMachine {
             prepare_pins(&containers, &specs).await?;
             let turn = local.exclusive_turn().await?;
             let record = turn.record();
-            admit_change(&doors, &DoorsDeclared::of(&record), routable(&record))?;
+            let open = doors_open(&inventory, containers.machine_files().tunnel_door_closed());
+            admit_change(
+                &doors,
+                &open,
+                &DoorsDeclared::of(&record),
+                routable(&record),
+            )?;
             if let Some(token) = &token {
                 containers
                     .machine_files()
@@ -426,7 +497,8 @@ impl LocalMachine {
     /// A held connector comes back only while the Cluster's declaration names the Tunnel
     /// Door and this Server may take traffic. Otherwise nothing is placed: the connector
     /// stays at rest with no token written until the next `ployz ingress use`, and Docker
-    /// restarts the holder and Caddy by its own policy.
+    /// restarts the holder and Caddy by its own policy. Host ports the declaration doesn't
+    /// open close.
     ///
     /// # Errors
     ///

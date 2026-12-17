@@ -323,6 +323,11 @@ pub enum Error {
     UnsupportedDoors,
     #[error("the Tunnel Door needs a sealed tunnel token")]
     TunnelTokenMissing,
+    #[error(
+        "This Server doesn't hold the Cluster's declaration of the {} Door yet, so it doesn't open it.",
+        .0.as_str()
+    )]
+    DoorNotDeclared(ployz_core::IngressDoor),
     #[error(transparent)]
     TunnelToken(crate::sealed_env::OpenError),
     #[error("could not write the tunnel token for the Tunnel Connector")]

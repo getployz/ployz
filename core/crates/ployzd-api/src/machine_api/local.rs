@@ -1528,6 +1528,9 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         LocalMachineError::DirectoryUnavailable | LocalMachineError::ClusterNetworkPending => {
             Ok(RpcError::unavailable(error.to_string()))
         }
+        // A lagging Server gets the declaration on its next members offer, so the caller
+        // asks again.
+        LocalMachineError::DoorNotDeclared(_) => Ok(RpcError::unavailable(error.to_string())),
         LocalMachineError::WorkNotStopped(_) => {
             Ok(RpcError::caused(RpcErrorCode::Internal, &error))
         }

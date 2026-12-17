@@ -275,23 +275,19 @@ fn only_a_routable_server_with_a_live_declaration_opens_a_door() {
         IngressDoors::both(),
     ];
     for doors in &open {
-        for declared in [
-            DoorsDeclared::Missing,
-            DoorsDeclared::Set(IngressDoors::public()),
-            DoorsDeclared::Set(IngressDoors::tunnel()),
-        ] {
-            assert!(
-                admit_change(doors, &declared, true).is_ok(),
-                "{doors:?} {declared:?}"
-            );
-            assert!(
-                admit_change(doors, &declared, false).is_err(),
-                "{doors:?} {declared:?}"
-            );
-        }
+        let declared = DoorsDeclared::Set(IngressDoors::both());
+        let held = IngressDoors::closed();
+        assert!(
+            admit_change(doors, &held, &declared, true).is_ok(),
+            "{doors:?}"
+        );
+        assert!(
+            admit_change(doors, &held, &declared, false).is_err(),
+            "{doors:?}"
+        );
         for declared in [DoorsDeclared::Cleared, DoorsDeclared::Unreadable] {
             assert!(
-                admit_change(doors, &declared, true).is_err(),
+                admit_change(doors, doors, &declared, true).is_err(),
                 "{doors:?} {declared:?}"
             );
         }
@@ -302,13 +298,73 @@ fn only_a_routable_server_with_a_live_declaration_opens_a_door() {
         DoorsDeclared::Unreadable,
         DoorsDeclared::Set(IngressDoors::public()),
     ] {
-        assert!(admit_change(&IngressDoors::closed(), &declared, false).is_ok());
+        let closed = IngressDoors::closed();
+        assert!(admit_change(&closed, &IngressDoors::both(), &declared, false).is_ok());
     }
     let unknown = IngressDoors([IngressDoor::Unrecognized].into());
     assert!(matches!(
-        admit_change(&unknown, &DoorsDeclared::Missing, true),
+        admit_change(&unknown, &unknown, &DoorsDeclared::Missing, true),
         Err(Error::UnsupportedDoors)
     ));
+}
+
+// Catches a delayed or concurrent request that opens a Door the newer declaration
+// dropped, and a refusal that breaks the switch through both Doors or a founding.
+#[test]
+fn a_request_opens_only_a_door_the_declaration_names_or_this_server_holds() {
+    use DoorsDeclared::{Missing, Set};
+    use IngressDoor::{Public, Tunnel};
+    let (p, t, b, c) = (
+        IngressDoors::public,
+        IngressDoors::tunnel,
+        IngressDoors::both,
+        IngressDoors::closed,
+    );
+    // (asked, held open here, declared, answer)
+    let cases = [
+        // The switch to the Tunnel Door keeps the held Public Door beside it, then closes it.
+        (b(), p(), Set(t()), Ok(())),
+        (t(), b(), Set(t()), Ok(())),
+        // A Server that never held the Public Door gets no host ports from that step.
+        (b(), c(), Set(t()), Err(Public)),
+        // A late request after the Cluster moved to the other Door.
+        (p(), c(), Set(t()), Err(Public)),
+        (p(), t(), Set(t()), Err(Public)),
+        (t(), p(), Set(p()), Err(Tunnel)),
+        (b(), p(), Set(p()), Err(Tunnel)),
+        (p(), c(), Set(c()), Err(Public)),
+        // A Cluster founded open declares nothing; the Tunnel Door is always declared first.
+        (p(), c(), Missing, Ok(())),
+        (t(), c(), Missing, Err(Tunnel)),
+        (b(), p(), Missing, Err(Tunnel)),
+    ];
+    for (doors, held, declared, expected) in cases {
+        let admitted = match admit_change(&doors, &held, &declared, true) {
+            Ok(()) => Ok(()),
+            Err(Error::DoorNotDeclared(door)) => Err(door),
+            Err(other) => panic!("{doors:?} {held:?} {declared:?}: {other}"),
+        };
+        assert_eq!(
+            admitted, expected,
+            "{doors:?} held {held:?} under {declared:?}"
+        );
+    }
+}
+
+#[test]
+fn the_doors_held_open_are_read_from_the_inventory() {
+    assert_eq!(doors_open(&[], false), IngressDoors::closed());
+    let public = [holder('a', created()), caddy('b', 'a', created())];
+    assert_eq!(doors_open(&public, false), IngressDoors::public());
+    assert_eq!(doors_open(&tunnel_set(), false), IngressDoors::tunnel());
+    assert_eq!(
+        doors_open(&tunnel_set(), true),
+        IngressDoors::closed(),
+        "a connector this Server closed holds nothing open"
+    );
+    let mut both = tunnel_set();
+    both[0] = in_netns(holder('a', running()), 10);
+    assert_eq!(doors_open(&both, false), IngressDoors::both());
 }
 
 #[test]
@@ -382,7 +438,7 @@ fn a_restart_places_what_the_server_held_or_nothing() {
     assert_eq!(
         held.specs,
         specs(),
-        "the Public Door is never narrowed here"
+        "a Cluster founded open declares nothing and keeps its Public Door"
     );
     let mut tokenless = pair().connector;
     tokenless.container.labels = Default::default();
@@ -397,5 +453,51 @@ fn a_restart_places_what_the_server_held_or_nothing() {
         ),
         None,
         "a connector with no readable token is left as it is"
+    );
+}
+
+// Catches a restart that lets Docker publish host ports the Cluster no longer declares,
+// and one that drops ports or a connector it does.
+#[test]
+fn a_restart_closes_held_host_ports_the_declaration_does_not_open() {
+    let public = [holder('a', created()), caddy('b', 'a', created())];
+    let mut both = tunnel_set();
+    both[0] = in_netns(holder('a', running()), 10);
+
+    let tunnel_only = DoorsDeclared::Set(IngressDoors::tunnel());
+    let narrowed = restore_target(&both, false, &tunnel_only, true).unwrap();
+    assert_eq!(
+        narrowed.specs,
+        tunnel_specs(),
+        "the connector stays and the ports close"
+    );
+    assert_eq!(narrowed.sealed, Some(token()));
+    let closed = DoorSpecs::new(proxy_id(), IngressPorts::Closed, None);
+    for withdrawn in [
+        tunnel_only,
+        DoorsDeclared::Cleared,
+        DoorsDeclared::Unreadable,
+        DoorsDeclared::Set(IngressDoors::closed()),
+    ] {
+        let held = restore_target(&public, false, &withdrawn, true).unwrap();
+        assert_eq!(held.specs, closed, "{withdrawn:?}");
+    }
+
+    for declared in [
+        DoorsDeclared::Set(IngressDoors::public()),
+        DoorsDeclared::Set(IngressDoors::both()),
+    ] {
+        let held = restore_target(&public, false, &declared, true).unwrap();
+        assert_eq!(held.specs, specs(), "{declared:?}");
+    }
+    let held = restore_target(
+        &both,
+        false,
+        &DoorsDeclared::Set(IngressDoors::both()),
+        true,
+    );
+    assert_eq!(
+        held.unwrap().specs,
+        DoorSpecs::new(proxy_id(), IngressPorts::Public, Some(&token()))
     );
 }
