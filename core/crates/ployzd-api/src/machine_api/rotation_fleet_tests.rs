@@ -208,6 +208,7 @@ impl Fleet {
             })
             .collect();
         for node in &mut nodes {
+            node.service.published_routes = node.routes.subscribe().into();
             let live = LiveRoutes::new(
                 node.row.id,
                 node.routes.subscribe(),
@@ -390,29 +391,70 @@ impl Fleet {
             Arc::new(Published(BTreeMap::new())),
         );
         reader.local = reader.local.clone().with_route_waits(Waits::new(live));
-        let request = op::ReadLiveRoutes::into_request(ReadLiveRoutesRequest {
-            questions: vec![RouteQuestion {
-                token: None,
-                service: service.clone(),
-                asked: Asked::Every,
-                satisfied: BTreeSet::new(),
-                budget_ms: 5_000,
-                proxies: BTreeSet::new(),
-            }],
-            within_ms: 5_000,
-        });
-        reader
-            .read_live_routes(Request::new(request.encode().unwrap()))
-            .await
-            .unwrap()
-            .into_inner()
-            .decode_response()
-            .unwrap()
-            .decode::<op::ReadLiveRoutes>()
-            .unwrap()
-            .read(0)
-            .unwrap()
+        read_live_routes(&reader, service).await
     }
+
+    /// `index`'s live routes read for `service`, through the proxies this fleet publishes.
+    async fn hear_routes(&self, index: usize, service: &QualifiedService) -> RoutesRead {
+        read_live_routes(&self.node(index).service, service).await
+    }
+
+    /// Add `late` to `index`'s roster, and to the profiles it reads too when `viewed`.
+    async fn enlist(&mut self, index: usize, late: Machine, viewed: bool) {
+        let node = self.nodes.get_mut(index).unwrap();
+        let mut members = node.service.local().record().assignments().to_vec();
+        members.push(late);
+        if viewed {
+            node.service =
+                node.service
+                    .clone()
+                    .with_machines(MachineView::fixed(ViewedMachines::new(
+                        members.clone(),
+                        Vec::new(),
+                    )));
+        }
+        node.service
+            .local()
+            .owner()
+            .mutate(move |store| store.set_assignments_for_test(members))
+            .await
+            .unwrap();
+    }
+
+    /// Give `index`'s reader a view whose profile of `profiled` no longer takes ingress.
+    fn without_ingress(&mut self, index: usize, profiled: usize) {
+        let mut machines: Vec<_> = self.nodes.iter().map(|node| node.row.clone()).collect();
+        machines[profiled].accepts_ingress = false;
+        let reader = &mut self.nodes[index].service;
+        *reader = reader
+            .clone()
+            .with_machines(MachineView::fixed(ViewedMachines::new(machines, vec![])));
+    }
+}
+
+async fn read_live_routes(reader: &MachineService, service: &QualifiedService) -> RoutesRead {
+    let request = op::ReadLiveRoutes::into_request(ReadLiveRoutesRequest {
+        questions: vec![RouteQuestion {
+            token: None,
+            service: service.clone(),
+            asked: Asked::Every,
+            satisfied: BTreeSet::new(),
+            budget_ms: 5_000,
+            proxies: BTreeSet::new(),
+        }],
+        within_ms: 5_000,
+    });
+    reader
+        .read_live_routes(Request::new(request.encode().unwrap()))
+        .await
+        .unwrap()
+        .into_inner()
+        .decode_response()
+        .unwrap()
+        .decode::<op::ReadLiveRoutes>()
+        .unwrap()
+        .read(0)
+        .unwrap()
 }
 
 impl Drop for Fleet {
@@ -422,6 +464,12 @@ impl Drop for Fleet {
 }
 
 impl Node {
+    /// This Machine serving a call from the fleet's approved Device as the Machine API
+    /// serves one that arrives with no Operator mark.
+    fn full(&self) -> ployzd_core::machine::LocalMachine {
+        self.service.at(&Request::new(()))
+    }
+
     async fn rotation(&self, container: ContainerId) -> CopyRotation {
         self.runtime
             .observation()
@@ -758,7 +806,8 @@ fn gone(container: ContainerId) -> ContainerWant {
         .unwrap()
 }
 
-async fn ensure(node: &Node, want: ContainerWant) -> EnsuredContainer {
+/// `want` sent to `node` over the wire, answered or refused.
+async fn ensure_answer(node: &Node, want: ContainerWant) -> RpcResponse {
     let request = op::EnsureContainer::into_request(EnsureContainerRequest {
         want,
         rule: None,
@@ -772,8 +821,14 @@ async fn ensure(node: &Node, want: ContainerWant) -> EnsuredContainer {
         .into_inner()
         .decode_response()
         .unwrap()
-        .decode::<op::EnsureContainer>()
-        .unwrap()
+}
+
+async fn ensure(node: &Node, want: ContainerWant) -> EnsuredContainer {
+    let reply = ensure_answer(node, want).await;
+    if let RpcResponseBody::Error(error) = &reply.body {
+        panic!("expected an EnsureContainer answer, got {error:?}");
+    }
+    reply.decode::<op::EnsureContainer>().unwrap()
 }
 
 fn present(reply: &EnsuredContainer) -> ContainerId {
@@ -901,6 +956,71 @@ async fn a_silent_proxy_does_not_waive_the_last_in_guard() {
     let b = fleet.routed(1, "b", "api", 1).await;
     fleet.ack(0, &api, &[a, b]);
     fleet.ack(1, &api, &[a, b]);
+
+    // machine-3's proxy has no confirmed load, so it answers nothing.
+    let read = fleet.hear_routes(0, &api).await;
+    let both = Some(BTreeMap::from([(a, Routed::In), (b, Routed::In)]));
+    assert_eq!(
+        read.routes,
+        BTreeMap::from([
+            (fleet.id(0), both.clone()),
+            (fleet.id(1), both),
+            (fleet.id(2), None)
+        ])
+    );
+
+    let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
+    let message = refused(&reply, ContainerRefusalReason::LastIn);
+    assert!(message.contains("machine-3"), "{message}");
+    assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
+}
+
+/// A listed Machine whose proxy never answers must still confirm before a copy leaves.
+#[tokio::test]
+async fn a_listed_proxy_that_never_answers_does_not_waive_the_last_in_guard() {
+    let mut fleet = Fleet::start().await;
+    let api = service("api");
+    let a = fleet.routed(0, "a", "api", 1).await;
+    let b = fleet.routed(1, "b", "api", 1).await;
+    fleet.ack_all(&api, &[a, b]);
+    let late = machine_row(4);
+    fleet.enlist(0, late.clone(), true).await;
+
+    let read = fleet.hear_routes(0, &api).await;
+    assert_eq!(read.routes.get(&late.id), Some(&None), "{read:?}");
+    assert_eq!(
+        read.routes.values().filter(|heard| heard.is_some()).count(),
+        3,
+        "{read:?}"
+    );
+    assert!(read.complete, "{read:?}");
+
+    let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
+    let message = refused(&reply, ContainerRefusalReason::LastIn);
+    assert!(message.contains("machine-4"), "{message}");
+    assert_eq!(
+        last_in_refused(&reply),
+        Some(&ployz_core::LastInRefused::Routes {
+            siblings: BTreeSet::from([b]),
+        })
+    );
+    assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
+}
+
+/// Every proxy this Machine can name acked, but its roster lists a Machine it has no
+/// profile for, so it can't know every proxy that must confirm.
+#[tokio::test]
+async fn an_incomplete_roster_does_not_waive_the_last_in_guard() {
+    let mut fleet = Fleet::start().await;
+    let api = service("api");
+    let a = fleet.routed(0, "a", "api", 1).await;
+    let b = fleet.routed(1, "b", "api", 1).await;
+    fleet.ack_all(&api, &[a, b]);
+    fleet.enlist(0, machine_row(4), false).await;
+
+    let read = fleet.hear_routes(0, &api).await;
+    assert!(!read.complete, "{read:?}");
+
     let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
     refused(&reply, ContainerRefusalReason::LastIn);
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
@@ -1984,11 +2104,18 @@ mod rotation_commands {
         let message = refused(&reply, ContainerRefusalReason::OlderThanIn);
         assert!(message.contains(&newer.to_string()), "{message}");
 
-        // An owner that doesn't answer shows nothing, so the copy comes back In as before
-        // rather than be taken for replaced.
+        // An owner that doesn't answer proves nothing either way, so the copy stays Held.
         fleet.silence(1);
-        let reply = ensure(fleet.node(0), into(older, Some(run("restart")), restart())).await;
-        assert_eq!(rotation_of(&reply), CopyRotation::In, "{reply:?}");
+        let reply =
+            ensure_answer(fleet.node(0), into(older, Some(run("restart")), restart())).await;
+        let RpcResponseBody::Error(error) = &reply.body else {
+            panic!("expected the silent owner to leave the In unanswered, got {reply:?}");
+        };
+        assert_eq!(error.code, RpcErrorCode::Unavailable, "{error:?}");
+        assert_eq!(
+            fleet.node(0).rotation(older).await,
+            CopyRotation::Held(run("restart"))
+        );
     }
 
     /// A Deploy held the old copy and brought its replacement In: forced, after a limits
@@ -2120,6 +2247,18 @@ mod rotation_commands {
         fleet.ack(1, &api, &[a]);
         fleet.ack(2, &api, &[a]);
 
+        let heard = fleet.hear_routes(1, &api).await;
+        let routed = Some(BTreeMap::from([(a, Routed::In)]));
+        assert_eq!(
+            heard.routes,
+            BTreeMap::from([
+                (fleet.id(0), routed.clone()),
+                (fleet.id(1), routed.clone()),
+                (fleet.id(2), routed)
+            ]),
+            "every proxy that answers is heard"
+        );
+
         let routes = fleet.read_routes(1, &api).await;
 
         assert_eq!(
@@ -2230,15 +2369,11 @@ fn held_creation(
     new.deployment_id = Some(run("run-a"));
     let reached = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let local = node
-        .service
-        .local
-        .clone()
-        .pausing_ensure_for_test(EnsurePause {
-            point,
-            reached: Arc::clone(&reached),
-            release: Arc::clone(&release),
-        });
+    let local = node.full().pausing_ensure_for_test(EnsurePause {
+        point,
+        reached: Arc::clone(&reached),
+        release: Arc::clone(&release),
+    });
     let creating = tokio::spawn(async move {
         local
             .ensure_full_access(ContainerWant::Running {
@@ -2315,7 +2450,7 @@ async fn leave_held_at_listing(
 ) {
     let listing = Arc::new(tokio::sync::Barrier::new(2));
     *node.fake.listed_hold.lock().unwrap() = Some(Arc::clone(&listing));
-    let local = node.service.local.clone();
+    let local = node.full();
     let leaving = tokio::spawn(async move { local.leave(ployz_core::LeaveRequest {}).await });
     listing.wait().await;
     (leaving, listing)
@@ -2324,7 +2459,7 @@ async fn leave_held_at_listing(
 /// A Leave on `node`. This fleet has no volume plugin, so a Leave that stopped and
 /// removed every copy fails at storage departure, and the Machine stays.
 async fn failed_leave(node: &Node) {
-    let left = node.service.local.leave(ployz_core::LeaveRequest {}).await;
+    let left = node.full().leave(ployz_core::LeaveRequest {}).await;
     assert!(left.is_err(), "{left:?}");
 }
 
@@ -2333,8 +2468,7 @@ async fn takes_creations_again(node: &Node, what: &str) {
     let mut again = new_copy("again", spec("api"), 1);
     again.answer = AnswerWhen::Settled;
     let reply = node
-        .service
-        .local
+        .full()
         .ensure_full_access(ContainerWant::Running {
             container: RunTarget::New(again),
             rotation: RunRotation::Pending,
@@ -2353,10 +2487,18 @@ async fn takes_creations_again(node: &Node, what: &str) {
     );
 }
 
-/// The mark a call that overlapped this fleet's Leave carries.
-fn local_departure() -> Departure {
+/// The mark a call that overlapped `node`'s Leave carries.
+fn departure(node: &Node) -> Departure {
     Departure {
-        server: MachineName::parse("local").unwrap(),
+        server: node.row.name.clone(),
+    }
+}
+
+/// Wait for `creating` to reach its pause, or fail with what it answered instead.
+async fn paused<T: std::fmt::Debug>(creating: &mut tokio::task::JoinHandle<T>, reached: &Notify) {
+    tokio::select! {
+        () = reached.notified() => {}
+        answered = creating => panic!("the creation answered before its pause: {answered:?}"),
     }
 }
 
@@ -2376,9 +2518,9 @@ fn wire_error(reply: RpcResponse) -> RpcError {
 async fn a_creation_queued_behind_a_failed_leave_keeps_its_copy() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);
-    let (creating, reached, release) =
+    let (mut creating, reached, release) =
         held_creation(node, "a", spec("api"), EnsurePausePoint::BeforeWork);
-    reached.notified().await;
+    paused(&mut creating, &reached).await;
 
     failed_leave(node).await;
     release.notify_one();
@@ -2418,19 +2560,18 @@ async fn stops_removes_and_creations_run_while_a_leave_is_under_way() {
     node.runtime.lifecycle().remove_all_managed().await.unwrap();
     assert!(node.container(a).is_none());
 
-    let reply = node.service.local.ensure_full_access(stopped(a)).await;
+    let reply = node.full().ensure_full_access(stopped(a)).await;
     let reply = reply.unwrap_or_else(|error| panic!("a stop during a Leave runs: {error}"));
     refused(&reply, ContainerRefusalReason::NotFound);
 
-    let reply = node.service.local.ensure_full_access(gone(a)).await;
+    let reply = node.full().ensure_full_access(gone(a)).await;
     let reply = reply.unwrap_or_else(|error| panic!("a remove during a Leave runs: {error}"));
     ensured(&reply);
 
     let mut new = new_copy("b", spec("api"), 1);
     new.answer = AnswerWhen::Settled;
     let reply = node
-        .service
-        .local
+        .full()
         .ensure_full_access(ContainerWant::Running {
             container: RunTarget::New(new),
             rotation: RunRotation::Pending,
@@ -2459,13 +2600,13 @@ async fn stops_removes_and_creations_run_while_a_leave_is_under_way() {
 async fn a_leave_that_took_a_settling_copy_marks_the_answer() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);
-    let (settling, reached, release) = held_creation_on_wire(
+    let (mut settling, reached, release) = held_creation_on_wire(
         node,
         "a",
         monitored_spec("api"),
         EnsurePausePoint::BeforeSettle,
     );
-    reached.notified().await;
+    paused(&mut settling, &reached).await;
 
     // The Leave's first step: every copy goes, and the mark says it is under way.
     node.runtime.lifecycle().remove_all_managed().await.unwrap();
@@ -2473,7 +2614,7 @@ async fn a_leave_that_took_a_settling_copy_marks_the_answer() {
     let error = wire_error(settling.await.unwrap());
 
     assert_eq!(error.code, RpcErrorCode::NotFound, "{error:?}");
-    assert_eq!(error.departure(), Some(local_departure()), "{error:?}");
+    assert_eq!(error.departure(), Some(departure(node)), "{error:?}");
     failed_leave(node).await;
     takes_creations_again(node, "a failed Leave").await;
 }
@@ -2487,9 +2628,9 @@ async fn a_leave_that_took_a_settling_copy_marks_the_answer() {
 async fn a_leave_under_way_marks_the_unhealthy_copy_a_creation_it_let_through_made() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);
-    let (creating, reached, release) =
+    let (mut creating, reached, release) =
         held_creation_on_wire(node, "a", checked_spec("api"), EnsurePausePoint::BeforeWork);
-    reached.notified().await;
+    paused(&mut creating, &reached).await;
 
     node.runtime.lifecycle().remove_all_managed().await.unwrap();
     node.fake.exit_on_start.store(true, Ordering::SeqCst);
@@ -2510,7 +2651,7 @@ async fn a_leave_under_way_marks_the_unhealthy_copy_a_creation_it_let_through_ma
     else {
         panic!("the copy's own verdict names it: {ensured:?}");
     };
-    assert_eq!(*departing, Some(local_departure()), "{ensured:?}");
+    assert_eq!(*departing, Some(departure(node)), "{ensured:?}");
     assert_eq!(observed.container_id, node.only_copy());
     assert!(
         node.container(observed.container_id).is_some(),
@@ -2529,13 +2670,13 @@ async fn a_leave_under_way_marks_the_unhealthy_copy_a_creation_it_let_through_ma
 async fn a_docker_error_during_a_leave_keeps_its_answer_and_its_copy() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);
-    let (settling, reached, release) = held_creation_on_wire(
+    let (mut settling, reached, release) = held_creation_on_wire(
         node,
         "b",
         monitored_spec("api"),
         EnsurePausePoint::BeforeSettle,
     );
-    reached.notified().await;
+    paused(&mut settling, &reached).await;
     let b = node.only_copy();
     assert!(node.running(b));
 
@@ -2559,7 +2700,7 @@ async fn a_docker_error_during_a_leave_keeps_its_answer_and_its_copy() {
             .any(|cause| cause.contains("detail temporarily unavailable")),
         "the answer is Docker's own: {error:?}"
     );
-    assert_eq!(error.departure(), Some(local_departure()), "{error:?}");
+    assert_eq!(error.departure(), Some(departure(node)), "{error:?}");
 
     listing.wait().await;
     let left = leaving.await.unwrap();
@@ -2580,9 +2721,9 @@ async fn a_docker_error_during_a_leave_keeps_its_answer_and_its_copy() {
 async fn a_creation_queued_behind_a_failed_leave_answers_its_unhealthy_copy() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);
-    let (creating, reached, release) =
+    let (mut creating, reached, release) =
         held_creation(node, "a", checked_spec("api"), EnsurePausePoint::BeforeWork);
-    reached.notified().await;
+    paused(&mut creating, &reached).await;
 
     failed_leave(node).await;
     node.fake.exit_on_start.store(true, Ordering::SeqCst);
@@ -2705,14 +2846,21 @@ async fn a_resend_during_a_leave_re_observes_its_copy() {
 #[tokio::test]
 async fn a_profile_alone_cannot_retire_a_proxy() {
     let mut fleet = Fleet::start().await;
-    let mut machines: Vec<_> = fleet.nodes.iter().map(|node| node.row.clone()).collect();
-    machines[2].accepts_ingress = false;
-    let reader = &mut fleet.nodes[0].service;
-    *reader = reader
-        .clone()
-        .with_machines(MachineView::fixed(ViewedMachines::new(machines, vec![])));
-    let read = fleet.read_routes(0, &service("api")).await;
-    assert_eq!(read.routes.get(&fleet.id(2)), Some(&None));
+    let api = service("api");
+    let a = fleet.routed(0, "a", "api", 1).await;
+    let b = fleet.routed(1, "b", "api", 1).await;
+    fleet.ack(0, &api, &[a, b]);
+    fleet.ack(1, &api, &[a, b]);
+    fleet.without_ingress(0, 2);
+
+    let read = fleet.hear_routes(0, &api).await;
+    assert_eq!(read.routes.get(&fleet.id(2)), Some(&None), "{read:?}");
+    assert!(read.complete, "{read:?}");
+
+    let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
+    let message = refused(&reply, ContainerRefusalReason::LastIn);
+    assert!(message.contains("machine-3"), "{message}");
+    assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
 }
 
 #[path = "restore_fleet_tests.rs"]
