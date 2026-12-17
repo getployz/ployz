@@ -1,18 +1,63 @@
 //! Redacted status per certificate name, as runtime rows carry it. Never key material.
 
-use std::{collections::BTreeMap, time::SystemTime};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::SystemTime,
+};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use ployz_core::{
     CertificateAvailability, CertificateBackoff, CertificateFailureKind, CertificateHold,
-    CertificateHost, CertificateObservation, ClusterRoute, IngressHost,
+    CertificateHost, CertificateObservation, ClusterRoute, IngressHost, MachineId,
 };
 
 use super::{
     Note, Seen, Service,
     plan::{self, Digest, Target},
 };
-use crate::machine::SettingConflict;
+use crate::{
+    certificates::peer::{Offer, Public},
+    machine::SettingConflict,
+};
+
+/// What says a name is served. A holder trusts only its own Caddy's handshake. Any other
+/// member reads the live offers of current holders, which a holder sends only after its
+/// own Caddy confirmed the pair.
+pub(super) enum Evidence<'a> {
+    Served(Option<&'a BTreeMap<IngressHost, Digest>>),
+    Offered(&'a BTreeMap<MachineId, &'a Public>),
+}
+
+impl Evidence<'_> {
+    fn serves(
+        &self,
+        service: &Service,
+        host: &IngressHost,
+        target: &Target,
+        now: SystemTime,
+    ) -> bool {
+        match self {
+            Self::Served(served) => {
+                served
+                    .and_then(|served| served.get(host))
+                    .is_some_and(|fingerprint| {
+                        plan::best(service.index.held(&target.name), target, now)
+                            .is_some_and(|(kept, _)| kept.fingerprint == *fingerprint)
+                    })
+            }
+            Self::Offered(publics) => {
+                let offers: BTreeMap<MachineId, Offer> = publics
+                    .iter()
+                    .filter_map(|(id, public)| {
+                        Some((*id, public.offers.get(&target.name)?.clone()))
+                    })
+                    .collect();
+                let holders: Vec<MachineId> = offers.keys().copied().collect();
+                plan::pull(target, None, &holders, &offers, &BTreeSet::new(), now).is_some()
+            }
+        }
+    }
+}
 
 impl Service {
     pub(super) fn report(
@@ -20,7 +65,7 @@ impl Service {
         seen: &Seen,
         targets: &BTreeMap<IngressHost, Target>,
         conflicts: &BTreeMap<CertificateHost, SettingConflict>,
-        served: Option<&BTreeMap<IngressHost, Digest>>,
+        evidence: &Evidence<'_>,
         now: SystemTime,
     ) {
         let mut rows: BTreeMap<CertificateHost, CertificateObservation> = BTreeMap::new();
@@ -32,12 +77,7 @@ impl Service {
         }
         for (host, target) in targets {
             let note = self.notes.get(host);
-            let serving = served
-                .and_then(|served| served.get(host))
-                .is_some_and(|fingerprint| {
-                    plan::best(self.index.held(&target.name), target, now)
-                        .is_some_and(|(kept, _)| kept.fingerprint == *fingerprint)
-                });
+            let serving = evidence.serves(self, host, target, now);
             let row = if serving {
                 CertificateObservation {
                     hostname: target.name.clone(),

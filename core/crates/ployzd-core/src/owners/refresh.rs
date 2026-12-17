@@ -335,6 +335,22 @@ impl ViewedMachines {
             assert!(self.install(read, scans));
         }
     }
+
+    /// `machine`'s live report, carrying `certificates`.
+    pub(crate) fn announce_for_test(
+        &mut self,
+        machine: &Machine,
+        certificates: crate::certificates::peer::Public,
+    ) {
+        self.announced.insert(
+            machine.id,
+            super::Announcement {
+                subscription: Some(1),
+                inspection: inspection::Inspection::of(&Scans::default()),
+                certificates,
+            },
+        );
+    }
 }
 
 #[cfg(test)]

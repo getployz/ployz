@@ -335,7 +335,7 @@ struct Lab {
     local: LocalMachine,
     records: watch::Sender<Arc<LocalMachineRecord>>,
     served: watch::Sender<PublishedRoutes>,
-    _views: watch::Sender<crate::owners::MachinesSnapshot>,
+    views: watch::Sender<crate::owners::MachinesSnapshot>,
     certificates: Certificates,
     public: watch::Receiver<Public>,
     shutdown: CancellationToken,
@@ -382,7 +382,7 @@ impl Lab {
             local,
             records,
             served,
-            _views: views,
+            views,
             certificates,
             public,
             shutdown,
@@ -579,5 +579,82 @@ async fn a_pin_caddy_stops_confirming_is_read_back_and_dropped_when_its_files_ar
         .send_modify(|routes| routes.certificates = Some(BTreeMap::new()));
     lab.pins(|https| https.certificates.is_empty()).await;
     lab.offers(|public| public.offers.is_empty()).await;
+    lab.shutdown.cancel();
+}
+
+#[tokio::test]
+async fn a_server_without_the_role_reports_what_live_holders_offer_for_the_current_round() {
+    let ca = ca();
+    let lab = Lab::new(&ca).await;
+    let app = "app.example.com";
+    let mut me = lab.local.record().machine().unwrap().clone();
+    me.accepts_ingress = false;
+    let other = tempfile::tempdir().unwrap();
+    let holder = founder(&other.path().join("record"), "holder")
+        .record()
+        .machine()
+        .unwrap()
+        .clone();
+    let assign = |holds: bool| {
+        let mut holder = holder.clone();
+        holder.accepts_ingress = holds;
+        lab.records.send_modify(|record| {
+            Arc::make_mut(record).set_assignments_for_test(vec![me.clone(), holder]);
+        });
+    };
+    let offer = |generation: u64, expires: u64| {
+        let mut view = crate::owners::ViewedMachines::new(vec![me.clone(), holder.clone()], vec![]);
+        let offers = [(
+            name(app),
+            Offer {
+                generation,
+                fingerprint: [7; 32],
+                manual: false,
+                expires: i64::try_from(expires).unwrap(),
+            },
+        )];
+        view.announce_for_test(
+            &holder,
+            Public {
+                offers: offers.into(),
+                challenges: BTreeMap::new(),
+            },
+        );
+        lab.views.send_replace(Some(Arc::new(view)));
+    };
+    let mut status = lab.certificates.status();
+    let mut reports = async |want: CertificateAvailability| {
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            status.wait_for(|rows| {
+                rows.iter()
+                    .any(|row| row.hostname == name(app) && row.status == want)
+            }),
+        )
+        .await
+        .expect("the status settles")
+        .unwrap();
+    };
+    assign(true);
+    lab.admit(&[app]);
+    reports(CertificateAvailability::Pending).await;
+
+    offer(0, secs() + DAY);
+    reports(CertificateAvailability::Available).await;
+    offer(1, secs() + DAY);
+    reports(CertificateAvailability::Pending).await;
+    offer(0, secs() + DAY);
+    reports(CertificateAvailability::Available).await;
+    offer(0, secs() - 1);
+    reports(CertificateAvailability::Pending).await;
+    offer(0, secs() + DAY);
+    reports(CertificateAvailability::Available).await;
+
+    assign(false);
+    reports(CertificateAvailability::Pending).await;
+    assert!(
+        lab.pins(|_| true).await.certificates.is_empty(),
+        "status grants no pin"
+    );
     lab.shutdown.cancel();
 }

@@ -37,6 +37,7 @@ use zeroize::Zeroizing;
 use self::{
     index::Index,
     plan::{Digest, Kept, Round, Target},
+    status::Evidence,
     tasks::{Order, Turn, fetch, order},
 };
 use crate::{
@@ -643,13 +644,14 @@ impl Service {
             self.save();
         }
 
-        let mut targets = BTreeMap::new();
+        // Every member reports the rounds, but only a holder acts on them.
+        let mut wanted = BTreeMap::new();
         let mut conflicts = BTreeMap::new();
-        if holding {
+        if record.machine().is_some() {
             for host in &seen.hosts {
                 match plan::target(host, |name| round(&record, name)) {
                     Ok(target) => {
-                        targets.insert(host.clone(), target);
+                        wanted.insert(host.clone(), target);
                     }
                     Err(conflict) => {
                         conflicts.insert(CertificateHost::from(host.clone()), conflict);
@@ -657,6 +659,11 @@ impl Service {
                 }
             }
         }
+        let targets = if holding {
+            wanted.clone()
+        } else {
+            BTreeMap::new()
+        };
 
         // Stop work for a round that is no longer current, before anything is served.
         let ordering: BTreeMap<_, _> = targets
@@ -872,7 +879,12 @@ impl Service {
         }
 
         self.notes.retain(|host, _| targets.contains_key(host));
-        self.report(&seen, &targets, &conflicts, served.as_ref(), now);
+        let evidence = if holding {
+            Evidence::Served(served.as_ref())
+        } else {
+            Evidence::Offered(&publics)
+        };
+        self.report(&seen, &wanted, &conflicts, &evidence, now);
         self.prune_unserved(served.as_ref());
         due
     }
