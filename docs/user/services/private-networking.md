@@ -57,9 +57,13 @@ it remembers the last answers it served on that boot. After a server reboot, a l
 a private name returns `SERVFAIL` until the server has loaded where your services run.
 
 A server can still answer management commands when its private network can't carry service
-traffic. Ployz checks the private path separately. If the check fails and another replica is
-available, the other servers stop directing new connections to the unreachable replica.
-Requests can time out before the check finishes.
+traffic. Each server checks the private path separately. If a check fails or the server can't
+run it, private DNS and the web server prefer replicas that the server can still reach.
+If it can't confirm any path to that service, it keeps the last routes it could verify.
+Replicas rejoin automatically when the path works again.
+
+A connection can time out before the next check or if your app cached an old address.
+If a lookup returns several addresses, try another one when the connection fails to open.
 
 Two cases still interrupt it briefly. The first upgrade from 0.2.3 or earlier pauses private DNS
 and the server's place in the cluster on each server, while they move out of Ployz into

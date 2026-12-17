@@ -1,6 +1,6 @@
 # Waypost or nothing
 
-**The private spike stops at checkpoint 2 for review.** [The deployment report](waypost-cp2.md) records the corrected private path, failed availability check and remaining work. [The first report](waypost-cp1.md) covers membership, removal and the earlier performance concerns. Checkpoint 3 and publication remain on hold.
+**The owner approved the private spike through checkpoint 3.** [The deployment report](waypost-cp2.md#availability-follow-up) records the HTTP fix and the open DNS release concern. [Checkpoint 1](waypost-cp1.md) covers membership, removal and earlier performance concerns. Stop at checkpoint 3. Keep all work local and unpublished.
 
 Delete Corrosion in the first local change on a fresh 1.0 branch. Embed one Waypost node in `ployzd`. Give the node authenticated connections, direct visits and replaceable observations from each owner. Keep every decision about trust, placement, serving and storage in Ployz.
 
@@ -153,7 +153,7 @@ The conflict and decision checks below ran on the local pair. The [report](waypo
 
 ### 2. Deploy and keep serving
 
-The [local campaign](waypost-cp2.md) used three Incus guests and a local Cloud. The roll, publisher crash, daemon outages and stale-input restart kept serving. The first item stays open because 12 origin requests timed out during private network faults. Every DNS sample still had a working address. The checked items combine installed observations, in-process tests and bounded models. Missing profiles, delayed frames and clock rollback have separate controlled tests. Hosted Boat and the complete negative-control matrix remain unverified.
+The [installed campaign](waypost-cp2.md) ran on three Incus guests and a local Cloud. The roll, publisher crash, daemon outages and stale-input restart kept serving. The focused repeat passed all 3,607 HTTP requests. The first item stays open for [DNS convergence during faults](waypost-cp2.md#availability-follow-up), including a daemon restart while probes cannot be sent. The owner deferred that release concern for the rest of the spike. The checked items combine installed observations, in-process tests and bounded models. Hosted Boat and the complete negative-control matrix remain unverified.
 
 **Build on checkpoint 1.** Replace inventories and status with one owner feed. Send normal operations to their targets. Remove entry forwarding, duplicated Docker reads, route hints, query subscriptions and session SQL. Deliver the two receipt purposes, protected services, independent DNS and loaded proxy acknowledgements. Move the CLI, SDK and Dashboard onto the same explicit partial outcomes.
 
@@ -233,4 +233,4 @@ These are provisional review boundaries. They are **not** implementation phases 
 
 The spike deletes Corrosion on day one. The eventual review series may present the deletions beside their callers in a different order. Do not leave an installable intermediate release with two stores. Verify native GitHub stack membership and order, exact Waypost pin, tree equivalence, focused checks and CI on the review series. Repeat affected live proof when a split changes behavior. Keep the existing proof stack intact. No merge without separate owner approval.
 
-**Stop at checkpoint 2.** The owner approved the private experiment through this checkpoint only. Further implementation, publication, migration and release need separate approval.
+**Stop at checkpoint 3.** The private work may cover implementation, verification and reporting through that checkpoint. Publication, migration, landing and release need separate approval.

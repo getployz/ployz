@@ -27,7 +27,6 @@ pub struct Reach {
     local_id: MachineId,
     owners: BTreeMap<MachineId, Member>,
     down: BTreeSet<MachineId>,
-    /// No path result: a route stays carried and is stale, but yields to a measured copy.
     unmeasured: BTreeSet<MachineId>,
     /// Kept while no copy of a Service is reachable.
     routed: ProxyRoutes,

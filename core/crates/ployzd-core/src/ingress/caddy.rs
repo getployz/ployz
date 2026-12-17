@@ -508,7 +508,6 @@ fn reverse_proxy(endpoints: &[IngressEndpoint], door: Door) -> Option<Value> {
 
 fn transport(upstreams: usize) -> Value {
     let can_fail_over = upstreams > 1;
-    // Two failed dials to each of two lost copies leave 200 ms of a one-second request.
     let dial_ms = if can_fail_over { 200 } else { 500 };
     let mut transport = serde_json::Map::new();
     transport.insert("protocol".into(), json!("http"));

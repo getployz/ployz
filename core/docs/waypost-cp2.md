@@ -1,8 +1,8 @@
 # Waypost-only checkpoint 2
 
-**The deployment and recovery work is ready for review. The strict availability check failed.** The two-version roll, publisher crash, stopped daemon and DNS restart kept serving. During two private network faults, 12 of 19,660 HTTP requests timed out. Every one of 19,458 DNS replies in the corrected run included a working endpoint. A caller using just one address could still hit a timeout.
+**HTTP passed the focused repeat. DNS convergence remains open for release.** The original two-version roll, publisher crash, stopped daemon and DNS restart kept serving. Two private path faults caused 12 timeouts in 19,660 HTTP requests. All 19,458 DNS replies included a working endpoint. [The follow-up](#availability-follow-up) preserved an alternative while the path was uncertain.
 
-The spike stops here. [Checkpoint 3](waypost-only.md#3-recover-and-count), release work and comparative benchmarks await separate approval. Neither repository was pushed or merged. No 0.x installation was changed.
+The owner approved [checkpoint 3](waypost-only.md#3-recover-and-count) with the remaining DNS risk recorded below. This remains a private experiment. Neither repository was pushed or merged. No 0.x installation was changed.
 
 ## What changed
 
@@ -33,6 +33,18 @@ The [installed evidence](../.verify/waypost-cp2/tests/incus/README.md) records r
 The [replacement](../crates/ployzd-core/src/network/path.rs) checks the private IPv4 gateway. When packets from B were dropped on receipt, all 170 control reads succeeded through the local relay. A and C narrowed to each other and B narrowed to itself in 4.215 to 8.266 seconds. Healing restored every path without restarting DNS.
 
 When B’s own kernel refused to send the probe, B had no usable measurement. It kept the last addresses and could not confirm a switch. The [sample timeline](../.verify/waypost-cp2/review/timeouts.html) places six HTTP timeouts in each fault. Across both cuts [the strict check](../.verify/waypost-cp2/review/probes.txt) recorded a 2.506-second HTTP gap, 61 timed-out calls to individual addresses and up to 31.284 seconds without a completely responsive answer set. A working address in every set does not guarantee every caller succeeded. No timeout occurred during the roll or either daemon restart.
+
+## Availability follow-up
+
+Two new three-Server Incus clusters used a local Cloud and relay, Caddy 2.11.9, a one-second HTTP deadline and in-container DNS queries in wire order. On the [review build](../.verify/waypost-cp2/availability/checks/before.txt) 16 of 1,197 HTTP requests timed out. Changing only connection reuse left three timeouts. Changing only the dial limit left four. A reused connection bypassed the dial timeout, and two half-second attempts could spend the entire deadline.
+
+[Ingress](../crates/ployzd-core/src/ingress/caddy.rs) now opens a fresh upstream connection with a 200 ms dial limit where multiple copies are available. This costs a handshake per request and can exclude slow paths. Single-copy pooling, the 500 ms single-copy dial limit, regional weights, passive health and the 60-second response wait stay unchanged. With the loaded transport and a real isolated Caddy, a 702 ms response arrived intact. When an upstream consumed a POST and closed before replying, it received the body once.
+
+[Route selection](../crates/ployz-core/src/service/reach.rs) keeps an unmeasured copy in reserve while a working path exists for the same Service. An unread scan on a working path can keep a previous route. Neither case starts a route or permits an acknowledgement. The [model](../crates/ployz-verify/src/service_path.rs) covered 1,260,512 states to depth 35 and caught the old preference.
+
+The [installed repeat](../.verify/waypost-cp2/availability/README.md) at Ployz `78a252420c` and Waypost `d2285ec0b0` rolled three copies, cut a path from each end, reduced the Service to two copies, then tested one surviving remote option and failed probes with both paths still usable. All 3,607 HTTP requests succeeded within 807 ms and every one of 3,463 DNS replies contained a working address. In 31 replies at least one address failed, including 13 first choices. Every such miss fell inside the nine-second detection window. The slowest observed withdrawal took 7.67 seconds. The strict all-address check still failed. The proxies withheld confirmation where required, then recovered without a DNS restart.
+
+**Open for release.** In an [additional restart test](../.verify/waypost-cp2/availability/live/cp2-verify-availability-0011/reopen-results.txt), the daemon restarted while its kernel could not send probes to one peer. DNS and Caddy kept both the healthy local copy and the unreachable remote address throughout the remaining 25.95 seconds of the cut. The affected Servers refused to confirm routes and resumed confirmation when the link recovered. This case has no demonstrated convergence bound during the fault. Clients using a single address or cached results can still time out.
 
 ## Authorization and data
 
@@ -70,7 +82,7 @@ The original branch points already included the 61-line Waypost reader. The orig
 
 ## Decisions for review
 
-1. **Availability under faults.** I kept the last validated route when the local kernel could not send a probe. That preserves service during a measurement failure and prevents a switch on unknown evidence. It also leaves unusable addresses in DNS during a real outage, as B showed for 31.284 seconds. The local test exceeded its one-second gap budget. A stale scan, a silent member or a failed private round trip can block hostname rollouts and boot cleanup cluster-wide. A custom firewall must allow private IPv4 echoes.
+1. **Open release concern for DNS convergence.** Record the single-address failures and the saved input that survived a daemon restart during path loss. A stale scan, a silent member or a failed private round trip can also block a hostname rollout or boot cleanup. The owner accepted this limit for the spike and deferred further DNS work.
 2. **Recovery after loss.** End is local to each Server. A Server that did not learn of it can accept work inside its own live window. A removed issuer’s old proof no longer verifies, and losing the only proof can require renewed approval. A parent review can show an early-ended session as current until wall-clock expiry. The acting Server applies the durable checks. Receipt storage currently has no pruning policy.
 3. **Runtime and restart costs.** Each scan side is limited to 16,384 items and 32 MiB. A failed inspection makes the whole affected side unknown. Plugin-only changes can wait for the next 30-second scan. A runtime snapshot is limited to 65,536 keys and 64 MiB with a 30-second delivery deadline. Slow readers can lose their stream. A local endpoint loss delayed one join until a manual restart. The corrected supervisor path passed in-process. The original cause of the socket closure remains undetermined.
 4. **Open evidence.** The [checkpoint 1](waypost-cp1.md) disk-pressure stalls, committed writes with missing replies and slow withdrawal tails remain unresolved. The local campaign leaves hosted-provider behavior, production TLS, populated-mirror recovery, external build integration and the complete negative-control matrix open. Comparative benchmarking waits for feature completion.
