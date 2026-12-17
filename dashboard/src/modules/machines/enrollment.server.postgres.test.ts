@@ -1800,6 +1800,7 @@ describe("organization enrollment coordinator", () => {
   });
 
   describe("a founder whose command abandons the Organization's key", () => {
+    const oldPairing = hashEnrollmentToken("old-pairing");
     const backup = (fill: number) => Buffer.concat([Buffer.from([1]), Buffer.alloc(76, fill)]).toString("base64");
     const abandoned = held("K").publicKey;
     const fresh = held("N");
@@ -1817,7 +1818,7 @@ describe("organization enrollment coordinator", () => {
     const recoverable = async () => ({
       key: await keyRows(),
       copies: await copyKeys(),
-      oldPairing: (await harness.pool.query("select public_key from cluster_sealing_key where cluster_key = 'old-pairing'")).rows,
+      oldPairing: (await harness.pool.query("select public_key from cluster_sealing_key where cluster_key = $1", [oldPairing])).rows,
     });
     const intact = {
       key: [{ public_key: abandoned, recovery_blob: backup(3) }],
@@ -1846,7 +1847,7 @@ describe("organization enrollment coordinator", () => {
         "insert into organization_sealing_key (organization_id, public_key, recovery_blob) values ($1, $2, $3)",
         [organizationId, abandoned, backup(3)],
       );
-      await harness.pool.query("insert into cluster_sealing_key (organization_id, cluster_key, public_key) values ($1, 'old-pairing', $2)", [organizationId, abandoned]);
+      await harness.pool.query("insert into cluster_sealing_key (organization_id, cluster_key, public_key) values ($1, $2, $3)", [organizationId, oldPairing, abandoned]);
       await harness.pool.query(`insert into passkey (user_id, code, credential_id, algorithm, public_key, account)
         values ($1, 'aaaaaaaaaa', 'Y3JlZGVudGlhbA', 'es256', 'a2V5', 'enroll@example.com')`, [userId]);
       for (const key of [abandoned, otherCopy]) {

@@ -9,11 +9,11 @@ import { AppConfig } from "#/server/config.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 import { sealedSecret } from "#/test/sealed-secret";
 
-const organizationId = "00000000-0000-4000-8000-000000000f51";
 const ownerId = "00000000-0000-4000-8000-000000000f52";
 const memberId = "00000000-0000-4000-8000-000000000f53";
 
 describe("Start over", () => {
+  let organizationId: string;
   let harness: PostgresTestHarness;
   let store: CloudStore["Service"];
 
@@ -36,6 +36,7 @@ describe("Start over", () => {
   });
 
   beforeEach(async () => {
+    organizationId = randomUUID();
     await harness.pool.query(`
       truncate table organization, "user" cascade;
       insert into organization (id, name, slug) values ('${organizationId}', 'Acme Inc', 'acme');
