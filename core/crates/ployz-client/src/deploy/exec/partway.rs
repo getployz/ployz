@@ -101,17 +101,15 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
         ))
         .await
         {
-            return Err(ployz_core::RpcError::new(
-                ployz_core::RpcErrorCode::Unavailable,
-                format!(
-                    "{} couldn't get its data back from the Server it was moving to: {why}",
-                    service.name
-                ),
+            return Err(format!(
+                "{} couldn't get its data back from the Server it was moving to: {why}",
+                service.name
             ));
         }
         client
             .restore_and_fence_handoff(machine_id, run, service)
             .await
+            .map_err(|error| shared.report.failed_on(*machine_id, error).0)
     }))
     .await;
     let mut ended: BTreeMap<&ServiceName, PartwayService> = BTreeMap::new();
@@ -126,9 +124,8 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
         let server = shared.report.machine_name(machine_id);
         let copies = match answer {
             Ok(answer) => answer.copies,
-            Err(error) => {
+            Err(reason) => {
                 partway.restored = false;
-                let (reason, _) = shared.report.failed_on(*machine_id, error);
                 partway.failed_on.insert(server, reason);
                 continue;
             }

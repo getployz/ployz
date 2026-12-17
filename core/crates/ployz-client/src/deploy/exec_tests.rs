@@ -2323,6 +2323,10 @@ async fn storage_preparation_failure_leaves_all_application_operations_unexecute
 }
 
 fn provisioned_spec() -> ResolvedServiceSpec {
+    provisioned_spec_born(None)
+}
+
+fn provisioned_spec_born(birth: Option<ployz_core::VolumeBirth>) -> ResolvedServiceSpec {
     let mut service = spec(None, None, None);
     let mut source = ployz_core::RawVolumeSource::Provisioned {
         name: DockerVolumeName::parse("data").unwrap(),
@@ -2330,7 +2334,7 @@ fn provisioned_spec() -> ResolvedServiceSpec {
             std::num::NonZeroU64::new(ployz_core::STORAGE_GIB).unwrap(),
         ),
         labels: Default::default(),
-        birth: None,
+        birth,
     }
     .admit()
     .unwrap();

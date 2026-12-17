@@ -3882,6 +3882,50 @@ async fn a_deploy_names_the_server_where_it_could_not_bring_back_what_a_stopped_
     client.assert_done();
 }
 
+/// A Server that answers but refuses to hand a moved copy's data back is named with its
+/// refusal, not as a Server that did not answer, so a retry shows why it stopped.
+#[tokio::test]
+async fn a_deploy_gives_the_refusal_that_kept_a_moved_copys_data_away() {
+    let dead = DeploymentLogId::parse("dead-run").unwrap();
+    let client = stopped_partway(&dead, Vec::new());
+    let born = provisioned_spec_born(Some(ployz_core::VolumeBirth {
+        namespace: test_namespace(),
+        name: "data".into(),
+        made_at: ployz_core::authority::Timestamp::now(),
+        nonce: ployz_core::BirthNonce::from_bytes([1; 16]),
+        adopts: None,
+        first_on: Some(machine('1')),
+        restored: false,
+    }));
+    let mut snapshot = client.snapshot();
+    for copy in &mut snapshot.containers {
+        copy.try_update(|parts| parts.resolved_spec.clone_from(&born))
+            .unwrap();
+    }
+    let mut requested = spec(None, None, None);
+    requested.container.image = "alpine:new".into();
+    let intent = crate::deploy::DeployIntent::apply_one(
+        test_namespace(),
+        serde_json::from_value(serde_json::to_value(&requested).unwrap()).unwrap(),
+        crate::deploy::PlanOptions::default(),
+    );
+    let plan = crate::deploy::plan_deploy(&intent, &snapshot).unwrap();
+
+    let outcome = super::super::execute_operation_sequence(
+        &plan,
+        &run_id(),
+        &client,
+        &CancellationToken::new(),
+        None,
+    )
+    .await;
+
+    let stopped = stopped_with(&outcome);
+    assert!(!stopped.contains("did not answer"), "{stopped}");
+    assert!(stopped.contains("no Baton in this script"), "{stopped}");
+    client.assert_done();
+}
+
 #[tokio::test]
 async fn removing_a_service_first_brings_back_what_its_stopped_deploy_left() {
     let dead = DeploymentLogId::parse("dead-run").unwrap();
