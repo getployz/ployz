@@ -454,7 +454,7 @@ impl LocalMachine {
             .await?;
         if arrived {
             return Err(refused(format!(
-                "{service} doesn't start on {name}: its data was copied to this Server outside a move, and the Server that wrote it never handed it over. Bring that Server back, then move {service} with ployz service move and a deploy.",
+                "{service} can't start on {name}. This Server has a copy of the data but no proof that the writer handed it over. Bring the writer back, then run ployz service move {service} --to <server> and deploy.",
                 service = governed.service.name
             )));
         }

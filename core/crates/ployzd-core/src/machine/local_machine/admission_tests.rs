@@ -1623,9 +1623,10 @@ async fn a_swap_onto_a_volume_that_arrived_is_refused_and_leaves_the_baton_as_it
             .swap_volumes(&runtime, &governed, (&birth, held.clone()), &run)
             .await;
         assert!(
-            refused
-                .as_ref()
-                .is_err_and(|error| error.to_string().contains("never handed it over")),
+            matches!(
+                &refused,
+                Err(Error::Docker(crate::docker::Error::BatonRefused(_)))
+            ),
             "{refused:?}"
         );
         let batons = runtime.lifecycle().batons().await.unwrap();
