@@ -10,8 +10,8 @@ use tokio::{
 };
 
 use super::copy_tests::{
-    Machine, SLOT, SLOT_FS, guid, machine_b, pair, pair_via, pull_until_pruned, puller, reason,
-    set_snapshots, writable_roots,
+    Machine, SLOT, SLOT_FS, guid, landing, machine_b, pair, pair_via, pull_until_pruned, puller,
+    reason, set_snapshots, writable_roots,
 };
 use super::inspect_tests::set_property;
 use super::*;
@@ -543,74 +543,98 @@ async fn a_handoff_is_refused_for_any_point_this_server_did_not_cut() {
 
 /// A Baton pass leaves the old holder's root read-only, its point gone to the Baton's new
 /// holder. A departure after that keeps the bytes but claims no point: no third Server is
-/// handed the departure's snapshot, and the old holder never takes it back. A root no pass
-/// fenced departs as its writer's own, and a third Server takes it over.
+/// handed the departure's snapshot, and the old holder never takes it back. That holds for
+/// a root a Baton landing made and passed back before Docker ever registered it, whose
+/// promote and seed marks still stand. A root no pass fenced departs as its writer's own,
+/// and a third Server takes it over.
 #[tokio::test]
 async fn a_departure_claims_no_point_of_a_root_a_pass_left_read_only() {
     let fence = json!({"name": "data", "readonly": true});
-    for (passed, departure) in [
-        (true, "/Storage.Demote"),
-        (true, "/Storage.Seal"),
-        (false, "/Storage.Demote"),
-        (false, "/Storage.Seal"),
-    ] {
-        let case = format!("passed {passed}, {departure}");
-        let (a, b) = pair(&["root", "volume", "mounted"], &["root"]).await;
-        if passed {
-            let fenced = a.call("/Ployz.Volume.Readonly", fence.clone()).await;
-            assert_eq!(fenced, json!({"Ok": null}), "{case}");
+    for landed in [false, true] {
+        for (passed, departure) in [
+            (true, "/Storage.Demote"),
+            (true, "/Storage.Seal"),
+            (false, "/Storage.Demote"),
+            (false, "/Storage.Seal"),
+        ] {
+            departs(landed, passed, departure, &fence).await;
         }
-        let departed = a.call(departure, json!(null)).await;
-        assert_eq!(
-            departed.pointer("/Ok/demoted"),
-            Some(&json!(["data"])),
-            "{case}: {departed}"
-        );
-        let parked = a.copy().await;
-        let point = parked
-            .pointer("/Ok/newest/name")
-            .and_then(Value::as_str)
-            .unwrap_or_else(|| panic!("{case}: {parked}"))
-            .to_owned();
-        assert!(point.starts_with("dep-"), "{case}: {parked}");
-        pull_until_pruned(&b, &point).await;
-        let at = guid(&b.copy().await).to_owned();
-        assert_eq!(at, guid(&parked), "{case}");
+    }
+}
 
-        let promoted = b.call("/Volume.Copy.Writer", writer(&at)).await;
-        if passed {
-            assert_eq!(reason(&promoted), "no_transition", "{case}: {promoted}");
-            assert!(
-                message(&promoted).contains("refused to hand over"),
-                "{case}: {promoted}"
-            );
-            let refused = a
-                .call("/Volume.Copy.Handoff", handoff(&at, &machine_c()))
-                .await;
-            assert!(
-                message(&refused).contains("not cut or parked"),
-                "{case}: {refused}"
-            );
-            let takeback = a.call("/Volume.Copy.Writer", writer(&at)).await;
-            assert_eq!(reason(&takeback), "no_transition", "{case}: {takeback}");
-            assert_eq!(property(&a.test, SLOT_FS, "ployz:handed"), None, "{case}");
-            assert_eq!(writable_roots(&a, &b).await, 0, "{case}");
-            assert!(
-                a.test.0.join("mirror-fs").exists(),
-                "{case}: the bytes stay"
-            );
-        } else {
-            assert_eq!(
-                promoted.pointer("/Ok/readonly"),
-                Some(&json!(false)),
-                "{case}: {promoted}"
-            );
-            assert_eq!(
-                property(&a.test, SLOT_FS, "ployz:handed"),
-                Some(format!("{at}:{}", machine_b())),
-                "{case}"
-            );
-            assert_eq!(writable_roots(&a, &b).await, 1, "{case}");
-        }
+async fn departs(landed: bool, passed: bool, departure: &str, fence: &Value) {
+    let case = format!("landed {landed}, passed {passed}, {departure}");
+    let (a, b) = if landed {
+        let (a, b) = pair(&["root", "mirror", "mirror-fs"], &["root"]).await;
+        set_snapshots(&a.test, SLOT_FS, &[("w-1-1", 11)]);
+        set_property(&a.test, SLOT, "ployz:mirror-request", "request-1");
+        set_property(&a.test, SLOT, "ployz:mirror-home", "::1");
+        let land = a.call("/Ployz.Mirror.Land", landing("11")).await;
+        assert_eq!(land, json!({"Ok": null}), "{case}");
+        assert_eq!(
+            property(&a.test, ROOT_OF_A, "ployz:promote").as_deref(),
+            Some("on"),
+            "{case}: Docker never registered the landed root"
+        );
+        (a, b)
+    } else {
+        pair(&["root", "volume", "mounted"], &["root"]).await
+    };
+    if passed {
+        let fenced = a.call("/Ployz.Volume.Readonly", fence.clone()).await;
+        assert_eq!(fenced, json!({"Ok": null}), "{case}");
+    }
+    let departed = a.call(departure, json!(null)).await;
+    assert_eq!(
+        departed.pointer("/Ok/demoted"),
+        Some(&json!(["data"])),
+        "{case}: {departed}"
+    );
+    let parked = a.copy().await;
+    let point = parked
+        .pointer("/Ok/newest/name")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("{case}: {parked}"))
+        .to_owned();
+    assert!(point.starts_with("dep-"), "{case}: {parked}");
+    pull_until_pruned(&b, &point).await;
+    let at = guid(&b.copy().await).to_owned();
+    assert_eq!(at, guid(&parked), "{case}");
+
+    let promoted = b.call("/Volume.Copy.Writer", writer(&at)).await;
+    if passed {
+        assert!(promoted.get("Err").is_some(), "{case}: {promoted}");
+        assert_eq!(reason(&promoted), "no_transition", "{case}: {promoted}");
+        assert!(
+            message(&promoted).contains("refused to hand over"),
+            "{case}: {promoted}"
+        );
+        let refused = a
+            .call("/Volume.Copy.Handoff", handoff(&at, &machine_c()))
+            .await;
+        assert!(
+            message(&refused).contains("not cut or parked"),
+            "{case}: {refused}"
+        );
+        let takeback = a.call("/Volume.Copy.Writer", writer(&at)).await;
+        assert_eq!(reason(&takeback), "no_transition", "{case}: {takeback}");
+        assert_eq!(property(&a.test, SLOT_FS, "ployz:handed"), None, "{case}");
+        assert_eq!(writable_roots(&a, &b).await, 0, "{case}");
+        assert!(
+            a.test.0.join("mirror-fs").exists(),
+            "{case}: the bytes stay"
+        );
+    } else {
+        assert_eq!(
+            promoted.pointer("/Ok/readonly"),
+            Some(&json!(false)),
+            "{case}: {promoted}"
+        );
+        assert_eq!(
+            property(&a.test, SLOT_FS, "ployz:handed"),
+            Some(format!("{at}:{}", machine_b())),
+            "{case}"
+        );
+        assert_eq!(writable_roots(&a, &b).await, 1, "{case}");
     }
 }

@@ -106,6 +106,32 @@ fn slot_copy(
     started
 }
 
+/// The reads the promote's handoff gate decides on before it writes. They change nothing
+/// and neither depends on the other, so `trace` without them is checked in order, and each
+/// only has to come before the first mark the promote writes.
+const GATE_READS: [&str; 2] = [
+    "zfs get -H -s local -o value ployz:handed tank/ployz-mirror/data/fs",
+    "zfs get -H -s local -o value ployz:pulled-from tank/ployz-mirror/data/fs",
+];
+
+fn without_gate_reads(trace: Vec<String>) -> Vec<String> {
+    let first_write = trace
+        .iter()
+        .position(|line| line.starts_with("zfs set ") || line.starts_with("zfs inherit "))
+        .unwrap_or(trace.len());
+    for read in GATE_READS {
+        let at = trace.iter().position(|line| line == read);
+        assert!(
+            at.is_some_and(|at| at < first_write),
+            "{read} in {trace:#?}"
+        );
+    }
+    trace
+        .into_iter()
+        .filter(|line| !GATE_READS.contains(&line.as_str()))
+        .collect()
+}
+
 #[tokio::test]
 async fn copy_writer_promotes_a_pulled_slot_in_this_order() {
     let test = test_dir();
@@ -122,15 +148,13 @@ async fn copy_writer_promotes_a_pulled_slot_in_this_order() {
     .await;
     assert_eq!(reply.pointer("/Ok/kind"), Some(&json!("root")), "{reply}");
     assert_eq!(
-        trace(&commands(&test)),
+        without_gate_reads(trace(&commands(&test))),
         [
             "zfs get -H -s local -o value ployz:backup-restore tank/ployz-mirror/data",
             "zfs get -H -s local -o value ployz:mirror-home tank/ployz-mirror/data",
             "zfs get -H -o value receive_resume_token tank/ployz-mirror/data/fs",
             "zfs receive -A tank/ployz-mirror/data/fs",
             "zfs get -H -s local -o value ployz:pulled tank/ployz-mirror/data/fs",
-            "zfs get -H -s local -o value ployz:handed tank/ployz-mirror/data/fs",
-            "zfs get -H -s local -o value ployz:pulled-from tank/ployz-mirror/data/fs",
             "zfs get -H -s local -o value ployz:departed tank/ployz-mirror/data/fs",
             "zfs get -H -s local -o value ployz:generation tank/ployz-mirror/data/fs",
             "zfs inherit ployz:pulled tank/ployz-mirror/data/fs",
@@ -171,7 +195,7 @@ async fn copy_writer_leaves_a_cut_slot_registered_and_drops_the_cut_after_the_re
     .await;
     assert_eq!(reply.pointer("/Ok/kind"), Some(&json!("root")), "{reply}");
     assert_eq!(
-        trace(&commands(&test)),
+        without_gate_reads(trace(&commands(&test))),
         [
             "zfs get -H -s local -o value ployz:backup-restore tank/ployz-mirror/data",
             "zfs get -H -s local -o value ployz:mirror-home tank/ployz-mirror/data",
@@ -179,8 +203,6 @@ async fn copy_writer_leaves_a_cut_slot_registered_and_drops_the_cut_after_the_re
             "zfs get -H -s local -o value ployz:pulled tank/ployz-mirror/data/fs",
             "zfs get -H -o value ployz:pull tank/ployz-mirror/data",
             "zfs get -H -s local -o value ployz:cut tank/ployz-mirror/data/fs",
-            "zfs get -H -s local -o value ployz:handed tank/ployz-mirror/data/fs",
-            "zfs get -H -s local -o value ployz:pulled-from tank/ployz-mirror/data/fs",
             "zfs get -H -s local -o value ployz:departed tank/ployz-mirror/data/fs",
             "zfs get -H -s local -o value ployz:generation tank/ployz-mirror/data/fs",
             "zfs inherit ployz:pulled tank/ployz-mirror/data/fs",

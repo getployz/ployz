@@ -5070,7 +5070,7 @@ async fn mirror_holds_answers_each_mirrors_held_snapshots_across_roots() {
 
 /// A Baton landing of the slot `1` at `point`, as `hand_take` sends it once a receipt names
 /// that point of the Volume born as [`BORN`].
-fn landing(point: &str) -> Value {
+pub(super) fn landing(point: &str) -> Value {
     json!({"source": "data", "slot": "1", "into": "data", "origin": BORN, "point": point})
 }
 

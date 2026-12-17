@@ -16,10 +16,11 @@
 //! survives the departure. A slot with no snapshot holds only a resumable receive that
 //! never completed, so it holds no point and a demote destroys it.
 //!
-//! A departure's own marks claim its snapshot only for a root this Machine still wrote. A
+//! A departure's own marks claim its snapshot only for a root still writable here. A
 //! Baton pass or Retire leaves the old holder's root read-only, its point gone to the
-//! Baton's holder, so that root departs as a kept slot nothing here or elsewhere promotes
-//! on this Machine's word.
+//! Baton's holder, and a cut, promote or seed mark on a read-only root can't tell that
+//! apart, so every read-only root departs as a kept slot nothing here or elsewhere
+//! promotes on this Machine's word.
 //!
 //! A seal is a departure that keeps every mirror: a Machine installing afresh or
 //! enrolling again (#3591) cannot tell whether a copy elsewhere still holds what its
@@ -33,7 +34,7 @@ use crate::{
 };
 use axum::{Json, extract::State};
 use ployz_core::{DepartureFailure, RpcError, StorageDeparture};
-use ployz_decide::volume_handoff::{FrozenRoot, departure_owns};
+use ployz_decide::volume_handoff::departure_owns;
 
 use super::{
     Dataset, VolumeName, VolumeStorage,
@@ -280,12 +281,7 @@ impl VolumeStorage {
     ) -> super::Result<()> {
         root.require_provisioned(name)?;
         let marks = self.marks(&root.name);
-        // A writable root owns its point whatever it carries, so only a read-only one is read.
-        let owns = departure_owns(FrozenRoot {
-            readonly: root.readonly,
-            cut: root.readonly && marks.is_set(Mark::Cut).await?,
-            unregistered: root.readonly && marks.unregistered().await?,
-        });
+        let owns = departure_owns(root.readonly);
         if !owns {
             for mark in [Mark::Frozen, Mark::Departed] {
                 marks.drop_local(mark).await?;
