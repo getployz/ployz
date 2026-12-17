@@ -1,5 +1,6 @@
 {
   "appVersion": "18",
+  "kind": "database",
   "category": "database",
   "description": "A relational database for most web apps, with SSL on by default.",
   "icon": "postgres",

@@ -1,5 +1,6 @@
 {
   "appVersion": "8",
+  "kind": "database",
   "category": "database",
   "description": "A document database for apps that store flexible JSON-like data.",
   "icon": "mongodb",

@@ -13,10 +13,14 @@ your own local `TemplateSpec` JSON file.
 
 ```sh
 ployz template ls
+ployz template ls --kind database
 ployz template show n8n
 ```
 
-Both commands support `--json`. They need the catalog: when it can't be reached, they fail with
+The catalog has two kinds: databases, such as PostgreSQL, MySQL, Redis and MongoDB, that your
+other services connect to, and templates for everything else, such as n8n or Baserow. The
+dashboard's **Create** menu lists them under **Database** and **Template**, and `--kind` lists one
+of them. Both commands support `--json`. They need the catalog: when it can't be reached, they fail with
 `Can't reach the template catalog at <URL>.`
 
 To read a mirror, set `PLOYZ_TEMPLATES_URL` to its `index.json`:

@@ -66,6 +66,10 @@ import type { Intent } from "#/modules/onboarding/intent";
 
 type Panel = { kind: CreatePanel } | { kind: "template-configure"; template: TemplateSpec };
 
+type CatalogPanel = "database" | "template";
+
+const catalogPanel = (template: { kind?: CatalogPanel }): CatalogPanel => template.kind ?? "template";
+
 function intentPanel(intent: Intent): CreatePanel | null {
   switch (intent.kind) {
     case "template": return "template";
@@ -88,7 +92,14 @@ function pickerPresentation(panel: Panel, mode: CreateMode) {
     return {
       title: "Template",
       ariaLabel: "Search templates",
-      placeholder: "Search apps and databases…",
+      placeholder: "Search templates…",
+    };
+  }
+  if (panel.kind === "database") {
+    return {
+      title: "Database",
+      ariaLabel: "Search databases",
+      placeholder: "Search databases…",
     };
   }
   return {
@@ -244,11 +255,13 @@ function TemplateOption({
 }
 
 function TemplatePanel({
+  kind,
   disabled,
   blocked,
   onSelectTemplate,
   onCustomizeTemplate,
 }: {
+  kind: CatalogPanel;
   disabled: boolean;
   blocked: SealingBlock;
   onSelectTemplate: (template: TemplateSpec) => void;
@@ -263,7 +276,7 @@ function TemplatePanel({
     return (
       <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
         <Spinner />
-        <span>Loading templates…</span>
+        <span>{kind === "database" ? "Loading databases…" : "Loading templates…"}</span>
       </div>
     );
   }
@@ -275,9 +288,7 @@ function TemplatePanel({
     );
   }
 
-  const templates = data.value;
-  const apps = templates.filter((template) => template.category !== "database");
-  const databases = templates.filter((template) => template.category === "database");
+  const templates = data.value.filter((template) => catalogPanel(template) === kind);
 
   // The index lists templates; a spec is fetched only once a person picks one.
   const pick = (template: CatalogTemplate, customize: boolean) => {
@@ -301,21 +312,18 @@ function TemplatePanel({
       {blocked ? (
         <p className="px-2 py-1 text-xs text-muted-foreground">{blocked.message}</p>
       ) : null}
-      <CommandEmpty>No matching templates.</CommandEmpty>
-      {[{ heading: "Apps", list: apps }, { heading: "Databases", list: databases }].map(({ heading, list }) =>
-        list.length > 0 ? (
-          <CommandGroup key={heading} heading={heading}>
-            {list.map((template) => (
-              <TemplateOption
-                key={template.id}
-                template={template}
-                disabled={unavailable}
-                onSelect={() => pick(template, false)}
-                onCustomize={() => pick(template, true)}
-              />
-            ))}
-          </CommandGroup>
-        ) : null)}
+      <CommandEmpty>{kind === "database" ? "No matching databases." : "No matching templates."}</CommandEmpty>
+      <CommandGroup>
+        {templates.map((template) => (
+          <TemplateOption
+            key={template.id}
+            template={template}
+            disabled={unavailable}
+            onSelect={() => pick(template, false)}
+            onCustomize={() => pick(template, true)}
+          />
+        ))}
+      </CommandGroup>
     </>
   );
 }
@@ -614,7 +622,7 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
 
         event.preventDefault();
         event.stopPropagation();
-        setActivePanel(panel.kind === "template-configure" ? "template" : "root");
+        setActivePanel(panel.kind === "template-configure" ? catalogPanel(panel.template) : "root");
       }}
     >
       {error ? (
@@ -646,7 +654,7 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
           variants={catalog?.find((entry) => entry.id === panel.template.id)?.variants}
           disabled={isPending || switchingVariant}
           blocked={sealingBlocked?.message ?? null}
-          onBack={() => setActivePanel("template")}
+          onBack={() => setActivePanel(catalogPanel(panel.template))}
           onVariantChange={(variant) => {
             const id = panel.template.id;
             if (id === undefined) return;
@@ -667,7 +675,7 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
         />
       ) : (
       <SourcePickerLayout title={onboarding ? null : presentation.title}>
-      <Command key={panel.kind} shouldFilter={panel.kind === "root" || panel.kind === "template"} className="gap-3 p-0">
+      <Command key={panel.kind} shouldFilter={panel.kind === "root" || panel.kind === "template" || panel.kind === "database"} className="gap-3 p-0">
         <SourcePickerInput
             onBack={
               panel.kind !== "root"
@@ -685,7 +693,7 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
               />
             </CommandPrimitive.Input>
         </SourcePickerInput>
-        <CommandList className={panel.kind === "template" ? "max-h-[400px]" : undefined}>
+        <CommandList className={panel.kind === "template" || panel.kind === "database" ? "max-h-[400px]" : undefined}>
           {panel.kind === "root" ? (
             <RootPanel
               mode={mode}
@@ -705,8 +713,9 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
               }}
             />
           ) : null}
-          {panel.kind === "template" ? (
+          {panel.kind === "template" || panel.kind === "database" ? (
             <TemplatePanel
+              kind={panel.kind}
               disabled={isPending}
               blocked={sealingBlocked}
               onSelectTemplate={(template) => void createTemplate(template)}
