@@ -1,0 +1,93 @@
+//! Whether one end may send or keep a certificate transfer for one hostname, now.
+//!
+//! The source decides and picks the bundle in one step, so the bytes it sends are
+//! the ones it checked. Both ends ask again whenever anything changes.
+
+use std::{
+    collections::BTreeMap,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+
+/// A certificate a Machine serves and will hand to peers.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Offer {
+    /// The host's policy revision when this round started. Binds ACME too.
+    pub generation: u64,
+    pub fingerprint: [u8; 32],
+    pub manual: bool,
+    /// Unix seconds, for selection only. The receiver revalidates the chain.
+    pub expires: i64,
+}
+
+/// One end's view of the host's certificate policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct Policy {
+    pub revision: u64,
+    /// The pinned manual fingerprint, `None` while ACME serves the host.
+    pub manual: Option<[u8; 32]>,
+}
+
+/// What one end knows right now about itself, the other end and the host.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct Facts {
+    /// The other end is a different Machine at its exact current binding here.
+    pub bound: bool,
+    /// Both ends hold certificates by their signed role and are eligible here.
+    pub roles: bool,
+    pub wanted: bool,
+    /// `None` while the policy conflicts.
+    pub policy: Option<Policy>,
+}
+
+/// A revision alone can match across two independent writes, so the offer must
+/// also be of the policy's kind and, if manual, its exact fingerprint.
+#[must_use]
+pub fn agrees(policy: Option<Policy>, offer: &Offer) -> bool {
+    policy.is_some_and(|policy| {
+        policy.revision == offer.generation
+            && match policy.manual {
+                Some(fingerprint) => offer.manual && offer.fingerprint == fingerprint,
+                None => !offer.manual,
+            }
+    })
+}
+
+#[must_use]
+pub fn usable(offer: &Offer, now: SystemTime) -> bool {
+    now.duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|now| i64::try_from(now.as_secs()).ok())
+        .is_some_and(|now| offer.expires > now)
+}
+
+/// Whether either end may go on with a transfer of `offer`.
+#[must_use]
+pub fn transfer(facts: &Facts, offer: &Offer, now: SystemTime) -> bool {
+    facts.bound && facts.roles && facts.wanted && agrees(facts.policy, offer) && usable(offer, now)
+}
+
+/// The bundle the source sends for `offer`: its current publication for the host,
+/// only while that is exactly `offer` and the transfer stands.
+#[must_use]
+pub fn chosen<'a, B>(
+    facts: &Facts,
+    published: Option<&'a (Offer, B)>,
+    offer: &Offer,
+    now: SystemTime,
+) -> Option<&'a B> {
+    published
+        .filter(|(current, _)| current == offer && transfer(facts, offer, now))
+        .map(|(_, bundle)| bundle)
+}
+
+/// Shrinks `last` to the entries `next` keeps unchanged, for hints too large to
+/// publish whole. A withdrawn or changed entry never stays. Returns whether
+/// `last` changed.
+pub fn withhold<K: Ord, V: PartialEq>(last: &mut BTreeMap<K, V>, next: &BTreeMap<K, V>) -> bool {
+    let before = last.len();
+    last.retain(|key, value| next.get(key) == Some(value));
+    last.len() != before
+}

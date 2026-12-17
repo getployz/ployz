@@ -14,6 +14,7 @@ pub mod baton;
 pub mod bound_work;
 pub mod bridge;
 pub mod caddy_load;
+pub mod certificate_transfer;
 pub mod copy_gen;
 pub mod fenced_skip;
 pub mod github_build;

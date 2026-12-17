@@ -6,7 +6,7 @@ use std::{
 
 use iroh::{
     Endpoint, EndpointAddr, SecretKey,
-    endpoint::{Connection, presets},
+    endpoint::{Connection, RecvStream, presets},
     protocol::{AcceptError, ProtocolHandler, Router},
 };
 use ployz_core::{CertificateHost, IngressHost, Machine, WaypostPublicKey};
@@ -15,7 +15,8 @@ use zeroize::Zeroizing;
 
 use super::{ALPN, Challenge, Exchange, Offer, Public, Request};
 use crate::machine::{
-    LocalMachine, LocalMachineRecord, RecordOwner, test_support::founder, waypost::endpoint_key,
+    CertificateFingerprint, LocalMachine, LocalMachineRecord, RecordOwner, test_support::founder,
+    waypost::endpoint_key,
 };
 
 struct Side {
@@ -25,6 +26,7 @@ struct Side {
     router: Router,
     key: SecretKey,
     row: Machine,
+    rows: Vec<Machine>,
 }
 
 async fn endpoint(key: SecretKey) -> Endpoint {
@@ -49,12 +51,32 @@ fn host() -> CertificateHost {
     CertificateHost::parse("app.example.com").unwrap()
 }
 
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        .try_into()
+        .unwrap()
+}
+
+/// One issued expiry, so every serve and fetch names the same exact offer.
+const EXPIRES: i64 = 4_102_444_800;
+
 fn offer(generation: u64) -> Offer {
     Offer {
         generation,
         fingerprint: [1; 32],
         manual: false,
-        expires: super::now() + 3600,
+        expires: EXPIRES,
+    }
+}
+
+fn manual(fingerprint: u8) -> Offer {
+    Offer {
+        fingerprint: [fingerprint; 32],
+        manual: true,
+        ..offer(1)
     }
 }
 
@@ -99,6 +121,7 @@ impl Pair {
                 router,
                 key,
                 row,
+                rows: rows.clone(),
             });
         }
         let b = built.pop().unwrap();
@@ -125,11 +148,15 @@ impl Pair {
     }
 
     fn serve(&self, generation: u64) {
+        self.offer(offer(generation));
+    }
+
+    fn offer(&self, offer: Offer) {
         self.b.exchange.publish(
             self.both(),
             [host()].into(),
             Public {
-                offers: [(host(), offer(generation))].into(),
+                offers: [(host(), offer)].into(),
                 challenges: BTreeMap::new(),
             },
             [(host(), bundle())].into(),
@@ -146,15 +173,23 @@ impl Pair {
     }
 
     async fn fetch(&self, generation: u64) -> io::Result<Zeroizing<Vec<u8>>> {
-        self.a
-            .exchange
-            .fetch(&self.b.row, &host(), &offer(generation))
-            .await
+        self.fetch_offer(&offer(generation)).await
+    }
+
+    async fn fetch_offer(&self, offer: &Offer) -> io::Result<Zeroizing<Vec<u8>>> {
+        self.a.exchange.fetch(&self.b.row, &host(), offer).await
     }
 
     async fn shutdown(self) {
         self.a.router.shutdown().await.unwrap();
         self.b.router.shutdown().await.unwrap();
+    }
+}
+
+fn challenge(token: &str) -> Challenge {
+    Challenge {
+        token: token.to_owned(),
+        key_authorization: "k".repeat(1024),
     }
 }
 
@@ -167,8 +202,11 @@ fn edit(side: &Side, change: impl FnOnce(&mut Vec<Machine>)) {
     });
 }
 
+/// The store's current record, at the pair's assignment.
 fn restore(side: &Side) {
-    side.records.send_replace(side.local.record());
+    let mut record = side.local.record();
+    Arc::make_mut(&mut record).set_assignments_for_test(side.rows.clone());
+    side.records.send_replace(record);
 }
 
 fn without(id: ployz_core::MachineId) -> impl FnOnce(&mut Vec<Machine>) {
@@ -206,7 +244,7 @@ async fn a_current_holder_receives_only_the_exact_current_offer() {
             .is_err()
     );
     let mut expired = offer(0);
-    expired.expires = super::now() - 1;
+    expired.expires = now() - 1;
     assert!(
         pair.a
             .exchange
@@ -267,15 +305,24 @@ async fn removal_rebinding_role_loss_or_withdrawal_at_either_end_refuses() {
         (
             "source's hints outgrew the limit",
             Box::new(|| {
+                pair.b.exchange.publish(
+                    pair.both(),
+                    [host()].into(),
+                    Public {
+                        offers: [(host(), offer(0))].into(),
+                        challenges: [(
+                            IngressHost::parse("old.example.com").unwrap(),
+                            challenge("old"),
+                        )]
+                        .into(),
+                    },
+                    [(host(), bundle())].into(),
+                );
                 let challenges = (0..200)
                     .map(|i| {
-                        let challenge = Challenge {
-                            token: format!("t{i}"),
-                            key_authorization: "k".repeat(1024),
-                        };
                         (
                             IngressHost::parse(format!("h{i}.example.com")).unwrap(),
-                            challenge,
+                            challenge(&format!("t{i}")),
                         )
                     })
                     .collect();
@@ -288,8 +335,11 @@ async fn removal_rebinding_role_loss_or_withdrawal_at_either_end_refuses() {
                     },
                     [(host(), bundle())].into(),
                 );
-                // Peers keep the last hints rather than reading a clear.
-                assert_eq!(pair.b.exchange.watch().borrow().offers.len(), 1);
+                // Peers keep the last hints that still hold rather than reading
+                // a clear, and never a withdrawn challenge.
+                let kept = pair.b.exchange.watch().borrow().clone();
+                assert_eq!(kept.offers.len(), 1);
+                assert!(kept.challenges.is_empty());
             }),
         ),
         (
@@ -363,16 +413,46 @@ async fn a_policy_change_discards_offers_from_older_rounds_at_both_ends() {
     pair.shutdown().await;
 }
 
+async fn pin_manual(side: &Side, fingerprint: u8) {
+    side.local
+        .set_certificate_policy(host(), Some(CertificateFingerprint([fingerprint; 32])))
+        .await
+        .unwrap();
+    restore(side);
+}
+
 #[tokio::test]
-async fn a_withdrawal_during_the_send_resets_the_stream() {
+async fn an_offer_must_match_each_ends_own_policy_not_just_its_revision() {
     let pair = Pair::new().await;
-    let ep = endpoint(pair.a.key.clone()).await;
+    // Two independent writes, one per Server, both at revision 1.
+    pin_manual(&pair.b, 1).await;
+    pin_manual(&pair.a, 2).await;
+    pair.offer(manual(1));
+    assert!(pair.fetch_offer(&manual(1)).await.is_err());
+    // An ACME offer at the pinned revision is not the manual certificate.
+    pair.offer(offer(1));
+    assert!(pair.fetch_offer(&offer(1)).await.is_err());
+    // The source serves only what its own policy pins.
+    pair.offer(manual(2));
+    assert!(pair.fetch_offer(&manual(2)).await.is_err());
+
+    let agreed = Pair::new().await;
+    pin_manual(&agreed.b, 1).await;
+    pin_manual(&agreed.a, 1).await;
+    agreed.offer(manual(1));
+    assert_eq!(*agreed.fetch_offer(&manual(1)).await.unwrap(), **bundle());
+    pair.shutdown().await;
+    agreed.shutdown().await;
+}
+
+/// Asks B for `offer` as A over a raw stream.
+async fn ask(pair: &Pair, ep: &Endpoint, offer: Offer) -> (iroh::endpoint::SendStream, RecvStream) {
     let addr = EndpointAddr::new(pair.b.key.public()).with_ip_addr(bound(pair.b.router.endpoint()));
     let conn = ep.connect(addr, ALPN).await.unwrap();
-    let (mut tx, mut rx) = conn.open_bi().await.unwrap();
+    let (mut tx, rx) = conn.open_bi().await.unwrap();
     let request = serde_json::to_vec(&Request {
         host: host(),
-        offer: offer(0),
+        offer,
     })
     .unwrap();
     tx.write_all(&(request.len() as u32).to_be_bytes())
@@ -380,6 +460,33 @@ async fn a_withdrawal_during_the_send_resets_the_stream() {
         .unwrap();
     tx.write_all(&request).await.unwrap();
     tx.finish().unwrap();
+    (tx, rx)
+}
+
+#[tokio::test]
+async fn the_source_refuses_an_expired_offer_it_still_publishes() {
+    let pair = Pair::new().await;
+    let mut expired = offer(0);
+    expired.expires = now() - 1;
+    pair.offer(expired.clone());
+    let ep = endpoint(pair.a.key.clone()).await;
+    let (_tx, mut rx) = ask(&pair, &ep, expired).await;
+    assert!(rx.read_to_end(super::MAX_BUNDLE + 4).await.is_err());
+    pair.serve(0);
+    let (_tx, mut rx) = ask(&pair, &ep, offer(0)).await;
+    assert_eq!(
+        rx.read_to_end(super::MAX_BUNDLE + 4).await.unwrap().len(),
+        bundle().len() + 4
+    );
+    ep.close().await;
+    pair.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_withdrawal_during_the_send_resets_the_stream() {
+    let pair = Pair::new().await;
+    let ep = endpoint(pair.a.key.clone()).await;
+    let (_tx, mut rx) = ask(&pair, &ep, offer(0)).await;
     let mut len = [0; 4];
     rx.read_exact(&mut len).await.unwrap();
     assert_eq!(u32::from_be_bytes(len) as usize, bundle().len());

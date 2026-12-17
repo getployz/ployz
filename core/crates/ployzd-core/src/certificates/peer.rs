@@ -1,8 +1,7 @@
 //! Hand one Machine's current certificate to another over the private mesh.
 //!
-//! Both ends check the same facts before and through the whole transfer: each
-//! is a current certificate holder at its exact binding, the host is wanted,
-//! and the offer is the source's current one at the local policy revision.
+//! Both ends ask `ployz_decide::certificate_transfer` before and through the
+//! whole transfer, and the source picks the bundle in the same step.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -18,6 +17,8 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler},
 };
 use ployz_core::{CertificateHost, IngressHost, Machine, WAYPOST_PORT, authority::Member};
+pub use ployz_decide::certificate_transfer::Offer;
+use ployz_decide::certificate_transfer::{self as decide, Facts, Policy};
 use serde::{Deserialize, Serialize};
 use tokio::{
     sync::{Semaphore, watch},
@@ -25,25 +26,13 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
-use crate::machine::LocalMachineRecord;
+use crate::machine::{Declared, LocalMachineRecord};
 
 pub(crate) const ALPN: &[u8] = b"ployz/tls/1";
 const MAX_REQUEST: usize = 1024;
 const MAX_BUNDLE: usize = 256 * 1024;
 const IDLE: Duration = Duration::from_secs(10);
 const TRANSFER: Duration = Duration::from_secs(30);
-
-/// A certificate this Machine serves and will hand to peers.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Offer {
-    /// The host's policy revision when this round started. Binds ACME too.
-    pub generation: u64,
-    pub fingerprint: [u8; 32],
-    pub manual: bool,
-    /// Unix seconds, for selection only. The receiver revalidates the chain.
-    pub expires: i64,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -64,9 +53,10 @@ pub struct Public {
 struct Serving {
     eligible: BTreeSet<ployz_core::MachineId>,
     wanted: BTreeSet<CertificateHost>,
-    offers: BTreeMap<CertificateHost, Offer>,
-    bundles: BTreeMap<CertificateHost, Arc<Zeroizing<Vec<u8>>>>,
+    served: BTreeMap<CertificateHost, (Offer, Bundle)>,
 }
+
+type Bundle = Arc<Zeroizing<Vec<u8>>>;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,44 +96,53 @@ fn pin(row: &Machine) -> Option<EndpointId> {
     (!id.as_verifying_key().is_weak() && row.public_key.0 != [0; 32]).then_some(id)
 }
 
-/// Facts both ends need: both hold certificates, both are eligible here, the
-/// host is wanted here and the offer is from this Machine's current policy round.
-fn shared(
+fn facts(
     record: &LocalMachineRecord,
     serving: &Serving,
     peer: ployz_core::MachineId,
+    bound: bool,
     host: &CertificateHost,
-    offer: &Offer,
-) -> bool {
+) -> Facts {
     let holders = record.certificate_holders();
     let own = record.id();
-    own != peer
-        && holders.contains(&own)
-        && holders.contains(&peer)
-        && serving.eligible.contains(&own)
-        && serving.eligible.contains(&peer)
-        && serving.wanted.contains(host)
-        && record
-            .certificate_policy(host)
-            .is_ok_and(|policy| policy.revision == offer.generation)
+    Facts {
+        bound: bound && own != peer,
+        roles: [own, peer]
+            .iter()
+            .all(|id| holders.contains(id) && serving.eligible.contains(id)),
+        wanted: serving.wanted.contains(host),
+        policy: record.certificate_policy(host).ok().map(|policy| Policy {
+            revision: policy.revision,
+            manual: match policy.state {
+                Declared::Set(fingerprint) => Some(fingerprint.0),
+                Declared::Missing | Declared::Cleared => None,
+            },
+        }),
+    }
 }
 
+/// The exact bundle to send `caller`, while it may have it.
 fn serves(
     record: &LocalMachineRecord,
     serving: &Serving,
     caller: EndpointId,
     request: &Request,
-) -> bool {
+) -> Option<Bundle> {
     let mut rows = record
         .assignments()
         .iter()
         .filter(|row| pin(row) == Some(caller));
     let (Some(row), None) = (rows.next(), rows.next()) else {
-        return false;
+        return None;
     };
-    shared(record, serving, row.id, &request.host, &request.offer)
-        && serving.offers.get(&request.host) == Some(&request.offer)
-        && serving.bundles.contains_key(&request.host)
+    let facts = facts(record, serving, row.id, true, &request.host);
+    decide::chosen(
+        &facts,
+        serving.served.get(&request.host),
+        &request.offer,
+        SystemTime::now(),
+    )
+    .cloned()
 }
 
 fn fetches(
@@ -154,19 +153,27 @@ fn fetches(
     offer: &Offer,
 ) -> bool {
     let source_member = Member::from(source);
-    record
+    let bound = record
         .assignments()
         .iter()
-        .any(|row| Member::from(row) == source_member)
-        && shared(record, serving, source.id, host, offer)
+        .any(|row| Member::from(row) == source_member);
+    decide::transfer(
+        &facts(record, serving, source.id, bound, host),
+        offer,
+        SystemTime::now(),
+    )
 }
 
-fn now() -> i64 {
-    SystemTime::now()
+/// How long a transfer of `offer` may run: never past its expiry.
+fn budget(offer: &Offer) -> Duration {
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        .map_or(u64::MAX, |now| now.as_secs());
+    u64::try_from(offer.expires)
+        .map_or(Duration::ZERO, |expires| {
+            Duration::from_secs(expires.saturating_sub(now))
         })
+        .min(TRANSFER)
 }
 
 impl Exchange {
@@ -193,13 +200,11 @@ impl Exchange {
         eligible: BTreeSet<ployz_core::MachineId>,
         wanted: BTreeSet<CertificateHost>,
         public: Public,
-        mut bundles: BTreeMap<CertificateHost, Arc<Zeroizing<Vec<u8>>>>,
+        bundles: BTreeMap<CertificateHost, Bundle>,
     ) {
         let fits = serde_json::to_vec(&public)
             .is_ok_and(|bytes| bytes.len() <= crate::owners::CERTIFICATE_HINTS_LIMIT);
         if !fits {
-            // Serve nothing, and leave the last hints as they were: an empty
-            // list would read to peers as a clear.
             tracing::warn!(
                 offers = public.offers.len(),
                 challenges = public.challenges.len(),
@@ -210,16 +215,27 @@ impl Exchange {
                 wanted,
                 ..Serving::default()
             });
+            // Serve nothing. Keep only the last hints that still hold: an empty
+            // list would read to peers as a clear, and a withdrawn one must go.
+            self.0.public.send_if_modified(|current| {
+                let offers = decide::withhold(&mut current.offers, &public.offers);
+                let challenges = decide::withhold(&mut current.challenges, &public.challenges);
+                offers || challenges
+            });
             return;
         }
-        bundles.retain(|host, bundle| {
-            wanted.contains(host) && public.offers.contains_key(host) && bundle.len() <= MAX_BUNDLE
-        });
+        let served = bundles
+            .into_iter()
+            .filter(|(host, bundle)| wanted.contains(host) && bundle.len() <= MAX_BUNDLE)
+            .filter_map(|(host, bundle)| {
+                let offer = public.offers.get(&host)?.clone();
+                Some((host, (offer, bundle)))
+            })
+            .collect();
         self.0.serving.send_replace(Serving {
             eligible,
             wanted,
-            offers: public.offers.clone(),
-            bundles,
+            served,
         });
         self.0.public.send_if_modified(|current| {
             let changed = *current != public;
@@ -238,9 +254,7 @@ impl Exchange {
         host: &CertificateHost,
         offer: &Offer,
     ) -> io::Result<Zeroizing<Vec<u8>>> {
-        let pin = pin(source)
-            .filter(|_| offer.expires > now())
-            .ok_or_else(refused)?;
+        let pin = pin(source).ok_or_else(refused)?;
         let allowed = |record: &LocalMachineRecord, serving: &Serving| {
             fetches(record, serving, source, host, offer)
         };
@@ -275,7 +289,7 @@ impl Exchange {
         let bundle = tokio::select! {
             biased;
             () = self.revoked(allowed) => return Err(refused()),
-            result = timeout(TRANSFER, transfer) => result??,
+            result = timeout(budget(offer), transfer) => result??,
         };
         if !allowed(&self.0.records.borrow(), &self.0.serving.borrow()) {
             return Err(refused());
@@ -318,15 +332,20 @@ impl Exchange {
             .await?
             .map_err(io::Error::other)?;
         let request: Request = serde_json::from_slice(&request)?;
+        let bundle = serves(
+            &self.0.records.borrow(),
+            &self.0.serving.borrow(),
+            caller,
+            &request,
+        )
+        .ok_or_else(refused)?;
         let allowed = |record: &LocalMachineRecord, serving: &Serving| {
-            serves(record, serving, caller, &request)
+            serves(record, serving, caller, &request).is_some_and(|current| current == bundle)
         };
         let result = tokio::select! {
             biased;
             () = self.revoked(allowed) => Err(refused()),
-            result = timeout(TRANSFER, async {
-                let bundle = self.0.serving.borrow().bundles.get(&request.host).cloned();
-                let bundle = bundle.ok_or_else(refused)?;
+            result = timeout(budget(&request.offer), async {
                 let len = u32::try_from(bundle.len()).map_err(io::Error::other)?;
                 tx.write_all(&len.to_be_bytes()).await.map_err(io::Error::other)?;
                 tx.write_all(&bundle).await.map_err(io::Error::other)?;
