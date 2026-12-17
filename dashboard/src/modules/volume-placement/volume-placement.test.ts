@@ -3,19 +3,14 @@ import type { MachineId } from "@ployz/sdk";
 import type { ChangeGroup } from "#/modules/config-store/store-deployments";
 import { volumeLoss } from "#/modules/config-store/store-volumes";
 import type { Member, VolumeRunView } from "#/modules/volume-run/volume-run";
-import { claiming, COPIES, member } from "#/modules/volume-run/volume-run.test-fixture";
+import { COPIES, member } from "#/modules/volume-run/volume-run.test-fixture";
 import { planFromCopies } from "#/modules/volume-run/plan";
 import {
   appliedMirrors,
   detachedCopies,
-  editPlacement,
   nextPlacementStep,
   observePlacement,
   placementChanges,
-  placementTargets,
-  placementForm,
-  recovery,
-  seedOffer,
   serversAnswer,
   mirroredVolumes,
   oldCopies,
@@ -24,14 +19,12 @@ import {
   placementLosses,
   lossByVolume,
   type PlacementLost,
-  restorePoints,
   stagedOffServer,
   storageStep,
   targetPlacement,
   changeKey,
   dropChange,
   undoPlacement,
-  type PlacementItem,
   type PlacementRow,
 } from "./volume-placement";
 import { lossVersion, mergeRestoreGroups, placementGroup, placementLoss, volumeLossItems } from "./volume-placement.review";
@@ -74,6 +67,14 @@ describe("observePlacement", () => {
 
   it("has no primary when only slots answer", () => {
     expect(primary([member("web-1", "mirror"), member("web-2", "behind")])).toBeNull();
+  });
+
+  it("names the holder only on a Server's own report, and none while two Servers claim it", () => {
+    const holder = (members: Member[]) => observePlacement(members).holder?.name ?? null;
+    expect(holder([member("web-1", "lastWriter"), mirrorAsOf("web-2", at), member("web-3", "unanswered")])).toBe("web-1");
+    expect(holder([member("web-1", "unanswered"), mirrorAsOf("web-2", at), member("web-3", "unanswered")])).toBeNull();
+    expect(holder([member("web-1", "lastWriter"), member("web-3", "writer", { epoch: 2 })])).toBeNull();
+    expect(targetPlacement(observePlacement([member("web-1", "lastWriter"), member("web-3", "writer", { epoch: 2 })]), null)).toBeNull();
   });
 });
 
@@ -199,61 +200,16 @@ describe("placementChanges", () => {
 });
 
 describe("a slot's role, as its Machine records it", () => {
-  const form = (members: Member[], placement: PlacementRow | null) => {
-    const groups = placementForm(volume, members, placement);
-    if (groups === null) throw new Error("no form");
-    return { mirrors: groups.mirrors.map(({ server }) => server.name), detached: groups.detached.map(({ server }) => server.name) };
-  };
-
   it("reads a CLI mirror on a restored Volume as a Mirror", () => {
     const members = [member("web-1", "writer"), member("web-2", "mirror")];
-    expect(form(members, row([]))).toEqual({ mirrors: ["web-2"], detached: [] });
+    expect(appliedMirrors(observePlacement(members), row([]))).toEqual([id("web-2")]);
     expect(oldCopies(observePlacement(members), row([]))).toEqual([]);
   });
 
   it("still reads the old primary a move left as an Old copy", () => {
     const members = [member("web-2", "writer"), member("web-1", "old")];
-    expect(form(members, null)).toEqual({ mirrors: [], detached: ["web-1"] });
+    expect(appliedMirrors(observePlacement(members), null)).toEqual([]);
     expect(oldCopies(observePlacement(members), null).map(({ server }) => server.name)).toEqual(["web-1"]);
-  });
-});
-
-describe("placementForm", () => {
-  const form = (members: Member[], placement: PlacementRow | null) => {
-    const groups = placementForm(volume, members, placement);
-    if (groups === null) throw new Error("no form");
-    const items = (list: readonly PlacementItem[]) => list.map(({ server, change }) => `${server.name}:${change ?? "none"}`);
-    return { primary: items([groups.primary])[0], mirrors: items(groups.mirrors), detached: items(groups.detached) };
-  };
-
-  it("marks nothing when nothing is staged, even while the primary is silent", () => {
-    expect(form([member("web-1", "lastWriter"), member("web-2", "mirror")], row(["web-2"])))
-      .toEqual({ primary: "web-1:none", mirrors: ["web-2:none"], detached: [] });
-  });
-
-  it("changes the Primary on a staged move and creates the detached copy it leaves", () => {
-    expect(form([member("web-1", "writer"), pooled("web-3")], row([], { primary: "web-3" })))
-      .toEqual({ primary: "web-3:update", mirrors: [], detached: ["web-1:add"] });
-  });
-
-  it("creates a new mirror and removes the detached copy it deletes first", () => {
-    expect(form([member("web-2", "writer"), member("web-1", "old"), pooled("web-3")], row([], { primary: "web-2", mirrors: ["web-3"] })))
-      .toEqual({ primary: "web-2:none", mirrors: ["web-3:add"], detached: ["web-1:remove"] });
-  });
-
-  it("keeps a removed mirror and a deleted copy in their groups as removes", () => {
-    expect(form([member("web-1", "writer"), member("web-2", "mirror")], row(["web-2"], { primary: "web-1" })).mirrors).toEqual(["web-2:remove"]);
-    expect(form([member("web-2", "writer"), member("web-1", "old")], row([], { primary: "web-2", deletes: ["web-1"] })).detached).toEqual(["web-1:remove"]);
-  });
-
-  it("is null when no Server holds the Volume", () => {
-    expect(placementForm(volume, [], null)).toBeNull();
-  });
-
-  it("drops a mirror on a Server that left the cluster", () => {
-    expect(form([member("web-1", "writer")], row(["web-2"]))).toEqual({ primary: "web-1:none", mirrors: [], detached: [] });
-    expect(form([member("web-1", "writer")], row(["web-2"], { primary: "web-1", mirrors: ["web-2"] })))
-      .toEqual({ primary: "web-1:none", mirrors: [], detached: [] });
   });
 });
 
@@ -364,166 +320,6 @@ describe("nextPlacementStep", () => {
 
   it("is null once the Servers hold what was staged", () => {
     expect(next([member("web-2", "writer"), member("web-3", "mirror")], row(["web-3"], { primary: "web-2", mirrors: ["web-3"] }))).toBeNull();
-  });
-});
-
-describe("editPlacement", () => {
-  const target = (members: Member[], placement: PlacementRow | null) => {
-    const found = targetPlacement(observePlacement(members), placement);
-    if (found === null) throw new Error("no primary");
-    return found;
-  };
-
-  it("promotes the mirror a move targets, and keeps the mirrors of a move elsewhere", () => {
-    const members = [member("web-1", "writer"), member("web-2", "mirror"), pooled("web-3")];
-    expect(editPlacement(target(members, row(["web-2"])), { kind: "move", to: id("web-2") })).toEqual({ primary: id("web-2"), mirrors: [], deletes: [] });
-    expect(editPlacement(target(members, row(["web-2"])), { kind: "move", to: id("web-3") })).toEqual({ primary: id("web-3"), mirrors: [id("web-2")], deletes: [] });
-  });
-
-  it("stages a Copies edit on the holder main stages, not a Server whose report is on its way, so it plans no move once reports settle", () => {
-    // The observer lists the frame's Servers, a silent one among them, and appends one it names only by id.
-    const unlisted: Member = { machine: { id: id("web-3"), name: id("web-3") }, answered: false, incomplete: true };
-    const staged = editPlacement(target([member("web-1", "lastWriter"), mirrorAsOf("web-2", at), unlisted], row(["web-2"])), { kind: "remove_mirror", server: id("web-2") });
-    const settled = [member("web-1", "lastWriter"), mirrorAsOf("web-2", at), pooled("web-3")];
-    expect(changes(settled, { ...row(["web-2"]), staged }).map((change) => change.kind)).toEqual(["remove_mirror"]);
-    expect(staged).toEqual({ primary: id("web-1"), mirrors: [], deletes: [] });
-  });
-
-  it("stages no move when a Copies edit is made while the holder's Server and an empty Server are both silent", () => {
-    // The observer lists the empty web-3 before web-1, whose last report holds the writer.
-    const silent = [member("web-3", "unanswered"), member("web-1", "lastWriter"), mirrorAsOf("web-2", at)];
-    const staged = editPlacement(target(silent, row(["web-2"])), { kind: "remove_mirror", server: id("web-2") });
-    const settled = [pooled("web-3"), member("web-1", "writer"), mirrorAsOf("web-2", at)];
-    expect(changes(settled, { ...row(["web-2"]), staged }).map((change) => change.kind)).toEqual(["remove_mirror"]);
-    expect(targetPlacement(observePlacement([member("web-3", "unanswered"), member("web-1", "unanswered"), mirrorAsOf("web-2", at)]), row(["web-2"])))
-      .toBeNull();
-  });
-
-  it("builds on what is already staged", () => {
-    const members = [member("web-1", "writer"), member("web-2", "mirror"), pooled("web-3")];
-    const staged = editPlacement(target(members, row(["web-2"], { primary: "web-3", mirrors: ["web-2"] })), { kind: "remove_mirror", server: id("web-2") });
-    expect(staged).toEqual({ primary: id("web-3"), mirrors: [], deletes: [] });
-  });
-});
-
-describe("recovery", () => {
-  const recover = (members: Member[], placement: PlacementRow | null) => recovery(members, placement);
-  const lacking = (server: string): Member => ({ machine: { id: id(server), name: server }, answered: false, lack: `Volume move needs a newer Ployz on ${server}.` });
-  const forgotten = [mirrorAsOf("web-2", at)];
-
-  it("names the holder only on a Server's own report, and none while two Servers claim it", () => {
-    const holder = (members: Member[]) => observePlacement(members).holder?.name ?? null;
-    expect(holder([member("web-1", "lastWriter"), mirrorAsOf("web-2", at), member("web-3", "unanswered")])).toBe("web-1");
-    expect(holder([member("web-1", "unanswered"), mirrorAsOf("web-2", at), member("web-3", "unanswered")])).toBeNull();
-    expect(holder([member("web-1", "lastWriter"), member("web-3", "writer", { epoch: 2 })])).toBeNull();
-    expect(targetPlacement(observePlacement([member("web-1", "lastWriter"), member("web-3", "writer", { epoch: 2 })]), null)).toBeNull();
-  });
-
-  it("is null while the primary answers, even with a silent mirror", () => {
-    expect(recover([member("web-1", "writer"), member("web-2", "unanswered")], row(["web-2"]))).toBeNull();
-  });
-
-  it("names the silent Server and the mirror's last snapshot, with nothing to stage", () => {
-    const found = recover([member("web-1", "lastWriter"), mirrorAsOf("web-2", at)], row(["web-2"]));
-    expect(found).toEqual({ kind: "silent", down: [{ id: id("web-1"), name: "web-1" }], mirror: { id: id("web-2"), name: "web-2" }, newest: at });
-  });
-
-  it("names every silent Server, since any of them may still write", () => {
-    const found = recover([member("web-1", "lastWriter"), mirrorAsOf("web-2", at), member("web-3", "unanswered")], row(["web-2"]));
-    expect(found).toMatchObject({ kind: "silent", down: [{ name: "web-1" }, { name: "web-3" }] });
-  });
-
-  const unlisted = (server: string): Member => ({ machine: { id: id(server), name: id(server) }, answered: false, incomplete: true });
-
-  it("waits for a Server the frame lists only by id, with no silence: its report is incomplete, not silence", () => {
-    const found = recover([unlisted("web-1"), mirrorAsOf("web-2", at)], row(["web-2"]));
-    expect(found).toEqual({ kind: "wait", mirror: { id: id("web-2"), name: "web-2" }, newest: at });
-  });
-
-  it("waits while any report is on its way, though a silent Server is listed first", () => {
-    const found = recover([member("web-1", "lastWriter"), mirrorAsOf("web-2", at), unlisted("web-3")], row(["web-2"]));
-    expect(found).toEqual({ kind: "wait", mirror: { id: id("web-2"), name: "web-2" }, newest: at });
-  });
-
-  it("waits while the writer's report is on its way beside a silent staged target", () => {
-    const found = recover([member("web-3", "unanswered"), mirrorAsOf("web-2", at), unlisted("web-1")], row(["web-2"], { primary: "web-3", mirrors: ["web-2"] }));
-    expect(found).toEqual({ kind: "wait", mirror: { id: id("web-2"), name: "web-2" }, newest: at });
-  });
-
-  it("waits on another Server's report even while the Server that last held the writer answers that it lacks the capability", () => {
-    expect(recover([lacking("web-1"), mirrorAsOf("web-2", at), unlisted("web-3")], row(["web-2"])))
-      .toEqual({ kind: "wait", mirror: { id: id("web-2"), name: "web-2" }, newest: at });
-  });
-
-  it("says what the holder's Server lacks rather than naming another silent Server", () => {
-    expect(recover([claiming(lacking("web-1")), mirrorAsOf("web-2", at), member("web-3", "unanswered")], row(["web-2"]))).toEqual({
-      kind: "unreported", server: { id: id("web-1"), name: "web-1" }, heard: "lacks", lack: "Volume move needs a newer Ployz on web-1.",
-      mirror: { id: id("web-2"), name: "web-2" }, newest: at,
-    });
-    const outdated: Member = { machine: { id: id("web-3"), name: "web-3" }, answered: false, lack: "Volume move needs a newer Ployz on web-3, which runs 0.3.0. Upgrade it to 0.3.1.", outdated: true, lastRoot: true };
-    expect(recover([mirrorAsOf("web-2", at), outdated], row(["web-2"])))
-      .toMatchObject({ kind: "unreported", server: { name: "web-3" }, heard: "outdated" });
-  });
-
-  it("is null while the primary is silent and no mirror answers", () => {
-    expect(recover([member("web-1", "lastWriter"), member("web-2", "unanswered")], row(["web-2"]))).toBeNull();
-    expect(recover([member("web-1", "lastWriter"), member("web-2", "old")], row([]))).toBeNull();
-  });
-
-  it.each([["the row", row(["web-2"])], ["no row", null], ["a staged move to it", row(["web-2"], { primary: "web-2" })]])(
-    "offers nothing to stage once the primary's Server is forgotten and only the mirror answers, with %s", (_, placement) => {
-      expect(recover(forgotten, placement)).toEqual({ kind: "unheld", mirror: { id: id("web-2"), name: "web-2" }, newest: at });
-    });
-});
-
-describe("seedOffer", () => {
-  const offer = (members: Member[], options: { restorable?: string[]; floorless?: string[] } = {}) =>
-    seedOffer(volume, members, (options.restorable ?? members.map((each) => each.machine.name)).map(id), (options.floorless ?? []).map(id));
-  const fresh = () => [member("web-1", "writer"), mirrorAsOf("web-2", at)];
-
-  it("offers no point while a restore into a new volume is turned off, and says so", () => {
-    const refused = "Restoring a point into a new volume is turned off in this version of Ployz.";
-    expect(offer(fresh())).toEqual({ offered: false, refused });
-    expect(offer([...fresh(), pooled("web-3")], { floorless: ["web-3"] })).toEqual({ offered: false, refused });
-  });
-
-  it("says why the seed run would refuse: a Server without the generation floor that holds a copy, or no primary", () => {
-    expect(offer(fresh(), { floorless: ["web-2"] })).toEqual({ offered: false, refused: "Volume restore is not available on web-2." });
-    expect(offer([mirrorAsOf("web-2", at)])).toEqual({ offered: false, refused: "pg-data has no primary to restore from" });
-  });
-
-  it("says the restore waits for a mirror refresh beside an old primary that came back, as the seed run would demote it and stop", () => {
-    const returned = [member("web-1", "writer", { epoch: 8 }), member("web-3", "writer", { epoch: 3 }), mirrorAsOf("web-2", at)];
-    const refused = "pg-data-web-3 is an old primary that came back; restore once a mirror refresh makes it a mirror";
-    expect(offer(returned)).toEqual({ offered: false, refused });
-    expect(offer([member("web-1", "writer"), member("web-3", "cut"), mirrorAsOf("web-2", at)])).toEqual({ offered: false, refused });
-  });
-
-  it("offers nothing while a Server is silent or its report hasn't arrived, or the primary's Ployz can't restore", () => {
-    const unlisted: Member = { machine: { id: id("web-3"), name: id("web-3") }, answered: false, incomplete: true };
-    expect(offer([...fresh(), member("web-3", "unanswered")])).toEqual({ offered: false, refused: null });
-    expect(offer([...fresh(), unlisted])).toEqual({ offered: false, refused: null });
-    expect(offer(fresh(), { restorable: [] })).toEqual({ offered: false, refused: null });
-  });
-});
-
-describe("placementTargets", () => {
-  const servers = ["web-1", "web-2", "web-3"].map(id);
-
-  it("offers every other Server a mirror once the only other copy is detached, since the Deploy deletes it first", () => {
-    const members = [member("web-2", "writer"), member("web-1", "old"), pooled("web-3")];
-    const targets = placementTargets(volume, members, row([]), servers, false);
-    expect(targets.mirror.map((server) => server.name)).toEqual(["web-1", "web-3"]);
-  });
-
-  it("offers no mirror while a committed Move is still owed its finish", () => {
-    const members = [member("web-1", "writer"), pooled("web-2"), pooled("web-3")];
-    expect(placementTargets(volume, members, row([]), servers, true)).toEqual({ mirror: [] });
-  });
-
-  it("offers nothing on a Server that does not accept Services", () => {
-    const members = [member("web-1", "writer"), pooled("web-2"), pooled("web-3")];
-    expect(placementTargets(volume, members, row([]), [id("web-2")], false).mirror.map((server) => server.name)).toEqual(["web-2"]);
   });
 });
 
@@ -743,12 +539,6 @@ describe("restore into a new Volume", () => {
     expect(undoPlacement(volume, [], seeded, change)).toBeNull();
   });
 
-  it("lists each mirror's newest restore point once, newest first, from Servers that answer", () => {
-    const points = restorePoints([
-      member("web-1", "writer"), member("web-2", "mirror"), mirrorAsOf("web-3", at), member("web-4", "mirror"), member("web-5", "unanswered"),
-    ]);
-    expect(points.map(({ guid, server }) => ({ guid, server: server.name }))).toEqual([{ guid: "12", server: "web-3" }, { guid: "11", server: "web-2" }]);
-  });
 });
 
 describe("mergeRestoreGroups", () => {

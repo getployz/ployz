@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { EnvironmentRef } from "@ployz/sdk";
+import type { EnvironmentRef, MachineId } from "@ployz/sdk";
 import { and, eq } from "drizzle-orm";
 import { Effect, Result } from "effect";
 import type { StoreRefusal } from "#/lib/refusal";
@@ -7,11 +7,19 @@ import { withClusterBudget } from "#/modules/runtime/organization-runtime.server
 import { failureLines, syncMirrors } from "#/modules/volume-copies/mirror-sync/mirror-sync.server";
 import { placementRefusal, UNANSWERED } from "#/modules/volume-placement/volume-placement.gates.server";
 import { volumeMirrorStatus } from "#/modules/volume-copies/mirror-sync/tables";
-import type { MirrorStatusView } from "#/modules/volume-copies/volume-copies.placement";
 import { unheardOf } from "#/modules/volume-run/volume-run";
 import { VolumeCluster } from "#/modules/volume-run/volume-run.cluster.server";
 import { resolveVolume } from "#/modules/volume-run/volume-run.rows.server";
 import { Database } from "#/server/database.server";
+
+/** What the mirror syncs last saw of one mirror. A pull that lands later never clears an older failure. */
+export type MirrorStatusView = {
+  readonly machine: MachineId;
+  readonly okAt: string | null;
+  readonly matchedAt: string | null;
+  readonly failedAt: string | null;
+  readonly failure: string | null;
+};
 
 const silent = (names: readonly string[], failures: readonly string[] = []): StoreRefusal => ({
   code: "unanswered",

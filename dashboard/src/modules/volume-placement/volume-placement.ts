@@ -1,11 +1,11 @@
 import type { ChangeKind, MachineId, SlotRole, VolumeCopy } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { type ConfirmedCopy, type MachineRef, STALE_AFTER_MS, VolumeInput } from "#/modules/volume-run/volume-run";
-import { confirmedCopy, epochOf, planFromCopies, planSeed, SEED_OFF } from "#/modules/volume-run/plan";
+import { confirmedCopy, epochOf } from "#/modules/volume-run/plan";
 import { runWords } from "#/modules/volume-run/run-words";
 import { rustMachineIdSchema } from "#/lib/schema";
 import type { RuntimeVolumeCopy } from "#/modules/runtime/runtime.collection";
-import { type AnsweredMember, heardFrom, type Member, needsFloor, RUN_FEATURES, type VolumeRunInput, type VolumeRunView, unheardOf } from "#/modules/volume-run/volume-run";
+import { type AnsweredMember, heardFrom, type Member, type VolumeRunInput, type VolumeRunView, unheardOf } from "#/modules/volume-run/volume-run";
 import { parseDockerVolumeName } from "#/modules/runtime/naming";
 
 export type PlacementVolume = { readonly id: string; readonly name: string };
@@ -180,24 +180,6 @@ export function targetPlacement(observed: ObservedPlacement, row: PlacementRow |
   return { primary: observed.holder.id, mirrors: appliedMirrors(observed, row), deletes: [] };
 }
 
-export type PlacementEdit =
-  | { readonly kind: "move"; readonly to: MachineId }
-  | { readonly kind: "add_mirror" | "remove_mirror" | "delete_copy"; readonly server: MachineId };
-
-/** One drawer edit. A move to a mirror promotes it; any other move leaves Mirrors as they are. */
-export function editPlacement(target: Placement, edit: PlacementEdit): Placement {
-  switch (edit.kind) {
-    case "move":
-      return { ...target, primary: edit.to, mirrors: target.mirrors.filter((id) => id !== edit.to) };
-    case "add_mirror":
-      return { ...target, mirrors: [...target.mirrors, edit.server] };
-    case "remove_mirror":
-      return { ...target, mirrors: target.mirrors.filter((id) => id !== edit.server) };
-    case "delete_copy":
-      return { ...target, deletes: [...target.deletes, edit.server] };
-  }
-}
-
 export function placementChanges(volume: PlacementVolume, members: readonly Member[], row: PlacementRow | null): PlacementChange[] {
   if (row?.staged == null) return [];
   const observed = observePlacement(members);
@@ -337,96 +319,6 @@ export function mirrorsAfter(mirrors: readonly MachineId[], change: PlacementCha
   }
 }
 
-/**
- * Why Copies shows no primary while a mirror is applied. Nothing here stages a change: a mirror becomes the primary only
- * when a writer hands it over, and a Server that is silent or forgotten never says it stopped writing.
- */
-export type Recovery =
-  /** A member's report is incomplete: not silence. */
-  | { readonly kind: "wait"; readonly mirror: MachineRef; readonly newest: Date | null }
-  /** The Server whose last report claims the primary answered without reporting its copy. */
-  | {
-    readonly kind: "unreported";
-    readonly server: MachineRef;
-    readonly heard: "lacks" | "outdated";
-    readonly lack: string;
-    readonly mirror: MachineRef;
-    readonly newest: Date | null;
-  }
-  /** Servers that don't answer, any of which may still write. */
-  | { readonly kind: "silent"; readonly down: readonly MachineRef[]; readonly mirror: MachineRef; readonly newest: Date | null }
-  /** Every member answers and none holds a writer: whatever wrote last is no longer here to hand it over. */
-  | { readonly kind: "unheld"; readonly mirror: MachineRef; readonly newest: Date | null };
-
-export function recovery(members: readonly Member[], row: PlacementRow | null): Recovery | null {
-  const observed = observePlacement(members);
-  if (observed.primary !== null) return null;
-  const applied = appliedMirrors(observed, row);
-  const copy = observed.copies.find((each) => each.kind === "slot" && applied.includes(each.server.id));
-  if (copy === undefined) return null;
-  const { server: mirror, newest } = copy;
-  // While any report is on its way, it may come from the writer: wait. Then a holder that is up but can't report its
-  // copy says what it lacks.
-  if (observed.waiting.length > 0) return { kind: "wait", mirror, newest };
-  const holder = members.find((member) => member.machine.id === observed.holder?.id);
-  if (holder !== undefined && !holder.answered && holder.lack !== undefined) {
-    const heard = heardFrom(holder);
-    if (heard === "lacks" || heard === "outdated") return { kind: "unreported", server: holder.machine, heard, lack: holder.lack, mirror, newest };
-  }
-  const down = members.filter((member) => heardFrom(member) === "silent").map((member) => member.machine);
-  if (down.length > 0) return { kind: "silent", down, mirror, newest };
-  return { kind: "unheld", mirror, newest };
-}
-
-export type SeedOffer = { readonly offered: boolean; readonly refused: string | null };
-
-/**
- * Whether Copies offers a Restore point, as the Deploy's seed run plans it, and the planner's refusal when it would
- * refuse. As the run's observer reads them, a Server without the generation floor (`floorless`) that holds a copy lacks
- * what the run needs. Nothing is offered while a Server is silent or its report is on its way, nor unless the primary's
- * Ployz can restore (`restorable`).
- */
-export function seedOffer(
-  volume: PlacementVolume, members: readonly Member[], restorable: readonly MachineId[], floorless: readonly MachineId[],
-): SeedOffer {
-  if (!serversAnswer(members)) return { offered: false, refused: null };
-  // The plan reads the copies alone, not where the point goes.
-  const run = { kind: "seed", args: { into: { volumeId: "", dockerVolume: "", name: "" }, guid: "", name: "" } } as const;
-  const observed = members.map((member): Member =>
-    member.answered && floorless.includes(member.machine.id) && needsFloor(run, member.machine, member.view.copy)
-      ? { machine: member.machine, answered: false, lack: `${RUN_FEATURES.seed} is not available on ${member.machine.name}.` }
-      : member);
-  const planned = planSeed({ ...run, volumeName: volume.name, orphan: false }, observed);
-  if (!planned.ok) return { offered: false, refused: planned.refusal.message };
-  if (!restorable.includes(planned.source.machine.id)) return { offered: false, refused: null };
-  return { offered: false, refused: SEED_OFF };
-}
-
-export type PlacementTargets = { readonly mirror: readonly MachineRef[] };
-
-/**
- * Servers a mirror may target, by what Cloud's planner accepts once detached copies are gone, since the Deploy deletes
- * those first. `servers` names the Servers that accept Services. None while a committed Move is `owed` its finish,
- * since the server refuses it until a release finishes it.
- */
-export function placementTargets(
-  volume: PlacementVolume,
-  members: readonly Member[],
-  row: PlacementRow | null,
-  servers: readonly MachineId[],
-  owed: boolean,
-): PlacementTargets {
-  if (owed) return { mirror: [] };
-  const observed = observePlacement(members);
-  const detached = new Set(detachedCopies(observed).map((copy) => copy.server.id));
-  const cleared = members.map((member): Member =>
-    member.answered && detached.has(member.machine.id) ? { ...member, view: { ...member.view, copy: null } } : member);
-  const accepts = (member: Member) =>
-    planFromCopies({ kind: "mirror", args: { to: member.machine.name }, volumeName: volume.name, orphan: false }, cleared).ok;
-  const candidates = members.filter((member) => servers.includes(member.machine.id));
-  return { mirror: appliedMirrors(observed, row).length > 0 ? [] : candidates.filter(accepts).map((member) => member.machine) };
-}
-
 /** How many Volumes whose primary is on `server` have a move off it staged, by the copies the Runtime Watch reports. */
 export function stagedOffServer(server: string, rows: readonly PlacementRow[], copies: readonly RuntimeVolumeCopy[]): number {
   const primaries = new Set(copies.filter((copy) => copy.role === "writer" && copy.machineId === server)
@@ -435,43 +327,6 @@ export function stagedOffServer(server: string, rows: readonly PlacementRow[], c
 }
 
 export const CHANGE_KINDS = { move: "update", add_mirror: "add", remove_mirror: "remove", delete_copy: "remove", seed: "add" } as const satisfies Record<PlacementChange["kind"], ChangeKind>;
-
-/** One Server in the Placement form, and what the next Deploy does to it: add, update, remove, or nothing (null). */
-export type PlacementItem = {
-  readonly server: MachineRef;
-  readonly change: ChangeKind | null;
-  /** When its copy last refreshed, as its Server reports it. */
-  readonly newest: Date | null;
-};
-
-/** The Placement form: the Primary, its Mirrors, and the detached copies kept until the user deletes them. */
-export type PlacementForm = {
-  readonly primary: PlacementItem;
-  readonly mirrors: readonly PlacementItem[];
-  readonly detached: readonly PlacementItem[];
-};
-
-export function placementForm(volume: PlacementVolume, members: readonly Member[], row: PlacementRow | null): PlacementForm | null {
-  const observed = observePlacement(members);
-  const target = targetPlacement(observed, row);
-  if (target === null) return null;
-  const machine = (id: MachineId): MachineRef =>
-    members.find((member) => member.machine.id === id)?.machine ?? { id, name: id };
-  const changes = placementChanges(volume, members, row);
-  const onPrimary = changes.find((change) => change.kind === "move" || change.kind === "seed") ?? null;
-  const changeOn = (kinds: readonly PlacementChange["kind"][], id: MachineId) =>
-    changes.find((change) => kinds.includes(change.kind) && "server" in change && change.server.id === id) ?? null;
-  const cleared = new Set(changes.flatMap((change) => change.kind === "move" || change.kind === "add_mirror" ? change.clears.map((server) => server.id) : []));
-  const item = (server: MachineRef, change: ChangeKind | null): PlacementItem =>
-    ({ server, change, newest: observed.copies.find((copy) => copy.server.id === server.id)?.newest ?? null });
-  const kindOf = (change: PlacementChange | null) => change && CHANGE_KINDS[change.kind];
-  const mirrors = [...new Set([...appliedMirrors(observed, row), ...target.mirrors])].filter((id) => id !== target.primary)
-    .map((id) => item(machine(id), kindOf(changeOn(["add_mirror", "remove_mirror"], id))));
-  const left = onPrimary?.kind === "move" && onPrimary.from !== null ? [item(onPrimary.from, "add")] : [];
-  const detached = oldCopies(observed, row)
-    .map((copy) => item(copy.server, changeOn(["delete_copy"], copy.server.id) || cleared.has(copy.server.id) ? "remove" : null));
-  return { primary: item(machine(target.primary), kindOf(onPrimary)), mirrors, detached: [...left, ...detached] };
-}
 
 /** A mirror's address among the Environment's resources: its Volume and its Server. */
 export const mirrorResourceId = (volumeId: string, server: MachineId) => `${volumeId}~${server}`;
@@ -622,19 +477,6 @@ export function lossByVolume(lost: readonly PlacementLost[]): VolumeLost[] {
   });
 }
 
-/** The snapshots the Volume's mirrors hold, newest first: what a new Volume can be restored from. */
-export function restorePoints(members: readonly Member[]): RestorePoint[] {
-  const points = new Map<string, RestorePoint>();
-  for (const member of members) {
-    if (!member.answered) continue;
-    const copy = member.view.copy;
-    if (copy?.kind !== "slot" || copy.newest === null || points.has(copy.newest.guid)) continue;
-    const { guid, name, created_unix_seconds } = copy.newest;
-    points.set(guid, { guid, name, at: new Date(created_unix_seconds * 1000), server: member.machine });
-  }
-  return [...points.values()].sort((a, b) => b.at.getTime() - a.at.getTime());
-}
-
 /** What Deploy `deploymentId` is doing to storage, from the run under way on a Volume it took: "pg-data · Moving to web-2". */
 export function storageStep(deploymentId: string, rows: readonly PlacementRow[], runs: readonly VolumeRunView[]): string | null {
   // A restore runs on the Volume it copies from, not the one the Deploy took.
@@ -649,12 +491,6 @@ export const StageRestoreInput = Schema.Struct({ ...VolumeInput.fields, guid: Sc
 /** The copy a Delete showed, as its Server reported it: the delete deletes nothing once the copy is not this one. */
 export const ShownCopy = Schema.Struct({ slot: Schema.String, newest: Schema.String, written_here: Schema.NullOr(Schema.Boolean) });
 export type ShownCopy = typeof ShownCopy.Type;
-
-/** `member`'s copy as a Delete shows it, or null for one that holds no snapshot. */
-export const shownCopy = (member: Member | undefined): ShownCopy | null => {
-  const copy = member?.answered === true ? confirmedCopy(member) : null;
-  return copy === null ? null : { slot: copy.slot, newest: copy.newest, written_here: copy.written_here };
-};
 
 export const DeleteCopyInput = Schema.Struct({ ...VolumeInput.fields, server: Schema.NonEmptyString, copy: Schema.NullOr(ShownCopy) });
 
