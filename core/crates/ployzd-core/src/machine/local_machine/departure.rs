@@ -6,7 +6,7 @@ use ployz_core::{
     authority::{AuthorityRefusal, Purpose, RemovalFacts, removal},
 };
 
-use crate::machine::{RecordOwner, store::PreparedReset};
+use crate::machine::{LocalMachineRecord, RecordOwner, store::PreparedReset};
 
 use super::{Error, LocalMachine, Scope};
 
@@ -115,8 +115,10 @@ impl LocalMachine {
     }
 
     async fn leave_admitted(&self, exit: StorageExit) -> Result<Left, Error> {
+        // Read before the reset empties the journal.
+        let still_listed = still_listed(&self.record());
         self.depart_admitted(exit).await?;
-        Ok(leave_response(&self.owner, None))
+        Ok(leave_response(&self.owner, still_listed))
     }
 
     /// Reset this Machine: its Containers, its storage, then its phase. Any failure
@@ -240,6 +242,25 @@ impl StorageExit {
             Self::KeepEveryCopy => "Storage.Seal",
         }
     }
+}
+
+/// Why the old Cluster may still list this Machine: no withdrawal of it arrived and its
+/// record names other Servers. A withdrawal empties its assignments, and a Server alone
+/// names no one else, so both reset without a warning.
+fn still_listed(record: &LocalMachineRecord) -> Option<String> {
+    let own = record.id();
+    let others: Vec<&str> = record
+        .assignments()
+        .iter()
+        .filter(|row| row.id != own)
+        .map(|row| row.name.as_str())
+        .collect();
+    (!others.is_empty()).then(|| {
+        format!(
+            "no removal of it had arrived, and it still listed {}",
+            others.join(", ")
+        )
+    })
 }
 
 fn leave_response(owner: &RecordOwner, reset_warning: Option<String>) -> Left {

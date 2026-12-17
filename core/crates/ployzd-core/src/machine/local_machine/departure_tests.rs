@@ -98,6 +98,49 @@ async fn leave_departs_storage_before_the_phase_commits() {
     assert_eq!(test.local.record().phase(), LocalMachinePhase::Resetting);
 }
 
+/// A Leave warns only while its own record lists other Servers: no withdrawal of it
+/// arrived, so its old Cluster may still list it. Alone, or once withdrawn, it is quiet.
+#[tokio::test]
+async fn leave_warns_while_other_servers_still_list_this_one() {
+    for (case, peer_listed, withdrawn, warned) in [
+        ("alone", false, false, false),
+        ("beside a peer", true, false, true),
+        ("withdrawn", true, true, false),
+    ] {
+        let test = harness(true).await;
+        let remote = LocalMachineStore::open(test.data_dir.join("peer")).unwrap();
+        let peer = crate::machine::test_support::ApprovingCluster::new(1).assigned(remote.record());
+        test.local
+            .owner()
+            .mutate(move |store| {
+                let own = store.record().machine().unwrap().clone();
+                let mut rows = vec![own.clone()];
+                rows.extend(peer_listed.then_some(peer));
+                store.set_assignments_for_test(rows);
+                if withdrawn {
+                    store
+                        .remove_members(&[RemovedMember {
+                            id: own.id,
+                            public_key: Some(own.public_key),
+                        }])
+                        .unwrap();
+                }
+            })
+            .await
+            .unwrap();
+
+        let left = test.local.leave(LeaveRequest::default()).await.unwrap();
+        let ployz_core::Left::Left { reset_warning, .. } = left else {
+            panic!("{case}: Leave refused: {left:?}");
+        };
+        assert_eq!(reset_warning.is_some(), warned, "{case}: {reset_warning:?}");
+        if let Some(warning) = reset_warning {
+            assert!(warning.contains("joining"), "{case}: {warning}");
+        }
+        assert_eq!(test.local.record().phase(), LocalMachinePhase::Resetting);
+    }
+}
+
 #[tokio::test]
 async fn leave_forgets_every_volume_floor() {
     let test = harness(true).await;

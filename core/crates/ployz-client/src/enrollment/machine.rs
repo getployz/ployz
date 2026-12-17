@@ -420,7 +420,7 @@ async fn enroll_with<T: Rpc<Response = Enrolled>>(
 
 /// Leave the Cluster, resending until a reply arrives: a resend on a Machine
 /// that already left replies with its phase. `departing` is the Server as inspected
-/// before the Leave, so a failed row removal names the id it had in its old Cluster.
+/// before the Leave, so an unconfirmed removal names the id it had in its old Cluster.
 pub async fn leave(client: &mut Client, departing: &MachineDetails) -> Result<(), Error> {
     let left = client
         .call::<op::Leave>(
@@ -439,8 +439,8 @@ pub async fn leave(client: &mut Client, departing: &MachineDetails) -> Result<()
     }
 }
 
-/// The Server's reset committed, but deleting its row from its own store failed, so
-/// whether its old Cluster still shows it is unknown here.
+/// The Server's reset committed, but no removal of it had reached it, so whether its old
+/// Cluster still shows it is unknown here.
 fn unconfirmed_removal(departing: &MachineDetails, reason: &str) -> String {
     let id = &departing.id;
     let server = match &departing.machine {
