@@ -113,6 +113,10 @@ pub enum BackupError {
     NotThisCluster,
     #[error("Bucket credentials are taken only over a direct connection to this Server.")]
     CloudRouted,
+    #[error(
+        "The bucket holds another Cluster's backups or data this Cluster can't open, so nothing was written. Choose an empty bucket."
+    )]
+    OtherCluster,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -231,6 +235,36 @@ fn invalid_data(error: serde_json::Error) -> BackupError {
     BackupError::File(io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
+/// Store `approval` and its key copy in a bucket that is empty or already this Cluster's.
+/// A record or key copy this Cluster can't open is left as it is, and a write that lost a race
+/// is refused rather than repeated.
+async fn store_in_bucket(
+    bucket: &Bucket,
+    key: &SealingKey,
+    approval: &BucketApproval,
+    key_copy: &KeyCopy,
+) -> Result<(), BackupError> {
+    let held = bucket.read(&record_key()).await?;
+    let same = match &held {
+        Some(held) => {
+            open_stored(&held.bytes, key).map_err(|_| BackupError::OtherCluster)? == *approval
+        }
+        None => false,
+    };
+    keep_key_copy_in(bucket, key.public_key(), key_copy).await?;
+    if same {
+        return Ok(());
+    }
+    let stored = key
+        .backup_keys()
+        .seal_record(&serde_json::to_vec(approval).map_err(invalid_data)?);
+    match held {
+        Some(held) => bucket.replace(&record_key(), stored, &held.etag).await?,
+        None => bucket.create(&record_key(), stored).await?,
+    };
+    Ok(())
+}
+
 async fn keep_key_copy_in(
     bucket: &Bucket,
     public_key: SealingPublicKey,
@@ -254,10 +288,13 @@ async fn replace_key_copy(
     generation: Option<u64>,
 ) -> Result<(), BackupError> {
     let held = bucket.read(&key_copy_key()).await?;
-    let current = held
-        .as_ref()
-        .and_then(|held| serde_json::from_slice::<BucketKeyCopy>(&held.bytes).ok())
-        .filter(|current| current.public_key == public_key);
+    let current = match &held {
+        Some(held) => match serde_json::from_slice::<BucketKeyCopy>(&held.bytes) {
+            Ok(current) if current.public_key == public_key => Some(current),
+            _ => return Err(BackupError::OtherCluster),
+        },
+        None => None,
+    };
     if let Some(current) = &current {
         if current.backup == backup {
             return Ok(());
@@ -298,9 +335,13 @@ async fn stored_record(bucket: &Bucket, key: &SealingKey) -> Result<BucketApprov
         .read(&record_key())
         .await?
         .ok_or(BackupError::NotThisCluster)?;
+    open_stored(&got.bytes, key)
+}
+
+fn open_stored(bytes: &[u8], key: &SealingKey) -> Result<BucketApproval, BackupError> {
     let record = key
         .backup_keys()
-        .open_record(&got.bytes)
+        .open_record(bytes)
         .map_err(|_| BackupError::NotThisCluster)?;
     let approval: BucketApproval =
         serde_json::from_slice(record).map_err(|_| BackupError::NotThisCluster)?;
@@ -360,13 +401,7 @@ impl LocalMachine {
         };
         let held = read_held(self.owner.data_dir())?;
         let (_, opened) = take_offer(&approval, &facts, &key, held.as_ref())?;
-        keep_key_copy_in(&opened.bucket, key.public_key(), &key_copy).await?;
-        let stored = serde_json::to_vec(&approval).map_err(invalid_data)?;
-        opened
-            .bucket
-            .put(&record_key(), key.backup_keys().seal_record(&stored))
-            .await
-            .map_err(BackupError::from)?;
+        store_in_bucket(&opened.bucket, &key, &approval, &key_copy).await?;
         self.finish_mutation(move |local| async move {
             let record = local.record();
             let key = local.sealing_for_backups()?;

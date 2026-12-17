@@ -337,3 +337,98 @@ async fn only_a_record_this_cluster_stored_is_adopted_from_the_bucket() {
         .unwrap();
     assert_eq!(stored_record(&bucket, &key).await.unwrap(), theirs);
 }
+
+fn wrapped(key: &SealingKey, generation: Option<u64>) -> KeyCopy {
+    KeyCopy::Wrapped {
+        backup: super::super::sealing_recovery::back_up(key, &ployz_core::RecoveryCode::generate()),
+        generation,
+    }
+}
+
+async fn contents(bucket: &Bucket) -> [Option<bytes::Bytes>; 2] {
+    let read = |key| async move { bucket.read(&key).await.unwrap().map(|held| held.bytes) };
+    [read(key_copy_key()).await, read(record_key()).await]
+}
+
+#[tokio::test]
+async fn a_bucket_another_cluster_holds_is_left_as_it_is() {
+    let key = SealingKey::generate();
+    let other = SealingKey::generate();
+    let ours = signed(&record(key.public_key(), 1), &device());
+    let theirs = serde_json::to_vec(&signed(&record(other.public_key(), 1), &device())).unwrap();
+    let their_copy = serde_json::to_vec(&BucketKeyCopy {
+        public_key: other.public_key(),
+        backup: super::super::sealing_recovery::back_up(
+            &other,
+            &ployz_core::RecoveryCode::generate(),
+        ),
+        generation: 4,
+    })
+    .unwrap();
+    let held = [
+        [Some(their_copy.clone()), None],
+        [Some(b"not a key copy".to_vec()), None],
+        [None, Some(other.backup_keys().seal_record(&theirs))],
+        [Some(their_copy), Some(theirs)],
+    ];
+    for written in held {
+        let bucket = Bucket::in_memory();
+        for (at, bytes) in [key_copy_key(), record_key()].into_iter().zip(written) {
+            if let Some(bytes) = bytes {
+                bucket.put(&at, bytes).await.unwrap();
+            }
+        }
+        let before = contents(&bucket).await;
+        for key_copy in [wrapped(&key, Some(9)), wrapped(&key, None)] {
+            assert!(matches!(
+                store_in_bucket(&bucket, &key, &ours, &key_copy).await,
+                Err(BackupError::OtherCluster)
+            ));
+        }
+        if before[0].is_some() {
+            let KeyCopy::Wrapped { backup, .. } = wrapped(&key, None) else {
+                unreachable!()
+            };
+            assert!(matches!(
+                replace_key_copy(&bucket, key.public_key(), backup, Some(9)).await,
+                Err(BackupError::OtherCluster)
+            ));
+        }
+        assert_eq!(contents(&bucket).await, before);
+    }
+}
+
+#[tokio::test]
+async fn a_cluster_re_adds_and_retries_its_own_bucket() {
+    let bucket = Bucket::in_memory();
+    let key = SealingKey::generate();
+    let first = signed(&record(key.public_key(), 1), &device());
+    let copy = wrapped(&key, Some(1));
+    store_in_bucket(&bucket, &key, &first, &copy).await.unwrap();
+    assert_eq!(stored_record(&bucket, &key).await.unwrap(), first);
+    let kept = contents(&bucket).await;
+    store_in_bucket(&bucket, &key, &first, &copy).await.unwrap();
+    assert_eq!(contents(&bucket).await, kept);
+
+    let second = signed(&record(key.public_key(), 2), &device());
+    store_in_bucket(&bucket, &key, &second, &copy)
+        .await
+        .unwrap();
+    assert_eq!(stored_record(&bucket, &key).await.unwrap(), second);
+    let kept = contents(&bucket).await;
+    let third = signed(&record(key.public_key(), 3), &device());
+    for stale in [wrapped(&key, Some(1)), KeyCopy::InBucket] {
+        let refused = store_in_bucket(&bucket, &key, &third, &stale).await;
+        if matches!(stale, KeyCopy::InBucket) {
+            refused.unwrap();
+            assert_eq!(stored_record(&bucket, &key).await.unwrap(), third);
+        } else {
+            assert!(matches!(refused, Err(BackupError::KeyCopyNewer)));
+            assert_eq!(contents(&bucket).await, kept);
+        }
+    }
+
+    bucket.delete(&record_key()).await.unwrap();
+    store_in_bucket(&bucket, &key, &third, &copy).await.unwrap();
+    assert_eq!(stored_record(&bucket, &key).await.unwrap(), third);
+}
