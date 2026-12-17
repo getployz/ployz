@@ -1,17 +1,22 @@
-//! One exclusive birth signed for A. Every Create carries the same approval, even
-//! when replayed at D. A hasn't learned of D. D can lose contact with A and then
+//! One exclusive birth signed for A: fresh, adopting A's data from before births, or
+//! restored, whose data only a Restore lands on A. Every Create carries the same approval,
+//! even when replayed at D. A hasn't learned of D. D can lose contact with A and then
 //! remove it without stopping A. Each local ledger turn is atomic here.
 //! Signature verification, disk rollback and subsequent handoffs are outside this model.
 
 use super::{TWO_WRITERS, machine_id};
 use crate::harness::{Narrated, breaks, check};
-use ployz_decide::volume_admit::{Create, End, Entry, InitialRoot, Tag, create, first_writer};
+use ployz_decide::volume_admit::{
+    Create, End, Entry, FirstWriter, InitialRoot, Tag, create, first_writer,
+};
 use stateright::{Checker, Model, Property};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum Disk {
     Fresh,
     Adopted,
+    /// A Restore landed the birth's data here.
+    Landed,
     Forgotten,
     Trashed,
     Unsigned,
@@ -19,23 +24,33 @@ enum Disk {
     Restarted,
     Reused,
     Replaced,
+    /// A Writer began with no data under a restored birth.
+    Empty,
 }
 
 impl Disk {
     fn writer(self) -> bool {
         matches!(
             self,
-            Self::Unsigned | Self::ReplyLost | Self::Restarted | Self::Reused | Self::Replaced
+            Self::Unsigned
+                | Self::ReplyLost
+                | Self::Restarted
+                | Self::Reused
+                | Self::Replaced
+                | Self::Empty
         )
     }
 
     fn entry(self) -> Option<Entry<()>> {
         match self {
-            Self::Fresh | Self::Adopted | Self::Forgotten => None,
+            Self::Fresh | Self::Adopted | Self::Landed | Self::Forgotten => None,
             Self::Trashed => Some(Entry::Ended(End::Trashed)),
-            Self::Unsigned | Self::ReplyLost | Self::Restarted | Self::Reused | Self::Replaced => {
-                Some(Entry::Ready)
-            }
+            Self::Unsigned
+            | Self::ReplyLost
+            | Self::Restarted
+            | Self::Reused
+            | Self::Replaced
+            | Self::Empty => Some(Entry::Ready),
         }
     }
 }
@@ -78,6 +93,38 @@ enum Genesis {
     CensusOnly,
     UnsignedPrepare,
     IgnoreTarget,
+    Restored,
+    /// A restored birth read as a fresh one.
+    RestoredAsFresh,
+}
+
+impl Genesis {
+    const fn restored(self) -> bool {
+        matches!(self, Self::Restored | Self::RestoredAsFresh)
+    }
+
+    /// The data this birth's first Writer begins from.
+    const fn begins(self) -> Disk {
+        match self {
+            Self::AdoptOnA | Self::AdoptAnywhere => Disk::Adopted,
+            Self::Restored | Self::RestoredAsFresh => Disk::Landed,
+            Self::Signed | Self::CensusOnly | Self::UnsignedPrepare | Self::IgnoreTarget => {
+                Disk::Fresh
+            }
+        }
+    }
+
+    fn grant(self) -> FirstWriter {
+        match self {
+            Self::AdoptOnA | Self::AdoptAnywhere => FirstWriter::Adopts(machine_id(0)),
+            Self::Restored => FirstWriter::Restored(machine_id(0)),
+            Self::Signed
+            | Self::CensusOnly
+            | Self::UnsignedPrepare
+            | Self::IgnoreTarget
+            | Self::RestoredAsFresh => FirstWriter::Fresh(machine_id(0)),
+        }
+    }
 }
 
 const PREPARE: &str = "Prepare never creates a Writer";
@@ -86,30 +133,34 @@ const FRESH: &str = "no replacement or second creation";
 const RETRY: &str = "A reuses its Writer after losing the reply and restarting";
 const SILENT: &str = "D refuses to replace silent A";
 const REMOVED: &str = "D refuses to replace removed A";
+const RESTORED: &str = "a restored birth's Writer begins only from its landed copy";
 
 impl Model for Genesis {
     type State = State;
     type Action = Action;
 
     fn init_states(&self) -> Vec<State> {
-        [Disk::Fresh, Disk::Adopted, Disk::Forgotten, Disk::Trashed]
-            .into_iter()
-            .filter(|a| match self {
-                Self::Signed | Self::AdoptOnA => true,
-                Self::AdoptAnywhere => *a == Disk::Adopted,
-                Self::CensusOnly | Self::UnsignedPrepare | Self::IgnoreTarget => *a == Disk::Fresh,
-            })
-            .map(|a| State {
-                a,
-                d: if matches!(self, Self::AdoptOnA | Self::AdoptAnywhere) {
-                    Disk::Adopted
-                } else {
-                    Disk::Fresh
-                },
-                view_of_a: View::Present,
-                refused: None,
-            })
-            .collect()
+        [
+            Disk::Fresh,
+            Disk::Adopted,
+            Disk::Landed,
+            Disk::Forgotten,
+            Disk::Trashed,
+        ]
+        .into_iter()
+        .filter(|a| match self {
+            Self::Signed | Self::AdoptOnA => *a != Disk::Landed,
+            Self::Restored | Self::RestoredAsFresh => *a != Disk::Adopted,
+            Self::AdoptAnywhere => *a == Disk::Adopted,
+            Self::CensusOnly | Self::UnsignedPrepare | Self::IgnoreTarget => *a == Disk::Fresh,
+        })
+        .map(|a| State {
+            a,
+            d: self.begins(),
+            view_of_a: View::Present,
+            refused: None,
+        })
+        .collect()
     }
 
     fn actions(&self, s: &State, out: &mut Vec<Action>) {
@@ -138,17 +189,18 @@ impl Model for Genesis {
                     Server::A => (&mut s.a, machine_id(0)),
                     Server::D => (&mut s.d, machine_id(3)),
                 };
-                let adopting = matches!(self, Self::AdoptOnA | Self::AdoptAnywhere);
                 let root = match *disk {
                     Disk::Adopted => InitialRoot::Unstamped,
                     Disk::Fresh => InitialRoot::Missing,
-                    Disk::Forgotten
+                    Disk::Landed
+                    | Disk::Forgotten
                     | Disk::Trashed
                     | Disk::Unsigned
                     | Disk::ReplyLost
                     | Disk::Restarted
                     | Disk::Reused
-                    | Disk::Replaced => InitialRoot::Matching,
+                    | Disk::Replaced
+                    | Disk::Empty => InitialRoot::Matching,
                 };
                 let allowed = match (self, action) {
                     (Self::AdoptAnywhere, _) => true,
@@ -161,24 +213,16 @@ impl Model for Genesis {
                                 View::Removed => true,
                             }
                     }
-                    _ => first_writer(
-                        (!adopting).then(|| machine_id(0)),
-                        adopting.then(|| machine_id(0)),
-                        here,
-                        root,
-                        *disk == Disk::Forgotten,
-                    ),
+                    _ => first_writer(self.grant(), here, root, *disk == Disk::Forgotten),
                 };
                 if allowed {
                     match create(disk.entry().as_ref(), Tag::New) {
                         Ok(Create::Make) if matches!(action, Action::Prepare(_)) => {
                             *disk = Disk::Unsigned
                         }
-                        Ok(Create::Make)
-                            if (adopting && *disk == Disk::Adopted)
-                                || (!adopting && *disk == Disk::Fresh) =>
-                        {
-                            *disk = Disk::ReplyLost
+                        Ok(Create::Make) if *disk == self.begins() => *disk = Disk::ReplyLost,
+                        Ok(Create::Make) if self.restored() && *disk == Disk::Fresh => {
+                            *disk = Disk::Empty
                         }
                         Ok(Create::Make) => *disk = Disk::Replaced,
                         Ok(Create::Exists) if *disk == Disk::Restarted => *disk = Disk::Reused,
@@ -200,6 +244,7 @@ impl Model for Genesis {
             Property::always(TWO_WRITERS, |_, s: &State| !s.a.writer() || !s.d.writer()),
             Property::always(TARGET, |_, s: &State| !s.d.writer()),
             Property::always(FRESH, |_, s: &State| s.a != Disk::Replaced),
+            Property::always(RESTORED, |_, s: &State| ![s.a, s.d].contains(&Disk::Empty)),
             Property::sometimes(RETRY, |_, s: &State| s.a == Disk::Reused),
             Property::sometimes(SILENT, |_, s: &State| s.refused == Some(View::Silent)),
             Property::sometimes(REMOVED, |_, s: &State| s.refused == Some(View::Removed)),
@@ -218,9 +263,9 @@ impl Narrated for Genesis {
 fn signed_birth_has_one_first_writer() {
     check(Genesis::Signed).assert_properties();
     check(Genesis::AdoptOnA).assert_properties();
+    check(Genesis::Restored).assert_properties();
     assert!(!first_writer(
-        None,
-        None,
+        FirstWriter::Nowhere,
         machine_id(0),
         InitialRoot::Missing,
         false
@@ -238,4 +283,5 @@ fn losing_a_fence_allows_two_writers() {
     ] {
         breaks(broken, TWO_WRITERS);
     }
+    breaks(Genesis::RestoredAsFresh, RESTORED);
 }

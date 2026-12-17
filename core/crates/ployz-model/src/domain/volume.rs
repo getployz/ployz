@@ -32,12 +32,11 @@ pub struct VolumeBirth {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub adopts: Option<crate::MachineId>,
-    /// Only this Machine may begin fresh exclusive data. An absent ID grants no first start.
+    /// Only this Machine may start the first writer of new or restored exclusive data.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub first_on: Option<crate::MachineId>,
-    /// A restore fills this Volume: `first_on` may start its writer only on the restored
-    /// copy, never on empty data. Absent on every birth from before restores said so.
+    /// A restored Volume must start from the landed copy. Older births omit this flag.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub restored: bool,
@@ -67,6 +66,12 @@ impl VolumeBirth {
             return Err("a restored Volume names the Server its copy lands on");
         }
         Ok(())
+    }
+
+    /// Whether this birth authorizes a restore on `machine`.
+    #[must_use]
+    pub fn restores_onto(&self, machine: crate::MachineId) -> bool {
+        self.restored && self.first_on == Some(machine) && self.adopts.is_none()
     }
 
     /// The nonce of a Volume a move fills with `source`'s data, so the birth a person

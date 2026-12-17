@@ -362,7 +362,7 @@ impl LocalMachine {
         creation: Option<(ployz_core::Admission, &[String])>,
     ) -> Result<(), Error> {
         use ployz_core::{CopyRole, KnownCopy, SwitchError, VolumeCopy};
-        use ployz_decide::volume_admit::{InitialRoot, first_writer};
+        use ployz_decide::volume_admit::{FirstWriter, InitialRoot, first_writer};
         if held.is_empty() {
             return unread.map_or(Ok(()), Err);
         }
@@ -392,8 +392,7 @@ impl LocalMachine {
                 })
             ) && birth.as_ref().is_some_and(|birth| {
                 first_writer(
-                    birth.first_on,
-                    birth.adopts,
+                    FirstWriter::of(birth),
                     record.id(),
                     InitialRoot::Unstamped,
                     forgot,
@@ -461,6 +460,11 @@ impl LocalMachine {
                             "a new Volume needs an approved fresh birth",
                         ));
                     };
+                    if birth.restored {
+                        return Err(Error::Unavailable(
+                            "a restored Volume begins only from the copy its Restore lands",
+                        ));
+                    }
                     let Some((admission, exclusive)) = creation else {
                         continue;
                     };
@@ -471,8 +475,7 @@ impl LocalMachine {
                     }
                     if exclusive.iter().any(|mount| mount == name.as_str())
                         && !first_writer(
-                            birth.first_on,
-                            birth.adopts,
+                            FirstWriter::of(&birth),
                             record.id(),
                             InitialRoot::Missing,
                             forgot,

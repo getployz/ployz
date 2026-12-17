@@ -1636,14 +1636,15 @@ async fn a_swap_onto_a_volume_that_arrived_is_refused_and_leaves_the_baton_as_it
     }
 }
 
-fn restore_birth(name: &str) -> ployz_core::VolumeBirth {
+fn restore_birth(name: &str, on: ployz_core::MachineId) -> ployz_core::VolumeBirth {
     ployz_core::VolumeBirth {
         namespace: app(),
         name: name.to_owned(),
         made_at: Timestamp::from_millis(1_762_178_640_000).unwrap(),
         nonce: ployz_core::BirthNonce::from_bytes([7; 16]),
         adopts: None,
-        first_on: None,
+        first_on: Some(on),
+        restored: true,
     }
 }
 
@@ -1679,7 +1680,8 @@ async fn an_operators_restore_into_a_new_volume_takes_only_an_approval_of_that_v
     std::fs::create_dir_all(&dir.0).unwrap();
     let plugin = crate::storage::test_support::FakePlugin::default();
     let id = ployz_core::TrashId::parse("a".repeat(26)).unwrap();
-    let birth = restore_birth("restore");
+    let here = fixture.machine.record().id();
+    let birth = restore_birth("restore", here);
     let origin = VolumeOrigin::of(&birth).unwrap();
     plugin.reply(
         crate::volume_copy::TRASH_RESTORE_INTO_ROUTE,
@@ -1691,7 +1693,6 @@ async fn an_operators_restore_into_a_new_volume_takes_only_an_approval_of_that_v
         .clone()
         .with_plugin(served)
         .at_operator_scope();
-    let here = fixture.machine.record().id();
     let elsewhere = ployz_core::MachineId::parse("5".repeat(32)).unwrap();
     let restore = |approval| ployz_core::RestoreTrashIntoRequest {
         id,
@@ -1727,7 +1728,7 @@ async fn an_operators_restore_into_a_new_volume_takes_only_an_approval_of_that_v
                 &fixture,
                 here,
                 "app_restore",
-                restore_birth("other"),
+                restore_birth("other", here),
             )),
             Some(ployz_core::authority::MismatchField::CopyDestination),
         ),

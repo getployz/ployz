@@ -379,6 +379,7 @@ fn a_session_never_restores_the_trash_into_a_new_volume() {
         nonce: crate::BirthNonce::from_bytes([3; 16]),
         adopts: None,
         first_on: None,
+        restored: false,
     };
     let id = TrashId::from_bytes([1; 16]);
     let approval = TrashIntoApproval::drafted(&TrashIntoTerms {

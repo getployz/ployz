@@ -46,6 +46,7 @@ fn copy_step(index: u32, window: CopyWindow, body: &str) -> CopyVerified {
                 nonce: BirthNonce::from_bytes([3; 16]),
                 adopts: None,
                 first_on: None,
+                restored: false,
             },
             backup: None,
         },

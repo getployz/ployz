@@ -280,8 +280,7 @@ impl LocalMachine {
                         ));
                     }
                     if !ployz_decide::volume_admit::first_writer(
-                        birth.first_on,
-                        birth.adopts,
+                        ployz_decide::volume_admit::FirstWriter::of(birth),
                         membership.id(),
                         ployz_decide::volume_admit::InitialRoot::Matching,
                         lifecycle.forgot_here(volume).await?,

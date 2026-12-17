@@ -85,6 +85,7 @@ fn previews() -> VolumeBirth {
         nonce: BirthNonce::from_bytes([9; 16]),
         adopts: None,
         first_on: None,
+        restored: false,
     }
 }
 
@@ -193,18 +194,20 @@ fn a_birth_cloud_relays_as_new_reads_as_the_data_it_names() {
         target[0].volume_graph().volumes()[0].source.birth(),
         Some(&saved)
     );
-    let mut changed = saved;
-    changed.first_on = Some(MachineId::parse("1".repeat(32)).unwrap());
-    assert!(matches!(
-        reviewed(
-            &files(Some(&changed)),
-            approved(&target[0]),
-            &[],
-            &[],
-            &minted
-        ),
-        Err(BirthError::Retargeted(_))
-    ));
+    let mut retargeted = saved.clone();
+    retargeted.first_on = Some(MachineId::parse("1".repeat(32)).unwrap());
+    let mut unrestored = VolumeBirth {
+        restored: true,
+        ..saved.clone()
+    };
+    let restored = vec![files(Some(&unrestored))];
+    unrestored.restored = false;
+    for (changed, base) in [(&retargeted, &target[0]), (&unrestored, &restored[0])] {
+        assert!(matches!(
+            reviewed(&files(Some(changed)), approved(base), &[], &[], &minted),
+            Err(BirthError::Retargeted(_))
+        ));
+    }
     let lines = lines(&target[0], &volumes, &minted);
     assert!(
         lines.contains(
@@ -885,6 +888,7 @@ fn a_move_mints_the_birth_that_continues_the_data_its_approved_version_mounted_t
         nonce: BirthNonce::from_bytes([1; 16]),
         adopts: None,
         first_on: None,
+        restored: false,
     };
     let base = mounting(
         json!({"kind": "provisioned", "name": "vol-0", "maximum_bytes": 1024, "birth": old}),

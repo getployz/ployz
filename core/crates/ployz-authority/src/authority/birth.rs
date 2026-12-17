@@ -176,6 +176,7 @@ pub fn mint<'a>(
                         nonce: nonce(name),
                         adopts: None,
                         first_on: first.get(name).copied(),
+                        restored: false,
                     },
                     |preview| preview.birth(name.as_str()),
                 )
@@ -248,6 +249,7 @@ pub fn adopt<'a>(
                 nonce: nonce(name),
                 adopts: Some(adopts),
                 first_on: None,
+                restored: false,
             };
             births.insert(name.clone(), birth.clone());
             Some(birth)
@@ -912,7 +914,9 @@ impl Mounts<'_> {
             && was.iter().any(|old| {
                 old.physical == mounted.physical
                     && old.volume.birth.is_some_and(|approved| {
-                        approved.nonce == birth.nonce && approved.first_on != birth.first_on
+                        approved.nonce == birth.nonce
+                            && (approved.first_on, approved.restored)
+                                != (birth.first_on, birth.restored)
                     })
             })
         {

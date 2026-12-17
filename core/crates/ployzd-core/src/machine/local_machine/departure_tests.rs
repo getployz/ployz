@@ -306,6 +306,15 @@ async fn a_departure_with_a_failed_volume_forgets_the_demoted_and_fails_with_its
 }
 
 fn fresh_data(first_on: Option<MachineId>) -> ployz_core::VolumeSource {
+    born_data(first_on, false)
+}
+
+/// Data only a Restore lands, on `on`.
+fn restored_data(on: MachineId) -> ployz_core::VolumeSource {
+    born_data(Some(on), true)
+}
+
+fn born_data(first_on: Option<MachineId>, restored: bool) -> ployz_core::VolumeSource {
     ployz_core::RawVolumeSource::Provisioned {
         name: "data".parse().unwrap(),
         maximum_bytes: ployz_core::ProvisionedVolumeMaximumBytes::new(
@@ -319,6 +328,7 @@ fn fresh_data(first_on: Option<MachineId>) -> ployz_core::VolumeSource {
             nonce: ployz_core::BirthNonce::from_bytes([1; 16]),
             adopts: None,
             first_on,
+            restored,
         }),
     }
     .admit()
@@ -556,6 +566,109 @@ async fn only_the_first_server_can_begin_the_baton() {
                 );
                 assert!(batons.is_empty());
             }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_restored_volume_begins_only_from_the_copy_its_restore_landed() {
+    #[derive(Debug, Clone, Copy)]
+    enum Case {
+        Landed,
+        Missing,
+        MissingShared,
+        Elsewhere,
+        Forgotten,
+    }
+    use Case::{Elsewhere, Forgotten, Landed, Missing, MissingShared};
+    let namespace = ployz_core::Namespace::parse("app").unwrap();
+    let root =
+        |origin| json!({"kind": "root", "readonly": false, "newest": null, "origin": origin});
+    for case in [Landed, Missing, MissingShared, Elsewhere, Forgotten] {
+        let test = harness(true).await;
+        let here = test.local.record().id();
+        let source = restored_data(match case {
+            Elsewhere => MachineId::random(),
+            Landed | Missing | MissingShared | Forgotten => here,
+        });
+        let origin = ployz_core::VolumeOrigin::of(source.birth().unwrap()).unwrap();
+        let mut spec = spec_with_sources(vec![source]);
+        if matches!(case, MissingShared) {
+            spec.container
+                .shared_writes
+                .insert(ployz_core::ServiceVolumeReference::parse("v0").unwrap());
+        }
+        let landed = match case {
+            Missing | MissingShared => json!(null),
+            Landed | Elsewhere | Forgotten => root(origin),
+        };
+        test.plugin
+            .reply("Volume.Inspect", inspection(landed.clone()));
+        test.plugin
+            .reply("Storage.Prepare", json!({"Ok": ["app_data"]}));
+        test.plugin
+            .reply("Volume.Copy.Inspect", json!({"Ok": landed}));
+        let prepared = test
+            .local
+            .prepare_volumes(vec![ployz_core::ServiceStorageSpec::from(&spec)])
+            .await;
+        let created = test
+            .local
+            .create_container(
+                ployz_core::ContainerKind::ServiceContainer,
+                &namespace,
+                &spec,
+                None,
+                None,
+                None,
+            )
+            .await;
+        let made_root = test
+            .docker
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(method, path)| method == "POST" && path.ends_with("/volumes/create"));
+        if matches!(case, Missing | MissingShared) {
+            assert!(prepared.is_err(), "{case:?}: {prepared:?}");
+            assert!(
+                !test
+                    .plugin
+                    .routes_called()
+                    .contains(&"Storage.Prepare".to_owned()),
+                "{case:?}: a Prepare made the root its Restore never landed"
+            );
+            assert!(
+                matches!(created, Err(Error::Unavailable(_))),
+                "{case:?}: {created:?}"
+            );
+            assert!(!made_root, "{case:?}: a Create began an empty root");
+            continue;
+        }
+        let created = created.unwrap();
+        let containers = test.local.containers().unwrap();
+        if matches!(case, Forgotten) {
+            containers
+                .lifecycle()
+                .forgot(&"app_data".parse().unwrap(), &origin)
+                .await
+                .unwrap();
+        }
+        let result = test
+            .local
+            .admit_baton(containers, &created.container_id, None)
+            .await;
+        let batons = containers.lifecycle().batons().await.unwrap();
+        if matches!(case, Landed) {
+            result.unwrap();
+            assert_eq!(batons.len(), 1, "the landed copy begins the Baton");
+        } else {
+            assert!(
+                matches!(result, Err(Error::Unavailable(_))),
+                "{case:?}: {result:?}"
+            );
+            assert!(batons.is_empty(), "{case:?}");
         }
     }
 }
