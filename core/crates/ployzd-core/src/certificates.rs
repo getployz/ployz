@@ -1,5 +1,7 @@
 //! Certificate renewal timing and hostname checks.
 
+pub(crate) mod material;
+
 use futures_util::future::join_all;
 use ployz_core::{
     ClusterRoute, ContainerObservation, HeldDoor, HostnameProbe, IngressHost, Machine, MachineId,

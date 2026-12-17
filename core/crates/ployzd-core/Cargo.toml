@@ -27,6 +27,7 @@ http-body = "1.1.0"
 http-body-util = "0.1.5"
 hyper = { version = "1.11.0", features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1.20", features = ["tokio", "service"] }
+instant-acme = { version = "0.8.5", default-features = false, features = ["hyper-rustls", "ring"] }
 ipnet = "2.12.1"
 iroh = { version = "1.2", default-features = false, features = ["tls-ring"] }
 listenfd = "1.0.2"
@@ -49,7 +50,7 @@ reqwest = { version = "0.13.4", default-features = false, features = ["http2", "
 ring = "0.17.14"
 rusqlite.workspace = true
 rustix = { version = "1.1.4", features = ["event", "fs", "net", "param", "process", "time"] }
-rustls = { version = "0.23.43", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls = { version = "0.23.43", default-features = false, features = ["ring", "std", "tls12"] }
 sd-notify = { version = "0.5.0", features = ["fdstore"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
@@ -74,6 +75,8 @@ url = "2.5.8"
 uuid = "1.24.0"
 waypost.workspace = true
 waypost-readers.workspace = true
+webpki-roots = "1.0.12"
+x509-parser = "0.18.1"
 zeroize = "1.9.0"
 
 [features]
@@ -83,7 +86,6 @@ test-support = [
     "dep:hpke",
     "dep:p256",
     "dep:rand_core",
-    "dep:rustls",
     "dep:tokio-rustls",
     "dep:tower",
     "axum/http2",
