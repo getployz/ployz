@@ -70,7 +70,7 @@ impl LocalMachine {
                     )
                     .await?;
                 }
-                return self.replay_join(stored, &request).await;
+                return self.replay_join(*stored, &request).await;
             }
         };
         // Read once: the joiner refuses a capsule without the key its approval names, and

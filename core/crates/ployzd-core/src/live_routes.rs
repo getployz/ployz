@@ -14,13 +14,13 @@ use ployz_core::{
     Asked, ContainerId, MachineId, MachineRpcClient, QualifiedService, ReadRoutedCopiesRequest,
     RouteQuestion, RouteToken, Routed, RoutedCopies, op,
 };
-use tokio::{
-    sync::{Notify, watch},
-    time::Instant,
-};
+use tokio::{sync::Notify, time::Instant};
 use tonic::transport::{Channel, Endpoint};
 
+#[cfg(any(test, feature = "test-support"))]
 use crate::ingress::PublishedRoutes;
+#[cfg(any(test, feature = "test-support"))]
+use tokio::sync::watch;
 
 pub(crate) const READ_BOUND: Duration = Duration::from_secs(5);
 const DIAL_BOUND: Duration = Duration::from_secs(2);

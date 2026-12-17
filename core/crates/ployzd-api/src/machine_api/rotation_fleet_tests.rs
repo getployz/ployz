@@ -45,7 +45,10 @@ use ployzd_core::owners::{MachineView, ViewedMachines};
 const SETTLE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Default)]
-struct InventoryGate(Arc<Mutex<Option<(usize, Arc<tokio::sync::Barrier>)>>>);
+struct InventoryGate(Arc<Mutex<Option<HeldRead>>>);
+
+/// Reads left before the held one, and the barrier that holds it.
+type HeldRead = (usize, Arc<tokio::sync::Barrier>);
 
 impl InventoryGate {
     fn hold(&self, read: usize) -> Arc<tokio::sync::Barrier> {

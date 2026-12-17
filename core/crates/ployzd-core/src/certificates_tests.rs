@@ -247,10 +247,6 @@ fn serve_once(status: &'static str, headers: &'static str, body: &'static str) -
     address
 }
 
-fn machine_id(seed: &str) -> MachineId {
-    MachineId::parse(seed.repeat(32)).unwrap()
-}
-
 fn host(name: &str) -> IngressHost {
     IngressHost::parse(name).unwrap()
 }

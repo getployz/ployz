@@ -38,7 +38,7 @@ pub(super) fn check_bootstrap(body: &JoinApproval, peers: &[Machine]) -> Result<
 /// What entering a join found for one Machine.
 pub(crate) enum Entered {
     /// An earlier entry already answered this request; the answer stands.
-    Replayed(super::consumption::JoinReceipt),
+    Replayed(Box<super::consumption::JoinReceipt>),
     /// Nothing is stored for the Machine, so this entry may admit it.
     Fresh(FreshJoin),
 }
@@ -292,7 +292,7 @@ impl LocalMachine {
             return Ok(Entered::Fresh(FreshJoin { machine }));
         };
         if same_entry(&stored)? {
-            Ok(Entered::Replayed(stored))
+            Ok(Entered::Replayed(Box::new(stored)))
         } else {
             Err(Error::JoinConsumed(machine))
         }
