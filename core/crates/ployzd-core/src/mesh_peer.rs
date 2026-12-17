@@ -10,9 +10,10 @@ use futures_util::future::try_join_all;
 use ployz_core::{
     CodecError, ContainerDetails, ContainerId, ContainerObservation, CopyRotation, DockerVolume,
     DockerVolumeName, InspectContainerRequest, InspectVolumeCopyRequest, ListContainersRequest,
-    ListVolumesRequest, MACHINE_API_PORT, MACHINE_RPC_MESSAGE_SIZE_LIMIT, MachineId, MachineName,
-    MachineRpcClient, ManagementAddress, PoolRead, QualifiedService, RequestedServiceSpec,
-    ResolvedServiceSpec, SpecChange, VolumeCopy, VolumeCopyView, compare_specs, op,
+    ListVolumesRequest, MACHINE_API_PORT, MACHINE_RPC_MESSAGE_SIZE_LIMIT, Machine, MachineId,
+    MachineName, MachineRpcClient, ManagementAddress, PoolRead, QualifiedService,
+    RequestedServiceSpec, ResolvedServiceSpec, SpecChange, VolumeCopy, VolumeCopyView,
+    compare_specs, op,
 };
 use tonic::transport::{Channel, Endpoint};
 
@@ -44,8 +45,18 @@ pub(crate) fn proven_copy(view: VolumeCopyView) -> Result<Option<VolumeCopy>, Er
     Ok(view.copy)
 }
 
+/// A lazy client for `owner`'s Machine API on the private mesh. Each caller bounds
+/// its own read and stops it when the record no longer accepts `owner`.
+pub(crate) fn owner_client(
+    owner: &Machine,
+) -> Result<MachineRpcClient<Channel>, tonic::transport::Error> {
+    let address = SocketAddr::new(IpAddr::V6(owner.management_address().0), MACHINE_API_PORT);
+    let channel = Endpoint::from_shared(format!("http://{address}"))?.connect_lazy();
+    Ok(MachineRpcClient::new(channel).max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT))
+}
+
 pub(crate) async fn containers_on(
-    owner: MachineId,
+    owner: &Machine,
     mut client: MachineRpcClient<Channel>,
     request: ListContainersRequest,
 ) -> Result<Vec<ContainerObservation>, PeerError> {
@@ -56,14 +67,14 @@ pub(crate) async fn containers_on(
         .decode_response()?
         .decode::<op::ListContainers>()?
         .containers;
-    if rows.iter().any(|row| row.machine_id != owner) {
+    if !crate::owners::inspection::containers(owner, &rows) {
         return Err(PeerError::Inventory);
     }
     Ok(rows)
 }
 
 pub(crate) async fn volumes_on(
-    owner: MachineId,
+    owner: &Machine,
     mut client: MachineRpcClient<Channel>,
     observed: Option<[u8; 32]>,
 ) -> Result<Vec<DockerVolume>, PeerError> {
@@ -74,10 +85,7 @@ pub(crate) async fn volumes_on(
         .decode_response()?
         .decode::<op::ListVolumes>()?;
     if !inventory.failures.is_empty()
-        || inventory
-            .volumes
-            .iter()
-            .any(|volume| volume.id.machine_id != owner)
+        || !crate::owners::inspection::volumes(owner, &inventory.volumes)
     {
         return Err(PeerError::Inventory);
     }
@@ -99,7 +107,7 @@ impl LocalMachine {
         }
         self.peer_inventory(|owner, client| async move {
             let mut rows = containers_on(
-                owner,
+                &owner,
                 client,
                 ListContainersRequest {
                     namespace: service.map(|service| service.namespace.clone()),
@@ -132,14 +140,14 @@ impl LocalMachine {
                 .decode_response()?
                 .decode::<op::InspectVolumeCopy>()?;
             let copy = proven_copy(view).map_err(|_| PeerError::Inventory)?;
-            Ok(copy.into_iter().map(|copy| (owner, copy)).collect())
+            Ok(copy.into_iter().map(|copy| (owner.id, copy)).collect())
         })
         .await
     }
 
     async fn peer_inventory<T, F>(
         &self,
-        read: impl Fn(MachineId, MachineRpcClient<Channel>) -> F,
+        read: impl Fn(Machine, MachineRpcClient<Channel>) -> F,
     ) -> Result<Vec<T>, Error>
     where
         F: Future<Output = Result<Vec<T>, PeerError>>,
@@ -153,14 +161,10 @@ impl LocalMachine {
         let record = &record;
         let asks = peers.map(|peer| async move {
             self.check_inventory_record(record)?;
-            let address = SocketAddr::new(IpAddr::V6(peer.management_address().0), MACHINE_API_PORT);
-            let channel = Endpoint::from_shared(format!("http://{address}"))
-                .map_err(|_| Error::Unavailable("invalid peer address"))?
-                .connect_lazy();
-            let client = MachineRpcClient::new(channel)
-                .max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT);
+            let client =
+                owner_client(peer).map_err(|_| Error::Unavailable("invalid peer address"))?;
             let result = crate::progress::remote(tokio::time::timeout(
-                INVENTORY_WAIT, read(peer.id, client),
+                INVENTORY_WAIT, read(peer.clone(), client),
             )).await;
             self.check_inventory_record(record)?;
             result.map_err(|_| Error::Unavailable("peer inventory timed out"))?
@@ -319,5 +323,110 @@ mod answer_tests {
         };
         assert_eq!(proven_copy(pool("ONLINE")).unwrap(), None);
         assert!(proven_copy(pool("FAULTED")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod inventory_tests {
+    use super::{PeerError, containers_on};
+    use crate::machine::test_support::ApprovingCluster;
+    use ployz_core::{
+        ContainerAddress, ContainerId, ContainerList, ContainerObservation, Machine,
+        MachineRpcClient, MachineRpcServer, OpaquePayload, ResolvedServiceSpec,
+    };
+    use ployz_testkit::fake_machine::{Fake, FakeMachine, reply};
+    use std::net::Ipv4Addr;
+    use tonic::{Request, Response, Status, transport::Server};
+
+    struct Owner(Vec<ContainerObservation>);
+
+    #[tonic::async_trait]
+    impl FakeMachine for Owner {
+        async fn list_containers(
+            &self,
+            _request: Request<OpaquePayload>,
+        ) -> Result<Response<OpaquePayload>, Status> {
+            reply(ContainerList {
+                containers: self.0.clone(),
+            })
+        }
+    }
+
+    fn row(machine: &Machine, id: u8, address: Ipv4Addr) -> ContainerObservation {
+        let resolved_spec: ResolvedServiceSpec = serde_json::from_value(serde_json::json!({
+            "service_id": "a".repeat(32), "name": "api",
+            "mode": { "mode": "replicated", "replicas": 1 },
+            "container": { "image": "example.test/image", "pull_policy": "missing" },
+        }))
+        .unwrap();
+        ContainerObservation::try_from(ployz_core::ContainerObservationParts {
+            rotation: None,
+            r#gen: None,
+            container_id: ContainerId::parse(format!("{id:x}").repeat(64)).unwrap(),
+            display_name: format!("api-{id}"),
+            created_at_unix_nanos: 0,
+            machine_id: machine.id,
+            namespace: ployz_core::Namespace::parse("app").unwrap(),
+            kind: ployz_core::ContainerKind::ServiceContainer,
+            runtime: ployz_core::ContainerRuntimeObservation::Created,
+            effective_healthcheck: None,
+            resolved_spec,
+            address: Some(ContainerAddress(address)),
+            labels: Default::default(),
+            stopped: false,
+            run: None,
+            log_driver: None,
+            admission: None,
+            replaced_by: None,
+            handed_off: None,
+        })
+        .unwrap()
+    }
+
+    async fn listed(
+        machine: &Machine,
+        rows: Vec<ContainerObservation>,
+    ) -> Result<usize, PeerError> {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let served = tokio::spawn(
+            Server::builder()
+                .add_service(MachineRpcServer::new(Fake(Owner(rows))))
+                .serve_with_incoming(tokio_stream::once(Ok::<_, std::io::Error>(server))),
+        );
+        let mut client = Some(client);
+        let channel = tonic::transport::Endpoint::from_static("http://owner.invalid")
+            .connect_with_connector(tower::service_fn(move |_| {
+                let stream = client.take().map(hyper_util::rt::TokioIo::new);
+                async move { stream.ok_or_else(|| std::io::Error::other("one connection")) }
+            }))
+            .await
+            .unwrap();
+        let answer = containers_on(machine, MachineRpcClient::new(channel), Default::default())
+            .await
+            .map(|rows| rows.len());
+        served.abort();
+        answer
+    }
+
+    #[tokio::test]
+    async fn an_owner_answer_must_be_its_own_distinct_rows_inside_its_subnet() {
+        let machine = ApprovingCluster::new(1).admitting;
+        let mut hosts = machine.subnet.container_hosts();
+        let (first, second) = (hosts.next().unwrap(), hosts.next().unwrap());
+        let healthy = vec![row(&machine, 1, first), row(&machine, 2, second)];
+        assert_eq!(listed(&machine, healthy).await.unwrap(), 2);
+        let other = ApprovingCluster::new(2).admitting;
+        let bad = [
+            vec![row(&other, 1, first)],
+            vec![row(&machine, 1, first), row(&machine, 1, second)],
+            vec![row(&machine, 1, first), row(&machine, 2, first)],
+            vec![row(&machine, 1, Ipv4Addr::new(192, 0, 2, 9))],
+        ];
+        for rows in bad {
+            assert!(matches!(
+                listed(&machine, rows).await,
+                Err(PeerError::Inventory)
+            ));
+        }
     }
 }

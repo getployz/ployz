@@ -1,6 +1,6 @@
 //! Active assignments enriched by the latest pinned, public owner reports.
 
-mod inspection;
+pub(crate) mod inspection;
 mod live;
 mod refresh;
 pub use inspection::matching;

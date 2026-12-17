@@ -53,7 +53,7 @@ pub(super) struct Loaded<T> {
     pub rows: Arc<Vec<T>>,
 }
 
-pub(super) fn containers(machine: &Machine, rows: &[ContainerObservation]) -> bool {
+pub(crate) fn containers(machine: &Machine, rows: &[ContainerObservation]) -> bool {
     let mut ids = BTreeSet::new();
     let mut addresses = BTreeSet::new();
     rows.iter().all(|row| {
@@ -66,7 +66,7 @@ pub(super) fn containers(machine: &Machine, rows: &[ContainerObservation]) -> bo
     })
 }
 
-pub(super) fn volumes(machine: &Machine, rows: &[DockerVolume]) -> bool {
+pub(crate) fn volumes(machine: &Machine, rows: &[DockerVolume]) -> bool {
     let mut names = BTreeSet::new();
     rows.iter().all(|row| {
         row.id.machine_id == machine.id

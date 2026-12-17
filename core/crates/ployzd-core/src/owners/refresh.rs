@@ -6,13 +6,12 @@ use std::{
 
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use ployz_core::{
-    ContainerObservation, DockerVolume, ListContainersRequest, MACHINE_API_PORT,
-    MACHINE_RPC_MESSAGE_SIZE_LIMIT, Machine, MachineId, MachineRpcClient, authority::Member,
+    ContainerObservation, DockerVolume, ListContainersRequest, MACHINE_API_PORT, Machine,
+    MachineId, authority::Member,
 };
 use ployz_decide::owner::{self, Read};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
-use tonic::transport::Endpoint;
 
 use super::{
     MachinesSnapshot, ViewedMachines,
@@ -197,17 +196,12 @@ impl Request {
     }
 
     async fn fetch(&self, entry: MachineId, scans: &watch::Receiver<Scans>) -> Scans {
-        let id = self.machine.id;
-        if id == entry {
+        if self.machine.id == entry {
             return scans.borrow().clone();
         }
-        let address = self.machine.management_address().0;
-        let Ok(endpoint) = Endpoint::from_shared(format!("http://[{address}]:{MACHINE_API_PORT}"))
-        else {
+        let Ok(client) = mesh_peer::owner_client(&self.machine) else {
             return Scans::default();
         };
-        let client = MachineRpcClient::new(endpoint.connect_lazy())
-            .max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT);
         let (containers, volumes) = tokio::join!(
             async {
                 let observed = self.containers.as_ref()?.stamp;
@@ -215,14 +209,14 @@ impl Request {
                     observed: Some(observed),
                     ..Default::default()
                 };
-                mesh_peer::containers_on(id, client.clone(), request)
+                mesh_peer::containers_on(&self.machine, client.clone(), request)
                     .await
                     .ok()
                     .map(Arc::new)
             },
             async {
                 let observed = self.volumes.as_ref()?.stamp;
-                mesh_peer::volumes_on(id, client.clone(), Some(observed))
+                mesh_peer::volumes_on(&self.machine, client.clone(), Some(observed))
                     .await
                     .ok()
                     .map(Arc::new)
