@@ -1,10 +1,9 @@
 import "@tanstack/react-start/server-only";
-import type { BatchCommand, ConfigCommand, EnvironmentRef, FailoverChoice, FailoverTermsQuery, MachineId, PlacedMirror, RestoreStaged, ServerRef, Signed, SnapshotsAnswer } from "@ployz/sdk";
+import type { BatchCommand, ConfigCommand, EnvironmentRef, MachineId, PlacedMirror, ServerRef, Signed, SnapshotsAnswer } from "@ployz/sdk";
 import { Effect, Option, Schedule, Schema } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { callStore, readStore } from "#/modules/config-store/config-store.server";
 import { mountPath, volumeNodePath } from "#/modules/config-store/setting-paths";
-import { cloudStore, deployDialOf, storeTry } from "#/modules/config-store/store-sdk.server";
 import type { Actor } from "#/modules/identity/actor";
 import { refusalWords } from "#/modules/machines/server-web-traffic.server";
 import { type Access, requireAccess } from "#/modules/organization/access.server";
@@ -16,8 +15,7 @@ import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
 import { AppConfig } from "#/server/config.server";
 import { NotFound, Validation } from "#/server/public-error";
 import type { RestoreTerms } from "./restore";
-import type { EnvironmentPlaces, FailoverChoices, VolumeSnapshots } from "./volumes";
-import { handoffName } from "./places";
+import type { EnvironmentPlaces, VolumeSnapshots } from "./volumes";
 
 const verifying = Effect.gen(function* () {
   if (!import.meta.env.DEV || !(yield* AppConfig).verify.runtime) return null;
@@ -110,86 +108,6 @@ export const readSnapshots = Effect.fn("Volumes.snapshots")(function* (
     Effect.catch((error) => Effect.succeed<VolumeSnapshots>({ kind: "unread", message: refusalWords(error) })),
   );
 }, Effect.scoped);
-
-export const readFailoverChoices = Effect.fn("Volumes.failoverChoices")(function* (
-  actor: Actor,
-  input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly volumeId: string },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:read");
-  const volume = yield* volumeNamed(organization.id, input.environment, input.volumeId);
-  const verify = yield* verifying;
-  if (verify !== null) return { kind: "read", choices: verify.fixture.verifyFailoverChoices(verify.scenario, volume.dockerVolume) } satisfies FailoverChoices;
-  const session = yield* connected(organization.id);
-  if (session === null) return { kind: "unread", message: SERVERS_UNANSWERED_MESSAGE } satisfies FailoverChoices;
-  const query = volume.movedFrom === null
-    ? { name: volume.name, docker_volume: volume.dockerVolume }
-    : { name: volume.name, docker_volume: volume.dockerVolume, moved_from: volume.movedFrom };
-  return yield* session.failoverChoices(query).pipe(
-    Effect.map((choices): FailoverChoices => ({ kind: "read", choices })),
-    Effect.catch((error) => Effect.succeed<FailoverChoices>({ kind: "unread", message: refusalWords(error) })),
-  );
-}, Effect.scoped);
-
-const parsed = <T>(text: string) => Effect.try({
-  // SAFETY: Cloud only carries these to the Engine, which reads and checks them itself.
-  try: () => JSON.parse(text) as T,
-  catch: () => refuse("That request didn't read. Try again."),
-});
-
-export const readFailoverTerms = Effect.fn("Volumes.failoverTerms")(function* (
-  actor: Actor,
-  input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly volumeId: string; readonly service: string; readonly choice: string; readonly staged: string },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
-  yield* volumeNamed(organization.id, input.environment, input.volumeId);
-  const query: FailoverTermsQuery = {
-    environment: input.environment, service: input.service,
-    choice: yield* parsed<FailoverChoice>(input.choice), staged: yield* parsed<RestoreStaged>(input.staged),
-  };
-  const verify = yield* verifying;
-  if (verify !== null) return verify.fixture.verifyFailoverTerms(query, yield* verify.cluster(organization.id));
-  const { connections, expect } = yield* deployDialOf(organization.id);
-  if (connections.length === 0) return yield* refuse(SERVERS_UNANSWERED_MESSAGE);
-  const store = yield* cloudStore;
-  return yield* storeTry(() => store.failoverTerms(organization.id, query, connections, expect)).pipe(
-    Effect.catch((refusal) => Effect.fail(refuse(refusal.message))));
-});
-
-export const readStartAnywayTerms = Effect.fn("Volumes.startAnywayTerms")(function* (
-  actor: Actor,
-  input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly volumeId: string; readonly server: MachineId },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:read");
-  const { volumes } = yield* managedVolumes(organization.id, input.environment);
-  const listings = (yield* storeVolumes(organization.id, input.environment)).volumes;
-  const volume = volumes.find((candidate) => candidate.id === input.volumeId);
-  if (volume === undefined) return yield* new NotFound({ message: "That volume isn't deployed as a Managed volume.", userFacing: true });
-  const given = [...new Set([volume, ...volumes.filter((other) => other.services.some((service) => volume.services.includes(service)))]
-    .map((other) => handoffName(other, listings)))];
-  const verify = yield* verifying;
-  if (verify !== null) return verify.fixture.verifyStartAnywayTerms(input.server, given, yield* verify.cluster(organization.id));
-  return yield* withSession(organization.id, (session) => session.startAnywayTerms(input.server, given));
-});
-
-export const confirmStart = Effect.fn("Volumes.confirmStart")(function* (
-  actor: Actor,
-  input: { readonly organizationSlug: string; readonly approval: Signed },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
-  if ((yield* verifying) !== null) return { number: 0 };
-  return yield* withSession(organization.id, (session) => session.confirmStart(input.approval));
-});
-
-export const recordStart = Effect.fn("Volumes.recordStart")(function* (
-  actor: Actor,
-  input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly approval: Signed; readonly failover: boolean },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
-  const command: ConfigCommand = { command: input.failover ? "record_failover" : "record_start_anyway", environment: input.environment, step: input.approval };
-  const written = yield* callStore(organization.id, null, { operation: "write", command });
-  if (!written.ok) return yield* refuse(written.refusal.message);
-  return { written: written.value.written };
-});
 
 export const retireOldCopy = Effect.fn("Volumes.retire")(function* (
   actor: Actor,

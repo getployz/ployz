@@ -9,10 +9,7 @@ import type {
   WrapRecoveryCopyRequest,
   WrapRecoveryCopyResponse,
   AccessChanged,
-  ConfirmationTerms,
   MachineId,
-  ConfirmedStart,
-  FailoverChoice,
   Retired,
   KeyTrustAnswer,
   SessionEndAnswer,
@@ -169,9 +166,6 @@ export interface PloyzSession {
   readonly volumePlaces: (volumes: readonly PlacesQuery[]) => Effect.Effect<Places[], PloyzSdkError>;
   readonly addMirror: (volume: PlacesQuery, to: MachineTarget) => Effect.Effect<MirrorAdded, PloyzSdkError>;
   readonly removeMirror: (volume: PlacesQuery, server: MachineTarget, approval: Signed) => Effect.Effect<MirrorRemoved, PloyzSdkError>;
-  readonly failoverChoices: (volume: PlacesQuery) => Effect.Effect<FailoverChoice[], PloyzSdkError>;
-  readonly startAnywayTerms: (server: MachineId, volumes: string[]) => Effect.Effect<ConfirmationTerms, PloyzSdkError>;
-  readonly confirmStart: (step: Signed) => Effect.Effect<ConfirmedStart, PloyzSdkError>;
   readonly retire: (step: Signed) => Effect.Effect<Retired, PloyzSdkError>;
   readonly trustKey: (step: Signed) => Effect.Effect<KeyTrustAnswer[], PloyzSdkError>;
   readonly removeKey: (step: Signed, machine: MachineId) => Effect.Effect<KeyTrustAnswer, PloyzSdkError>;
@@ -482,9 +476,6 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     volumePlaces: (volumes) => sdkPromise("volume places", () => client.volumePlaces(volumes)),
     addMirror: (volume, to) => sdkPromise("add mirror", () => client.addMirror(volume, to)),
     removeMirror: (volume, server, approval) => sdkPromise("remove mirror", () => client.removeMirror(volume, server, approval)),
-    failoverChoices: (volume) => sdkPromise("failover choices", () => client.failoverChoices(volume)),
-    startAnywayTerms: (server, volumes) => sdkPromise("start anyway terms", () => client.startAnywayTerms({ server, volumes })),
-    confirmStart: (step) => sdkPromise("confirm start", () => client.confirmStart(step)),
     retire: (step) => sdkPromise("retire", () => client.retire(step)),
     trustKey: (step) => sdkPromise("trust key", () => client.trustKey(step)),
     removeKey: (step, machine) => sdkPromise("remove key", () => client.removeKey(step, machine)),
