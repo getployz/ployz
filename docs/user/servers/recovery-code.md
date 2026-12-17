@@ -174,8 +174,10 @@ copy. Even an organization with no sealed values can have a database backup that
    Forgetting a server doesn't stop its containers. Keep old writers stopped before
    putting a replacement database in service.
 3. Run the command on your computer. It includes `--abandon-sealing-key` and the
-   **public** key to give up. Run the line it prints on a new server. Save the new
-   recovery code. Using `--reset` alone still asks you to recover the old key.
+   **public** key to give up. Run the line it prints at the new server's terminal.
+   If the server has used its first key, [confirm the device key](add-a-server.md#the-key-on-an-install-line)
+   with `sudo ployz key add` at that terminal, then run the line again.
+   Save the new recovery code. Using `--reset` alone still asks you to recover the old key.
 4. Set the listed values again and make new recovery copies. If the CLI refuses
    to seal because it remembers the old key, [pin the new server’s key](manage-servers.md#pin-your-clusters-key)
    with `ployz device pin --connect ssh://root@203.0.113.10`, using your server's address.
