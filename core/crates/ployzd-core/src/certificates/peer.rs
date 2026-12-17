@@ -124,8 +124,8 @@ fn shared(
         && serving.eligible.contains(&peer)
         && serving.wanted.contains(host)
         && record
-            .certificate_policy_revision(host)
-            .is_ok_and(|revision| revision == offer.generation)
+            .certificate_policy(host)
+            .is_ok_and(|policy| policy.revision == offer.generation)
 }
 
 fn serves(

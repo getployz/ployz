@@ -16,8 +16,7 @@ pub use ployzd_volplugin::{
 pub mod docker_image;
 
 pub mod backoff;
-#[cfg(test)]
-mod certificates;
+pub mod certificates;
 pub mod diag;
 pub mod dns;
 pub mod docker;
