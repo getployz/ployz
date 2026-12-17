@@ -271,6 +271,37 @@ pub(super) async fn install_binaries(
 pub(super) async fn installed_release(
     paths: &InstallPaths,
 ) -> Result<Option<MachineVersion>, Error> {
+    let version = reported_release(paths).await?;
+    if let Some(version) = &version {
+        check_version(version)?;
+    }
+    Ok(version)
+}
+
+/// The installed release `ployzd install` builds on. An earlier line's installer can replace
+/// this line's daemon, and that daemon can't read this line's record. A record that `check_data_dir`
+/// read proves the Server is on this line, so the install replaces such a daemon as if none were
+/// installed.
+pub(super) async fn release_to_replace(
+    paths: &InstallPaths,
+    record_on_this_line: bool,
+) -> Result<Option<MachineVersion>, Error> {
+    let Some(version) = reported_release(paths).await? else {
+        return Ok(None);
+    };
+    let current = MachineVersion::parse(env!("CARGO_PKG_VERSION"))
+        .expect("the workspace version is a release version");
+    if record_on_this_line && !version.on_current_line() && version < current {
+        println!(
+            "Replacing ployzd {version}, which an earlier release line installed over this Server"
+        );
+        return Ok(None);
+    }
+    check_version(&version)?;
+    Ok(Some(version))
+}
+
+async fn reported_release(paths: &InstallPaths) -> Result<Option<MachineVersion>, Error> {
     let path = paths.daemon();
     if !path.is_file() {
         return Ok(None);
@@ -287,10 +318,9 @@ pub(super) async fn installed_release(
             output.status
         )));
     }
-    let version = MachineVersion::parse(String::from_utf8_lossy(&output.stdout).trim())
-        .map_err(|_| Error::Verification("installed daemon reported an invalid version".into()))?;
-    check_version(&version)?;
-    Ok(Some(version))
+    MachineVersion::parse(String::from_utf8_lossy(&output.stdout).trim())
+        .map(Some)
+        .map_err(|_| Error::Verification("installed daemon reported an invalid version".into()))
 }
 
 async fn release_checksum(

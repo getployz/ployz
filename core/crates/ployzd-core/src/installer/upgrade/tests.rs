@@ -529,17 +529,26 @@ async fn run_worker_case(root: &Path, case: &str) {
             mode: super::super::InstallMode::InstallationOnly,
         };
         let receipt = fs::read(data.join(RECEIPT_FILE)).unwrap();
-        let install = super::super::install_at(&source, request, paths.clone()).await;
+        // `ployzd install` replaces an earlier line's daemon over this line's record
+        // (installer::tests); an Upgrade never does.
+        let install = if case == "other-line" {
+            None
+        } else {
+            Some(super::super::install_at(&source, request, paths.clone()).await)
+        };
         let worker = work(&source, &paths, attempt_id).await;
         if case == "incompatible" {
-            assert!(matches!(install, Err(InstallError::MachineState(_))));
+            assert!(matches!(install, Some(Err(InstallError::MachineState(_)))));
             assert!(matches!(worker, Err(Error::MachineState(_))));
             assert!(matches!(
                 super::super::prepare::prepare_at(&paths, true, async || Ok(())).await,
                 Err(InstallError::MachineState(_))
             ));
         } else {
-            assert!(matches!(install, Err(InstallError::ReleaseSelection(_))));
+            assert!(matches!(
+                install,
+                None | Some(Err(InstallError::ReleaseSelection(_)))
+            ));
             assert!(matches!(
                 worker,
                 Err(Error::Resolve(InstallError::ReleaseSelection(_)))

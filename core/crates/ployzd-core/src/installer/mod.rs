@@ -40,7 +40,7 @@ use self::{
         activate_units, create_user_and_directories, install_docker, install_prerequisites,
         install_units, verify_docker, verify_running_daemon, verify_software_prerequisites,
     },
-    release::{ReleaseSource, install_binaries, installed_release, resolve_release},
+    release::{ReleaseSource, install_binaries, release_to_replace, resolve_release},
     storage::prepare_storage,
 };
 
@@ -315,8 +315,8 @@ async fn install_at(
     release::check_request(&request.release)?;
     let admission = mutation::MutationGate::new(paths.layout.run_dir(), paths.layout.data_dir());
     let lock = admission.try_installation().map_err(map_admission_error)?;
-    crate::machine::LocalMachineStore::check_data_dir(paths.layout.data_dir())?;
-    let installed = installed_release(&paths).await?;
+    let record = crate::machine::LocalMachineStore::check_data_dir(paths.layout.data_dir())?;
+    let installed = release_to_replace(&paths, record.is_some()).await?;
     upgrade::reconcile_for_install(&admission, paths.layout.data_dir())
         .await
         .map_err(map_upgrade_reconciliation)?;
@@ -695,6 +695,11 @@ mod tests {
             "rejected-executable",
             "hung-executable",
             "busy",
+            "earlier-line-over-record",
+            "earlier-line-alone",
+            "earlier-line-record",
+            "earlier-line-request",
+            "later-line-over-record",
         ] {
             let fixture = fixture(case);
             create_installation_fixture(fixture.path(), case);
@@ -788,8 +793,24 @@ mod tests {
         let existing = match case {
             "success" | "install-only" | "installed-units" | "failed-units" => None,
             "same-target" => Some(write_existing_daemon(&paths, "1.2.3")),
+            "later-line-over-record" => Some(write_existing_daemon(&paths, "2.0.0")),
+            case if case.starts_with("earlier-line") => {
+                Some(write_existing_daemon(&paths, "0.4.0"))
+            }
             _ => Some(write_existing_daemon(&paths, "1.2.2")),
         };
+        // An earlier line's installer replaced the daemon and left this line's record alone.
+        let record_file = paths.layout.data_dir().join("machine.json");
+        if case != "earlier-line-alone" && case.contains("-line-") {
+            drop(crate::machine::LocalMachineStore::open(paths.layout.data_dir()).unwrap());
+        }
+        if case == "earlier-line-record" {
+            let earlier = fs::read_to_string(&record_file)
+                .unwrap()
+                .replacen("body_v1", "body", 1);
+            fs::write(&record_file, earlier).unwrap();
+        }
+        let record = fs::read(&record_file).ok();
         if case == "install-only" {
             fs::remove_file(root.join("commands/dockerd")).unwrap();
         }
@@ -800,8 +821,13 @@ mod tests {
             fs::create_dir_all(&paths.systemd_dir).unwrap();
         }
 
+        let requested = if case == "earlier-line-request" {
+            "0.4.1"
+        } else {
+            "1.2.3"
+        };
         let request = InstallRequest {
-            release: MachineRelease::Exact(MachineVersion::parse("1.2.3").unwrap()),
+            release: MachineRelease::Exact(MachineVersion::parse(requested).unwrap()),
             mode: InstallMode::InstallationOnly,
         };
         let source = ReleaseSource::Local(root.join("release"));
@@ -864,6 +890,24 @@ mod tests {
                 assert!(!paths.bin_dir.join("ployzd.previous").exists());
             }
             "busy" => assert!(matches!(result, Err(Error::Busy))),
+            "earlier-line-over-record" => {
+                assert_eq!(result.unwrap().target, "1.2.3");
+                assert_eq!(
+                    fs::read(paths.daemon()).unwrap(),
+                    fs::read(root.join("payload/ployzd")).unwrap()
+                );
+                assert_eq!(fs::read(&record_file).ok(), record);
+                return;
+            }
+            "earlier-line-alone" | "earlier-line-request" | "later-line-over-record" => {
+                assert!(
+                    matches!(result, Err(Error::ReleaseSelection(ref message)) if message.contains("another release line")),
+                    "{case}: {result:?}"
+                );
+            }
+            "earlier-line-record" => {
+                assert!(matches!(result, Err(Error::MachineState(_))), "{result:?}")
+            }
             "missing-tar" => assert!(matches!(
                 result,
                 Err(Error::Command { stage, message })
@@ -910,6 +954,10 @@ mod tests {
         }
         if let Some(existing) = existing {
             assert_eq!(fs::read(paths.bin_dir.join("ployzd")).unwrap(), existing);
+        }
+        assert_eq!(fs::read(&record_file).ok(), record);
+        if case.contains("-line-") {
+            assert!(!paths.systemd_dir.exists());
         }
     }
 
