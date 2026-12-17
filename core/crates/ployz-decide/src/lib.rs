@@ -33,6 +33,7 @@ pub mod rule_mark;
 pub mod sealing_recovery;
 pub mod service_floor;
 pub mod session_version;
+pub mod settings;
 pub mod snapshots;
 pub mod standing;
 pub mod volume_admit;

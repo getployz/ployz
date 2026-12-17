@@ -72,6 +72,8 @@ mod service_path;
 #[cfg(test)]
 mod session_version;
 #[cfg(test)]
+mod settings;
+#[cfg(test)]
 mod sign_in_store;
 #[cfg(test)]
 mod stop_first_restore;

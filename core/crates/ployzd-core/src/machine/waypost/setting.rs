@@ -11,6 +11,8 @@ use ployz_core::{
         bucket::{self, BucketFacts},
     },
 };
+pub(in crate::machine) use ployz_decide::settings::Admission;
+use ployz_decide::settings::{self, Change};
 use serde::{Deserialize, Serialize};
 
 use super::directory::{Directory, Fact, Id, binding, invalid};
@@ -110,12 +112,29 @@ pub(crate) struct CertificatePolicy {
 #[error("Servers hold conflicting changes to the Cluster's {0}. Set it again to settle them.")]
 pub struct SettingConflict(pub &'static str);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::machine) enum Admission {
-    Accept,
-    /// A replaced change is not held yet.
-    Wait,
-    Refuse,
+impl Change for Setting {
+    type Id = Id;
+    type Value = Value;
+
+    fn after(&self) -> &BTreeSet<Id> {
+        &self.after
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn value(&self) -> &Value {
+        &self.value
+    }
+
+    fn same_subject(&self, other: &Self) -> bool {
+        self.value.subject() == other.value.subject()
+    }
+
+    fn clears(&self) -> bool {
+        self.value.clears()
+    }
 }
 
 impl Setting {
@@ -176,7 +195,7 @@ fn setting<'d>(history: &'d Directory, id: &Id) -> Option<&'d Setting> {
     }
 }
 
-fn settings(history: &Directory) -> impl Iterator<Item = (&Id, &Setting)> {
+fn settings(history: &Directory) -> impl Iterator<Item = (&Id, &Setting)> + Clone {
     history
         .index
         .keys()
@@ -184,22 +203,14 @@ fn settings(history: &Directory) -> impl Iterator<Item = (&Id, &Setting)> {
 }
 
 fn heads<'d>(history: &'d Directory, subject: Subject<'_>) -> Vec<(&'d Id, &'d Setting)> {
-    let replaced: BTreeSet<&Id> = settings(history).flat_map(|(_, s)| &s.after).collect();
-    settings(history)
-        .filter(|(id, s)| s.value.subject() == subject && !replaced.contains(id))
-        .collect()
+    settings::heads(settings(history), |s| s.value.subject() == subject)
 }
 
 fn one<'d>(
     heads: &[(&Id, &'d Setting)],
     what: &'static str,
 ) -> Result<Option<&'d Value>, SettingConflict> {
-    let mut values = heads.iter().map(|(_, s)| &s.value);
-    let first = values.next();
-    if values.any(|value| Some(value) != first) {
-        return Err(SettingConflict(what));
-    }
-    Ok(first)
+    settings::settled(heads).map_err(|settings::Conflict| SettingConflict(what))
 }
 
 impl Directory {
@@ -247,19 +258,13 @@ impl LocalMachineRecord {
                 .iter()
                 .any(|f| matches!(f, Fact::Deny(d) if d.matches(&item.author)))
         };
-        if !active && !(item.value.clears() && departed()) {
-            return Admission::Refuse;
+        let priors = item.after.iter().map(|id| setting(history, id));
+        let admission = settings::admit(item, active, departed, priors.clone());
+        if admission != Admission::Accept {
+            return admission;
         }
-        let mut generation = 0;
         let mut floor = 0;
-        for id in &item.after {
-            let Some(prior) = setting(history, id) else {
-                return Admission::Wait;
-            };
-            if prior.value.subject() != item.value.subject() {
-                return Admission::Refuse;
-            }
-            generation = generation.max(prior.generation);
+        for prior in priors.flatten() {
             if let (Value::Bucket(approval), Some(cluster)) =
                 (&prior.value, self.membership_cluster)
             {
@@ -268,9 +273,6 @@ impl LocalMachineRecord {
                 };
                 floor = floor.max(held.record.generation);
             }
-        }
-        if generation.checked_add(1) != Some(item.generation) {
-            return Admission::Refuse;
         }
         let valid = match &item.value {
             Value::Doors(Some(doors)) => doors.is_known(),
