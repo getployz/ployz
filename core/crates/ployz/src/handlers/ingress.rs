@@ -545,7 +545,6 @@ mod tests {
                 sealed_token: None,
             },
             declared: None,
-            declaration: crate::ingress::Declaration::Entry,
             open: std::collections::BTreeMap::new(),
             listed: ployz_core::PartialResult {
                 successes: Vec::new(),

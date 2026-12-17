@@ -7,11 +7,10 @@ use ployz_core::error_chain;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::{
-    Claim, ContainerId, ContainerObservation, ContainerRuntimeObservation, DescribeContractRequest,
-    DoorChange, DoorOutcome, EnvironmentValues, HeldDoor, IngressDoor, IngressDoors,
-    IngressDoorsFailure, IngressDoorsSet, IngressStage, ListedProjection, Machine, MachineFailure,
-    MachineId, MachineName, MachineObservation, MachineTarget, PartialResult, PlatformPurpose,
-    QualifiedService, RpcError, RpcErrorCode, SET_CLUSTER_DOORS_CAPABILITY,
+    ContainerId, ContainerObservation, ContainerRuntimeObservation, DoorChange, DoorOutcome,
+    EnvironmentValues, HeldDoor, IngressDoor, IngressDoors, IngressDoorsFailure, IngressDoorsSet,
+    IngressStage, ListedProjection, Machine, MachineFailure, MachineId, MachineName,
+    MachineObservation, PartialResult, PlatformPurpose, QualifiedService, RpcError, RpcErrorCode,
     SET_INGRESS_DOORS_CAPABILITY, SET_INGRESS_TUNNEL_CAPABILITY, SealingPublicKey, ServiceId,
     ServiceObservation, SetClusterDoorsRequest, cluster_sealing_key, derive_services, op,
     seal_platform,
@@ -146,27 +145,6 @@ pub fn proxy_service(services: &[ServiceObservation]) -> ServiceId {
 /// What one Server's daemon answered, or why it wasn't asked to the end.
 type Answer = crate::deploy::Answer<IngressDoorsSet>;
 
-/// A Server that accepts SetClusterDoors on its own connection.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Declarer {
-    pub machine: MachineId,
-    pub server: MachineName,
-}
-
-/// Where the command declares the Cluster's Doors.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Declaration {
-    /// The entry Machine serves SetClusterDoors.
-    Entry,
-    /// The entry predates it, and these Servers, each online and not leaving, serve it.
-    /// A rolling upgrade has the entry and its peers on different versions, and the
-    /// declaration still has to land in the Cluster's one key.
-    Through(Vec<Declarer>),
-    /// No Server that could be asked serves it, so a command sets each Server's Doors as
-    /// it did before the declaration existed.
-    Unsupported,
-}
-
 /// The Servers' Ingress Proxies observed in full, with every Server that should run one.
 pub struct Doors {
     pub machines: Vec<DoorMachine>,
@@ -176,8 +154,6 @@ pub struct Doors {
     pub cluster: ClusterDoors,
     /// The Doors the Cluster declares, as the entry Machine's replica holds them.
     pub declared: Option<IngressDoors>,
-    /// Who declares Doors for the Cluster.
-    pub declaration: Declaration,
     /// What each Server holds open now, by Server; one that listed nothing is absent.
     pub open: BTreeMap<MachineId, IngressDoors>,
     /// The listing the rest derives from, with the Servers that didn't answer it.
@@ -279,7 +255,6 @@ pub async fn observe_doors(client: &mut Client) -> Result<Doors, Failure> {
         .as_ref()
         .and_then(|snapshot| snapshot.doors.clone());
     let machines = list.machines;
-    let declaration = declaration_of(client, &machines).await?;
     let live = client
         .live_services_from(&machines, EnvironmentValues::Redacted)
         .await?;
@@ -306,105 +281,33 @@ pub async fn observe_doors(client: &mut Client) -> Result<Doors, Failure> {
         proxy: proxy_service(&services),
         cluster: cluster_doors(declared.clone(), &services),
         declared,
-        declaration,
         open: machine_doors(&services),
         listed: live.containers,
         sealing,
     })
 }
 
-/// Where the Cluster's Doors are declared: the entry when it serves SetClusterDoors, else
-/// the Servers that advertise it and can be asked. An entry that can't be asked fails the
-/// command: reading it as unsupported would set Doors the declaration then disagrees with.
-async fn declaration_of(
-    client: &mut Client,
-    machines: &[MachineObservation],
-) -> Result<Declaration, Failure> {
-    let contract = client
-        .call::<op::DescribeContract>(DescribeContractRequest {}, Call::read())
-        .await?;
-    if contract.supports(SET_CLUSTER_DOORS_CAPABILITY) {
-        return Ok(Declaration::Entry);
-    }
-    let declarers = declarers_of(machines);
-    Ok(if declarers.is_empty() {
-        Declaration::Unsupported
-    } else {
-        Declaration::Through(declarers)
-    })
-}
-
-/// The Servers that advertise SetClusterDoors and can be asked: online, and not leaving,
-/// since a leaving or silent Server's advertisement is no route.
-fn declarers_of(machines: &[MachineObservation]) -> Vec<Declarer> {
-    machines
-        .iter()
-        .filter(|observation| {
-            observation.can_be_asked()
-                && observation
-                    .machine
-                    .runtime
-                    .claim(SET_CLUSTER_DOORS_CAPABILITY)
-                    == Claim::Advertises
-        })
-        .map(|observation| Declarer {
-            machine: observation.machine.id,
-            server: observation.machine.name.clone(),
-        })
-        .collect()
-}
-
-/// Declare `doors` as the Cluster's Doors, so a joiner, a restart and every reader follow
-/// them. It writes even when the entry already shows them, since another operator's
-/// declaration may not have reached it yet. An entry that can't keep a declaration hands
-/// it to a Server that can, through the route the Doors themselves take. Nothing is
-/// written when no Server can.
+/// Declare `doors` as the Cluster's Doors on the entry, so a joiner, a restart and every
+/// reader follow them. It writes even when the entry already shows them, since another
+/// operator's declaration may not have reached it yet. Every 1.x Server serves
+/// SetClusterDoors, so an entry that refuses it or can't be reached fails the command and
+/// no Server's Doors change: setting Doors the Cluster doesn't declare would have a joiner
+/// and a restart undo them, and another Server is never asked in the entry's place.
 ///
 /// # Errors
 ///
-/// Fails when the Server asked refuses or can't be reached. A reply lost after the Server
+/// Fails when the entry refuses or can't be reached. A reply lost after the entry
 /// committed leaves the Doors declared with no Server switched, which a rerun converges.
-async fn declare(client: &Client, observed: &Doors, doors: &IngressDoors) -> Result<(), Failure> {
-    let request = || SetClusterDoorsRequest {
-        doors: doors.clone(),
-    };
-    match &observed.declaration {
-        Declaration::Unsupported => {
-            crate::ui::warn(
-                "No Server can keep the Cluster's Doors, so each Server's Doors are set without \
-                 declaring them. Upgrade a Server to have a joiner and a restart follow them.",
-            );
-            Ok(())
-        }
-        Declaration::Entry => {
-            client
-                .call_shared::<op::SetClusterDoors>(request(), Call::once())
-                .await?;
-            Ok(())
-        }
-        Declaration::Through(declarers) => {
-            let mut last = None;
-            for declarer in declarers {
-                match client
-                    .call_shared::<op::SetClusterDoors>(
-                        request(),
-                        Call::once().to(&MachineTarget::from(&declarer.machine)),
-                    )
-                    .await
-                {
-                    Ok(_) => return Ok(()),
-                    Err(error) => last = Some(error),
-                }
-            }
-            let error = last.expect("a Through declaration names a Server");
-            Err(Failure::caused(
-                RpcErrorCode::Unavailable,
-                "No Server confirmed the Cluster's Doors, so none were switched. Run the command \
-                 again, or upgrade the Server you connect through.",
-                error,
-            ))
-        }
-    }
+async fn declare(client: &Client, doors: &IngressDoors) -> Result<(), Failure> {
+    client
+        .call_shared::<op::SetClusterDoors>(
+            SetClusterDoorsRequest {
+                doors: doors.clone(),
+            },
+            Call::once(),
+        )
+        .await?;
+    Ok(())
 }
 
 /// Ask each of `machines` to set `doors` for `proxy`, `at_once` at a time, in order.
@@ -549,10 +452,7 @@ fn split_predating(
 
 /// Declare the Cluster closed when it declares nothing yet, as a Cluster founded closed
 /// starts. A Cluster that already declares Doors keeps them, so a rerun of the founding
-/// follows what the operator set since. An entry that can't keep a declaration declares
-/// through an online Server that can, and nothing when none can. Through such an entry the
-/// snapshot carries no declaration, so a Cluster that already declares Doors is declared
-/// closed again.
+/// follows what the operator set since.
 ///
 /// # Errors
 ///
@@ -560,7 +460,7 @@ fn split_predating(
 pub async fn declare_founding_closed(client: &mut Client) -> Result<(), Failure> {
     let observed = observe_doors(client).await?;
     if observed.declared.is_none() {
-        declare(client, &observed, &IngressDoors::closed()).await?;
+        declare(client, &IngressDoors::closed()).await?;
     }
     Ok(())
 }
@@ -625,15 +525,15 @@ pub struct DoorsChanged {
 ///
 /// # Errors
 ///
-/// Fails when observation fails. A Server's own refusal or Docker failure is one of the
-/// result's failures, never an error.
+/// Fails when the declaration fails, as [`declare`], before any Server is asked. A
+/// Server's own refusal or Docker failure is one of the result's failures, never an error.
 pub async fn use_doors(
     client: &mut Client,
     observed: Doors,
     doors: ClusterDoors,
     cancel: &CancellationToken,
 ) -> Result<DoorsChanged, Failure> {
-    declare(client, &observed, &doors.doors).await?;
+    declare(client, &doors.doors).await?;
     let mut machines = observed.machines;
     let mut failures = Vec::new();
     machines.retain(|machine| match machine.refusal(&doors.doors) {
