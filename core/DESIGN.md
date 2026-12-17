@@ -29,6 +29,13 @@ major 2. Each line serves only its own service, including bidirectional streams.
 Requests and responses with an envelope must also carry that line's major.
 Cloud enrollment uses identity protocol 2. Cloud rejects other protocol
 versions with HTTP 426 before claiming a token.
+The trial runs against a separate Cloud deployment. A shared origin is unsafe
+to assume because ordinary Cloud operations have no enrollment handshake.
+Give each line its own bucket credentials. The preview checks the key copy's
+line and derives separate keys for records, manifests and chunks. It also checks
+the Machine Pool's line before import or use. A 0.x installer predates these
+checks. A verified 1.x Machine record lets an operator repair an older daemon
+installed over that record without opening a migration path for 0.x data.
 A staged management key can first activate on a method the entry knows.
 Bidirectional streams have no envelope. The service path identifies their
 protocol. Capability names, the management proof, port forwarding and Build

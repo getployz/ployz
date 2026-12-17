@@ -44,8 +44,14 @@ that missed a bucket change, needs approval from a device it still trusts.
 Approve the current bucket again on a trusted device. A server that learns
 of a newer destination stops sending backups to the old one.
 
-If Ployz finds another installation's backups or recovery key in the bucket,
-it leaves them untouched. Choose an empty bucket for the new installation.
+Use a separate, empty bucket and separate credentials for the private 1.0
+preview. The preview leaves another installation's backup record and recovery
+key untouched. It can't adopt a 0.x bucket or restore its backups. Keep the
+0.x bucket and its recovery code for use with 0.x.
+
+Never give a 0.x cluster access to the preview's bucket. An older server can
+replace its backup record and recovery key, leaving you unable to recover
+the backups even if the data files are still there.
 
 ## What gets backed up
 

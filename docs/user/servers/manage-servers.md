@@ -896,6 +896,17 @@ From the CLI, `ployz server upgrade-policy show` reads the same two settings, an
 > The private 1.0 preview requires fresh servers. A 1.x installer refuses a 0.x
 > installation, and 0.x and 1.x servers can't join the same cluster. Keep existing
 > servers and their data on their current line. There is no migration to the preview.
+> Uninstalling Ployz leaves its storage pool on disk. The preview refuses to use
+> a pool left by 0.x, even on a disk you've moved to another server.
+
+Use the preview CLI with the preview Cloud and servers. An older CLI can install
+a 0.x daemon over a preview server and stop it. If that happened, keep the server's
+data directory and storage intact. Repair requires a signed 1.x release for your
+server. When one is available, verify the archive against the signed checksums
+and run `sudo ./ployzd install --version <1.x version>` from the extracted
+directory, using the exact version. The installer checks the server's saved 1.x
+record before replacing the older daemon. If it refuses, keep the files and check
+which release line created the server.
 
 Upgrades stay on your servers' release line: `0.4.x` while Ployz is below 1.0, since each 0.x minor
 can break, then `1.x`. When a new line like 0.5 or 1.0 is published, the top of the **Servers** page
