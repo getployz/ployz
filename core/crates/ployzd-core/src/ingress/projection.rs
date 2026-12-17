@@ -14,7 +14,10 @@ use std::{
     path::Path,
 };
 
-use super::publication_trace::PublicationTrace;
+use super::{
+    https::{Http01, Https, Pinned},
+    publication_trace::PublicationTrace,
+};
 use crate::filesystem::set_ployz_group;
 
 /// Fully derived observer-local input to ingress rendering and application.
@@ -36,6 +39,24 @@ pub(crate) struct IngressSite {
     pub(super) hostname: IngressHost,
     /// Singular Hostname Owner and its protocol publications, when published.
     pub(super) publication: Option<IngressPublication>,
+    /// Admitted certificate and HTTP-01 answers, only for a hostname published over HTTPS.
+    pub(super) tls: SiteTls,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub(crate) struct SiteTls {
+    pub(super) pinned: Option<Pinned>,
+    pub(super) challenges: BTreeSet<Http01>,
+}
+
+/// What the public HTTP listener answers for a hostname it has a site for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Serve<'a> {
+    Proxy(&'a [IngressEndpoint]),
+    /// The HTTPS route proxies to these; HTTP sends the visitor there.
+    RedirectToHttps(&'a [IngressEndpoint]),
+    /// Nothing is served in plain HTTP; the site exists for its HTTP-01 answers.
+    Challenges,
 }
 
 /// A hostname's singular owner and at-most-one publication per protocol.
@@ -69,12 +90,34 @@ impl IngressSite {
         }
     }
 
-    /// The endpoints the public HTTP listener proxies to. Without certificates an HTTPS
-    /// route is never served in plain HTTP, so an HTTPS-only hostname answers like one
-    /// nothing publishes.
+    /// The public HTTP listener's answer. An HTTPS route is never served in plain HTTP: an
+    /// HTTPS-only hostname redirects while its certificate is served, and otherwise answers
+    /// like one nothing publishes.
     #[must_use]
-    pub(super) fn http(&self) -> Option<&[IngressEndpoint]> {
-        self.route(HttpProtocol::Http)
+    pub(super) fn http(&self) -> Option<Serve<'_>> {
+        if let Some(endpoints) = self.route(HttpProtocol::Http) {
+            return Some(Serve::Proxy(endpoints));
+        }
+        if let Some((_, endpoints)) = self.https() {
+            return Some(Serve::RedirectToHttps(endpoints));
+        }
+        (!self.tls.challenges.is_empty()).then_some(Serve::Challenges)
+    }
+
+    /// The HTTPS route and the certificate the public HTTPS listener serves it under.
+    #[must_use]
+    pub(super) fn https(&self) -> Option<(&Pinned, &[IngressEndpoint])> {
+        Some((self.tls.pinned.as_ref()?, self.route(HttpProtocol::Https)?))
+    }
+
+    /// What the public listeners dial: the HTTP route and a served HTTPS route.
+    fn public(&self) -> impl Iterator<Item = &IngressEndpoint> {
+        let http = match self.http() {
+            Some(Serve::Proxy(endpoints)) => endpoints,
+            _ => &[],
+        };
+        let https = self.https().map_or(&[][..], |(_, endpoints)| endpoints);
+        http.iter().chain(https)
     }
 
     #[must_use]
@@ -106,6 +149,7 @@ impl IngressProjection {
         containers: &[ServiceContainer],
         routes: &ProxyRoutes,
         regions: &BTreeMap<MachineId, Region>,
+        https: &Https,
     ) -> Self {
         let proxy_region = regions
             .get(&machine.id)
@@ -179,7 +223,7 @@ impl IngressProjection {
         });
         let sites = sites
             .into_iter()
-            .map(|(hostname, site)| site.into_site(hostname, &user_headers))
+            .map(|(hostname, site)| site.into_site(hostname, &user_headers, https))
             .collect();
         Self {
             machine: machine.clone(),
@@ -235,8 +279,17 @@ impl SiteBuilder {
         self,
         hostname: IngressHost,
         user_headers: &BTreeMap<QualifiedService, BTreeSet<UserHeader>>,
+        https: &Https,
     ) -> IngressSite {
         let login = self.strictest_login();
+        let tls = if self.https.is_some() {
+            SiteTls {
+                pinned: https.certificates.get(&hostname).cloned(),
+                challenges: https.challenges.get(&hostname).cloned().unwrap_or_default(),
+            }
+        } else {
+            SiteTls::default()
+        };
         let publication = self.owner.map(|owner| IngressPublication {
             user_headers: user_headers.get(&owner).cloned().unwrap_or_default(),
             owner,
@@ -247,6 +300,7 @@ impl SiteBuilder {
         IngressSite {
             hostname,
             publication,
+            tls,
         }
     }
 }
@@ -278,8 +332,13 @@ pub(super) fn next_pass(
     reach: &ployz_core::reach::Reach,
 ) -> (ProxyRoutes, IngressProjection) {
     let pass = reach.pass(containers, incomplete, &BTreeSet::new());
-    let projection =
-        IngressProjection::derive_with_regions(machine, &pass.view, &pass.reachable, regions);
+    let projection = IngressProjection::derive_with_regions(
+        machine,
+        &pass.view,
+        &pass.reachable,
+        regions,
+        &Https::default(),
+    );
     (pass.routes, projection)
 }
 
@@ -342,7 +401,7 @@ pub(super) fn dials(
             let door = (listeners == Listeners::WithDoor)
                 .then(|| site.door())
                 .flatten();
-            let endpoints = site.http().into_iter().chain(door).flatten();
+            let endpoints = site.public().chain(door.into_iter().flatten());
             Some(endpoints.map(move |endpoint| (owner, endpoint.address)))
         })
         .flatten()

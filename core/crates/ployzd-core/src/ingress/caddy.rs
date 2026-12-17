@@ -1,8 +1,9 @@
 //! Caddy's JSON config for one projection, and the admin that loads it.
 //!
-//! The HTTPS listener stays off until this Server holds certificates: a hostname published
-//! over HTTPS answers nothing on 443 and is never proxied in plain HTTP. The Tunnel door
-//! terminates TLS itself, so it still reaches the HTTPS route.
+//! The HTTPS listener stays off until this Server serves a certificate, and then speaks TLS
+//! only for the exact hostnames pinned, each under its own file. An HTTPS route is never
+//! proxied in plain HTTP. The Tunnel door terminates TLS itself, so it still reaches the
+//! HTTPS route.
 
 use ployz_core::{
     CLOUDFLARE_RANGES, HOSTNAME_VERIFY_PATH, INGRESS_RUNTIME_MOUNT, INGRESS_VERIFY_PATH, MachineId,
@@ -10,12 +11,12 @@ use ployz_core::{
 };
 use reqwest::{Client, StatusCode, header};
 use serde_json::{Value, json};
-use std::{io, path::Path, time::Duration};
+use std::{collections::BTreeMap, io, path::Path, time::Duration};
 use thiserror::Error;
 
 use super::{
     error_page::{ErrorPage, errors_route},
-    projection::{IngressEndpoint, IngressProjection, IngressSite, prepare_directory},
+    projection::{IngressEndpoint, IngressProjection, IngressSite, Serve, prepare_directory},
 };
 use crate::filesystem::{atomic_write, set_ployz_group};
 
@@ -38,6 +39,7 @@ const VISITOR_FIELDS: [&str; 3] = ["request>remote_ip", "request>client_ip", "re
 const CONNECTION_FIELDS: [&str; 3] = ["remote_ip", "remote", "client_ip"];
 const ADMIN_TIMEOUT: Duration = Duration::from_secs(5);
 const MARKER_PATH: &str = "/config/apps/http/@id";
+const HTTPS_SERVER: &str = "srv0";
 const REQUESTS_LOGGER: &str = "ployz_requests";
 
 #[derive(Debug, Error)]
@@ -139,6 +141,64 @@ impl Admin {
         Ok(serde_json::from_str::<Option<String>>(&body(response).await?)?.map(Marker))
     }
 
+    /// The certificate file each SNI name selects in the running config.
+    pub(super) async fn loaded_certificates(&self) -> Result<BTreeMap<String, String>, Error> {
+        let files = self
+            .read("/config/apps/tls/certificates/load_files")
+            .await?;
+        let policies = self
+            .read(&format!(
+                "/config/apps/http/servers/{HTTPS_SERVER}/tls_connection_policies"
+            ))
+            .await?;
+        let tagged: BTreeMap<&str, &str> = files
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|file| {
+                let [tag] = file.get("tags")?.as_array()?.as_slice() else {
+                    return None;
+                };
+                Some((tag.as_str()?, file.get("certificate")?.as_str()?))
+            })
+            .collect();
+        let mut loaded = BTreeMap::new();
+        for policy in policies.as_array().into_iter().flatten() {
+            let names = policy.pointer("/match/sni").and_then(Value::as_array);
+            let tags = policy
+                .pointer("/certificate_selection/any_tag")
+                .and_then(Value::as_array);
+            let (Some([name]), Some([tag])) = (names.map(Vec::as_slice), tags.map(Vec::as_slice))
+            else {
+                return Err(Error::Unconfirmed(
+                    "Caddy serves a TLS policy Ployz did not render",
+                ));
+            };
+            let certificate = tag
+                .as_str()
+                .and_then(|tag| tagged.get(tag))
+                .ok_or(Error::Unconfirmed("a TLS policy names no loaded file"))?;
+            let name = name
+                .as_str()
+                .ok_or(Error::Unconfirmed("a TLS policy has no name"))?;
+            loaded.insert(name.to_owned(), (*certificate).to_owned());
+        }
+        Ok(loaded)
+    }
+
+    /// The value at `path` in the running config, `null` where it has none.
+    async fn read(&self, path: &str) -> Result<Value, Error> {
+        let response = self
+            .client
+            .get(format!("http://localhost{path}"))
+            .send()
+            .await?;
+        if response.status() == StatusCode::BAD_REQUEST {
+            return Ok(Value::Null);
+        }
+        Ok(serde_json::from_str(&body(response).await?)?)
+    }
+
     /// The marker after a load. Caddy swaps its admin listener after `POST /config/`, so
     /// one transport error is read again.
     pub(super) async fn marker_after(&self) -> Option<Marker> {
@@ -177,10 +237,15 @@ pub(super) fn write_config(path: &Path, config: &str) -> io::Result<()> {
 }
 
 /// The config for `projection` under `marker`, or a config that listens nowhere for `None`.
-pub(super) fn render(projection: Option<&IngressProjection>, marker: &Marker) -> String {
+/// `certs` is where Caddy reads the pinned files.
+pub(super) fn render(
+    projection: Option<&IngressProjection>,
+    marker: &Marker,
+    certs: &str,
+) -> String {
     let mut config = projection.map_or_else(
         || json!({"admin": {"config": {"persist": false}}, "apps": {"http": {"servers": {}}}}),
-        config,
+        |projection| config(projection, certs),
     );
     if let Some(http) = config
         .pointer_mut("/apps/http")
@@ -191,24 +256,73 @@ pub(super) fn render(projection: Option<&IngressProjection>, marker: &Marker) ->
     config.to_string()
 }
 
-fn config(projection: &IngressProjection) -> Value {
+/// The file Caddy reads `name` from, as `loaded_certificates` reports it.
+pub(super) fn certificate_path(certs: &str, name: &str) -> String {
+    format!("{certs}/{name}")
+}
+
+fn config(projection: &IngressProjection, certs: &str) -> Value {
     let machine = &projection.machine.id;
     // Most specific hostname first, as Caddy's Caddyfile adapter ordered sites.
     let mut sites: Vec<&IngressSite> = projection.sites.iter().collect();
     sites.sort_by_key(|site| std::cmp::Reverse(site.hostname.as_str().len()));
 
     let mut http = Listener::new(machine, Door::Public);
+    let mut https = Listener::new(machine, Door::Public);
     let mut tunnel = Listener::new(machine, Door::Tunnel);
+    let mut load_files = Vec::new();
+    let mut tls_policies = Vec::new();
     let hostname_verify = verify_handle(HOSTNAME_VERIFY_PATH, machine);
+    let unpublished = Trace::unpublished(machine);
     for site in &sites {
-        if let Some(endpoints) = site.http() {
-            http.site(projection, site, endpoints, &hostname_verify);
+        let host = site.hostname.as_str();
+        if let Some(serve) = site.http() {
+            let challenges = site.tls.challenges.iter().map(|challenge| {
+                json!({
+                    "match": [{"path": [challenge.path()]}],
+                    "handle": [subroute(vec![json!({"handle": [static_response(&challenge.key_authorization, json!(200))]})])],
+                })
+            });
+            let mut routes = match serve {
+                Serve::Proxy(endpoints) => {
+                    SiteRoutes::proxied(projection, site, endpoints, Door::Public, &hostname_verify)
+                }
+                Serve::RedirectToHttps(endpoints) => {
+                    let mut routes =
+                        SiteRoutes::published(projection, site, endpoints, &hostname_verify);
+                    routes.answer = vec![redirect_to_https()];
+                    routes
+                }
+                Serve::Challenges => SiteRoutes {
+                    log_fields: Vec::new(),
+                    handles: vec![hostname_verify.clone(), unpublished.route()],
+                    answer: vec![ErrorPage::NotDeployed.route()],
+                },
+            };
+            routes.handles.extend(challenges);
+            http.site(host, routes, serve != Serve::Challenges);
+        }
+        if let Some((pinned, endpoints)) = site.https() {
+            // The file name tags it, so a policy selects only the file it names.
+            load_files.push(json!({
+                "certificate": certificate_path(certs, &pinned.certificate),
+                "key": certificate_path(certs, &pinned.key),
+                "tags": [pinned.certificate],
+            }));
+            tls_policies.push(json!({
+                "match": {"sni": [host]},
+                "certificate_selection": {"any_tag": [pinned.certificate]},
+            }));
+            let routes =
+                SiteRoutes::proxied(projection, site, endpoints, Door::Public, &hostname_verify);
+            https.site(host, routes, true);
         }
         if let Some(endpoints) = site.door() {
-            tunnel.site(projection, site, endpoints, &hostname_verify);
+            let routes =
+                SiteRoutes::proxied(projection, site, endpoints, Door::Tunnel, &hostname_verify);
+            tunnel.site(host, routes, true);
         }
     }
-    let unpublished = Trace::unpublished(machine);
     let http_fallback = vec![
         verify_handle(INGRESS_VERIFY_PATH, machine),
         hostname_verify.clone(),
@@ -225,7 +339,7 @@ fn config(projection: &IngressProjection) -> Value {
     } else {
         json!({"disable": true, "skip": tunnel.hosts})
     };
-    let servers = json!({
+    let mut servers = json!({
         "srv1": {
             "listen": [":80"],
             "routes": http.routes(http_fallback),
@@ -246,6 +360,33 @@ fn config(projection: &IngressProjection) -> Value {
             "logs": tunnel.logs(tunnel_log),
         },
     });
+    let https_log = "log1";
+    let mut logged = vec![http_log, tunnel_log];
+    let mut apps = serde_json::Map::new();
+    if !tls_policies.is_empty() {
+        logged.push(https_log);
+        // No policy matches another name, so a handshake for one no file pins fails, and
+        // a request whose Host differs from its SNI is refused before any route.
+        let https_server = json!({
+            "listen": [":443"],
+            "routes": https.routes(vec![unpublished.route()]),
+            "errors": errors,
+            "automatic_https": {"disable": true},
+            "strict_sni_host": true,
+            "trusted_proxies": cloudflare,
+            "client_ip_headers": ["CF-Connecting-IP"],
+            "logs": https.logs(https_log),
+            "tls_connection_policies": tls_policies,
+        });
+        if let Some(servers) = servers.as_object_mut() {
+            servers.insert(HTTPS_SERVER.to_owned(), https_server);
+        }
+        apps.insert(
+            "tls".to_owned(),
+            json!({"certificates": {"load_files": load_files}}),
+        );
+    }
+    apps.insert("http".to_owned(), json!({"servers": servers}));
 
     let mut logs = serde_json::Map::new();
     let mut excluded = vec!["events".to_owned(), "http.stdlib".to_owned()];
@@ -253,7 +394,7 @@ fn config(projection: &IngressProjection) -> Value {
         "default".to_owned(),
         json!({"encoder": visitor_filter(&[&VISITOR_FIELDS[..], &CONNECTION_FIELDS[..]].concat())}),
     );
-    for log in [http_log, tunnel_log] {
+    for log in logged {
         let logger = format!("http.log.access.{log}");
         excluded.push(logger.clone());
         logs.insert(
@@ -261,7 +402,7 @@ fn config(projection: &IngressProjection) -> Value {
             json!({"encoder": visitor_filter(&VISITOR_FIELDS), "include": [logger]}),
         );
     }
-    if !(http.hosts.is_empty() && tunnel.hosts.is_empty()) {
+    if !(http.hosts.is_empty() && https.hosts.is_empty() && tunnel.hosts.is_empty()) {
         let logger = format!("http.log.access.{REQUESTS_LOGGER}");
         excluded.push(logger.clone());
         logs.insert(
@@ -287,7 +428,7 @@ fn config(projection: &IngressProjection) -> Value {
         // The daemon's own file is what a restart reads, so Caddy saves nothing itself.
         "admin": {"config": {"persist": false}},
         "logging": {"logs": logs},
-        "apps": {"http": {"servers": servers}},
+        "apps": apps,
     })
 }
 
@@ -305,11 +446,11 @@ struct SiteRoutes {
 }
 
 impl SiteRoutes {
-    fn proxied(
+    /// A routed site's log fields, verify probe and trace page, with no answer yet.
+    fn published(
         projection: &IngressProjection,
         site: &IngressSite,
         endpoints: &[IngressEndpoint],
-        door: Door,
         hostname_verify: &Value,
     ) -> Self {
         let owner = &site
@@ -317,14 +458,32 @@ impl SiteRoutes {
             .as_ref()
             .expect("a routed site has a publication")
             .owner;
-        let mut log_fields = vec![
-            log_append("namespace", owner.namespace.as_str()),
-            log_append("service", owner.name.as_str()),
-        ];
-        let mut handles = vec![
-            hostname_verify.clone(),
-            Trace::published(&projection.machine.id, projection.trace(owner), endpoints).route(),
-        ];
+        Self {
+            log_fields: vec![
+                log_append("namespace", owner.namespace.as_str()),
+                log_append("service", owner.name.as_str()),
+            ],
+            handles: vec![
+                hostname_verify.clone(),
+                Trace::published(&projection.machine.id, projection.trace(owner), endpoints)
+                    .route(),
+            ],
+            answer: Vec::new(),
+        }
+    }
+
+    fn proxied(
+        projection: &IngressProjection,
+        site: &IngressSite,
+        endpoints: &[IngressEndpoint],
+        door: Door,
+        hostname_verify: &Value,
+    ) -> Self {
+        let Self {
+            mut log_fields,
+            mut handles,
+            ..
+        } = Self::published(projection, site, endpoints, hostname_verify);
         let Some(proxy) = reverse_proxy(endpoints, door) else {
             return Self {
                 log_fields,
@@ -385,16 +544,11 @@ impl Listener {
         }
     }
 
-    fn site(
-        &mut self,
-        projection: &IngressProjection,
-        site: &IngressSite,
-        endpoints: &[IngressEndpoint],
-        hostname_verify: &Value,
-    ) {
-        let host = site.hostname.as_str();
-        let routes = SiteRoutes::proxied(projection, site, endpoints, self.door, hostname_verify);
-        self.hosts.push(host.to_owned());
+    /// Add `host`'s site; a `logged` one names its Service in the request file.
+    fn site(&mut self, host: &str, routes: SiteRoutes, logged: bool) {
+        if logged {
+            self.hosts.push(host.to_owned());
+        }
         self.sites.push(self.route(Some(host), routes));
     }
 
@@ -470,6 +624,14 @@ fn verify_handle(path: &str, machine: &MachineId) -> Value {
         "match": [{"path": [path]}],
         "handle": [subroute(vec![json!({"handle": [static_response(machine.as_str(), json!(200))]})])],
     })
+}
+
+/// Browsers cache a 308 forever by default; a short max-age lets a later HTTP route take over.
+fn redirect_to_https() -> Value {
+    json!({"handle": [
+        headers_response(json!({"Cache-Control": ["max-age=300"]}), false),
+        redirect("https://{http.request.host}{http.request.uri}"),
+    ]})
 }
 
 fn redirect(location: &str) -> Value {

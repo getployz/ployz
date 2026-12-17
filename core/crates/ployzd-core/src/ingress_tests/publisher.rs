@@ -21,13 +21,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::reachable::{copy, local, machine};
 use crate::{
-    ingress::{PublishedRoutes, Publisher, caddy},
+    ingress::{Https, PublishedRoutes, Publisher, caddy},
     test_dir::TestDir,
 };
 use ployz_core::reach::Reach;
 
-/// The parts of Caddy's admin the Publisher talks to: the config under an ETag, and the
-/// HTTP app's `@id`.
+/// The parts of Caddy's admin the Publisher talks to: the config under an ETag, read back at
+/// any path, and the leaf each SNI name's TLS policy selects.
 #[derive(Default)]
 struct Admin {
     config: String,
@@ -35,6 +35,44 @@ struct Admin {
     refuse: bool,
     /// Answer a load and keep the config it had, as a Caddy restarted mid-load does.
     lose: bool,
+    /// Keep serving the leaves of the previous load, as a stale certificate cache would.
+    stale_leaves: bool,
+    /// The keys Caddy could load, by the path its config names the certificate at.
+    keys: BTreeMap<String, Arc<rustls::sign::CertifiedKey>>,
+    /// The certificate path each SNI name is served from.
+    served: BTreeMap<String, String>,
+}
+
+impl Admin {
+    fn loaded(&mut self) {
+        if self.stale_leaves {
+            return;
+        }
+        let config: Value = serde_json::from_str(&self.config).unwrap_or_default();
+        let files = config.pointer("/apps/tls/certificates/load_files");
+        let file = |tag: &Value| {
+            files?
+                .as_array()?
+                .iter()
+                .find(|file| file.pointer("/tags/0") == Some(tag))?
+                .get("certificate")?
+                .as_str()
+                .map(str::to_owned)
+        };
+        let policies = config.pointer("/apps/http/servers/srv0/tls_connection_policies");
+        self.served = policies
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|policy| {
+                let name = policy.pointer("/match/sni/0")?.as_str()?.to_owned();
+                Some((
+                    name,
+                    file(policy.pointer("/certificate_selection/any_tag/0")?)?,
+                ))
+            })
+            .collect();
+    }
 }
 
 async fn admin(
@@ -61,14 +99,19 @@ async fn admin(
             }
             if !admin.lose {
                 admin.config = String::from_utf8(body.to_vec()).unwrap();
+                admin.loaded();
             }
             admin.etag += 1;
             StatusCode::OK.into_response()
         }
-        (Method::GET, "/config/apps/http/@id") => match marker(&admin.config) {
-            Some(marker) => Value::from(marker).to_string().into_response(),
-            None => StatusCode::BAD_REQUEST.into_response(),
-        },
+        // Caddy answers 400 for a path its config lacks.
+        (Method::GET, path) if path.starts_with("/config/") => {
+            let config: Value = serde_json::from_str(&admin.config).unwrap_or_default();
+            match config.pointer(&path["/config".len()..]) {
+                Some(value) => value.to_string().into_response(),
+                None => StatusCode::BAD_REQUEST.into_response(),
+            }
+        }
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -83,6 +126,7 @@ struct Harness {
     publisher: Publisher,
     admin: Arc<Mutex<Admin>>,
     serving: Option<CancellationToken>,
+    https: Https,
 }
 
 impl Harness {
@@ -94,6 +138,7 @@ impl Harness {
             publisher,
             admin: Arc::default(),
             serving: None,
+            https: Https::default(),
         }
     }
 
@@ -108,12 +153,14 @@ impl Harness {
     /// A Caddy whose admin answers on the socket, as one starting from `config` would.
     fn start_caddy(&mut self, config: &str) {
         self.stop_caddy();
-        *self.admin.lock().unwrap() = Admin {
-            config: config.to_owned(),
-            etag: 0,
-            refuse: false,
-            lose: false,
-        };
+        {
+            let mut admin = self.admin.lock().unwrap();
+            admin.config = config.to_owned();
+            admin.etag = 0;
+            admin.refuse = false;
+            admin.lose = false;
+            admin.loaded();
+        }
         let socket = self.dir.0.join("run").join(caddy::ADMIN_SOCKET);
         let _ = std::fs::remove_file(&socket);
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
@@ -149,7 +196,7 @@ impl Harness {
         let containers = service_containers(copies);
         let pass = Reach::new(local.id).pass(&containers, &BTreeSet::new(), &BTreeSet::new());
         self.publisher
-            .apply(local, &pass, &BTreeMap::new(), caddies)
+            .apply(local, &pass, &BTreeMap::new(), caddies, &self.https)
             .await
     }
 }
@@ -519,6 +566,8 @@ async fn an_https_route_without_certificates_is_never_served_in_plain_http() {
     assert!(!public.contains("10.210.1.2:80"), "{public}");
 }
 
+#[path = "https.rs"]
+mod https;
 #[path = "real_caddy.rs"]
 mod real_caddy;
 

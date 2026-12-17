@@ -7,8 +7,8 @@
 //! alone never does.
 
 use ployz_core::{
-    ContainerAddress, ContainerId, ContainerObservation, Machine, MachineId, QualifiedService,
-    Region,
+    ContainerAddress, ContainerId, ContainerObservation, HOSTNAME_VERIFY_PATH, IngressHost,
+    Machine, MachineId, QualifiedService, Region,
 };
 use ployz_decide::caddy_load::{
     self as load, Applied, CaddyFile, Input, Probe, ProxyProof, ProxySeen, RouteEvidence, Through,
@@ -18,18 +18,22 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Read},
+    net::SocketAddr,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    time::Duration,
 };
 use tokio::sync::watch;
 
 mod caddy;
 mod error_page;
+mod https;
 pub mod login;
 mod projection;
 mod publication_trace;
 
 use caddy::{Admin, Marker};
+pub use https::{Http01, Https, Pinned, certificate_dir};
 use projection::{
     AckedCopies, IngressProjection, Listeners, RoutedAddresses, acked_copies, dials,
     prepare_directory,
@@ -52,7 +56,15 @@ pub struct PublishedRoutes {
     /// `None` while this process can't confirm what Caddy serves.
     pub addresses: Option<BTreeMap<QualifiedService, BTreeMap<ContainerId, ContainerAddress>>>,
     pub with_door: Option<BTreeMap<QualifiedService, BTreeSet<ContainerId>>>,
+    /// The leaf fingerprint each hostname's handshake served under the confirmed load, `None`
+    /// while no load is confirmed. A hostname whose leaf no handshake showed is left out.
+    pub certificates: Option<BTreeMap<IngressHost, [u8; 32]>>,
 }
+
+/// Where the daemon reaches the Ingress Proxy's HTTPS listener, the host port it publishes.
+const HTTPS_PROBE: SocketAddr =
+    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 443);
+const HTTPS_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// One pass's config: the projection, or `None` for a Server that takes no ingress, which
 /// listens nowhere. `caddy` is the one running local Caddy it is for.
@@ -121,6 +133,12 @@ impl Caddy {
 
 pub struct Publisher {
     config_file: PathBuf,
+    /// The pinned files as the daemon reads them, and as Caddy reads them.
+    certs: PathBuf,
+    certs_in_caddy: String,
+    https_probe: SocketAddr,
+    /// The leaves handshakes showed under one load.
+    shown: Option<(Marker, BTreeMap<IngressHost, [u8; 32]>)>,
     docker: Option<crate::docker::LocalDocker>,
     saved: Option<(u64, [u8; 32])>,
     admin: Admin,
@@ -151,11 +169,19 @@ impl Publisher {
         std::fs::create_dir_all(&tunnel)?;
         std::fs::set_permissions(&tunnel, std::fs::Permissions::from_mode(0o711))?;
         let config_file = data_dir.join(caddy::CONFIG_FILE);
+        let certs_in_caddy = ployz_core::ingress_certs_dir();
         if !config_file.try_exists()? {
-            caddy::write_config(&config_file, &caddy::render(None, &Marker::fresh()))?;
+            caddy::write_config(
+                &config_file,
+                &caddy::render(None, &Marker::fresh(), &certs_in_caddy),
+            )?;
         }
         Ok(Self {
             config_file,
+            certs: certificate_dir(data_dir),
+            certs_in_caddy,
+            https_probe: HTTPS_PROBE,
+            shown: None,
             docker,
             saved: None,
             admin: Admin::new(socket)?,
@@ -172,7 +198,7 @@ impl Publisher {
     }
 
     /// Serve `pass` through the one running local Caddy in `caddies`, the system ingress
-    /// Containers Docker reports on this Server.
+    /// Containers Docker reports on this Server, with the admitted part of `https`.
     ///
     /// # Errors
     ///
@@ -184,9 +210,22 @@ impl Publisher {
         pass: &ployz_core::reach::ReachPass,
         regions: &BTreeMap<MachineId, Region>,
         caddies: &[ContainerObservation],
+        https: &Https,
     ) -> io::Result<PublishedRoutes> {
+        let https = if local.accepts_ingress {
+            let (https, certs) = (https.clone(), self.certs.clone());
+            off_runtime(move || Ok(https.admitted(&certs))).await?
+        } else {
+            Https::default()
+        };
         let projection = local.accepts_ingress.then(|| {
-            IngressProjection::derive_with_regions(local, &pass.view, &pass.reachable, regions)
+            IngressProjection::derive_with_regions(
+                local,
+                &pass.view,
+                &pass.reachable,
+                regions,
+                &https,
+            )
         });
         let (acked, served) = projection
             .as_ref()
@@ -234,10 +273,18 @@ impl Publisher {
             .claim(pinned, retired && result.is_ok())
             .map(|served| (Some(served.public), Some(served.with_door)))
             .unwrap_or_default();
+        let certificates = match public {
+            Some(_) if pinned => Some(self.shown_leaves(&local.id).await),
+            Some(_) => Some(BTreeMap::new()),
+            None => None,
+        };
         self.routes.send_if_modified(|routes| {
-            let changed = routes.addresses != public || routes.with_door != with_door;
+            let changed = routes.addresses != public
+                || routes.with_door != with_door
+                || routes.certificates != certificates;
             routes.addresses = public;
             routes.with_door = with_door;
+            routes.certificates = certificates;
             changed
         });
         result?;
@@ -281,8 +328,60 @@ impl Publisher {
             routes.evidence = RouteEvidence::Unknown;
             routes.addresses = None;
             routes.with_door = None;
+            routes.certificates = None;
         });
         ProxyProof::Unknown
+    }
+
+    /// The pinned leaves Caddy serves under its confirmed load: each hostname whose handshake
+    /// with its own SNI showed the fingerprinted leaf, once the running config selects that
+    /// hostname's file and no other name. Hostnames already shown under this load are not
+    /// asked again.
+    async fn shown_leaves(&mut self, local: &MachineId) -> BTreeMap<IngressHost, [u8; 32]> {
+        let (CaddyLoad::Loaded { input, .. } | CaddyLoad::Served { input, .. }) = &self.load else {
+            return BTreeMap::new();
+        };
+        let pinned: BTreeMap<&IngressHost, &Pinned> = input
+            .projection
+            .iter()
+            .flat_map(|projection| &projection.sites)
+            .filter_map(|site| Some((&site.hostname, site.https()?.0)))
+            .collect();
+        let marker = input.marker.clone();
+        let mut shown = match self.shown.take() {
+            Some((at, shown)) if at == marker => shown,
+            _ => BTreeMap::new(),
+        };
+        if pinned.len() > shown.len() {
+            let rendered: BTreeMap<String, String> = pinned
+                .iter()
+                .map(|(host, pinned)| {
+                    let path = caddy::certificate_path(&self.certs_in_caddy, &pinned.certificate);
+                    (host.as_str().to_owned(), path)
+                })
+                .collect();
+            if self.admin.loaded_certificates().await.ok().as_ref() == Some(&rendered)
+                && self.admin.marker().await.ok().flatten().as_ref() == Some(&marker)
+            {
+                let unshown = pinned
+                    .iter()
+                    .filter(|(host, _)| !shown.contains_key(**host));
+                let at = self.https_probe;
+                let probes = unshown.map(|(host, pinned)| async move {
+                    let leaf = served_leaf(at, host, local).await;
+                    (leaf == Some(pinned.fingerprint))
+                        .then(|| ((*host).clone(), pinned.fingerprint))
+                });
+                shown.extend(
+                    futures_util::future::join_all(probes)
+                        .await
+                        .into_iter()
+                        .flatten(),
+                );
+            }
+        }
+        self.shown = Some((marker, shown.clone()));
+        shown
     }
 
     async fn save(&mut self, config: String) -> io::Result<()> {
@@ -319,7 +418,11 @@ impl Publisher {
             return Ok(());
         }
         self.widen(acked);
-        let config = caddy::render(input.projection.as_ref(), &input.marker);
+        let config = caddy::render(
+            input.projection.as_ref(),
+            &input.marker,
+            &self.certs_in_caddy,
+        );
         let written = self.save(config).await;
         let pass = match written {
             Ok(()) => PassOutcome::Written { input },
@@ -353,7 +456,11 @@ impl Publisher {
             return Ok(());
         }
         self.widen(acked);
-        let config = caddy::render(input.projection.as_ref(), &input.marker);
+        let config = caddy::render(
+            input.projection.as_ref(),
+            &input.marker,
+            &self.certs_in_caddy,
+        );
         let (applied, result) = match self.admin.load(&config).await {
             Ok(()) => {
                 let written = self.save(config).await;
@@ -414,6 +521,34 @@ impl Publisher {
             changed
         });
     }
+}
+
+/// The leaf a TLS handshake for `host` at `at` shows, when this Server's site for `host`
+/// answers it there. Any leaf is accepted: the caller compares it to the pinned one.
+async fn served_leaf(at: SocketAddr, host: &IngressHost, local: &MachineId) -> Option<[u8; 32]> {
+    let client = ployz_core::http_client_builder()
+        .resolve(host.as_str(), at)
+        .danger_accept_invalid_certs(true)
+        .tls_info(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(HTTPS_PROBE_TIMEOUT)
+        .build()
+        .ok()?;
+    let response = client
+        .get(format!("https://{}{HOSTNAME_VERIFY_PATH}", host.as_str()))
+        .send()
+        .await
+        .ok()?;
+    let leaf: [u8; 32] = Sha256::digest(
+        response
+            .extensions()
+            .get::<reqwest::tls::TlsInfo>()?
+            .peer_certificate()?,
+    )
+    .into();
+    let answered = response.status() == reqwest::StatusCode::OK
+        && response.text().await.ok()? == local.as_str();
+    answered.then_some(leaf)
 }
 
 /// File work that fsyncs runs on a blocking thread, so a slow disk never stalls the runtime.

@@ -271,7 +271,13 @@ impl Serving {
         }
         let mut routes = self
             .publisher
-            .apply(&local, &pass, &regions, inspected.unwrap_or_default())
+            .apply(
+                &local,
+                &pass,
+                &regions,
+                inspected.unwrap_or_default(),
+                &Default::default(),
+            )
             .await?;
         dns?;
         reach.keep(pass.routes);
