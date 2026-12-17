@@ -13,7 +13,7 @@
 //! (`baton_promote_turn`) and then the plugin's `promote_gate`, asking the source's
 //! `handoff` when the slot was pulled.
 //!
-//! The model is the code at 7bfb6d7dce with `departure_owns` taking only `readonly`:
+//! The model is the code at d204455054, where `departure_owns` takes only `readonly`:
 //!
 //! - a pass fences every root of the Volumes it gives that `roots_of` finds, a landed root
 //!   Docker never registered included;
@@ -38,6 +38,13 @@
 //! (`ployz:cut`) or a promote that crashed before `make_writable`, busy and unreadable
 //! answers, Mirrors at another point or with no stamp, and Cloud passing anything but this
 //! Move's two passes.
+//!
+//! `unfenced`'s `Here::Parked` clause is never the deciding check here, and production
+//! never reaches it either. A parked slot of V2 on C needs V2's root, which only
+//! `mirror_land` makes, and it makes it from the one stamped Mirror of V at P, which it
+//! renames into that root, marks with V2's origin and whose slot it destroys. Any later
+//! Mirror of V that B pulls to C, however Cloud asks for it, gets a new point
+//! from `mirror_point`, which snapshots B's root again, so its stamp never names P.
 
 use std::{fmt::Write as _, net::Ipv6Addr};
 
