@@ -362,10 +362,7 @@ fn installs_immutable_private_pairs_and_reads_them_back() {
     assert_eq!(installs.install(&first).unwrap(), old);
     let new = installs.install(&second).unwrap();
     assert_ne!(old, new);
-    assert_eq!(
-        new.caddy_certificate(),
-        format!("/config/caddy/certs/{}.crt", new.tag())
-    );
+    assert_eq!(new.certificate_file(), format!("{}.crt", new.tag()));
 
     let directory = data.path().join("ingress/caddy/certs");
     let mode = |name: String| {

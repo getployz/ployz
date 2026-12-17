@@ -16,7 +16,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     net::IpAddr,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -48,7 +48,7 @@ use crate::{
         peer::{self, Exchange, Offer, Public},
     },
     ingress::{Http01, Https, Pinned, PublishedRoutes},
-    machine::{Declared, LocalMachine, LocalMachineRecord, SettingConflict},
+    machine::{Declared, LocalMachine, LocalMachineError, LocalMachineRecord, SettingConflict},
     owners::MachinesSnapshot,
 };
 
@@ -96,7 +96,7 @@ impl Config {
 pub struct Inputs {
     pub records: watch::Receiver<Arc<LocalMachineRecord>>,
     pub views: watch::Receiver<MachinesSnapshot>,
-    /// [`crate::serving::Routes::watch`]: what Caddy confirmed serving.
+    /// The local Publisher reports confirmed leaves even while other proxies are silent.
     pub served: watch::Receiver<PublishedRoutes>,
     pub exchange: Exchange,
 }
@@ -202,7 +202,7 @@ impl Certificates {
                 fingerprint.map(crate::machine::CertificateFingerprint),
             )
             .await
-            .map_err(|error| PublishError::Policy(error.to_string()))?;
+            .map_err(PublishError::Policy)?;
         Ok(CertificateMaterialPublished {})
     }
 }
@@ -219,7 +219,7 @@ pub enum PublishError {
     #[error("the certificate service is not running")]
     Unavailable,
     #[error("{0}")]
-    Policy(String),
+    Policy(#[source] LocalMachineError),
 }
 
 struct Keep {
@@ -461,7 +461,7 @@ impl Service {
         if !record.certificate_holders().contains(&record.id()) {
             return Err(PublishError::NotHolder);
         }
-        let round = round(record, host).map_err(|error| PublishError::Policy(error.to_string()))?;
+        let round = round(record, host).map_err(|error| PublishError::Policy(error.into()))?;
         let now = SystemTime::now();
         let material = Material::validate(
             chain.as_bytes(),
@@ -964,15 +964,9 @@ fn expect<'a>(name: &'a CertificateHost, kept: &Kept) -> Expect<'a> {
 /// The pin for an installed pair, by file names under the certificate directory.
 fn pinned(tag: &str, fingerprint: Digest) -> Option<Pinned> {
     let installed = Installed::from_tag(tag)?;
-    let file = |path: String| {
-        Path::new(&path)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(str::to_owned)
-    };
     Some(Pinned {
-        certificate: file(installed.caddy_certificate())?,
-        key: file(installed.caddy_key())?,
+        certificate: installed.certificate_file(),
+        key: installed.key_file(),
         fingerprint,
     })
 }

@@ -1188,22 +1188,6 @@ async fn answer(case: &'static Case, machine: &Enforcing) -> Outcome {
     }
     let before = machine.snapshot();
     let answer = send(machine, &sample).await;
-    if matches!(
-        case.capability,
-        ployz_core::PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY
-            | ployz_core::SET_CLUSTER_NAME_CAPABILITY
-            | ployz_core::SET_CLUSTER_DOORS_CAPABILITY
-    ) {
-        return if matches!(&answer, Answer::Refused { code, .. } if code == "Unavailable")
-            && machine.snapshot() == before
-        {
-            Outcome::Answered
-        } else {
-            Outcome::Failed(format!(
-                "expected unavailable with no effects, got {answer:?}"
-            ))
-        };
-    }
     match case.expected {
         Expected::Refused(names) => match &answer {
             Answer::Refused {

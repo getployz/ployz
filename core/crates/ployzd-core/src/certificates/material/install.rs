@@ -23,8 +23,6 @@ use crate::filesystem::set_ployz_group;
 const DIRECTORY_MODE: u32 = 0o750;
 const CERTIFICATE_MODE: u32 = 0o640;
 const KEY_MODE: u32 = 0o600;
-/// Under the daemon's data directory, beside `caddy.json`.
-const CERTS_DIRECTORY: &str = "ingress/caddy/certs";
 const CERTIFICATE_SUFFIX: &str = ".crt";
 const KEY_SUFFIX: &str = ".key";
 
@@ -45,22 +43,6 @@ impl Installed {
     #[must_use]
     pub(crate) fn key_file(&self) -> String {
         format!("{}{KEY_SUFFIX}", self.stem)
-    }
-
-    /// The certificate path as Caddy's container sees it.
-    #[must_use]
-    pub(crate) fn caddy_certificate(&self) -> String {
-        format!(
-            "{}/{}",
-            ployz_core::ingress_certs_dir(),
-            self.certificate_file()
-        )
-    }
-
-    /// The key path as Caddy's container sees it.
-    #[must_use]
-    pub(crate) fn caddy_key(&self) -> String {
-        format!("{}/{}", ployz_core::ingress_certs_dir(), self.key_file())
     }
 
     /// The tag a Caddy TLS policy selects this pair by.
@@ -104,7 +86,7 @@ impl Installs {
     #[must_use]
     pub(crate) fn under(data_dir: &Path) -> Self {
         Self {
-            directory: data_dir.join(CERTS_DIRECTORY),
+            directory: crate::ingress::certificate_dir(data_dir),
         }
     }
 
