@@ -2,7 +2,19 @@
 //! reports only what it saw (`ployz_core::no_writer_observation`); this crate owns the
 //! commands, so it adds them.
 
-use ployz_core::{KnownCopy, MachineName, NoWriterCase, Operator, no_writer_observation};
+use ployz_core::{
+    KnownCopy, MachineName, NoWriterCase, Operator, ServiceName, no_writer_observation,
+};
+
+/// A staged move whose new Volume a failed hand-over left copies of, while the Volume it
+/// moves from has its writer again.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Restage {
+    pub service: ServiceName,
+    /// The Volume the move takes its data from, as its owner named it.
+    pub from: String,
+    pub to: MachineName,
+}
 
 #[must_use]
 pub fn no_writer_message(
@@ -10,7 +22,20 @@ pub fn no_writer_message(
     copies: &[KnownCopy],
     operator: Operator,
     trashed_on: Option<&MachineName>,
+    restage: Option<&Restage>,
 ) -> String {
+    // Releasing such a copy would make stale data writable, and the move can't land on
+    // it again, so the way back keeps it and stages a move into a new Volume.
+    if let Some(Restage { service, from, to }) = restage {
+        let held = copies
+            .iter()
+            .map(|copy| copy.machine.as_str())
+            .collect::<Vec<_>>()
+            .join(" and ");
+        return format!(
+            "Volume {name} already has a copy on {held} from a move that didn't finish, and {from} has its writer again, so {service} won't move into {name}. Ployz keeps that copy. Drop the staged move with ployz discard {service}, then stage it again with ployz service move {service} --to {to} and deploy"
+        );
+    }
     let observed = no_writer_observation(name, copies);
     match (NoWriterCase::of(copies), operator, trashed_on) {
         // The copies here may predate the Trash entry, so none is named to promote.
@@ -75,6 +100,15 @@ mod tests {
             machine: name(machine),
             role,
         }
+    }
+
+    fn no_writer_message(
+        name: &str,
+        copies: &[KnownCopy],
+        operator: Operator,
+        trashed_on: Option<&MachineName>,
+    ) -> String {
+        super::no_writer_message(name, copies, operator, trashed_on, None)
     }
 
     const RESTORE_A_BACKUP: &str = "ployz volume restore --backup <digest> --into <new name>";

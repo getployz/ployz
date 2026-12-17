@@ -41,6 +41,8 @@ pub(super) struct VolumePlan<'snapshot> {
     deployed_volumes: BTreeSet<DockerVolumeName>,
     /// The Server an earlier Deployment chose for each Managed Volume's first copy.
     first_copies: &'snapshot BTreeMap<DockerVolumeName, MachineId>,
+    /// Staged moves, by the new Volume each fills.
+    moves: &'snapshot BTreeMap<DockerVolumeName, ployz_core::VolumeMove>,
     /// Volumes a Global Service mounts: each Server makes its own, so none has a first copy.
     global: BTreeSet<DockerVolumeName>,
     /// Every Service of the target that mounts each Volume, by name. A Deploy of some
@@ -106,6 +108,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
                 .filter(|name| intent.deployed_volumes.contains(name))
                 .collect(),
             first_copies: &intent.first_copies,
+            moves: &intent.moves,
             global: managed_volume_uses(target)
                 .into_iter()
                 .filter(|(_, uses)| uses.iter().any(|volume_use| volume_use.global))
@@ -272,6 +275,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
                         copies,
                         operator: self.operator,
                         trashed_on: self.trashed_on(name),
+                        restage: self.restage(name),
                     });
                 }
                 if let Some((machine, unread @ Unread::PoolMissing)) = self.unread_storage() {
@@ -401,6 +405,33 @@ impl<'snapshot> VolumePlan<'snapshot> {
             .and_then(|capacity| capacity.as_ref().ok())
             .and_then(|capacity| capacity.copies.get(name))
             .map_or(CopyRole::Writer, |copy| copy.place().role())
+    }
+
+    /// The staged move a failed hand-over left `name`'s copies from: one the Deploy hasn't
+    /// made yet, whose source a Server reports as its writer again.
+    fn restage(&self, name: &DockerVolumeName) -> Option<Box<crate::volume_recovery::Restage>> {
+        if self.deployed_volumes.contains(name) {
+            return None;
+        }
+        let staged = self.moves.get(name)?;
+        let source_writes = self.snapshot.storage_capacity.values().any(|capacity| {
+            capacity
+                .as_ref()
+                .ok()
+                .and_then(|capacity| capacity.copies.get(&staged.from))
+                .is_some_and(|copy| copy.place().role() == CopyRole::Writer)
+        });
+        let [(service, _)] = self.mounted_by.get(name)?.as_slice() else {
+            return None;
+        };
+        let to = self.snapshot.machine(staged.to)?.machine.name.clone();
+        source_writes.then(|| {
+            Box::new(crate::volume_recovery::Restage {
+                service: service.clone(),
+                from: self.authored(&staged.from).to_owned(),
+                to,
+            })
+        })
     }
 
     fn trashed_on(&self, name: &DockerVolumeName) -> Option<MachineName> {

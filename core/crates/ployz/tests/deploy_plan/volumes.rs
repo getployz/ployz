@@ -1116,6 +1116,72 @@ fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
     }
 }
 
+/// A staged move whose hand-over failed and passed back leaves the new Volume's copy on the
+/// Server it was moving to, while its source writes again. Releasing that copy would make a
+/// stale root writable, and reusing its name lands on other data, so the retry stages a new
+/// move. Only while the source has no writer is it a move to finish with a release.
+#[test]
+fn a_failed_move_handed_back_to_its_writer_stages_a_new_move_and_keeps_the_leftover() {
+    let mut intent = automatic_provisioned_intent();
+    intent.moves.insert(
+        app_volume("data"),
+        ployz_core::VolumeMove {
+            from: app_volume("data-old"),
+            to: machine_id('2'),
+            max_downtime_secs: 20,
+            keep_mirror: true,
+        },
+    );
+    for (case, source, expected, refused) in [
+        (
+            "its source writes again",
+            Some(CopyRole::Writer),
+            vec![
+                "Volume data already has a copy on second",
+                "ployz discard api",
+                "ployz service move api --to second",
+            ],
+            vec!["volume release", "volume rm", "mirror rm", "--from"],
+        ),
+        (
+            "its source handed over",
+            Some(CopyRole::Switching),
+            vec!["ployz volume release data"],
+            vec!["discard"],
+        ),
+        (
+            "no source copy",
+            None,
+            vec!["ployz volume release data"],
+            vec!["discard"],
+        ),
+    ] {
+        let mut snapshot = copies_snapshot(&[('2', CopyRole::Switching)], vec![]);
+        if let Some(role) = source {
+            let Some(Ok(capacity)) = snapshot.storage_capacity.get_mut(&machine_id('1')) else {
+                panic!("fixture capacity for first")
+            };
+            capacity.copies.insert(
+                app_volume("data-old"),
+                ployz_core::ProvisionedCopy::new(
+                    ployz_core::CopyPlace::of(role, None),
+                    maximum_bytes(1_073_741_824),
+                    0,
+                ),
+            );
+        }
+        let preview = runner_preview(&intent, &snapshot).unwrap();
+        let rpc = only_blocked(&preview);
+        for line in expected {
+            assert!(rpc.message.contains(line), "{case}: {}", rpc.message);
+        }
+        for line in refused {
+            assert!(!rpc.message.contains(line), "{case}: {}", rpc.message);
+        }
+        assert_eq!(rpc.code, RpcErrorCode::Conflict, "{case}");
+    }
+}
+
 #[test]
 fn a_volume_on_a_server_no_row_matches_stops_its_service_as_a_conflict() {
     let (web, db) = web_and_db();
