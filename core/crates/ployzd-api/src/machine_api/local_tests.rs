@@ -896,7 +896,7 @@ mod ingress_doors {
     use axum::http::Method;
     use ployz_core::{
         DoorChange, IngressDoors, IngressDoorsSet, OPERATOR_SCOPE_HEADER, PlatformPurpose,
-        QualifiedService, RpcError, SetIngressDoorsRequest, authority::Signer,
+        QualifiedService, RpcError, SetClusterDoorsRequest, authority::Signer,
     };
     use ployzd_core::images::DoorSpecs;
     use serde_json::{Value, json};
@@ -1060,10 +1060,106 @@ mod ingress_doors {
         assert_eq!(docker_calls(&fake), seen);
         std::fs::remove_dir_all(data_dir).unwrap();
     }
+
+    async fn declare(service: &MachineService, doors: IngressDoors) -> Result<(), Status> {
+        let request = op::SetClusterDoors::into_request(SetClusterDoorsRequest { doors });
+        let response = service
+            .set_cluster_doors(Request::new(request.encode().unwrap()))
+            .await?
+            .into_inner()
+            .decode_response()
+            .unwrap();
+        assert!(
+            !matches!(response.body, RpcResponseBody::Error(_)),
+            "{response:?}"
+        );
+        Ok(())
+    }
+
+    /// The Docker requests since `seen` that change something.
+    fn changes_since(
+        fake: &ployzd_core::docker::test_support::FakeDocker,
+        seen: usize,
+    ) -> Vec<String> {
+        fake.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .skip(seen)
+            .filter(|(method, _)| *method != Method::GET)
+            .map(|(method, path)| format!("{method} {path}"))
+            .collect()
+    }
+
+    // Catches a Door opened that the retained declaration doesn't name, a stray token
+    // written beside the Public Door, and a removed Device that still opens a Door or
+    // withdraws the declaration.
     #[tokio::test]
-    async fn refused_doors_never_write_a_token_or_reach_docker() {
-        let (data_dir, store, service, fake, _runtime, cluster) =
+    async fn a_door_the_declaration_does_not_name_or_a_removed_device_asks_for_opens_nothing() {
+        let (data_dir, store, service, fake, runtime, cluster) =
             fake_docker_service_sealing("ployzd-doors").await;
+        let token = data_dir.join("root/run/ployz/tunnel/token");
+        let placed = async || {
+            runtime
+                .doors()
+                .door_inventory(&service.local.record().id())
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.facts.door)
+                .collect::<Vec<_>>()
+        };
+        let sealed = cluster.seal_platform(PlatformPurpose::IngressTunnel, b"cf-token");
+        let tunnel =
+            json!({"doors": ["tunnel"], "proxy_service": proxy_id(), "sealed_token": sealed});
+        let both = json!({
+            "doors": ["public", "tunnel"], "proxy_service": proxy_id(), "sealed_token": sealed,
+        });
+
+        // Nothing declared opens only the Public Door, and a Public declaration names no Tunnel.
+        for declared in [None, Some(IngressDoors::public())] {
+            if let Some(doors) = declared {
+                declare(&service, doors).await.unwrap();
+            }
+            for body in [&tunnel, &both] {
+                let refused = set_doors(&service, body.clone(), false)
+                    .await
+                    .unwrap()
+                    .unwrap_err();
+                assert_eq!(
+                    refused.code,
+                    RpcErrorCode::Unavailable,
+                    "{}",
+                    refused.message
+                );
+                assert!(!token.exists());
+                assert_eq!(changes_since(&fake, 0), Vec::<String>::new());
+                assert!(placed().await.is_empty());
+            }
+        }
+
+        let foreign = ployzd_core::sealed_env::test_support::Cluster::new()
+            .seal_platform(PlatformPurpose::IngressTunnel, b"other-token");
+        let public = set_doors(
+            &service,
+            json!({"doors": ["public"], "proxy_service": proxy_id(), "sealed_token": foreign}),
+            false,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(public.failure, None, "{public:?}");
+        assert!(!token.exists(), "a Public Door writes no token");
+        let mut doors = placed().await;
+        doors.sort_by_key(|door| format!("{door:?}"));
+        assert_eq!(
+            doors,
+            [
+                ployzd_core::docker::Door::Holder,
+                ployzd_core::docker::Door::Proxy
+            ]
+        );
+
         let device = ployz_core::DeviceKey::from(Signer::from_seed(&[7; 32]).public());
         let kept = ployz_core::DeviceKey::from(Signer::from_seed(&[9; 32]).public());
         store
@@ -1074,6 +1170,7 @@ mod ingress_doors {
             .await
             .unwrap();
         let caller = service.clone().with_management_client(device.into());
+        declare(&service, IngressDoors::tunnel()).await.unwrap();
         store
             .mutate(move |store| {
                 assert!(
@@ -1087,28 +1184,38 @@ mod ingress_doors {
             })
             .await
             .unwrap();
-        let sealed = cluster.seal_platform(PlatformPurpose::IngressTunnel, b"cf-token");
-        let proxy_service = ServiceId::random();
-        for (client, doors, sealed_token) in [
-            (&service, IngressDoors::public(), Some(sealed.clone())),
-            (&service, IngressDoors::closed(), None),
-            (&service, IngressDoors::tunnel(), Some(sealed.clone())),
-            (&caller, IngressDoors::tunnel(), Some(sealed)),
-        ] {
-            let request = op::SetIngressDoors::into_request(SetIngressDoorsRequest {
-                doors,
-                proxy_service,
-                sealed_token,
-            });
-            assert_unavailable(
-                client
-                    .set_ingress_doors(Request::new(request.encode().unwrap()))
-                    .await
-                    .unwrap(),
-            );
-            assert!(!data_dir.join("root/run/ployz/tunnel/token").exists());
-        }
-        assert!(fake.requests.lock().unwrap().is_empty());
+        let seen = docker_calls(&fake);
+        let refused = set_doors(&caller, tunnel.clone(), false).await.unwrap_err();
+        assert_eq!(refused.code(), Code::Unauthenticated, "{refused:?}");
+        let refused = declare(&caller, IngressDoors::closed()).await.unwrap_err();
+        assert_eq!(refused.code(), Code::Unauthenticated, "{refused:?}");
+        assert!(!token.exists());
+        assert_eq!(changes_since(&fake, seen), Vec::<String>::new());
+
+        // The Tunnel declaration the removed Device couldn't withdraw still opens the Door.
+        let opened = set_doors(&service, tunnel, false).await.unwrap().unwrap();
+        assert_eq!(opened.failure, None, "{opened:?}");
+        assert_eq!(std::fs::read(&token).unwrap(), b"cf-token");
+        let closed = set_doors(
+            &service,
+            json!({"doors": [], "proxy_service": proxy_id()}),
+            false,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(closed.failure, None, "{closed:?}");
+        assert!(!token.exists(), "closing the Tunnel Door takes its token");
+
+        // The Public Door this Server held before is closed now, and the Tunnel declaration
+        // doesn't name it.
+        let seen = docker_calls(&fake);
+        let stale = set_doors(&service, doors_request(), false)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(stale.code, RpcErrorCode::Unavailable, "{}", stale.message);
+        assert_eq!(changes_since(&fake, seen), Vec::<String>::new());
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 

@@ -44,7 +44,7 @@ const UNIT_ONLY: &[(&str, &str, &str)] = &[
     (
         ployz_core::SET_INGRESS_DOORS_CAPABILITY,
         "tunnel door",
-        "ingress_doors::refused_doors_never_write_a_token_or_reach_docker",
+        "ingress_doors::a_door_the_declaration_does_not_name_or_a_removed_device_asks_for_opens_nothing",
     ),
     (
         ployz_core::SET_MANAGEMENT_CLIENT_CAPABILITY,
