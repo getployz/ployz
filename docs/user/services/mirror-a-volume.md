@@ -129,11 +129,13 @@ it every 15 minutes. It sends only what changed since the mirror's last point, c
 
 - **Not protected yet**: the first copy hasn't landed.
 - **Copying 1.2 GB of 4 GB**: a pull is under way.
-- **Live · 6 min old**: the mirror holds the volume as of 6 minutes ago, and this copy can take
-  over. `ployz volume failover` still takes only
+- **Live · 6 min old**: the mirror holds the volume as of 6 minutes ago. In the private 1.0 preview,
+  a live mirror prepares a [move](move-a-volume.md) while the writer is online; offline recovery
+  [restores a backup into a new volume](backups.md#restore-a-backup). On 0.x, `ployz volume failover`
+  still takes only
   [a service with one volume](volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
-- **Not ready to take over · next pull within 15 min**: `ployz volume failover` can't start from
-  the mirror's newest point yet. The volume's server pulls to it every 15 minutes, and
+- **Not ready to take over · next pull within 15 min**: the mirror's newest point is not ready yet
+  (on 0.x, `ployz volume failover` can't start from it). The volume's server pulls to it every 15 minutes, and
   `ployz volume mirror data --to web-2` starts a pull now. With nothing running on the volume, or
   its server not answering, it shows no time.
 - **Lagging · 52 min old**: the mirror's newest point is older than three pulls, 45 minutes,

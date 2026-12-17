@@ -472,8 +472,9 @@ next: ployz deploy
 
 Run it again and it says `data's writer is already on web-2; nothing to restore.` and exits 0.
 
-When the surviving copy is a mirror of a service's volume, fail over to it with
-`ployz volume failover` instead, see [When its server goes down](#when-its-server-goes-down). While one of your servers is offline, the deploy can't tell whether that
+On 0.x, when the surviving copy is a mirror of a service's volume, fail over to it with
+`ployz volume failover` instead, see [When its server goes down](#when-its-server-goes-down). In
+the private 1.0 preview, reconnect the writer or [restore a backup into a new volume](backups.md#restore-a-backup). While one of your servers is offline, the deploy can't tell whether that
 server holds the writer, so it names that server instead and suggests no restore. See
 [When its server goes down](#when-its-server-goes-down).
 If several servers hold copies, it names them. Keep the newest. In Ployz Cloud, the volume's
