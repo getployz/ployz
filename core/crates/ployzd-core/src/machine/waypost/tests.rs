@@ -388,15 +388,10 @@ async fn a_restart_withdraws_the_last_report_until_a_fresh_one_is_published() {
     let host = attached(entry(dir.path())).await;
     let name = host.local.record().id().to_string();
     let old = host.node.set(TOPIC, KEY, "before the restart").unwrap();
-    let Embedded {
-        local,
-        node,
-        ep,
-        router,
-    } = host;
-    router.shutdown().await.unwrap();
-    drop(node);
-    ep.close().await;
+    let local = host.local.clone();
+    host.router.shutdown().await.unwrap();
+    host.ep.close().await;
+    drop(host);
 
     let host = attached(local).await;
     assert_eq!(host.node.get(&name, TOPIC, KEY).unwrap(), None);
