@@ -1506,6 +1506,7 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             Ok(RpcError::unavailable("Docker is not available"))
         }
         LocalMachineError::PasskeyIsDevice(_)
+        | LocalMachineError::SettingConflict(_)
         | LocalMachineError::DeviceIsPasskey(_)
         | LocalMachineError::KeyHeld { .. }
         | LocalMachineError::KeyIsClient(_)
