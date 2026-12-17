@@ -293,6 +293,14 @@ fn a_transfer_carries_only_the_offered_material() {
     assert_eq!(received.fingerprint(), material.fingerprint());
     assert_eq!(received.chain_pem(), material.chain_pem());
     assert!(!format!("{received:?}").contains("PRIVATE"));
+    // An upload is checked before its policy is signed, so the round its holders offer is a
+    // later revision than the one it was checked at. The receiver holds it at the offer's.
+    let signed = Expect {
+        generation: 8,
+        ..offered
+    };
+    let received = Material::from_transfer(&bytes, &signed, &trust, now()).unwrap();
+    assert_eq!(received.generation(), 8);
 
     let other = host("other.example.com");
     let stale = leaf(&root, &["app.example.com"], current());
@@ -307,14 +315,6 @@ fn a_transfer_carries_only_the_offered_material() {
             "other host",
             Expect {
                 host: &other,
-                ..offered
-            },
-            MaterialError::TransferMismatch,
-        ),
-        (
-            "other generation",
-            Expect {
-                generation: 8,
                 ..offered
             },
             MaterialError::TransferMismatch,

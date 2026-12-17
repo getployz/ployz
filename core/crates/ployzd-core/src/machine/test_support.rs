@@ -238,3 +238,21 @@ pub fn device_in_two_slots(store: &mut super::LocalMachineStore) -> DeviceKey {
         .unwrap();
     device
 }
+
+/// Sign a change to `host`'s certificate policy that replaces none held, as a Server that had
+/// not seen them writes it. Beside a held change of another value, the policy conflicts.
+pub(crate) fn concurrent_certificate_policy(
+    store: &mut super::LocalMachineStore,
+    host: ployz_core::CertificateHost,
+    fingerprint: Option<super::CertificateFingerprint>,
+) {
+    use super::waypost::{
+        directory::Fact,
+        setting::{Setting, Value},
+    };
+    let value = Value::Certificate { host, fingerprint };
+    let item = Setting::issue(store.record(), 1, Default::default(), value).unwrap();
+    store
+        .commit_facts(vec![Fact::Setting(Box::new(item))])
+        .unwrap();
+}

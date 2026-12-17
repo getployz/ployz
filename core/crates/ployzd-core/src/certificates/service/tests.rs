@@ -1,19 +1,20 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     sync::Arc,
     time::{Duration, SystemTime},
 };
 
-use iroh::{Endpoint, endpoint::presets};
+use iroh::{Endpoint, endpoint::presets, protocol::Router};
 use ployz_core::{
-    CertificateAvailability, CertificateHost, CertificateMaterialChange, IngressHost, MachineId,
-    PublishCertificateMaterialRequest,
+    CertificateAvailability, CertificateHost, CertificateMaterialChange, IngressHost, Machine,
+    MachineId, PublishCertificateMaterialRequest,
 };
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, ExtendedKeyUsagePurpose, IsCa, Issuer,
     KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256,
 };
-use tokio::sync::watch;
+use tokio::{sync::watch, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -22,9 +23,15 @@ use super::{
     plan::{self, Kept, Round, Target},
 };
 use crate::{
-    certificates::peer::{Exchange, Offer, Public},
+    certificates::peer::{self, Exchange, Offer, Public},
     ingress::{Https, PublishedRoutes},
-    machine::{LocalMachine, LocalMachineRecord, RecordOwner, test_support::founder},
+    machine::{
+        CertificateFingerprint, Declared, LocalMachine, LocalMachineRecord, LocalMachineStore,
+        RecordOwner,
+        test_support::{concurrent_certificate_policy, founder},
+        waypost::endpoint_key,
+    },
+    owners::{MachinesSnapshot, ViewedMachines},
 };
 
 const DAY: u64 = 86_400;
@@ -330,64 +337,177 @@ fn clear(host: &str) -> PublishCertificateMaterialRequest {
     }
 }
 
-/// One founder holding the ingress role, its coordinator, and Caddy's confirmations.
+fn coordinate(
+    data: &std::path::Path,
+    roots: &[u8],
+    records: &watch::Sender<Arc<LocalMachineRecord>>,
+    views: &watch::Sender<MachinesSnapshot>,
+    served: &watch::Sender<PublishedRoutes>,
+    exchange: &Exchange,
+) -> (Certificates, CancellationToken, JoinHandle<()>) {
+    let (service, certificates) = Service::new(Config {
+        data_dir: data.to_owned(),
+        directory: None,
+        roots_pem: Some(roots.to_owned()),
+    })
+    .unwrap();
+    let shutdown = CancellationToken::new();
+    let task = tokio::spawn(service.run(
+        Inputs {
+            records: records.subscribe(),
+            views: views.subscribe(),
+            served: served.subscribe(),
+            exchange: exchange.clone(),
+        },
+        shutdown.clone(),
+    ));
+    (certificates, shutdown, task)
+}
+
+/// One Server holding the ingress role, its coordinator, and Caddy's confirmations.
 struct Lab {
     local: LocalMachine,
+    row: Machine,
+    rows: Vec<Machine>,
     records: watch::Sender<Arc<LocalMachineRecord>>,
     served: watch::Sender<PublishedRoutes>,
-    views: watch::Sender<crate::owners::MachinesSnapshot>,
+    views: watch::Sender<MachinesSnapshot>,
+    exchange: Exchange,
+    router: Router,
+    roots: Vec<u8>,
+    data: PathBuf,
     certificates: Certificates,
     public: watch::Receiver<Public>,
     shutdown: CancellationToken,
+    task: JoinHandle<()>,
     dir: tempfile::TempDir,
 }
 
 impl Lab {
     async fn new(ca: &Ca) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = founder(&dir.path().join("record"), "edge");
-        let row = store.record().machine().unwrap().clone();
-        store.set_assignments_for_test(vec![row]);
-        let local =
-            LocalMachine::new(RecordOwner::spawn(store).unwrap()).without_docker_or_volume_plugin();
-        let (records, watched) = watch::channel(local.record());
-        let endpoint = Endpoint::builder(presets::Minimal)
-            .clear_ip_transports()
-            .bind_addr("127.0.0.1:0")
-            .unwrap()
-            .bind()
-            .await
-            .unwrap();
-        let exchange = Exchange::new(watched.clone(), endpoint);
-        let public = exchange.watch();
-        let (service, certificates) = Service::new(Config {
-            data_dir: dir.path().join("data"),
-            directory: None,
-            roots_pem: Some(ca.pem.clone().into_bytes()),
-        })
-        .unwrap();
-        let (served, served_rx) = watch::channel(PublishedRoutes::default());
-        let (views, views_rx) = watch::channel(None);
-        let shutdown = CancellationToken::new();
-        tokio::spawn(service.run(
-            Inputs {
-                records: watched,
-                views: views_rx,
-                served: served_rx,
+        let [lab] = Self::cluster(ca, ["edge"], |_| {}).await;
+        lab
+    }
+
+    /// Servers that each hold the ingress role and list every one of them, each its own
+    /// founder, so a signed policy is each one's own write. `prepare` sees each store first.
+    async fn cluster<const N: usize>(
+        ca: &Ca,
+        names: [&str; N],
+        prepare: impl Fn(&mut LocalMachineStore),
+    ) -> [Self; N] {
+        let dirs = names.map(|_| tempfile::tempdir().unwrap());
+        let mut stores: Vec<_> = dirs
+            .iter()
+            .zip(names)
+            .map(|(dir, name)| founder(&dir.path().join("record"), name))
+            .collect();
+        let rows: Vec<Machine> = stores
+            .iter()
+            .map(|store| store.record().machine().unwrap().clone())
+            .collect();
+        let mut labs = Vec::new();
+        for ((mut store, dir), row) in stores.drain(..).zip(dirs).zip(rows.iter().cloned()) {
+            prepare(&mut store);
+            store.set_assignments_for_test(rows.clone());
+            let key = endpoint_key(store.record());
+            let local = LocalMachine::new(RecordOwner::spawn(store).unwrap())
+                .without_docker_or_volume_plugin();
+            let (records, watched) = watch::channel(local.record());
+            let endpoint = Endpoint::builder(presets::Minimal)
+                .secret_key(key)
+                .clear_ip_transports()
+                .bind_addr("127.0.0.1:0")
+                .unwrap()
+                .bind()
+                .await
+                .unwrap();
+            let exchange = Exchange::new(watched, endpoint.clone());
+            let router = Router::builder(endpoint)
+                .accept(peer::ALPN, exchange.clone())
+                .spawn();
+            let served = watch::Sender::new(PublishedRoutes::default());
+            let views = watch::Sender::new(None);
+            let roots = ca.pem.clone().into_bytes();
+            let data = dir.path().join("data");
+            let (certificates, shutdown, task) =
+                coordinate(&data, &roots, &records, &views, &served, &exchange);
+            let public = exchange.watch();
+            labs.push(Self {
+                local,
+                row,
+                rows: rows.clone(),
+                records,
+                served,
+                views,
                 exchange,
-            },
-            shutdown.clone(),
-        ));
-        Self {
-            local,
-            records,
-            served,
-            views,
-            certificates,
-            public,
-            shutdown,
-            dir,
+                router,
+                roots,
+                data,
+                certificates,
+                public,
+                shutdown,
+                task,
+                dir,
+            });
         }
+        let labs: [Self; N] = labs.try_into().ok().unwrap();
+        for lab in &labs {
+            for other in labs.iter().filter(|other| other.row.id != lab.row.id) {
+                let addr = *other.router.endpoint().bound_sockets().first().unwrap();
+                lab.exchange.route_for_test(other.row.id, addr);
+            }
+        }
+        labs
+    }
+
+    /// Stop the coordinator and everything it offered, as a stopped daemon does, then run a
+    /// fresh one on the same files, as a daemon start does.
+    async fn restart(&mut self) {
+        self.shutdown.cancel();
+        (&mut self.task).await.unwrap();
+        self.exchange.publish(
+            BTreeSet::new(),
+            BTreeSet::new(),
+            Public::default(),
+            BTreeMap::new(),
+        );
+        (self.certificates, self.shutdown, self.task) = coordinate(
+            &self.data,
+            &self.roots,
+            &self.records,
+            &self.views,
+            &self.served,
+            &self.exchange,
+        );
+    }
+
+    /// Show this Server what `others` announce, live, as owner reports do.
+    fn hear(&self, others: &[&Self]) {
+        let rows: Vec<Machine> = std::iter::once(&self.row)
+            .chain(others.iter().map(|other| &other.row))
+            .cloned()
+            .collect();
+        let mut heard: Vec<(Machine, watch::Receiver<Public>)> = others
+            .iter()
+            .map(|other| (other.row.clone(), other.exchange.watch()))
+            .collect();
+        let views = self.views.clone();
+        tokio::spawn(async move {
+            loop {
+                let mut view = ViewedMachines::new(rows.clone(), Vec::new());
+                for (row, public) in &mut heard {
+                    view.announce_for_test(row, public.borrow_and_update().clone());
+                }
+                views.send_replace(Some(Arc::new(view)));
+                let changes = heard
+                    .iter_mut()
+                    .map(|(_, public)| Box::pin(public.changed()));
+                if futures_util::future::select_all(changes).await.0.is_err() {
+                    break;
+                }
+            }
+        });
     }
 
     async fn publish(&self, request: PublishCertificateMaterialRequest) {
@@ -395,7 +515,15 @@ impl Lab {
             .publish(self.local.clone(), request)
             .await
             .unwrap();
-        self.records.send_replace(self.local.record());
+        self.refresh();
+    }
+
+    /// Hand the coordinator this Server's record after a write, which reloads its
+    /// assignments, with the test's assignments put back.
+    fn refresh(&self) {
+        let mut record = self.local.record();
+        Arc::make_mut(&mut record).set_assignments_for_test(self.rows.clone());
+        self.records.send_replace(record);
     }
 
     fn admit(&self, hosts: &[&str]) {
@@ -657,4 +785,111 @@ async fn a_server_without_the_role_reports_what_live_holders_offer_for_the_curre
         "status grants no pin"
     );
     lab.shutdown.cancel();
+}
+
+/// Sign on `lab` the policy `from` signed for `name`: its leaf at its revision.
+async fn sign_like(lab: &Lab, from: &Lab, name: &CertificateHost) {
+    let signed = from.local.record().certificate_policy(name).unwrap();
+    let Declared::Set(fingerprint) = signed.state else {
+        panic!("{name} has no signed leaf");
+    };
+    for step in 1..signed.revision {
+        let other = (step % 2 == 0).then_some(CertificateFingerprint([0xaa; 32]));
+        lab.local
+            .set_certificate_policy(name.clone(), other)
+            .await
+            .unwrap();
+    }
+    lab.local
+        .set_certificate_policy(name.clone(), Some(fingerprint))
+        .await
+        .unwrap();
+    assert_eq!(
+        lab.local
+            .record()
+            .certificate_policy(name)
+            .unwrap()
+            .revision,
+        signed.revision
+    );
+    lab.refresh();
+}
+
+#[tokio::test]
+async fn an_upload_reaches_every_other_holder_at_its_signed_round() {
+    let cases = [
+        (
+            "an exact name, from a sender that restarted",
+            "app.example.com",
+            true,
+            false,
+        ),
+        ("a wildcard", "*.example.com", false, false),
+        (
+            "a Set that settles a conflict",
+            "app.example.com",
+            false,
+            true,
+        ),
+    ];
+    for (why, uploaded, restart, conflict) in cases {
+        let ca = ca();
+        let app = "app.example.com";
+        let [mut a, b] = Lab::cluster(&ca, ["a", "b"], |store| {
+            if conflict && store.record().machine().unwrap().name.as_str() == "a" {
+                for byte in [1, 2] {
+                    concurrent_certificate_policy(
+                        store,
+                        name(uploaded),
+                        Some(CertificateFingerprint([byte; 32])),
+                    );
+                }
+            }
+        })
+        .await;
+        if conflict {
+            assert!(
+                a.local
+                    .record()
+                    .certificate_policy(&name(uploaded))
+                    .is_err(),
+                "{why}: the policy conflicts"
+            );
+        }
+        a.hear(&[&b]);
+        b.hear(&[&a]);
+        a.admit(&[app]);
+        a.publish(set(&ca, uploaded)).await;
+        let fingerprint = a
+            .pins(|https| https.certificates.contains_key(&hostname(app)))
+            .await
+            .certificates
+            .get(&hostname(app))
+            .unwrap()
+            .fingerprint;
+        a.serve(app, fingerprint);
+        a.offers(|public| public.offers.contains_key(&name(uploaded)))
+            .await;
+        if restart {
+            a.restart().await;
+            a.admit(&[app]);
+            a.offers(|public| public.offers.contains_key(&name(uploaded)))
+                .await;
+        }
+
+        sign_like(&b, &a, &name(uploaded)).await;
+        b.admit(&[app]);
+        let pinned = b
+            .pins(|https| https.certificates.contains_key(&hostname(app)))
+            .await;
+        assert_eq!(
+            pinned.certificates.get(&hostname(app)).unwrap().fingerprint,
+            fingerprint,
+            "{why}: the other holder serves the uploaded leaf"
+        );
+        for lab in [a, b] {
+            lab.shutdown.cancel();
+            lab.router.shutdown().await.unwrap();
+        }
+    }
 }

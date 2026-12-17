@@ -309,6 +309,12 @@ impl Exchange {
         }
     }
 
+    /// Reach `id` at `addr`, a loopback endpoint, instead of its mesh address.
+    #[cfg(test)]
+    pub(crate) fn route_for_test(&self, id: ployz_core::MachineId, addr: SocketAddr) {
+        self.0.routes.lock().unwrap().insert(id, addr);
+    }
+
     fn route(&self, source: &Machine) -> SocketAddr {
         #[cfg(test)]
         if let Some(addr) = self.0.routes.lock().unwrap().get(&source.id) {

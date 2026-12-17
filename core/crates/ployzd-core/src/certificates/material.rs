@@ -147,7 +147,7 @@ pub(crate) enum MaterialError {
     HostnameNotCovered,
     #[error("certificate is not the one offered")]
     FingerprintMismatch,
-    #[error("certificate transfer is malformed or for another host, source or generation")]
+    #[error("certificate transfer is malformed or for another host or source")]
     TransferMismatch,
     #[error("invalid trust roots")]
     InvalidRoots,
@@ -240,7 +240,6 @@ impl Material {
         let transfer = Transfer {
             host: self.host.as_str(),
             source: self.source,
-            generation: self.generation,
             chain: &self.chain_pem,
             key: &self.key_pem,
         };
@@ -249,8 +248,10 @@ impl Material {
     }
 
     /// Material a peer sent with [`Material::to_transfer`], checked as fresh input. The
-    /// transfer must name exactly the expected host, source and generation, and its leaf
-    /// must be the offered one.
+    /// transfer must name exactly the expected host and source, and its leaf must be the
+    /// offered one. It is held at `expect.generation`, the round of the offer: both ends
+    /// checked that offer against their own signed policy, and the receiver checks the
+    /// round again before it keeps anything.
     ///
     /// # Errors
     /// [`MaterialError::TransferMismatch`] for a malformed transfer, one for anything other
@@ -270,10 +271,7 @@ impl Material {
         let transfer: OwnedTransfer =
             serde_json::from_slice(bytes).map_err(|_| MaterialError::TransferMismatch)?;
         let key = Zeroizing::new(transfer.key);
-        if transfer.host != expect.host.as_str()
-            || transfer.source != expect.source
-            || transfer.generation != expect.generation
-        {
+        if transfer.host != expect.host.as_str() || transfer.source != expect.source {
             return Err(MaterialError::TransferMismatch);
         }
         Self::validate(
@@ -341,7 +339,6 @@ impl fmt::Debug for Material {
 struct Transfer<'a> {
     host: &'a str,
     source: Source,
-    generation: u64,
     chain: &'a str,
     key: &'a str,
 }
@@ -351,7 +348,6 @@ struct Transfer<'a> {
 struct OwnedTransfer {
     host: String,
     source: Source,
-    generation: u64,
     chain: String,
     key: String,
 }

@@ -451,7 +451,9 @@ impl Service {
     }
 
     /// Check and install an uploaded pair, under this turn. Its round is the name's current
-    /// revision, so only a later change of the name retires it.
+    /// revision, so only a later change of the name retires it. Conflicting changes leave it
+    /// revision 0: it stays while they last, and the write that settles them keeps it only
+    /// by naming its leaf, so the Set that settles a conflict finds it here.
     fn keep(
         &mut self,
         record: &LocalMachineRecord,
@@ -462,7 +464,7 @@ impl Service {
         if !record.certificate_holders().contains(&record.id()) {
             return Err(PublishError::NotHolder);
         }
-        let round = round(record, host).map_err(|error| PublishError::Policy(error.into()))?;
+        let revision = round(record, host).map_or(0, |round| round.revision);
         let now = SystemTime::now();
         let material = Material::validate(
             chain.as_bytes(),
@@ -470,7 +472,7 @@ impl Service {
             &Expect {
                 host,
                 source: Source::Manual,
-                generation: round.revision,
+                generation: revision,
                 fingerprint: None,
             },
             &self.trust,
