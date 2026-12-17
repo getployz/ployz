@@ -5057,3 +5057,69 @@ async fn mirror_holds_answers_each_mirrors_held_snapshots_across_roots() {
     );
     server.abort();
 }
+
+/// A Baton landing of the slot `1` at `point`, as `hand_take` sends it once a receipt names
+/// that point of the Volume born as [`BORN`].
+fn landing(point: &str) -> Value {
+    json!({"source": "data", "slot": "1", "into": "data", "origin": BORN, "point": point})
+}
+
+/// A slot holding `w-1-1` (guid 11), started as a Mirror here when `mirror` holds.
+fn baton_slot(test: &TestDir, mirror: bool) -> (PathBuf, Server) {
+    let started = puller(test, &["root", "mirror", "mirror-fs"], 0);
+    set_snapshots(test, SLOT_FS, &[("w-1-1", 11)]);
+    if mirror {
+        set_property(test, SLOT, "ployz:mirror-request", "request-1");
+        set_property(test, SLOT, "ployz:mirror-home", "::1");
+    }
+    started
+}
+
+/// A landing makes the Mirror its start made the writer, and the same landing sent again
+/// once it landed only makes that root writable again.
+#[tokio::test]
+async fn a_baton_landing_makes_its_mirror_the_writer_and_a_resend_lands_nothing_more() {
+    let test = test_dir();
+    let (socket, server) = baton_slot(&test, true);
+
+    let landed = post(&socket, "/Ployz.Mirror.Land", landing("11")).await;
+    assert_eq!(landed, json!({"Ok": null}));
+    assert_eq!(property(&test, ROOT, "ployz:origin").as_deref(), Some(BORN));
+    assert_eq!(property(&test, ROOT, "readonly").as_deref(), Some("off"));
+    assert!(!test.0.join("mirror-fs").exists(), "{}", commands(&test));
+
+    let before = commands(&test);
+    let again = post(&socket, "/Ployz.Mirror.Land", landing("11")).await;
+    assert_eq!(again, json!({"Ok": null}));
+    assert_eq!(
+        effects(&commands(&test)[before.len()..]),
+        [
+            format!("zfs inherit mountpoint {ROOT}"),
+            format!("zfs set readonly=off {ROOT}"),
+        ]
+    );
+    server.abort();
+}
+
+/// A receipt binds only an origin and a point, so a landing that names an old copy a cut
+/// parked here and handed to another Server is refused before it touches anything.
+#[tokio::test]
+async fn a_baton_landing_refuses_a_handed_old_copy_and_changes_nothing() {
+    let test = test_dir();
+    let (socket, server) = baton_slot(&test, false);
+    set_property(&test, SLOT, "ployz:role", "old_copy");
+    set_property(&test, SLOT_FS, "ployz:cut", "11");
+    set_property(
+        &test,
+        SLOT_FS,
+        "ployz:handed",
+        &format!("11:{}", machine_b()),
+    );
+    let before = state(&test);
+
+    let reply = post(&socket, "/Ployz.Mirror.Land", landing("11")).await;
+    assert_eq!(reason(&reply), "no_transition", "{reply}");
+    assert!(effects(&commands(&test)).is_empty(), "{}", commands(&test));
+    assert_eq!(state(&test), before);
+    server.abort();
+}
