@@ -61,7 +61,10 @@ async fn enroll_by(entry: &LocalMachine, path: &Path, subnet: u8, device: u8) ->
         public_ip: None,
         advertised_endpoints: vec![AdvertisedEndpoint("127.0.0.1:51820".parse().unwrap())],
         runtime: Default::default(),
-        capabilities: vec![ployz_core::JOIN_TRUST_CAPABILITY.to_owned()],
+        capabilities: vec![
+            ployz_core::JOIN_TRUST_CAPABILITY.to_owned(),
+            ployz_core::SET_CLUSTER_DOORS_CAPABILITY.to_owned(),
+        ],
         first_key: None,
         adding_cli_approves: false,
     };
