@@ -54,9 +54,8 @@ $ ployz deploy
 ## What's different
 
 - **The CLI does what the dashboard does.** Commands print JSON with `--json`, so your agent can
-  run the whole platform. By default, every deploy, stop or restart your agent asks for through
-  `ployz mcp` waits for you to approve it, and so does a change that would delete a service, a
-  volume or a domain. You can let an environment's agent deploys go out on their own
+  run the whole platform. By default, a deploy your agent asks for through `ployz mcp` waits for
+  you to approve it, and so does a change that would delete a service, a volume or a domain. You can let an environment's agent deploys go out on their own
   ([permissions](docs/user/account/permissions.md)).
 - **A preview environment for any pull request.** Turn previews on once, and each open pull
   request gets a **Deploy as a preview** link. One click runs the pull request's code as a copy of
