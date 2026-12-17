@@ -30,6 +30,7 @@ pub mod rotation;
 pub mod route_acks;
 pub mod route_rounds;
 pub mod rule_mark;
+pub mod sealing_recovery;
 pub mod service_floor;
 pub mod session_version;
 pub mod snapshots;

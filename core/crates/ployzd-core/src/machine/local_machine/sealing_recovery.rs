@@ -4,7 +4,7 @@
 //! The Cluster's Sealing public key is the one this Machine enrolled under
 //! ([`membership_cluster`](crate::machine::LocalMachineRecord::membership_cluster)). Recovery,
 //! a recovery hand-off and Install keep only the key behind it, so none of them can found,
-//! replace or rename the Cluster. [`keep`] decides that for all three.
+//! replace or rename the Cluster. [`keep`] in `ployz-decide` decides that for all three.
 //!
 //! The code never comes through the Ployz Cloud management tunnel: Cloud stores
 //! the backup, so a Machine refuses Wrap and Recover from a Cloud-routed caller.
@@ -22,6 +22,7 @@ use ployz_core::{
     recovery_copy,
     sealing_backup::{self, BackupError},
 };
+pub(super) use ployz_decide::sealing_recovery::{Conflict, Keep, keep};
 use thiserror::Error as ThisError;
 
 use super::LocalMachine;
@@ -95,42 +96,14 @@ fn restore(
     }
 }
 
-/// What to do with a Sealing Key this Machine opened.
-#[derive(Debug, Eq, PartialEq)]
-pub(super) enum Keep {
-    /// The key file already holds it.
-    Held,
-    /// No key file, or one that is not 32 bytes and so holds no key: write it.
-    Write,
-}
-
-/// Why an opened Sealing Key may not be kept.
-#[derive(Debug, Eq, PartialEq)]
-pub(super) enum Conflict {
-    /// This Machine enrolled under no Cluster Sealing key, so nothing names the key to keep.
-    NoCluster,
-    /// The opened key is not the Cluster's, named here.
-    NotCluster(SealingPublicKey),
-    /// The key file holds this other key, which is never overwritten.
-    HeldAnother(SealingPublicKey),
-}
-
-/// Whether this Machine keeps `opened`, given the Cluster key it enrolled under and its key
-/// file. The one decision Recover, a recovery hand-off and Install share: only the Cluster's
-/// own key, and never over another key.
-pub(super) fn keep(
-    cluster: Option<SealingPublicKey>,
-    file: KeyFile<SealingPublicKey>,
-    opened: SealingPublicKey,
-) -> Result<Keep, Conflict> {
-    let cluster = cluster.ok_or(Conflict::NoCluster)?;
-    if opened != cluster {
-        return Err(Conflict::NotCluster(cluster));
-    }
-    match file {
-        KeyFile::Held(held) if held == opened => Ok(Keep::Held),
-        KeyFile::Held(held) => Err(Conflict::HeldAnother(held)),
-        KeyFile::Absent | KeyFile::Unusable => Ok(Keep::Write),
+/// The key file as [`keep`] reads it.
+impl From<KeyFile<SealingPublicKey>> for ployz_decide::sealing_recovery::KeyFile {
+    fn from(file: KeyFile<SealingPublicKey>) -> Self {
+        match file {
+            KeyFile::Held(held) => Self::Held(held),
+            KeyFile::Absent => Self::Absent,
+            KeyFile::Unusable => Self::Unusable,
+        }
     }
 }
 
@@ -343,7 +316,11 @@ impl LocalMachine {
         let public_key = key.public_key();
         let file = SealingKey::read(self.owner.data_dir()).map_err(Error::Unreadable)?;
         let unusable = file == KeyFile::Unusable;
-        match keep(record.membership_cluster(), file.public(), public_key) {
+        match keep(
+            record.membership_cluster(),
+            file.public().into(),
+            public_key,
+        ) {
             Ok(Keep::Held) => {}
             Ok(Keep::Write) => {
                 self.owner

@@ -183,13 +183,15 @@ impl LocalMachine {
         }
         let file = SealingKey::read(self.owner.data_dir()).map_err(Error::Unreadable)?;
         let kept =
-            keep(Some(cluster), file.public(), public_key).map_err(|conflict| match conflict {
-                Conflict::NoCluster | Conflict::NotCluster(_) => Error::Published(cluster),
-                Conflict::HeldAnother(held) => Error::HeldAnother {
-                    held,
-                    requested: public_key,
+            keep(Some(cluster), file.public().into(), public_key).map_err(
+                |conflict| match conflict {
+                    Conflict::NoCluster | Conflict::NotCluster(_) => Error::Published(cluster),
+                    Conflict::HeldAnother(held) => Error::HeldAnother {
+                        held,
+                        requested: public_key,
+                    },
                 },
-            })?;
+            )?;
         // Restrictions land before the key, so an Install cut off after either write leaves
         // a Machine that already enforces them, and a retry finds it holding the key.
         self.approvals.install_floors(cluster, floors).await?;

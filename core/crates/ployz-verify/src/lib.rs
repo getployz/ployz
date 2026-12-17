@@ -62,6 +62,8 @@ mod runner_standing;
 #[cfg(test)]
 mod runtime_rows;
 #[cfg(test)]
+mod sealing_recovery;
+#[cfg(test)]
 mod selected_commit;
 #[cfg(test)]
 mod service_floor;

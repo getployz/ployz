@@ -1,10 +1,9 @@
 use ployz_core::{
-    InstallSealingKeyRequest, Machine, MachineId, RemovedMember, SealingPublicKey,
-    ShareSealingKeyRequest, WaypostPublicKey, WireGuardPublicKey,
+    InstallSealingKeyRequest, Machine, MachineId, RemovedMember, ShareSealingKeyRequest,
+    WaypostPublicKey, WireGuardPublicKey,
     authority::{KeyRef, Signer},
 };
 
-use super::super::sealing_recovery::{Conflict, Keep, keep};
 use super::Error;
 use crate::machine::{LocalMachine, LocalMachineError, LocalMachineStore, RecordOwner};
 use crate::network::WireGuardPrivateKey;
@@ -76,40 +75,6 @@ impl Pair {
             public_key: key.public_key(),
             replaces: None,
         }
-    }
-}
-
-fn key(seed: u8) -> SealingPublicKey {
-    SealingPublicKey::from_bytes([seed; 32])
-}
-
-#[test]
-fn only_the_clusters_own_key_is_kept_and_never_over_another() {
-    let (cluster, other) = (key(1), key(2));
-    for (enrolled, file, opened, kept) in [
-        (None, KeyFile::Absent, cluster, Err(Conflict::NoCluster)),
-        (
-            Some(cluster),
-            KeyFile::Absent,
-            other,
-            Err(Conflict::NotCluster(cluster)),
-        ),
-        (
-            Some(cluster),
-            KeyFile::Held(other),
-            cluster,
-            Err(Conflict::HeldAnother(other)),
-        ),
-        (
-            Some(cluster),
-            KeyFile::Held(cluster),
-            cluster,
-            Ok(Keep::Held),
-        ),
-        (Some(cluster), KeyFile::Absent, cluster, Ok(Keep::Write)),
-        (Some(cluster), KeyFile::Unusable, cluster, Ok(Keep::Write)),
-    ] {
-        assert_eq!(keep(enrolled, file, opened), kept, "{file:?} {opened:?}");
     }
 }
 
