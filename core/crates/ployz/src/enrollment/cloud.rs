@@ -347,6 +347,17 @@ where
                         .hint(Hint::Next(format!("ployz device approve --join {code}"))));
                 }
             }
+            Err(error @ cloud::enroll::Error::TokenRefused)
+                if plan
+                    .shaping()
+                    .abandons_sealing_key()
+                    .and_then(|key| founded_in_place_of(&details, key))
+                    .is_some() =>
+            {
+                return Err(Error::from(error).context(
+                    "This Server already started a new Cluster, and the run that started it didn't show its recovery code. Run ployz recovery rotate now to make one.",
+                ));
+            }
             result => result?,
         };
         Ok((
@@ -575,7 +586,21 @@ where
             storage,
             recovery,
         } = initialize;
+        let claim = pairing.secret.founding_claim();
         let abandons = plan.shaping().abandons_sealing_key();
+        // Cloud committed this founder before its reply was lost: the given-up key is gone, and
+        // the code that backed up the new one was never shown.
+        let unseen_code = matches!(
+            (&recovery, mode),
+            (Some(Recovery::Seed(seed)), InitializeMode::Resume)
+                if abandons.and_then(|key| founded_in_place_of(&details, key))
+                    == Some((claim, seed.expected_public_key))
+        );
+        let (abandons, recovery) = if unseen_code {
+            (None, None)
+        } else {
+            (abandons, recovery)
+        };
         if let Some(key) = abandons
             && !matches!(recovery, Some(Recovery::BackUp))
         {
@@ -591,7 +616,6 @@ where
                 "Ployz Cloud didn't agree to start a new Cluster in place of the one with Sealing Key {key}, so this Server started nothing.{released} Check the key on Start over in Ployz Cloud, and that Ployz Cloud is up to date."
             )));
         }
-        let claim = pairing.secret.founding_claim();
         let state = match (mode, details.phase) {
             (InitializeMode::Resume, LocalMachinePhase::Participating) => {
                 if !resumes_founding(details.founding, claim) {
@@ -809,6 +833,11 @@ where
                 ));
             }
         }
+        if unseen_code
+            && let Some(other) = partial.replace(Error::unavailable(RECOVERY_CODE_NOT_SAVED))
+        {
+            ui::warn(other.to_string());
+        }
         let passkeys = self.trust_passkeys(&ready, &machine).await;
         let printed = founder_result(&machine, founding, code, &passkeys)
             .and_then(|result| out.answer().committed(result, partial.map_or(Ok(()), Err)));
@@ -953,6 +982,20 @@ fn shows_code(plan: &EnrollPlan) -> bool {
         ui::json(),
         ui::stdout_is_terminal(),
     )
+}
+
+/// The claim and Sealing Key of a Cluster this Server founded in place of `abandoned`, as an
+/// earlier run of the line that gave it up leaves it.
+fn founded_in_place_of(
+    details: &MachineDetails,
+    abandoned: ployz_core::SealingPublicKey,
+) -> Option<(ployz_core::FoundingClaim, ployz_core::SealingPublicKey)> {
+    let ployz_core::Founding::Claim { claim } = details.founding else {
+        return None;
+    };
+    let held = details.sealing.and_then(ployz_core::Sealing::public_key)?;
+    (details.phase == LocalMachinePhase::Participating && held != abandoned)
+        .then_some((claim, held))
 }
 
 /// Let go of the Founding Claim, and say what that leaves the person to do.

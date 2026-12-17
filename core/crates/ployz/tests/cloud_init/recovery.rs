@@ -67,8 +67,19 @@ async fn found(
     show_code: bool,
     extra: &[&str],
 ) -> std::process::Output {
+    found_with(TOKEN, machine_addr, enroll_url, json, show_code, extra).await
+}
+
+async fn found_with(
+    token: &str,
+    machine_addr: &std::net::SocketAddr,
+    enroll_url: &str,
+    json: bool,
+    show_code: bool,
+    extra: &[&str],
+) -> std::process::Output {
     let mut command = harness::cli();
-    command.env("PLOYZ_ENROLL_TOKEN", TOKEN);
+    command.env("PLOYZ_ENROLL_TOKEN", token);
     if json {
         command.arg("--json");
     }
@@ -248,7 +259,7 @@ async fn json_show_recovery_code_carries_the_code() {
 
 /// The public Sealing Key a Start over line names: the one the person gave up.
 fn abandoned() -> String {
-    SealingPublicKey::from_bytes([7; 32]).to_string()
+    SealingPublicKey::from_bytes([5; 32]).to_string()
 }
 
 fn resumed(mut initialize: serde_json::Value) -> serde_json::Value {
@@ -411,4 +422,162 @@ async fn an_abandon_line_cloud_answers_with_a_join_joins_nothing() {
     assert!(stdout.contains("joined nothing"), "{stdout}");
     assert_eq!(daemon.join_attempts(), 0);
     assert_eq!(enroll.posts().len(), 1);
+}
+
+/// A founder that holds the new Sealing Key its Start over line founded with.
+fn founder_holding_the_new_key() -> JoinDaemon {
+    let mut assigned_machine = founder_machine();
+    assigned_machine.runtime.sealing = Some(ployz_core::Sealing::Held {
+        public_key: fake_wrapped().public_key,
+    });
+    JoinDaemon::new(Registered {
+        assigned_machine,
+        sealing_key: None,
+        devices: Vec::new(),
+        grants: Vec::new(),
+        restrictions: None,
+    })
+    .with_recovery_rpcs()
+}
+
+/// A Start over line whose completion Cloud committed, but whose reply never came back.
+async fn lost_after_commit(
+    machine_addr: &std::net::SocketAddr,
+    enroll: &EnrollListen,
+) -> std::process::Output {
+    enroll.set_callback_reply(CallbackReply::Drop);
+    let output = found(
+        machine_addr,
+        &enroll.url,
+        true,
+        true,
+        &["--abandon-sealing-key", &abandoned()],
+    )
+    .await;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{stdout}");
+    assert!(!stdout.contains("recoveryCode"), "{stdout}");
+    output
+}
+
+/// The rerun's committed JSON result and its follow-up error, which carries no recovery code.
+fn rerun_result(output: &std::process::Output) -> (serde_json::Value, String) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stdout}\n{stderr}");
+    assert!(!stdout.contains("recoveryCode"), "{stdout}");
+    let result: serde_json::Value =
+        serde_json::from_str(stdout.lines().last().unwrap_or_default()).unwrap();
+    let error = result
+        .get("follow_up_error")
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    (result, error)
+}
+
+#[tokio::test]
+async fn a_start_over_rerun_after_cloud_kept_the_new_key_finishes_and_asks_for_a_rotate() {
+    let new_key = fake_wrapped().public_key.to_string();
+    let seed = resumed(initialize(Some(json!({
+        "kind": "seed",
+        "expectedPublicKey": new_key,
+        "backup": SealingKeyBackup::from_bytes(b"unseen code's backup".to_vec()),
+    }))));
+    let enroll = EnrollListen::script([initialize(Some(json!({ "kind": "back_up" }))), seed]).await;
+    let daemon = founder_holding_the_new_key();
+    let machine_addr = serve_machine(daemon.clone()).await;
+    lost_after_commit(&machine_addr, &enroll).await;
+    let completions = enroll.callbacks().len();
+
+    enroll.set_callback_reply(CallbackReply::Echo);
+    let output = found(
+        &machine_addr,
+        &enroll.url,
+        true,
+        true,
+        &["--abandon-sealing-key", &abandoned()],
+    )
+    .await;
+
+    let (result, error) = rerun_result(&output);
+    assert_eq!(result.get("founded"), Some(&json!(false)), "{result}");
+    assert!(error.contains(ROTATE_HINT), "{error}");
+    let callbacks = enroll.callbacks();
+    assert_eq!(callbacks.len(), completions + 1);
+    assert_eq!(
+        callbacks.last(),
+        Some(&json!({
+            "machineId": founder_machine().id.as_str(),
+            "pairingCredential": PAIRING,
+            "sealing": { "kind": "held", "publicKey": new_key },
+        }))
+    );
+    assert_eq!(daemon.initialize_requests().len(), 1);
+    assert_eq!(daemon.reset_count(), 0);
+    assert!(daemon.recovery_seeds().is_empty());
+    assert_eq!(daemon.wrap_calls(), 1);
+}
+
+#[tokio::test]
+async fn a_start_over_rerun_whose_token_cloud_spent_points_at_a_rotate() {
+    let enroll = EnrollListen::script([initialize(Some(json!({ "kind": "back_up" })))]).await;
+    let daemon = founder_holding_the_new_key();
+    let machine_addr = serve_machine(daemon.clone()).await;
+    lost_after_commit(&machine_addr, &enroll).await;
+    let completions = enroll.callbacks().len();
+
+    let output = found_with(
+        "pmet_spent",
+        &machine_addr,
+        &enroll.url,
+        true,
+        true,
+        &["--abandon-sealing-key", &abandoned()],
+    )
+    .await;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{stdout}");
+    assert!(!stdout.contains("recoveryCode"), "{stdout}");
+    assert!(stdout.contains(ROTATE_HINT), "{stdout}");
+    assert_eq!(enroll.callbacks().len(), completions);
+    assert_eq!(daemon.initialize_requests().len(), 1);
+    assert_eq!(daemon.reset_count(), 0);
+}
+
+#[tokio::test]
+async fn a_start_over_rerun_cloud_answers_with_a_key_this_server_lacks_founds_nothing() {
+    for expected in [
+        abandoned(),
+        SealingPublicKey::from_bytes([6; 32]).to_string(),
+    ] {
+        let seed = resumed(initialize(Some(json!({
+            "kind": "seed",
+            "expectedPublicKey": expected,
+        }))));
+        let enroll =
+            EnrollListen::script([initialize(Some(json!({ "kind": "back_up" }))), seed]).await;
+        let daemon = founder_holding_the_new_key();
+        let machine_addr = serve_machine(daemon.clone()).await;
+        lost_after_commit(&machine_addr, &enroll).await;
+        let completions = enroll.callbacks().len();
+
+        enroll.set_callback_reply(CallbackReply::Echo);
+        let output = found(
+            &machine_addr,
+            &enroll.url,
+            true,
+            true,
+            &["--abandon-sealing-key", &abandoned()],
+        )
+        .await;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(!output.status.success(), "{stdout}");
+        assert!(stdout.contains("didn't agree"), "{stdout}");
+        assert_eq!(enroll.callbacks().len(), completions);
+        assert_eq!(enroll.publications().len(), 1);
+        assert!(daemon.recovery_seeds().is_empty());
+        assert_eq!(daemon.initialize_requests().len(), 1);
+    }
 }
