@@ -2,11 +2,10 @@ use std::{
     collections::BTreeMap,
     os::unix::fs::PermissionsExt,
     sync::{Arc, Mutex},
-    time::{Duration, UNIX_EPOCH},
+    time::Duration,
 };
 
 use ployz_core::resolve_certificate_policy;
-use ployz_decide::issuance::issuance_step;
 use ployz_testkit::fake_acme::{FakeCa, serve_http01};
 
 use super::*;
@@ -43,212 +42,41 @@ fn policy(directory: Option<String>) -> CertificatePolicy {
     .unwrap()
 }
 
-fn at(seconds: u64) -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(seconds)
-}
-
-fn decide_at(
-    me: &MachineId,
-    held: Option<Validity>,
-    attempts: &Attempts,
-    now: SystemTime,
-) -> Decision {
-    let host = host("app.example.com");
-    let holders = holders();
-    let policy = policy(None);
-    decide(&Facts {
-        host: &host,
-        holders: &holders,
-        me,
-        held,
-        attempts,
-        now,
-        policy: &policy,
-    })
-}
-
-fn wanted_since(since: SystemTime) -> Attempts {
-    let mut attempts = Attempts::default();
-    attempts.wanted(since);
-    attempts
-}
-
+/// The record is bytes a later release reads: its field names stay, and a record that does
+/// not parse is an error rather than an empty budget.
 #[test]
-fn every_machine_ranks_the_holders_alike_and_hostnames_spread() {
-    let all = holders();
-    let order = ranked(&cert("app.example.com"), &all);
-    assert_eq!(order.len(), all.len());
-    let without = |gone: &MachineId| {
-        let mut fewer = all.clone();
-        fewer.remove(gone);
-        ranked(&cert("app.example.com"), &fewer)
-    };
-    for gone in &all {
-        let rest: Vec<_> = order.iter().filter(|id| *id != gone).copied().collect();
-        assert_eq!(without(gone), rest, "losing {gone} reorders no one else");
-    }
-    let firsts: BTreeSet<_> = (0..32)
-        .map(|n| nth(&cert(&format!("h{n}.example.com")), &all, 0))
-        .collect();
-    assert!(firsts.len() > 1, "one Machine is first for every hostname");
-}
-
-#[test]
-fn a_machine_outside_the_role_never_orders() {
-    assert_eq!(
-        decide_at(&machine("e"), None, &Attempts::default(), at(1_000_000)),
-        Decision::NotHolder
-    );
-}
-
-#[test]
-fn a_first_order_waits_a_step_per_rank_from_when_it_was_first_wanted() {
-    let since = at(1_000_000);
-    let attempts = wanted_since(since);
-    let step = issuance_step(&policy(None));
-    for (rank, me) in ranked(&cert("app.example.com"), &holders())
-        .iter()
-        .enumerate()
-    {
-        let turn = since + step * u32::try_from(rank).unwrap();
-        if rank > 0 {
-            assert_eq!(
-                decide_at(me, None, &attempts, turn - Duration::from_secs(1)),
-                Decision::Wait {
-                    until: turn,
-                    why: Wait::Rank
-                },
-                "rank {rank}"
-            );
-        }
-        assert_eq!(
-            decide_at(me, None, &attempts, turn),
-            Decision::Order,
-            "rank {rank}"
-        );
-    }
-}
-
-#[test]
-fn every_rank_gets_a_renewal_turn_before_expiry_while_the_old_certificate_serves() {
-    let held = Validity {
-        not_before: at(0),
-        not_after: at(90 * 86_400),
-    };
-    let mut last = at(0);
-    for (rank, me) in ranked(&cert("app.example.com"), &holders())
-        .iter()
-        .enumerate()
-    {
-        let Decision::Issued { renew_due } = decide_at(me, Some(held), &Attempts::default(), at(1))
-        else {
-            panic!("rank {rank} renews at once");
-        };
-        assert!(
-            last < renew_due && renew_due < held.not_after,
-            "rank {rank}"
-        );
-        assert_eq!(
-            decide_at(me, Some(held), &Attempts::default(), renew_due),
-            Decision::Order,
-            "rank {rank} renews while its usable certificate still serves"
-        );
-        last = renew_due;
-    }
-    let expired = decide_at(
-        &nth(&cert("app.example.com"), &holders(), 0),
-        Some(held),
-        &Attempts::default(),
-        held.not_after,
-    );
-    assert_eq!(
-        expired,
-        Decision::Order,
-        "expired material is nothing usable"
-    );
-}
-
-#[test]
-fn local_backoff_budget_and_clock_hold_an_order_that_is_due() {
-    let first = nth(&cert("app.example.com"), &holders(), 0);
-    let now = at(1_000_000);
-    let base = policy(None).backoff_base();
-
-    let mut failed = Attempts::default();
-    failed.started(now);
-    failed.failed(now);
-    assert_eq!(
-        decide_at(&first, None, &failed, now + Duration::from_secs(1)),
-        Decision::Wait {
-            until: now + base,
-            why: Wait::Backoff
-        }
-    );
-    assert_eq!(
-        decide_at(&first, None, &failed, now + base),
-        Decision::Order
-    );
-
-    let mut spent = Attempts::default();
-    for minute in 0..u64::try_from(ATTEMPT_BUDGET).unwrap() {
-        spent.started(now + Duration::from_secs(minute * 60));
-    }
-    assert_eq!(
-        decide_at(&first, None, &spent, now + Duration::from_secs(600)),
-        Decision::Wait {
-            until: now + ATTEMPT_WINDOW,
-            why: Wait::Budget
-        }
-    );
-    assert_eq!(
-        decide_at(&first, None, &spent, now + ATTEMPT_WINDOW),
-        Decision::Order
-    );
-
-    let mut ahead = Attempts::default();
-    ahead.started(now);
-    assert_eq!(
-        decide_at(&first, None, &ahead, now - Duration::from_secs(3600)),
-        Decision::Wait {
-            until: now,
-            why: Wait::ClockBehind
-        }
-    );
-}
-
-#[test]
-fn a_started_order_counts_after_a_restart_and_a_damaged_record_never_resets_it() {
+fn the_attempt_record_survives_a_restart_and_a_damaged_one_never_resets_it() {
     let dir = tempfile::tempdir().unwrap();
     let name = host("app.example.com");
-    let now = at(1_000_000);
-    let mut attempts = Attempts::load(dir.path(), &name).unwrap();
-    assert_eq!(attempts, Attempts::default());
-    for _ in 0..ATTEMPT_BUDGET {
-        attempts.started(now);
-    }
-    attempts.save(dir.path(), &name).unwrap();
-    let restarted = Attempts::load(dir.path(), &name).unwrap();
     assert_eq!(
-        decide_at(
-            &nth(&cert(name.as_str()), &holders(), 0),
-            None,
-            &restarted,
-            now
-        ),
-        Decision::Wait {
-            until: now + ATTEMPT_WINDOW,
-            why: Wait::Budget
-        }
+        attempts::load(dir.path(), &name).unwrap(),
+        Attempts::default()
     );
-    std::fs::write(dir.path().join("app.example.com.json"), b"{\"starts\":").unwrap();
-    assert!(Attempts::load(dir.path(), &name).is_err());
+    let file = dir.path().join("app.example.com.json");
+    std::fs::write(
+        &file,
+        br#"{"first_wanted":10,"starts":[20,30,40],"failures":2,"last_failure":40}"#,
+    )
+    .unwrap();
+    let loaded = attempts::load(dir.path(), &name).unwrap();
+    assert_eq!(loaded.starts().len(), ATTEMPT_BUDGET);
+    assert_eq!(loaded.failures(), 2);
+    attempts::save(dir.path(), &name, &loaded).unwrap();
+    assert_eq!(attempts::load(dir.path(), &name).unwrap(), loaded);
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    std::fs::write(&file, b"{\"starts\":").unwrap();
+    assert!(attempts::load(dir.path(), &name).is_err());
 }
 
 /// Publishes into answers the fake HTTP-01 server reads, when `serve` is set.
 struct Proxy {
     answers: Arc<Mutex<BTreeMap<String, String>>>,
     serve: bool,
-    wanted_after_publish: bool,
+    /// What `current` reads once a challenge is published.
+    after_publish: Current,
     published: Mutex<Vec<Challenge>>,
     withdrawn: Mutex<Vec<Challenge>>,
     adopted: Mutex<Option<Issued>>,
@@ -259,7 +87,7 @@ impl Proxy {
         Self {
             answers,
             serve: true,
-            wanted_after_publish: true,
+            after_publish: Current::Wanted(None),
             published: Mutex::default(),
             withdrawn: Mutex::default(),
             adopted: Mutex::default(),
@@ -285,10 +113,10 @@ impl Hooks for Proxy {
     }
 
     async fn current(&self, _: &IngressHost) -> Current {
-        if self.wanted_after_publish || self.published.lock().unwrap().is_empty() {
+        if self.published.lock().unwrap().is_empty() {
             Current::Wanted(None)
         } else {
-            Current::NotWanted
+            self.after_publish
         }
     }
 
@@ -357,7 +185,7 @@ impl Lab {
     }
 
     fn attempts(&self) -> Attempts {
-        Attempts::load(&self.dir.path().join("attempts"), &self.host).unwrap()
+        attempts::load(&self.dir.path().join("attempts"), &self.host).unwrap()
     }
 }
 
@@ -450,20 +278,29 @@ async fn a_challenge_one_proxy_does_not_serve_never_goes_to_the_authority() {
     );
 }
 
+/// The hostname leaving, or a peer's certificate arriving before this Machine's renewal turn,
+/// while the challenge is presented ends the order before the authority validates.
 #[tokio::test]
-async fn a_hostname_dropped_while_presenting_is_abandoned_before_validation() {
-    let lab = Lab::new().await;
-    let mut proxy = Proxy::new(Arc::clone(&lab.answers));
-    proxy.wanted_after_publish = false;
-    let step = lab
-        .attempt(lab.first(), &[lab.endpoint()], &proxy)
-        .await
-        .unwrap();
-    assert_eq!(step, Step::Abandoned);
-    assert_eq!(proxy.withdrawn.lock().unwrap().len(), 1);
-    assert!(proxy.adopted.lock().unwrap().is_none());
-    let attempts = lab.attempts();
-    assert_eq!((attempts.failures(), attempts.starts().len()), (0, 1));
+async fn an_order_no_longer_owed_while_presenting_is_abandoned_before_validation() {
+    let now = SystemTime::now();
+    let peer = Validity {
+        not_before: now - Duration::from_secs(60),
+        not_after: now + Duration::from_secs(90 * 86_400),
+    };
+    for after_publish in [Current::NotWanted, Current::Wanted(Some(peer))] {
+        let lab = Lab::new().await;
+        let mut proxy = Proxy::new(Arc::clone(&lab.answers));
+        proxy.after_publish = after_publish;
+        let step = lab
+            .attempt(lab.first(), &[lab.endpoint()], &proxy)
+            .await
+            .unwrap();
+        assert_eq!(step, Step::Abandoned, "{after_publish:?}");
+        assert_eq!(proxy.withdrawn.lock().unwrap().len(), 1);
+        assert!(proxy.adopted.lock().unwrap().is_none());
+        let attempts = lab.attempts();
+        assert_eq!((attempts.failures(), attempts.starts().len()), (0, 1));
+    }
 }
 
 #[tokio::test]

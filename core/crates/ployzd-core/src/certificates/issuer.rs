@@ -5,7 +5,6 @@
 
 mod attempts;
 mod order;
-mod plan;
 
 use std::{
     collections::BTreeSet, fmt, future::Future, io, net::SocketAddr, path::PathBuf,
@@ -17,11 +16,11 @@ use ployz_core::{CertificatePolicy, IngressHost, MachineId};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
-pub(crate) use attempts::Attempts;
 pub(crate) use order::AcmeRoots;
-pub(crate) use plan::{
-    ATTEMPT_BUDGET, ATTEMPT_WINDOW, Decision, Facts, Validity, Wait, decide, ranked,
+pub(crate) use ployz_decide::issuance::{
+    ATTEMPT_BUDGET, Attempts, Current, Decision, Facts, Validity, Wait, ranked,
 };
+use ployz_decide::issuance::{Begin, Outcome, begin, still_owed};
 
 /// Overrides the built-in certificate authority directory. Empty disables issuance.
 pub(crate) const DIRECTORY_ENV: &str = "PLOYZ_ACME_DIRECTORY";
@@ -77,15 +76,6 @@ impl Challenge {
     }
 }
 
-/// What the caller holds for the hostname right now.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Current {
-    /// No longer wanted here, or this Machine no longer holds its role.
-    NotWanted,
-    /// Wanted, with the validity of the best material this Machine can serve, if any.
-    Wanted(Option<Validity>),
-}
-
 /// Material the authority issued, checked against the key this Machine generated.
 pub(crate) struct Issued {
     /// PEM chain, leaf first, as the authority sent it.
@@ -124,7 +114,8 @@ pub(crate) trait Hooks: Sync {
         challenge: &Challenge,
     ) -> impl Future<Output = ()> + Send;
 
-    /// Read fresh before ordering, before the authority validates, and before adopting.
+    /// Read fresh before ordering, before the authority validates, and before adopting. Material
+    /// that arrives before this Machine's renewal turn ends its order as surely as `NotWanted`.
     fn current(&self, host: &IngressHost) -> impl Future<Output = Current> + Send;
 
     /// Persist the issued material for serving and offering.
@@ -153,7 +144,7 @@ pub(crate) enum Step {
     Adopted {
         fingerprint: [u8; 32],
     },
-    /// The hostname stopped being wanted during the order. It counts toward the budget only.
+    /// The order stopped being owed part way. It counts toward the budget only.
     Abandoned,
 }
 
@@ -174,62 +165,50 @@ impl Issuer {
         endpoints: &[SocketAddr],
         hooks: &H,
     ) -> Result<Step, Error> {
-        let Current::Wanted(held) = hooks.current(host).await else {
-            return Ok(Step::NotWanted);
-        };
+        let current = hooks.current(host).await;
         let records = self.dir.join("attempts");
-        let mut attempts = Attempts::load(&records, host)?;
+        let mut attempts = attempts::load(&records, host)?;
+        let before = attempts.clone();
         let now = SystemTime::now();
-        let usable = held.is_some_and(|held| held.not_before <= now && now < held.not_after);
-        let noted = if usable {
-            attempts.served()
-        } else {
-            attempts.wanted(now)
+        let begun = begin(current, &mut attempts, host, holders, &self.me, now, policy);
+        if attempts != before {
+            attempts::save(&records, host, &attempts)?;
+        }
+        match begun {
+            Begin::NotWanted => return Ok(Step::NotWanted),
+            Begin::Decided(decision) => return Ok(Step::Decided(decision)),
+            Begin::Order => {}
+        }
+        let owed = |current| {
+            still_owed(
+                current,
+                &Facts {
+                    host,
+                    holders,
+                    me: &self.me,
+                    held: None,
+                    attempts: &attempts,
+                    now: SystemTime::now(),
+                    policy,
+                },
+            )
         };
-        if noted {
-            attempts.save(&records, host)?;
-        }
-        let decision = decide(&Facts {
-            host,
-            holders,
-            me: &self.me,
-            held,
-            attempts: &attempts,
-            now,
-            policy,
-        });
-        if decision != Decision::Order {
-            return Ok(Step::Decided(decision));
-        }
-        attempts.started(now);
-        attempts.save(&records, host)?;
-        match order::order(&self.dir, &self.roots, policy, host, endpoints, hooks).await {
+        let ordered =
+            order::order(&self.dir, &self.roots, policy, host, endpoints, hooks, owed).await;
+        let (outcome, step) = match ordered {
             Ok(issued) => {
                 let fingerprint = issued.fingerprint;
-                let adopted = hooks.adopt(host, issued).await;
-                self.settle(&records, host, &mut attempts, adopted.as_ref().err())?;
-                adopted.map(|()| Step::Adopted { fingerprint })
+                match hooks.adopt(host, issued).await {
+                    Ok(()) => (Outcome::Adopted, Ok(Step::Adopted { fingerprint })),
+                    Err(error) => (Outcome::Failed, Err(error)),
+                }
             }
-            Err(Error::NotWanted) => Ok(Step::Abandoned),
-            Err(error) => {
-                self.settle(&records, host, &mut attempts, Some(&error))?;
-                Err(error)
-            }
-        }
-    }
-
-    fn settle(
-        &self,
-        records: &std::path::Path,
-        host: &IngressHost,
-        attempts: &mut Attempts,
-        failure: Option<&Error>,
-    ) -> io::Result<()> {
-        match failure {
-            Some(_) => attempts.failed(SystemTime::now()),
-            None => attempts.succeeded(),
-        }
-        attempts.save(records, host)
+            Err(Error::NotOwed) => return Ok(Step::Abandoned),
+            Err(error) => (Outcome::Failed, Err(error)),
+        };
+        attempts.settle(outcome, SystemTime::now());
+        attempts::save(&records, host, &attempts)?;
+        step
     }
 }
 
@@ -266,8 +245,8 @@ pub(crate) enum Error {
     Order(OrderStatus),
     #[error("certificate authority returned invalid or mismatched certificate material")]
     InvalidMaterial,
-    #[error("the hostname is no longer wanted here")]
-    NotWanted,
+    #[error("the hostname no longer needs this order")]
+    NotOwed,
     /// A hook's own failure, in words with no key material.
     #[error("{0}")]
     Hook(String),

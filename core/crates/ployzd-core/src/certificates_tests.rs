@@ -1,44 +1,19 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::{IpAddr, SocketAddr},
-    time::{Duration, UNIX_EPOCH},
+    time::Duration,
 };
 
 use super::{
     DoorStanding, challenge_probe_addresses, door_standing, ingress_challenge_ips, machine_jitter,
-    ordering_machines, renewal_window, verify_answers,
+    ordering_machines, verify_answers,
 };
 use ployz_core::{
     ContainerAddress, ContainerId, ContainerKind, ContainerObservation,
-    ContainerRuntimeObservation, DEFAULT_RENEW_AT_LIFETIME_FRACTION, HealthObservation,
-    IngressHost, MACHINE_API_PORT, Machine, MachineId, Namespace, PortPublication,
-    ResolvedServiceSpec, ServiceId, ServiceName,
+    ContainerRuntimeObservation, HealthObservation, IngressHost, MACHINE_API_PORT, Machine,
+    MachineId, Namespace, PortPublication, ResolvedServiceSpec, ServiceId, ServiceName,
 };
 use serde_json::json;
-
-#[test]
-fn renewal_window_is_two_thirds_of_the_certificate_lifetime() {
-    let day = Duration::from_secs(86_400);
-    let start = UNIX_EPOCH;
-    assert_eq!(
-        renewal_window(start, start + day * 90, DEFAULT_RENEW_AT_LIFETIME_FRACTION).unwrap(),
-        start + day * 60
-    );
-    assert_eq!(
-        renewal_window(start, start + day * 6, DEFAULT_RENEW_AT_LIFETIME_FRACTION).unwrap(),
-        start + day * 4
-    );
-}
-
-#[test]
-fn renewal_window_uses_the_policy_fraction() {
-    let start = UNIX_EPOCH;
-    let life = Duration::from_secs(100);
-    assert_eq!(
-        renewal_window(start, start + life, 0.5).unwrap(),
-        start + Duration::from_secs(50)
-    );
-}
 
 #[test]
 fn machine_jitter_stays_inside_its_span() {

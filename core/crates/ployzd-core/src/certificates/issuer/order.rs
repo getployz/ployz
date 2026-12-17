@@ -46,6 +46,8 @@ impl AcmeRoots {
     }
 }
 
+/// `owed` reads a fresh `current` before the authority validates and before the result is
+/// returned for adoption.
 pub(super) async fn order<H: Hooks>(
     account_dir: &Path,
     roots: &AcmeRoots,
@@ -53,6 +55,7 @@ pub(super) async fn order<H: Hooks>(
     host: &IngressHost,
     endpoints: &[SocketAddr],
     hooks: &H,
+    owed: impl Fn(Current) -> bool,
 ) -> Result<Issued, Error> {
     let account = account(account_dir, roots, policy).await?;
     let identifiers = [Identifier::Dns(host.as_str().to_owned())];
@@ -60,7 +63,16 @@ pub(super) async fn order<H: Hooks>(
         .new_order(&NewOrder::new(identifiers.as_slice()))
         .await?;
     let mut published = Vec::new();
-    let validated = validate(&mut order, policy, host, endpoints, hooks, &mut published).await;
+    let validated = validate(
+        &mut order,
+        policy,
+        host,
+        endpoints,
+        hooks,
+        &owed,
+        &mut published,
+    )
+    .await;
     for challenge in &published {
         hooks.withdraw(host, challenge).await;
     }
@@ -72,8 +84,8 @@ pub(super) async fn order<H: Hooks>(
         .finalize_csr(params.serialize_request(&key)?.der())
         .await?;
     let chain = order.poll_certificate(&RetryPolicy::default()).await?;
-    if hooks.current(host).await == Current::NotWanted {
-        return Err(Error::NotWanted);
+    if !owed(hooks.current(host).await) {
+        return Err(Error::NotOwed);
     }
     issued(host, chain, &key, SystemTime::now())
 }
@@ -86,6 +98,7 @@ async fn validate<H: Hooks>(
     host: &IngressHost,
     endpoints: &[SocketAddr],
     hooks: &H,
+    owed: &impl Fn(Current) -> bool,
     published: &mut Vec<Challenge>,
 ) -> Result<(), Error> {
     let mut authorizations = order.authorizations();
@@ -111,8 +124,8 @@ async fn validate<H: Hooks>(
         hooks.publish(host, &challenge).await?;
         published.push(challenge.clone());
         served(host, &challenge, endpoints, policy.probe_timeout()).await?;
-        if hooks.current(host).await == Current::NotWanted {
-            return Err(Error::NotWanted);
+        if !owed(hooks.current(host).await) {
+            return Err(Error::NotOwed);
         }
         handle.set_ready().await?;
     }

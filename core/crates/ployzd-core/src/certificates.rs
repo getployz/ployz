@@ -1,4 +1,4 @@
-//! Certificate renewal timing and hostname checks.
+//! Certificate ordering inputs and hostname checks.
 
 pub(crate) mod issuer;
 pub(crate) mod material;
@@ -15,22 +15,8 @@ use ployz_core::{
 use std::{
     collections::BTreeSet,
     net::{IpAddr, SocketAddr},
-    time::{Duration, SystemTime},
+    time::Duration,
 };
-
-/// Instant `fraction` of the certificate's own lifetime has elapsed.
-#[must_use]
-pub(crate) fn renewal_window(
-    not_before: SystemTime,
-    not_after: SystemTime,
-    fraction: f64,
-) -> Option<SystemTime> {
-    let lifetime = not_after.duration_since(not_before).ok()?;
-    if lifetime.is_zero() {
-        return None;
-    }
-    Some(saturating_add(not_before, lifetime.mul_f64(fraction)))
-}
 
 /// Jitter in `[0, span)` from the Machine identity.
 #[must_use]
@@ -47,10 +33,6 @@ pub(crate) fn machine_jitter(machine_id: &MachineId, span: Duration) -> Duration
         });
     let nanos = span.as_nanos().saturating_mul(u128::from(seed)) / (u128::from(u64::MAX) + 1);
     Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
-}
-
-fn saturating_add(time: SystemTime, duration: Duration) -> SystemTime {
-    time.checked_add(duration).unwrap_or(time)
 }
 
 /// Addresses the ordering Machine must see the challenge on before validation.
