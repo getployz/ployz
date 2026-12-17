@@ -877,18 +877,40 @@ impl Session {
         .await
     }
 
-    /// Publish or clear Certificate Material for one hostname or single-level wildcard.
-    /// Set and Clear are idempotent, so transport drops are retried.
+    /// Publish or clear Certificate Material for one hostname or single-level wildcard, on
+    /// the entry when it serves web traffic, else on a Server that does and that this
+    /// Session already reaches directly. Only such a Server keeps the pair. Set and Clear
+    /// are idempotent, so transport drops are retried, to that Server only.
     ///
     /// # Errors
-    /// Returns cancellation, transport errors, or an `invalid_argument` refusal
-    /// when the chain, key match, or hostname coverage does not hold.
+    /// Returns cancellation, transport errors, a `conflict` before anything is sent when
+    /// no Server this Session reaches serves web traffic, or an `invalid_argument`
+    /// refusal when the chain, key match, or hostname coverage does not hold.
     pub async fn publish_certificate_material(
         &self,
         request: PublishCertificateMaterialRequest,
     ) -> Result<CertificateMaterialPublished, RpcError> {
-        self.unary::<op::PublishCertificateMaterial>(request, Call::keyed())
-            .await
+        let mut client = self.client()?;
+        Ok(self
+            .until_closed_answered(async {
+                let listed = client
+                    .machine_list(ployz_core::ListedProjection::Doors)
+                    .await?;
+                let entry = client.entry_machine();
+                let holder = certificate_holder(&listed.machines, entry, &client.full_machines())
+                    .ok_or_else(|| {
+                    RpcError::conflict(
+                        "No Server this connection reaches serves web traffic, so none can \
+                             keep the certificate. Turn web traffic on for a Server, or connect \
+                             to one that serves it.",
+                    )
+                })?;
+                let holder = MachineTarget::from(&holder);
+                Ok(client
+                    .call::<op::PublishCertificateMaterial>(request, Call::keyed().to(&holder))
+                    .await?)
+            })
+            .await?)
     }
 
     /// Mint a Build Grant on the entry Machine: one image push into `repository`.
@@ -2149,6 +2171,28 @@ async fn exact_target(client: &Client, machine: &str) -> Result<MachineTarget, R
     Ok(MachineTarget::from(&id))
 }
 
+/// The Server an upload of Certificate Material goes to: the entry when its row holds
+/// the ingress role, else the first listed holder that invites RPC and that `routed`
+/// reaches directly. None when no such Server exists. The Server checks its role again.
+fn certificate_holder(
+    listed: &[ployz_core::MachineObservation],
+    entry: Option<ployz_core::MachineId>,
+    routed: &std::collections::BTreeSet<ployz_core::MachineId>,
+) -> Option<ployz_core::MachineId> {
+    let holders = listed
+        .iter()
+        .filter(|observed| observed.machine.accepts_ingress);
+    if let Some(entry) = entry
+        && holders.clone().any(|observed| observed.machine.id == entry)
+    {
+        return Some(entry);
+    }
+    holders
+        .filter(|observed| observed.invites_rpc() && routed.contains(&observed.machine.id))
+        .map(|observed| observed.machine.id)
+        .next()
+}
+
 /// Capture checkouts off the async runtime.
 async fn capture(input: PreparationInput) -> Result<preparation::CapturedPreparation, RpcError> {
     tokio::task::spawn_blocking(move || preparation::capture(input))
@@ -2260,3 +2304,7 @@ mod preparation_tests;
 #[cfg(test)]
 #[path = "sdk/volume_switch_tests.rs"]
 mod volume_switch_tests;
+
+#[cfg(test)]
+#[path = "sdk/certificate_tests.rs"]
+mod certificate_tests;
