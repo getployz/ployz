@@ -5,7 +5,7 @@
 
 use std::{
     collections::BTreeMap,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
@@ -57,10 +57,18 @@ pub fn agrees(policy: Option<Policy>, offer: &Offer) -> bool {
 
 #[must_use]
 pub fn usable(offer: &Offer, now: SystemTime) -> bool {
-    now.duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|now| i64::try_from(now.as_secs()).ok())
-        .is_some_and(|now| offer.expires > now)
+    !remaining(offer, now).is_zero()
+}
+
+/// How long until `offer` expires, to the clock's full precision. Zero once it
+/// has, or when either time falls before the Unix epoch.
+#[must_use]
+pub fn remaining(offer: &Offer, now: SystemTime) -> Duration {
+    let (Ok(expires), Ok(now)) = (u64::try_from(offer.expires), now.duration_since(UNIX_EPOCH))
+    else {
+        return Duration::ZERO;
+    };
+    Duration::from_secs(expires).saturating_sub(now)
 }
 
 /// Whether either end may go on with a transfer of `offer`.

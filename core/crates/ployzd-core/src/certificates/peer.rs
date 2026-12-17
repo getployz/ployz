@@ -8,7 +8,7 @@ use std::{
     io,
     net::SocketAddr,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime},
 };
 
 use iroh::{
@@ -164,16 +164,11 @@ fn fetches(
     )
 }
 
-/// How long a transfer of `offer` may run: never past its expiry.
-fn budget(offer: &Offer) -> Duration {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(u64::MAX, |now| now.as_secs());
-    u64::try_from(offer.expires)
-        .map_or(Duration::ZERO, |expires| {
-            Duration::from_secs(expires.saturating_sub(now))
-        })
-        .min(TRANSFER)
+/// How long a transfer of `offer` may run from `now`: never past its expiry,
+/// and `None` once it has expired.
+fn budget(offer: &Offer, now: SystemTime) -> Option<Duration> {
+    let left = decide::remaining(offer, now);
+    (!left.is_zero()).then(|| left.min(TRANSFER))
 }
 
 impl Exchange {
@@ -189,6 +184,7 @@ impl Exchange {
         }))
     }
 
+    #[must_use]
     pub fn watch(&self) -> watch::Receiver<Public> {
         self.0.public.subscribe()
     }
@@ -286,10 +282,11 @@ impl Exchange {
             rx.read_to_end(0).await.map_err(io::Error::other)?;
             Ok::<_, io::Error>(bundle)
         };
+        let budget = budget(offer, SystemTime::now()).ok_or_else(refused)?;
         let bundle = tokio::select! {
             biased;
             () = self.revoked(allowed) => return Err(refused()),
-            result = timeout(budget(offer), transfer) => result??,
+            result = timeout(budget, transfer) => result??,
         };
         if !allowed(&self.0.records.borrow(), &self.0.serving.borrow()) {
             return Err(refused());
@@ -342,10 +339,11 @@ impl Exchange {
         let allowed = |record: &LocalMachineRecord, serving: &Serving| {
             serves(record, serving, caller, &request).is_some_and(|current| current == bundle)
         };
+        let budget = budget(&request.offer, SystemTime::now()).ok_or_else(refused)?;
         let result = tokio::select! {
             biased;
             () = self.revoked(allowed) => Err(refused()),
-            result = timeout(budget(&request.offer), async {
+            result = timeout(budget, async {
                 let len = u32::try_from(bundle.len()).map_err(io::Error::other)?;
                 tx.write_all(&len.to_be_bytes()).await.map_err(io::Error::other)?;
                 tx.write_all(&bundle).await.map_err(io::Error::other)?;

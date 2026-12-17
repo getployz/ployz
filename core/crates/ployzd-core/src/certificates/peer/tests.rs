@@ -482,6 +482,28 @@ async fn the_source_refuses_an_expired_offer_it_still_publishes() {
     pair.shutdown().await;
 }
 
+#[test]
+fn a_transfer_never_runs_past_the_offers_expiry() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let expiry = UNIX_EPOCH + Duration::from_secs(EXPIRES.try_into().unwrap());
+    let ms = Duration::from_millis;
+    for (now, budget) in [
+        (expiry - ms(250), Some(ms(250))),
+        (expiry - ms(1_250), Some(ms(1_250))),
+        (expiry - super::TRANSFER - ms(1), Some(super::TRANSFER)),
+        (expiry, None),
+        (expiry + ms(1), None),
+        (UNIX_EPOCH - ms(1), None),
+    ] {
+        assert_eq!(super::budget(&offer(0), now), budget, "{now:?}");
+        assert_eq!(
+            ployz_decide::certificate_transfer::usable(&offer(0), now),
+            budget.is_some(),
+            "{now:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_withdrawal_during_the_send_resets_the_stream() {
     let pair = Pair::new().await;
