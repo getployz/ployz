@@ -695,6 +695,12 @@ A server that takes web traffic must also confirm that its web server loaded the
 If you turn web traffic off, that server must confirm that its web server has stopped or
 disabled the routes. A server that doesn't answer can hold up the deploy even with web traffic off.
 
+In the private 1.0 preview, the server signs its web traffic setting. The same setting
+decides whether it serves your domains and whether other servers can send it certificates.
+It survives a restart. If a command also changes the server's name or labels and reports
+an error, check **Takes web traffic** before trying again. The server may already have
+saved that part of the change.
+
 From the CLI, `ployz server set web-1 --accepts-ingress=false` does what the switch does: it turns the
 role off, then removes the web server and says `Removed the web server on web-1.` If the web server
 can't be removed, it says so, prints the command that tries again, and exits with code 3. While a
