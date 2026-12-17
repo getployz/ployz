@@ -31,8 +31,8 @@ use super::{
 };
 use crate::{
     certificates::{
-        material::{Expect, Material, Source, Trust},
-        peer::{self, Challenge, Exchange, Offer, Public},
+        material::{Expect, Installs, Material, Source, Trust},
+        peer::{self, Challenge, Exchange, Offer, Pairs, Public},
     },
     ingress::{Https, PublishedRoutes},
     machine::{
@@ -504,6 +504,10 @@ impl Lab {
             BTreeSet::new(),
             Public::default(),
             BTreeMap::new(),
+            Arc::new(Pairs {
+                installs: Installs::under(&self.data),
+                trust: Trust::public(),
+            }),
         );
         (self.certificates, self.shutdown, self.task) = coordinate(
             &self.data,
@@ -1054,6 +1058,46 @@ async fn an_upload_reaches_every_other_holder_at_its_signed_round() {
             lab.shutdown.cancel();
             lab.router.shutdown().await.unwrap();
         }
+    }
+}
+
+#[tokio::test]
+async fn a_holder_sends_only_a_pair_its_disk_still_holds() {
+    let ca = ca();
+    let app = "app.example.com";
+    let [a, b] = Lab::cluster(&ca, ["a", "b"], |_| {}).await;
+    a.hear(&[&b]);
+    b.hear(&[&a]);
+    a.admit(&[app]);
+    a.publish(set(&ca, app)).await;
+    let pin = a
+        .pins(|https| https.certificates.contains_key(&hostname(app)))
+        .await
+        .certificates
+        .get(&hostname(app))
+        .unwrap()
+        .clone();
+    a.serve(app, pin.fingerprint);
+    a.offers(|public| public.offers.contains_key(&name(app)))
+        .await;
+    // Caddy still confirms the pin, so A still offers the pair.
+    std::fs::remove_file(crate::ingress::certificate_dir(&a.data).join(&pin.key)).unwrap();
+
+    sign_like(&b, &a, &name(app)).await;
+    b.admit(&[app]);
+    let mut answered = a.answered.clone();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        answered.wait_for(|count| *count > 0),
+    )
+    .await
+    .expect("the receiver asks the sender")
+    .unwrap();
+    b.looked().await;
+    assert!(b.pins(|_| true).await.certificates.is_empty());
+    for lab in [a, b] {
+        lab.shutdown.cancel();
+        lab.router.shutdown().await.unwrap();
     }
 }
 

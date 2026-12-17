@@ -1,7 +1,8 @@
 //! Hand one Machine's current certificate to another over the private mesh.
 //!
 //! Both ends ask `ployz_decide::certificate_transfer` before and through the
-//! whole transfer, and the source picks the bundle in the same step.
+//! whole transfer, and the source picks the pair in the same step. It reads the
+//! pair's key from disk only for the transfer.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -26,7 +27,13 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
-use crate::{certificates::round, machine::LocalMachineRecord};
+use crate::{
+    certificates::{
+        material::{Expect, Fingerprint, Installed, Installs, Source, Trust},
+        round,
+    },
+    machine::LocalMachineRecord,
+};
 
 pub(crate) const ALPN: &[u8] = b"ployz/tls/1";
 const MAX_REQUEST: usize = 1024;
@@ -53,10 +60,29 @@ pub struct Public {
 struct Serving {
     eligible: BTreeSet<ployz_core::MachineId>,
     wanted: BTreeSet<CertificateHost>,
-    served: BTreeMap<CertificateHost, (Offer, Bundle)>,
+    served: BTreeMap<CertificateHost, (Offer, Installed)>,
+    pairs: Option<Arc<Pairs>>,
 }
 
-type Bundle = Arc<Zeroizing<Vec<u8>>>;
+/// Reads installed pairs back as fresh input. It cannot write or remove them.
+pub(crate) struct Pairs {
+    pub(crate) installs: Installs,
+    pub(crate) trust: Trust,
+}
+
+/// What a transfer of `offer` for `host` must carry.
+pub(crate) fn expect<'a>(host: &'a CertificateHost, offer: &Offer) -> Expect<'a> {
+    Expect {
+        host,
+        source: if offer.manual {
+            Source::Manual
+        } else {
+            Source::Acme
+        },
+        generation: offer.generation,
+        fingerprint: Some(Fingerprint(offer.fingerprint)),
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,13 +141,13 @@ fn facts(
     }
 }
 
-/// The exact bundle to send `caller`, while it may have it.
-fn serves(
+/// The exact pair to send `caller`, while it may have it.
+fn serves<'a>(
     record: &LocalMachineRecord,
-    serving: &Serving,
+    serving: &'a Serving,
     caller: EndpointId,
     request: &Request,
-) -> Option<Bundle> {
+) -> Option<&'a Installed> {
     let mut rows = record
         .assignments()
         .iter()
@@ -136,7 +162,6 @@ fn serves(
         &request.offer,
         SystemTime::now(),
     )
-    .cloned()
 }
 
 fn fetches(
@@ -183,14 +208,16 @@ impl Exchange {
         self.0.public.subscribe()
     }
 
-    /// Replace what this Machine offers and wants. Anything left out stops
-    /// being served at once, including transfers already under way.
-    pub fn publish(
+    /// Replace what this Machine offers and wants, with the pairs `pairs` reads.
+    /// Anything left out stops being served at once, including transfers already
+    /// under way.
+    pub(crate) fn publish(
         &self,
         eligible: BTreeSet<ployz_core::MachineId>,
         wanted: BTreeSet<CertificateHost>,
         public: Public,
-        bundles: BTreeMap<CertificateHost, Bundle>,
+        installed: BTreeMap<CertificateHost, Installed>,
+        pairs: Arc<Pairs>,
     ) {
         let fits = serde_json::to_vec(&public)
             .is_ok_and(|bytes| bytes.len() <= crate::owners::CERTIFICATE_HINTS_LIMIT);
@@ -214,18 +241,19 @@ impl Exchange {
             });
             return;
         }
-        let served = bundles
+        let served = installed
             .into_iter()
-            .filter(|(host, bundle)| wanted.contains(host) && bundle.len() <= MAX_BUNDLE)
-            .filter_map(|(host, bundle)| {
+            .filter(|(host, _)| wanted.contains(host))
+            .filter_map(|(host, installed)| {
                 let offer = public.offers.get(&host)?.clone();
-                Some((host, (offer, bundle)))
+                Some((host, (offer, installed)))
             })
             .collect();
         self.0.serving.send_replace(Serving {
             eligible,
             wanted,
             served,
+            pairs: Some(pairs),
         });
         self.0.public.send_if_modified(|current| {
             let changed = *current != public;
@@ -329,15 +357,23 @@ impl Exchange {
             .await?
             .map_err(io::Error::other)?;
         let request: Request = serde_json::from_slice(&request)?;
-        let bundle = serves(
-            &self.0.records.borrow(),
-            &self.0.serving.borrow(),
-            caller,
-            &request,
-        )
-        .ok_or_else(refused)?;
+        let (installed, pairs) = {
+            let serving = self.0.serving.borrow();
+            let installed = serves(&self.0.records.borrow(), &serving, caller, &request)
+                .ok_or_else(refused)?
+                .clone();
+            (installed, serving.pairs.clone().ok_or_else(refused)?)
+        };
+        // Read with nothing borrowed. A pair pruned since is refused here.
+        let expect = expect(&request.host, &request.offer);
+        let bundle = (pairs.installs)
+            .read(&installed, &expect, &pairs.trust, SystemTime::now())
+            .ok()
+            .map(|material| material.to_transfer())
+            .filter(|bundle| bundle.len() <= MAX_BUNDLE)
+            .ok_or_else(refused)?;
         let allowed = |record: &LocalMachineRecord, serving: &Serving| {
-            serves(record, serving, caller, &request).is_some_and(|current| current == bundle)
+            serves(record, serving, caller, &request) == Some(&installed)
         };
         let budget = budget(&request.offer, SystemTime::now()).ok_or_else(refused)?;
         let result = tokio::select! {

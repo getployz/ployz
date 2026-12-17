@@ -1,22 +1,31 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
-    sync::{Arc, Mutex},
+    path::Path,
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, SystemTime},
 };
 
 use iroh::{
     Endpoint, EndpointAddr, SecretKey,
-    endpoint::{Connection, RecvStream, presets},
+    endpoint::{Connection, QuicTransportConfig, RecvStream, VarInt, presets},
     protocol::{AcceptError, ProtocolHandler, Router},
 };
 use ployz_core::{CertificateHost, IngressHost, Machine, WaypostPublicKey};
+use rcgen::{
+    BasicConstraints, CertificateParams, DistinguishedName, ExtendedKeyUsagePurpose, IsCa, Issuer,
+    KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256,
+};
 use tokio::sync::{oneshot, watch};
 use zeroize::Zeroizing;
 
-use super::{ALPN, Challenge, Exchange, Offer, Public, Request};
-use crate::machine::{
-    CertificateFingerprint, LocalMachine, LocalMachineRecord, RecordOwner, test_support::founder,
-    waypost::endpoint_key,
+use super::{ALPN, Challenge, Exchange, Offer, Pairs, Public, Request};
+use crate::{
+    certificates::material::{Expect, Installed, Installs, Material, Source, Trust},
+    machine::{
+        CertificateFingerprint, LocalMachine, LocalMachineRecord, RecordOwner,
+        test_support::founder, waypost::endpoint_key,
+    },
 };
 
 struct Side {
@@ -30,8 +39,13 @@ struct Side {
 }
 
 async fn endpoint(key: SecretKey) -> Endpoint {
+    endpoint_with(key, QuicTransportConfig::default()).await
+}
+
+async fn endpoint_with(key: SecretKey, transport: QuicTransportConfig) -> Endpoint {
     Endpoint::builder(presets::Minimal)
         .secret_key(key)
+        .transport_config(transport)
         .clear_ip_transports()
         .bind_addr("127.0.0.1:0")
         .unwrap()
@@ -63,33 +77,91 @@ fn now() -> i64 {
 /// One issued expiry, so every serve and fetch names the same exact offer.
 const EXPIRES: i64 = 4_102_444_800;
 
-fn offer(generation: u64) -> Offer {
+/// The one pair B serves for `host()`, issued by its own root: the root, chain and key.
+static ISSUED: LazyLock<(Trust, String, String)> = LazyLock::new(|| {
+    let mut params = CertificateParams::default();
+    params.distinguished_name = DistinguishedName::new();
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    let ca_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
+    let root = params.self_signed(&ca_key).unwrap().pem();
+    let ca = Issuer::new(params, ca_key);
+    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
+    let mut leaf = CertificateParams::new(vec![host().to_string()]).unwrap();
+    leaf.not_before = (SystemTime::now() - Duration::from_secs(86_400)).into();
+    leaf.not_after = (SystemTime::now() + Duration::from_secs(30 * 86_400)).into();
+    leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    let chain = leaf.signed_by(&key, &ca).unwrap().pem();
+    let trust = Trust::public().with_roots_pem(root.as_bytes()).unwrap();
+    (trust, chain, key.serialize_pem())
+});
+
+/// The pair as `expect` reads it.
+fn material(expect: &Expect<'_>) -> Material {
+    let (trust, chain, key) = &*ISSUED;
+    Material::validate(
+        chain.as_bytes(),
+        key.as_bytes(),
+        expect,
+        trust,
+        SystemTime::now(),
+    )
+    .unwrap()
+}
+
+fn pair() -> Material {
+    material(&Expect {
+        host: &host(),
+        source: Source::Acme,
+        generation: 0,
+        fingerprint: None,
+    })
+}
+
+fn issued() -> [u8; 32] {
+    pair().fingerprint().0
+}
+
+fn offer_of(fingerprint: [u8; 32], generation: u64) -> Offer {
     Offer {
         generation,
-        fingerprint: [1; 32],
+        fingerprint,
         manual: false,
         expires: EXPIRES,
     }
 }
 
-fn manual(fingerprint: u8) -> Offer {
+fn offer(generation: u64) -> Offer {
+    offer_of(issued(), generation)
+}
+
+fn manual(fingerprint: [u8; 32]) -> Offer {
     Offer {
-        fingerprint: [fingerprint; 32],
         manual: true,
-        ..offer(1)
+        ..offer_of(fingerprint, 1)
     }
 }
 
-fn bundle() -> Arc<Zeroizing<Vec<u8>>> {
-    Arc::new(Zeroizing::new(
-        (0..200_000).map(|i| (i % 251) as u8).collect(),
-    ))
+/// What B sends for `offer`.
+fn sent(offer: &Offer) -> Zeroizing<Vec<u8>> {
+    material(&super::expect(&host(), offer)).to_transfer()
+}
+
+fn bundle() -> Zeroizing<Vec<u8>> {
+    sent(&offer(0))
+}
+
+/// B's installed pairs, as its coordinator keeps them.
+fn installs(dir: &Path) -> Installs {
+    Installs::under(&dir.join("b-data"))
 }
 
 struct Pair {
     a: Side,
     b: Side,
-    _dir: tempfile::TempDir,
+    pairs: Arc<Pairs>,
+    installed: Installed,
+    dir: tempfile::TempDir,
 }
 
 impl Pair {
@@ -126,7 +198,18 @@ impl Pair {
         }
         let b = built.pop().unwrap();
         let a = built.pop().unwrap();
-        let pair = Self { a, b, _dir: dir };
+        let installed = installs(dir.path()).install(&pair()).unwrap();
+        let pairs = Arc::new(Pairs {
+            installs: installs(dir.path()),
+            trust: ISSUED.0.clone(),
+        });
+        let pair = Self {
+            a,
+            b,
+            pairs,
+            installed,
+            dir,
+        };
         pair.route(bound(pair.b.router.endpoint()));
         pair.serve(0);
         pair.want();
@@ -151,24 +234,38 @@ impl Pair {
         self.offer(offer(generation));
     }
 
+    /// B installs its pair again and offers it as `offer`.
     fn offer(&self, offer: Offer) {
-        self.b.exchange.publish(
+        installs(self.dir.path()).install(&pair()).unwrap();
+        self.publish(
+            &self.b,
             self.both(),
             [host()].into(),
             Public {
                 offers: [(host(), offer)].into(),
                 challenges: BTreeMap::new(),
             },
-            [(host(), bundle())].into(),
         );
     }
 
     fn want(&self) {
-        self.a.exchange.publish(
-            self.both(),
-            [host()].into(),
-            Public::default(),
-            BTreeMap::new(),
+        self.publish(&self.a, self.both(), [host()].into(), Public::default());
+    }
+
+    /// `side` publishes `public`, with B's pair for whatever it offers.
+    fn publish(
+        &self,
+        side: &Side,
+        eligible: BTreeSet<ployz_core::MachineId>,
+        wanted: BTreeSet<CertificateHost>,
+        public: Public,
+    ) {
+        side.exchange.publish(
+            eligible,
+            wanted,
+            public,
+            [(host(), self.installed.clone())].into(),
+            Arc::clone(&self.pairs),
         );
     }
 
@@ -233,7 +330,7 @@ fn no_ingress(id: ployz_core::MachineId) -> impl FnOnce(&mut Vec<Machine>) {
 #[tokio::test]
 async fn a_current_holder_receives_only_the_exact_current_offer() {
     let pair = Pair::new().await;
-    assert_eq!(*pair.fetch(0).await.unwrap(), **bundle());
+    assert_eq!(*pair.fetch(0).await.unwrap(), *bundle());
     let mut other = offer(0);
     other.fingerprint = [2; 32];
     assert!(
@@ -261,7 +358,7 @@ async fn a_current_holder_receives_only_the_exact_current_offer() {
             .await
             .is_err()
     );
-    assert_eq!(*pair.fetch(0).await.unwrap(), **bundle());
+    assert_eq!(*pair.fetch(0).await.unwrap(), *bundle());
     pair.shutdown().await;
 }
 
@@ -301,11 +398,18 @@ async fn removal_rebinding_role_loss_or_withdrawal_at_either_end_refuses() {
         restore(side);
         assert!(pair.fetch(0).await.is_ok(), "{case} restored");
     }
-    let published: [(&str, Publish<'_>); 4] = [
+    let published: [(&str, Publish<'_>); 5] = [
+        (
+            "source's pair left its disk",
+            Box::new(|| {
+                installs(pair.dir.path()).prune(&BTreeSet::new()).unwrap();
+            }),
+        ),
         (
             "source's hints outgrew the limit",
             Box::new(|| {
-                pair.b.exchange.publish(
+                pair.publish(
+                    &pair.b,
                     pair.both(),
                     [host()].into(),
                     Public {
@@ -316,7 +420,6 @@ async fn removal_rebinding_role_loss_or_withdrawal_at_either_end_refuses() {
                         )]
                         .into(),
                     },
-                    [(host(), bundle())].into(),
                 );
                 let challenges = (0..200)
                     .map(|i| {
@@ -326,14 +429,14 @@ async fn removal_rebinding_role_loss_or_withdrawal_at_either_end_refuses() {
                         )
                     })
                     .collect();
-                pair.b.exchange.publish(
+                pair.publish(
+                    &pair.b,
                     pair.both(),
                     [host()].into(),
                     Public {
                         offers: [(host(), offer(0))].into(),
                         challenges,
                     },
-                    [(host(), bundle())].into(),
                 );
                 // Peers keep the last hints that still hold rather than reading
                 // a clear, and never a withdrawn challenge.
@@ -345,37 +448,27 @@ async fn removal_rebinding_role_loss_or_withdrawal_at_either_end_refuses() {
         (
             "source withdrew the offer",
             Box::new(|| {
-                pair.b.exchange.publish(
-                    pair.both(),
-                    [host()].into(),
-                    Public::default(),
-                    BTreeMap::new(),
-                )
+                pair.publish(&pair.b, pair.both(), [host()].into(), Public::default());
             }),
         ),
         (
             "source no longer lists the caller",
             Box::new(|| {
-                pair.b.exchange.publish(
+                pair.publish(
+                    &pair.b,
                     [b].into(),
                     [host()].into(),
                     Public {
                         offers: [(host(), offer(0))].into(),
                         challenges: BTreeMap::new(),
                     },
-                    [(host(), bundle())].into(),
-                )
+                );
             }),
         ),
         (
             "caller no longer wants the host",
             Box::new(|| {
-                pair.a.exchange.publish(
-                    pair.both(),
-                    BTreeSet::new(),
-                    Public::default(),
-                    BTreeMap::new(),
-                )
+                pair.publish(&pair.a, pair.both(), BTreeSet::new(), Public::default());
             }),
         ),
     ];
@@ -409,13 +502,13 @@ async fn a_policy_change_discards_offers_from_older_rounds_at_both_ends() {
         .await
         .unwrap();
     restore(&pair.a);
-    assert_eq!(*pair.fetch(1).await.unwrap(), **bundle());
+    assert_eq!(*pair.fetch(1).await.unwrap(), *bundle());
     pair.shutdown().await;
 }
 
-async fn pin_manual(side: &Side, fingerprint: u8) {
+async fn pin_manual(side: &Side, fingerprint: [u8; 32]) {
     side.local
-        .set_certificate_policy(host(), Some(CertificateFingerprint([fingerprint; 32])))
+        .set_certificate_policy(host(), Some(CertificateFingerprint(fingerprint)))
         .await
         .unwrap();
     restore(side);
@@ -425,22 +518,25 @@ async fn pin_manual(side: &Side, fingerprint: u8) {
 async fn an_offer_must_match_each_ends_own_policy_not_just_its_revision() {
     let pair = Pair::new().await;
     // Two independent writes, one per Server, both at revision 1.
-    pin_manual(&pair.b, 1).await;
-    pin_manual(&pair.a, 2).await;
-    pair.offer(manual(1));
-    assert!(pair.fetch_offer(&manual(1)).await.is_err());
+    pin_manual(&pair.b, issued()).await;
+    pin_manual(&pair.a, [2; 32]).await;
+    pair.offer(manual(issued()));
+    assert!(pair.fetch_offer(&manual(issued())).await.is_err());
     // An ACME offer at the pinned revision is not the manual certificate.
     pair.offer(offer(1));
     assert!(pair.fetch_offer(&offer(1)).await.is_err());
     // The source serves only what its own policy pins.
-    pair.offer(manual(2));
-    assert!(pair.fetch_offer(&manual(2)).await.is_err());
+    pair.offer(manual([2; 32]));
+    assert!(pair.fetch_offer(&manual([2; 32])).await.is_err());
 
     let agreed = Pair::new().await;
-    pin_manual(&agreed.b, 1).await;
-    pin_manual(&agreed.a, 1).await;
-    agreed.offer(manual(1));
-    assert_eq!(*agreed.fetch_offer(&manual(1)).await.unwrap(), **bundle());
+    pin_manual(&agreed.b, issued()).await;
+    pin_manual(&agreed.a, issued()).await;
+    agreed.offer(manual(issued()));
+    assert_eq!(
+        *agreed.fetch_offer(&manual(issued())).await.unwrap(),
+        *sent(&manual(issued()))
+    );
     pair.shutdown().await;
     agreed.shutdown().await;
 }
@@ -507,17 +603,16 @@ fn a_transfer_never_runs_past_the_offers_expiry() {
 #[tokio::test]
 async fn a_withdrawal_during_the_send_resets_the_stream() {
     let pair = Pair::new().await;
-    let ep = endpoint(pair.a.key.clone()).await;
+    // A small window holds the send open until A reads on.
+    let window = QuicTransportConfig::builder()
+        .stream_receive_window(VarInt::from_u32(64))
+        .build();
+    let ep = endpoint_with(pair.a.key.clone(), window).await;
     let (_tx, mut rx) = ask(&pair, &ep, offer(0)).await;
     let mut len = [0; 4];
     rx.read_exact(&mut len).await.unwrap();
     assert_eq!(u32::from_be_bytes(len) as usize, bundle().len());
-    pair.b.exchange.publish(
-        pair.both(),
-        [host()].into(),
-        Public::default(),
-        BTreeMap::new(),
-    );
+    pair.publish(&pair.b, pair.both(), [host()].into(), Public::default());
     assert!(rx.read_to_end(super::MAX_BUNDLE).await.is_err());
     ep.close().await;
     pair.shutdown().await;

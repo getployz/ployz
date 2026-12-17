@@ -43,16 +43,7 @@ pub(super) async fn fetch(
     let material = fetched.map_err(|_| UNANSWERED_FOR).and_then(|bytes| {
         Material::from_transfer(
             &bytes,
-            &Expect {
-                host: &target.name,
-                source: if offer.manual {
-                    Source::Manual
-                } else {
-                    Source::Acme
-                },
-                generation: offer.generation,
-                fingerprint: Some(Fingerprint(offer.fingerprint)),
-            },
+            &peer::expect(&target.name, &offer),
             &trust,
             SystemTime::now(),
         )

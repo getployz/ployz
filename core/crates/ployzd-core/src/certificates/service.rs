@@ -46,7 +46,7 @@ use crate::{
         issuer::{self, Held, Issuer, Validity},
         material::{Expect, Fingerprint, Installed, Installs, Material, Source, Trust},
         ordering_machines,
-        peer::{self, Exchange, Offer, Public},
+        peer::{self, Exchange, Offer, Pairs, Public},
         round,
     },
     ingress::{Http01, Https, Pinned, PublishedRoutes},
@@ -336,7 +336,8 @@ struct Ordering {
 pub struct Service {
     dir: PathBuf,
     policy: CertificatePolicy,
-    trust: Trust,
+    /// Reads pairs back for this coordinator and for transfers, with the roots it trusts.
+    pairs: Arc<Pairs>,
     acme_dir: PathBuf,
     roots: issuer::AcmeRoots,
     /// Set when [`Service::run`] learns this Machine's id.
@@ -348,8 +349,6 @@ pub struct Service {
     requests: mpsc::Receiver<Keep>,
     installs: Installs,
     index: Index,
-    /// Transfer bytes of pairs offered, read once.
-    bundles: BTreeMap<String, Arc<Zeroizing<Vec<u8>>>>,
     challenges: BTreeMap<IngressHost, (Target, peer::Challenge)>,
     orders: BTreeMap<IngressHost, (Target, JoinHandle<()>)>,
     pulls: BTreeMap<CertificateHost, (Target, JoinHandle<()>)>,
@@ -390,7 +389,10 @@ impl Service {
             Self {
                 dir,
                 policy: CertificatePolicy::built_in(config.directory),
-                trust,
+                pairs: Arc::new(Pairs {
+                    installs: Installs::under(&config.data_dir),
+                    trust,
+                }),
                 acme_dir: config.data_dir.join("acme"),
                 roots,
                 issuer: None,
@@ -401,7 +403,6 @@ impl Service {
                 requests,
                 installs: Installs::under(&config.data_dir),
                 index: Index::default(),
-                bundles: BTreeMap::new(),
                 challenges: BTreeMap::new(),
                 orders: BTreeMap::new(),
                 pulls: BTreeMap::new(),
@@ -509,11 +510,8 @@ impl Service {
         let mut broken = Vec::new();
         for name in self.index.names().cloned().collect::<Vec<_>>() {
             for (kept, tag) in self.index.held(&name) {
-                match self.read(&name, kept, tag, now) {
-                    Some(bundle) => {
-                        self.bundles.insert(tag.to_owned(), bundle);
-                    }
-                    None => broken.push((name.clone(), tag.to_owned())),
+                if !self.checks(&name, kept, tag, now) {
+                    broken.push((name.clone(), tag.to_owned()));
                 }
             }
         }
@@ -525,19 +523,13 @@ impl Service {
         self.save();
     }
 
-    fn read(
-        &self,
-        name: &CertificateHost,
-        kept: &Kept,
-        tag: &str,
-        now: SystemTime,
-    ) -> Option<Arc<Zeroizing<Vec<u8>>>> {
-        let installed = Installed::from_tag(tag)?;
-        let material = self
-            .installs
-            .read(&installed, &expect(name, kept), &self.trust, now)
-            .ok()?;
-        Some(Arc::new(material.to_transfer()))
+    fn checks(&self, name: &CertificateHost, kept: &Kept, tag: &str, now: SystemTime) -> bool {
+        let pairs = &self.pairs;
+        Installed::from_tag(tag).is_some_and(|installed| {
+            (pairs.installs)
+                .read(&installed, &expect(name, kept), &pairs.trust, now)
+                .is_ok()
+        })
     }
 
     fn save(&self) {
@@ -571,7 +563,7 @@ impl Service {
                 generation: revision,
                 fingerprint: None,
             },
-            &self.trust,
+            &self.pairs.trust,
             now,
         )
         .map_err(|error| PublishError::Material(error.to_string()))?;
@@ -595,8 +587,6 @@ impl Service {
             not_before: plan::seconds(material.not_before()),
             not_after: plan::seconds(material.not_after()),
         };
-        self.bundles
-            .insert(installed.tag().to_owned(), Arc::new(material.to_transfer()));
         self.index.insert(name, installed.tag().to_owned(), kept);
         self.index.save(&self.dir)
     }
@@ -897,7 +887,7 @@ impl Service {
                 .map(|(host, (_, answer))| (host.clone(), answer.clone()))
                 .collect(),
         };
-        let mut bundles = BTreeMap::new();
+        let mut installed = BTreeMap::new();
         for (host, target) in &targets {
             let Some((kept, tag)) = plan::best(self.index.held(&target.name), target, now) else {
                 continue;
@@ -906,11 +896,11 @@ impl Service {
                 .as_ref()
                 .and_then(|served| served.get(host))
                 .is_some_and(|fingerprint| *fingerprint == kept.fingerprint);
-            if confirmed && let Some(bundle) = self.bundles.get(tag) {
+            if confirmed && let Some(pair) = Installed::from_tag(tag) {
                 public
                     .offers
                     .insert(target.name.clone(), plan::offer(kept, target));
-                bundles.insert(target.name.clone(), Arc::clone(bundle));
+                installed.insert(target.name.clone(), pair);
             }
         }
         let mut eligible: BTreeSet<MachineId> = machines
@@ -921,7 +911,9 @@ impl Service {
         if holding {
             eligible.insert(me);
         }
-        inputs.exchange.publish(eligible, names, public, bundles);
+        inputs
+            .exchange
+            .publish(eligible, names, public, installed, Arc::clone(&self.pairs));
 
         // Pull the current round from the first holder offering it.
         for target in targets.values() {
@@ -957,7 +949,7 @@ impl Service {
                 source,
                 target.clone(),
                 offer.clone(),
-                self.trust.clone(),
+                self.pairs.trust.clone(),
                 events.clone(),
             ));
             self.pulls
@@ -992,7 +984,7 @@ impl Service {
                     hooks: Turn {
                         target: target.clone(),
                         held: ordering.get(host).and_then(|ordering| ordering.held),
-                        trust: self.trust.clone(),
+                        trust: self.pairs.trust.clone(),
                         ordering: self.ordering.subscribe(),
                         events: events.clone(),
                     },
@@ -1029,7 +1021,7 @@ impl Service {
             if served.get(host) == Some(&kept.fingerprint) {
                 self.rechecked.remove(tag);
             } else if self.rechecked.insert(tag.to_owned())
-                && self.read(&target.name, kept, tag, now).is_none()
+                && !self.checks(&target.name, kept, tag, now)
             {
                 broken.push((target.name.clone(), tag.to_owned()));
             }
@@ -1037,7 +1029,6 @@ impl Service {
         for (name, tag) in broken {
             tracing::warn!(%name, "a pinned certificate no longer checks, dropping it");
             self.index.remove(&name, &tag);
-            self.bundles.remove(&tag);
             self.prune = true;
             self.save();
         }
@@ -1064,11 +1055,7 @@ impl Service {
             return;
         }
         match self.installs.prune(&keep) {
-            Ok(()) => {
-                let tags: BTreeSet<&str> = self.index.tags().collect();
-                self.bundles.retain(|tag, _| tags.contains(tag.as_str()));
-                self.prune = false;
-            }
+            Ok(()) => self.prune = false,
             Err(error) => tracing::warn!(%error, "could not remove retired certificates"),
         }
     }
