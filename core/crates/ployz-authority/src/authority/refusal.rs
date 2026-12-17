@@ -248,7 +248,6 @@ pub enum MismatchField {
     TrashAction,
     /// The Volume, slot and Servers a Mirror's removal names.
     Mirror,
-    Confirmation,
     Session,
     /// A statement a session signed outside the session's window.
     SessionTime,
@@ -350,7 +349,6 @@ impl MismatchField {
             Self::TrashEntries => "the Trash entries",
             Self::TrashAction => "a Trash action",
             Self::Mirror => "the mirror",
-            Self::Confirmation => "the Servers and volumes to start on",
             Self::Session => "a session",
             Self::SessionTime => "a time outside its session",
         }
@@ -474,7 +472,6 @@ impl MismatchField {
             | Self::TrashEntries
             | Self::TrashAction
             | Self::Mirror
-            | Self::Confirmation
             | Self::Session
             | Self::SessionTime => return None,
         })
@@ -602,7 +599,6 @@ impl MismatchField {
             | Self::TrashEntries
             | Self::TrashAction
             | Self::Mirror
-            | Self::Confirmation
             | Self::Session
             | Self::SessionTime => return None,
         })

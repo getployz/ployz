@@ -5,7 +5,6 @@ use ployz_core::{ExecutionError, HandoffOutcome, PartwayService, ServiceName};
 use tokio_util::sync::CancellationToken;
 
 use super::{MachineOperations, Progress, Shared};
-use crate::deploy::planning::StrandedCopy;
 
 pub(super) struct StopAt {
     pub(super) operation: usize,
@@ -22,45 +21,6 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
     for index in 0..shared.plan.operations.len() {
         if let Some(service) = progress.service_of(index) {
             first.entry(service).or_insert(index);
-        }
-    }
-    let this_run = shared.plan.run();
-    for StrandedCopy {
-        server: machine_id,
-        service,
-        volumes,
-    } in &shared.plan.facts.stranded
-    {
-        let Some(operation) = first.get(&service.name).copied() else {
-            continue;
-        };
-        let ended = |passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>| {
-            passed.run != *this_run
-                && passed
-                    .volumes
-                    .iter()
-                    .map(|mount| &mount.volume)
-                    .chain(&passed.gave)
-                    .any(|volume| volumes.contains(volume))
-        };
-        if let Err(why) = Box::pin(super::hand_over::bring_home(
-            client,
-            *machine_id,
-            ended,
-            volumes,
-        ))
-        .await
-        {
-            return Some(StopAt {
-                operation,
-                error: ExecutionError::Move {
-                    service: service.name.clone(),
-                    failure: format!(
-                        "{} is stopped: its data is still on the Server an earlier move handed it to, and it couldn't come back: {why}. Deploy again once that Server answers.",
-                        service.name
-                    ),
-                },
-            });
         }
     }
     let held = shared
@@ -85,27 +45,6 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
         });
     }
     let answers = join_all(held.iter().map(|(machine_id, service, run)| async move {
-        let volumes = shared
-            .plan
-            .facts
-            .handed_volumes
-            .get(&(*machine_id, run.clone()))
-            .map_or(&[][..], Vec::as_slice);
-        let this_run =
-            |passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>| passed.run == *run;
-        if let Err(why) = Box::pin(super::hand_over::bring_home(
-            client,
-            *machine_id,
-            this_run,
-            volumes,
-        ))
-        .await
-        {
-            return Err(format!(
-                "{} couldn't get its data back from the Server it was moving to: {why}",
-                service.name
-            ));
-        }
         client
             .restore_and_fence_handoff(machine_id, run, service)
             .await

@@ -12,7 +12,7 @@ use ployz_core::{
     ContainerId, CreateVolumeRequest, DockerVolume, DockerVolumeId, DockerVolumeName,
     DockerVolumeStorageObservation, MachineId, Namespace, QualifiedService, ResolvedServiceSpec,
     RpcError, ServiceName, VolumeIncarnation, VolumeIncarnationEntry, VolumeInventory,
-    VolumeObservationFailure, VolumeOrigin, VolumeSource,
+    VolumeObservationFailure, VolumeSource,
 };
 use ployz_decide::volume_delete::Designated;
 use serde::{Deserialize, Serialize};
@@ -97,27 +97,7 @@ impl Volumes {
         machine_id: &MachineId,
         source: &VolumeSource,
     ) -> Result<(), Error> {
-        self.ensure_source(machine_id, source).await?;
-        if let Some(origin) = source
-            .birth()
-            .and_then(|birth| VolumeOrigin::of(birth).ok())
-            .filter(|origin| !origin.is_preview())
-        {
-            match self.specs.note_root(origin).await {
-                Ok(Ok(_)) => {}
-                Ok(Err(refused)) => tracing::info!(
-                    %origin,
-                    ?refused,
-                    "the Birth Ledger would refuse this Volume's Create (observe only)"
-                ),
-                Err(error) => tracing::warn!(
-                    %origin,
-                    error = %ployz_core::error_chain::inline(&error),
-                    "the Birth Ledger couldn't record this Volume"
-                ),
-            }
-        }
-        Ok(())
+        self.ensure_source(machine_id, source).await
     }
 
     async fn ensure_source(
@@ -583,31 +563,7 @@ impl Volumes {
     /// Returns when Docker rejects the deletion, including when containers
     /// still mount the volume.
     pub async fn remove_volume(&self, name: &DockerVolumeName, force: bool) -> Result<(), Error> {
-        let origin = self
-            .docker
-            .client
-            .inspect_volume(name.as_str())
-            .await
-            .ok()
-            .and_then(|volume| VolumeOrigin::parse(volume.labels.get(labels::VOLUME_ORIGIN)?).ok())
-            .filter(|origin| !origin.is_preview());
-        self.remove(name, force).await?;
-        if let Some(origin) = origin {
-            match self.specs.note_trashed(origin).await {
-                Ok(Ok(())) => {}
-                Ok(Err(refused)) => tracing::info!(
-                    %origin,
-                    ?refused,
-                    "the Birth Ledger would have refused this Volume's delete (observe only)"
-                ),
-                Err(error) => tracing::warn!(
-                    %origin,
-                    error = %ployz_core::error_chain::inline(&error),
-                    "the Birth Ledger couldn't record this Volume's delete"
-                ),
-            }
-        }
-        Ok(())
+        self.remove(name, force).await
     }
 
     async fn remove(&self, name: &DockerVolumeName, force: bool) -> Result<(), Error> {
@@ -817,15 +773,19 @@ async fn provisioned_origin(
     name: &DockerVolumeName,
 ) -> Result<Option<ployz_core::VolumeOrigin>, Error> {
     let copy = plugin
-        .call::<Option<ployz_core::VolumeCopy>>(
-            crate::volume_copy::INSPECT_ROUTE,
-            &crate::volume_copy::CopyRequest { name: name.clone() },
+        .call::<ployz_core::VolumeCopyView>(
+            crate::volume_copy::VOLUME_INSPECT_ROUTE,
+            &ployz_core::InspectVolumeCopyRequest {
+                name: name.clone(),
+                prove: false,
+            },
         )
         .await
         .map_err(|source| Error::VolumeOriginUnread {
             name: name.clone(),
             source: Box::new(source),
-        })?;
+        })?
+        .copy;
     match copy {
         Some(ployz_core::VolumeCopy::Root { origin, .. }) => Ok(origin),
         Some(ployz_core::VolumeCopy::Slot { .. }) | None => {

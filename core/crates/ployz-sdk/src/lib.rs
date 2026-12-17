@@ -960,7 +960,7 @@ impl Client {
     /// carries its `SwitchError` in `details`. One no Machine sent is `unanswered`: the
     /// Machine may have taken the request. One whose entry Machine could not dial
     /// `machine` is not, since `machine` never got it.
-    #[napi(ts_return_type = "Promise<SetVolumeCopyReply | SetVolumeSizeReply | VolumeCopyView>")]
+    #[napi(ts_return_type = "Promise<SetVolumeSizeReply | VolumeCopyView>")]
     pub async fn volume_switch(
         &self,
         machine: String,
@@ -1045,24 +1045,6 @@ impl Client {
             .await
             .map_err(rpc_to_napi)?;
         to_json(&removed)
-    }
-
-    /// Hand a person's signed Retire to the Server it names, a Server a confirmation went
-    /// past: what runs there on the Service's Volumes stops, and they stay read-only, Not
-    /// in use.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] JSON payload when `step` is not a signed
-    /// `RetireStep`, the session is closed, or the Server refuses.
-    #[napi(ts_return_type = "Promise<Retired>")]
-    pub async fn retire(
-        &self,
-        #[napi(ts_arg_type = "Signed")] step: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        let step = from_js(step).map_err(invalid_argument)?;
-        let retired = self.inner.retire(step).await.map_err(rpc_to_napi)?;
-        to_json(&retired)
     }
 
     /// Take a person's snapshot of a Volume on `machine`, the Server that writes it.
@@ -1687,17 +1669,6 @@ pub fn allocate_enrollment(
     let assignment = ployz_core::allocate_enrollment(&request, &snapshot, &saved)
         .map_err(|error| rpc_to_napi(RpcError::conflict(error.to_string())))?;
     to_json(&assignment)
-}
-
-/// The refusal a `SetVolumeCopy` error carries in `details`, or null for any other error.
-#[napi(ts_return_type = "SetVolumeCopyRefused | null")]
-pub fn set_volume_copy_refusal(
-    #[napi(ts_arg_type = "unknown")] details: serde_json::Value,
-) -> Result<Option<serde_json::Value>> {
-    from_js::<ployz_core::SetVolumeCopyRefused>(details)
-        .ok()
-        .map(|refused| to_json(&refused))
-        .transpose()
 }
 
 /// The daemon's Machine upgrade attempt ID for a UUID.

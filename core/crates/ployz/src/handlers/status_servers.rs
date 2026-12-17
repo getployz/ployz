@@ -6,7 +6,6 @@ use std::time::{Duration, SystemTime};
 use clap::ArgMatches;
 use futures_util::future::join_all;
 use ipnet::Ipv4Net;
-use ployz_core::baton::{BatonStatusRequest, Record};
 use ployz_core::{
     Asked, ContainerAddress, ContainerId, ContainerObservation, CopyRotation, DockerVolumeName,
     LiveServices, MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation,
@@ -374,45 +373,11 @@ async fn observe(
 }
 
 async fn handed(
-    client: &crate::connect::Client,
-    live: &LiveServices<RpcError>,
-    namespace: &Namespace,
+    _client: &crate::connect::Client,
+    _live: &LiveServices<RpcError>,
+    _namespace: &Namespace,
 ) -> SuccessorByGiver {
-    let givers: BTreeSet<MachineId> = (live.containers.successes.iter())
-        .flat_map(|answered| &answered.value)
-        .filter(|copy| {
-            copy.namespace == *namespace
-                && copy.handed_off.is_some()
-                && copy
-                    .resolved_spec
-                    .volume_graph()
-                    .has_mounted_provisioned_volume()
-        })
-        .map(|copy| copy.machine_id)
-        .collect();
-    let read = join_all(givers.into_iter().map(|machine| async move {
-        let status = client
-            .call_shared::<op::BatonStatus>(
-                BatonStatusRequest::default(),
-                Call::once()
-                    .to(&MachineTarget::from(&machine))
-                    .within(Deadline::Target(ROUTED_READ_TIMEOUT)),
-            )
-            .await;
-        status.ok().map(|status| (machine, status.batons))
-    }))
-    .await;
-    read.into_iter()
-        .flatten()
-        .flat_map(|(machine, batons)| {
-            batons.into_iter().filter_map(move |kept| {
-                let Record::Passed(passed) = kept.record else {
-                    return None;
-                };
-                Some(((machine, passed.service?), passed.successor?))
-            })
-        })
-        .collect()
+    BTreeMap::new()
 }
 
 struct Check {

@@ -37,14 +37,12 @@ use ployz_core::{
     MACHINE_RPC_MESSAGE_SIZE_LIMIT, Machine, MachineDetails, MachineId, MachineList, MachineName,
     MachineObservation, MachinePath, MachineRelease, MachineRow, MachineRpc, MachineRpcServer,
     MachineRuntime, MachineUpgradeAttempt, MachineUpgradeOutcome, MachineVersion,
-    MembershipObservation, Namespace, OpaquePayload, PROTOCOL_MAJOR, PrivateAccessSet,
+    MembershipObservation, MirrorAsk, Namespace, OpaquePayload, PROTOCOL_MAJOR, PrivateAccessSet,
     ProvisionedCopy, ProvisionedVolumeMaximumBytes, QualifiedService, ResolvedServiceSpec,
     RotationEdge, RouteAnswer, RouteQuestion, RouteToken, Routed, RoutedAddresses, RoutingRequest,
     RowOp, RpcError, RpcRequestBody, RpcResponse, RunTarget, RuntimeChange, RuntimeRows, ServiceId,
-    ServiceName, SetPrivateAccessRequest, SlotId, SlotRole, StorageBacking, StorageCapacity,
-    VolumeCopy, VolumeCopyView, VolumeInventory, WireGuardPublicKey, WriterEpoch,
-    baton::{MirrorAsk, VolumeMirrors},
-    labels,
+    ServiceName, SetPrivateAccessRequest, SlotId, StorageBacking, StorageCapacity, VolumeCopy,
+    VolumeCopyView, VolumeInventory, WireGuardPublicKey, labels, mirror::VolumeMirrors,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1085,19 +1083,13 @@ impl Fleet {
                             newest: None,
                             resume_token: None,
                             pull: None,
-                            role: Some(SlotRole::Mirror),
                             pull_state: None,
                             origin: None,
-                            written_here: false,
                         },
                         CopyRole::Writer | CopyRole::Switching => VolumeCopy::Root {
                             readonly: false,
                             newest: None,
-                            epoch: WriterEpoch::default(),
-                            seed: false,
-                            mark: None,
                             origin: None,
-                            placed: None,
                         },
                     });
                 unary(VolumeCopyView::of(copy).into())
@@ -1191,7 +1183,7 @@ impl Fleet {
                 }
                 MirrorAsk::Pull { to, slot } => unary(
                     VolumeMirrors::Mirrors {
-                        mirrors: vec![ployz_core::baton::VolumeMirror {
+                        mirrors: vec![ployz_core::mirror::VolumeMirror {
                             to,
                             slot,
                             newest: None,
@@ -1206,6 +1198,8 @@ impl Fleet {
                     }
                     .into(),
                 ),
+                MirrorAsk::Fence => unary(VolumeMirrors::Fenced.into()),
+                MirrorAsk::Land { .. } => unary(VolumeMirrors::Landed.into()),
                 MirrorAsk::List => Err(unimplemented("mirror_volume")),
             },
             other => Err(unimplemented(other.command())),

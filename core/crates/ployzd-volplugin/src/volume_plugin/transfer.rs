@@ -12,12 +12,9 @@ use std::{
     time::Duration,
 };
 
-use crate::faults::{Identity, Point, Want};
+use crate::faults::Point;
 use futures_util::{FutureExt as _, StreamExt as _};
-use ployz_core::{
-    CopyTransition, ManagementAddress, SendSource, SendStream, SnapshotGuid, SnapshotName,
-    VolumeGen, error_chain::inline,
-};
+use ployz_core::{ManagementAddress, SendStream, SnapshotGuid, SnapshotName, error_chain::inline};
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     process::{Child, Command},
@@ -26,18 +23,6 @@ use tokio::{
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::{PluginError, VolumeName, VolumeStorage, storage::HeldMutation};
-
-/// The Volume and target a pull of `stream` lands, for the lane at `gen`.
-pub(super) fn pulling(stream: &SendStream, r#gen: VolumeGen) -> Identity<'_> {
-    let (SendSource::Full { target }
-    | SendSource::Incremental { target, .. }
-    | SendSource::Resume { target, .. }) = &stream.source;
-    Identity {
-        volume: &stream.name,
-        want: Want::Mirror { target },
-        r#gen,
-    }
-}
 
 /// A receive's `kill-daemon` fault fires once this much of the stream is in, so ZFS holds a
 /// partial receive to resume.
@@ -55,11 +40,6 @@ pub(super) const STOP_DEADLINE: Duration = Duration::from_secs(30);
 #[derive(Clone)]
 pub(super) struct Receives {
     receives: Arc<Mutex<BTreeMap<String, Entry>>>,
-    /// The newest seed run whose Seed of each Volume this process admitted, by gen. It
-    /// outlives the entry, since a later run's Seed replaces the entry with its own copy.
-    seeds: Arc<Mutex<BTreeMap<String, VolumeGen>>>,
-    /// How long a failure waits for the children its task dropped. One still alive after
-    /// the departure's own deadline for a stop is stuck, not writing.
     hold: Duration,
 }
 
@@ -67,50 +47,14 @@ impl Default for Receives {
     fn default() -> Self {
         Self {
             receives: Arc::default(),
-            seeds: Arc::default(),
             hold: STOP_DEADLINE,
         }
     }
 }
 
-/// One Volume's receive and the snapshot it pulls. Its ending is that target's alone, so a
-/// failure is answered only to a pull of the same target.
 struct Entry {
     target: SnapshotName,
     receive: Receive,
-    /// The seed runs its failure was answered to.
-    answered: Answered,
-}
-
-/// Which seed runs a failure was answered to, by gen. A Seed carrying no gen names no
-/// run, which reads as `To(None)`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Answered {
-    #[default]
-    Not,
-    /// The newest run it was answered to.
-    To(Option<VolumeGen>),
-}
-
-impl Answered {
-    /// Whether a Seed of `run` comes from a run after every one this failure was answered
-    /// to. A failure no run was answered keeps until one is. Without a gen a Seed cannot
-    /// tell a resend of the run it answered from a later run, so it counts as later.
-    fn superseded_by(self, run: Option<VolumeGen>) -> bool {
-        match (self, run) {
-            (Self::Not, _) => false,
-            (Self::To(Some(answered)), Some(run)) => run > answered,
-            (Self::To(_), None) | (Self::To(None), Some(_)) => true,
-        }
-    }
-
-    /// Answered to `run` too.
-    fn and(self, run: Option<VolumeGen>) -> Self {
-        match self {
-            Self::To(answered) => Self::To(answered.max(run)),
-            Self::Not => Self::To(run),
-        }
-    }
 }
 
 /// One Volume's receive. Its task writes the ending before it lets go of its life, so a
@@ -354,76 +298,12 @@ impl Receives {
         }
     }
 
-    /// Admits a Seed of `name` from the seed run `run`, which becomes the newest unless
-    /// one after it was admitted, whose gen is the refusal. Cloud takes a run's gen before
-    /// it admits the run, and a Seed can wait in transit past its run, so a Seed of an
-    /// earlier run can reach this Machine after a later run's. Refused, it neither answers
-    /// the later run's failure to its own run nor starts the later run's copy over. A Seed
-    /// without a gen names no run and is admitted.
-    pub(super) fn admit_seed(
-        &self,
-        name: &VolumeName,
-        run: Option<VolumeGen>,
-    ) -> Result<(), VolumeGen> {
-        let Some(run) = run else {
-            return Ok(());
-        };
-        let mut seeds = self.seeds.lock().expect("seed fence is not poisoned");
-        let newest = seeds.entry(name.to_string()).or_insert(run);
-        if run < *newest {
-            return Err(*newest);
-        }
-        *newest = run;
-        Ok(())
-    }
-
-    /// The failure of `name`'s receive of `target` a Seed of `run` answers, read as
-    /// [`Self::take_failure`] reads it. Unlike that read, it stays: a reply can be lost on
-    /// its way to Cloud, which then resends the same run's Seed, and that Seed must answer
-    /// the failure again rather than start over. It goes only when a Seed of a later run
-    /// than every one it was answered to reads it: that run began after the earlier one
-    /// ended, so the copy starts over at Cloud's ask. An answer records `run` for the
-    /// failure in the same step, so only a reply showing this answer shows the failure.
-    ///
-    /// # Errors
-    ///
-    /// [`Busy`] as [`Self::take_failure`] answers it, which records nothing, though the
-    /// failure may already show.
     pub(super) fn seed_failure(
         &self,
         name: &VolumeName,
         target: Option<&SnapshotName>,
-        run: Option<VolumeGen>,
     ) -> Result<Option<String>, Busy> {
-        let mut receives = self
-            .receives
-            .lock()
-            .expect("receive registry is not poisoned");
-        let Some(entry) = receives.get_mut(name.as_str()) else {
-            return Ok(None);
-        };
-        match entry {
-            Entry {
-                target: failed,
-                receive:
-                    Receive::Ended {
-                        ending: Ending::Failed(failure),
-                        life,
-                        ..
-                    },
-                answered,
-            } if Some(&*failed) == target && life.finished.is_cancelled() => {
-                if answered.superseded_by(run) {
-                    receives.remove(name.as_str());
-                    Ok(None)
-                } else {
-                    *answered = answered.and(run);
-                    Ok(Some(failure.clone()))
-                }
-            }
-            entry if entry.receive.unfinished() => Err(Busy),
-            _ => Ok(None),
-        }
+        self.take_failure(name, target)
     }
 
     /// Drops `name`'s receive once it has finished. One whose task or dropped child is
@@ -487,7 +367,6 @@ impl Receives {
                 Entry {
                     target: target.clone(),
                     receive: Receive::Running { life },
-                    answered: Answered::Not,
                 },
             );
         }
@@ -599,23 +478,17 @@ pub(super) enum ReceiveFailure {
 }
 
 impl VolumeStorage {
-    /// Pulls one stream into `fs`, then re-asserts and verifies the slot's bound and
-    /// read-only state, which ZFS drops on an interrupted first receive. The
-    /// `SetVolumeCopy.MirrorToMirror` kill point fires once the stream passes
-    /// [`KILL_AFTER_BYTES`], for the Volume and target `stream` names in lane `r#gen`.
     pub(super) async fn receive(
         &self,
         from: ManagementAddress,
         stream: &SendStream,
         (parent, fs): (&str, &str),
         bound: u64,
-        r#gen: VolumeGen,
         stop: &Stop,
     ) -> Result<(), ReceiveFailure> {
         let opened = self.open_stream(from, stream, stop).await?;
         self.admit_origin(parent, fs, &opened).await?;
-        self.receive_opened(opened, fs, bound, pulling(stream, r#gen), stop)
-            .await
+        self.receive_opened(opened, fs, bound, stop).await
     }
 
     /// Admits the origin `opened` carries into the slot `parent`, before any byte of it is
@@ -764,7 +637,6 @@ impl VolumeStorage {
         OpenedStream { shown, response }: OpenedStream,
         fs: &str,
         bound: u64,
-        identity: Identity<'_>,
         stop: &Stop,
     ) -> Result<(), ReceiveFailure> {
         stop.check().map_err(ReceiveFailure::Failed)?;
@@ -774,7 +646,7 @@ impl VolumeStorage {
                 ReceiveFailure::Failed(format!("could not run zfs receive: {error}"))
             })?;
         let pumped = {
-            let pump = self.pump(child.child(), &shown, response, fs, identity);
+            let pump = self.pump(child.child(), &shown, response, fs);
             tokio::select! {
                 biased;
                 () = stop.cancelled() => None,
@@ -795,7 +667,6 @@ impl VolumeStorage {
         shown: &str,
         response: reqwest::Response,
         fs: &str,
-        identity: Identity<'_>,
     ) -> Result<(), ReceiveFailure> {
         let mut stdin = child.stdin.take().expect("zfs receive stdin is piped");
         let mut body = response.bytes_stream();
@@ -819,10 +690,7 @@ impl VolumeStorage {
                     let before = received;
                     received += bytes.len() as u64;
                     if before < KILL_AFTER_BYTES && received >= KILL_AFTER_BYTES {
-                        crate::faults::kill_inside(
-                            Point::Copy(CopyTransition::MirrorToMirror),
-                            Some(identity),
-                        );
+                        crate::faults::kill_inside(Point::Verb("Mirror.Pull"));
                     }
                 }
                 Err(error) => {

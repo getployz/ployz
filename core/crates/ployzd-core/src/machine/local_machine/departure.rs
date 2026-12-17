@@ -214,16 +214,7 @@ impl LocalMachine {
                 left.join("; ")
             )));
         }
-        containers
-            .lifecycle()
-            .clear_floors()
-            .await
-            .map_err(|error| {
-                Error::Cleanup(format!(
-                    "the Volume floors stayed: {}",
-                    ployz_core::error_chain::inline(&error)
-                ))
-            })
+        Ok(())
     }
 }
 

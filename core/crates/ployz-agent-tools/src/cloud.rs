@@ -399,7 +399,7 @@ pub struct SnapshotsAnswer {
 pub struct PlacedSnapshot {
     /// The name a rollback takes.
     pub snapshot: String,
-    pub kind: ployz_core::baton::SnapshotKind,
+    pub kind: ployz_core::mirror::SnapshotKind,
     pub taken_at: Timestamp,
     #[ts(type = "number")]
     pub used_bytes: u64,

@@ -43,8 +43,8 @@ pub struct LocalMachine {
     settled: container::SettledCreations,
     approvals: Arc<ConsumptionLog>,
     pacing: private_access::Pacing,
-    /// The lock `SetVolumeCopy`, `Volume.Seed` and `SetVolumeSize` hold through each
-    /// switch, and every create or start of a Provisioned Volume's holder waits out.
+    /// The lock `Volume.Seed` and `SetVolumeSize` hold through each switch, and every
+    /// create or start of a Provisioned Volume's holder waits out.
     switch: Arc<tokio::sync::Mutex<()>>,
     /// This handle runs inside a switch whose guard its caller holds, so it takes no
     /// switch lock of its own. A clone never carries it.
@@ -58,10 +58,6 @@ pub struct LocalMachine {
     /// queued behind it.
     #[cfg(any(test, feature = "test-support"))]
     switch_asked: Arc<tokio::sync::watch::Sender<usize>>,
-    /// How many floor raises and key changes have asked for the floor lock, which a test
-    /// awaits to know a call queued behind it.
-    #[cfg(any(test, feature = "test-support"))]
-    floor_asked: Arc<tokio::sync::watch::Sender<usize>>,
     #[cfg(test)]
     fence_parked: Arc<tokio::sync::watch::Sender<usize>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -97,7 +93,6 @@ pub type PeerInspect = std::sync::Arc<
 mod admission;
 mod backup;
 mod backup_restore;
-mod baton;
 mod bound;
 mod call;
 mod departure;
@@ -132,7 +127,6 @@ pub use consumption::ConsumptionLog;
 pub use consumption::LogUnavailable;
 #[cfg(any(test, feature = "test-support"))]
 pub use container::names_content;
-pub use container::{CutRefusal, PlacedHolder};
 #[cfg(any(test, feature = "test-support"))]
 pub use container::{EnsurePause, EnsurePausePoint};
 #[cfg(any(test, feature = "test-support"))]
@@ -281,8 +275,6 @@ pub enum Error {
     /// person's approval of removing that Mirror.
     #[error("This Server removes a mirror only with your approval: {0}")]
     MirrorStopRefused(ployz_core::authority::AuthorityRefusal),
-    #[error("This Server stops an old copy for good only with your approval: {0}")]
-    RetireRefused(ployz_core::authority::AuthorityRefusal),
     #[error("ployz.machine.join.device-approval.v1 needs a signed join approval: {0}")]
     JoinRefused(ployz_core::authority::AuthorityRefusal),
     #[error("could not keep the record of join approvals")]
@@ -404,8 +396,6 @@ impl LocalMachine {
             route_waits: None,
             #[cfg(any(test, feature = "test-support"))]
             switch_asked: Arc::new(tokio::sync::watch::channel(0).0),
-            #[cfg(any(test, feature = "test-support"))]
-            floor_asked: Arc::new(tokio::sync::watch::channel(0).0),
             #[cfg(test)]
             fence_parked: Arc::new(tokio::sync::watch::channel(0).0),
             #[cfg(any(test, feature = "test-support"))]

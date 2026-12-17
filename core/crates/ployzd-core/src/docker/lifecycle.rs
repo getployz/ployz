@@ -25,8 +25,8 @@ use crate::{
 };
 
 use super::{
-    Doors, Error, FloorTurn, Images, Leaving, LocalDocker, MachineSpecStore, Observation,
-    RotationTurn, Volumes, Withdrawal, create,
+    Doors, Error, Images, Leaving, LocalDocker, MachineSpecStore, Observation, RotationTurn,
+    Volumes, Withdrawal, create,
     create::CreationNetwork,
     doors::Door,
     error::{Status, classify, docker_error},
@@ -224,42 +224,6 @@ impl Lifecycle {
         self.departure.failed();
     }
 
-    pub async fn floor_turn(&self) -> FloorTurn<'_> {
-        self.specs.floor_turn().await
-    }
-
-    pub async fn clear_floors(&self) -> Result<(), Error> {
-        Ok(self.specs.clear_floors().await?)
-    }
-
-    pub async fn batons(&self) -> Result<Vec<ployz_core::baton::KeptBaton>, Error> {
-        Ok(self.specs.batons().await?)
-    }
-
-    pub async fn passed_over(
-        &self,
-        birth: &ployz_core::baton::ServiceBirth,
-    ) -> Result<Vec<ployz_decide::baton::PassedOverMark<ployz_core::baton::MachineIds>>, Error>
-    {
-        Ok(self.specs.passed_over(birth).await?)
-    }
-
-    pub async fn mark_passed_over(
-        &self,
-        birth: &ployz_core::baton::ServiceBirth,
-        mark: &ployz_decide::baton::PassedOverMark<ployz_core::baton::MachineIds>,
-    ) -> Result<(), Error> {
-        Ok(self.specs.mark_passed_over(birth, mark).await?)
-    }
-
-    pub async fn clear_passed_over(
-        &self,
-        birth: &ployz_core::baton::ServiceBirth,
-        mark: &ployz_decide::baton::PassedOverMark<ployz_core::baton::MachineIds>,
-    ) -> Result<(), Error> {
-        Ok(self.specs.clear_passed_over(birth, mark).await?)
-    }
-
     /// Record that this Machine is forgetting its copy of `name`, which carries `origin`.
     pub async fn forgot(
         &self,
@@ -305,67 +269,21 @@ impl Lifecycle {
                 continue;
             }
             let copy = plugin
-                .call::<Option<ployz_core::VolumeCopy>>(
-                    crate::volume_copy::INSPECT_ROUTE,
-                    &crate::volume_copy::CopyRequest { name: name.clone() },
+                .call::<ployz_core::VolumeCopyView>(
+                    crate::volume_copy::VOLUME_INSPECT_ROUTE,
+                    &ployz_core::InspectVolumeCopyRequest {
+                        name: name.clone(),
+                        prove: false,
+                    },
                 )
                 .await
                 .map_err(|source| Error::VolumeOriginUnread {
                     name: name.clone(),
                     source: Box::new(source),
-                })?;
+                })?
+                .copy;
             if copy.is_none() {
                 return Err(Error::VolumeNotWritable(name.clone()));
-            }
-        }
-        Ok(())
-    }
-
-    /// Refuse what a Volume start's Create would refuse once `moving`'s copy is promoted:
-    /// each other mounted Provisioned Volume this Machine forgot and holds no copy of, and
-    /// each copy, root or a slot the start would promote, whose origin isn't the one the
-    /// spec expects. `moving` with no copy here yet is the one the Move pulls before its
-    /// start, even onto a Server that once forgot it.
-    ///
-    /// # Errors
-    /// Returns [`Error::VolumeNotWritable`] or [`Error::ForeignVolume`] for such a Volume,
-    /// or the read's error.
-    pub(crate) async fn check_start_volumes(
-        &self,
-        spec: &ResolvedServiceSpec,
-        plugin: &crate::storage::Plugin,
-        moving: &ployz_core::DockerVolumeName,
-    ) -> Result<(), Error> {
-        for volume in spec.volume_graph().mounted_provisioned_volumes() {
-            let Some(name) = volume.source.docker_volume_name() else {
-                continue;
-            };
-            let copy = plugin
-                .call::<Option<ployz_core::VolumeCopy>>(
-                    crate::volume_copy::INSPECT_ROUTE,
-                    &crate::volume_copy::CopyRequest { name: name.clone() },
-                )
-                .await
-                .map_err(|source| Error::VolumeOriginUnread {
-                    name: name.clone(),
-                    source: Box::new(source),
-                })?;
-            let carried = match copy {
-                None if name != moving && self.forgot_here(volume).await? => {
-                    return Err(Error::VolumeNotWritable(name.clone()));
-                }
-                None => continue,
-                Some(
-                    ployz_core::VolumeCopy::Root { origin, .. }
-                    | ployz_core::VolumeCopy::Slot { origin, .. },
-                ) => origin.unwrap_or_else(|| ployz_core::VolumeOrigin::legacy(name)),
-            };
-            let expected = ployz_core::VolumeOrigin::expected(volume.source.birth(), name)
-                .map_err(|error| {
-                    Error::InvalidContainerConfig(format!("mount origins: {error}"))
-                })?;
-            if carried != expected {
-                return Err(super::volume::other_data(name));
             }
         }
         Ok(())
@@ -910,10 +828,7 @@ impl Lifecycle {
                 source,
             })?;
         // A daemon killed here leaves a Container no spec describes.
-        crate::faults::kill_inside(
-            crate::faults::Point::Verb("CreateContainer.BeforeSpec"),
-            None,
-        );
+        crate::faults::kill_inside(crate::faults::Point::Verb("CreateContainer.BeforeSpec"));
         let slot = CreationSlot::new(namespace, kind, creation_key);
         // One write, so a daemon killed before it leaves no record and the old copy's
         // anonymous volumes stay.
@@ -1283,17 +1198,13 @@ impl Lifecycle {
         }
         let spec = self.specs.get(container_id).await?;
         let _changing = self.standing.change(*container_id);
-        let result = match super::holder::start_inspected(
-            &self.docker.client,
-            inspected,
-            spec.as_ref(),
-            Some(&self.specs),
-        )
-        .await
-        {
-            Err(Error::Docker(error)) => idempotent_lifecycle_result(container_id, Err(error)),
-            started => started,
-        };
+        let result =
+            match super::holder::start_inspected(&self.docker.client, inspected, spec.as_ref())
+                .await
+            {
+                Err(Error::Docker(error)) => idempotent_lifecycle_result(container_id, Err(error)),
+                started => started,
+            };
         drop(_changing);
         result
     }

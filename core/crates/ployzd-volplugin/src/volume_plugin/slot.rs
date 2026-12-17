@@ -8,7 +8,7 @@ use crate::{
     dataset_layout::{DatasetLayout, MIRROR_MOUNT_ROOT},
     machine_pool::MachinePool,
 };
-use ployz_core::{RpcError, SlotRole, Snapshot};
+use ployz_core::{RpcError, Snapshot};
 use tokio::process::Command;
 
 use super::{
@@ -19,14 +19,14 @@ use super::{
 };
 
 /// The arguments of the `zfs receive` that fills a slot's copy `fs` bounded by `bound`:
-/// unmounted, resumable, read-only.
+/// unmounted and resumable. `readonly=on` is inherited from `<pool>/ployz-mirror`, so an
+/// atomic `zfs rename` into `<pool>/ployz/<into>` inherits `readonly=off` without a
+/// second ZFS call.
 fn receive_args(fs: &str, bound: u64) -> Vec<String> {
     [
         "receive",
         "-u",
         "-s",
-        "-o",
-        "readonly=on",
         "-o",
         &format!("refquota={bound}"),
         fs,
@@ -67,6 +67,29 @@ impl VolumeStorage {
             return Ok(());
         }
         self.create_root(root).await
+    }
+
+    /// `<pool>/ployz-fenced`, the read-only unmountable parent of every fenced root.
+    pub(super) async fn ensure_fenced_parent(
+        &self,
+        datasets: &[Dataset],
+        fenced_parent: &str,
+    ) -> super::Result<()> {
+        if datasets.iter().any(|dataset| dataset.name == fenced_parent) {
+            return Ok(());
+        }
+        self.zfs(&[
+            "create",
+            "-o",
+            "canmount=off",
+            "-o",
+            "mountpoint=none",
+            "-o",
+            "readonly=on",
+            fenced_parent,
+        ])
+        .await?;
+        Ok(())
     }
 
     /// A slot parent bounded by `refquota_bytes`, read-only like the mirror root it
@@ -138,7 +161,6 @@ impl VolumeStorage {
                 ])
                 .await?;
         }
-        self.marks(&parent).set_role(SlotRole::OldCopy).await?;
         self.zfs(&["rename", &root.name, &layout.slot_fs(name)])
             .await?;
         Ok(())

@@ -102,17 +102,14 @@ macro_rules! rpc_catalog {
                 InspectVolumeCopy: (inspect_volume_copy, InspectVolumeCopyRequest, VolumeCopyView, INSPECT_VOLUME_COPY_CAPABILITY, "ployz.volume.copy.inspect.v1", Container, Operator),
                 SeedVolume: (seed_volume, SeedVolumeRequest, VolumeCopyView, SEED_VOLUME_CAPABILITY, "ployz.volume.seed.v1", Container, Full),
                 SeedCopy: (seed_copy, SeedCopyRequest, VolumeCopyView, SEED_COPY_CAPABILITY, "ployz.volume.seed-copy.v1", Container, Operator),
-                SetVolumeCopy: (set_volume_copy, SetVolumeCopyRequest, SetVolumeCopyReply, SET_VOLUME_COPY_CAPABILITY, "ployz.volume.copy.set.v1", Container, Operator),
                 SetVolumeSize: (set_volume_size, SetVolumeSizeRequest, SetVolumeSizeReply, SET_VOLUME_SIZE_CAPABILITY, "ployz.volume.size.set.v1", Container, Operator),
                 ListTrash: (list_trash, ListTrashRequest, TrashList, LIST_TRASH_CAPABILITY, "ployz.volume.trash.v1", Container, Operator),
                 RestoreTrash: (restore_trash, RestoreTrashRequest, TrashRestored, RESTORE_TRASH_CAPABILITY, "ployz.volume.trash-restore.v1", Container, Operator),
                 RestoreTrashInto: (restore_trash_into, RestoreTrashIntoRequest, TrashRestoredInto, RESTORE_TRASH_INTO_CAPABILITY, "ployz.volume.trash-restore-into.v1", Container, Operator),
                 EmptyTrash: (empty_trash, EmptyTrashRequest, TrashEmptied, EMPTY_TRASH_CAPABILITY, "ployz.volume.trash-empty.v1", Container, Operator),
-                BatonStatus: (baton_status, BatonStatusRequest, BatonStatus, BATON_STATUS_CAPABILITY, "ployz.baton.status.v1", Container, Operator),
                 SnapshotVolume: (snapshot_volume, SnapshotVolumeRequest, VolumeSnapshotTaken, SNAPSHOT_VOLUME_CAPABILITY, "ployz.volume.snapshot.v1", Container, Operator),
                 ListSnapshots: (list_snapshots, ListSnapshotsRequest, VolumeSnapshots, LIST_SNAPSHOTS_CAPABILITY, "ployz.volume.snapshot.list.v1", Container, Operator),
                 MirrorVolume: (mirror_volume, MirrorVolumeRequest, VolumeMirrors, MIRROR_VOLUME_CAPABILITY, "ployz.volume.mirror.v1", Container, Operator),
-                BatonHand: (baton_hand, BatonHandRequest, BatonHanded, BATON_HAND_CAPABILITY, "ployz.baton.hand.v1", Container, Operator),
                 ClosePreview: (close_preview, ClosePreviewRequest, PreviewClosed, CLOSE_PREVIEW_CAPABILITY, "ployz.preview.close.v1", Container, Operator),
                 ListPreviews: (list_previews, ListPreviewsRequest, PreviewsHeld, LIST_PREVIEWS_CAPABILITY, "ployz.preview.list.v1", Container, Operator),
                 ListImages: (list_images, ListImagesRequest, MachineImages, LIST_IMAGES_CAPABILITY, "ployz.image.list.v1", Container, Operator),
@@ -164,22 +161,12 @@ macro_rules! rpc_catalog {
                 /// capsule, and takes that Machine's restrictions with `ConfirmJoin` before it
                 /// participates. An admitting Machine that advertises it seals them.
                 JOIN_TRUST_CAPABILITY: ("ployz.machine.join-trust.v1", Always),
-                /// `SetVolumeCopy` honours `gen`, takes the `floor` want and refuses `stale`.
-                VOLUME_FLOOR_CAPABILITY: ("ployz.volume.copy.floor.v1", Container),
                 /// `SetVolumeSize` takes `allow_shrink` and lowers a bound down to its floor.
                 VOLUME_SHRINK_CAPABILITY: ("ployz.volume.size.shrink.v1", Container),
                 /// The Machine opens a Volume's data only for a Container whose spec expects the origin it carries, and its pulls take born data.
                 VOLUME_ORIGIN_CAPABILITY: ("ployz.volume.origin.v1", Container),
                 /// The Machine admits a create, start or data arrival in a preview Namespace only when the Namespace names it as home, and a preview Container only when it is signed and mounts only tmpfs and the preview's own Volumes.
                 PREVIEW_HOME_CAPABILITY: ("ployz.preview.home.v1", Container),
-                /// `SetVolumeCopy` creates an Operator's Writer from the signed versions or rule proof its `Create` carries, for a spec that mounts the Volume, and answers a `check` without changing anything.
-                VOLUME_START_CAPABILITY: ("ployz.volume.start.v1", Container),
-                /// A Writer start's promote records the image the start placed, with its epoch and the admitted spec's digest, and a start resent after the promote creates its holder from that image with no pull. A start whose volume plugin promotes without that record is refused.
-                VOLUME_START_IMAGE_CAPABILITY: ("ployz.volume.start.image.v1", Container),
-                /// `SetVolumeCopy`'s cut with a `holder` takes `running`: it refuses `stopped` when that Container no longer runs, and records a stop it makes before making it, so a resent cut knows the stop as its own.
-                VOLUME_CUT_RUNNING_CAPABILITY: ("ployz.volume.cut.running.v1", Container),
-                /// `SetVolumeCopy` keeps a slot that may hold writes no other Machine has: a Forget without `discard` refuses `written_here`, and a pull never replaces it with a full send.
-                VOLUME_KEEP_WRITTEN_CAPABILITY: ("ployz.volume.keep-written.v1", Container),
                 /// The daemon can take a Certificate Policy from cluster state.
                 CERTIFICATE_POLICY_CAPABILITY: ("ployz.certificates.policy.v1", Always),
                 /// `Inspect` can report requested current local Machine storage evidence.

@@ -12,7 +12,6 @@
 pub mod admission;
 pub mod birth;
 pub mod bucket;
-pub mod confirmation;
 pub mod copy;
 pub mod coverage;
 pub mod deploy;
@@ -29,7 +28,6 @@ pub mod receipt;
 pub mod recovery;
 pub mod refusal;
 pub mod removal;
-pub mod retire;
 pub mod rule;
 pub mod rule_draft;
 pub mod scope;
@@ -54,7 +52,6 @@ pub use birth::{
 pub use bucket::{
     BucketApproval, BucketFacts, BucketRecord, InstalledBucket, VerifiedBucket, bucket_challenge,
 };
-pub use confirmation::{ConfirmationStep, ConfirmedMirror, ConfirmedVolume, SkippedHolder};
 pub use copy::{CopyDraft, CopyFacts, CopyStep, CopyTerms, CopyVerified, CopyWindow};
 pub use deploy::{ApprovedChange, PayloadDigest};
 pub use join::{JoinApproval, Member, PasskeyJoinDraft};
@@ -84,7 +81,6 @@ pub use recovery::{
 };
 pub use refusal::{AuthorityRefusal, MismatchField, NamedVolume};
 pub use removal::{RemovalApproval, RemovalFacts, RemovalTerms};
-pub use retire::{RetireDraft, RetireFacts, RetireStep, RetireTerms};
 pub use rule::{
     AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest, ChargedAuthority,
     CommitApproval, CommitAuthority, CommitSha, GithubClaims, GithubSource, KeptRule,

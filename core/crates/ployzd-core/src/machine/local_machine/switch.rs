@@ -1,7 +1,7 @@
-//! The switch lock: one per Machine, held by `SetVolumeCopy`, `Volume.Seed` and
-//! `SetVolumeSize` through each switch, and waited out by every create or start of a
-//! Provisioned Volume's holder. A create reads each Volume's origin, and no promote or
-//! seed may land between that read and Docker.
+//! The switch lock: one per Machine, held by `Volume.Seed` and `SetVolumeSize` through
+//! each switch, and waited out by every create or start of a Provisioned Volume's holder.
+//! A create reads each Volume's origin, and no promote or seed may land between that read
+//! and Docker.
 //!
 //! Every change to the keys this Machine trusts takes it too, through
 //! [`LocalMachine::finish_key_change`], whose [`KeyChangeHeld`] the store's writes that
@@ -9,8 +9,7 @@
 //! once `ployz device rm` returns, no step a removed caller asked for is still running,
 //! and every later one checks the keys again under the lock. The order is the switch, then
 //! an admission turn, then the installation guard: switch work takes its turns inside the
-//! switch, and nothing holding a turn asks for the switch. A key change takes the floor
-//! lock last, which a floor raise takes alone, so it may fence a cut mid-drain.
+//! switch, and nothing holding a turn asks for the switch.
 //!
 //! Taking it checks the caller's access under it, as an admission turn does: a request
 //! queued behind a long cut runs nothing for a caller removed while it waited, and acts
@@ -136,13 +135,6 @@ impl LocalMachine {
             + 'static,
     {
         self.finish_keys(move |local| async move {
-            let containers = local.containers().cloned();
-            #[cfg(any(test, feature = "test-support"))]
-            local.floor_asked.send_modify(|asked| *asked += 1);
-            let _floor = match &containers {
-                Some(containers) => Some(containers.lifecycle().floor_turn().await),
-                None => None,
-            };
             let bound = local.bound.clone();
             let held = KeyChangeHeld(());
             let changed = work(local, &held).await;
@@ -166,12 +158,5 @@ impl LocalMachine {
     #[must_use]
     pub fn switch_asked(&self) -> tokio::sync::watch::Receiver<usize> {
         self.switch_asked.subscribe()
-    }
-
-    /// How many floor raises and key changes have asked for the floor lock so far.
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn floor_asked(&self) -> tokio::sync::watch::Receiver<usize> {
-        self.floor_asked.subscribe()
     }
 }

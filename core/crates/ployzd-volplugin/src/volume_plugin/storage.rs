@@ -65,7 +65,7 @@ pub(super) fn committed_bytes(dataset: &Dataset, pool: &str) -> u64 {
         | Place::Slot {
             at: SlotAt::Parent, ..
         } => dataset.refquota,
-        Place::Slot { .. } | Place::Trash(_) | Place::Outside => 0,
+        Place::Fenced(_) | Place::Slot { .. } | Place::Trash(_) | Place::Outside => 0,
     }
 }
 
@@ -248,7 +248,7 @@ impl VolumeStorage {
             return if restored {
                 self.register_restored(&existing.name).await
             } else {
-                self.register(&existing.name).await
+                Ok(())
             };
         }
 
@@ -309,17 +309,7 @@ impl VolumeStorage {
         Ok(())
     }
 
-    async fn register(&self, root: &str) -> Result<()> {
-        let marks = self.marks(root);
-        if marks.unregistered().await? {
-            marks.clear_promote().await?;
-            crate::faults::kill_inside(crate::faults::Point::Verb("Create"), None);
-        }
-        Ok(())
-    }
-
     pub(super) async fn register_restored(&self, root: &str) -> Result<()> {
-        self.register(root).await?;
         self.finish_promote(root).await?;
         self.marks(root)
             .apply(&[
@@ -393,6 +383,8 @@ impl VolumeStorage {
             "create",
             "-o",
             "canmount=off",
+            "-o",
+            "readonly=off",
             "-o",
             &format!("mountpoint={MOUNT_ROOT}"),
             root,

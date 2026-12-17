@@ -1212,13 +1212,6 @@ pub(crate) const VOLUME_RESTORE: Verb = Verb::cloud(
 )
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("services/restore-a-volume.md");
-pub(crate) const VOLUME_RETIRE: Verb = Verb::cloud(
-    "volume retire",
-    Always,
-    volume::retire::retire_command,
-    Run::Result(volume::retire::retire),
-)
-.docs("services/volumes.md");
 pub(crate) const VOLUME_RM: Verb = Verb::cloud(
     "volume rm",
     Never,
@@ -1507,7 +1500,6 @@ pub(crate) const VERBS: &[Verb] = &[
     VOLUME_RELEASE,
     VOLUME_RENAME,
     VOLUME_RESTORE,
-    VOLUME_RETIRE,
     VOLUME_RM,
     VOLUME_ROLLBACK,
     VOLUME_RUNS,

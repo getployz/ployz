@@ -290,7 +290,6 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             name: source,
             into,
             guid: backup.guid,
-            r#gen: None,
         },
         step: step.clone(),
     };

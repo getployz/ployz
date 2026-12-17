@@ -59,12 +59,6 @@ pub const SOURCE_BUILD_KEY: &[u8] = b"ployz-source-build-key-v1";
 /// What the MAC input of a Server's answer for a source it built starts with.
 pub const SOURCE_BUILD: &[u8] = b"ployz-source-build/v1\n";
 
-/// HKDF label of the key Baton receipts and stamps are MACs under.
-pub const BATON_MAC_KEY: &[u8] = b"ployz-baton-receipt-key-v1";
-/// What a Baton receipt's MAC input starts with.
-pub const BATON_RECEIPT: &[u8] = b"ployz-baton-receipt/v1\n";
-pub const BATON_STAMP: &[u8] = b"ployz-baton-stamp/v1\n";
-
 /// HKDF label of the key a Ployz login cookie is a MAC under.
 pub const LOGIN_COOKIE_KEY: &[u8] = b"ployz-login-cookie-key-v1";
 /// What a Ployz login cookie's MAC input starts with.
@@ -126,7 +120,7 @@ pub const BACKUP_RECORD: &[u8] = b"ployz-backup-record/v1\n";
 mod tests {
     use super::*;
 
-    const ALL: [(&str, &[u8]); 41] = [
+    const ALL: [(&str, &[u8]); 38] = [
         ("SEALED_VALUE", SEALED_VALUE),
         ("PLATFORM_SEALED", PLATFORM_SEALED),
         ("REGISTRY_LOGIN", REGISTRY_LOGIN),
@@ -156,9 +150,6 @@ mod tests {
         ("AUTHORITY_SIGNING", AUTHORITY_SIGNING),
         ("PREVIEW_HOME", PREVIEW_HOME),
         ("PREVIEW_BIRTH", PREVIEW_BIRTH),
-        ("BATON_MAC_KEY", BATON_MAC_KEY),
-        ("BATON_RECEIPT", BATON_RECEIPT),
-        ("BATON_STAMP", BATON_STAMP),
         ("LOGIN_COOKIE_KEY", LOGIN_COOKIE_KEY),
         ("LOGIN_COOKIE", LOGIN_COOKIE),
         ("BACKUP_CHUNK_KEY", BACKUP_CHUNK_KEY),
@@ -184,7 +175,7 @@ mod tests {
 
     #[test]
     fn each_string_is_the_bytes_old_machines_and_stored_rows_know() {
-        let expected: [&[u8]; 39] = [
+        let expected: [&[u8]; 36] = [
             b"ployz-sealed-v1",
             b"ployz-platform-sealed-v1",
             b"ployz-registry-login-v1",
@@ -214,9 +205,6 @@ mod tests {
             b"ployz-authority/v1\n",
             b"ployz-preview-home-v1\0",
             b"ployz-preview-birth-v1\0",
-            b"ployz-baton-receipt-key-v1",
-            b"ployz-baton-receipt/v1\n",
-            b"ployz-baton-stamp/v1\n",
             b"ployz-login-cookie-key-v1",
             b"ployz-login-cookie/v1\n",
             b"ployz-backup-chunk-key-v2",

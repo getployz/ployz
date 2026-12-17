@@ -391,13 +391,8 @@ impl Daemon {
         let closes = serving_local.clone();
         tokio::spawn(async move { closes.resume_preview_closes().await });
         tokio::spawn(serving_local.clone().sweep_images_hourly(shutdown.clone()));
-        let (boot_passed, boot_wait) = ployzd_core::boot_pass::boot_pass_signal();
+        let (boot_passed, _boot_wait) = ployzd_core::boot_pass::boot_pass_signal();
         if !matches!(config.containers, ContainerMode::Absent) {
-            tokio::spawn(
-                serving_local
-                    .clone()
-                    .watch_batons(shutdown.clone(), boot_wait),
-            );
             tokio::spawn(serving_local.clone().snapshot_hourly(shutdown.clone()));
             tokio::spawn(serving_local.clone().mirror_pulls(shutdown.clone()));
         }

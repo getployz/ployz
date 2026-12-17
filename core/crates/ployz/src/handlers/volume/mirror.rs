@@ -2,27 +2,24 @@ use std::time::{Duration, Instant};
 
 use clap::{ArgMatches, Command};
 use ployz_core::{
-    DockerVolumeName, Hint, MachineName, Namespace, RpcErrorCode,
+    DockerVolumeName, Hint, MachineName, MirrorAsk, Namespace, RpcErrorCode,
     authority::{
         MirrorStopStep, MirrorStopTerms, Signed, Signer, SignerKey, Timestamp,
         validity::MAX_LIFETIME_MILLIS,
     },
-    baton::MirrorAsk,
 };
 use serde_json::json;
 
 use super::snapshot::{context, located};
 use crate::cli::{Rerun, positional};
-use crate::failover::offered;
 use crate::handlers::shared::disk::size;
 use crate::handlers::{Error, leaf_matches, store};
 use crate::ui::{Cell, Table};
 pub(crate) use crate::volume::mirror::{
-    Kind, Places, Servers, Started, mirrors, not_ready, places, seen_on, servers_on, start, state,
-    takes_over,
+    Kind, Places, Servers, Started, mirrors, places, seen_on, servers_on, start, state,
 };
 #[cfg(test)]
-pub(crate) use crate::volume::mirror::{add_on, hands_to, sort, state_at};
+pub(crate) use crate::volume::mirror::{add_on, sort, state_at};
 
 const WAIT_POLL: Duration = Duration::from_secs(5);
 const WAIT_PATIENCE: Duration = Duration::from_secs(24 * 3600);
@@ -81,19 +78,7 @@ pub(super) fn add(
         }
         let shown = match &mirror {
             None => "Not protected yet".to_owned(),
-            Some(mirror) => {
-                let (shown, _, kind) = state(mirror, to.as_str());
-                if kind != Kind::Live {
-                    shown
-                } else {
-                    let offer = offered(&servers.client, target, to.to_string(), &docker).await;
-                    if takes_over(offer.as_slice(), target, slot) {
-                        shown
-                    } else {
-                        not_ready().0
-                    }
-                }
-            }
+            Some(mirror) => state(mirror, to.as_str()).0,
         };
         Ok::<_, Error>((mirror, servers.home.1, shown))
     })?;

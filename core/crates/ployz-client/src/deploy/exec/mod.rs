@@ -347,16 +347,10 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                 continue;
             };
             let to = shared.report.machine_name(&replacement.machine_id);
-            let old_volumes = shared
-                .plan
-                .facts
-                .copy_volumes
-                .get(&replacement.old_container_id)
-                .map_or(&[][..], Vec::as_slice);
             match Box::pin(hand_over::catch_up(
                 &client,
                 &progress,
-                (replacement, hand_over, old_volumes),
+                (replacement, hand_over),
                 &to,
                 cancellation,
             ))

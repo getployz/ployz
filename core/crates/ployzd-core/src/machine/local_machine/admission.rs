@@ -1,9 +1,8 @@
 use std::{io, sync::Arc};
 
 use ployz_core::{
-    AnswerWhen, ClientKey, ContainerId, ContainerKind, ContainerLocator, ContainerNow,
-    ContainerWant, DeviceCode, DockerVolumeName, Namespace, NewContainer, QualifiedService,
-    ResolvedServiceSpec, RunTarget, Sealing, SlotKey, Start,
+    ClientKey, ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerWant,
+    DeviceCode, Namespace, NewContainer, QualifiedService, ResolvedServiceSpec, RunTarget, Sealing,
     authority::{
         Approver, AuthorityRefusal, Budget, MismatchField, Reach, RuleId, RuleProof,
         ServiceVersion, Signed, SigningPublicKey, SourceBuilt, Timestamp, TrustedKeys, ValueReach,
@@ -844,126 +843,6 @@ impl LocalMachine {
             .ok_or(Error::NeedsFullScope)
     }
 
-    /// Let a Writer's start through. Starting a Container the Machine already holds is
-    /// served, unless it is a hook an Operator names. A Create is admitted as
-    /// [`Self::admit_spec`] admits its spec, at the scope the caller holds now. An
-    /// Operator's needs a signature from the versions or rule proof it carries, and a spec
-    /// that mounts `volume`, so no signature of a spec opens another Volume. All of it is
-    /// checked again under the switch, by [`Checked::recheck_volume_start`]. A `check`
-    /// keeps nothing, and refuses a spec this Machine's placement doesn't take.
-    ///
-    /// # Errors
-    /// Returns [`Error::DeployRefused`] or [`Error::RuleDeployRefused`] for a refused start
-    /// and a hook, the placement's error for a check this Machine doesn't take, and
-    /// [`Error::DockerUnavailable`] or [`Error::Docker`] when the Container cannot be read.
-    pub(crate) async fn admit_volume_start(
-        &self,
-        volume: &DockerVolumeName,
-        start: &Start,
-    ) -> Result<Option<AdmittedSpec>, Error> {
-        let operator = matches!(self.scope_now()?, Scope::Operator);
-        let (namespace, resolved_spec, creation_key, r#gen, rotation, versions, rule, login, check) =
-            match start {
-                Start::Kept { container_id } => {
-                    if operator {
-                        self.refuse_hook_start(&ContainerLocator::Id(*container_id))
-                            .await?;
-                    }
-                    return Ok(None);
-                }
-                Start::Create {
-                    namespace,
-                    resolved_spec,
-                    creation_key,
-                    r#gen,
-                    rotation,
-                    versions,
-                    rule,
-                    registry_login,
-                    check,
-                } => (
-                    namespace,
-                    resolved_spec,
-                    creation_key,
-                    r#gen,
-                    rotation,
-                    versions,
-                    rule,
-                    registry_login,
-                    *check,
-                ),
-            };
-        if operator {
-            operator_start(volume, resolved_spec, versions, rule.as_deref())?;
-        }
-        let want = ContainerWant::Running {
-            container: RunTarget::New(NewContainer {
-                slot: SlotKey {
-                    namespace: namespace.clone(),
-                    service: resolved_spec.name.clone(),
-                    kind: ContainerKind::ServiceContainer,
-                    creation_key: creation_key.clone(),
-                },
-                resolved_spec: resolved_spec.clone(),
-                r#gen: *r#gen,
-                deployment_id: None,
-                registry_auth: None,
-                // A registry rule's pull opens it only for the image's own registry.
-                registry_login: login.clone(),
-                image_prepared: false,
-                answer: AnswerWhen::default(),
-                image_id: None,
-                replaces: None,
-                source_built: None,
-            }),
-            rotation: rotation.clone(),
-            run: None,
-        };
-        let admit = if check { Admit::Check } else { Admit::Record };
-        let admitted = self
-            .admit_spec(&want, rule.as_deref(), versions, admit)
-            .await?;
-        if operator && !admitted.as_ref().is_some_and(AdmittedSpec::signed) {
-            return Err(start_refused(resolved_spec, MismatchField::VolumeStart));
-        }
-        admit_preview_start(
-            &self.record().id(),
-            namespace,
-            resolved_spec,
-            admitted.as_ref(),
-        )?;
-        // Inspected once, here, before the cut or promote: the check under the switch and
-        // the create read this result, and the create runs this image by its ID.
-        let admitted = match admitted {
-            Some(mut admitted) if ployz_core::PreviewNamespace::of(namespace).is_some() => {
-                // A Service's login goes only with a signed spec, as its create sends it.
-                let login = login.as_ref().filter(|_| admitted.signed());
-                admitted.preview_image = self
-                    .docker()?
-                    .lifecycle()
-                    .prepare_preview_image(namespace, resolved_spec, (admitted.pin(), login))
-                    .await?;
-                if let Some(image) = &admitted.preview_image {
-                    image.tmpfs_mounts(namespace, resolved_spec)?;
-                }
-                Some(admitted)
-            }
-            admitted => admitted,
-        };
-        if check {
-            let record = self.record();
-            let machine = record.cluster_machine().ok_or(Error::NotParticipating)?;
-            let storage = self.observe_storage().await;
-            crate::docker::require_eligible(ployz_core::resolved_placement_eligibility(
-                resolved_spec,
-                namespace,
-                machine,
-                storage.as_ref(),
-            ))?;
-        }
-        Ok(admitted)
-    }
-
     /// A hook runs once, when it is created: no Operator starts one again.
     async fn refuse_hook_start(&self, locator: &ContainerLocator) -> Result<(), Error> {
         match self.container_now(locator).await? {
@@ -985,63 +864,11 @@ impl LocalMachine {
 }
 
 impl Checked {
-    /// A Writer's `start`, admitted before the switch, checked again under it before the
-    /// promote: an Operator's as [`LocalMachine::admit_volume_start`] checks one, so a
-    /// caller that lost its Device slot while it queued starts only what an Operator may,
-    /// and a Create's admission only while it still stands.
-    ///
-    /// # Errors
-    /// Returns [`Error::DeployRefused`] for a start the scope held here refuses or an
-    /// admission that no longer stands, and [`Error::ApprovalRecord`] when the rule marks
-    /// cannot be read.
-    pub(super) async fn recheck_volume_start(
-        &self,
-        volume: &DockerVolumeName,
-        start: &Start,
-        admitted: Option<&AdmittedSpec>,
-    ) -> Result<(), Error> {
-        let (resolved_spec, versions, rule) = match start {
-            Start::Kept { container_id } => return self.refuse_operator_hook(container_id).await,
-            Start::Create {
-                namespace,
-                resolved_spec,
-                versions,
-                rule,
-                ..
-            } => {
-                admit_preview_start(&self.record().id(), namespace, resolved_spec, admitted)?;
-                if ployz_core::PreviewNamespace::of(namespace).is_some() {
-                    admitted
-                        .and_then(AdmittedSpec::preview_image)
-                        .ok_or_else(|| {
-                            Error::PreviewRefused(ployz_core::PreviewRefusal::ImageUnidentified {
-                                image: resolved_spec.container.image.clone(),
-                            })
-                        })?
-                        .tmpfs_mounts(namespace, resolved_spec)?;
-                }
-                (resolved_spec, versions, rule)
-            }
-        };
-        let operator = matches!(self.scope(), Scope::Operator);
-        if operator {
-            operator_start(volume, resolved_spec, versions, rule.as_deref())?;
-        }
-        let admitted = admitted
-            .filter(|admitted| !operator || admitted.signed())
-            .ok_or_else(|| start_refused(resolved_spec, MismatchField::VolumeStart))?;
-        admitted
-            .still_holds(Error::ApprovalRecord)
-            .await?
-            .map_err(Error::DeployRefused)
-    }
-
     /// Start `id`, refused on any Server but its home when it is a preview's. An Operator's
-    /// start is also refused when the admission kept with the
-    /// Container no longer stands here, as [`Standing::admits`] decides, and when this
-    /// Machine kept no admission for it. Docker's start refuses it beside another running
-    /// holder of its Provisioned Volume, as [`crate::docker::holder::start`] decides. A
-    /// Container the Baton governs starts only as [`Self::admit_baton`] decides for `run`.
+    /// start is also refused when the admission kept with the Container no longer stands
+    /// here, as [`Standing::admits`] decides, and when this Machine kept no admission for
+    /// it. Docker's start refuses it beside another running holder of its Provisioned
+    /// Volume, as [`crate::docker::holder::start`] decides.
     ///
     /// # Errors
     /// Returns [`Error::DeployRefused`] for a refused start, [`Error::ApprovalRecord`]
@@ -1071,7 +898,6 @@ impl Checked {
             tracing::warn!(container = %id, "start refused: {refusal}");
             return Err(Error::DeployRefused(refusal));
         }
-        self.admit_baton(containers, id, run).await?;
         containers
             .lifecycle()
             .start_unless(id, |inspected| {
@@ -1153,36 +979,6 @@ impl LocalMachine {
         let admitted = self.admit_spec(&want, None, &[], Admit::Record).await?;
         self.ensure_container(want, admitted).await
     }
-}
-
-/// What an Operator's Writer start carries beyond the admission of its spec: the versions
-/// or rule proof a signature comes from, and a spec that mounts `volume`, so no signature
-/// of a spec opens another Volume.
-///
-/// # Errors
-/// Returns [`Error::DeployRefused`] naming what the start lacks.
-fn operator_start(
-    volume: &DockerVolumeName,
-    resolved_spec: &ResolvedServiceSpec,
-    versions: &[Signed<ServiceVersion>],
-    rule: Option<&RuleProof>,
-) -> Result<(), Error> {
-    if versions.is_empty() && rule.is_none() {
-        return Err(start_refused(resolved_spec, MismatchField::VolumeStart));
-    }
-    if !resolved_spec
-        .volume_graph()
-        .mounted_provisioned_volumes()
-        .any(|mounted| mounted.source.docker_volume_name() == Some(volume))
-    {
-        return Err(start_refused(resolved_spec, MismatchField::StartedVolume));
-    }
-    Ok(())
-}
-
-fn start_refused(resolved_spec: &ResolvedServiceSpec, field: MismatchField) -> Error {
-    tracing::warn!("Volume start refused for {}: {field}", resolved_spec.name);
-    Error::DeployRefused(AuthorityRefusal::Mismatch { field })
 }
 
 /// Whether any of `versions` is a forget a key trusted here signed.
@@ -1279,21 +1075,6 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
         }
     };
     text.to_owned()
-}
-
-/// # Errors
-/// Returns [`Error::PreviewRefused`] for a refused preview start.
-fn admit_preview_start(
-    machine: &ployz_core::MachineId,
-    namespace: &Namespace,
-    spec: &ResolvedServiceSpec,
-    admitted: Option<&AdmittedSpec>,
-) -> Result<(), Error> {
-    let admission = admitted.map_or(ployz_core::Admission::Free, |admitted| {
-        admitted.by().admission()
-    });
-    ployz_core::authority::admit_preview(machine, namespace, admission, &spec.to_requested())
-        .map_err(Error::PreviewRefused)
 }
 
 #[cfg(test)]

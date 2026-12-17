@@ -307,8 +307,6 @@ fn a_session_signs_every_spec_ask_and_nothing_of_lasting_authority() {
         Ask::Copy,
         Ask::Trash,
         Ask::MirrorStop,
-        Ask::Confirmation,
-        Ask::Retire,
         Ask::Removal,
         Ask::Login,
     ];

@@ -573,7 +573,7 @@ impl LocalMachine {
         let (opened, key) = self.raise_held_bucket().await?;
         let keys = key.backup_keys();
         let name = self
-            .baton_volumes()
+            .writable_volumes()
             .await?
             .into_iter()
             .find_map(|(origin, name)| (origin == volume).then_some(name))
@@ -618,7 +618,7 @@ impl LocalMachine {
             Err(error) => return Err(error),
         };
         let keys = key.backup_keys();
-        let volumes = self.baton_volumes().await?;
+        let volumes = self.writable_volumes().await?;
         let listed = if self.sweep_turn(SystemTime::now()) {
             opened.bucket.volumes().await.map_err(BackupError::Bucket)?
         } else {
@@ -706,7 +706,7 @@ impl LocalMachine {
         if self.docker().is_err() {
             return Ok(());
         }
-        let volumes = self.baton_volumes().await?;
+        let volumes = self.writable_volumes().await?;
         let data_dir = self.owner.data_dir();
         if hourly {
             let mut gone = Vec::new();
@@ -769,27 +769,36 @@ impl LocalMachine {
         Ok(())
     }
 
-    async fn baton_volumes(&self) -> Result<Vec<(VolumeOrigin, DockerVolumeName)>, Error> {
+    async fn writable_volumes(&self) -> Result<Vec<(VolumeOrigin, DockerVolumeName)>, Error> {
         let Ok(containers) = self.docker() else {
             return Ok(Vec::new());
         };
-        let lifecycle = containers.lifecycle();
-        let held: Vec<VolumeOrigin> = lifecycle
-            .batons()
-            .await?
-            .iter()
-            .filter_map(|kept| kept.record.held())
-            .flat_map(|held| held.volumes.iter().map(|mount| mount.volume))
-            .collect();
+        let machine_id = self.record().id();
         let mut writing: Vec<(VolumeOrigin, DockerVolumeName)> = Vec::new();
-        for volume in lifecycle
-            .every_governed()
-            .await?
-            .into_iter()
-            .flat_map(|governed| governed.volumes)
-        {
-            if held.contains(&volume.0) && !writing.contains(&volume) {
-                writing.push(volume);
+        for container in containers.lifecycle().list_managed(&machine_id).await? {
+            for volume in container
+                .resolved_spec
+                .volume_graph()
+                .mounted_provisioned_volumes()
+            {
+                let Some(name) = volume.source.docker_volume_name() else {
+                    continue;
+                };
+                let Ok(origin) = VolumeOrigin::expected(volume.source.birth(), name) else {
+                    continue;
+                };
+                if writing.iter().any(|(seen, _)| *seen == origin) {
+                    continue;
+                }
+                if matches!(
+                    self.local_copy(name).await.ok().flatten(),
+                    Some(ployz_core::VolumeCopy::Root {
+                        readonly: false,
+                        ..
+                    })
+                ) {
+                    writing.push((origin, name.clone()));
+                }
             }
         }
         Ok(writing)

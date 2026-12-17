@@ -10,8 +10,6 @@ use ployz_core::{
     SnapshotGuid, SnapshotName, VolumeCopy, VolumeCopyView,
 };
 
-use ployz_decide::volume_root::{PromoteMark, RootCopy, RootMarks};
-
 use super::{
     Dataset, PluginError, Result, VolumeName, VolumeStorage, marks::Mark, transfer::Status,
 };
@@ -144,19 +142,6 @@ impl VolumeStorage {
             .map(str::to_owned))
     }
 
-    async fn root_marks(&self, root: &Dataset) -> Result<RootMarks> {
-        let marks = self.marks(&root.name);
-        let promote = if marks.unregistered().await? {
-            PromoteMark::Set {
-                seed: marks.is_set(Mark::Seed).await?,
-            }
-        } else {
-            PromoteMark::Unset
-        };
-        let cut = root.switching() && marks.is_set(Mark::Cut).await?;
-        Ok(RootMarks { cut, promote })
-    }
-
     /// Every snapshot of `dataset` from a listing ZFS finished. Whatever reads it judges a
     /// snapshot missing from it absent, or the first one newest.
     async fn list_snapshots(&self, dataset: &str) -> Result<String> {
@@ -285,7 +270,6 @@ impl VolumeStorage {
     ) -> Result<Option<VolumeCopy>> {
         if let Some(root) = Self::dataset(datasets, pool, name)? {
             root.require_provisioned(name)?;
-            let copy = RootCopy::parse(root.switching(), self.root_marks(root).await?);
             let newest = self.newest_snapshot(&root.name).await?;
             let origin = self
                 .origin_of(
@@ -293,26 +277,23 @@ impl VolumeStorage {
                     Some((&root.name, newest.as_ref().map(|newest| &newest.name))),
                 )
                 .await?;
-            let marks = self.marks(&root.name);
-            return Ok(Some(copy.view(
+            return Ok(Some(VolumeCopy::Root {
+                readonly: root.readonly,
                 newest,
-                marks.epoch().await?,
                 origin,
-                marks.placed().await?,
-            )));
+            }));
         }
         let Some(slot) = Self::slot(datasets, pool, name) else {
             return Ok(None);
         };
         let fs = Self::slot_fs(datasets, pool, name);
-        let (readonly, newest, resume_token, written_here) = match fs {
+        let (readonly, newest, resume_token) = match fs {
             Some(fs) => (
                 fs.readonly,
                 self.newest_snapshot(&fs.name).await?,
                 self.marks(&fs.name).get(Mark::ResumeToken).await?,
-                self.written_here(&fs.name).await?,
             ),
-            None => (slot.readonly, None, None, false),
+            None => (slot.readonly, None, None),
         };
         let (pull, pull_state) = self
             .pull(slot, name, newest.as_ref(), resume_token.is_some())
@@ -330,10 +311,8 @@ impl VolumeStorage {
             newest,
             resume_token,
             pull,
-            role: Some(self.marks(&slot.name).role().await?),
             pull_state,
             origin,
-            written_here,
         }))
     }
 

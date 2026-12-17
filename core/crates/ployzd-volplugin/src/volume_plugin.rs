@@ -23,20 +23,16 @@ use tokio::net::UnixListener;
 use tower_service::Service;
 
 mod adopt;
-mod arrived;
 mod capacity;
 mod close;
-mod copy;
 mod departure;
 mod error;
-mod handoff;
 mod holders;
 mod inspect;
 mod marks;
 mod mirror;
 mod origin;
 mod pool;
-mod readonly;
 mod removal;
 mod restore;
 mod seed;
@@ -51,16 +47,15 @@ mod trash;
 use crate::{
     dataset_layout::VolumeName,
     volume_copy::{
-        ADOPT_ROUTE, ARRIVED_ROUTE, BACKUP_KEEP_ROUTE, BACKUP_RECEIVE_ROUTE, BACKUP_SINCE_ROUTE,
-        BACKUP_SNAP_ROUTE, CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, HANDOFF_ROUTE, INSPECT_ROUTE,
-        MIRROR_BATON_ROUTE, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE, MIRROR_LAND_ROUTE,
+        ADOPT_ROUTE, BACKUP_KEEP_ROUTE, BACKUP_RECEIVE_ROUTE, BACKUP_SINCE_ROUTE,
+        BACKUP_SNAP_ROUTE, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE, MIRROR_LAND_ROUTE,
         MIRROR_POINT_ROUTE, MIRROR_PULL_ROUTE, MIRROR_START_ROUTE, MIRROR_STOP_ROUTE,
-        PREVIEW_CLOSE_ROUTE, PULL_ROUTE, READONLY_ROUTE, SEND_POINT_ROUTE, SNAPSHOT_LIST_ROUTE,
-        SNAPSHOT_ROUTE, SNAPSHOT_TAKE_ROUTE, SNAPSHOT_TICK_ROUTE, STORAGE_DEMOTE_ROUTE,
-        STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE, STORAGE_SEAL_ROUTE, TRASH_EMPTY_ROUTE,
-        TRASH_LIST_ROUTE, TRASH_RESTORE_INTO_ROUTE, TRASH_RESTORE_ROUTE, TRASH_SWEEP_ROUTE,
-        VOLUME_INSPECT_ROUTE, VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE,
-        VOLUME_STATUSES_ROUTE, VOLUME_USAGE_ROUTE, WRITER_ROUTE,
+        PREVIEW_CLOSE_ROUTE, SEND_POINT_ROUTE, SNAPSHOT_LIST_ROUTE, SNAPSHOT_TAKE_ROUTE,
+        SNAPSHOT_TICK_ROUTE, STORAGE_DEMOTE_ROUTE, STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE,
+        STORAGE_SEAL_ROUTE, TRASH_EMPTY_ROUTE, TRASH_LIST_ROUTE, TRASH_RESTORE_INTO_ROUTE,
+        TRASH_RESTORE_ROUTE, TRASH_SWEEP_ROUTE, VOLUME_FENCE_ROUTE, VOLUME_INSPECT_ROUTE,
+        VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE, VOLUME_STATUSES_ROUTE,
+        VOLUME_USAGE_ROUTE,
     },
 };
 use error::PluginError;
@@ -187,19 +182,10 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(VOLUME_SEED_ROUTE), post(seed::seed_volume))
         .route(&at(VOLUME_SEED_COPY_ROUTE), post(seed::seed_copy))
         .route(&at(VOLUME_SIZE_SET_ROUTE), post(size::set_volume_size))
-        .route(&at(INSPECT_ROUTE), post(copy::inspect))
-        .route(&at(CUT_ROUTE), post(copy::cut))
-        .route(&at(SNAPSHOT_ROUTE), post(copy::snapshot))
-        .route(&at(FORGET_ROUTE), post(copy::forget))
-        .route(&at(WRITER_ROUTE), post(copy::writer))
-        .route(&at(PULL_ROUTE), post(copy::pull))
-        .route(&at(DESTROY_ROUTE), post(copy::destroy))
-        .route(&at(HANDOFF_ROUTE), post(handoff::route))
+        .route(&at(VOLUME_FENCE_ROUTE), post(mirror::fence))
         .route(&at(SEND_POINT_ROUTE), post(send_point::send_point))
         .route(&at(SNAPSHOT_TAKE_ROUTE), post(snapshots::take))
         .route(&at(SNAPSHOT_LIST_ROUTE), post(snapshots::list))
-        .route(&at(READONLY_ROUTE), post(readonly::readonly))
-        .route(&at(ARRIVED_ROUTE), post(arrived::arrived))
         .route(&at(ADOPT_ROUTE), post(adopt::adopt))
         .route(&at(MIRROR_START_ROUTE), post(mirror::start))
         .route(&at(MIRROR_STOP_ROUTE), post(mirror::stop))
@@ -208,7 +194,6 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(MIRROR_HOLD_ROUTE), post(mirror::hold))
         .route(&at(MIRROR_HOLDS_ROUTE), post(mirror::holds))
         .route(&at(MIRROR_LAND_ROUTE), post(mirror::land))
-        .route(&at(MIRROR_BATON_ROUTE), post(mirror::baton))
         .route(&at(VOLUME_USAGE_ROUTE), post(mirror::usage))
         .route(&at(SNAPSHOT_TICK_ROUTE), post(snapshots::tick))
         .route(&at(BACKUP_SNAP_ROUTE), post(snapshots::backup_snap))
@@ -464,26 +449,16 @@ mod tests {
     #[path = "dataset_safety_tests.rs"]
     mod dataset_safety_tests;
 
-    #[path = "inspect_tests.rs"]
-    mod inspect_tests;
-
     #[path = "inspect_race_tests.rs"]
     mod inspect_race_tests;
 
     #[path = "slot_tests.rs"]
     mod slot_tests;
 
-    #[path = "departure_tests.rs"]
-    mod departure_tests;
-
     #[path = "adopt_tests.rs"]
     mod adopt_tests;
-    #[path = "copy_tests.rs"]
-    mod copy_tests;
-    mod handoff_tests;
     #[path = "holders_tests.rs"]
     mod holders_tests;
-    mod marks_tests;
     mod seed_tests;
     mod size_tests;
     mod trash_tests;

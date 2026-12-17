@@ -1,4 +1,3 @@
-pub(crate) mod baton_gate;
 mod checks;
 mod create;
 mod doors;
@@ -93,7 +92,7 @@ pub use limits::UnappliedLimits;
 pub(crate) use managed_service::{DesiredContainer, Ensure, ManagedService};
 pub(crate) use peer_pull::pull_from_ingest;
 use ployz_core::{LimitsRefusal, PlacementRefusal};
-pub use spec_store::{Error as SpecStoreError, FloorTurn, Handoff, MachineSpecStore};
+pub use spec_store::{Error as SpecStoreError, Handoff, MachineSpecStore};
 pub(crate) use unregistry::IMAGE as UNREGISTRY_IMAGE;
 pub use unregistry::{ImageIngest, ProcessUnread};
 
@@ -591,12 +590,6 @@ impl ContainerRuntime {
     #[must_use]
     pub fn spec_store_path_for_test(&self) -> &std::path::Path {
         self.specs.path_for_test()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn floor_writes_for_test(&self) -> tokio::sync::watch::Receiver<usize> {
-        self.specs.floor_writes_for_test()
     }
 
     #[must_use]
@@ -1675,9 +1668,6 @@ pub enum Error {
         /// The running holder's Service, or its Docker name when Ployz didn't make it.
         holder: String,
     },
-    /// A Baton record here governs the Container's Volumes and doesn't let it start.
-    #[error("{0}")]
-    BatonRefused(String),
     /// The volume plugin did not say which origin a Provisioned Volume carries.
     #[error("could not read which data Volume '{name}' holds")]
     VolumeOriginUnread {
@@ -1871,7 +1861,6 @@ impl Error {
             | Self::ForeignVolume { .. }
             | Self::VolumeNotWritable(_)
             | Self::VolumeHeld { .. }
-            | Self::BatonRefused(_)
             | Self::VolumeInUse { .. }
             | Self::SlotNameOccupied(_)
             | Self::RotationMoved(_)

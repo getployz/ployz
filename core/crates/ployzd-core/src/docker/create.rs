@@ -322,17 +322,11 @@ fn sysctls(
 pub(super) fn docker_restart(
     kind: ContainerKind,
     spec: &ResolvedServiceSpec,
-    namespace: &ployz_core::Namespace,
+    _namespace: &ployz_core::Namespace,
 ) -> RestartPolicy {
     let policy = match kind {
-        ContainerKind::ServiceContainer
-            if super::baton_gate::docker_restarts(kind, spec, namespace) =>
-        {
-            spec.container.restart
-        }
-        ContainerKind::ServiceContainer | ContainerKind::PreDeployHook => {
-            ployz_core::RestartPolicy::No
-        }
+        ContainerKind::ServiceContainer => spec.container.restart,
+        ContainerKind::PreDeployHook => ployz_core::RestartPolicy::No,
     };
     let (name, maximum_retry_count) = match policy {
         ployz_core::RestartPolicy::No => (RestartPolicyNameEnum::NO, None),

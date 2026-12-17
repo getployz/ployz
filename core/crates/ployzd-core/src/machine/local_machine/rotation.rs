@@ -484,7 +484,6 @@ impl LocalMachine {
                         if !super::is_running(&runtime) {
                             return Ok(Written::NotRunning(runtime));
                         }
-                        local.mark_served(containers, &id).await?;
                     }
                     if guarded {
                         local.check_inventory_record(&membership)?;
