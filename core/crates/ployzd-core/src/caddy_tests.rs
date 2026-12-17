@@ -2068,13 +2068,34 @@ fn a_login_site_asks_the_gate_before_its_app_and_strips_who_signed_in() {
         )
         .unwrap(),
     );
+    site.publication.as_mut().unwrap().health_path = Some("/healthz".to_owned());
+    let unhealthy = {
+        let mut projection = projection.clone();
+        for site in &mut projection.sites {
+            if let Some(publication) = &mut site.publication {
+                publication.health_path = None;
+            }
+        }
+        config(&projection)
+    };
     let config = config(&projection);
     let gate = json!({
         "Ployz-Login-Host": ["example.com"],
         "Ployz-Login": ["eyJvcGVuIjpbIi93ZWJob29rLyoiXSwidXNlcl9oZWFkZXIiOiJYLVdFQkFVVEgtVVNFUiJ9"],
         "Ployz-Login-Uri": ["{http.request.orig_uri}"],
         "Ployz-Request-Id": ["{http.request.uuid}"],
+        "Ployz-Login-Method": ["{http.request.method}"],
+        "Ployz-Login-Health": ["L2hlYWx0aHo"],
     });
+    let routes = site_of(&unhealthy, HTTP, Some("example.com"));
+    let check = &routes[routes.len() - 2]["handle"][0]["headers"]["request"];
+    let mut without_health = gate.clone();
+    without_health
+        .as_object_mut()
+        .unwrap()
+        .remove("Ployz-Login-Health");
+    assert_eq!(check["set"], without_health);
+    assert_eq!(check["delete"], json!(["Ployz-Login-Health"]));
     let origin = tunnel_origin_listener();
     for listen in [HTTP, origin.as_str()] {
         let routes = site_of(&config, listen, Some("example.com"));
@@ -2108,7 +2129,7 @@ fn a_login_site_asks_the_gate_before_its_app_and_strips_who_signed_in() {
                 "handle_response": [{
                     "match": {"status_code": [2]},
                     "routes": [
-                        {"handle": [{"handler": "headers", "request": {"delete": ["Cookie"]}}]},
+                        {"handle": [{"handler": "headers", "request": {"delete": ["Cookie", "Ployz-Uptime-Pass"]}}]},
                         {
                             "match": [{"not": [{"vars": {"{http.reverse_proxy.header.Ployz-Cookie}": [""]}}]}],
                             "handle": [{"handler": "headers", "request": {"set": {"Cookie": ["{http.reverse_proxy.header.Ployz-Cookie}"]}}}],

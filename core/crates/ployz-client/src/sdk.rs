@@ -868,6 +868,19 @@ impl Session {
             .await
     }
 
+    /// The pass Ployz's uptime check shows each hostname's login gate, from the entry
+    /// Machine. Empty while it holds no Sealing Key.
+    ///
+    /// # Errors
+    /// Returns cancellation or transport errors.
+    pub async fn read_uptime_passes(
+        &self,
+        request: ployz_core::ReadUptimePassesRequest,
+    ) -> Result<ployz_core::UptimePasses, RpcError> {
+        self.unary::<op::ReadUptimePasses>(request, Call::keyed())
+            .await
+    }
+
     /// Mint a Build Grant on the entry Machine: one image push into `repository`.
     /// Not retried: a lost reply leaves an unused grant that expires by itself.
     ///

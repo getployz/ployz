@@ -6,14 +6,15 @@ use serde_json::{Value, json};
 
 use super::subroute;
 use crate::ingress::login::{
-    APP_COOKIES_WITHOUT_LOGIN_HEADER, CHECK_PATH, HOST_HEADER, LOGIN_HEADER, REQUEST_HEADER,
-    SOCKET, URI_HEADER, USER_HEADER,
+    APP_COOKIES_WITHOUT_LOGIN_HEADER, CHECK_PATH, HEALTH_HEADER, HOST_HEADER, LOGIN_HEADER,
+    METHOD_HEADER, REQUEST_HEADER, SOCKET, UPTIME_PASS_HEADER, URI_HEADER, USER_HEADER,
 };
 use crate::ingress::projection::IngressSite;
 
 pub(super) struct LoginSite<'a> {
     pub(super) host: &'a IngressHost,
     pub(super) login: &'a IngressLogin,
+    pub(super) health_path: Option<&'a str>,
 }
 
 pub(super) fn strip_user_headers(site: &IngressSite) -> Option<Value> {
@@ -52,7 +53,7 @@ impl LoginSite<'_> {
             "handle": [subroute(vec![json!({"handle": [{
                 "handler": "reverse_proxy",
                 "upstreams": [{"dial": gate_dial()}],
-                "headers": {"request": {"set": self.gate_headers()}},
+                "headers": {"request": self.gate_headers()},
             }]})])],
         })
     }
@@ -69,11 +70,11 @@ impl LoginSite<'_> {
             "handler": "reverse_proxy",
             "upstreams": [{"dial": gate_dial()}],
             "rewrite": {"method": "GET", "uri": CHECK_PATH},
-            "headers": {"request": {"set": self.gate_headers()}},
+            "headers": {"request": self.gate_headers()},
             "handle_response": [{
                 "match": {"status_code": [2]},
                 "routes": [
-                    {"handle": [{"handler": "headers", "request": {"delete": ["Cookie"]}}]},
+                    {"handle": [{"handler": "headers", "request": {"delete": ["Cookie", UPTIME_PASS_HEADER]}}]},
                     {
                         "match": when_answered(APP_COOKIES_WITHOUT_LOGIN_HEADER),
                         "handle": [{"handler": "headers", "request": {"set": {"Cookie": [answered(APP_COOKIES_WITHOUT_LOGIN_HEADER)]}}}],
@@ -99,13 +100,22 @@ impl LoginSite<'_> {
     }
 
     fn gate_headers(&self) -> Value {
+        let encode = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
         let login = serde_json::to_vec(self.login).expect("a login serializes");
-        json!({
-            HOST_HEADER: [self.host.as_str()],
-            LOGIN_HEADER: [base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(login)],
-            URI_HEADER: ["{http.request.orig_uri}"],
-            REQUEST_HEADER: ["{http.request.uuid}"],
-        })
+        let mut set = serde_json::Map::from_iter([
+            (HOST_HEADER.to_owned(), json!([self.host.as_str()])),
+            (LOGIN_HEADER.to_owned(), json!([encode(&login)])),
+            (URI_HEADER.to_owned(), json!(["{http.request.orig_uri}"])),
+            (REQUEST_HEADER.to_owned(), json!(["{http.request.uuid}"])),
+            (METHOD_HEADER.to_owned(), json!(["{http.request.method}"])),
+        ]);
+        match self.health_path {
+            Some(health) => {
+                set.insert(HEALTH_HEADER.to_owned(), json!([encode(health.as_bytes())]));
+                json!({"set": set})
+            }
+            None => json!({"set": set, "delete": [HEALTH_HEADER]}),
+        }
     }
 }
 

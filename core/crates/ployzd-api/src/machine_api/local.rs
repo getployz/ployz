@@ -371,6 +371,7 @@ impl MachineRpc for MachineService {
         baton_hand,
         set_ingress_doors,
         set_private_access,
+        read_uptime_passes,
         set_backup_bucket,
         backup_now,
         keep_key_copy,

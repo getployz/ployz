@@ -16,8 +16,8 @@ use uuid::Uuid;
 
 use crate::control::pg::{Pg, PgError, column};
 use crate::domain::{
-    BadExpect, BadInterval, BadTarget, Check, CheckId, Expect, IncidentId, Interval,
-    MAX_TIMEOUT_MS, OrgId, Revision, Target, UnixMs,
+    BadExpect, BadInterval, BadLoginPass, BadTarget, Check, CheckId, Expect, IncidentId, Interval,
+    LoginPass, MAX_TIMEOUT_MS, OrgId, Revision, Target, UnixMs,
 };
 
 const PAGE: i64 = 10_000;
@@ -25,7 +25,7 @@ const PAGE: i64 = 10_000;
 const HORIZON: &str = "SELECT pg_snapshot_xmin(pg_current_snapshot())::text AS cursor";
 
 const SELECT: &str = "SELECT c.id, c.organization_id, c.name, c.url, c.interval_seconds, \
-    c.timeout_ms, c.expect, c.enabled, c.revision, c.probe_requested_at, \
+    c.timeout_ms, c.expect, c.enabled, c.revision, c.probe_requested_at, c.login_pass, \
     i.id AS incident_id, i.check_revision, i.opened_at \
     FROM uptime_check c \
     LEFT JOIN uptime_incident i ON i.check_id = c.id AND i.closed_at IS NULL";
@@ -72,6 +72,8 @@ pub enum BadRow {
     Timeout(i32),
     #[error(transparent)]
     Expect(#[from] BadExpect),
+    #[error(transparent)]
+    LoginPass(#[from] BadLoginPass),
 }
 
 /// Every enabled check, as of one load.
@@ -297,6 +299,7 @@ fn parse(row: &Row) -> Result<Parsed, PgError> {
     let expect: String = column(row, "expect")?;
     let revision = Revision(column(row, "revision")?);
     let name: String = column(row, "name")?;
+    let login_pass: Option<String> = column(row, "login_pass")?;
     let open_incident = match column::<Option<Uuid>>(row, "incident_id")? {
         None => None,
         Some(incident) => Some(OpenIncident {
@@ -320,6 +323,7 @@ fn parse(row: &Row) -> Result<Parsed, PgError> {
             revision,
             name: Arc::from(name),
             target: Arc::new(Target::parse(&url)?),
+            login_pass: login_pass.as_deref().map(LoginPass::parse).transpose()?,
             url: Arc::from(url.as_str()),
             interval,
             timeout,

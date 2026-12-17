@@ -4,6 +4,7 @@ import { InngestTestEngine } from "@inngest/test";
 import type { JsonValue, SavedServiceIntent } from "@ployz/sdk";
 import { sql, type SQL } from "drizzle-orm";
 import { Deferred, Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { Inngest } from "inngest";
 import { expect, vi } from "vitest";
 import { createRunStoreDeployment } from "#/modules/config-store/store-deployment.inngest";
@@ -14,7 +15,11 @@ import { controlPlaneStatements } from "#/modules/uptime/incident-fence.test-fix
 import { createUptimeMaintenanceFunctions } from "#/modules/uptime/maintenance.inngest";
 import { syncUptimeChecks } from "#/modules/uptime/uptime-sync.server";
 import { makeInngestEffectRunner } from "#/modules/inngest/run.server";
+import { asTestDouble } from "#/lib/test-double";
+import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
+import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
+import { withRows } from "#/test/organization-runtime";
 import { seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000b001";
@@ -29,6 +34,7 @@ type Healthcheck = { type: "none" } | { type: "http"; path: string; timeoutSecon
 type CheckRow = {
   id: string; name: string; url: string; source: string; interval_seconds: number; timeout_ms: number; expect: string;
   enabled: boolean; revision: number; environment_id: string; service_id: string; updated_at: string; probe_requested_at: string | null;
+  login_pass: string | null;
 };
 
 /**
@@ -54,13 +60,13 @@ const setup = Effect.fn(function* () {
   if (introduced === undefined) throw new Error("the Store introduced no Service");
   const saved = JSON.parse(introduced.node) as SavedServiceIntent;
 
-  const apply = (config: { prefixes: string[]; healthcheck: Healthcheck; customDomains?: string[] }) => {
+  const apply = (config: { prefixes: string[]; healthcheck: Healthcheck; customDomains?: string[]; login?: boolean }) => {
     const node = JSON.stringify({
       ...saved,
       config: {
         ...saved.config,
         healthcheck: config.healthcheck,
-        managedHostnames: config.prefixes.map((prefix) => ({ prefix, targetPort: null })),
+        managedHostnames: config.prefixes.map((prefix) => ({ prefix, targetPort: null, login: config.login ? {} : undefined })),
         routes: (config.customDomains ?? []).map((hostname) => ({ id: hostname, hostname, targetPort: null })),
       },
     });
@@ -70,6 +76,21 @@ const setup = Effect.fn(function* () {
       on conflict (environment_id, node_id) do update set deployment_id = excluded.deployment_id, node = excluded.node`);
   };
   const sync = syncUptimeChecks(ORGANIZATION, ENVIRONMENT).pipe(Effect.provide(services));
+  const syncReading = (...answers: Array<Record<string, string> | "unreachable">) => Effect.gen(function* () {
+    const syncing = yield* Effect.forkChild(readingSync(answers));
+    while (syncing.pollUnsafe() === undefined) yield* TestClock.adjust("1 second");
+    return yield* Fiber.join(syncing);
+  }).pipe(Effect.provide(TestClock.layer()));
+  const readingSync = (answers: Array<Record<string, string> | "unreachable">) => syncUptimeChecks(ORGANIZATION, ENVIRONMENT).pipe(
+    Effect.provideService(OrganizationRuntime, withRows({
+      cancel: () => Effect.void,
+      attach: () => Effect.void,
+      open: () => Effect.sync(() => (answers.length > 1 ? answers.shift() : answers[0]) ?? "unreachable").pipe(Effect.map((passes) => passes === "unreachable"
+        ? { status: "unreachable" as const, error: null }
+        : { status: "connected" as const, connected: asTestDouble<PloyzSession>()({ readUptimePasses: () => Effect.succeed(passes) }) })),
+    })),
+    Effect.provide(services),
+  );
   const syncProbing = (deployment: string) => syncUptimeChecks(ORGANIZATION, ENVIRONMENT, deployment).pipe(Effect.provide(services));
   const checks = query<CheckRow>(sql`select *, updated_at::text, probe_requested_at::text from uptime_check order by created_at`);
   const runner: Parameters<typeof createRunStoreDeployment>[1] =
@@ -110,7 +131,7 @@ const setup = Effect.fn(function* () {
     yield* query(sql.raw(controlPlaneStatements.open.replace(/\$(\d)/g, (_, n: string) => literals[Number(n) - 1] ?? "")));
     return opened;
   });
-  return { query, apply, sync, syncProbing, checks, deliver, runBackfill, inTransaction, openIncident };
+  return { query, apply, sync, syncReading, syncProbing, checks, deliver, runBackfill, inTransaction, openIncident };
 });
 
 const none: Healthcheck = { type: "none" };
@@ -301,4 +322,22 @@ it.live("a sync probes only the checks of Services the given Deployment applied"
   expect(yield* checks).toEqual([expect.objectContaining({ probe_requested_at: null })]);
   yield* syncProbing(DEPLOYED);
   expect(yield* checks).toEqual([expect.objectContaining({ probe_requested_at: expect.any(String) })]);
+}));
+
+it.live("a login domain's check carries the pass its Servers give, keeps it while they don't answer, and drops it once public", () => Effect.gen(function* () {
+  const { apply, checks, syncReading } = yield* setup();
+  const host = `web-shop.${CLUSTER_DOMAIN}`;
+  yield* apply({ prefixes: ["web-shop"], healthcheck: http("/healthz"), login: true });
+  yield* syncReading("unreachable", { [host]: "first" });
+  expect(yield* checks).toEqual([expect.objectContaining({ url: `https://${host}/healthz`, login_pass: "first", revision: 1 })]);
+  yield* syncReading("unreachable");
+  expect(yield* checks).toEqual([expect.objectContaining({ login_pass: "first", revision: 1 })]);
+  yield* syncReading({ [host]: "second" });
+  expect(yield* checks).toEqual([expect.objectContaining({ login_pass: "second", revision: 2 })]);
+  yield* apply({ prefixes: ["web-shop"], healthcheck: none, login: true });
+  yield* syncReading({ [host]: "second" });
+  expect(yield* checks).toEqual([expect.objectContaining({ url: `https://${host}/`, login_pass: null })]);
+  yield* apply({ prefixes: ["web-shop"], healthcheck: http("/healthz") });
+  yield* syncReading({ [host]: "second" });
+  expect(yield* checks).toEqual([expect.objectContaining({ url: `https://${host}/healthz`, login_pass: null })]);
 }));

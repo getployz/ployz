@@ -69,6 +69,7 @@ fn job(n: u128, scheduled_at: UnixMs) -> Job {
             kind: ProbeKind::Routine,
         },
         target: Arc::new(Target::parse("http://127.0.0.1/").unwrap()),
+        login_pass: None,
         timeout: Duration::from_secs(1),
         address: 0,
     }

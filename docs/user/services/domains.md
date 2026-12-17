@@ -172,6 +172,9 @@ member's keys locks them out on their next request.
   Other services on your servers can still reach the app directly and send this header
   themselves, so the app should trust it only if you trust everything else you run.
 
+Ployz's own [uptime check](../observe/uptime.md) gets past the login on the service's health
+check path, and only there.
+
 It works the same behind a [Cloudflare Tunnel](cloudflare-tunnel.md).
 
 ### New domains start behind the login

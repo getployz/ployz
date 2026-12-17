@@ -1,0 +1,1 @@
+ALTER TABLE "uptime_check" ADD COLUMN "login_pass" text;

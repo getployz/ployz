@@ -26,10 +26,12 @@ use tokio_util::sync::CancellationToken;
 
 mod cookie;
 mod page;
+mod pass;
 
 pub(crate) use cookie::CookieMac;
 use cookie::{Pass, SignedIn};
 use page::Page;
+pub(crate) use pass::{PassMac, mint as mint_uptime_pass};
 
 pub const SOCKET: &str = "login/gate.sock";
 pub(crate) const CHECK_PATH: &str = "/check";
@@ -39,10 +41,14 @@ pub(crate) const URI_HEADER: &str = "Ployz-Login-Uri";
 pub(crate) const REQUEST_HEADER: &str = "Ployz-Request-Id";
 pub(crate) const USER_HEADER: &str = "Ployz-User";
 pub(crate) const APP_COOKIES_WITHOUT_LOGIN_HEADER: &str = "Ployz-Cookie";
+pub(crate) const HEALTH_HEADER: &str = "Ployz-Login-Health";
+pub(crate) const METHOD_HEADER: &str = "Ployz-Login-Method";
+pub(crate) const UPTIME_PASS_HEADER: &str = "Ployz-Uptime-Pass";
 
 pub trait Authority: Send + Sync + 'static {
     fn trusted(&self) -> TrustedKeys;
     fn cookie_mac(&self) -> Option<CookieMac>;
+    fn uptime_mac(&self) -> Option<PassMac>;
     fn now(&self) -> Timestamp;
     fn admit(
         &self,
@@ -120,6 +126,7 @@ async fn no_store(mut response: Response) -> Response {
 struct Site {
     host: IngressHost,
     login: IngressLogin,
+    health_path: Option<String>,
     request: String,
     html: bool,
 }
@@ -128,9 +135,13 @@ impl Site {
     fn of(headers: &HeaderMap) -> Option<Self> {
         let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
         let login = URL_SAFE_NO_PAD.decode(text(LOGIN_HEADER)?).ok()?;
+        let health = text(HEALTH_HEADER)
+            .and_then(|health| URL_SAFE_NO_PAD.decode(health).ok())
+            .and_then(|health| String::from_utf8(health).ok());
         Some(Self {
             host: IngressHost::parse(text(HOST_HEADER)?).ok()?,
             login: serde_json::from_slice(&login).ok()?,
+            health_path: health,
             request: text(REQUEST_HEADER).unwrap_or_default().to_owned(),
             html: text(header::ACCEPT.as_str()).is_some_and(|accept| accept.contains("text/html")),
         })
@@ -165,7 +176,7 @@ async fn check<A: Authority>(State(gate): State<Arc<Gate<A>>>, headers: HeaderMa
         return site.show(Page::BadRequest);
     }
     let cookies = Cookies::of(&headers);
-    if !gated {
+    if !gated || gate.uptime_probe(&site, &headers, uri) {
         return passed(None, &cookies.rest);
     }
     let to = same_site_path(uri).unwrap_or("/");
@@ -241,6 +252,21 @@ enum Visitor {
 }
 
 impl<A: Authority> Gate<A> {
+    fn uptime_probe(&self, site: &Site, headers: &HeaderMap, uri: &str) -> bool {
+        let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
+        let (Some(health), Some(presented)) =
+            (site.health_path.as_deref(), text(UPTIME_PASS_HEADER))
+        else {
+            return false;
+        };
+        matches!(text(METHOD_HEADER), Some("GET" | "HEAD"))
+            && uri == health
+            && self
+                .authority
+                .uptime_mac()
+                .is_some_and(|mac| pass::admits(&mac, &site.host, presented))
+    }
+
     fn visitor(&self, site: &Site, passes: &[&str]) -> Visitor {
         let Some(mac) = self.authority.cookie_mac() else {
             return Visitor::Anonymous;

@@ -1,9 +1,10 @@
 //! The observer-local projection of ingress state that Caddy's config is rendered from.
 
 use ployz_core::{
-    CertificateHost, ContainerAddress, ContainerId, HttpProtocol, IngressHost, IngressLogin,
-    LoginPaths, Machine, MachineId, PortPublication, ProxyRoutes, QualifiedService, Region,
-    ServiceContainer, UserHeader, hostname_owners, published_hostnames,
+    CertificateHost, ContainerAddress, ContainerId, ContainerObservation, HealthcheckSpec,
+    HttpProtocol, IngressHost, IngressLogin, LoginPaths, Machine, MachineId, PortPublication,
+    ProxyRoutes, QualifiedService, Region, ServiceContainer, UserHeader, hostname_owners,
+    published_hostnames,
 };
 use serde::Serialize;
 use std::{
@@ -52,6 +53,7 @@ pub(crate) struct IngressPublication {
     /// Ordered Serving Container endpoints published over HTTPS.
     pub(super) https: Option<Vec<IngressEndpoint>>,
     pub(super) login: Option<IngressLogin>,
+    pub(super) health_path: Option<String>,
     pub(super) user_headers: BTreeSet<UserHeader>,
 }
 
@@ -160,6 +162,11 @@ impl IngressSite {
     }
 
     #[must_use]
+    pub(super) fn health_path(&self) -> Option<&str> {
+        self.publication.as_ref()?.health_path.as_deref()
+    }
+
+    #[must_use]
     pub(super) fn challenge(&self) -> Option<&CertificateChallenge> {
         self.certificate
             .as_ref()
@@ -261,6 +268,7 @@ impl IngressProjection {
                         .get_mut(hostname)
                         .expect("published hostname was collected above");
                     site.logins.push(login.clone());
+                    site.health_paths.push(http_health_path(observation));
                     site.publish(owner.clone(), *http_protocol)
                         .push(IngressEndpoint {
                             address,
@@ -322,6 +330,7 @@ struct SiteBuilder {
     http: Option<Vec<IngressEndpoint>>,
     https: Option<Vec<IngressEndpoint>>,
     logins: Vec<Option<IngressLogin>>,
+    health_paths: Vec<Option<String>>,
     certificate: Option<ProjectedCertificate>,
 }
 
@@ -359,24 +368,42 @@ impl SiteBuilder {
         })
     }
 
+    fn agreed_health_path(&self) -> Option<String> {
+        let first = self.health_paths.first()?;
+        self.health_paths
+            .iter()
+            .all(|health| health == first)
+            .then(|| first.clone())
+            .flatten()
+    }
+
     fn into_site(
         self,
         hostname: IngressHost,
         user_headers: &BTreeMap<QualifiedService, BTreeSet<UserHeader>>,
     ) -> IngressSite {
         let login = self.strictest_login();
+        let health_path = self.agreed_health_path();
         let publication = self.owner.map(|owner| IngressPublication {
             user_headers: user_headers.get(&owner).cloned().unwrap_or_default(),
             owner,
             http: self.http,
             https: self.https,
             login,
+            health_path,
         });
         IngressSite {
             hostname,
             publication,
             certificate: self.certificate,
         }
+    }
+}
+
+fn http_health_path(observation: &ContainerObservation) -> Option<String> {
+    match &observation.resolved_spec.container.healthcheck {
+        Some(HealthcheckSpec::Http(check)) => Some(check.path.clone()),
+        Some(HealthcheckSpec::Disabled | HealthcheckSpec::Configured(_)) | None => None,
     }
 }
 
@@ -455,6 +482,7 @@ mod tests {
                 http,
                 https,
                 login: None,
+                health_path: None,
                 user_headers: BTreeSet::new(),
             }),
             certificate: (material || challenge).then(|| ProjectedCertificate {
@@ -625,6 +653,24 @@ mod tests {
                 };
                 assert_eq!(site.strictest_login(), strictest, "{order:?}");
             }
+        }
+    }
+
+    #[test]
+    fn the_uptime_check_passes_the_gate_only_on_a_health_path_every_copy_names() {
+        let path = |path: &str| Some(path.to_owned());
+        for (health_paths, agreed) in [
+            (vec![path("/up"), path("/up")], path("/up")),
+            (vec![path("/up"), path("/healthz")], None),
+            (vec![path("/up"), None], None),
+            (vec![None, None], None),
+            (vec![], None),
+        ] {
+            let site = SiteBuilder {
+                health_paths: health_paths.clone(),
+                ..SiteBuilder::default()
+            };
+            assert_eq!(site.agreed_health_path(), agreed, "{health_paths:?}");
         }
     }
 }

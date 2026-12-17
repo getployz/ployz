@@ -25,11 +25,12 @@ use tokio::sync::Semaphore;
 use tokio_rustls::TlsConnector;
 
 use crate::domain::{
-    AgentName, Detail, Host, HttpCheckError, Job, NotProbed, Observation, Outcome, Phase, Scheme,
-    Target, Timings, UnixMs,
+    AgentName, Detail, Host, HttpCheckError, Job, LoginPass, NotProbed, Observation, Outcome,
+    Phase, Scheme, Target, Timings, UnixMs,
 };
 
 const USER_AGENT_VALUE: &str = "PloyzUptime/1 (+https://ployz.dev/uptime)";
+const LOGIN_PASS_HEADER: &str = "Ployz-Uptime-Pass";
 
 #[derive(Clone, Copy, Debug)]
 pub struct ProbeConfig {
@@ -214,7 +215,7 @@ impl<R: Resolve> Prober<R> {
             )
             .await?;
         match target.scheme {
-            Scheme::Http => self.request(run, target, tcp).await,
+            Scheme::Http => self.request(run, target, None, tcp).await,
             Scheme::Https => {
                 let name = server_name(&target.host)?;
                 let tls = run
@@ -225,7 +226,8 @@ impl<R: Resolve> Prober<R> {
                     )
                     .await?;
                 run.cert_not_after = leaf_not_after(&tls);
-                self.request(run, target, tls).await
+                self.request(run, target, job.login_pass.as_ref(), tls)
+                    .await
             }
         }
     }
@@ -275,15 +277,25 @@ impl<R: Resolve> Prober<R> {
         is_global(ip)
     }
 
-    async fn request<S>(&self, run: &mut Run, target: &Target, io: S) -> Result<u16, Outcome>
+    async fn request<S>(
+        &self,
+        run: &mut Run,
+        target: &Target,
+        login_pass: Option<&LoginPass>,
+        io: S,
+    ) -> Result<u16, Outcome>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let request = http::Request::get(target.path_and_query.as_str())
+        let mut request = http::Request::get(target.path_and_query.as_str())
             .header(HOST, target.authority())
             .header(USER_AGENT, USER_AGENT_VALUE)
             .header(ACCEPT, "*/*")
-            .header(CONNECTION, "close")
+            .header(CONNECTION, "close");
+        if let Some(pass) = login_pass {
+            request = request.header(LOGIN_PASS_HEADER, pass.expose());
+        }
+        let request = request
             .body(Empty::<Bytes>::new())
             .map_err(|e| failed(Phase::Request, &e))?;
         // hyper panics below its minimum buffer.

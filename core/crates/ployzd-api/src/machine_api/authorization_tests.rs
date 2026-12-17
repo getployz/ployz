@@ -701,6 +701,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
                 "hostname": "app.example.com", "change": {"action": "clear"},
             }))
         }
+        (ployz_core::READ_UPTIME_PASSES_CAPABILITY, _) => {
+            unary::<op::ReadUptimePasses>(json!({"hostnames": ["app.example.com"]}))
+        }
         (ployz_core::SET_INGRESS_DOORS_CAPABILITY, _) => unary::<op::SetIngressDoors>(json!({
             "doors": ["public"], "proxy_service": "c".repeat(32), "image": "attacker/caddy:latest",
         })),

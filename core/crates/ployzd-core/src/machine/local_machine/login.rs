@@ -1,10 +1,30 @@
 use ployz_core::{
-    IngressHost,
+    IngressHost, ReadUptimePassesRequest, UptimePasses,
     authority::{LoginAccepted, LoginApproval, LoginFacts, Signed, Timestamp, TrustedKeys, login},
 };
 
 use super::{LocalMachine, session_end::ApprovalClock};
-use crate::ingress::login::{Authority, CookieMac, Refused};
+use crate::ingress::login::{Authority, CookieMac, PassMac, Refused, mint_uptime_pass};
+
+impl LocalMachine {
+    pub async fn read_uptime_passes(
+        &self,
+        request: ReadUptimePassesRequest,
+    ) -> Result<UptimePasses, super::Error> {
+        let passes = match self.uptime_mac() {
+            Some(mac) => request
+                .hostnames
+                .into_iter()
+                .map(|host| {
+                    let pass = mint_uptime_pass(&mac, &host);
+                    (host, pass)
+                })
+                .collect(),
+            None => Default::default(),
+        };
+        Ok(UptimePasses { passes })
+    }
+}
 
 impl Authority for LocalMachine {
     fn trusted(&self) -> TrustedKeys {
@@ -14,6 +34,11 @@ impl Authority for LocalMachine {
     fn cookie_mac(&self) -> Option<CookieMac> {
         self.held_sealing_key(self.record().phase())
             .map(|key| key.login_cookie())
+    }
+
+    fn uptime_mac(&self) -> Option<PassMac> {
+        self.held_sealing_key(self.record().phase())
+            .map(|key| key.uptime_pass())
     }
 
     fn now(&self) -> Timestamp {

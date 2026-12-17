@@ -49,6 +49,7 @@ export const uptimeCheck = pgTable(
     probeRequestedAt: timestamptz("probe_requested_at"),
     // The request the checker last finished judging, to the millisecond. Only the checker writes it.
     probeAnsweredAt: timestamptz("probe_answered_at"),
+    loginPass: text("login_pass"),
     createdAt,
     updatedAt,
   },

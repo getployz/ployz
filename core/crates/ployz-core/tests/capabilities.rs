@@ -272,6 +272,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "claims nothing: status names no stale address for a Server whose daemon refuses it",
     ),
     (
+        "ployz.ingress.uptime-passes.v1",
+        "claims nothing: Cloud keeps checking a login domain without a pass, which its gate answers as it answers anyone",
+    ),
+    (
         "ployz.serving.routed.v1",
         "claims nothing: a proxy whose daemon refuses it is unanswered, a gap that confirms no copy routed or unrouted",
     ),

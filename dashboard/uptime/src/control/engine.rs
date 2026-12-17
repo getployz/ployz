@@ -360,6 +360,7 @@ impl Engine {
                     .map(|key| Job {
                         key,
                         target: check.target.clone(),
+                        login_pass: check.login_pass.clone(),
                         timeout: check.timeout,
                         address,
                     })
@@ -486,6 +487,7 @@ impl Engine {
                 kind: ProbeKind::Routine,
             },
             target: entry.check.target.clone(),
+            login_pass: entry.check.login_pass.clone(),
             timeout: entry.check.timeout,
             address: low_bits(k),
         });
