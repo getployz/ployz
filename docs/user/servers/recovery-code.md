@@ -37,7 +37,7 @@ Your passkeys can hold the key too. Once a server holds it and trusts your passk
 **Security → Passkeys and devices** shows **Add recovery copy** on that passkey. Click it and
 answer two passkey prompts. If your authenticator can't hold a copy, the dashboard says so.
 Each passkey and computer that holds a copy is tagged **Recovery**.
-[Start fresh](#start-fresh) removes every copy.
+On 0.x, [Start fresh](#start-fresh) removes every copy.
 
 When a server waits in **Needs recovery**, **Sealed values are locked** on the **Servers** page
 shows **Recover** to an owner or admin whose passkey holds a copy. Click it and answer the
@@ -145,14 +145,24 @@ and the dashboard says "Add a server to set sealed values.", both before and aft
 
 ## If you have no recovery code
 
-If you lose every server and have no code, no one can open the values you sealed for them,
-Ployz included. You can start fresh with a new key instead, and set those values again.
+If you lose every server, check whether you kept a recovery copy on a passkey or computer.
+Without a copy or the recovery code, no one can open the values you sealed, Ployz included.
 
 If your organization has no sealed values when you add a server after forgetting the others,
 Ployz doesn't ask for the code. The new server makes a new key, as when your organization never
 had a code, and `ployz server add` prints a new recovery code.
 
 ### Start fresh
+
+> [!WARNING]
+> In the private 1.0 preview, choose **Start over** under **Sealed values are locked**
+> on the **Servers** page to see which values need the old key. Only an owner or admin
+> can see the list. Opening it changes nothing. If the list includes a value, even one
+> in an earlier deployment, a new server still waits for the old key. Forgetting or
+> resetting servers won't unlock it. Keep any server that holds the key and make a
+> recovery copy while you can.
+
+The following steps apply to 0.x only.
 
 On the **Servers** page, **Sealed values are locked** has a **Start fresh** button. Only an owner
 or admin can use it.
@@ -193,9 +203,8 @@ again.
   again. It starts with a new key and a new code, as above. To add the same server again, first
   start Ployz on it with `sudo systemctl start ployz.socket ployz`, then run the line
   `ployz server add --command --reset` prints, as in [The server is already initialised](../troubleshooting/servers.md#the-server-is-already-initialised).
-- **You had a code but lost it.** The values you sealed are gone for good. A new server's sealed
-  values stay locked without that code, and forgetting it again doesn't help.
-  [Start fresh](#start-fresh) and set every sealed value again. Rotate the code while you still
-  have a server, so this never happens.
+- **You had a code but lost it.** Rotate the code while you still have a server that holds
+  the key. If you've lost all your servers, try a passkey or computer recovery copy.
+  See [Start fresh](#start-fresh) for what you can do on your release if you have no copy.
 
 Next: [seal a secret](../services/variables.md#seal-a-secret).

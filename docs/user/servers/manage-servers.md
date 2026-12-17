@@ -1245,10 +1245,17 @@ other replicated services may now run short of replicas. A deploy that still has
 server when the removal finishes fails on its turn with `Server machine-2 was removed while the
 deploy ran`, and the deploy's web traffic check doesn't count the removed server as unchecked.
 That needs Ployz 0.3.4 or later on the server the CLI connects through; an older one names the
-server's ID instead. While the removal runs, a deploy doesn't add a missing web server to the
-leaving server, and its web traffic check doesn't count the leaving server as unchecked when it
-stops answering partway through the removal. That needs Ployz 0.3.4 or later on the server being
-removed and on the server the CLI connects through. Once the removal is done, `ployz ps` and the other listings that were still asking it
+server's ID instead.
+
+In the private 1.0 preview, a deploy checks every listed server until its removal reaches
+the server you connected to. If a server stops answering partway through removal, wait
+for it to disappear from the list and run the deploy again.
+
+On 0.x from 0.3.4, a deploy skips web server repairs on a server marked as leaving,
+even if the server stops answering. Both the server being removed and the one the CLI
+connects through need that version or later.
+
+Once the removal is done, `ployz ps` and the other listings that were still asking it
 warn `machine-2 was removed while this ran; its rows are missing.` and exit 3; that needs 0.3.4 or
 later on the server the CLI connects through. With `--json` the removal lists every
 service left short as `under_replicated`. It also lists a service as `no_copies` when every other
