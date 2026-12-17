@@ -3,7 +3,7 @@ import { inspect } from "node:util";
 import { testConfigEnvironment } from "#/test/config-environment";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
 import { machineFixture } from "#/modules/runtime/runtime-rows.test-fixture";
-import type { Client, ConfigCommand, ConfigStore, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, JoinApproval, MachineId, MachineRow, Signed, Row } from "@ployz/sdk";
+import type { Client, ConfigCommand, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, JoinApproval, MachineId, MachineRow, Signed, Row } from "@ployz/sdk";
 import { approvePasskeyJoin, readPendingJoins } from "./add-server/passkey-join.server";
 import { enrollmentIdentitySchema, registerRequestFromEnrollmentIdentity } from "./enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
@@ -466,34 +466,10 @@ describe("organization enrollment coordinator", () => {
       expect(recoveryOf(await found())).toEqual(seed);
     });
 
-    it("forgets a backed-up key that seals nothing, and asks the founder for a new key and its backup", async () => {
+    it("seeds a backed-up key that seals nothing, which older bucket backups may still need", async () => {
       await storeOrganizationKey(backup);
-
-      expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
-      expect(await organizationKey()).toEqual([]);
-      await sealValue();
-      expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
-    });
-
-    it("keeps the backup of a founder that resumes, though it seals nothing", async () => {
-      await sealValue();
-      expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
-      await storeOrganizationKey(backup);
-      await harness.pool.query("delete from config_project where organization_id = $1", [organizationId]);
 
       expect(recoveryOf(await found())).toEqual({ kind: "seed", expectedPublicKey: sealingKey, backup });
-      expect(await organizationKey()).toEqual([{ public_key: sealingKey, recovery_blob: backup }]);
-    });
-
-    it("keeps the key when Cloud can't list the Sealed values", async () => {
-      await storeOrganizationKey(backup);
-      const opened = store;
-      store = { open: Effect.succeed(asTestDouble<ConfigStore>()({ sealedValues: () => Promise.reject(new RpcError({ code: "unavailable", message: "The Config Store did not answer in time", details: null })) })) };
-      try {
-        expect(recoveryOf(await found())).toEqual({ kind: "seed", expectedPublicKey: sealingKey, backup });
-      } finally {
-        store = opened;
-      }
       expect(await organizationKey()).toEqual([{ public_key: sealingKey, recovery_blob: backup }]);
     });
 
@@ -526,9 +502,9 @@ describe("organization enrollment coordinator", () => {
         expect(recoveryOf(await found())).toEqual({ kind: "seed", expectedPublicKey: sealingKey, backup: null });
       });
 
-      it("forgets the copies with a key that seals nothing", async () => {
-        expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
-        expect(await copies()).toEqual([]);
+      it("seeds it and keeps the copies, though it seals nothing", async () => {
+        expect(recoveryOf(await found())).toEqual({ kind: "seed", expectedPublicKey: sealingKey, backup: null });
+        expect(await copies()).toEqual([{ sealing_public_key: sealingKey }]);
       });
     });
   });
@@ -1794,6 +1770,18 @@ describe("organization enrollment coordinator", () => {
       }
     });
 
+    it("is required to commit another key while a backup or a copy holds the Organization's", async () => {
+      const fake = fakeSession(harness.database);
+      const founder = await pendingFounder(fake);
+      await fake.coordinator.publish({ ...founder, capability });
+      await storeOrganizationKey("B", backup(3));
+
+      expect(await fake.coordinator.completeFounding({ ...founder, sealing: held("A") })).toMatchObject({ failure: { reason: "sealing_key_changed" } });
+      expect(await organizationKey()).toEqual([{ public_key: held("B").publicKey, recovery_blob: backup(3) }]);
+      expect(await sealingKeys()).toEqual([]);
+      expect(await founderMachine()).toEqual([{ founder_machine_id: null }]);
+    });
+
     it("is refused when it backs up a key other than the one the Server holds", async () => {
       const { complete } = await completeWithBackup({ publicKey: held("B").publicKey, backup: backup(2) });
 
@@ -1808,6 +1796,168 @@ describe("organization enrollment coordinator", () => {
 
       expect(await fake.coordinator.completeFounding({ ...founder, token: "pmet_unknown", sealing: held("A"), recoveryBackup }))
         .toMatchObject({ failure: { _tag: "Unauthorized" } });
+    });
+  });
+
+  describe("a founder whose command abandons the Organization's key", () => {
+    const backup = (fill: number) => Buffer.concat([Buffer.from([1]), Buffer.alloc(76, fill)]).toString("base64");
+    const abandoned = held("K").publicKey;
+    const fresh = held("N");
+    const freshBackup = { publicKey: fresh.publicKey, backup: backup(4) };
+    const otherCopy = held("C").publicKey;
+    const keyRows = () => harness.pool.query<{ public_key: string; recovery_blob: string | null }>(
+      "select public_key, recovery_blob from organization_sealing_key where organization_id = $1", [organizationId],
+    ).then((result) => result.rows);
+    const copyKeys = () => harness.pool.query<{ sealing_public_key: string }>(
+      "select sealing_public_key from organization_recovery_copy where organization_id = $1 order by sealing_public_key", [organizationId],
+    ).then((result) => result.rows.map((row) => row.sealing_public_key));
+    const founderMachine = () => harness.pool.query<{ founder_machine_id: string | null }>("select founder_machine_id from organization_pairing")
+      .then((result) => result.rows);
+    /** Everything that could still recover K: its backup, a passkey's copies of it and of an older key, and an old pairing's record. */
+    const recoverable = async () => ({
+      key: await keyRows(),
+      copies: await copyKeys(),
+      oldPairing: (await harness.pool.query("select public_key from cluster_sealing_key where cluster_key = 'old-pairing'")).rows,
+    });
+    const intact = {
+      key: [{ public_key: abandoned, recovery_blob: backup(3) }],
+      copies: [otherCopy, abandoned].sort(),
+      oldPairing: [{ public_key: abandoned }],
+    };
+    const abandoning = { ...identity(0), abandonsSealingKey: abandoned };
+    const enroll = (fake: ReturnType<typeof fakeSession>, machine: typeof abandoning | ReturnType<typeof identity> = abandoning) =>
+      fake.coordinator.enroll({ token: tokens[0] ?? "", identity: machine });
+    /** A founder whose enroll abandoned K, published, and its completion as the CLI sends it. */
+    const claimed = async (fake = fakeSession(harness.database)) => {
+      const result = await enroll(fake);
+      if (Result.isFailure(result) || result.success.kind !== "initialize") throw new Error("Founder missing");
+      const founder = { token: tokens[0] ?? "", machineId: abandoning.machineId, pairingCredential: result.success.pairing.secret };
+      await fake.coordinator.publish({ ...founder, capability });
+      const complete = (extra: Partial<Parameters<typeof fake.coordinator.completeFounding>[0]> = {}) =>
+        fake.coordinator.completeFounding({ ...founder, sealing: fresh, recoveryBackup: freshBackup, abandonsSealingKey: abandoned, ...extra });
+      return { fake, founder, recovery: result.success.recovery, complete };
+    };
+    const demote = () => harness.pool.query("update member set role = 'member' where user_id = $1", [userId]);
+    const recoveryOf = (outcome: Awaited<ReturnType<typeof enroll>>) =>
+      Result.isSuccess(outcome) && outcome.success.kind === "initialize" ? outcome.success.recovery : "not initialized";
+
+    beforeEach(async () => {
+      await harness.pool.query(
+        "insert into organization_sealing_key (organization_id, public_key, recovery_blob) values ($1, $2, $3)",
+        [organizationId, abandoned, backup(3)],
+      );
+      await harness.pool.query("insert into cluster_sealing_key (organization_id, cluster_key, public_key) values ($1, 'old-pairing', $2)", [organizationId, abandoned]);
+      await harness.pool.query(`insert into passkey (user_id, code, credential_id, algorithm, public_key, account)
+        values ($1, 'aaaaaaaaaa', 'Y3JlZGVudGlhbA', 'es256', 'a2V5', 'enroll@example.com')`, [userId]);
+      for (const key of [abandoned, otherCopy]) {
+        await harness.pool.query(`insert into organization_recovery_copy (organization_id, user_id, holder_kind, holder_code, passkey_code, sealing_public_key, copy)
+          values ($1, $2, 'passkey', 'aaaaaaaaaa', 'aaaaaaaaaa', $3, $4)`, [organizationId, userId, key, Buffer.alloc(80, 3).toString("base64")]);
+      }
+    });
+
+    afterEach(async () => {
+      await harness.pool.query("delete from passkey where user_id = $1", [userId]);
+    });
+
+    it("forgets nothing at claim, so a founder that never commits leaves K recoverable", async () => {
+      const { recovery, complete } = await claimed();
+
+      expect(recovery).toEqual({ kind: "back_up" });
+      expect(await recoverable()).toEqual(intact);
+      // The same Server rerun without the flag waits for K again, and can't commit a new key in its place.
+      expect(recoveryOf(await enroll(fakeSession(harness.database), identity(0)))).toEqual({ kind: "seed", expectedPublicKey: abandoned, backup: backup(3) });
+      expect(await complete({ abandonsSealingKey: undefined })).toMatchObject({ failure: { reason: "sealing_key_changed" } });
+      expect(await founderMachine()).toEqual([{ founder_machine_id: null }]);
+      expect(await recoverable()).toEqual(intact);
+    });
+
+    it("forgets K, its exact copies and nothing else as the founder commits its new key, once", async () => {
+      const { complete } = await claimed();
+      const committed = { success: { machineId: abandoning.machineId, recoveryBackupDigest: recoveryDigest(freshBackup.backup) } };
+
+      expect(await complete()).toMatchObject(committed);
+      const after = {
+        key: [{ public_key: fresh.publicKey, recovery_blob: freshBackup.backup }],
+        copies: [otherCopy],
+        oldPairing: [{ public_key: abandoned }],
+      };
+      expect(await recoverable()).toEqual(after);
+      // A lost reply's retry changes nothing more, and neither does the command's rerun before Cloud recorded the join.
+      expect(await complete()).toMatchObject(committed);
+      await harness.pool.query("update machine_enrollment_token set joined_machine_id = null");
+      expect(recoveryOf(await enroll(fakeSession(harness.database))))
+        .toEqual({ kind: "seed", expectedPublicKey: fresh.publicKey, backup: freshBackup.backup });
+      expect(await recoverable()).toEqual(after);
+    });
+
+    it("commits one of two racing completions and forgets K once", async () => {
+      const { complete } = await claimed();
+      const outcomes = await Promise.all([complete(), complete()]);
+
+      expect(outcomes).toEqual([expect.objectContaining({ success: expect.anything() }), expect.objectContaining({ success: expect.anything() })]);
+      expect(await recoverable()).toMatchObject({ key: [{ public_key: fresh.publicKey }], copies: [otherCopy] });
+    });
+
+    it("is refused at claim, claiming nothing, when K isn't the Organization's key", async () => {
+      for (const setup of [
+        "update organization_sealing_key set public_key = '" + held("B").publicKey + "'",
+        "delete from organization_sealing_key",
+      ]) {
+        await harness.pool.query(setup);
+        const before = await recoverable();
+
+        expect(await enroll(fakeSession(harness.database))).toMatchObject({ failure: { reason: "sealing_key_not_awaited" } });
+        expect((await harness.pool.query("select * from organization_pairing")).rowCount).toBe(0);
+        expect((await harness.pool.query("select claimed_machine_id from machine_enrollment_token where claimed_machine_id is not null")).rowCount).toBe(0);
+        expect(await recoverable()).toEqual(before);
+      }
+    });
+
+    it("is refused at commit when the Organization's key changed since the claim", async () => {
+      const { complete } = await claimed();
+      await harness.pool.query("update organization_sealing_key set public_key = $1", [held("B").publicKey]);
+
+      expect(await complete()).toMatchObject({ failure: { reason: "sealing_key_not_awaited" } });
+      expect(await founderMachine()).toEqual([{ founder_machine_id: null }]);
+      expect(await keyRows()).toEqual([{ public_key: held("B").publicKey, recovery_blob: backup(3) }]);
+      expect(await copyKeys()).toEqual(intact.copies);
+    });
+
+    it("is refused unless the token's maker may still remove Servers, at claim and at commit", async () => {
+      await demote();
+      expect(await enroll(fakeSession(harness.database))).toMatchObject({ failure: { _tag: "Forbidden" } });
+      expect((await harness.pool.query("select * from organization_pairing")).rowCount).toBe(0);
+
+      await harness.pool.query("update member set role = 'owner' where user_id = $1", [userId]);
+      const { complete } = await claimed();
+      await demote();
+      expect(await complete()).toMatchObject({ failure: { _tag: "Forbidden" } });
+      expect(await founderMachine()).toEqual([{ founder_machine_id: null }]);
+      expect(await recoverable()).toEqual(intact);
+    });
+
+    it("is refused at commit without the new key and its backup", async () => {
+      const { complete } = await claimed();
+      for (const missing of [
+        { recoveryBackup: undefined },
+        { sealing: { kind: "needs_access" as const }, recoveryBackup: undefined },
+        { sealing: undefined, recoveryBackup: undefined },
+        { sealing: held("K"), recoveryBackup: { publicKey: abandoned, backup: backup(5) } },
+      ]) {
+        expect(await complete(missing)).toMatchObject({ failure: { reason: "sealing_key_changed" } });
+        expect(await founderMachine()).toEqual([{ founder_machine_id: null }]);
+        expect(await recoverable()).toEqual(intact);
+      }
+    });
+
+    it("leaves K alone when the pairing it was claimed under is reset", async () => {
+      const fake = fakeSession(harness.database);
+      const { complete } = await claimed(fake);
+      fake.cluster.revocable = true;
+      expect(await fake.coordinator.resetPendingEnrollment(organizationId)).toMatchObject({ success: { reset: true } });
+
+      expect(await complete()).toMatchObject({ failure: {} });
+      expect(await recoverable()).toEqual(intact);
     });
   });
 

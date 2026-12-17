@@ -160,9 +160,11 @@ export const hasRecoveryCopy = Effect.fn("SealingKey.hasRecoveryCopy")(function*
   return row !== undefined;
 });
 
-export const forgetRecoveryCopies = Effect.fn("SealingKey.forgetRecoveryCopies")(function* (organizationId: string) {
+export const forgetRecoveryCopies = Effect.fn("SealingKey.forgetRecoveryCopies")(function* (organizationId: string, sealingPublicKey: string) {
   const { drizzle } = yield* Database;
-  yield* drizzle.delete(organizationRecoveryCopy).where(eq(organizationRecoveryCopy.organizationId, organizationId));
+  yield* drizzle.delete(organizationRecoveryCopy).where(and(
+    eq(organizationRecoveryCopy.organizationId, organizationId), eq(organizationRecoveryCopy.sealingPublicKey, sealingPublicKey),
+  ));
 });
 
 export const forgetClusterSealingKey = Effect.fn("SealingKey.forgetClusterKey")(function* (

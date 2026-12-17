@@ -124,6 +124,11 @@ export const enrollmentIdentitySchema = Schema.Struct({
   })),
   /** The CLI enrolling approves the join itself, with its own Device. Cloud relays it in Register. */
   approvesJoin: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The Organization's Sealing Key this founder gives up, as its install command named it: it founds with a new key
+   * instead of waiting to recover this one. Cloud never relays it in Register.
+   */
+  abandonsSealingKey: Schema.optionalKey(SealingPublicKey),
 });
 
 export type EnrollmentIdentity = typeof enrollmentIdentitySchema.Type;
@@ -131,6 +136,7 @@ export type EnrollmentIdentity = typeof enrollmentIdentitySchema.Type;
 /**
  * HTTP enroll identity → SDK RegisterRequest. CLI does not POST runtime. The joiner's `capabilities`, `joinConfirmation`
  * and `firstKey` are left out: they ride only the Register Cloud dispatches, never the saved assignment a retry compares.
+ * `abandonsSealingKey` is Cloud's alone and rides neither.
  */
 export function registerRequestFromEnrollmentIdentity(
   identity: EnrollmentIdentity,
@@ -170,6 +176,8 @@ export const enrollmentCallbackBodySchema = Schema.Union([
     ...enrollmentCallbackIdentity,
     sealing: Schema.optionalKey(Sealing),
     recoveryBackup: Schema.optionalKey(FounderRecoveryBackup),
+    /** The key the founder's enroll named in `abandonsSealingKey`; Cloud forgets it only as that founder commits. */
+    abandonsSealingKey: Schema.optionalKey(SealingPublicKey),
   }),
   Schema.Struct({
     ...enrollmentCallbackIdentity,

@@ -114,7 +114,7 @@ describe("versioned enrollment identity", () => {
     expect(JSON.stringify(request)).not.toMatch(/\/24/u);
   });
 
-  it("accepts a joiner's capability claim but leaves it out of the saved assignment's request", () => {
+  it("accepts a joiner's capability claim and a founder's abandoned key but leaves them out of the saved assignment's request", () => {
     const identity = {
       protocolVersion: 2,
       machineId,
@@ -125,14 +125,18 @@ describe("versioned enrollment identity", () => {
       advertisedEndpoints: ["203.0.113.10:51820"],
       requestedStorage: "none",
     };
-    const claiming = Schema.decodeUnknownSync(enrollmentIdentitySchema)({ ...identity, capabilities: ["ployz.cluster.doors.v1"] });
+    const abandonsSealingKey = `${"K".repeat(43)}=`;
+    const claiming = Schema.decodeUnknownSync(enrollmentIdentitySchema)({ ...identity, capabilities: ["ployz.cluster.doors.v1"], abandonsSealingKey });
+    expect(claiming.abandonsSealingKey).toBe(abandonsSealingKey);
     expect(claiming.capabilities).toEqual(["ployz.cluster.doors.v1"]);
     expect(Schema.decodeUnknownSync(enrollmentIdentitySchema)(identity).capabilities).toBeUndefined();
     expect(registerRequestFromEnrollmentIdentity(claiming)).toEqual(
       registerRequestFromEnrollmentIdentity(Schema.decodeUnknownSync(enrollmentIdentitySchema)(identity)),
     );
     expect(registerRequestFromEnrollmentIdentity(claiming)).not.toHaveProperty("capabilities");
+    expect(registerRequestFromEnrollmentIdentity(claiming)).not.toHaveProperty("abandonsSealingKey");
     expect(Option.isNone(Schema.decodeUnknownOption(enrollmentIdentitySchema)({ ...identity, capabilities: [1] }))).toBe(true);
+    expect(Option.isNone(Schema.decodeUnknownOption(enrollmentIdentitySchema)({ ...identity, abandonsSealingKey: "K" }))).toBe(true);
   });
 
 });

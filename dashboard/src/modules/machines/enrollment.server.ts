@@ -30,7 +30,6 @@ import {
   recordFirstRecoveryBackup,
   recordReportedSealingPublicKey,
 } from "#/modules/sealing/sealing-key.server";
-import { readSealedValues } from "#/modules/sealing/sealed-values.server";
 import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { requestBillingSync } from "#/modules/billing/billing-sync.server";
@@ -321,6 +320,7 @@ const loadEnrollmentToken = Effect.fn("MachineEnrollment.loadToken")(
     const [row] = yield* drizzle
       .select({
         organizationId: schemaMachineEnrollmentToken.organizationId,
+        createdByUserId: schemaMachineEnrollmentToken.createdByUserId,
         claimedMachineId: schemaMachineEnrollmentToken.claimedMachineId,
         claimedPublicKey: schemaMachineEnrollmentToken.claimedPublicKey,
         claimedName: schemaMachineEnrollmentToken.claimedName,
@@ -351,6 +351,7 @@ const requireTokenClaimedBy = Effect.fn("MachineEnrollment.requireTokenClaim")(
     }
     return {
       organizationId: row.organizationId,
+      createdByUserId: row.createdByUserId,
       claimedPublicKey: row.claimedPublicKey,
       claimedName: row.claimedName,
       spent: row.joinedMachineId !== null,
@@ -493,29 +494,32 @@ export const reserveEnrollmentAssignment = Effect.fn(
   }));
 });
 
-const forgetBackupThatSealsNothing = Effect.fn("MachineEnrollment.forgetBackupThatSealsNothing")(function* (
-  organizationId: string, publicKey: string,
+/** A founder that gives up the Organization's key, by a token whose maker may still remove Servers, names it exactly. */
+const requireAbandonable = Effect.fn("MachineEnrollment.requireAbandonable")(function* (
+  organizationId: string, abandons: { readonly publicKey: string; readonly by: string },
+  organizationKey: { readonly publicKey: string } | undefined,
 ) {
-  const sealed = yield* readSealedValues(organizationId).pipe(
-    Effect.tapError((cause) => Effect.logWarning("Cloud couldn't list the Organization's Sealed values, so it keeps its Sealing Key.")
-      .pipe(Effect.annotateLogs({ organizationId, cause }))),
-    Effect.orElseSucceed(() => null),
-  );
-  if (sealed === null || sealed.length > 0) return false;
-  yield* forgetOrganizationSealingKey(organizationId, publicKey);
-  yield* forgetRecoveryCopies(organizationId);
-  yield* Effect.logInfo("The Organization's Sealing Key sealed nothing, so its founder makes a new one.")
-    .pipe(Effect.annotateLogs({ organizationId, forgotten: publicKey }));
-  return true;
+  yield* requireAccessById({ userId: abandons.by }, organizationId, "servers:remove");
+  if (organizationKey?.publicKey !== abandons.publicKey) return yield* refuse("sealing_key_not_awaited");
 });
 
-const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string, claimed: "new" | "resumed") {
+/** Whether a Server outside the Cluster can still be given the Organization's key: a backup or a copy holds it. */
+const recoverable = (organizationId: string, organizationKey: { readonly publicKey: string; readonly recoveryBlob: string | null }) =>
+  organizationKey.recoveryBlob !== null ? Effect.succeed(true) : hasRecoveryCopy(organizationId, organizationKey.publicKey);
+
+/**
+ * A founder recovers the Organization's key while a backup or a copy holds it, whatever it seals: older bucket backups
+ * may need it. Only one whose command abandons that exact key makes a new one; Cloud forgets nothing until it commits.
+ */
+const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (
+  organizationId: string, abandons: { readonly publicKey: string; readonly by: string } | undefined,
+) {
   const organizationKey = yield* lockOrganizationSealingKey(organizationId);
-  if (organizationKey === undefined) return { kind: "back_up" as const };
-  if (organizationKey.recoveryBlob === null && !(yield* hasRecoveryCopy(organizationId, organizationKey.publicKey))) {
+  if (abandons !== undefined) {
+    yield* requireAbandonable(organizationId, abandons, organizationKey);
     return { kind: "back_up" as const };
   }
-  if (claimed === "new" && (yield* forgetBackupThatSealsNothing(organizationId, organizationKey.publicKey))) return { kind: "back_up" as const };
+  if (organizationKey === undefined || !(yield* recoverable(organizationId, organizationKey))) return { kind: "back_up" as const };
   return { kind: "seed" as const, expectedPublicKey: organizationKey.publicKey, backup: organizationKey.recoveryBlob };
 });
 
@@ -538,6 +542,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
     publicKeys: string;
     machineId: MachineId;
     name: MachineName;
+    abandons: { readonly publicKey: string; readonly by: string } | undefined;
   }) {
     const database = yield* Database;
     const encryption = yield* SecretEncryption;
@@ -565,7 +570,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
             kind: "initialize" as const,
             resumed: false,
             pairing: { secret },
-            recovery: yield* foundingRecovery(input.organizationId, "new"),
+            recovery: yield* foundingRecovery(input.organizationId, input.abandons),
           };
         }
 
@@ -592,7 +597,8 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
             kind: "initialize" as const,
             resumed: true,
             pairing,
-            recovery: yield* foundingRecovery(input.organizationId, "resumed"),
+            // A founder that already committed reruns as itself: what its command abandoned is already gone.
+            recovery: yield* foundingRecovery(input.organizationId, current.founderMachineId === null ? input.abandons : undefined),
           };
         }
         if (current.founderMachineId) {
@@ -633,6 +639,9 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
       publicKeys,
       machineId: input.identity.machineId,
       name: input.identity.name,
+      abandons: input.identity.abandonsSealingKey === undefined
+        ? undefined
+        : { publicKey: input.identity.abandonsSealingKey, by: token.createdByUserId },
     };
     const state = yield* claimOrLoadEnrollment(claim);
 
@@ -1131,8 +1140,9 @@ export const completeMachineEnrollment = Effect.fn(
     }
     // Past this, `machineId` is the founder (a retried completion may have founded it already).
     const recoveryBackupDigest = yield* database.transaction(Effect.gen(function* () {
-      yield* commitFounder(token.organizationId, machineId, row.encryptedPairingSecret);
-      yield* requireTokenClaimedBy(input.token, machineId);
+      const founded = yield* commitFounder(token.organizationId, machineId, row.encryptedPairingSecret);
+      const claim = yield* requireTokenClaimedBy(input.token, machineId);
+      if (founded) yield* keepOrAbandonOrganizationKey(token.organizationId, claim.createdByUserId, input);
       yield* recordSealing(token.organizationId, hashEnrollmentToken(pairing.secret), machineId, input.sealing);
       if (recoveryBackup === undefined) return undefined;
       return yield* recordFirstRecoveryBackup(token.organizationId, recoveryBackup.publicKey, recoveryBackup.backup).pipe(
@@ -1172,7 +1182,39 @@ const recordSealing = Effect.fn("MachineEnrollment.recordSealing")(function* (
 });
 
 /**
- * Makes `machineId` the Organization's founder, once, while the founding attempt it confirms is still current.
+ * Before a founder commits with a key other than the Organization's, that key must be one no Server outside the Cluster
+ * can be given, or the one its command abandoned. An abandoned key and its copies go only now, with the new key and its
+ * backup in hand, in the transaction that commits the founder.
+ */
+const keepOrAbandonOrganizationKey = Effect.fn("MachineEnrollment.keepOrAbandonOrganizationKey")(function* (
+  organizationId: string, tokenCreator: string,
+  input: {
+    readonly sealing?: EnrollmentCallbackSealing | undefined;
+    readonly recoveryBackup?: unknown;
+    readonly abandonsSealingKey?: string | undefined;
+  },
+) {
+  const organizationKey = yield* lockOrganizationSealingKey(organizationId);
+  const held = input.sealing?.kind === "held" ? input.sealing.publicKey : undefined;
+  if (input.abandonsSealingKey !== undefined) {
+    yield* requireAbandonable(organizationId, { publicKey: input.abandonsSealingKey, by: tokenCreator }, organizationKey);
+    if (held === undefined || held === input.abandonsSealingKey || input.recoveryBackup === undefined) {
+      return yield* refuse("sealing_key_changed");
+    }
+    yield* forgetOrganizationSealingKey(organizationId, input.abandonsSealingKey);
+    yield* forgetRecoveryCopies(organizationId, input.abandonsSealingKey);
+    return yield* Effect.logInfo("A founder gave up its Organization's Sealing Key for a new one.")
+      .pipe(Effect.annotateLogs({ organizationId, forgotten: input.abandonsSealingKey, founded: held }));
+  }
+  if (held !== undefined && organizationKey !== undefined && held !== organizationKey.publicKey
+    && (yield* recoverable(organizationId, organizationKey))) {
+    return yield* refuse("sealing_key_changed");
+  }
+});
+
+/**
+ * Makes `machineId` the Organization's founder, once, while the founding attempt it confirms is still current. Whether
+ * this call committed it.
  */
 const commitFounder = Effect.fn("MachineEnrollment.commitFounder")(function* (
   organizationId: string, machineId: MachineId, encryptedPairingSecret: EncryptedSecretValue,
@@ -1189,9 +1231,10 @@ const commitFounder = Effect.fn("MachineEnrollment.commitFounder")(function* (
   if (pairing.founderMachineId !== null && pairing.founderMachineId !== machineId) {
     return yield* refuse("founded_elsewhere");
   }
-  if (pairing.founderMachineId !== null) return;
+  if (pairing.founderMachineId !== null) return false;
   yield* drizzle.update(schemaOrganizationPairing).set({ founderMachineId: machineId, updatedAt: sql`now()` })
     .where(eq(schemaOrganizationPairing.organizationId, organizationId));
+  return true;
 });
 
 /** A reset gives up only a founding that never finished; one that finished says how to start over instead. */
