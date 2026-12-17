@@ -228,9 +228,10 @@ impl LocalMachine {
 
     /// Every slot of `namespace` here a pass back reads when it finds no root to fence.
     /// A slot a departure or a cut parked, or one holding writes made here, is `Parked`.
-    /// A slot counts as a `Mirror` only when it is whole (no receive or pull under way),
-    /// and a Mirror start this Cluster stamped put it here at the very point and origin
-    /// it holds. Any other slot proves nothing, and a read that fails fails the pass.
+    /// A slot counts as a `Mirror` only when it is whole: read-only, with no resume token,
+    /// and either no pull or one whose target landed as its newest with nothing failed. A
+    /// Mirror start this Cluster stamped must have put it in this very slot at the point
+    /// and origin it holds. Any other slot proves nothing, and a read that fails fails the pass.
     async fn slots_in(
         &self,
         key: &SealingKey,
@@ -260,12 +261,14 @@ impl LocalMachine {
                 .await?;
             let Some(ployz_core::VolumeCopy::Slot {
                 origin: Some(origin),
+                slot,
+                readonly,
                 newest,
                 written_here,
                 role,
                 resume_token,
                 pull,
-                ..
+                pull_state,
             }) = view.copy
             else {
                 continue;
@@ -274,7 +277,20 @@ impl LocalMachine {
                 slots.push(Here::Parked(origin));
                 continue;
             }
-            let Some(newest) = newest.filter(|_| resume_token.is_none() && pull.is_none()) else {
+            let whole = |newest: &ployz_core::Snapshot| match (pull, pull_state) {
+                (None, None) => true,
+                (
+                    Some(ployz_core::Pull {
+                        target,
+                        failure: None,
+                    }),
+                    Some(ployz_core::PullState::Landed { target: landed }),
+                ) => landed == target && newest.name == target,
+                _ => false,
+            };
+            let Some(newest) =
+                newest.filter(|newest| readonly && resume_token.is_none() && whole(newest))
+            else {
                 continue;
             };
             let stamped: Option<ployz_core::baton::MirroredBaton> = self
@@ -288,6 +304,7 @@ impl LocalMachine {
                 let baton = &mirrored.stamped.baton;
                 key.made_stamp(&mirrored.stamped)
                     && baton.volume == name
+                    && baton.slot == slot
                     && baton.point == newest.guid
                     && baton.origin == origin
                     && mirrored.origin == Some(origin)
@@ -550,10 +567,11 @@ mod tests {
     /// mounted it, leaves that root read-only: Docker hides a landed root until a
     /// Create takes it up, so no Container or Docker list names it. With no root of
     /// the Volume here, the pass goes back only on a take cut before its landing: a
-    /// Mirror this Cluster's stamp put here of the giver's Volume at the receipt's point.
-    /// A root that departed before the pass, no copy at all, a Mirror at another point or
-    /// with no stamp or a forged one, and a root whose origin can't be read each refuse
-    /// the pass and keep the Baton.
+    /// Mirror this Cluster's stamp put here of the giver's Volume at the receipt's point,
+    /// with no pull or with its pull landed whole at that point. A root that departed
+    /// before the pass, no copy at all, a Mirror at another point or with no stamp or a
+    /// forged one, a pull short of landing whole, and a root whose origin can't be read
+    /// each refuse the pass and keep the Baton.
     #[tokio::test]
     async fn a_pass_back_leaves_a_landed_root_no_container_mounted_read_only() {
         use ployz_core::{
@@ -577,11 +595,43 @@ mod tests {
         let giver = VolumeOrigin::parse(&"2".repeat(64)).unwrap();
         let root = json!({"copy": {"kind": "root", "readonly": false, "epoch": 0,
             "newest": null, "origin": landed}});
+        /// The point and pull target of the Mirror a real Server held after power was cut
+        /// between a take's landing and its keeping the Baton.
+        const AT: u64 = 14_441_081_848_738_788_268;
+        const TARGET: &str = "w-0-1797502559";
+        let at = AT.to_string();
         let slot = |origin: VolumeOrigin, guid: &str, parked: bool| {
             json!({"copy": {"kind": "slot", "slot": "1", "readonly": true,
-                "newest": {"name": "f-1", "guid": guid, "created_unix_seconds": 1},
+                "newest": {"name": TARGET, "guid": guid, "created_unix_seconds": 1},
                 "resume_token": null, "pull": null, "origin": origin,
                 "role": if parked { "old_copy" } else { "mirror" }, "written_here": parked}})
+        };
+        // The giver's Mirror at the receipt's point, with `fields` laid over its copy.
+        let mirror = |fields: serde_json::Value| {
+            let mut copy = slot(giver, &at, false);
+            let laid = copy
+                .get_mut("copy")
+                .and_then(|copy| copy.as_object_mut())
+                .unwrap();
+            for (field, value) in fields.as_object().unwrap() {
+                if value.is_null() {
+                    laid.remove(field);
+                } else {
+                    laid.insert(field.clone(), value.clone());
+                }
+            }
+            copy
+        };
+        let pulled = |target: &str, failure: serde_json::Value, state: serde_json::Value| json!({"pull": {"target": target, "failure": failure}, "pull_state": state});
+        let landed_pull = pulled(
+            TARGET,
+            json!(null),
+            json!({"kind": "landed", "target": TARGET}),
+        );
+        let with = |mut fields: serde_json::Value, more: serde_json::Value| {
+            let more = more.as_object().unwrap().clone();
+            fields.as_object_mut().unwrap().extend(more);
+            fields
         };
         let slotted = |name: &str| {
             json!({name: {"role": "slot", "slot_role": "mirror",
@@ -601,8 +651,8 @@ mod tests {
                 "unlanded mirror",
                 json!({}),
                 slotted("app_pgdata-2"),
-                Some(slot(giver, "7", false)),
-                Stamp::Cluster(7),
+                Some(slot(giver, &at, false)),
+                Stamp::Cluster(AT),
                 true,
                 vec![],
             ),
@@ -612,6 +662,196 @@ mod tests {
                 slotted("app_pgdata-3"),
                 Some(slot(landed, "9", true)),
                 Stamp::Unstamped,
+                false,
+                vec![],
+            ),
+            (
+                "landed pull",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(landed_pull.clone())),
+                Stamp::Cluster(AT),
+                true,
+                vec![],
+            ),
+            (
+                "pull landed short of its target",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(pulled(
+                    "w-0-1797502560",
+                    json!(null),
+                    json!({"kind": "landed", "target": "w-0-1797502560"}),
+                ))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "pull at odds with its state",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(pulled(
+                    TARGET,
+                    json!(null),
+                    json!({"kind": "landed", "target": "w-0-1"}),
+                ))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "bare pull target",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(pulled(TARGET, json!(null), json!(null)))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "pull still receiving",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(pulled(
+                    TARGET,
+                    json!(null),
+                    json!({"kind": "receiving", "target": TARGET}),
+                ))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "failed pull",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(pulled(
+                    TARGET,
+                    json!("boom"),
+                    json!({"kind": "failed", "target": TARGET, "failure": "boom"}),
+                ))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "landed pull with a failure",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(pulled(
+                    TARGET,
+                    json!("boom"),
+                    json!({"kind": "landed", "target": TARGET}),
+                ))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "resumable pull",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(with(
+                    pulled(
+                        TARGET,
+                        json!(null),
+                        json!({"kind": "unattended", "target": TARGET, "resumable": true}),
+                    ),
+                    json!({"resume_token": "1-abc"}),
+                ))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "unknown pull state",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(pulled(
+                    TARGET,
+                    json!(null),
+                    json!({"kind": "verifying", "target": TARGET}),
+                ))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "landed pull with a resume token",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(with(
+                    landed_pull.clone(),
+                    json!({"resume_token": "1-abc"}),
+                ))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "writable landed pull",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(with(
+                    landed_pull.clone(),
+                    json!({"readonly": false}),
+                ))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "landed pull of no role",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(with(landed_pull.clone(), json!({"role": null})))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "landed pull written here",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(with(
+                    landed_pull.clone(),
+                    json!({"written_here": true}),
+                ))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "landed pull of another origin",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(with(
+                    landed_pull.clone(),
+                    json!({"origin": VolumeOrigin::parse(&"4".repeat(64)).unwrap()}),
+                ))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "landed pull in another slot",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(with(landed_pull.clone(), json!({"slot": "2"})))),
+                Stamp::Cluster(AT),
+                false,
+                vec![],
+            ),
+            (
+                "parked landed pull",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(mirror(with(
+                    landed_pull.clone(),
+                    json!({"role": "old_copy"}),
+                ))),
+                Stamp::Cluster(AT),
                 false,
                 vec![],
             ),
@@ -628,7 +868,7 @@ mod tests {
                 "unstamped mirror",
                 json!({}),
                 slotted("app_pgdata-2"),
-                Some(slot(giver, "7", false)),
+                Some(slot(giver, &at, false)),
                 Stamp::Unstamped,
                 false,
                 vec![],
@@ -637,8 +877,8 @@ mod tests {
                 "forged stamp",
                 json!({}),
                 slotted("app_pgdata-2"),
-                Some(slot(giver, "7", false)),
-                Stamp::Forged(7),
+                Some(slot(giver, &at, false)),
+                Stamp::Forged(AT),
                 false,
                 vec![],
             ),
@@ -677,7 +917,7 @@ mod tests {
                 owner: DeploymentLogId::parse("r1").unwrap(),
                 volumes: vec![Mount {
                     volume: landed,
-                    point: Some(SnapshotGuid::new(7)),
+                    point: Some(SnapshotGuid::new(AT)),
                 }],
                 started: Vec::new(),
                 skipped: Vec::new(),
@@ -730,7 +970,7 @@ mod tests {
                 MIRROR_BATON_ROUTE,
                 json!({"Ok": stamped.map(|stamped| ployz_core::baton::MirroredBaton {
                     newest: Some(ployz_core::Snapshot {
-                        name: "f-1".parse().unwrap(),
+                        name: TARGET.parse().unwrap(),
                         guid: SnapshotGuid::new(point),
                         created_unix_seconds: 1,
                     }),
@@ -754,7 +994,7 @@ mod tests {
                         run: DeploymentLogId::parse("r1").unwrap(),
                         successor: vec![Mount {
                             volume: giver,
-                            point: Some(SnapshotGuid::new(7)),
+                            point: Some(SnapshotGuid::new(AT)),
                         }],
                         back: true,
                         signed: None,
