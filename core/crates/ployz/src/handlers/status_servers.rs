@@ -231,7 +231,7 @@ enum Copies {
 
 type SuccessorByGiver = BTreeMap<(MachineId, QualifiedService), MachineId>;
 
-pub(super) fn start_anyway_volumes(
+pub(super) fn moved_volumes(
     namespace: &Namespace,
     listings: &[ployz_store::VolumeListing],
 ) -> BTreeMap<DockerVolumeName, VolumeName> {
@@ -1117,21 +1117,20 @@ impl Check {
         let name = self.services.authored_of(&service.identity.name);
         let silent_successor = stopped.iter().find_map(|copy| {
             let successor = handed.get(&(copy.machine_id, service.identity.clone()))?;
-            let volume = (copy
+            let moved = (copy
                 .resolved_spec
                 .volume_graph()
                 .mounted_provisioned_volumes())
-            .find_map(|volume| volume.source.docker_volume_name())
-            .and_then(|docker| self.volumes.get(docker))?;
-            away.contains(successor)
-                .then_some((copy.machine_id, *successor, volume))
+            .filter_map(|volume| volume.source.docker_volume_name())
+            .any(|docker| self.volumes.contains_key(docker));
+            (moved && away.contains(successor)).then_some(*successor)
         });
         let (hint, message) = match silent_successor {
-            Some((from, to, volume)) => {
-                let (from, to) = (self.name(&from), self.name(&to));
-                let hint = next(&["volume", "start-anyway", volume.as_str(), "--on", &from]);
+            Some(to) => {
+                let to = self.name(&to);
+                let hint = self.services.deploy_hint(name, &next);
                 let message = format!(
-                    "It was handed to {to}, which isn't answering, so Ployz can't tell if it runs there. Deploy again once {to} answers, or run `{}` to start it on {from} now.",
+                    "It was handed to {to}, which isn't answering, so Ployz can't tell if it runs there. Run `{}` once {to} answers.",
                     crate::ui::pasteable(&hint)
                 );
                 (hint, message)

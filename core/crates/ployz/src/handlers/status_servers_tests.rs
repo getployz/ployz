@@ -721,7 +721,7 @@ fn a_copy_a_deploy_stopped_to_replace_names_its_server_and_service_start() {
 }
 
 #[test]
-fn a_copy_handed_to_a_server_that_went_away_names_start_anyway() {
+fn a_copy_handed_to_a_server_that_went_away_waits_for_it_to_answer() {
     let [one, two, three] = machines();
     let run = DeploymentLogId::parse("dead-run").unwrap();
     let namespace = qualified("app", "web").namespace;
@@ -779,14 +779,11 @@ fn a_copy_handed_to_a_server_that_went_away_names_start_anyway() {
     let named = || BTreeMap::from([(docker.clone(), VolumeName::parse("fdata-7").unwrap())]);
 
     let silent = stopped_for_deploy(&judged(&three, &[&three], named()));
-    assert_eq!(
-        silent.get("next"),
-        Some(&json!("ployz volume start-anyway fdata-7 --on machine-1")),
-    );
+    assert_eq!(silent.get("next"), Some(&json!("ployz deploy web")),);
     assert_eq!(
         silent.get("message"),
         Some(&json!(
-            "It was handed to machine-3, which isn't answering, so Ployz can't tell if it runs there. Deploy again once machine-3 answers, or run `ployz volume start-anyway fdata-7 --on machine-1` to start it on machine-1 now."
+            "It was handed to machine-3, which isn't answering, so Ployz can't tell if it runs there. Run `ployz deploy web` once machine-3 answers."
         )),
     );
 
@@ -2823,7 +2820,7 @@ fn a_copy_that_cannot_start_because_its_storage_pool_is_missing_says_so() {
 }
 
 #[test]
-fn start_anyway_names_the_mounted_volume_the_last_move_made() {
+fn moved_volumes_names_the_mounted_volume_the_last_move_made() {
     let namespace = Namespace::parse("app").unwrap();
     let listing = |name: &str, mounts: &[&str], from: Option<&str>| ployz_store::VolumeListing {
         volume: ployz_store::VolumeSummary {
@@ -2873,7 +2870,7 @@ fn start_anyway_names_the_mounted_volume_the_last_move_made() {
     };
 
     assert_eq!(
-        start_anyway_volumes(&namespace, &listings),
+        moved_volumes(&namespace, &listings),
         BTreeMap::from([(docker("data-2"), VolumeName::parse("data-3").unwrap())]),
     );
 }

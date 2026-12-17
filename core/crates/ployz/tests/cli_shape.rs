@@ -687,6 +687,30 @@ fn json_with_a_missing_subcommand_is_a_usage_error_not_help() {
 }
 
 #[test]
+fn an_offline_volume_takeover_is_no_longer_a_command() {
+    for words in [
+        &["volume", "failover", "data", "--yes", "--json"][..],
+        &[
+            "volume",
+            "start-anyway",
+            "data",
+            "--on",
+            "web-1",
+            "--yes",
+            "--json",
+        ],
+    ] {
+        let (code, json, _) = run_json(words);
+        assert_eq!(code, Some(2), "{words:?}");
+        assert_eq!(
+            json.pointer("/error/code").unwrap(),
+            "invalid_argument",
+            "{words:?}: {json}"
+        );
+    }
+}
+
+#[test]
 fn a_group_without_its_subcommand_prints_its_help_like_bare_ployz() {
     for group in ["org", "server", "cloud", "deployment"] {
         let home = tempfile::tempdir().unwrap();

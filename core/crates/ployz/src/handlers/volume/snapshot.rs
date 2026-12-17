@@ -377,7 +377,7 @@ pub(super) struct Restoring {
     pub(super) birth: ployz_core::VolumeBirth,
 }
 
-pub(super) fn pending_restore(
+fn pending_restore(
     store: &store::Store<'_>,
     environment: &ployz_store::EnvironmentRef,
     volume: &ployz_store::VolumeName,

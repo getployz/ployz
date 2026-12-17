@@ -53,8 +53,9 @@ impl LocalMachine {
                 .await
             }
             BatonAsk::Take { receipt, lands } => self.hand_take(&key, receipt, lands).await,
-            BatonAsk::Confirm { .. } => Err(Error::Unavailable(
-                "The previous Volume writer has not been proven stopped.",
+            BatonAsk::Confirm { .. } => Err(refused(
+                "This Server never starts a Volume's service past a writer it can't prove stopped. Reconnect the Server that writes it and try again, move it with ployz volume move, or restore a backup into a new Volume."
+                    .to_owned(),
             )),
             BatonAsk::Retire { step } => self.hand_retire(&step).await,
             BatonAsk::Recheck { birth } => Ok(BatonHanded::Rechecked {
@@ -443,7 +444,7 @@ mod tests {
     use super::moved_as_signed;
 
     #[tokio::test]
-    async fn confirmation_is_unavailable_before_opening_the_signed_step() {
+    async fn a_confirmation_is_refused_for_good_before_opening_the_signed_step() {
         let dir = tempfile::tempdir().unwrap();
         let store = crate::machine::test_support::founder(dir.path(), "local");
         let owner = crate::machine::RecordOwner::spawn(store).unwrap();
@@ -453,10 +454,12 @@ mod tests {
                 step: serde_json::from_value(json!({"body": "{}", "signatures": []})).unwrap(),
             },
         };
-        assert!(matches!(
-            machine.baton_hand(request).await,
-            Err(super::Error::Unavailable(_))
-        ));
+        let refused = machine.baton_hand(request).await.unwrap_err();
+        let super::Error::Docker(refused @ crate::docker::Error::BatonRefused(_)) = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(refused.rpc_code(), ployz_core::RpcErrorCode::Conflict);
+        assert_eq!(refused.rpc_code().retry(), ployz_core::Retry::Never);
         owner.close().await.unwrap();
     }
 

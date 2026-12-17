@@ -25,10 +25,10 @@ use crate::cli::{base, positional, switch, value};
 use crate::ui::{Cell, Fields, Table, Tone};
 
 pub(super) mod backup;
-pub(super) mod failover;
 pub(super) mod leftovers;
 pub(crate) mod mirror;
 pub(crate) mod restore;
+pub(super) mod retire;
 pub(super) mod run;
 pub(super) mod snapshot;
 pub(crate) mod trash;
