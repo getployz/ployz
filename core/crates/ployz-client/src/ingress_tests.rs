@@ -499,16 +499,7 @@ async fn a_deploy_sets_the_doors_only_where_caddy_is_at_rest() {
             None,
         )
         .unwrap();
-        let socket = fleet.socket(&MachineName::parse("edge").unwrap()).unwrap();
-        let mut client = crate::connect::connect_selected_with(
-            crate::context::SelectedConnections {
-                source: crate::context::ConnectionSource::Direct,
-                connections: vec![crate::context::Connection::unix(socket).unwrap()],
-            },
-            std::sync::Arc::new(crate::connect::SystemConnector::default()),
-        )
-        .await
-        .unwrap();
+        let mut client = entry_at(&fleet, "edge", crate::context::ConnectionSource::Direct).await;
 
         let check = fill_slots(&mut client, &[], &CancellationToken::new())
             .await
@@ -576,16 +567,7 @@ async fn the_ingress_check_asks_only_servers_whose_stored_proxy_is_not_running()
             None,
         )
         .unwrap();
-        let socket = fleet.socket(&MachineName::parse("m0").unwrap()).unwrap();
-        let mut client = crate::connect::connect_selected_with(
-            crate::context::SelectedConnections {
-                source: crate::context::ConnectionSource::Direct,
-                connections: vec![crate::context::Connection::unix(socket).unwrap()],
-            },
-            std::sync::Arc::new(crate::connect::SystemConnector::default()),
-        )
-        .await
-        .unwrap();
+        let mut client = entry_at(&fleet, "m0", crate::context::ConnectionSource::Direct).await;
         if declared {
             declare_founding_closed(&mut client).await.unwrap();
         }
@@ -644,16 +626,7 @@ async fn a_server_asked_for_by_name_is_listed_even_when_its_stored_proxy_runs() 
         None,
     )
     .unwrap();
-    let socket = fleet.socket(&MachineName::parse("m0").unwrap()).unwrap();
-    let mut client = crate::connect::connect_selected_with(
-        crate::context::SelectedConnections {
-            source: crate::context::ConnectionSource::Direct,
-            connections: vec![crate::context::Connection::unix(socket).unwrap()],
-        },
-        std::sync::Arc::new(crate::connect::SystemConnector::default()),
-    )
-    .await
-    .unwrap();
+    let mut client = entry_at(&fleet, "m0", crate::context::ConnectionSource::Direct).await;
     let before = fleet.ledger().unwrap().len();
     let asked = MachineId::parse(format!("{:032x}", 3)).unwrap();
 
@@ -672,17 +645,44 @@ async fn a_server_asked_for_by_name_is_listed_even_when_its_stored_proxy_runs() 
     assert_eq!(listed, vec!["m2".to_owned()]);
 }
 
-async fn entry_of(fleet: &ployz_testkit::fake_fleet::FakeFleet) -> crate::connect::Client {
-    let socket = fleet.socket(&MachineName::parse("edge").unwrap()).unwrap();
+/// A client entering `fleet` at `entry` from `source`, with a direct route to every
+/// Server's own socket. A route from Cloud keeps Cloud's origin, so no Server answers for
+/// itself over it.
+async fn entry_at(
+    fleet: &ployz_testkit::fake_fleet::FakeFleet,
+    entry: &str,
+    source: crate::context::ConnectionSource,
+) -> crate::connect::Client {
+    let socket = fleet.socket(&MachineName::parse(entry).unwrap()).unwrap();
+    let routes = fleet
+        .sockets()
+        .unwrap()
+        .into_iter()
+        .map(|(id, socket)| {
+            crate::context::Connection::unix(socket)
+                .unwrap()
+                .with_machine_id(id)
+        })
+        .collect();
+    let routes = if source == crate::context::ConnectionSource::Cloud {
+        crate::cluster::Routes::from_cloud(routes, false)
+    } else {
+        crate::cluster::Routes::chosen(routes, false)
+    };
     crate::connect::connect_selected_with(
         crate::context::SelectedConnections {
-            source: crate::context::ConnectionSource::Direct,
+            source,
             connections: vec![crate::context::Connection::unix(socket).unwrap()],
         },
         std::sync::Arc::new(crate::connect::SystemConnector::default()),
     )
     .await
     .unwrap()
+    .with_routes(routes)
+}
+
+async fn entry_of(fleet: &ployz_testkit::fake_fleet::FakeFleet) -> crate::connect::Client {
+    entry_at(fleet, "edge", crate::context::ConnectionSource::Direct).await
 }
 
 fn commands(fleet: &ployz_testkit::fake_fleet::FakeFleet) -> Vec<String> {
@@ -904,11 +904,11 @@ async fn an_entry_that_refuses_the_declaration_is_not_passed_over() {
 }
 
 #[tokio::test]
-async fn an_entry_that_keeps_the_declaration_switches_its_server() {
+async fn an_entry_that_keeps_the_declaration_switches_every_server() {
     use ployz_testkit::fake_fleet::{FakeFleet, Scenario};
     let sockets = tempfile::tempdir().unwrap();
     let fleet = FakeFleet::start(
-        upgrading_fleet(&[("edge", Declares::Serves)]),
+        upgrading_fleet(&[("edge", Declares::Serves), ("second", Declares::Serves)]),
         Scenario::default(),
         sockets.path(),
         None,
@@ -932,7 +932,18 @@ async fn an_entry_that_keeps_the_declaration_switches_its_server() {
         fleet.declared_doors().unwrap(),
         Some(ClusterDoors::closed().doors)
     );
-    assert_eq!(commands_of(&fleet, "set_ingress_doors"), 1);
+    let set_on = fleet
+        .ledger()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.command == "set_ingress_doors")
+        .map(|entry| entry.machine.to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        set_on,
+        ["edge", "second"],
+        "each Server is set on its own route"
+    );
 }
 
 #[tokio::test]
@@ -1027,22 +1038,6 @@ fn fleet_claiming(
     .unwrap()
 }
 
-async fn entry_from(
-    fleet: &ployz_testkit::fake_fleet::FakeFleet,
-    source: crate::context::ConnectionSource,
-) -> crate::connect::Client {
-    let socket = fleet.socket(&MachineName::parse("edge").unwrap()).unwrap();
-    crate::connect::connect_selected_with(
-        crate::context::SelectedConnections {
-            source,
-            connections: vec![crate::context::Connection::unix(socket).unwrap()],
-        },
-        std::sync::Arc::new(crate::connect::SystemConnector::default()),
-    )
-    .await
-    .unwrap()
-}
-
 fn pin_of(key: SealingPublicKey) -> crate::sealing_pin::Pin {
     crate::sealing_pin::Pin {
         public_key: key,
@@ -1072,7 +1067,7 @@ async fn a_tunnel_token_is_sealed_only_to_a_key_this_computer_can_vouch_for() {
     )
     .unwrap();
 
-    let mut through_cloud = entry_from(&fleet, ConnectionSource::Cloud).await;
+    let mut through_cloud = entry_at(&fleet, "edge", ConnectionSource::Cloud).await;
     let observed = observe_doors(&mut through_cloud).await.unwrap();
     assert_eq!(observed.sealing, Some(planted.public()));
     for (given, why) in [
@@ -1117,7 +1112,7 @@ async fn a_tunnel_token_is_sealed_only_to_a_key_this_computer_can_vouch_for() {
     .unwrap();
     assert_eq!(public.sealed_token, None);
 
-    let mut chosen = entry_from(&fleet, ConnectionSource::Direct).await;
+    let mut chosen = entry_at(&fleet, "edge", ConnectionSource::Direct).await;
     let observed = observe_doors(&mut chosen).await.unwrap();
     let doors = checked_doors(
         &mut chosen,
@@ -1150,7 +1145,7 @@ async fn a_pin_seals_the_tunnel_token_once_the_relayed_key_checks_out() {
         None,
     )
     .unwrap();
-    let mut through_cloud = entry_from(&fleet, crate::context::ConnectionSource::Cloud).await;
+    let mut through_cloud = entry_at(&fleet, "edge", crate::context::ConnectionSource::Cloud).await;
     let observed = observe_doors(&mut through_cloud).await.unwrap();
     let pin = pin_of(cluster.public());
 
