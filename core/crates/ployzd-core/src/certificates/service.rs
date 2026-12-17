@@ -60,8 +60,11 @@ pub const ROOTS_ENV: &str = "PLOYZ_ACME_ROOTS";
 
 /// Longest a pull from one holder may take.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a holder whose offer failed is passed over.
+/// How long a holder whose offered pair failed its checks is passed over.
 const REFUSED_FOR: Duration = Duration::from_secs(60);
+/// How long a holder that refused the pull or could not be reached is passed over. It may
+/// only not have learned this Server's role yet, which takes moments.
+const UNANSWERED_FOR: Duration = Duration::from_secs(5);
 /// The next look when nothing else names a time.
 const RECHECK: Duration = Duration::from_secs(60 * 60);
 /// How often an index that cannot be read is read again.
@@ -283,7 +286,8 @@ enum Event {
         name: CertificateHost,
         from: MachineId,
         fingerprint: Digest,
-        failed: bool,
+        /// How long `from` is passed over for this pair.
+        passed_over: Duration,
     },
 }
 
@@ -680,13 +684,11 @@ impl Service {
                 name,
                 from,
                 fingerprint,
-                failed,
+                passed_over,
             } => {
                 self.pulls.remove(&name);
-                if failed {
-                    self.refused
-                        .insert((from, fingerprint), SystemTime::now() + REFUSED_FOR);
-                }
+                self.refused
+                    .insert((from, fingerprint), SystemTime::now() + passed_over);
             }
         }
     }

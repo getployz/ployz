@@ -6,7 +6,11 @@ use std::{
 };
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use iroh::{Endpoint, endpoint::presets, protocol::Router};
+use iroh::{
+    Endpoint,
+    endpoint::{AfterHandshakeOutcome, Connection, EndpointHooks, Side, presets},
+    protocol::Router,
+};
 use ployz_core::{
     CertificateAvailability, CertificateBackoff, CertificateFailureKind, CertificateHost,
     CertificateMaterialChange, CertificatePolicy, IngressHost, Machine, MachineId,
@@ -371,6 +375,24 @@ fn coordinate(
     (certificates, shutdown, task)
 }
 
+/// Counts the transfers this Server's endpoint answered, once each connection closes.
+#[derive(Debug)]
+struct Answered(Arc<watch::Sender<usize>>);
+
+impl EndpointHooks for Answered {
+    async fn after_handshake<'a>(&'a self, conn: &'a Connection) -> AfterHandshakeOutcome {
+        if conn.side() == Side::Server {
+            let closed = conn.weak_handle().closed();
+            let answered = Arc::clone(&self.0);
+            tokio::spawn(async move {
+                closed.await;
+                answered.send_modify(|count| *count += 1);
+            });
+        }
+        AfterHandshakeOutcome::accept()
+    }
+}
+
 /// One Server holding the ingress role, its coordinator, and Caddy's confirmations.
 struct Lab {
     local: LocalMachine,
@@ -385,6 +407,7 @@ struct Lab {
     data: PathBuf,
     certificates: Certificates,
     public: watch::Receiver<Public>,
+    answered: watch::Receiver<usize>,
     shutdown: CancellationToken,
     task: JoinHandle<()>,
     dir: tempfile::TempDir,
@@ -421,8 +444,10 @@ impl Lab {
             let local = LocalMachine::new(RecordOwner::spawn(store).unwrap())
                 .without_docker_or_volume_plugin();
             let (records, watched) = watch::channel(local.record());
+            let (answers, answered) = watch::channel(0);
             let endpoint = Endpoint::builder(presets::Minimal)
                 .secret_key(key)
+                .hooks(Answered(Arc::new(answers)))
                 .clear_ip_transports()
                 .bind_addr("127.0.0.1:0")
                 .unwrap()
@@ -453,6 +478,7 @@ impl Lab {
                 data,
                 certificates,
                 public,
+                answered,
                 shutdown,
                 task,
                 dir,
@@ -938,16 +964,25 @@ async fn an_upload_reaches_every_other_holder_at_its_signed_round() {
             "app.example.com",
             true,
             false,
+            false,
         ),
-        ("a wildcard", "*.example.com", false, false),
+        ("a wildcard", "*.example.com", false, false, false),
         (
             "a Set that settles a conflict",
             "app.example.com",
             false,
             true,
+            false,
+        ),
+        (
+            "a sender that learns the receiver holds the role only after refusing it",
+            "app.example.com",
+            false,
+            false,
+            true,
         ),
     ];
-    for (why, uploaded, restart, conflict) in cases {
+    for (why, uploaded, restart, conflict, late) in cases {
         let ca = ca();
         let app = "app.example.com";
         let [mut a, b] = Lab::cluster(&ca, ["a", "b"], |store| {
@@ -971,7 +1006,9 @@ async fn an_upload_reaches_every_other_holder_at_its_signed_round() {
                 "{why}: the policy conflicts"
             );
         }
-        a.hear(&[&b]);
+        if !late {
+            a.hear(&[&b]);
+        }
         b.hear(&[&a]);
         a.admit(&[app]);
         a.publish(set(&ca, uploaded)).await;
@@ -994,6 +1031,17 @@ async fn an_upload_reaches_every_other_holder_at_its_signed_round() {
 
         sign_like(&b, &a, &name(uploaded)).await;
         b.admit(&[app]);
+        if late {
+            let mut answered = a.answered.clone();
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                answered.wait_for(|count| *count > 0),
+            )
+            .await
+            .expect("the receiver asks the sender")
+            .unwrap();
+            a.hear(&[&b]);
+        }
         let pinned = b
             .pins(|https| https.certificates.contains_key(&hostname(app)))
             .await;

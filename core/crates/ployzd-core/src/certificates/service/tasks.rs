@@ -15,7 +15,10 @@ use ployz_core::{
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::{Event, FETCH_TIMEOUT, Failing, Ordering, Outcome, RECHECK, Seen, plan::Target};
+use super::{
+    Event, FETCH_TIMEOUT, Failing, Ordering, Outcome, RECHECK, REFUSED_FOR, Seen, UNANSWERED_FOR,
+    plan::Target,
+};
 use crate::certificates::{
     challenge_probe_addresses,
     issuer::{self, Current, Decision, Held, Hooks, Issued, Issuer, Step, Validity},
@@ -37,7 +40,7 @@ pub(super) async fn fetch(
             .await
             .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))
             .and_then(|fetched| fetched);
-    let material = fetched.ok().and_then(|bytes| {
+    let material = fetched.map_err(|_| UNANSWERED_FOR).and_then(|bytes| {
         Material::from_transfer(
             &bytes,
             &Expect {
@@ -53,19 +56,22 @@ pub(super) async fn fetch(
             &trust,
             SystemTime::now(),
         )
-        .ok()
+        .map_err(|_| REFUSED_FOR)
     });
-    let Some(material) = material else {
-        tracing::info!(name = %target.name, from = %source.id, "could not pull an offered certificate");
-        let _ = events
-            .send(Event::Pulled {
-                name: target.name,
-                from: source.id,
-                fingerprint: offer.fingerprint,
-                failed: true,
-            })
-            .await;
-        return;
+    let material = match material {
+        Ok(material) => material,
+        Err(passed_over) => {
+            tracing::info!(name = %target.name, from = %source.id, "could not pull an offered certificate");
+            let _ = events
+                .send(Event::Pulled {
+                    name: target.name,
+                    from: source.id,
+                    fingerprint: offer.fingerprint,
+                    passed_over,
+                })
+                .await;
+            return;
+        }
     };
     let (done, adopted) = oneshot::channel();
     let _ = events
