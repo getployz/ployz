@@ -206,7 +206,7 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
     if matches.contains_id(ABANDON_SEALING_KEY) && !founds {
         servers?;
         return Err(Error::conflict(format!(
-            "--{ABANDON_SEALING_KEY} starts a new Cluster, and your Organization still has Servers. Stop and forget them first, as Start over in Ployz Cloud shows, then run this again."
+            "--{ABANDON_SEALING_KEY} starts a new Cluster, and your Organization still has Servers, so nothing changed. If one of them is a new Cluster you already started and you never saw its recovery code, run ployz recovery rotate on it. If you are locked out of the old key, follow Start over in Ployz Cloud from its first step."
         )));
     }
     let releases = servers
