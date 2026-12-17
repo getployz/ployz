@@ -1,8 +1,8 @@
 import type { Apply, ConfigCommand, DiffView, DomainRow, EnvironmentRef, EnvironmentView, JsonValue, ProjectListing, ServiceListing, ServiceSettingChange, SettingDefault, SettingRow, SourceKind } from "@ployz/sdk";
 import { Option, Schema } from "effect";
-import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
 import { asRecord } from "#/lib/json";
 import { DNS_LABEL_MAX } from "#/utils/dns-name";
+import { randomName } from "#/utils/random-name";
 import { slugifySegment } from "#/utils/slug";
 import { SOURCE_FIELDS } from "./store-branches";
 import { replicaCount } from "./volume-sharing";
@@ -26,9 +26,6 @@ export function dnsLabelError(name: string): string | null {
     : "Use lowercase letters, digits and hyphens, starting and ending with a letter or digit.";
 }
 
-/** A name for something nobody named yet, like `brave-otter`: a DNS label. */
-export const randomName = () => uniqueNamesGenerator({ dictionaries: [adjectives, animals], separator: "-", length: 2, style: "lowerCase" });
-
 /**
  * A new Service's name: a DNS label from its repository or image, numbered (`web-2`) when a Service here has it as a
  * name or Private DNS. The Store refuses a name taken meanwhile.
@@ -37,11 +34,7 @@ export function newServiceName(source: NewServiceSource, services: readonly Serv
   return serviceName(sourceName(source), services);
 }
 
-/**
- * A new Project's name: its first Service's, from that Service's repository or image, numbered (`nginx-2`) when a
- * Project has it. The Store refuses a name taken meanwhile.
- */
-export function newProjectName(source: NewServiceSource & { type: "git" | "image" }, projects: readonly ProjectListing[]) {
+export function newProjectName(source: NewServiceSource, projects: readonly ProjectListing[]) {
   return uniqueName(sourceName(source), projects.map((project) => project.name));
 }
 
