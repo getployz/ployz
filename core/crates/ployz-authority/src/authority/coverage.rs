@@ -112,12 +112,7 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (DESCRIBE_CONTRACT_CAPABILITY, Read),
     (INSPECT_MACHINE_CAPABILITY, Read),
     (ENROLL_MACHINE_CAPABILITY, Signed(&[Join])),
-    (
-        ENROLL_FOR_RECOVERY_CAPABILITY,
-        Bound(
-            "founds a Cluster on an Uninitialized Machine, which trusts no key until a person installs one over local administration; its Sealing Key comes only through RecoverSealingKey, a Full route",
-        ),
-    ),
+    (ENROLL_FOR_RECOVERY_CAPABILITY, Full),
     (WRAP_SEALING_KEY_CAPABILITY, Full),
     (RECOVER_SEALING_KEY_CAPABILITY, Full),
     (
@@ -398,9 +393,9 @@ pub const CASES: &[Case] = &[
     ),
     case(
         ENROLL_FOR_RECOVERY_CAPABILITY,
-        "founder",
-        "an EnrollForRecovery founding a Cluster that awaits recovery, which a Participating Machine refuses as a conflict",
-        Expected::Served,
+        "from the mesh",
+        "an EnrollForRecovery from Cloud founding a Cluster that awaits recovery",
+        Expected::Refused(&[ENROLL_FOR_RECOVERY_CAPABILITY]),
     ),
     case(
         WRAP_SEALING_KEY_CAPABILITY,

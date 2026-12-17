@@ -35,7 +35,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "enroll_for_recovery",
         "ployz.machine.enroll-for-recovery.v1",
         "Always",
-        "Operator",
+        "Full",
         "Unary",
     ),
     (

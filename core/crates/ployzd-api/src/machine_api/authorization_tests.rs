@@ -1209,9 +1209,6 @@ async fn answer(case: &'static Case, machine: &Enforcing) -> Outcome {
     if matches!(
         case.capability,
         ployz_core::GENERATE_SEALING_KEY_CAPABILITY
-            | ployz_core::ENROLL_FOR_RECOVERY_CAPABILITY
-            | ployz_core::SET_BACKUP_BUCKET_CAPABILITY
-            | ployz_core::BACKUP_NOW_CAPABILITY
             | ployz_core::PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY
             | ployz_core::SET_CLUSTER_NAME_CAPABILITY
             | ployz_core::SET_CLUSTER_DOORS_CAPABILITY
