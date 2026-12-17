@@ -21,7 +21,6 @@ mod lifecycle;
 pub(crate) use lifecycle::PreviewImage;
 pub use lifecycle::{Lifecycle, VolumeDisposal};
 mod limits;
-mod list_cache;
 mod live_stats;
 mod managed_service;
 mod observe;
@@ -404,7 +403,6 @@ impl RotationTurn<'_> {
             .set_rotation_from(&self.container_id, self.read.as_ref(), rotation, handoff)
             .await?
         {
-            self.runtime.invalidate_list_cache();
             Ok(())
         } else {
             Err(Error::RotationMoved(self.container_id))
@@ -475,8 +473,7 @@ impl ContainerRuntime {
 
     /// The handles over one Docker client and spec store, each given what it reads.
     fn assemble(docker: LocalDocker, specs: MachineSpecStore, settings: Settings) -> Self {
-        let list_cache = list_cache::ListCache::new(docker.client.clone());
-        let standing = Standing::new(list_cache.invalidator());
+        let standing = Standing::default();
         let observation = Observation {
             docker: docker.clone(),
             specs: specs.clone(),
@@ -498,7 +495,6 @@ impl ContainerRuntime {
             recovery: IngressRecovery::default(),
             collector: settings.collector.clone(),
             departure: lifecycle::Departure::default(),
-            list_cache,
         };
         Self {
             images,

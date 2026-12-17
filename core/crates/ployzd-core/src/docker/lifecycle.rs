@@ -31,7 +31,6 @@ use super::{
     doors::Door,
     error::{Status, classify, docker_error},
     inspect::{self, Inspected, inspect},
-    list_cache::ListCache,
     malformed_container,
     recovery::IngressRecovery,
     spec_store::CreationSlot,
@@ -210,13 +209,9 @@ pub struct Lifecycle {
     /// Set when a Leave begins removing every managed Container, and cleared only when
     /// that Leave fails, so a committed Leave keeps it set.
     pub(super) departure: Departure,
-    pub(super) list_cache: ListCache,
 }
 
 impl Lifecycle {
-    pub(super) fn invalidate_list_cache(&self) {
-        self.list_cache.invalidate();
-    }
     /// Whether a Leave is removing every managed Container here, or has committed. A
     /// Container call that overlapped it met the Leave's stops.
     #[must_use]
@@ -409,7 +404,6 @@ impl Lifecycle {
         run: &ployz_core::ContainerRun,
     ) -> Result<(), Error> {
         self.specs.set_stopped(container_id, run).await?;
-        self.invalidate_list_cache();
         Ok(())
     }
 
@@ -419,13 +413,11 @@ impl Lifecycle {
         service: &ployz_core::QualifiedService,
     ) -> Result<Vec<super::Handoff>, Error> {
         let handoffs = self.specs.refuse_run(run, service).await?;
-        self.invalidate_list_cache();
         Ok(handoffs)
     }
 
     pub async fn release_handoff(&self, container_id: &ContainerId) -> Result<(), Error> {
         self.specs.release_handoff(container_id).await?;
-        self.invalidate_list_cache();
         Ok(())
     }
 
@@ -435,7 +427,6 @@ impl Lifecycle {
         run: &ployz_core::DeploymentLogId,
     ) -> Result<(), Error> {
         self.specs.end_handoff(container_id, run).await?;
-        self.invalidate_list_cache();
         Ok(())
     }
 
@@ -457,19 +448,9 @@ impl Lifecycle {
     pub(super) async fn forget(&self, container_id: &ContainerId) {
         self.observation.forget(container_id);
         self.recovery.forget(container_id).await;
-        self.invalidate_list_cache();
     }
 
     pub async fn list_managed(
-        &self,
-        machine_id: &MachineId,
-    ) -> Result<Vec<ContainerObservation>, Error> {
-        self.list_cache
-            .get_or_fetch(*machine_id, || self.fetch_managed(machine_id))
-            .await
-    }
-
-    async fn fetch_managed(
         &self,
         machine_id: &MachineId,
     ) -> Result<Vec<ContainerObservation>, Error> {
@@ -948,10 +929,8 @@ impl Lifecycle {
             .await
         {
             self.remove_if_present(&container_id).await?;
-            self.invalidate_list_cache();
             return Err(error.into());
         }
-        self.invalidate_list_cache();
         Ok(ContainerCreated {
             container_id,
             display_name,
@@ -1096,7 +1075,6 @@ impl Lifecycle {
             return Ok(false);
         }
         self.remove_if_present(container_id).await?;
-        self.invalidate_list_cache();
         Ok(true)
     }
 
@@ -1317,7 +1295,6 @@ impl Lifecycle {
             started => started,
         };
         drop(_changing);
-        self.invalidate_list_cache();
         result
     }
 
@@ -1407,7 +1384,6 @@ impl Lifecycle {
         )
         .await;
         drop(changing);
-        self.invalidate_list_cache();
         if let Err(bollard::errors::Error::RequestTimeoutError) = result {
             return Err(Error::StopUnanswered.into());
         }
@@ -2642,6 +2618,36 @@ mod tests {
                 "a {status} Container keyed {key:?} without its spec"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_listing_reads_how_docker_has_the_container_now() {
+        let (runtime, fake, _) =
+            crate::docker::test_support::runtime_with_running_container().await;
+        let machine = MachineId::random();
+        let runtime_now = || async {
+            let [observed] = runtime
+                .lifecycle()
+                .list_managed(&machine)
+                .await
+                .unwrap()
+                .try_into()
+                .unwrap();
+            observed.runtime.clone()
+        };
+        assert!(matches!(
+            runtime_now().await,
+            ployz_core::ContainerRuntimeObservation::Running { .. }
+        ));
+
+        // The Container exits with no event delivered, as across an events reconnect.
+        fake.existing_container.lock().unwrap().as_mut().unwrap()["State"] =
+            serde_json::json!({"Status": "exited", "Running": false, "ExitCode": 1});
+
+        assert_eq!(
+            runtime_now().await,
+            ployz_core::ContainerRuntimeObservation::Exited { code: 1 }
+        );
     }
 
     #[tokio::test]
