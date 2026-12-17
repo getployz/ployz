@@ -81,7 +81,16 @@
 //!   (`create_container`) checks placement and ensures the Volume with no plain-mount
 //!   admission; and the start of a stopped kept Container mounts only a writable root
 //!   (`VolumeStorage::mountpoint`). No Deploy step reads a floor;
-//! - `ployzd` restarting between any floor write and the plugin step after it.
+//! - `ployzd` restarting between any floor write and the plugin step after it;
+//! - every promote of a slot passing the plugin's handoff gate
+//!   (`ployz_decide::volume_handoff::promote_gate`): a slot whose cut or departure mark names
+//!   its newest point and that never handed it away promotes on its own word; a pulled slot
+//!   asks the Machine it pulled from, which answers with `volume_handoff::handoff` and
+//!   records the recipient before it answers. A source away answers nothing, an answer may
+//!   be lost after the source recorded it, and a restart may land mid-ask. So a Restore in
+//!   place of a pulled copy waits for its source, and a Machine Cloud forgot never comes
+//!   back writable beside a restored copy: `never two Writers` holds with no exemption.
+//!   `Scenario::Handoff` races two recipients and the source's own resume for one point.
 //!
 //! The whole product is millions of states, so each `Scenario` checks one bounded
 //! slice of it.
@@ -106,11 +115,14 @@
 use std::{net::Ipv6Addr, num::NonZeroU64};
 
 use ployz_core::{
-    ContainerId, CopyPlan, CopyRefusal, CopyTransition, Drain, ExpectedCopy, ManagementAddress,
-    ProvisionedVolumeMaximumBytes, SlotId, SlotRole, Snapshot, SnapshotGuid, Start, VolumeCopy,
-    VolumeGen, WantedCopy, WriterEpoch,
+    ContainerId, CopyPlan, CopyRefusal, CopyTransition, Drain, ExpectedCopy, MachineId,
+    ManagementAddress, ProvisionedVolumeMaximumBytes, SlotId, SlotRole, Snapshot, SnapshotGuid,
+    Start, VolumeCopy, VolumeGen, WantedCopy, WriterEpoch,
 };
 use ployz_decide::volume_floor;
+use ployz_decide::volume_handoff::{
+    Handed, HandoffAnswer, HandoffFacts, HandoffRefusal, PromoteGate, handoff, promote_gate,
+};
 use ployz_decide::volume_size::{Refused, SizeFacts, SizePlan, size_plan};
 use stateright::{Checker, Model, Property};
 
@@ -304,6 +316,15 @@ struct Host {
     /// The plugin marked the slot written here, as a cut or a promote does, without
     /// changing its snapshot (`Mark`).
     marked: bool,
+    /// The point a cut's or a departure's mark names (`ployz:cut`, `ployz:departed`). A
+    /// pull leaves it, as a receive that stops before `clear_provenance` does, so only a
+    /// mark naming the slot's newest point makes the slot this Machine's own.
+    own: Option<Snap>,
+    /// `ployz:pulled-from`: the Machine the slot's last completed pull came from.
+    from: Option<Machine>,
+    /// `ployz:handed`: the point this Machine gave away and the Machine it went to. A pull
+    /// leaves it too, so only a mark naming the slot's newest point binds.
+    handed: Option<(Snap, Machine)>,
 }
 
 impl Host {
@@ -444,6 +465,16 @@ enum Progress {
     /// copy and its view next.
     PrepareRead {
         forgot: bool,
+    },
+    /// The plugin's promote of a pulled slot at `at` asks `from` for it, holding its lock
+    /// (`volume_handoff::promote_gate`); `from` answers in a step of its own.
+    Asking {
+        from: Machine,
+        at: Snap,
+    },
+    /// `from` recorded the handoff and answered; the answer may still be lost on the way.
+    Granted {
+        at: Snap,
     },
     Replied(Reply),
     /// The daemon restarted under it; no reply comes.
@@ -729,6 +760,8 @@ enum Stage {
     Move,
     /// The orphan sweep has run or holds the row.
     Sweep,
+    /// The promotes `Scenario::Handoff` races are sent; no run follows.
+    Claims,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -802,6 +835,21 @@ struct State {
     /// A mirror rm destroyed a slot other than the one its person confirmed, as they saw
     /// it: replaced since, or written there since.
     unconfirmed: bool,
+    /// Handoff answers that may still be lost on the way back after their source recorded
+    /// them.
+    losses: u8,
+    /// A source answered a retry from the Machine it had already handed its point to.
+    regranted: bool,
+    /// A source refused a point it had handed to another Machine.
+    competing: bool,
+    /// A Machine refused to promote its own point, which it had handed away.
+    resume_refused: bool,
+    /// A promote's source did not answer, and the slot stayed a Mirror.
+    silent: bool,
+    /// A promote's source refused because it holds a root.
+    writer_refused: bool,
+    /// `Scenario::Handoff`'s return was sent.
+    returned: bool,
 }
 
 /// The entry of a per-Machine array for `machine`.
@@ -895,6 +943,8 @@ impl State {
             | Progress::StartRun
             | Progress::Destroying
             | Progress::PrepareRead { .. }
+            | Progress::Asking { .. }
+            | Progress::Granted { .. }
             | Progress::Lost => None,
         }
     }
@@ -939,6 +989,19 @@ impl State {
                 )
             });
         point == Snap::Departure || skipped
+    }
+
+    fn note_refused(&mut self, refused: HandoffRefusal) {
+        match refused {
+            HandoffRefusal::HandedTo(_) => self.resume_refused = true,
+            HandoffRefusal::Writer => self.writer_refused = true,
+            HandoffRefusal::Busy
+            | HandoffRefusal::Foreign
+            | HandoffRefusal::NoCopy
+            | HandoffRefusal::Moved
+            | HandoffRefusal::NotOwn
+            | HandoffRefusal::NoSource => {}
+        }
     }
 
     fn note_restored(&mut self) {
@@ -1226,6 +1289,22 @@ struct Broken {
     /// when the slot's newest is a departure's `dep-` snapshot, as 161c95ffc2's
     /// `planFromCopies` did, so a cut's final a Restore skipped gets the pull.
     dep_prefix_only: bool,
+    /// Every promote goes on Cloud's word, as a daemon from before the handoff did: a
+    /// pulled slot asks no source, and no source refuses a resume.
+    promote_without_handoff: bool,
+    /// A Machine promotes its own point even after handing it away.
+    resume_after_handed: bool,
+    /// A source hands its point while it holds a root, as if its root were the slot.
+    grant_while_writing: bool,
+    /// A source hands its point to any Machine that asks, as if it had handed it to none.
+    grant_to_anyone: bool,
+    /// A source that does not answer counts as having handed its point.
+    silence_grants: bool,
+    /// A cut or departure mark counts as own whatever point it names, as a bare `on` would.
+    own_any_point: bool,
+    /// A slot the plugin reports `written_here` counts as own: the missing pull mark of a
+    /// receive that stopped before it reads as this Machine's writes.
+    own_from_written_here: bool,
 }
 
 /// Which side runs a release from before `ployz.volume.keep-written.v1`.
@@ -1236,7 +1315,8 @@ enum Skew {
     /// Cloud sends a bare Forget for every run and plans without the capability.
     OldCloud,
     /// No Machine advertises the capability: each reports no slot `written_here`, ignores
-    /// `discard`, and its pull replaces a copy it can't send an incremental onto.
+    /// `discard`, and its pull replaces a copy it can't send an incremental onto. Such a
+    /// daemon also predates the handoff, so it promotes on Cloud's word.
     OldDaemon,
 }
 
@@ -1260,11 +1340,17 @@ enum Scenario {
     /// Restore from the copy left, the forgotten Machine departing and joining again, a
     /// `volume mirror` onto its parked copy, and one Deploy at any moment the row is free.
     Restore,
+    /// On A, B and C: A's cut parked its point, B and C each pulled it from A, and three
+    /// promotes race for it: B's (a Move's start, sent twice), C's (an operator colliding
+    /// with it) and A's own (a late Release back). Any answer may be lost after A recorded
+    /// it, a restart may land mid-ask, A may be away, and once a Writer runs, a return pulls
+    /// its next point onto A and asks to promote A there.
+    Handoff,
 }
 
 impl Scenario {
     const fn three(self) -> bool {
-        matches!(self, Self::TwoMoves | Self::Restore)
+        matches!(self, Self::TwoMoves | Self::Restore | Self::Handoff)
     }
 }
 
@@ -1321,6 +1407,7 @@ impl Scenario {
             Self::TwoMoves | Self::Restore => {
                 vec![start(Grow, true, None), start(Grow, false, None)]
             }
+            Self::Handoff => vec![start(Grow, true, None)],
         }
     }
 }
@@ -1339,8 +1426,14 @@ struct VolumeRuns {
     crashes: u8,
     /// The Machines may begin refusing created starts at any moment after the resize.
     enforce: bool,
-    /// `never two Writers` leaves out the copy an offline Restore displaced.
+    /// `never two Writers` leaves out the copy an offline Restore displaced: bet 6's old
+    /// window, which only promotes on Cloud's word open (`Broken::promote_without_handoff`,
+    /// or daemons from before the handoff under `Skew::OldDaemon`).
     exempt: bool,
+    /// Handoff answers a source records and that may then be lost on the way back. The
+    /// three-Machine slices lose one; two Machines lose none by default, as
+    /// `a_lost_handoff_answer_fails_its_release` shows why.
+    losses: u8,
     /// On three Machines: Deploys Cloud may start, and stretches a Machine may be away.
     deploys: u8,
     aways: u8,
@@ -1359,7 +1452,8 @@ impl Default for VolumeRuns {
             resends: 1,
             crashes: 1,
             enforce: false,
-            exempt: true,
+            exempt: false,
+            losses: 0,
             deploys: 1,
             aways: 1,
             ends: 1,
@@ -1377,6 +1471,10 @@ enum Action {
     Lagging(usize),
     /// The daemon restarts during request `n`, losing every request on its Machine.
     Crash(usize),
+    /// The handoff answer request `n` waits on is lost after its source recorded it.
+    Lose(usize),
+    /// `Scenario::Handoff`'s return onto A from the Writer the race made.
+    Return,
     /// Move `k`'s next step, its resend, and Cloud ending its row.
     Move(usize),
     MoveResend(usize),
@@ -1438,6 +1536,34 @@ fn snapshot(snap: Snap) -> Snapshot {
         name: name.parse().expect("a valid snapshot name"),
         guid: SnapshotGuid::new(guid),
         created_unix_seconds: 1,
+    }
+}
+
+fn address(machine: Machine) -> ManagementAddress {
+    ManagementAddress(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, machine as u16))
+}
+
+fn machine_at(address: ManagementAddress) -> Machine {
+    let [.., last] = address.0.segments();
+    Machine::ALL
+        .into_iter()
+        .find(|machine| *machine as u16 == last)
+        .expect("a modelled address")
+}
+
+fn machine_id(machine: Machine) -> MachineId {
+    let byte = match machine {
+        Machine::A => "a",
+        Machine::B => "b",
+        Machine::C => "c",
+    };
+    MachineId::parse(byte.repeat(32)).expect("a valid Machine ID")
+}
+
+fn handed_mark((at, to): (Snap, Machine)) -> Handed {
+    Handed {
+        at: snapshot(at).guid,
+        to: machine_id(to),
     }
 }
 
@@ -1519,9 +1645,7 @@ fn wanted(want: Want, broken: Broken) -> WantedCopy {
             }),
         },
         Want::Mirror { from, target } => WantedCopy::Mirror {
-            from: from.map(|machine| {
-                ManagementAddress(Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, machine as u16))
-            }),
+            from: from.map(address),
             target: snapshot(target).name,
             drain: Drain::NONE,
             holder: None,
@@ -1625,6 +1749,124 @@ impl VolumeRuns {
         Want::Forget { said }
     }
 
+    /// Whether promotes pass the handoff: daemons from before it promote on Cloud's word.
+    fn handoff(&self) -> bool {
+        !self.broken.promote_without_handoff && self.skew != Skew::OldDaemon
+    }
+
+    /// The plugin's `own`: a cut or departure mark naming the slot's newest point.
+    fn own(&self, host: &Host) -> bool {
+        let named = host
+            .own
+            .is_some_and(|own| self.broken.own_any_point || host.copy.newest() == Some(own));
+        let unpulled = self.broken.own_from_written_here
+            && self.reports_written()
+            && (host.marked || host.copy.newest() == Some(Snap::Departure));
+        matches!(host.copy, Held::Slot { .. }) && (named || unpulled)
+    }
+
+    /// `promote_gate` for `to`'s slot, as the plugin reads its marks under its lock.
+    fn gate(&self, state: &State, to: Machine) -> PromoteGate {
+        if !self.handoff() {
+            return PromoteGate::Own;
+        }
+        let host = state.host(to);
+        let at = host.copy.newest().expect("a promote finds its point");
+        let handed = host
+            .handed
+            .filter(|_| !self.broken.resume_after_handed)
+            .map(handed_mark);
+        promote_gate(
+            snapshot(at).guid,
+            self.own(host),
+            handed.as_ref(),
+            host.from.map(address),
+        )
+    }
+
+    /// The source's copy under its plugin lock, as `handoff` reads it.
+    fn facts(&self, source: &Host) -> HandoffFacts {
+        let writing = matches!(source.copy, Held::Root { .. });
+        let as_slot = writing && self.broken.grant_while_writing;
+        HandoffFacts {
+            root: writing && !as_slot,
+            receiving: false,
+            foreign: false,
+            newest: match source.copy {
+                Held::Slot { newest } => newest.map(|at| snapshot(at).guid),
+                Held::Root { newest, .. } if as_slot => newest.map(|at| snapshot(at).guid),
+                Held::Root { .. } | Held::None => None,
+            },
+            own: as_slot || self.own(source),
+            handed: source
+                .handed
+                .filter(|_| !self.broken.grant_to_anyone)
+                .map(handed_mark),
+        }
+    }
+
+    /// `from` answers request `index`'s ask for `at`: it records the handoff before it
+    /// answers. A source that is not here answers nothing, and the plugin's patience runs
+    /// out: the slot stays a Mirror.
+    fn ask(&self, state: &mut State, index: usize, from: Machine, at: Snap) {
+        let to = state.request(index).to;
+        if !state.host(from).here() {
+            if self.broken.silence_grants {
+                return self.promote(state, index);
+            }
+            state.silent = true;
+            return state.reply(index, Reply::Refused(Refusal::NoTransition));
+        }
+        let facts = self.facts(state.host(from));
+        match handoff(&facts, snapshot(at).guid, machine_id(to)) {
+            HandoffAnswer::Record(_) => {
+                state.host_mut(from).handed = Some((at, to));
+                state.set_progress(index, Progress::Granted { at });
+            }
+            HandoffAnswer::Granted => {
+                state.regranted = true;
+                state.set_progress(index, Progress::Granted { at });
+            }
+            HandoffAnswer::Refuse(refused) => {
+                match refused {
+                    HandoffRefusal::HandedTo(_) => state.competing = true,
+                    HandoffRefusal::Writer => state.writer_refused = true,
+                    HandoffRefusal::Busy
+                    | HandoffRefusal::Foreign
+                    | HandoffRefusal::NoCopy
+                    | HandoffRefusal::Moved
+                    | HandoffRefusal::NotOwn
+                    | HandoffRefusal::NoSource => {}
+                }
+                state.reply(index, Reply::Refused(Refusal::NoTransition));
+            }
+        }
+    }
+
+    /// `copy_writer`'s slot branch past its gate: `promote_slot`, the rename, then the start.
+    fn promote(&self, state: &mut State, index: usize) {
+        let request = state.request(index);
+        let to = request.to;
+        let Want::Writer { epoch, start, .. } = request.want else {
+            unreachable!("only a Writer want promotes")
+        };
+        let host = state.host_mut(to);
+        host.copy = Held::Root {
+            readonly: false,
+            epoch,
+            newest: host.copy.newest(),
+        };
+        host.own = None;
+        host.handed = None;
+        if request.lane == Lane::Restore {
+            state.note_restored();
+        }
+        match start {
+            Some(_) => state.set_progress(index, Progress::StartAdmit),
+            None => state.reply(index, Reply::Copy(state.host(to).copy)),
+        }
+    }
+
     /// `FloorTurn::admit`, through `ployz_decide::volume_floor::admit`. Without floors a
     /// refused gen passes and leaves the floor.
     fn admit(&self, host: &mut Host, r#gen: u8) -> bool {
@@ -1655,7 +1897,9 @@ impl VolumeRuns {
             | Progress::CutDrain
             | Progress::StartRun
             | Progress::Destroying
-            | Progress::PrepareRead { .. } => true,
+            | Progress::PrepareRead { .. }
+            | Progress::Asking { .. }
+            | Progress::Granted { .. } => true,
             Progress::Admitted => host.switch.is_none(),
             Progress::CutStop | Progress::CutFlip | Progress::StartAdmit => host.turn.is_none(),
             Progress::Replied(_) | Progress::Lost => false,
@@ -1766,6 +2010,7 @@ impl VolumeRuns {
                 host.copy = Held::Slot {
                     newest: Some(cut_target(request)),
                 };
+                host.own = Some(cut_target(request));
                 let copy = host.copy;
                 state.reply(index, Reply::Copy(copy));
             }
@@ -1791,6 +2036,15 @@ impl VolumeRuns {
                 state.reply(index, reply);
             }
             Progress::Destroying => self.destroy(state, index),
+            Progress::Asking { from, at } => self.ask(state, index, from, at),
+            Progress::Granted { at } => {
+                // The slot is read again under the same lock: only the point handed goes.
+                if state.host(to).copy == (Held::Slot { newest: Some(at) }) {
+                    self.promote(state, index);
+                } else {
+                    state.reply(index, Reply::Refused(Refusal::NoTransition));
+                }
+            }
             Progress::Replied(_) | Progress::Lost => {}
         }
     }
@@ -1992,18 +2246,22 @@ impl VolumeRuns {
                 };
                 state.set_progress(index, next);
             }
-            (CopyTransition::MirrorToWriter, Want::Writer { epoch, start, .. }) => {
-                state.host_mut(to).copy = Held::Root {
-                    readonly: false,
-                    epoch,
-                    newest: host.copy.newest(),
-                };
-                if request.lane == Lane::Restore {
-                    state.note_restored();
-                }
-                match start {
-                    Some(_) => state.set_progress(index, Progress::StartAdmit),
-                    None => state.reply(index, Reply::Copy(state.host(to).copy)),
+            (CopyTransition::MirrorToWriter, Want::Writer { at, .. }) => {
+                match self.gate(state, to) {
+                    PromoteGate::Own => self.promote(state, index),
+                    PromoteGate::Ask { from } => {
+                        state.set_progress(
+                            index,
+                            Progress::Asking {
+                                from: machine_at(from),
+                                at,
+                            },
+                        );
+                    }
+                    PromoteGate::Refuse(refused) => {
+                        state.note_refused(refused);
+                        state.reply(index, Reply::Refused(Refusal::NoTransition));
+                    }
                 }
             }
             (CopyTransition::WriterToWriter, Want::Writer { epoch, start, .. }) => {
@@ -2100,7 +2358,9 @@ impl VolumeRuns {
                 let copy = Held::Slot {
                     newest: Some(target),
                 };
-                state.host_mut(to).copy = copy;
+                let host = state.host_mut(to);
+                host.copy = copy;
+                host.from = Some(from);
                 state.reply(index, Reply::Copy(copy));
             }
             (transition, want) => unreachable!("the planner paired {transition:?} with {want:?}"),
@@ -2149,8 +2409,12 @@ impl VolumeRuns {
         {
             state.lost_written = true;
         }
-        state.host_mut(to).forgotten = true;
-        state.host_mut(to).copy = Held::None;
+        let host = state.host_mut(to);
+        host.forgotten = true;
+        host.copy = Held::None;
+        host.own = None;
+        host.from = None;
+        host.handed = None;
         state.reply(index, Reply::Copy(Held::None));
     }
 
@@ -2177,7 +2441,9 @@ impl VolumeRuns {
             | Progress::CutDrain
             | Progress::CutStop
             | Progress::StartAdmit
-            | Progress::StartRun => self.scenario.three(),
+            | Progress::StartRun
+            | Progress::Asking { .. }
+            | Progress::Granted { .. } => self.scenario.three(),
             Progress::Sent
             | Progress::Destroying
             | Progress::PrepareRead { .. }
@@ -2237,7 +2503,9 @@ fn state_in_flight(progress: Progress) -> bool {
         | Progress::StartAdmit
         | Progress::StartRun
         | Progress::Destroying
-        | Progress::PrepareRead { .. } => true,
+        | Progress::PrepareRead { .. }
+        | Progress::Asking { .. }
+        | Progress::Granted { .. } => true,
         Progress::Replied(_) | Progress::Lost => false,
     }
 }
@@ -3427,7 +3695,9 @@ impl VolumeRuns {
                     Stage::Mirror => (Onto::Sync, Stage::Sync),
                     Stage::Sync => (Onto::Move, Stage::Move),
                     Stage::Move => (Onto::Sweep, Stage::Sweep),
-                    Stage::Start | Stage::First | Stage::Drop | Stage::Sweep => return None,
+                    Stage::Start | Stage::First | Stage::Drop | Stage::Sweep | Stage::Claims => {
+                        return None;
+                    }
                 };
                 next.stage = stage;
                 next.mirror = None;
@@ -3540,7 +3810,9 @@ fn resendable<S>(state: &State, driver: Driver<S>) -> bool {
         | Progress::StartAdmit
         | Progress::StartRun
         | Progress::Destroying
-        | Progress::PrepareRead { .. } => driver.resends > 0,
+        | Progress::PrepareRead { .. }
+        | Progress::Asking { .. }
+        | Progress::Granted { .. } => driver.resends > 0,
     }
 }
 
@@ -3582,6 +3854,9 @@ impl VolumeRuns {
             member,
             slot: 0,
             marked: false,
+            own: None,
+            from: None,
+            handed: None,
         }
     }
 
@@ -3622,7 +3897,8 @@ impl VolumeRuns {
                         Scenario::ResizeThenMove
                         | Scenario::LateResize
                         | Scenario::TwoMoves
-                        | Scenario::Restore => 0,
+                        | Scenario::Restore
+                        | Scenario::Handoff => 0,
                     },
                     busy: 1,
                 },
@@ -3666,7 +3942,17 @@ impl VolumeRuns {
             unapproved_start: false,
             lost_written: false,
             unconfirmed: false,
+            losses: self.losses,
+            regranted: false,
+            competing: false,
+            resume_refused: false,
+            silent: false,
+            writer_refused: false,
+            returned: false,
         };
+        if start.b_held {
+            state.host_mut(Machine::B).from = Some(Machine::A);
+        }
         if three {
             // No resize on three Machines: the size never changes. A Deploy may come before
             // the first Move.
@@ -3676,8 +3962,120 @@ impl VolumeRuns {
             state.run_mut(0).row = Row::Queued;
             state.run_mut(0).driver.step = MoveStep::Over;
         }
+        if self.scenario == Scenario::Handoff {
+            Self::claims(&mut state);
+        }
         state.note_emptied();
         state
+    }
+
+    /// `Scenario::Handoff`'s start: A's cut parked `Final`, B and C pulled it from A, and
+    /// the three promotes are on the wire.
+    fn claims(state: &mut State) {
+        let parked = Held::Slot {
+            newest: Some(Snap::Final),
+        };
+        let size = state.size;
+        for machine in Machine::ALL {
+            let host = state.host_mut(machine);
+            *host = Self::host_at(parked, Holder::Absent, size, true);
+            if machine == Machine::A {
+                host.holder = Holder::Stopped;
+                host.own = Some(Snap::Final);
+                host.floor = FIRST_MOVE.r#gen;
+            } else {
+                host.from = Some(Machine::A);
+            }
+        }
+        state.deploys = 0;
+        state.stage = Stage::Claims;
+        let claims = [
+            (Lane::Move, FIRST_MOVE.r#gen, Machine::B, FIRST_MOVE.epoch),
+            (Lane::Move, FIRST_MOVE.r#gen, Machine::B, FIRST_MOVE.epoch),
+            (
+                Lane::Mirror,
+                FIRST_MOVE.r#gen,
+                Machine::C,
+                FIRST_MOVE.release_epoch(),
+            ),
+            (
+                Lane::Release,
+                FIRST_MOVE.release_gen(),
+                Machine::A,
+                FIRST_MOVE.release_epoch(),
+            ),
+        ];
+        for (lane, r#gen, to, epoch) in claims {
+            state.send(
+                lane,
+                r#gen,
+                to,
+                Expect::Mirror {
+                    newest: Snap::Final,
+                },
+                Want::Writer {
+                    at: Snap::Final,
+                    epoch,
+                    start: None,
+                },
+            );
+        }
+    }
+
+    /// The Writer `Scenario::Handoff`'s race made, if any, that a return can pull from.
+    fn returns_from(state: &State) -> Option<Machine> {
+        if state.returned
+            || state.host(Machine::A).copy
+                != (Held::Slot {
+                    newest: Some(Snap::Final),
+                })
+        {
+            return None;
+        }
+        [Machine::B, Machine::C]
+            .into_iter()
+            .find(|machine| state.host(*machine).copy.is_writer())
+    }
+
+    /// The return: the Writer snapshots `Warm2`, A pulls it onto its slot, and A is asked to
+    /// become the Writer there.
+    fn send_return(state: &mut State, writer: Machine) {
+        state.returned = true;
+        if let Held::Root {
+            readonly, epoch, ..
+        } = state.host(writer).copy
+        {
+            state.host_mut(writer).copy = Held::Root {
+                readonly,
+                epoch,
+                newest: Some(Snap::Warm2),
+            };
+        }
+        state.send(
+            Lane::Mirror,
+            MIRROR_GEN,
+            Machine::A,
+            Expect::Mirror {
+                newest: Snap::Final,
+            },
+            Want::Mirror {
+                from: Some(writer),
+                target: Snap::Warm2,
+            },
+        );
+        state.send(
+            Lane::Mirror,
+            MIRROR_GEN,
+            Machine::A,
+            Expect::Mirror {
+                newest: Snap::Warm2,
+            },
+            Want::Writer {
+                at: Snap::Warm2,
+                epoch: RESTORE_EPOCH,
+                start: None,
+            },
+        );
     }
 }
 
@@ -3710,6 +4108,9 @@ impl Model for VolumeRuns {
             if self.crashes_at(state, index) {
                 actions.push(Action::Crash(index));
             }
+            if state.losses > 0 && matches!(request.progress, Progress::Granted { .. }) {
+                actions.push(Action::Lose(index));
+            }
         }
         let resize = state.resize;
         if resize.driver.step != ResizeStep::Over {
@@ -3722,7 +4123,10 @@ impl Model for VolumeRuns {
             }
             let ends = match self.scenario {
                 Scenario::Resize => true,
-                Scenario::ResizeThenMove | Scenario::TwoMoves | Scenario::Restore => false,
+                Scenario::ResizeThenMove
+                | Scenario::TwoMoves
+                | Scenario::Restore
+                | Scenario::Handoff => false,
                 Scenario::LateResize => {
                     resize.driver.waiting.is_some()
                         && state.replied(resize.driver.waiting).is_none()
@@ -3842,6 +4246,20 @@ impl Model for VolumeRuns {
                 actions.push(Action::EndDeploy);
             }
         }
+        if self.scenario == Scenario::Handoff {
+            if Self::returns_from(state).is_some() {
+                actions.push(Action::Return);
+            }
+            for machine in Machine::ALL {
+                let host = state.host(machine);
+                if !host.marked
+                    && self.reports_written()
+                    && matches!(host.copy, Held::Slot { newest: Some(_) })
+                {
+                    actions.push(Action::Mark(machine));
+                }
+            }
+        }
         if self.next_run(state).is_some() {
             actions.push(Action::Next);
         }
@@ -3901,6 +4319,14 @@ impl Model for VolumeRuns {
                 state.reply(index, reply);
             }
             Action::Crash(index) => Self::crash(&mut state, index),
+            Action::Lose(index) => {
+                state.losses -= 1;
+                state.reply(index, Reply::Refused(Refusal::NoTransition));
+            }
+            Action::Return => {
+                let writer = Self::returns_from(&state)?;
+                Self::send_return(&mut state, writer);
+            }
             Action::Move(k) => self.move_step(&mut state, k),
             Action::MoveResend(k) => {
                 let mut driver = state.run_mut(k).driver;
@@ -3984,6 +4410,7 @@ impl Model for VolumeRuns {
                     host.copy = Held::Slot {
                         newest: Some(Snap::Departure),
                     };
+                    host.own = Some(Snap::Departure);
                 }
                 host.holder = Holder::Absent;
                 host.presence = Presence::Departed;
@@ -4345,9 +4772,10 @@ impl VolumeRuns {
             }
             Scenario::Restore => {
                 let mut reached = move_ends();
-                reached.extend(restore_ends(self.skew));
+                reached.extend(restore_ends(self));
                 reached
             }
+            Scenario::Handoff => handoff_ends(),
         }
     }
 }
@@ -4436,7 +4864,46 @@ fn holds_departed(state: &State) -> bool {
         .any(|machine| state.host(*machine).copy.newest() == Some(Snap::Departure))
 }
 
-fn restore_ends(skew: Skew) -> Vec<Property<VolumeRuns>> {
+/// What the race for one parked point must reach.
+fn handoff_ends() -> Vec<Property<VolumeRuns>> {
+    vec![
+        Property::sometimes("B writes on A's handoff", |_, state: &State| {
+            state.host(Machine::B).copy.is_writer()
+        }),
+        Property::sometimes("C, colliding, writes on A's handoff", |_, state: &State| {
+            state.host(Machine::C).copy.is_writer()
+        }),
+        Property::sometimes(
+            "A resumes its own point before handing it",
+            |_, state: &State| state.host(Machine::A).copy.is_writer(),
+        ),
+        Property::sometimes(
+            "A refuses a point it handed to another Machine",
+            |_, state: &State| state.competing,
+        ),
+        Property::sometimes(
+            "an answer lost after A recorded it is granted again on the retry",
+            |model: &VolumeRuns, state: &State| state.regranted && state.losses < model.losses,
+        ),
+        Property::sometimes(
+            "A refuses to resume a point it handed away",
+            |_, state: &State| state.resume_refused,
+        ),
+        Property::sometimes(
+            "a promote whose source is away keeps its slot",
+            |_, state: &State| state.silent,
+        ),
+        Property::sometimes(
+            "a return lands the Writer's next point on A, and the Writer refuses to hand it",
+            |_, state: &State| {
+                state.writer_refused && state.host(Machine::A).copy.newest() == Some(Snap::Warm2)
+            },
+        ),
+    ]
+}
+
+fn restore_ends(model: &VolumeRuns) -> Vec<Property<VolumeRuns>> {
+    let skew = model.skew;
     let mut ends = vec![
         Property::sometimes(
             "a Restore promotes the copy left once Cloud forgot the Writer",
@@ -4445,16 +4912,6 @@ fn restore_ends(skew: Skew) -> Vec<Property<VolumeRuns>> {
                     && state
                         .restore
                         .is_some_and(|restore| restore.row == Row::Done)
-            },
-        ),
-        Property::sometimes(
-            "the forgotten old copy comes back writable beside the restored Writer",
-            |_, state: &State| {
-                state.restored
-                    && Machine::ALL.iter().any(|machine| {
-                        let host = state.host(*machine);
-                        !host.member && host.here() && host.copy.is_writer()
-                    })
             },
         ),
         Property::sometimes(
@@ -4470,6 +4927,34 @@ fn restore_ends(skew: Skew) -> Vec<Property<VolumeRuns>> {
             },
         ),
     ];
+    if model.handoff() {
+        // No promote goes on Cloud's word, so no Machine Cloud forgot comes back writable
+        // beside a restored copy, and no departure parks writes beside a Writer.
+        ends.push(Property::sometimes(
+            "a Restore of a pulled copy whose source is away keeps it a Mirror",
+            |_, state: &State| state.silent && state.restore.is_some(),
+        ));
+        ends.push(Property::sometimes(
+            "a Restore of a point handed away is refused",
+            |_, state: &State| {
+                state.resume_refused
+                    && state
+                        .restore
+                        .is_some_and(|restore| restore.row == Row::Failed)
+            },
+        ));
+        return ends;
+    }
+    ends.extend([Property::sometimes(
+        "the forgotten old copy comes back writable beside the restored Writer",
+        |_, state: &State| {
+            state.restored
+                && Machine::ALL.iter().any(|machine| {
+                    let host = state.host(*machine);
+                    !host.member && host.here() && host.copy.is_writer()
+                })
+        },
+    )]);
     ends.push(Property::sometimes(
         "the orphan sweep keeps the old copy a departed Machine brought back",
         |_, state: &State| {
@@ -4704,14 +5189,38 @@ mod tests {
         );
     }
 
+    /// The handoff alone also keeps one Writer here: a late promote of B asks A, and A
+    /// either resumed first or handed `Final` away. With it out too, the floors and the
+    /// owner checks are what is left.
     #[test]
     fn floors_and_owner_checks_keep_one_writer() {
         let broken = Broken {
             floors: true,
             owner_checks: true,
+            promote_without_handoff: true,
             ..Broken::default()
         };
         breaks(broken, &[NEVER_TWO_WRITERS, ONE_SERVICE, DONE_HOLDS]);
+    }
+
+    /// A forward Release resends B's start. The resent copy asks A, A records the handoff,
+    /// and the answer is lost on the way back: the plugin refuses `NoTransition`, which the
+    /// Release reads as final and fails, though the first copy then promotes B. One Writer
+    /// still, but a run reported failed that took the Volume. Cloud has to read a lost or
+    /// silent handoff as retryable before two-Machine runs may lose answers.
+    #[test]
+    fn a_lost_handoff_answer_fails_its_release() {
+        let checker = discoveries(
+            VolumeRuns {
+                losses: 1,
+                direction: Some(Direction::Grow),
+                b_held: Some(true),
+                ..VolumeRuns::default()
+            },
+            &[RELEASE_WINS],
+        );
+        let path = checker.assert_any_discovery(RELEASE_WINS);
+        println!("{RELEASE_WINS} breaks on a lost handoff answer:\n{path}");
     }
 
     #[test]
@@ -4863,6 +5372,7 @@ mod tests {
         VolumeRuns {
             scenario,
             resends: 0,
+            losses: 1,
             ..VolumeRuns::default()
         }
     }
@@ -4879,6 +5389,7 @@ mod tests {
                 ..three(Scenario::TwoMoves)
             },
             three(Scenario::Restore),
+            three(Scenario::Handoff),
         ] {
             let checker = check(model);
             println!(
@@ -4948,7 +5459,8 @@ mod tests {
     /// A Release that ends while its promote of A's slot is on the wire leaves A a slot
     /// that may still become the Writer. A Move from that slot onto C commits C, and the
     /// promote landing late makes A a second Writer, unless `planMove` refuses a Move
-    /// while no Machine holds a root.
+    /// while no Machine holds a root. The handoff is a second fence: C's promote asks A,
+    /// and A either resumed first or handed its point to C, so it runs out here too.
     #[test]
     fn no_move_starts_from_slots_alone() {
         let checker = discoveries(
@@ -4957,6 +5469,7 @@ mod tests {
                 aways: 0,
                 broken: Broken {
                     move_from_slots: true,
+                    promote_without_handoff: true,
                     ..Broken::default()
                 },
                 ..three(Scenario::TwoMoves)
@@ -5023,12 +5536,17 @@ mod tests {
     }
 
     /// The path that breaks "only a person's mirror rm destroys a point only its Machine
-    /// holds" on `Restore` with `skew` and `broken`.
+    /// holds" on `Restore` with `skew` and `broken`. A departure parks writes beside a
+    /// restored Writer only once a promote goes on Cloud's word, so each runs with the
+    /// handoff out too: the keep-written fences are what is left if two Writers ever happen.
     fn breaks_written(skew: Skew, broken: Broken, story: &str) {
         let checker = discoveries(
             VolumeRuns {
                 skew,
-                broken,
+                broken: Broken {
+                    promote_without_handoff: true,
+                    ..broken
+                },
                 ..three(Scenario::Restore)
             },
             &[KEEPS_WRITTEN],
@@ -5069,12 +5587,14 @@ mod tests {
 
     /// An older Cloud and an older daemon each beside the code as it is: the departed copy
     /// survives, by the Machine's refusal of a bare Forget and by Cloud's refusal to plan
-    /// onto a Machine without `ployz.volume.keep-written.v1`.
+    /// onto a Machine without `ployz.volume.keep-written.v1`. An older daemon also predates
+    /// the handoff, so its old window stays open there and only there.
     #[test]
     fn a_departed_copy_survives_a_cloud_or_a_daemon_from_before_keep_written() {
         for skew in [Skew::OldCloud, Skew::OldDaemon] {
             let checker = check(VolumeRuns {
                 skew,
+                exempt: skew == Skew::OldDaemon,
                 ..three(Scenario::Restore)
             });
             println!("{skew:?}: {} states", checker.unique_state_count());
@@ -5185,19 +5705,108 @@ mod tests {
         );
     }
 
-    /// The old Writer Cloud forgot while it was away comes back writable beside the copy
-    /// a Restore promoted, until it departs: bet 6's accepted window, and the only copy
-    /// `never two Writers` leaves out.
+    /// A Restore on Cloud's word promotes a Mirror of a Writer that Cloud forgot while it
+    /// was away, and that Writer comes back writable beside it: bet 6's old window. Only
+    /// the source's handoff closes it.
     #[test]
-    fn a_restored_copy_and_the_returning_old_one_are_the_accepted_window() {
+    fn a_restore_waits_for_its_sources_handoff() {
+        breaks_handoff(
+            Scenario::Restore,
+            Broken {
+                promote_without_handoff: true,
+                ..Broken::default()
+            },
+        );
+    }
+
+    /// The shortest path that breaks "never two Writers" in `scenario` with `broken`.
+    fn breaks_handoff(scenario: Scenario, broken: Broken) {
         let checker = discoveries(
             VolumeRuns {
-                exempt: false,
-                ..three(Scenario::Restore)
+                broken,
+                ..three(scenario)
             },
             &[NEVER_TWO_WRITERS],
         );
         let path = checker.assert_any_discovery(NEVER_TWO_WRITERS);
-        println!("{NEVER_TWO_WRITERS} without the window:\n{path}");
+        println!("{NEVER_TWO_WRITERS} breaks in {scenario:?} with {broken:?}:\n{path}");
+    }
+
+    /// A Machine Cloud forgot while it wrote comes back once a Restore promoted the copy it
+    /// had handed to: its own old point must stay handed.
+    #[test]
+    fn an_old_writer_never_resumes_a_point_it_handed() {
+        for scenario in [Scenario::Handoff, Scenario::Restore] {
+            breaks_handoff(
+                scenario,
+                Broken {
+                    resume_after_handed: true,
+                    ..Broken::default()
+                },
+            );
+        }
+    }
+
+    /// A late handoff from a source that resumed first hands the point it now writes on.
+    #[test]
+    fn a_source_never_hands_a_point_while_it_holds_a_root() {
+        breaks_handoff(
+            Scenario::Handoff,
+            Broken {
+                grant_while_writing: true,
+                ..Broken::default()
+            },
+        );
+    }
+
+    /// A competing or third Machine asking for a point already handed gets it too.
+    #[test]
+    fn a_source_hands_its_point_to_one_machine() {
+        breaks_handoff(
+            Scenario::Handoff,
+            Broken {
+                grant_to_anyone: true,
+                ..Broken::default()
+            },
+        );
+    }
+
+    /// A source away is no permission: it may still be writing.
+    #[test]
+    fn silence_hands_nothing() {
+        breaks_handoff(
+            Scenario::Handoff,
+            Broken {
+                silence_grants: true,
+                ..Broken::default()
+            },
+        );
+    }
+
+    /// A return pulls the Writer's next point onto A's old slot. A receive that stops before
+    /// it drops the cut mark leaves the mark on newer data, so only a mark naming the newest
+    /// point counts as own, never a bare `on`.
+    #[test]
+    fn only_a_mark_naming_the_newest_point_is_own() {
+        breaks_handoff(
+            Scenario::Handoff,
+            Broken {
+                own_any_point: true,
+                ..Broken::default()
+            },
+        );
+    }
+
+    /// A pulled slot missing its pull mark reads `written_here`, which is no positive
+    /// evidence that this Machine wrote it.
+    #[test]
+    fn a_missing_pull_mark_makes_no_slot_own() {
+        breaks_handoff(
+            Scenario::Handoff,
+            Broken {
+                own_from_written_here: true,
+                ..Broken::default()
+            },
+        );
     }
 }

@@ -39,5 +39,6 @@ pub mod standing;
 pub mod volume_admit;
 pub mod volume_delete;
 pub mod volume_floor;
+pub mod volume_handoff;
 pub mod volume_root;
 pub mod volume_size;
