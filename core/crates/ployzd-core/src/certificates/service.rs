@@ -251,7 +251,8 @@ enum Event {
     },
     Ordered {
         host: IngressHost,
-        target: Target,
+        /// The round and held material the turn started on.
+        round: Ordering,
         outcome: Outcome,
     },
     Pulled {
@@ -279,6 +280,16 @@ struct Note {
     failure: Option<(CertificateFailureKind, String)>,
     failures: u32,
     next: Option<SystemTime>,
+    /// The round and held material `next` was decided on.
+    on: Option<Ordering>,
+}
+
+impl Note {
+    /// When the next turn is due in `current`. A time decided on another round or other held
+    /// material schedules nothing, so the turn is due now.
+    fn due(&self, current: &Ordering) -> Option<SystemTime> {
+        self.next.filter(|_| self.on.as_ref() == Some(current))
+    }
 }
 
 /// What ACME hooks read about one hostname: the round and what is usable in it.
@@ -369,11 +380,11 @@ impl Service {
     }
 
     pub async fn run(mut self, mut inputs: Inputs, shutdown: CancellationToken) {
-        self.issuer = Some(Arc::new(Issuer {
-            me: inputs.records.borrow().id(),
-            dir: self.acme_dir.clone(),
-            roots: self.roots.clone(),
-        }));
+        self.issuer = Some(Arc::new(Issuer::new(
+            inputs.records.borrow().id(),
+            self.acme_dir.clone(),
+            self.roots.clone(),
+        )));
         let Some(index) = self.load_index(&shutdown).await else {
             return;
         };
@@ -587,13 +598,26 @@ impl Service {
             }
             Event::Ordered {
                 host,
-                target,
+                round,
                 outcome,
             } => {
-                if self.orders.get(&host).is_some_and(|(t, _)| *t == target) {
+                if self
+                    .orders
+                    .get(&host)
+                    .is_some_and(|(t, _)| *t == round.target)
+                {
                     self.orders.remove(&host);
                 }
+                let late = self
+                    .ordering
+                    .borrow()
+                    .get(&host)
+                    .is_none_or(|current| current.target != round.target);
+                if late {
+                    return;
+                }
                 let note = self.notes.entry(host).or_default();
+                note.on = Some(round);
                 let (kind, reason) = match outcome {
                     Outcome::Next(at, route) => {
                         note.route = route.or(note.route);
@@ -888,12 +912,19 @@ impl Service {
 
         // Order exact names in ACME rounds when the issuer's last word says it is time.
         let mut due = now + RECHECK;
+        if let Some(issuer) = &self.issuer {
+            issuer.forget(|host| ordering.contains_key(host));
+        }
         if acme && let Some(issuer) = &self.issuer {
             for (host, target) in &targets {
                 if target.manual.is_some() || self.orders.contains_key(host) {
                     continue;
                 }
-                let next = self.notes.get(host).and_then(|note| note.next);
+                let next = self
+                    .notes
+                    .get(host)
+                    .zip(ordering.get(host))
+                    .and_then(|(note, current)| note.due(current));
                 if let Some(next) = next.filter(|next| now < *next) {
                     due = due.min(next);
                     continue;
@@ -906,6 +937,7 @@ impl Service {
                     seen: seen.clone(),
                     hooks: Turn {
                         target: target.clone(),
+                        held: ordering.get(host).and_then(|ordering| ordering.held),
                         trust: self.trust.clone(),
                         ordering: self.ordering.subscribe(),
                         events: events.clone(),

@@ -36,8 +36,13 @@ fn at(seconds: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(seconds)
 }
 
+/// One issuer turn that starts every order it finds due.
 fn pass(me: &MachineId, current: Current, attempts: &mut Attempts, now: SystemTime) -> Begin {
-    begin(current, attempts, &host(), &holders(), me, now, &policy())
+    let begun = begin(current, attempts, &host(), &holders(), me, now, &policy());
+    if begun == Begin::Order {
+        attempts.start(now);
+    }
+    begun
 }
 
 fn decided(

@@ -1,6 +1,7 @@
 //! Certificate orders for one exact hostname by two holders of its role, through the issuer's
 //! own decisions in `ployz_decide::issuance`: each pass calls `begin` on the attempt record
-//! the issuer keeps on disk and writes it before the order contacts the authority
+//! the issuer keeps on disk, and an order it finds due calls `Attempts::start` and writes the
+//! record before the order contacts the authority
 //! (`Issuer::attempt` in core/crates/ployzd-core/src/certificates/issuer.rs), the order rechecks
 //! `still_owed` before the authority validates and before it adopts (`order` and `validate` in
 //! issuer/order.rs), withdraws exactly its own challenge, and `Attempts::settle` records the
@@ -321,7 +322,10 @@ impl AcmeIssuance {
             let _ = begin(Current::NotWanted, &mut record);
         }
         match begin(current, &mut record) {
-            Begin::Order => (record, true),
+            Begin::Order => {
+                record.start(now);
+                (record, true)
+            }
             Begin::NotWanted if self.is(Mutation::StaleTurn) => (node.record.clone(), false),
             Begin::NotWanted | Begin::Decided(_) => (record, false),
         }

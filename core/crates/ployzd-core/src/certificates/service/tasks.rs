@@ -5,20 +5,20 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     net::SocketAddr,
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, SystemTime},
 };
 
 use ployz_core::{
-    CertificatePolicy, HostnameProbe, HostnameVerdict, IngressHost, Machine, MachineId,
-    hostname_verdict, refusal_reason, resolve_ingress_addresses,
+    CertificatePolicy, ClusterRoute, HostnameProbe, HostnameVerdict, IngressHost, IssuanceFailure,
+    Machine, MachineId, hostname_verdict, refusal_reason, resolve_ingress_addresses,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::{Event, FETCH_TIMEOUT, Ordering, Outcome, RECHECK, Seen, plan::Target};
 use crate::certificates::{
     challenge_probe_addresses,
-    issuer::{self, Attempts, Current, Decision, Facts, Hooks, Issued, Issuer, Step},
+    issuer::{self, Current, Decision, Hooks, Issued, Issuer, Step, Validity},
     material::{Expect, Fingerprint, Material, MaterialError, Source, Trust},
     peer::{self, Exchange, Offer},
     verify_answers,
@@ -88,8 +88,8 @@ pub(super) struct Order {
     pub(super) hooks: Turn,
 }
 
-/// Decide first from the issuer's own record, probe the hostname only when an order is due,
-/// then let the issuer order. The issuer decides again from fresh facts before ordering.
+/// One issuer turn. The issuer decides, and probes the hostname through [`Run`] only once an
+/// order is due.
 pub(super) async fn order(order: Order) {
     let Order {
         issuer,
@@ -97,87 +97,61 @@ pub(super) async fn order(order: Order) {
         host,
         holders,
         seen,
-        hooks,
+        hooks: turn,
     } = order;
-    let events = hooks.events.clone();
-    let outcome = attempt(&issuer, &policy, &host, &holders, &seen, &hooks).await;
-    let _ = events
+    let run = Run {
+        turn,
+        seen,
+        probe_timeout: policy.probe_timeout(),
+        route: Mutex::default(),
+    };
+    let stepped = issuer.attempt(&policy, &host, &holders, &run).await;
+    let route = *run.route.lock().unwrap_or_else(PoisonError::into_inner);
+    let outcome = match stepped {
+        Ok(Step::Decided(decision)) => Outcome::Next(next(decision), route),
+        Ok(Step::NotWanted | Step::Adopted { .. } | Step::Abandoned) => {
+            Outcome::Next(SystemTime::now(), route)
+        }
+        Err(issuer::Error::Refused { kind, reason }) => Outcome::Refused { kind, reason },
+        Err(error) => Outcome::Failed(ployz_core::error_chain::inline(&error)),
+    };
+    let _ = run
+        .turn
+        .events
         .send(Event::Ordered {
             host,
-            target: hooks.target.clone(),
+            round: Ordering {
+                target: run.turn.target.clone(),
+                held: run.turn.held,
+            },
             outcome,
         })
         .await;
 }
 
-async fn attempt(
-    issuer: &Issuer,
-    policy: &CertificatePolicy,
-    host: &IngressHost,
-    holders: &BTreeSet<MachineId>,
-    seen: &Seen,
-    hooks: &Turn,
-) -> Outcome {
-    let Current::Wanted(held) = hooks.current(host).await else {
-        return Outcome::Next(SystemTime::now() + RECHECK, None);
-    };
-    let now = SystemTime::now();
-    let decision = match Attempts::load(&issuer.dir.join("attempts"), host) {
-        Ok(attempts) => issuer::decide(&Facts {
-            host,
-            holders,
-            me: &issuer.me,
-            held,
-            attempts: &attempts,
-            now,
-            policy,
-        }),
-        Err(error) => return Outcome::Failed(format!("could not read the order record: {error}")),
-    };
-    if let Some(next) = next(decision) {
-        return Outcome::Next(next, None);
-    }
-    let resolved = resolve_ingress_addresses(host, 80).await;
-    let addresses: Vec<SocketAddr> = resolved.iter().map(|ip| SocketAddr::new(*ip, 80)).collect();
-    let probe = match HostnameProbe::new(Duration::from_secs(2).min(policy.probe_timeout())) {
-        Ok(probe) => probe,
-        Err(error) => return Outcome::Failed(error.to_string()),
-    };
-    let answers = verify_answers(&probe, host, &addresses).await;
-    let route = match hostname_verdict(&answers, &seen.ordering, &seen.cluster) {
-        HostnameVerdict::ReachesCluster(route) => route,
-        HostnameVerdict::Refused(refusal) => {
-            return Outcome::Refused {
-                kind: ployz_core::IssuanceFailure::Refused(refusal).into(),
-                reason: refusal_reason(host, refusal, &seen.cluster),
-            };
-        }
-    };
-    let endpoints = challenge_probe_addresses(&resolved, &seen.challenge_ips, route);
-    match issuer
-        .attempt(policy, host, holders, &endpoints, hooks)
-        .await
-    {
-        Ok(Step::Decided(decision)) => Outcome::Next(next(decision).unwrap_or(now), Some(route)),
-        Ok(Step::NotWanted | Step::Adopted { .. } | Step::Abandoned) => {
-            Outcome::Next(SystemTime::now(), Some(route))
-        }
-        Err(error) => Outcome::Failed(ployz_core::error_chain::inline(&error)),
-    }
-}
-
-fn next(decision: Decision) -> Option<SystemTime> {
+fn next(decision: Decision) -> SystemTime {
     match decision {
-        Decision::Order => None,
-        Decision::Issued { renew_due } => Some(renew_due),
-        Decision::Wait { until, .. } => Some(until),
-        Decision::NotHolder => Some(SystemTime::now() + RECHECK),
+        Decision::Order => SystemTime::now(),
+        Decision::Issued { renew_due } => renew_due,
+        Decision::Wait { until, .. } => until,
+        Decision::NotHolder => SystemTime::now() + RECHECK,
     }
 }
 
-/// The issuer's hooks for one order, bound to the round it started in.
+/// The issuer's hooks for one turn: the round's, and the probe of the hostname.
+struct Run {
+    turn: Turn,
+    seen: Seen,
+    probe_timeout: Duration,
+    /// How the hostname reached this Cluster, once probed.
+    route: Mutex<Option<ClusterRoute>>,
+}
+
+/// What one turn reads and reports, bound to the round it started in.
 pub(super) struct Turn {
     pub(super) target: Target,
+    /// What the round held when the turn started.
+    pub(super) held: Option<Validity>,
     pub(super) trust: Trust,
     pub(super) ordering: watch::Receiver<BTreeMap<IngressHost, Ordering>>,
     pub(super) events: mpsc::Sender<Event>,
@@ -198,53 +172,78 @@ impl Turn {
     }
 }
 
-impl Hooks for Turn {
+impl Hooks for Run {
+    async fn endpoints(&self, host: &IngressHost) -> Result<Vec<SocketAddr>, issuer::Error> {
+        let resolved = resolve_ingress_addresses(host, 80).await;
+        let addresses: Vec<SocketAddr> =
+            resolved.iter().map(|ip| SocketAddr::new(*ip, 80)).collect();
+        let probe = HostnameProbe::new(Duration::from_secs(2).min(self.probe_timeout))
+            .map_err(|error| issuer::Error::Hook(error.to_string()))?;
+        let answers = verify_answers(&probe, host, &addresses).await;
+        match hostname_verdict(&answers, &self.seen.ordering, &self.seen.cluster) {
+            HostnameVerdict::ReachesCluster(route) => {
+                *self.route.lock().unwrap_or_else(PoisonError::into_inner) = Some(route);
+                Ok(challenge_probe_addresses(
+                    &resolved,
+                    &self.seen.challenge_ips,
+                    route,
+                ))
+            }
+            HostnameVerdict::Refused(refusal) => Err(issuer::Error::Refused {
+                kind: IssuanceFailure::Refused(refusal).into(),
+                reason: refusal_reason(host, refusal, &self.seen.cluster),
+            }),
+        }
+    }
+
     async fn publish(
         &self,
         host: &IngressHost,
         challenge: &issuer::Challenge,
     ) -> Result<(), issuer::Error> {
-        self.answer(
-            host,
-            Some(peer::Challenge {
-                token: challenge.token().to_owned(),
-                key_authorization: challenge.key_authorization().to_owned(),
-            }),
-        )
-        .await;
+        self.turn
+            .answer(
+                host,
+                Some(peer::Challenge {
+                    token: challenge.token().to_owned(),
+                    key_authorization: challenge.key_authorization().to_owned(),
+                }),
+            )
+            .await;
         Ok(())
     }
 
     async fn withdraw(&self, host: &IngressHost, _challenge: &issuer::Challenge) {
-        self.answer(host, None).await;
+        self.turn.answer(host, None).await;
     }
 
     async fn current(&self, host: &IngressHost) -> Current {
-        match self.ordering.borrow().get(host) {
-            Some(ordering) if ordering.target == self.target => Current::Wanted(ordering.held),
+        match self.turn.ordering.borrow().get(host) {
+            Some(ordering) if ordering.target == self.turn.target => Current::Wanted(ordering.held),
             Some(_) | None => Current::NotWanted,
         }
     }
 
     async fn adopt(&self, _host: &IngressHost, issued: Issued) -> Result<(), issuer::Error> {
         let hook = |what: String| issuer::Error::Hook(what);
+        let turn = &self.turn;
         let material = Material::validate(
             issued.chain.as_bytes(),
             issued.key.as_bytes(),
             &Expect {
-                host: &self.target.name,
+                host: &turn.target.name,
                 source: Source::Acme,
-                generation: self.target.generation,
+                generation: turn.target.generation,
                 fingerprint: Some(Fingerprint(issued.fingerprint)),
             },
-            &self.trust,
+            &turn.trust,
             SystemTime::now(),
         )
         .map_err(|error: MaterialError| hook(error.to_string()))?;
         let (done, adopted) = oneshot::channel();
-        self.events
+        turn.events
             .send(Event::Adopt {
-                target: self.target.clone(),
+                target: turn.target.clone(),
                 material: Box::new(material),
                 from: None,
                 done,

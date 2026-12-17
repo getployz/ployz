@@ -18,7 +18,7 @@ use tokio::{sync::watch, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Certificates, Config, Event, Inputs, Service,
+    Certificates, Config, Event, Inputs, Note, Ordering, Service,
     index::Index,
     plan::{self, Kept, Round, Target},
 };
@@ -1047,5 +1047,68 @@ async fn a_late_withdrawal_from_an_old_round_keeps_the_new_rounds_answer() {
     assert_eq!(
         service.challenges.get(&host).map(|(_, answer)| answer),
         Some(&answer)
+    );
+}
+
+
+/// An ACME round's next turn was decided on that round and the material it held. A manual set
+/// then a clear starts a new round, and losing the held certificate changes what is owed, so a
+/// renewal turn or rank wait from before never holds the next order back.
+#[test]
+fn a_schedule_never_carries_across_a_new_round_or_lost_material() {
+    let acme = |revision| Target {
+        name: name("app.example.com"),
+        generation: revision,
+        binding: bound(revision),
+        manual: None,
+    };
+    let held = Some(super::Validity {
+        not_before: now() - Duration::from_secs(DAY),
+        not_after: now() + Duration::from_secs(60 * DAY),
+    });
+    let decided = Ordering {
+        target: acme(1),
+        held,
+    };
+    let renew_due = now() + Duration::from_secs(30 * DAY);
+    let note = Note {
+        next: Some(renew_due),
+        on: Some(decided.clone()),
+        ..Note::default()
+    };
+    let cases = [
+        (
+            "the same round and material",
+            decided.clone(),
+            Some(renew_due),
+        ),
+        (
+            "a clear after a manual set",
+            Ordering {
+                target: acme(3),
+                held: None,
+            },
+            None,
+        ),
+        (
+            "the held certificate is gone",
+            Ordering {
+                target: acme(1),
+                held: None,
+            },
+            None,
+        ),
+    ];
+    for (why, current, due) in cases {
+        assert_eq!(note.due(&current), due, "{why}");
+    }
+    assert_eq!(
+        Note {
+            next: Some(renew_due),
+            ..Note::default()
+        }
+        .due(&decided),
+        None,
+        "a time with no round decides nothing"
     );
 }

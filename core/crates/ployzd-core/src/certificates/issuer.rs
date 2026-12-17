@@ -1,26 +1,33 @@
 //! Orders certificates for exact hostnames this Machine holds the serving role for. Every
 //! holder may order, higher ranks first and later ranks as a bounded rescue. Nothing claims a
 //! hostname, so two Machines with different views can both order. Each Machine keeps its own
-//! backoff and attempt budget on disk, written before it contacts the authority.
+//! backoff and attempt budget on disk, written before it contacts the authority. Every turn
+//! decides through `ployz_decide::issuance`, the functions the ACME issuance model checks.
 
 mod attempts;
 mod order;
 
 use std::{
-    collections::BTreeSet, fmt, future::Future, io, net::SocketAddr, path::PathBuf,
+    collections::BTreeSet,
+    fmt,
+    future::Future,
+    io,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::SystemTime,
 };
 
 use instant_acme::{AuthorizationStatus, OrderStatus};
-use ployz_core::{CertificatePolicy, IngressHost, MachineId};
+use ployz_core::{CertificateFailureKind, CertificatePolicy, IngressHost, MachineId};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
 pub(crate) use order::AcmeRoots;
-pub(crate) use ployz_decide::issuance::{
-    ATTEMPT_BUDGET, Attempts, Current, Decision, Facts, Validity, Wait, ranked,
-};
-use ployz_decide::issuance::{Begin, Outcome, begin, still_owed};
+#[cfg(test)]
+use ployz_decide::issuance::{ATTEMPT_BUDGET, Wait};
+pub(crate) use ployz_decide::issuance::{Attempts, Current, Decision, Validity, ranked};
+use ployz_decide::issuance::{Begin, Facts, Outcome, begin, still_owed};
 
 /// Overrides the built-in certificate authority directory. Empty disables issuance.
 pub(crate) const DIRECTORY_ENV: &str = "PLOYZ_ACME_DIRECTORY";
@@ -99,6 +106,13 @@ impl fmt::Debug for Issued {
 
 /// What the caller does for the issuer. Each call names the exact hostname.
 pub(crate) trait Hooks: Sync {
+    /// Every proxy address the challenge must be served through, probed only once an order is
+    /// due. An error skips the order before the authority hears of it, so it costs no start.
+    fn endpoints(
+        &self,
+        host: &IngressHost,
+    ) -> impl Future<Output = Result<Vec<SocketAddr>, Error>> + Send;
+
     /// Serve `challenge` through every proxy for `host`, and return once it is published.
     fn publish(
         &self,
@@ -129,10 +143,14 @@ pub(crate) trait Hooks: Sync {
 /// This Machine's issuer: who it is, where it keeps its account and attempt records, and what
 /// it trusts to reach the authority.
 pub(crate) struct Issuer {
-    pub(crate) me: MachineId,
+    me: MachineId,
     /// Holds `account.json` and `attempts/`.
-    pub(crate) dir: PathBuf,
-    pub(crate) roots: AcmeRoots,
+    dir: PathBuf,
+    roots: AcmeRoots,
+    /// Hostnames whose record this process noted wanted, so [`Issuer::forget`] knows what to
+    /// clear. Held across every read and write of a record, so a turn and a forget never
+    /// overwrite each other's start or note.
+    noted: Mutex<BTreeSet<IngressHost>>,
 }
 
 /// What one call to [`Issuer::attempt`] did.
@@ -149,36 +167,52 @@ pub(crate) enum Step {
 }
 
 impl Issuer {
-    /// Decide for `host` from fresh facts and order when it is this Machine's turn.
-    /// `holders` are the Machines authorized to serve `host`, `endpoints` every proxy address
-    /// the challenge must be served through.
+    pub(crate) fn new(me: MachineId, dir: PathBuf, roots: AcmeRoots) -> Self {
+        Self {
+            me,
+            dir,
+            roots,
+            noted: Mutex::default(),
+        }
+    }
+
+    /// One turn for `host`: note what a fresh read says and decide, then, when an order is due,
+    /// probe the endpoints, record the start and order. `holders` are the Machines authorized
+    /// to serve `host`.
     ///
     /// # Errors
     ///
-    /// Returns when the attempt record cannot be read or written, or the order failed, after
-    /// recording the failure.
+    /// Returns when the attempt record cannot be read or written, the endpoints refused the
+    /// order before it started, or the order failed, after recording the failure.
     pub(crate) async fn attempt<H: Hooks>(
         &self,
         policy: &CertificatePolicy,
         host: &IngressHost,
         holders: &BTreeSet<MachineId>,
-        endpoints: &[SocketAddr],
         hooks: &H,
     ) -> Result<Step, Error> {
         let current = hooks.current(host).await;
-        let records = self.dir.join("attempts");
-        let mut attempts = attempts::load(&records, host)?;
-        let before = attempts.clone();
-        let now = SystemTime::now();
-        let begun = begin(current, &mut attempts, host, holders, &self.me, now, policy);
-        if attempts != before {
-            attempts::save(&records, host, &attempts)?;
-        }
+        let begun = self.update(host, |attempts| {
+            begin(
+                current,
+                attempts,
+                host,
+                holders,
+                &self.me,
+                SystemTime::now(),
+                policy,
+            )
+        })?;
         match begun {
             Begin::NotWanted => return Ok(Step::NotWanted),
             Begin::Decided(decision) => return Ok(Step::Decided(decision)),
             Begin::Order => {}
         }
+        let endpoints = hooks.endpoints(host).await?;
+        let attempts = self.update(host, |attempts| {
+            attempts.start(SystemTime::now());
+            attempts.clone()
+        })?;
         let owed = |current| {
             still_owed(
                 current,
@@ -193,8 +227,16 @@ impl Issuer {
                 },
             )
         };
-        let ordered =
-            order::order(&self.dir, &self.roots, policy, host, endpoints, hooks, owed).await;
+        let ordered = order::order(
+            &self.dir,
+            &self.roots,
+            policy,
+            host,
+            &endpoints,
+            hooks,
+            owed,
+        )
+        .await;
         let (outcome, step) = match ordered {
             Ok(issued) => {
                 let fingerprint = issued.fingerprint;
@@ -203,12 +245,70 @@ impl Issuer {
                     Err(error) => (Outcome::Failed, Err(error)),
                 }
             }
-            Err(Error::NotOwed) => return Ok(Step::Abandoned),
+            Err(Error::NotOwed) => (Outcome::Abandoned, Ok(Step::Abandoned)),
             Err(error) => (Outcome::Failed, Err(error)),
         };
-        attempts.settle(outcome, SystemTime::now());
-        attempts::save(&records, host, &attempts)?;
+        self.update(host, |attempts| {
+            attempts.settle(outcome, SystemTime::now());
+        })?;
         step
+    }
+
+    /// Notes that every hostname `wanted` refuses is not wanted here, as a turn that read it
+    /// would. The coordinator calls it each pass, since it stops a hostname's turns without
+    /// one that reads it gone, so a later need starts the rank delay again. Keeps a hostname
+    /// whose record could not be written to try again.
+    pub(crate) fn forget(&self, wanted: impl Fn(&IngressHost) -> bool) {
+        let mut noted = self.lock();
+        let records = self.records();
+        noted.retain(|host| {
+            if wanted(host) {
+                return true;
+            }
+            match Self::rewrite(&records, host, Attempts::unwanted) {
+                Ok(_) => false,
+                Err(error) => {
+                    tracing::warn!(%host, %error, "could not clear the order record");
+                    true
+                }
+            }
+        });
+    }
+
+    /// Reads `host`'s record, changes it, and writes it back when it changed, under the lock.
+    fn update<T>(
+        &self,
+        host: &IngressHost,
+        change: impl FnOnce(&mut Attempts) -> T,
+    ) -> io::Result<T> {
+        let mut noted = self.lock();
+        let (value, attempts) = Self::rewrite(&self.records(), host, change)?;
+        if attempts.first_wanted().is_some() {
+            noted.insert(host.clone());
+        }
+        Ok(value)
+    }
+
+    fn rewrite<T>(
+        dir: &Path,
+        host: &IngressHost,
+        change: impl FnOnce(&mut Attempts) -> T,
+    ) -> io::Result<(T, Attempts)> {
+        let mut attempts = attempts::load(dir, host)?;
+        let before = attempts.clone();
+        let value = change(&mut attempts);
+        if attempts != before {
+            attempts::save(dir, host, &attempts)?;
+        }
+        Ok((value, attempts))
+    }
+
+    fn records(&self) -> PathBuf {
+        self.dir.join("attempts")
+    }
+
+    fn lock(&self) -> MutexGuard<'_, BTreeSet<IngressHost>> {
+        self.noted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -247,6 +347,12 @@ pub(crate) enum Error {
     InvalidMaterial,
     #[error("the hostname no longer needs this order")]
     NotOwed,
+    /// The endpoints refused the hostname before an order started.
+    #[error("{reason}")]
+    Refused {
+        kind: CertificateFailureKind,
+        reason: String,
+    },
     /// A hook's own failure, in words with no key material.
     #[error("{0}")]
     Hook(String),

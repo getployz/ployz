@@ -2,9 +2,11 @@
 //! of the hostname's role agrees on and this Machine's own attempt record.
 //!
 //! Every holder may order, higher ranks first and later ranks as a bounded rescue. Nothing
-//! claims a hostname, so two Machines with different views can both order. `ployzd`'s issuer
-//! reads the record from disk, calls [`begin`] and writes the record before it contacts the
-//! authority, and the verify model for ACME issuance calls the same functions.
+//! claims a hostname, so two Machines with different views can both order. Each turn of
+//! `ployzd`'s issuer reads the record from disk, calls [`begin`] and writes the record. Once an
+//! order is due and nothing stops it before the authority, the issuer records it with
+//! [`Attempts::start`] and writes the record again before its first request. The verify model
+//! for ACME issuance calls the same functions.
 
 use std::{
     collections::BTreeSet,
@@ -151,7 +153,7 @@ impl Attempts {
 
     /// Nothing is owed: the hostname is not wanted here, or usable material serves it. A later
     /// need starts the rank delay again.
-    fn unwanted(&mut self) {
+    pub fn unwanted(&mut self) {
         self.first_wanted = None;
     }
 
@@ -161,7 +163,9 @@ impl Attempts {
         self.first_wanted.get_or_insert(seconds(now));
     }
 
-    fn started(&mut self, now: SystemTime) {
+    /// An order [`begin`] found due starts now. The caller writes the record before it contacts
+    /// the authority, so a kill cannot hand the start back to the budget.
+    pub fn start(&mut self, now: SystemTime) {
         self.starts.push(seconds(now));
         self.starts.sort_unstable();
         let excess = self.starts.len().saturating_sub(ATTEMPT_BUDGET);
@@ -222,12 +226,13 @@ pub fn decide(facts: &Facts<'_>) -> Decision {
 pub enum Begin {
     NotWanted,
     Decided(Decision),
-    /// The start is in `attempts`, which the caller writes before it orders.
+    /// An order is due. Nothing counts toward the budget until the caller calls
+    /// [`Attempts::start`], so an order skipped before the authority costs none.
     Order,
 }
 
-/// Notes what `current` says in `attempts`, decides, and records the start when it orders.
-/// The caller writes `attempts` whenever it changed.
+/// Notes what `current` says in `attempts` and decides. The caller writes `attempts` whenever
+/// it changed, so the rank delay runs from the first pass that wanted the hostname.
 #[must_use]
 pub fn begin(
     current: Current,
@@ -260,11 +265,11 @@ pub fn begin(
         now,
         policy,
     });
-    if decision != Decision::Order {
-        return Begin::Decided(decision);
+    if decision == Decision::Order {
+        Begin::Order
+    } else {
+        Begin::Decided(decision)
     }
-    attempts.started(now);
-    Begin::Order
 }
 
 /// Whether an order this Machine started is still owed, from a fresh `current` read at

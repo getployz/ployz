@@ -7,9 +7,10 @@ use std::{
 };
 
 use ployz_core::{CertificateHost, IngressHost, MachineId};
+use ployz_decide::issuance::renewal_window;
 use serde::{Deserialize, Serialize};
 
-use crate::certificates::{peer::Offer, renewal_window};
+use crate::certificates::peer::Offer;
 
 /// SHA-256 of a leaf certificate's DER.
 pub(crate) type Digest = [u8; 32];

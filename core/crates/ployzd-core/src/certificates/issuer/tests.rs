@@ -6,6 +6,7 @@ use std::{
 };
 
 use ployz_core::resolve_certificate_policy;
+use ployz_decide::issuance::issuance_step;
 use ployz_testkit::fake_acme::{FakeCa, serve_http01};
 
 use super::*;
@@ -74,6 +75,8 @@ fn the_attempt_record_survives_a_restart_and_a_damaged_one_never_resets_it() {
 /// Publishes into answers the fake HTTP-01 server reads, when `serve` is set.
 struct Proxy {
     answers: Arc<Mutex<BTreeMap<String, String>>>,
+    /// What the probe finds, `None` for a refusal.
+    endpoints: Option<Vec<SocketAddr>>,
     serve: bool,
     /// What `current` reads once a challenge is published.
     after_publish: Current,
@@ -83,9 +86,10 @@ struct Proxy {
 }
 
 impl Proxy {
-    fn new(answers: Arc<Mutex<BTreeMap<String, String>>>) -> Self {
+    fn new(answers: Arc<Mutex<BTreeMap<String, String>>>, endpoints: &[SocketAddr]) -> Self {
         Self {
             answers,
+            endpoints: Some(endpoints.to_vec()),
             serve: true,
             after_publish: Current::Wanted(None),
             published: Mutex::default(),
@@ -96,6 +100,13 @@ impl Proxy {
 }
 
 impl Hooks for Proxy {
+    async fn endpoints(&self, _: &IngressHost) -> Result<Vec<SocketAddr>, Error> {
+        self.endpoints.clone().ok_or_else(|| Error::Refused {
+            kind: CertificateFailureKind::Authority,
+            reason: "refused".to_owned(),
+        })
+    }
+
     async fn publish(&self, _: &IngressHost, challenge: &Challenge) -> Result<(), Error> {
         if self.serve {
             self.answers.lock().unwrap().insert(
@@ -152,29 +163,19 @@ impl Lab {
     }
 
     fn issuer(&self, me: MachineId) -> Issuer {
-        Issuer {
-            me,
-            dir: self.dir.path().to_owned(),
-            roots: AcmeRoots::default(),
-        }
+        Issuer::new(me, self.dir.path().to_owned(), AcmeRoots::default())
     }
 
     fn first(&self) -> MachineId {
         nth(&cert(self.host.as_str()), &holders(), 0)
     }
 
-    async fn attempt(
-        &self,
-        me: MachineId,
-        endpoints: &[SocketAddr],
-        proxy: &Proxy,
-    ) -> Result<Step, Error> {
-        self.issuer(me)
+    async fn attempt(&self, issuer: &Issuer, proxy: &Proxy) -> Result<Step, Error> {
+        issuer
             .attempt(
                 &policy(Some(self.ca.directory_url())),
                 &self.host,
                 &holders(),
-                endpoints,
                 proxy,
             )
             .await
@@ -187,16 +188,22 @@ impl Lab {
     fn attempts(&self) -> Attempts {
         attempts::load(&self.dir.path().join("attempts"), &self.host).unwrap()
     }
+
+    /// Moves the record's note back by `by`, as if that much time had passed since.
+    fn age(&self, by: Duration) {
+        let mut record = serde_json::to_value(self.attempts()).unwrap();
+        let since = record["first_wanted"].as_u64().unwrap();
+        record["first_wanted"] = (since - by.as_secs()).into();
+        let aged = serde_json::from_value(record).unwrap();
+        attempts::save(&self.dir.path().join("attempts"), &self.host, &aged).unwrap();
+    }
 }
 
 #[tokio::test]
 async fn the_first_rank_orders_once_every_proxy_serves_the_challenge_and_adopts_its_key() {
     let lab = Lab::new().await;
-    let proxy = Proxy::new(Arc::clone(&lab.answers));
-    let step = lab
-        .attempt(lab.first(), &[lab.endpoint()], &proxy)
-        .await
-        .unwrap();
+    let proxy = Proxy::new(Arc::clone(&lab.answers), &[lab.endpoint()]);
+    let step = lab.attempt(&lab.issuer(lab.first()), &proxy).await.unwrap();
 
     let adopted = proxy.adopted.lock().unwrap().take().expect("adopted");
     assert_eq!(
@@ -227,12 +234,9 @@ async fn the_first_rank_orders_once_every_proxy_serves_the_challenge_and_adopts_
 #[tokio::test]
 async fn a_lower_rank_leaves_a_fresh_hostname_to_the_first_and_tells_the_authority_nothing() {
     let lab = Lab::new().await;
-    let proxy = Proxy::new(Arc::clone(&lab.answers));
+    let proxy = Proxy::new(Arc::clone(&lab.answers), &[lab.endpoint()]);
     let second = nth(&cert(lab.host.as_str()), &holders(), 1);
-    let step = lab
-        .attempt(second, &[lab.endpoint()], &proxy)
-        .await
-        .unwrap();
+    let step = lab.attempt(&lab.issuer(second), &proxy).await.unwrap();
     assert!(
         matches!(
             step,
@@ -246,17 +250,69 @@ async fn a_lower_rank_leaves_a_fresh_hostname_to_the_first_and_tells_the_authori
     assert!(lab.ca.ordered().is_empty());
 }
 
+/// With rank 0 gone, rank 1 waits one step from the first turn that wanted the hostname, not
+/// from each turn, then orders. The hostname leaving clears the note though no turn read it
+/// gone, so its return waits the step again and then orders.
+#[tokio::test]
+async fn rank_1_rescues_a_hostname_rank_0_never_orders_and_again_when_it_returns() {
+    let lab = Lab::new().await;
+    let proxy = Proxy::new(Arc::clone(&lab.answers), &[lab.endpoint()]);
+    let issuer = lab.issuer(nth(&cert(lab.host.as_str()), &holders(), 1));
+    let step = issuance_step(&policy(None));
+    let rank_wait = |stepped: Result<Step, Error>| match stepped {
+        Ok(Step::Decided(Decision::Wait {
+            until,
+            why: Wait::Rank,
+        })) => until,
+        other => panic!("rank 1 waits its turn: {other:?}"),
+    };
+
+    let until = rank_wait(lab.attempt(&issuer, &proxy).await);
+    let noted = lab.attempts().first_wanted();
+    assert_eq!(noted.map(|noted| noted + step), Some(until));
+    lab.age(Duration::from_secs(1));
+    assert_eq!(
+        rank_wait(lab.attempt(&issuer, &proxy).await),
+        until - Duration::from_secs(1),
+        "a later turn keeps the first note"
+    );
+
+    issuer.forget(|_| false);
+    assert_eq!(lab.attempts().first_wanted(), None, "the hostname left");
+    let _ = rank_wait(lab.attempt(&issuer, &proxy).await);
+    assert!(lab.ca.ordered().is_empty());
+    lab.age(step);
+    let stepped = lab.attempt(&issuer, &proxy).await.unwrap();
+    assert!(matches!(stepped, Step::Adopted { .. }), "{stepped:?}");
+    assert_eq!(lab.ca.ordered(), ["app.example.com"]);
+}
+
+/// A probe that refuses the hostname skips the order before the authority hears of it, so it
+/// spends nothing of the budget and holds no backoff.
+#[tokio::test]
+async fn an_order_the_probe_refuses_costs_no_start() {
+    let lab = Lab::new().await;
+    let mut proxy = Proxy::new(Arc::clone(&lab.answers), &[lab.endpoint()]);
+    proxy.endpoints = None;
+    let issuer = lab.issuer(lab.first());
+    for _ in 0..=ATTEMPT_BUDGET {
+        let error = lab.attempt(&issuer, &proxy).await.unwrap_err();
+        assert!(matches!(error, Error::Refused { .. }), "{error:?}");
+    }
+    let attempts = lab.attempts();
+    assert_eq!((attempts.starts().len(), attempts.failures()), (0, 0));
+    assert!(lab.ca.ordered().is_empty());
+}
+
 #[tokio::test]
 async fn a_challenge_one_proxy_does_not_serve_never_goes_to_the_authority() {
     let lab = Lab::new().await;
-    let proxy = Proxy::new(Arc::clone(&lab.answers));
     let (_stop, silent) = serve_http01(Arc::default());
     let endpoints = [lab.endpoint(), SocketAddr::from(([127, 0, 0, 1], silent))];
+    let proxy = Proxy::new(Arc::clone(&lab.answers), &endpoints);
+    let issuer = lab.issuer(lab.first());
 
-    let error = lab
-        .attempt(lab.first(), &endpoints, &proxy)
-        .await
-        .unwrap_err();
+    let error = lab.attempt(&issuer, &proxy).await.unwrap_err();
     assert!(matches!(error, Error::ChallengeNotServed), "{error:?}");
     assert_eq!(
         *proxy.withdrawn.lock().unwrap(),
@@ -265,7 +321,7 @@ async fn a_challenge_one_proxy_does_not_serve_never_goes_to_the_authority() {
     assert!(proxy.adopted.lock().unwrap().is_none());
     assert_eq!(lab.attempts().failures(), 1);
 
-    let again = lab.attempt(lab.first(), &endpoints, &proxy).await.unwrap();
+    let again = lab.attempt(&issuer, &proxy).await.unwrap();
     assert!(
         matches!(
             again,
@@ -289,25 +345,30 @@ async fn an_order_no_longer_owed_while_presenting_is_abandoned_before_validation
     };
     for after_publish in [Current::NotWanted, Current::Wanted(Some(peer))] {
         let lab = Lab::new().await;
-        let mut proxy = Proxy::new(Arc::clone(&lab.answers));
+        let mut proxy = Proxy::new(Arc::clone(&lab.answers), &[lab.endpoint()]);
         proxy.after_publish = after_publish;
-        let step = lab
-            .attempt(lab.first(), &[lab.endpoint()], &proxy)
-            .await
-            .unwrap();
+        let step = lab.attempt(&lab.issuer(lab.first()), &proxy).await.unwrap();
         assert_eq!(step, Step::Abandoned, "{after_publish:?}");
         assert_eq!(proxy.withdrawn.lock().unwrap().len(), 1);
         assert!(proxy.adopted.lock().unwrap().is_none());
         let attempts = lab.attempts();
         assert_eq!((attempts.failures(), attempts.starts().len()), (0, 1));
+        assert_eq!(
+            attempts.first_wanted(),
+            None,
+            "a later need waits the rank delay again"
+        );
     }
 }
 
 #[tokio::test]
 async fn no_proxy_endpoint_is_no_proof() {
     let lab = Lab::new().await;
-    let proxy = Proxy::new(Arc::clone(&lab.answers));
-    let error = lab.attempt(lab.first(), &[], &proxy).await.unwrap_err();
+    let proxy = Proxy::new(Arc::clone(&lab.answers), &[]);
+    let error = lab
+        .attempt(&lab.issuer(lab.first()), &proxy)
+        .await
+        .unwrap_err();
     assert!(matches!(error, Error::ChallengeNotServed), "{error:?}");
 }
 
