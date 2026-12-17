@@ -7,6 +7,7 @@ use crate::machine::{
         Grant,
         directory::{Directory, Fact, Withdrawal, binding, invalid},
         key, owner,
+        setting::Admission,
     },
 };
 use ployz_core::{
@@ -177,7 +178,7 @@ impl LocalMachineRecord {
             {
                 Some(d.rival.id)
             }
-            Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => None,
+            Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) | Fact::Setting(_) => None,
         })
     }
 
@@ -271,7 +272,7 @@ impl LocalMachineRecord {
                         self.removed_members(),
                     )
             }
-            Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => true,
+            Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) | Fact::Setting(_) => true,
         })
     }
 
@@ -288,6 +289,7 @@ impl LocalMachineRecord {
         let complete = mode == Import::Complete && resolution.is_none();
         let mut withdrawals = Vec::new();
         let mut grants = Vec::new();
+        let mut settings = Vec::new();
         let pins: HashSet<Member> = self.journal_active.iter().map(Member::from).collect();
         for (item, signature) in facts {
             if self.history.index.contains_key(&item.digest()?) {
@@ -316,7 +318,8 @@ impl LocalMachineRecord {
                         grants.push((issuer, member, item));
                     }
                 }
-                Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => continue,
+                Fact::Setting(_) if resolution.is_none() => settings.push(item),
+                Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) | Fact::Setting(_) => continue,
             }
         }
         let mut known = pins.clone();
@@ -337,7 +340,7 @@ impl LocalMachineRecord {
         }
         grants.retain(|(issuer, _, _)| known.contains(issuer));
         if grants.is_empty() {
-            return Ok(withdrawals);
+            return self.accept_settings(withdrawals, settings);
         }
         // Project the whole batch before trusting an issuer introduced by it.
         // A revoked issuer cannot supply another positive decision.
@@ -374,6 +377,55 @@ impl LocalMachineRecord {
                 break;
             }
         }
-        Ok(accepted)
+        self.accept_settings(accepted, settings)
+    }
+
+    /// Judge settings against the roster this batch leaves, in any delivery
+    /// order. A change whose predecessor never arrives waits for a later offer.
+    fn accept_settings(
+        &self,
+        mut accepted: Vec<Fact>,
+        mut pending: Vec<Fact>,
+    ) -> io::Result<Vec<Fact>> {
+        if pending.is_empty() {
+            return Ok(accepted);
+        }
+        let mut history = Directory::clone(&self.history);
+        for item in &accepted {
+            history.push(item.clone())?;
+        }
+        let mut projected = self.clone();
+        projected
+            .apply_directory(&history)
+            .map_err(io::Error::other)?;
+        let (mut count, mut bytes) = history.setting_room()?;
+        loop {
+            let mut progressed = false;
+            let mut waiting = Vec::new();
+            for item in pending {
+                let Fact::Setting(change) = &item else {
+                    continue;
+                };
+                match projected.admit_setting(change, &history) {
+                    Admission::Wait => waiting.push(item),
+                    Admission::Refuse => {}
+                    Admission::Accept => {
+                        let size = Directory::setting_size(&item)?;
+                        if count == 0 || size > bytes {
+                            continue;
+                        }
+                        count -= 1;
+                        bytes -= size;
+                        history.push(item.clone())?;
+                        accepted.push(item);
+                        progressed = true;
+                    }
+                }
+            }
+            pending = waiting;
+            if !progressed || pending.is_empty() {
+                return Ok(accepted);
+            }
+        }
     }
 }

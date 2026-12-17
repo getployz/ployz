@@ -2,6 +2,7 @@
 
 pub(super) mod directory;
 mod grant;
+pub(crate) mod setting;
 pub(super) use grant::Grant;
 
 use super::{LocalMachineBody, LocalMachineRecord};

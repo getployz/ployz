@@ -248,6 +248,9 @@ pub struct LocalMachineRecord {
 }
 
 pub(crate) use ployz_core::RemovedMember;
+pub(crate) use waypost::setting::{
+    CertificateFingerprint, CertificatePolicy, Declared, SettingConflict,
+};
 
 /// Public keys held by one Management Client slot. No secret is persisted.
 ///

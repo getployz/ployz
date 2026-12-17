@@ -201,7 +201,7 @@ impl Server {
                     Fact::Deny(report) if report.author != request.recipient => {
                         Some(super::key(&record).sign(&report.reaffirmation(&request.recipient)?))
                     }
-                    Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => None,
+                    Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) | Fact::Setting(_) => None,
                 };
                 send(&mut tx, &(item, signature), MAX_ITEM).await?;
             }

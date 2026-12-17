@@ -186,6 +186,7 @@ pub(in crate::machine) enum Fact {
     Join(Box<Grant>),
     Deny(Box<Withdrawal>),
     Dispute(Box<Dispute>),
+    Setting(Box<super::setting::Setting>),
 }
 
 impl Fact {
@@ -422,6 +423,7 @@ impl LocalMachineRecord {
                     add(row);
                 }
                 Fact::Dispute(warning) => disputes.push(warning),
+                Fact::Setting(_) => {}
                 Fact::Deny(report) => {
                     withdrawn.push(report.target);
                     if let Some(pin) = report.endpoint {

@@ -841,13 +841,64 @@ impl LocalMachineStore {
         Ok(())
     }
 
+    /// An explicit ingress role is also signed into the directory. Withdrawing
+    /// it is signed first, granting it only after the profile is kept. A retry
+    /// finishes an interrupted grant.
     pub fn update(
         &mut self,
         update: MachineUpdate,
         visible: &[Machine],
     ) -> Result<Machine, StoreError> {
         let pinned = self.record.pinned_addresses.with_update(&update);
-        self.apply(update, visible, pinned)
+        let role = update.accepts_ingress;
+        if role == Some(false) {
+            self.sign_ingress(false)?;
+        }
+        let machine = self.apply(update, visible, pinned)?;
+        if role == Some(true) {
+            self.sign_ingress(true)?;
+        }
+        Ok(machine)
+    }
+
+    fn sign_ingress(&mut self, accepts: bool) -> Result<bool, StoreError> {
+        let member = super::waypost::owner(&self.record).ok_or(StoreError::NotParticipating)?;
+        self.write_setting(super::waypost::setting::Value::Ingress { member, accepts })
+    }
+
+    /// Sign one Cluster setting that replaces every held change to its subject.
+    /// Returns whether anything changed.
+    pub(crate) fn write_setting(
+        &mut self,
+        value: super::waypost::setting::Value,
+    ) -> Result<bool, StoreError> {
+        use super::waypost::{
+            directory::{Directory, Fact},
+            setting::{Admission, Setting},
+        };
+        let record = &self.record;
+        if record.phase() != LocalMachinePhase::Participating || record.assignments().is_empty() {
+            return Err(StoreError::NotParticipating);
+        }
+        let heads = record.setting_heads(&value);
+        if let [(_, only)] = heads.as_slice()
+            && only.value == value
+        {
+            return Ok(false);
+        }
+        let generation = heads.iter().map(|(_, s)| s.generation).max().unwrap_or(0) + 1;
+        let after = heads.into_iter().map(|(id, _)| id).collect();
+        let item = Setting::issue(record, generation, after, value)?;
+        if record.admit_setting(&item, &record.history) != Admission::Accept {
+            return Err(StoreError::NotParticipating);
+        }
+        let item = Fact::Setting(Box::new(item));
+        let (count, bytes) = record.history.setting_room()?;
+        if count == 0 || Directory::setting_size(&item)? > bytes {
+            return Err(io::Error::other("the Cluster's settings history is full").into());
+        }
+        self.commit_facts(vec![item])?;
+        Ok(true)
     }
 
     /// Replace the unpinned public IP and Advertised Endpoints with `discovered`.

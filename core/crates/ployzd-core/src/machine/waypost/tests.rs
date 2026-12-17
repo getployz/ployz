@@ -190,7 +190,7 @@ async fn a_disputed_joiner_recovers_only_the_losing_binding_through_a_still_pinn
         .iter()
         .find_map(|fact| match fact {
             Fact::Deny(report) if report.target.id == y_id => Some(report.clone()),
-            Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => None,
+            Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) | Fact::Setting(_) => None,
         })
         .unwrap();
     let confirmation = key(&saved).sign(&incoming.reaffirmation(&from).unwrap());
@@ -651,3 +651,5 @@ async fn a_warning_before_the_join_grant_also_stops_ordinary_imports() {
         site.router.shutdown().await.unwrap();
     }
 }
+
+mod settings;

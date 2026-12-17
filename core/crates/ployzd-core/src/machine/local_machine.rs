@@ -117,6 +117,7 @@ mod private_access;
 mod register;
 mod reserved;
 mod session_end;
+mod settings;
 pub(crate) use admission::KeptSelected;
 pub use admission::{Admit, AdmittedBy, AdmittedSpec};
 pub use backup::BackupError;

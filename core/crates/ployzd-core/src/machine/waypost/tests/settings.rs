@@ -1,0 +1,366 @@
+use std::collections::BTreeSet;
+
+use super::*;
+use crate::machine::{
+    CertificateFingerprint, CertificatePolicy, Declared, SettingConflict,
+    waypost::setting::{Setting, Value},
+};
+use ployz_core::{
+    CertificateHost, ClusterName, IngressDoors, MachineUpdate, PlatformPurpose,
+    authority::{BucketApproval, BucketRecord, Member, SignerKey, Timestamp},
+};
+
+struct Three {
+    _dir: tempfile::TempDir,
+    a: Embedded,
+    b: Embedded,
+    c: Embedded,
+}
+
+impl Three {
+    async fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let a = attached(entry(&root.join("a"))).await;
+        let b = attached(enroll(&a.local, &root.join("b"), 1).await).await;
+        assert!(pull(&b, &a, None).await.unwrap());
+        let c = attached(enroll(&a.local, &root.join("c"), 2).await).await;
+        assert!(pull(&c, &a, None).await.unwrap());
+        assert!(pull(&b, &a, None).await.unwrap());
+        Self { _dir: dir, a, b, c }
+    }
+}
+
+fn changes(local: &LocalMachine) -> Vec<Fact> {
+    local
+        .record()
+        .history
+        .facts
+        .iter()
+        .filter(|f| matches!(f, Fact::Setting(_)))
+        .cloned()
+        .collect()
+}
+
+fn latest(local: &LocalMachine) -> Setting {
+    match changes(local).pop().unwrap() {
+        Fact::Setting(s) => *s,
+        Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => unreachable!(),
+    }
+}
+
+async fn deliver(to: &LocalMachine, from: &LocalMachine, facts: Vec<Fact>) {
+    to.receive_facts(
+        owner(&from.record()).unwrap(),
+        to.record().history.revision(),
+        None,
+        facts.into_iter().map(|f| (f, None)).collect(),
+        true,
+    )
+    .await
+    .unwrap();
+}
+
+fn name(text: &str) -> ClusterName {
+    ClusterName::parse(text).unwrap()
+}
+
+fn host() -> CertificateHost {
+    CertificateHost::parse("shop.example.com").unwrap()
+}
+
+fn policy(local: &LocalMachine) -> CertificatePolicy {
+    local.record().certificate_policy(&host()).unwrap()
+}
+
+#[tokio::test]
+async fn settings_converge_in_any_delivery_order_and_a_delayed_clear_wins() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    assert_eq!(a.local.record().cluster_doors(), Ok(Declared::Missing));
+    assert_eq!(a.local.record().cluster_name(), None);
+    let doors = IngressDoors::public();
+    assert!(
+        a.local
+            .set_cluster_doors(Some(doors.clone()))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !a.local
+            .set_cluster_doors(Some(doors.clone()))
+            .await
+            .unwrap()
+    );
+    assert!(a.local.set_cluster_doors(None).await.unwrap());
+    assert_eq!(a.local.record().cluster_doors(), Ok(Declared::Cleared));
+
+    let [open, clear] = <[Fact; 2]>::try_from(changes(&a.local)).unwrap();
+    // The clear names an open B has not seen. It waits, it is not dropped.
+    deliver(&b.local, &a.local, vec![clear.clone()]).await;
+    assert_eq!(b.local.record().cluster_doors(), Ok(Declared::Missing));
+    deliver(&b.local, &a.local, vec![clear, open.clone()]).await;
+    assert_eq!(b.local.record().cluster_doors(), Ok(Declared::Cleared));
+    let held = b.local.record().history.digest();
+    deliver(&b.local, &a.local, vec![open]).await;
+    assert_eq!(b.local.record().history.digest(), held);
+    assert_eq!(b.local.record().cluster_doors(), Ok(Declared::Cleared));
+
+    assert!(a.local.set_cluster_name(name("alpha")).await.unwrap());
+    let fingerprint = CertificateFingerprint([1; 32]);
+    a.local
+        .set_certificate_policy(host(), Some(fingerprint))
+        .await
+        .unwrap();
+    let set = policy(&a.local);
+    assert_eq!((set.state, set.revision), (Declared::Set(fingerprint), 1));
+    a.local.set_certificate_policy(host(), None).await.unwrap();
+    let cleared = policy(&a.local);
+    assert_eq!((&cleared.state, cleared.revision), (&Declared::Cleared, 2));
+    assert_ne!(cleared.binding, set.binding);
+
+    assert!(pull(&c, &a, None).await.unwrap());
+    assert_eq!(c.local.record().cluster_name(), Some(name("alpha")));
+    assert_eq!(c.local.record().cluster_doors(), Ok(Declared::Cleared));
+    assert_eq!(policy(&c.local), cleared);
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn concurrent_changes_fail_closed_until_one_explicit_write_settles_them() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    a.local
+        .set_cluster_doors(Some(IngressDoors::public()))
+        .await
+        .unwrap();
+    assert!(pull(&b, &a, None).await.unwrap());
+    a.local.set_cluster_doors(None).await.unwrap();
+    b.local
+        .set_cluster_doors(Some(IngressDoors::closed()))
+        .await
+        .unwrap();
+    a.local.set_cluster_name(name("alpha")).await.unwrap();
+    b.local.set_cluster_name(name("beta")).await.unwrap();
+    assert!(pull(&a, &b, None).await.unwrap());
+    assert!(pull(&b, &a, None).await.unwrap());
+    for site in [&a, &b] {
+        assert_eq!(
+            site.local.record().cluster_doors(),
+            Err(SettingConflict("Doors"))
+        );
+    }
+    // Name never blocks. Both pick the same winner by author ID.
+    let winner = [&a, &b]
+        .into_iter()
+        .max_by_key(|site| site.local.record().id())
+        .unwrap();
+    let expected = if winner.local.record().id() == a.local.record().id() {
+        name("alpha")
+    } else {
+        name("beta")
+    };
+    for site in [&a, &b] {
+        assert_eq!(site.local.record().cluster_name(), Some(expected.clone()));
+    }
+    b.local.set_cluster_doors(None).await.unwrap();
+    assert!(pull(&a, &b, None).await.unwrap());
+    assert!(pull(&c, &a, None).await.unwrap());
+    for site in [&a, &b, &c] {
+        assert_eq!(site.local.record().cluster_doors(), Ok(Declared::Cleared));
+    }
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_altered_binding_or_a_claim_for_another_server_is_refused() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    a.local.set_cluster_name(name("alpha")).await.unwrap();
+    let signed = latest(&a.local);
+    let mut altered = Vec::new();
+    for edit in [
+        (|s: &mut Setting, _: &Member| s.generation = 2) as fn(&mut Setting, &Member),
+        |s, _| s.value = Value::Name(name("beta")),
+        |s, other| s.author = other.clone(),
+        |s, _| {
+            s.after.insert([9; 32]);
+        },
+    ] {
+        let mut setting = signed.clone();
+        edit(&mut setting, &owner(&b.local.record()).unwrap());
+        altered.push(Fact::Setting(Box::new(setting)));
+    }
+    // Correctly signed, but A cannot speak for B's ingress role.
+    let claim = Setting::issue(
+        &a.local.record(),
+        1,
+        BTreeSet::new(),
+        Value::Ingress {
+            member: owner(&b.local.record()).unwrap(),
+            accepts: true,
+        },
+    )
+    .unwrap();
+    altered.push(Fact::Setting(Box::new(claim)));
+    // Correctly signed, but a skipped revision would win the Name forever.
+    let ahead = Setting::issue(
+        &a.local.record(),
+        7,
+        BTreeSet::new(),
+        Value::Name(name("zeta")),
+    )
+    .unwrap();
+    altered.push(Fact::Setting(Box::new(ahead)));
+    let before = c.local.record().history.digest();
+    deliver(&c.local, &a.local, altered).await;
+    assert_eq!(c.local.record().history.digest(), before);
+    assert_eq!(c.local.record().cluster_name(), None);
+    deliver(&c.local, &a.local, changes(&a.local)).await;
+    assert_eq!(c.local.record().cluster_name(), Some(name("alpha")));
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_removed_author_can_still_narrow_but_never_widen() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    let fingerprint = CertificateFingerprint([4; 32]);
+    a.local
+        .set_cluster_doors(Some(IngressDoors::public()))
+        .await
+        .unwrap();
+    a.local
+        .set_certificate_policy(host(), Some(fingerprint))
+        .await
+        .unwrap();
+    assert!(pull(&c, &a, None).await.unwrap());
+    a.local.set_certificate_policy(host(), None).await.unwrap();
+    a.local
+        .set_cluster_doors(Some(IngressDoors::both()))
+        .await
+        .unwrap();
+    a.local.set_cluster_name(name("late")).await.unwrap();
+    assert!(pull(&b, &a, None).await.unwrap());
+    forget(&b.local, a.local.record().id()).await;
+    // C learns the removal and A's late changes in one batch from B.
+    assert!(pull(&c, &b, None).await.unwrap());
+    let record = c.local.record();
+    assert!(record.removes_member(a.local.record().id(), None));
+    assert_eq!(policy(&c.local).state, Declared::Cleared);
+    assert_eq!(
+        record.cluster_doors(),
+        Ok(Declared::Set(IngressDoors::public()))
+    );
+    assert_eq!(record.cluster_name(), None);
+    // Held settings survive the author's removal and a restart.
+    let path = c.local.owner().data_dir().to_owned();
+    c.router.shutdown().await.unwrap();
+    c.local.owner().close().await.unwrap();
+    drop(c);
+    let c = local(LocalMachineStore::open(path).unwrap());
+    assert_eq!(policy(&c).state, Declared::Cleared);
+    assert_eq!(
+        c.record().cluster_doors(),
+        Ok(Declared::Set(IngressDoors::public()))
+    );
+    for site in [a, b] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+fn bucket(local: &LocalMachine, generation: u64, name: &str) -> BucketApproval {
+    let cluster = local.record().membership_cluster.unwrap();
+    let signer = ApprovingCluster::new(1).signer;
+    let record = BucketRecord {
+        cluster,
+        generation,
+        endpoint: "https://account.r2.cloudflarestorage.com".parse().unwrap(),
+        bucket: name.into(),
+        region: "auto".into(),
+        credentials: ployz_core::seal_platform(
+            &cluster,
+            PlatformPurpose::BackupBucket,
+            br#"{"access_key_id":"id","secret_access_key":"plain-secret"}"#,
+        )
+        .unwrap(),
+        issued_at: Timestamp::now(),
+        signer: SignerKey::Device(signer.public().into()),
+    };
+    BucketApproval::Signed(Signed::sign(&record, &signer).unwrap())
+}
+
+#[tokio::test]
+async fn a_bucket_keeps_the_customer_approval_and_refuses_a_rollback() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    let first = bucket(&a.local, 1, "backups");
+    a.local.publish_bucket(first.clone()).await.unwrap();
+    a.local.publish_bucket(first.clone()).await.unwrap();
+    assert_eq!(a.local.record().bucket_approval(), Ok(Some(first.clone())));
+    assert!(matches!(
+        a.local.publish_bucket(bucket(&a.local, 1, "other")).await,
+        Err(crate::machine::LocalMachineError::Backup(_))
+    ));
+    let second = bucket(&a.local, 2, "backups");
+    a.local.publish_bucket(second.clone()).await.unwrap();
+    assert!(pull(&b, &a, None).await.unwrap());
+    assert_eq!(b.local.record().bucket_approval(), Ok(Some(second.clone())));
+    // A Server cannot replay an older customer approval over a newer one.
+    let held = b.local.record();
+    let head = *held
+        .history
+        .index
+        .keys()
+        .find(|id| matches!(held.history.get(id), Some(Fact::Setting(s)) if s.generation == 2))
+        .unwrap();
+    let rollback = Setting::issue(
+        &a.local.record(),
+        3,
+        BTreeSet::from([head]),
+        Value::Bucket(Box::new(first)),
+    )
+    .unwrap();
+    deliver(&b.local, &a.local, vec![Fact::Setting(Box::new(rollback))]).await;
+    assert_eq!(b.local.record().bucket_approval(), Ok(Some(second)));
+    let stored = fs::read(b.local.owner().data_dir().join(FILE)).unwrap();
+    assert!(!stored.windows(12).any(|w| w == b"plain-secret"));
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn certificate_holders_follow_each_servers_own_signed_role_not_its_profile() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    let b_id = b.local.record().id();
+    let role = |accepts| MachineUpdate {
+        accepts_ingress: Some(accepts),
+        ..Default::default()
+    };
+    let update = |local: &LocalMachine, accepts| {
+        let update = role(accepts);
+        let owner = local.owner().clone();
+        async move {
+            owner
+                .mutate(move |store| store.update(update, &[]).map(drop))
+                .await
+        }
+    };
+    update(&b.local, false).await.unwrap().unwrap();
+    assert!(!b.local.record().certificate_holders().contains(&b_id));
+    assert!(pull(&a, &b, None).await.unwrap());
+    assert!(!a.local.record().certificate_holders().contains(&b_id));
+    update(&b.local, true).await.unwrap().unwrap();
+    let revision = b.local.record().history.revision();
+    update(&b.local, true).await.unwrap().unwrap();
+    assert_eq!(b.local.record().history.revision(), revision);
+    // A's view moves only with B's signed role, never B's live profile.
+    assert!(!a.local.record().certificate_holders().contains(&b_id));
+    assert!(pull(&a, &b, None).await.unwrap());
+    assert!(a.local.record().certificate_holders().contains(&b_id));
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}
