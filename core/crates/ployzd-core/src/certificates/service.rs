@@ -27,6 +27,7 @@ use ployz_core::{
     ContainerObservation, HttpProtocol, IngressHost, Machine, MachineId,
     PublishCertificateMaterialRequest, issuance_backoff, published_hostnames,
 };
+use ployz_decide::certificate_transfer::Policy;
 use tokio::{
     sync::{mpsc, oneshot, watch},
     task::JoinHandle,
@@ -36,7 +37,7 @@ use zeroize::Zeroizing;
 
 use self::{
     index::Index,
-    plan::{Digest, Kept, Round, Target},
+    plan::{Digest, Kept, Target},
     status::Evidence,
     tasks::{Order, Turn, fetch, order},
 };
@@ -47,9 +48,10 @@ use crate::{
         material::{Expect, Fingerprint, Installed, Installs, Material, Source, Trust},
         ordering_machines,
         peer::{self, Exchange, Offer, Public},
+        round,
     },
     ingress::{Http01, Https, Pinned, PublishedRoutes},
-    machine::{Declared, LocalMachine, LocalMachineError, LocalMachineRecord, SettingConflict},
+    machine::{LocalMachine, LocalMachineError, LocalMachineRecord},
     owners::MachinesSnapshot,
 };
 
@@ -704,21 +706,21 @@ impl Service {
             return Err("this Server no longer holds certificate keys".to_owned());
         }
         let current = round(record, &target.name).map_err(|error| error.to_string())?;
-        let still = match target.manual {
-            Some(fingerprint) => current.manual == Some(fingerprint),
-            None => {
-                current.manual.is_none()
-                    && current.revision == target.generation
-                    && current.binding == target.binding
-            }
+        // The pair is kept under the target's binding, in the target's round, and only
+        // while that round is still the name's current one.
+        let belongs = |round: Policy| {
+            round.admits(
+                material.source() == Source::Manual,
+                &material.fingerprint().0,
+                material.generation(),
+                target.binding,
+            )
         };
-        let kept = material.host() == &target.name
+        if !(material.host() == &target.name
             && material.generation() == target.generation
-            && (material.source() == Source::Manual) == target.manual.is_some()
-            && target
-                .manual
-                .is_none_or(|fingerprint| material.fingerprint().0 == fingerprint);
-        if !(still && kept) {
+            && belongs(target.policy())
+            && belongs(current))
+        {
             return Err("the certificate's round is no longer current".to_owned());
         }
         self.install(target.name.clone(), target.binding, material)
@@ -745,7 +747,7 @@ impl Service {
         // Retire pairs a later round replaced. A conflict keeps them on disk, unserved.
         self.refused.retain(|_, until| now < *until);
         if self.index.retain(|name, kept| {
-            round(&record, name).map_or(true, |round| kept.retained(round, now))
+            round(&record, name).map_or(true, |round| kept.retained(&round, now))
         }) {
             self.prune = true;
             self.save();
@@ -1071,19 +1073,6 @@ impl Service {
             Err(error) => tracing::warn!(%error, "could not remove retired certificates"),
         }
     }
-}
-
-/// The signed policy of `name` as a round. Missing and cleared both leave ACME in charge.
-fn round(record: &LocalMachineRecord, name: &CertificateHost) -> Result<Round, SettingConflict> {
-    let policy = record.certificate_policy(name)?;
-    Ok(Round {
-        manual: match policy.state {
-            Declared::Set(fingerprint) => Some(fingerprint.0),
-            Declared::Missing | Declared::Cleared => None,
-        },
-        revision: policy.revision,
-        binding: policy.binding,
-    })
 }
 
 fn expect<'a>(name: &'a CertificateHost, kept: &Kept) -> Expect<'a> {

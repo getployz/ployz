@@ -22,12 +22,37 @@ pub struct Offer {
     pub expires: i64,
 }
 
-/// One end's view of the host's certificate policy.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+/// The signed certificate policy of one name. Missing and cleared both leave ACME in
+/// charge.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct Policy {
+    /// The revision of the setting, 0 while none was ever written.
     pub revision: u64,
     /// The pinned manual fingerprint, `None` while ACME serves the host.
     pub manual: Option<[u8; 32]>,
+    /// Digest of the exact changes the policy resolves from, `None` while none was
+    /// written. Two Servers can hold different changes at one revision; this tells
+    /// them apart.
+    pub binding: Option<[u8; 32]>,
+}
+
+impl Policy {
+    /// Whether a pair of this kind and leaf, held at `generation` under `binding`,
+    /// belongs to this round. The pinned leaf belongs at any revision that names it.
+    /// ACME material belongs only to its exact round.
+    #[must_use]
+    pub fn admits(
+        &self,
+        manual: bool,
+        fingerprint: &[u8; 32],
+        generation: u64,
+        binding: Option<[u8; 32]>,
+    ) -> bool {
+        match self.manual {
+            Some(pinned) => manual && *fingerprint == pinned,
+            None => !manual && generation == self.revision && binding == self.binding,
+        }
+    }
 }
 
 /// What one end knows right now about itself, the other end and the host.
@@ -43,15 +68,18 @@ pub struct Facts {
 }
 
 /// A revision alone can match across two independent writes, so the offer must
-/// also be of the policy's kind and, if manual, its exact fingerprint.
+/// also be of the policy's kind and, if manual, its exact fingerprint. An offer
+/// carries no binding: the receiver checks that before it adopts the bytes.
 #[must_use]
 pub fn agrees(policy: Option<Policy>, offer: &Offer) -> bool {
     policy.is_some_and(|policy| {
         policy.revision == offer.generation
-            && match policy.manual {
-                Some(fingerprint) => offer.manual && offer.fingerprint == fingerprint,
-                None => !offer.manual,
-            }
+            && policy.admits(
+                offer.manual,
+                &offer.fingerprint,
+                offer.generation,
+                policy.binding,
+            )
     })
 }
 

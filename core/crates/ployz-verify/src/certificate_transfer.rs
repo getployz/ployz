@@ -62,27 +62,21 @@ impl End {
         }
     }
 
-    /// The policy this end resolves: two heads conflict.
+    /// The policy this end resolves: two heads conflict. Each write has its own
+    /// binding, so the two pins share a revision but not their changes.
     fn policy(self) -> Option<Policy> {
         let pin = |fingerprint| Some([fingerprint; 32]);
+        let policy = |revision, manual, write| Policy {
+            revision,
+            manual,
+            binding: Some([write; 32]),
+        };
         match (self.x, self.y, self.clear) {
             (true, true, _) => None,
-            (true, false, true) => Some(Policy {
-                revision: 2,
-                manual: None,
-            }),
-            (true, false, false) => Some(Policy {
-                revision: 1,
-                manual: pin(X),
-            }),
-            (false, true, _) => Some(Policy {
-                revision: 1,
-                manual: pin(Y),
-            }),
-            (false, false, _) => Some(Policy {
-                revision: 0,
-                manual: None,
-            }),
+            (true, false, true) => Some(policy(2, None, 3)),
+            (true, false, false) => Some(policy(1, pin(X), X)),
+            (false, true, _) => Some(policy(1, pin(Y), Y)),
+            (false, false, _) => Some(Policy::default()),
         }
     }
 

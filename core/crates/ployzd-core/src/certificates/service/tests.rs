@@ -10,6 +10,7 @@ use ployz_core::{
     CertificateAvailability, CertificateHost, CertificateMaterialChange, IngressHost, Machine,
     MachineId, PublishCertificateMaterialRequest,
 };
+use ployz_decide::certificate_transfer::Policy;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, ExtendedKeyUsagePurpose, IsCa, Issuer,
     KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256,
@@ -20,10 +21,13 @@ use tokio_util::sync::CancellationToken;
 use super::{
     Certificates, Config, Event, Inputs, Note, Ordering, Service,
     index::Index,
-    plan::{self, Kept, Round, Target},
+    plan::{self, Kept, Target},
 };
 use crate::{
-    certificates::peer::{self, Challenge, Exchange, Offer, Public},
+    certificates::{
+        material::{Expect, Material, Source, Trust},
+        peer::{self, Challenge, Exchange, Offer, Public},
+    },
     ingress::{Https, PublishedRoutes},
     machine::{
         CertificateFingerprint, Declared, LocalMachine, LocalMachineRecord, LocalMachineStore,
@@ -68,8 +72,8 @@ fn bound(revision: u64) -> Option<[u8; 32]> {
     (revision != 0).then(|| [u8::try_from(revision).unwrap(); 32])
 }
 
-fn round(manual: Option<u8>, revision: u64) -> Round {
-    Round {
+fn round(manual: Option<u8>, revision: u64) -> Policy {
+    Policy {
         manual: manual.map(|byte| [byte; 32]),
         revision,
         binding: bound(revision),
@@ -79,7 +83,7 @@ fn round(manual: Option<u8>, revision: u64) -> Round {
 #[test]
 fn the_exact_setting_then_a_covering_wildcard_then_acme_decide_the_round() {
     let app = hostname("app.example.com");
-    let cases: [(&str, Round, Round, Target); 4] = [
+    let cases: [(&str, Policy, Policy, Target); 4] = [
         (
             "exact manual wins over the wildcard",
             round(Some(1), 3),
@@ -202,7 +206,7 @@ fn a_later_change_retires_material_and_an_older_one_never_does() {
         (
             "other changes at the same revision are another round",
             acme,
-            Round {
+            Policy {
                 binding: Some([0xee; 32]),
                 ..round(None, 4)
             },
@@ -210,12 +214,12 @@ fn a_later_change_retires_material_and_an_older_one_never_does() {
         ),
     ];
     for (why, kept, round, retained) in cases {
-        assert_eq!(kept.retained(round, at), retained, "{why}");
+        assert_eq!(kept.retained(&round, at), retained, "{why}");
     }
     let mut expired = acme;
     expired.not_after = secs();
     assert!(
-        !expired.retained(round(None, 4), at),
+        !expired.retained(&round(None, 4), at),
         "expired material is dropped"
     );
 }
@@ -1156,6 +1160,145 @@ async fn a_late_withdrawal_from_an_old_round_keeps_the_new_rounds_answer() {
         service.challenges.get(&host).map(|(_, answer)| answer),
         Some(&answer)
     );
+}
+
+/// A task's material is kept only in the round it started in, while that round is still
+/// the name's signed policy, and only as the kind, leaf and generation that round names.
+#[tokio::test]
+async fn adopted_material_must_belong_to_the_round_and_the_round_must_still_hold() {
+    let ca = ca();
+    let host = name("app.example.com");
+    let leaf = |ca: &Ca| match set(ca, host.as_str()).change {
+        CertificateMaterialChange::Set {
+            certificate_chain_pem,
+            private_key_pem,
+        } => (certificate_chain_pem, private_key_pem),
+        CertificateMaterialChange::Clear => unreachable!(),
+    };
+    let (pinned_chain, pinned_key) = leaf(&ca);
+    let (other_chain, other_key) = leaf(&ca);
+    let trust = Trust::public().with_roots_pem(ca.pem.as_bytes()).unwrap();
+    let material = |(chain, key): (&str, &str), source, generation| {
+        Material::validate(
+            chain.as_bytes(),
+            key.as_bytes(),
+            &Expect {
+                host: &host,
+                source,
+                generation,
+                fingerprint: None,
+            },
+            &trust,
+            now(),
+        )
+        .unwrap()
+    };
+    let pinned = (pinned_chain.as_str(), pinned_key.as_str());
+    let other = (other_chain.as_str(), other_key.as_str());
+    let pin = material(pinned, Source::Manual, 1).fingerprint();
+
+    let dir = tempfile::tempdir().unwrap();
+    let acme_store = founder(&dir.path().join("acme"), "edge");
+    let mut manual_store = founder(&dir.path().join("manual"), "edge");
+    concurrent_certificate_policy(
+        &mut manual_store,
+        host.clone(),
+        Some(CertificateFingerprint(pin.0)),
+    );
+    let signed = manual_store.record().certificate_policy(&host).unwrap();
+    let (mut service, _certificates) = Service::new(Config {
+        data_dir: dir.path().join("data"),
+        directory: None,
+        roots_pem: Some(ca.pem.into_bytes()),
+    })
+    .unwrap();
+    let acme = |generation, binding| Target {
+        name: host.clone(),
+        generation,
+        binding,
+        manual: None,
+    };
+    let manual = |generation, fingerprint: [u8; 32]| Target {
+        name: host.clone(),
+        generation,
+        binding: signed.binding,
+        manual: Some(fingerprint),
+    };
+    let cases = [
+        (
+            "ACME material of the current round",
+            &acme_store,
+            acme(0, None),
+            material(other, Source::Acme, 0),
+            true,
+        ),
+        (
+            "other changes at the same revision are another round",
+            &acme_store,
+            acme(0, bound(1)),
+            material(other, Source::Acme, 0),
+            false,
+        ),
+        (
+            "a round the name is not in",
+            &acme_store,
+            acme(1, None),
+            material(other, Source::Acme, 1),
+            false,
+        ),
+        (
+            "material from another round than the task's",
+            &acme_store,
+            acme(0, None),
+            material(other, Source::Acme, 1),
+            false,
+        ),
+        (
+            "an upload where ACME holds the name",
+            &acme_store,
+            acme(0, None),
+            material(other, Source::Manual, 0),
+            false,
+        ),
+        (
+            "the signed leaf",
+            &manual_store,
+            manual(signed.revision, pin.0),
+            material(pinned, Source::Manual, signed.revision),
+            true,
+        ),
+        (
+            "the signed leaf held at another generation than the task's",
+            &manual_store,
+            manual(signed.revision, pin.0),
+            material(pinned, Source::Manual, 0),
+            false,
+        ),
+        (
+            "a leaf the signed policy no longer names",
+            &manual_store,
+            manual(
+                signed.revision,
+                material(other, Source::Manual, 1).fingerprint().0,
+            ),
+            material(other, Source::Manual, signed.revision),
+            false,
+        ),
+        (
+            "ACME material of the signed leaf's round",
+            &manual_store,
+            manual(signed.revision, pin.0),
+            material(pinned, Source::Acme, signed.revision),
+            false,
+        ),
+    ];
+    for (why, store, target, material, adopted) in cases {
+        assert_eq!(
+            service.adopt(store.record(), &target, &material).is_ok(),
+            adopted,
+            "{why}"
+        );
+    }
 }
 
 /// An ACME round's next turn was decided on that round and the material it held. A manual set

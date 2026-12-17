@@ -9,13 +9,32 @@ pub use service::{Certificates, Config, Inputs, PublishError, Service};
 
 use futures_util::future::join_all;
 use ployz_core::{
-    ClusterRoute, ContainerObservation, HeldDoor, HostnameProbe, IngressHost, Machine, MachineId,
-    VerifyAnswer,
+    CertificateHost, ClusterRoute, ContainerObservation, HeldDoor, HostnameProbe, IngressHost,
+    Machine, MachineId, VerifyAnswer,
 };
+use ployz_decide::certificate_transfer::Policy;
 use std::{
     collections::BTreeSet,
     net::{IpAddr, SocketAddr},
 };
+
+use crate::machine::{Declared, LocalMachineRecord, SettingConflict};
+
+/// The signed certificate policy of `name`, as both the service and the exchange read it.
+pub(crate) fn round(
+    record: &LocalMachineRecord,
+    name: &CertificateHost,
+) -> Result<Policy, SettingConflict> {
+    let policy = record.certificate_policy(name)?;
+    Ok(Policy {
+        revision: policy.revision,
+        manual: match policy.state {
+            Declared::Set(fingerprint) => Some(fingerprint.0),
+            Declared::Missing | Declared::Cleared => None,
+        },
+        binding: policy.binding,
+    })
+}
 
 /// Addresses the ordering Machine must see the challenge on before validation.
 ///

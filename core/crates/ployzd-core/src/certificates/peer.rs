@@ -18,7 +18,7 @@ use iroh::{
 };
 use ployz_core::{CertificateHost, IngressHost, Machine, WAYPOST_PORT, authority::Member};
 pub use ployz_decide::certificate_transfer::Offer;
-use ployz_decide::certificate_transfer::{self as decide, Facts, Policy};
+use ployz_decide::certificate_transfer::{self as decide, Facts};
 use serde::{Deserialize, Serialize};
 use tokio::{
     sync::{Semaphore, watch},
@@ -26,7 +26,7 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
-use crate::machine::{Declared, LocalMachineRecord};
+use crate::{certificates::round, machine::LocalMachineRecord};
 
 pub(crate) const ALPN: &[u8] = b"ployz/tls/1";
 const MAX_REQUEST: usize = 1024;
@@ -111,13 +111,7 @@ fn facts(
             .iter()
             .all(|id| holders.contains(id) && serving.eligible.contains(id)),
         wanted: serving.wanted.contains(host),
-        policy: record.certificate_policy(host).ok().map(|policy| Policy {
-            revision: policy.revision,
-            manual: match policy.state {
-                Declared::Set(fingerprint) => Some(fingerprint.0),
-                Declared::Missing | Declared::Cleared => None,
-            },
-        }),
+        policy: round(record, host).ok(),
     }
 }
 

@@ -7,25 +7,16 @@ use std::{
 };
 
 use ployz_core::{CertificateHost, IngressHost, MachineId};
-use ployz_decide::issuance::renewal_window;
+use ployz_decide::{
+    certificate_transfer::{Policy, agrees},
+    issuance::renewal_window,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::certificates::peer::Offer;
 
 /// SHA-256 of a leaf certificate's DER.
 pub(crate) type Digest = [u8; 32];
-
-/// The signed policy of one certificate name: the operator's leaf if one is set, and the
-/// revision of the setting, 0 while none was ever written. A clear and a missing setting
-/// both leave ACME in charge.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Round {
-    pub(crate) manual: Option<Digest>,
-    pub(crate) revision: u64,
-    /// Digest of the exact changes the policy resolves from, `None` while none was written.
-    /// Two Servers can hold different changes at one revision; this tells them apart.
-    pub(crate) binding: Option<Digest>,
-}
 
 /// The material a hostname must be served with in the current round.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -44,7 +35,7 @@ pub(crate) struct Target {
 /// exact name's revision, so a clear starts a new round that no older offer satisfies.
 pub(crate) fn target<E>(
     host: &IngressHost,
-    mut round: impl FnMut(&CertificateHost) -> Result<Round, E>,
+    mut round: impl FnMut(&CertificateHost) -> Result<Policy, E>,
 ) -> Result<Target, E> {
     let exact = CertificateHost::from(host.clone());
     let own = round(&exact)?;
@@ -75,6 +66,17 @@ pub(crate) fn target<E>(
     })
 }
 
+impl Target {
+    /// The round the material must belong to.
+    pub(crate) fn policy(&self) -> Policy {
+        Policy {
+            revision: self.generation,
+            manual: self.manual,
+            binding: self.binding,
+        }
+    }
+}
+
 fn wildcard_of(host: &IngressHost) -> Option<CertificateHost> {
     let (_, parent) = host.as_str().split_once('.')?;
     CertificateHost::parse(format!("*.{parent}")).ok()
@@ -96,15 +98,13 @@ pub(crate) struct Kept {
 }
 
 impl Kept {
-    pub(crate) fn serves(&self, target: &Target) -> bool {
-        match target.manual {
-            Some(fingerprint) => self.manual && self.fingerprint == fingerprint,
-            None => {
-                !self.manual
-                    && self.generation == target.generation
-                    && self.binding == target.binding
-            }
-        }
+    pub(crate) fn serves(&self, round: &Policy) -> bool {
+        round.admits(
+            self.manual,
+            &self.fingerprint,
+            self.generation,
+            self.binding,
+        )
     }
 
     pub(crate) fn usable(&self, now: SystemTime) -> bool {
@@ -116,17 +116,9 @@ impl Kept {
     /// under. An upload stays until a later change of that name names another leaf, so the
     /// signature that follows it, or a dashboard wildcard sent before any hostname uses it,
     /// finds it here. An old clear cannot retire a newer upload.
-    pub(crate) fn retained(&self, round: Round, now: SystemTime) -> bool {
-        if seconds(now) >= self.not_after {
-            return false;
-        }
-        if self.manual {
-            round.manual == Some(self.fingerprint) || round.revision <= self.generation
-        } else {
-            round.manual.is_none()
-                && round.revision == self.generation
-                && round.binding == self.binding
-        }
+    pub(crate) fn retained(&self, round: &Policy, now: SystemTime) -> bool {
+        seconds(now) < self.not_after
+            && (self.serves(round) || self.manual && round.revision <= self.generation)
     }
 
     pub(crate) fn not_after(&self) -> SystemTime {
@@ -144,8 +136,9 @@ pub(crate) fn best<'k, T>(
     target: &Target,
     now: SystemTime,
 ) -> Option<(&'k Kept, T)> {
+    let round = target.policy();
     held.into_iter()
-        .filter(|(kept, _)| kept.serves(target) && kept.usable(now))
+        .filter(|(kept, _)| kept.serves(&round) && kept.usable(now))
         .max_by_key(|(kept, _)| kept.not_after)
 }
 
@@ -180,14 +173,10 @@ pub(crate) fn pull<'o>(
                 && u64::try_from(offer.expires).is_ok_and(|expires| expires > held.not_after)
         })
     };
+    let round = target.policy();
     ranked.iter().find_map(|machine| {
         let offer = offers.get(machine)?;
-        let round = offer.generation == target.generation
-            && offer.manual == target.manual.is_some()
-            && target
-                .manual
-                .is_none_or(|fingerprint| offer.fingerprint == fingerprint);
-        (round
+        (agrees(Some(round), offer)
             && offer.expires > now
             && later(offer)
             && !refused.contains(&(*machine, offer.fingerprint)))
