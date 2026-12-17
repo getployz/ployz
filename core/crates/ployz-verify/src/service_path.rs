@@ -1,5 +1,6 @@
 //! One Service with two signed copies: Local, on the Machine whose proxy routes, and Remote,
-//! on one other Machine. Local's copy and private path are always healthy. Remote's control
+//! on one other Machine. Local's private path is always healthy, and its copy is withdrawn and
+//! returns, so Remote's carried copy can be the last route. Remote's control
 //! link, its daemon's answer and each direction of the service path go up and down on their
 //! own, so a one-way failure leaves control answering while the service path drops.
 //!
@@ -11,13 +12,13 @@
 //! stops leaves the last scan held until the feed marks it unread. A binding change
 //! (removal or key replacement reusing Remote's ID) discards the path
 //! result, the scan and Remote's copies, both seen and carried, and a late probe or scan for
-//! the old binding is dropped. The proxy acks a pass's routes only when Remote is Current,
-//! and any new observation makes that ack obsolete, as `Serving::run` does.
+//! the old binding is dropped. A lost result leaves Remote with no measurement under the same
+//! binding. The proxy acks a pass's routes only when Remote is Current, and any new
+//! observation makes that ack obsolete, as `Serving::run` does.
 //!
-//! Out of scope: the case with no alternative copy (Local unhealthy or absent), where
-//! `proxy_routes` keeps a Down Machine's route rather than empty the Service; more than one
-//! remote Machine or copy; Held, Pending or stopped copies; DNS publication and the proxy's
-//! own load; timing of probes and timeouts (a missing reply is a result of `Some(false)`).
+//! Out of scope: more than one remote Machine or copy; Held, Pending or stopped copies; DNS
+//! publication and the proxy's own load; timing of probes and timeouts (a missing reply is a
+//! result of `Some(false)`).
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -44,10 +45,13 @@ pub(crate) const NO_UNPROVEN_ROUTE: &str =
     "Remote starts a route only from a complete scan and a service path round trip";
 pub(crate) const CARRIED_STAYS: &str =
     "a carried route to Remote stays while its binding holds and its path did not fail";
-pub(crate) const UNREACHABLE_OUT: &str =
-    "a Remote sent on the service path with no reply is routed and dialed nowhere";
+pub(crate) const UNREACHABLE_OUT: &str = "while Local serves, a Remote sent on the service path with no reply is routed and dialed nowhere";
 pub(crate) const CURRENT_ROUTED: &str = "a pass that reads Remote Current routes it";
-pub(crate) const LOCAL_SERVES: &str = "every pass routes and dials the healthy Local copy";
+pub(crate) const LOCAL_SERVES: &str = "every pass routes and dials Local's copy while it serves";
+pub(crate) const UNMEASURED_YIELDS: &str =
+    "while Local serves, a Remote with no path result is dialed nowhere";
+pub(crate) const LAST_ROUTE_STAYS: &str =
+    "with Local withdrawn, a carried Remote whose path did not fail is still dialed";
 pub(crate) const NO_STALE_ACK: &str =
     "an ack stands only for routes read from a complete scan and a round trip since";
 
@@ -62,6 +66,8 @@ pub(crate) enum Mutation {
     FreshOnStale,
     /// A binding change leaves Remote's carried copy in the route.
     CarryAcrossBinding,
+    /// A Remote with no path result is dialed like a measured one.
+    UnmeasuredServes,
 }
 
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
@@ -85,6 +91,8 @@ pub(crate) struct Probe {
 /// What the last pass read and gave.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct Pass {
+    /// Local's copy was in view, serving.
+    local: bool,
     complete: bool,
     path: Option<bool>,
     control: bool,
@@ -97,6 +105,8 @@ pub(crate) struct Pass {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct State {
+    /// Local's copy serves; otherwise it is withdrawn from view.
+    local: bool,
     // What is true of Remote.
     control: bool,
     daemon: bool,
@@ -121,6 +131,7 @@ pub(crate) struct State {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum Fault {
+    Local,
     Control,
     Daemon,
     Forward,
@@ -254,7 +265,7 @@ impl ServicePath {
         let decided = self.decide(state);
         let carried = state.routed.remote && state.routed_binding == state.binding;
         let seen = Copies {
-            local: true,
+            local: state.local,
             remote: state.rows,
         };
         let mut reach = Reach::new(machine(LOCAL));
@@ -270,10 +281,18 @@ impl ServicePath {
                 .collect()
         };
         reach.update_down(remote(Route::Unreachable));
-        let pass = reach.pass(&containers(seen), &BTreeSet::new(), &remote(Route::Stale));
+        if !self.proposes(Mutation::UnmeasuredServes) {
+            reach.update_unmeasured(remote(Route::Unmeasured));
+        }
+        let stale = remote(Route::Stale)
+            .into_iter()
+            .chain(remote(Route::Unmeasured))
+            .collect();
+        let pass = reach.pass(&containers(seen), &BTreeSet::new(), &stale);
         let routes = copies_of(&pass.routes);
         let reachable = copies_of(&pass.reachable);
         state.last = Some(Pass {
+            local: state.local,
             complete: state.complete,
             path: state.path,
             control: state.control,
@@ -295,6 +314,7 @@ impl Model for ServicePath {
 
     fn init_states(&self) -> Vec<State> {
         vec![State {
+            local: true,
             control: true,
             daemon: true,
             forward: true,
@@ -316,7 +336,14 @@ impl Model for ServicePath {
 
     fn actions(&self, state: &State, actions: &mut Vec<Action>) {
         actions.extend(
-            [Fault::Control, Fault::Daemon, Fault::Forward, Fault::Back].map(Action::Toggle),
+            [
+                Fault::Local,
+                Fault::Control,
+                Fault::Daemon,
+                Fault::Forward,
+                Fault::Back,
+            ]
+            .map(Action::Toggle),
         );
         if state.control && state.daemon {
             actions.extend([
@@ -341,7 +368,11 @@ impl Model for ServicePath {
         let mut state = last.clone();
         match action {
             Action::Toggle(fault) => {
+                if fault == Fault::Local {
+                    state.ack = None;
+                }
                 let up = match fault {
+                    Fault::Local => &mut state.local,
                     Fault::Control => &mut state.control,
                     Fault::Daemon => &mut state.daemon,
                     Fault::Forward => &mut state.forward,
@@ -408,7 +439,9 @@ impl Model for ServicePath {
             }),
             Property::always(UNREACHABLE_OUT, |_, state: &State| {
                 state.last.is_none_or(|pass| {
-                    pass.path != Some(false) || !(pass.routes.remote || pass.reachable.remote)
+                    !pass.local
+                        || pass.path != Some(false)
+                        || !(pass.routes.remote || pass.reachable.remote)
                 })
             }),
             Property::always(CURRENT_ROUTED, |_, state: &State| {
@@ -420,7 +453,18 @@ impl Model for ServicePath {
             Property::always(LOCAL_SERVES, |_, state: &State| {
                 state
                     .last
-                    .is_none_or(|pass| pass.routes.local && pass.reachable.local)
+                    .is_none_or(|pass| !pass.local || (pass.routes.local && pass.reachable.local))
+            }),
+            Property::always(UNMEASURED_YIELDS, |_, state: &State| {
+                state.last.is_none_or(|pass| {
+                    !(pass.local && pass.path.is_none()) || !pass.reachable.remote
+                })
+            }),
+            Property::always(LAST_ROUTE_STAYS, |_, state: &State| {
+                state.last.is_none_or(|pass| {
+                    !(pass.carried && !pass.local && pass.path != Some(false))
+                        || pass.reachable.remote
+                })
             }),
             Property::always(NO_STALE_ACK, |_, state: &State| {
                 state.ack.is_none_or(|acked| {
@@ -428,7 +472,7 @@ impl Model for ServicePath {
                         && state.path == Some(true)
                         && acked
                             == Copies {
-                                local: true,
+                                local: state.local,
                                 remote: true,
                             }
                 })
@@ -471,6 +515,46 @@ pub(crate) const COVERAGE: &[Coverage<ServicePath>] = &[
         },
     },
     Coverage {
+        name: "a lost result keeps Remote carried but undialed while Local serves",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| {
+            state.lost
+                && state.binding == 0
+                && state.last.is_some_and(|pass| {
+                    pass.carried
+                        && pass.local
+                        && pass.path.is_none()
+                        && pass.routes.remote
+                        && !pass.reachable.remote
+                })
+        },
+    },
+    Coverage {
+        name: "with Local withdrawn, an unmeasured Remote is the last route",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| {
+            state.last.is_some_and(|pass| {
+                pass.carried && !pass.local && pass.path.is_none() && pass.reachable.remote
+            })
+        },
+    },
+    Coverage {
+        name: "a stale scan over a working path keeps Remote dialed",
+        on: everywhere,
+        omit: None,
+        reached: |_, state| {
+            state.last.is_some_and(|pass| {
+                pass.carried
+                    && pass.local
+                    && !pass.complete
+                    && pass.path == Some(true)
+                    && pass.reachable.remote
+            })
+        },
+    },
+    Coverage {
         name: "Remote is routed again after it was taken out",
         on: everywhere,
         omit: None,
@@ -507,7 +591,8 @@ impl Narrated for ServicePath {
         let mut story = String::new();
         for (step, (state, action)) in path.iter().enumerate() {
             let truth = format!(
-                "control {} daemon {} path {}{}",
+                "local {} control {} daemon {} path {}{}",
+                up(state.local),
                 up(state.control),
                 up(state.daemon),
                 if state.forward { "->" } else { "-x" },
@@ -598,5 +683,10 @@ mod tests {
     #[test]
     fn a_binding_change_withdraws_the_carried_copy() {
         breaks_on_pass(Mutation::CarryAcrossBinding, NO_UNPROVEN_ROUTE);
+    }
+
+    #[test]
+    fn an_unmeasured_remote_yields_to_local() {
+        breaks_on_pass(Mutation::UnmeasuredServes, UNMEASURED_YIELDS);
     }
 }
