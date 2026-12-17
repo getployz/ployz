@@ -375,6 +375,7 @@ fn insert(
 pub(crate) fn mint(
     namespace: &Namespace,
     name: &crate::id::VolumeName,
+    first_on: MachineId,
 ) -> Result<VolumeBirth, RpcError> {
     use ring::rand::{SecureRandom as _, SystemRandom};
     let mut nonce = [0_u8; 16];
@@ -387,7 +388,8 @@ pub(crate) fn mint(
         made_at: ployz_core::authority::Timestamp::now(),
         nonce: ployz_core::BirthNonce::from_bytes(nonce),
         adopts: None,
-        first_on: None,
+        first_on: Some(first_on),
+        restored: true,
     })
 }
 

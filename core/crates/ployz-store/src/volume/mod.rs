@@ -278,6 +278,10 @@ pub struct RestoreVolume {
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     pub keep_as_new: bool,
+    /// The Server that holds the point and lands the copy: the only one whose copy starts
+    /// the new Volume's first writer.
+    #[ts(type = "string")]
+    pub machine: ployz_core::MachineId,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -335,7 +339,7 @@ pub(crate) fn stage_restore(
     drop(environment);
     let namespace = crate::deployment::reserve_namespace(tx, who, &summary)?;
     let source_birth = birth::born(tx, &summary.id)?.remove(&old.resource_id);
-    let restore_birth = birth::mint(&namespace, &name)?;
+    let restore_birth = birth::mint(&namespace, &name, restore.machine)?;
     let created = create_volume(
         tx,
         who,
@@ -400,6 +404,10 @@ pub struct RestoreBackup {
     pub origin: ployz_core::VolumeOrigin,
     #[ts(type = "string")]
     pub manifest: ployz_core::backup::ManifestDigest,
+    /// The Server that seeds the copy: the only one whose copy starts the new Volume's
+    /// first writer.
+    #[ts(type = "string")]
+    pub machine: ployz_core::MachineId,
     pub bound: ployz_core::ProvisionedVolumeMaximumBytes,
     pub at: ployz_core::authority::Timestamp,
     pub made_at: ployz_core::authority::Timestamp,
@@ -490,7 +498,8 @@ pub(crate) fn stage_backup_restore(
         made_at: restore.made_at,
         nonce: restore.nonce,
         adopts: None,
-        first_on: None,
+        first_on: Some(restore.machine),
+        restored: true,
     };
     let from = restore.origin.to_string();
     let created = create_volume(
@@ -650,7 +659,8 @@ pub(crate) fn stage_trash_restore(
         made_at: restore.made_at,
         nonce: restore.nonce,
         adopts: None,
-        first_on: None,
+        first_on: Some(restore.machine),
+        restored: true,
     };
     let created = create_volume(
         tx,

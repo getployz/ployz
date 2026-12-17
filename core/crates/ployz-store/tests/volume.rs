@@ -2802,6 +2802,7 @@ fn restore(store: &ConfigStore, who: &Actor, keep_as_new: bool) -> ployz_store::
                 at: 1_700_000_000,
                 name: None,
                 keep_as_new,
+                machine: machine('a'),
             },
         )
         .unwrap()
@@ -2946,6 +2947,7 @@ fn a_backup_restore_takes_the_mounts_only_at_the_revision_they_were_chosen_at() 
             "name": "data-restored",
             "origin": "a".repeat(64),
             "manifest": "b".repeat(64),
+            "machine": "a".repeat(32),
             "bound": 1_000_000_000_u64,
             "at": 1_765_000_000_000_u64,
             "made_at": 1_765_000_100_000_u64,
@@ -2990,6 +2992,42 @@ fn a_backup_restore_takes_the_mounts_only_at_the_revision_they_were_chosen_at() 
     let replayed = store.write(&who, &restore(Some(chosen))).unwrap();
     assert_eq!(replayed, staged, "a resent restore answers as it first did");
     assert_eq!(mounts_of(&store, &who, "data-restored"), web);
+}
+
+/// A restore's copy lands on one Server, so its birth names that Server as the only one
+/// whose restored copy may start the first writer. A birth naming none never starts a
+/// Baton, and one not marked restored could start on empty data.
+#[test]
+fn a_restore_names_the_server_its_copy_lands_on_as_the_first_writer() {
+    let first_on =
+        |staged: &ployz_store::RestoreStaged| (staged.birth.restored, staged.birth.first_on);
+    let (store, who) = shop();
+    assert_eq!(
+        first_on(&restore(&store, &who, true)),
+        (true, Some(machine('a')))
+    );
+    let (store, who) = shop();
+    let backup: ployz_store::RestoreBackup = serde_json::from_value(json!({
+        "id": "00000000-0000-4000-8000-000000000009",
+        "name": "data-restored",
+        "origin": "a".repeat(64),
+        "manifest": "b".repeat(64),
+        "machine": "b".repeat(32),
+        "bound": 1_000_000_000_u64,
+        "at": 1_765_000_000_000_u64,
+        "made_at": 1_765_000_100_000_u64,
+        "nonce": "c".repeat(32),
+    }))
+    .unwrap();
+    assert_eq!(
+        first_on(&store.write(&who, &backup).unwrap()),
+        (true, Some(machine('b')))
+    );
+    let (store, who) = shop();
+    assert_eq!(
+        first_on(&restore_trash(&store, &who)),
+        (true, Some(trash_machine()))
+    );
 }
 
 #[test]

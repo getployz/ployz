@@ -133,6 +133,7 @@ impl PreviewNamespace {
             nonce: crate::BirthNonce::from_bytes(*nonce),
             adopts: None,
             first_on: None,
+            restored: false,
         }
     }
 

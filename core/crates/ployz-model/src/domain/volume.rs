@@ -36,6 +36,11 @@ pub struct VolumeBirth {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub first_on: Option<crate::MachineId>,
+    /// A restore fills this Volume: `first_on` may start its writer only on the restored
+    /// copy, never on empty data. Absent on every birth from before restores said so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub restored: bool,
 }
 
 impl Serialize for VolumeBirth {
@@ -57,6 +62,9 @@ impl VolumeBirth {
     fn validate(&self) -> Result<(), &'static str> {
         if self.adopts.is_some() && self.first_on.is_some() {
             return Err("a Volume cannot both adopt existing data and start fresh");
+        }
+        if self.restored && self.first_on.is_none() {
+            return Err("a restored Volume names the Server its copy lands on");
         }
         Ok(())
     }
@@ -933,6 +941,36 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_birth_signs_its_flag_and_always_names_where_it_lands() {
+        let wire = r#"{"first_on":"22222222222222222222222222222222","made_at":0,"name":"data","namespace":"app","nonce":"00112233445566778899aabbccddeeff"}"#;
+        let fresh: VolumeBirth = serde_json::from_str(wire).unwrap();
+        assert!(
+            !fresh.restored,
+            "a birth from before the flag never reads as restored"
+        );
+        assert_eq!(canonical::to_canonical(&fresh).unwrap(), wire);
+        let restored = VolumeBirth {
+            restored: true,
+            ..fresh.clone()
+        };
+        assert_ne!(
+            VolumeOrigin::of(&restored).unwrap(),
+            VolumeOrigin::of(&fresh).unwrap(),
+            "the flag is part of what the signer approved"
+        );
+        let landing_nowhere = VolumeBirth {
+            first_on: None,
+            ..restored
+        };
+        assert!(VolumeOrigin::of(&landing_nowhere).is_err());
+        let mut value = serde_json::to_value(&fresh).unwrap();
+        let object = value.as_object_mut().expect("birth object");
+        object.remove("first_on");
+        object.insert("restored".into(), serde_json::json!(true));
+        assert!(serde_json::from_value::<VolumeBirth>(value).is_err());
+    }
+
+    #[test]
     fn a_provisioned_observation_keeps_its_role_pair_on_the_wire() {
         for json in [
             r#"{"kind":"provisioned","mountpoint":"/v/data","bound_bytes":1024,"used_bytes":7,"role":null}"#,
@@ -995,6 +1033,7 @@ mod tests {
                 nonce: BirthNonce::from_bytes([1; 16]),
                 adopts: Some(MachineId::parse("6".repeat(32)).unwrap()),
                 first_on: None,
+                restored: false,
             })
         });
         assert!(adopted.matches_managed_volume(&observed(&source, bound(2_000))));

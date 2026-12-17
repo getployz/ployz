@@ -2,8 +2,9 @@ use std::path::PathBuf;
 
 use clap::ArgMatches;
 use ployz_core::{
-    BackupNowDone, BackupNowRequest, BirthNonce, DockerVolumeName, InspectRequest, MachineTarget,
-    RpcErrorCode, SeedCopyRequest, SeedVolumeRequest, VolumeBirth, VolumeCopy, VolumeOrigin,
+    BackupNowDone, BackupNowRequest, BirthNonce, DockerVolumeName, InspectRequest, MachineId,
+    MachineTarget, RpcErrorCode, SeedCopyRequest, SeedVolumeRequest, VolumeBirth, VolumeCopy,
+    VolumeOrigin,
     authority::{CopyStep, CopyTerms, Signed, SignerKey, Timestamp, copy::BackupSource},
     backup::ManifestDigest,
     op,
@@ -79,13 +80,17 @@ pub(super) fn restore_args() -> [clap::Arg; 2] {
     ]
 }
 
-/// What this computer minted for a restore, so every retry signs the same Volume and
-/// birth whatever the Store answers.
+/// What this computer minted for a restore, so every retry signs the same Volume, birth
+/// and Server whatever the Store answers or which Server this CLI reaches.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct Pinned {
     id: String,
     made_at: Timestamp,
     nonce: BirthNonce,
+    /// The Server that seeds the copy and starts its first writer. A pin from before
+    /// restores named it has none, and takes the Server this CLI reaches first.
+    #[serde(default)]
+    machine: Option<MachineId>,
 }
 
 fn pin_path(
@@ -100,24 +105,36 @@ fn pin_path(
         .join(format!("{manifest}-{name}.json")))
 }
 
-fn pinned(path: &std::path::Path) -> Result<Pinned, Error> {
-    if let Ok(bytes) = std::fs::read(path)
-        && let Ok(pinned) = serde_json::from_slice(&bytes)
+/// The restore pinned at `path`, or one minted to seed on `here`. The pin names its Server
+/// once written, so a retry that reaches another Server still seeds the first one.
+fn pinned(path: &std::path::Path, here: MachineId) -> Result<(Pinned, MachineId), Error> {
+    let read = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Pinned>(&bytes).ok());
+    if let Some(pin) = &read
+        && let Some(machine) = pin.machine
     {
-        return Ok(pinned);
+        return Ok((pin.clone(), machine));
     }
-    let minted = Pinned {
-        id: store::mint(),
-        made_at: Timestamp::now(),
-        nonce: BirthNonce::from_bytes(*uuid::Uuid::new_v4().as_bytes()),
-    };
+    let minted = read.map_or_else(
+        || Pinned {
+            id: store::mint(),
+            made_at: Timestamp::now(),
+            nonce: BirthNonce::from_bytes(*uuid::Uuid::new_v4().as_bytes()),
+            machine: Some(here),
+        },
+        |legacy| Pinned {
+            machine: Some(here),
+            ..legacy
+        },
+    );
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(Error::command)?;
     }
     let bytes = serde_json::to_vec(&minted).map_err(Error::command)?;
     crate::atomic_file::replace(path, &bytes, crate::atomic_file::OWNER_ONLY)
         .map_err(|error| Error::command(std::io::Error::from(error)))?;
-    Ok(minted)
+    Ok((minted, here))
 }
 
 struct Staged<'a> {
@@ -127,11 +144,11 @@ struct Staged<'a> {
     birth: &'a VolumeBirth,
 }
 
-/// The Volume, source and birth this computer signs: what it minted, refused unless the
-/// Store staged exactly those.
+/// The Volume, source and birth this computer signs: what it minted, with the Server it
+/// pinned as the first writer, refused unless the Store staged exactly those.
 fn minted(
     staged: Staged<'_>,
-    pin: &Pinned,
+    (pin, machine): (&Pinned, MachineId),
     name: &ployz_store::VolumeName,
     origin: VolumeOrigin,
 ) -> Result<(DockerVolumeName, DockerVolumeName, VolumeBirth), Error> {
@@ -146,7 +163,8 @@ fn minted(
         made_at: pin.made_at,
         nonce: pin.nonce,
         adopts: None,
-        first_on: None,
+        first_on: Some(machine),
+        restored: true,
     };
     if *staged.into != into || *staged.source != source || *staged.birth != birth {
         return Err(Error::conflict(format!(
@@ -210,18 +228,19 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
     let taken_at =
         Timestamp::from_millis(backup.snapped.saturating_mul(1000)).map_err(Error::command)?;
     let pin = pin_path(root, manifest, &name)?;
-    let Pinned { id, made_at, nonce } = pinned(&pin)?;
+    let (pinned, machine) = pinned(&pin, details.id)?;
     let staged = store.write(&ployz_store::RestoreBackup {
-        id: ployz_store::VolumeId::parse(id.clone())?,
+        id: ployz_store::VolumeId::parse(pinned.id.clone())?,
         environment: environment.clone(),
         name: name.clone(),
         origin,
         manifest,
+        machine,
         bound: ployz_core::ProvisionedVolumeMaximumBytes::try_from(backup.bound)
             .map_err(Error::command)?,
         at: taken_at,
-        made_at,
-        nonce,
+        made_at: pinned.made_at,
+        nonce: pinned.nonce,
         replaces: None,
         reviewed: None,
     })?;
@@ -233,7 +252,7 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             source: &staged.source,
             birth: &staged.birth,
         },
-        &Pinned { id, made_at, nonce },
+        (&pinned, machine),
         &name,
         origin,
     )?;
@@ -242,7 +261,7 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
     let terms = CopyTerms {
         cluster,
         namespace,
-        machine: details.id,
+        machine,
         source: source.clone(),
         source_birth: None,
         point: backup.guid,
@@ -275,7 +294,7 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         },
         step: step.clone(),
     };
-    let target = MachineTarget::from(&details.id);
+    let target = MachineTarget::from(&machine);
     runtime.block_on(async {
         loop {
             let seeded = client

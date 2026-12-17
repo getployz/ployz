@@ -4248,6 +4248,7 @@ fn the_approved_first_server_wins_over_free_space_and_a_conflicting_plan_waits()
             nonce: ployz_core::BirthNonce::from_bytes([32; 16]),
             adopts: None,
             first_on: Some(machine_id('1')),
+            restored: false,
         })
     });
     let mut snapshot = copies_snapshot(&[], vec![]);

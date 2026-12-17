@@ -174,6 +174,7 @@ fn a_staged_failover_that_never_started_is_undone_whole_by_its_origin() {
                 at: 1_700_000_000,
                 name: None,
                 keep_as_new: false,
+                machine: ployz_core::MachineId::parse("1".repeat(32)).unwrap(),
             },
         )
         .unwrap();

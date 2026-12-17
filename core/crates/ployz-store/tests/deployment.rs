@@ -11025,6 +11025,7 @@ fn adopting_web(store: &ConfigStore, who: &Actor) -> ployz_store::PostedVersion 
             nonce: BirthNonce::from_bytes([6; 16]),
             adopts: Some(MachineId::parse("6".repeat(32)).unwrap()),
             first_on: None,
+            restored: false,
         };
         births.insert(name.clone(), birth.clone());
         Some(birth)
@@ -11642,6 +11643,7 @@ fn copy_step(
             nonce: BirthNonce::from_bytes([nonce; 16]),
             adopts: None,
             first_on: None,
+            restored: false,
         },
         backup: None,
     };

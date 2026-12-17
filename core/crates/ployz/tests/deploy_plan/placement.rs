@@ -3869,6 +3869,7 @@ fn born_volume_lands_only_on_a_server_that_checks_origins() {
             nonce: ployz_core::BirthNonce::from_bytes([7; 16]),
             adopts: None,
             first_on: None,
+            restored: false,
         }),
     }
     .admit()
