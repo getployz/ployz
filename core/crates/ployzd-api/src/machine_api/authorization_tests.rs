@@ -366,6 +366,7 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
             },
             "name": "joiner", "storage": "none",
             "public_key": machine.peer.public_key, "waypost_key": machine.peer.waypost_key, "public_ip": null,
+            "capabilities": [ployz_core::SET_CLUSTER_DOORS_CAPABILITY],
             "advertised_endpoints": ["192.0.2.7:51820"], "runtime": {},
         })),
         (ployz_core::SET_MANAGEMENT_CLIENT_CAPABILITY, _) => {
