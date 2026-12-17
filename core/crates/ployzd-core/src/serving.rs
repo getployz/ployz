@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    certificates::service::Certificates,
+    certificates::service::{Admitted, Certificates},
     dns::{DnsService, Publish},
     docker::Scans,
     ingress::{Https, PublishedRoutes, Publisher},
@@ -93,7 +93,7 @@ pub struct Serving {
     checks: mpsc::Receiver<Check>,
     /// The certificate service, what it admits, and whether it still runs. Once it stops,
     /// the last pins keep serving.
-    certificates: Option<(Certificates, watch::Receiver<Https>, bool)>,
+    certificates: Option<(Certificates, watch::Receiver<Admitted>, bool)>,
 }
 
 impl Serving {
@@ -143,10 +143,10 @@ impl Serving {
             let record = records.borrow_and_update().clone();
             let view = views.borrow_and_update().clone();
             let inspected = scans.borrow_and_update().containers.clone();
-            let https = self
+            let mut https = self
                 .certificates
                 .as_mut()
-                .map(|(_, https, _)| https.borrow_and_update().clone())
+                .map(|(_, https, _)| https.borrow_and_update().https.clone())
                 .unwrap_or_default();
             if dirty {
                 dirty = false;
@@ -155,7 +155,7 @@ impl Serving {
                         &record,
                         view.as_deref(),
                         inspected.as_deref().map(Vec::as_slice),
-                        &https,
+                        &mut https,
                         &mut reach,
                     )
                     .await
@@ -252,7 +252,7 @@ impl Serving {
         record: &LocalMachineRecord,
         view: Option<&ViewedMachines>,
         inspected: Option<&[ContainerObservation]>,
-        https: &Https,
+        https: &mut Https,
         reach: &mut Reach,
     ) -> io::Result<Option<PublishedRoutes>> {
         let Some(own) = record.machine() else {
@@ -328,6 +328,9 @@ impl Serving {
         if matches!(dns, Ok(Publish::WaitingForOwner)) {
             return Ok(None);
         }
+        if let Some((certificates, admitted, true)) = &mut self.certificates {
+            *https = certificates.answer(admitted).await;
+        }
         let mut routes = self
             .publisher
             .apply(
@@ -359,7 +362,7 @@ impl Serving {
 
 /// Whether the certificate service sent new pins, or `false` once it stopped.
 async fn https_changed(
-    certificates: Option<&mut (Certificates, watch::Receiver<Https>, bool)>,
+    certificates: Option<&mut (Certificates, watch::Receiver<Admitted>, bool)>,
 ) -> bool {
     match certificates {
         Some((_, https, true)) => https.changed().await.is_ok(),

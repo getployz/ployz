@@ -119,11 +119,19 @@ struct Seen {
     ordering: Vec<MachineId>,
 }
 
+/// What the Publisher loads, and the admitted view it answers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Admitted {
+    pub https: Https,
+    /// `None` while the held index cannot be read, when nothing is served whatever the view.
+    answers: Option<Seen>,
+}
+
 /// The handle Serving, runtime rows and the API hold.
 #[derive(Clone)]
 pub struct Certificates {
     seen: Arc<watch::Sender<Seen>>,
-    https: watch::Receiver<Https>,
+    https: watch::Receiver<Admitted>,
     status: watch::Receiver<Vec<CertificateObservation>>,
     requests: mpsc::Sender<Keep>,
 }
@@ -157,8 +165,23 @@ impl Certificates {
 
     /// What the Publisher loads: pins and HTTP-01 answers for admitted hostnames only.
     #[must_use]
-    pub fn https(&self) -> watch::Receiver<Https> {
+    pub fn https(&self) -> watch::Receiver<Admitted> {
         self.https.clone()
+    }
+
+    /// What answers the view last observed, so a load never drops pins the coordinator has
+    /// not looked at yet. Once the coordinator stops, its last answer.
+    pub async fn answer(&self, https: &mut watch::Receiver<Admitted>) -> Https {
+        let seen = self.seen.borrow().clone();
+        let _ = https
+            .wait_for(|admitted| {
+                admitted
+                    .answers
+                    .as_ref()
+                    .is_none_or(|answers| *answers == seen)
+            })
+            .await;
+        https.borrow_and_update().https.clone()
     }
 
     /// Redacted status per certificate name, as runtime rows report it.
@@ -308,7 +331,7 @@ pub struct Service {
     /// Set when [`Service::run`] learns this Machine's id.
     issuer: Option<Arc<Issuer>>,
     seen: watch::Receiver<Seen>,
-    https: watch::Sender<Https>,
+    https: watch::Sender<Admitted>,
     status: watch::Sender<Vec<CertificateObservation>>,
     ordering: watch::Sender<BTreeMap<IngressHost, Ordering>>,
     requests: mpsc::Receiver<Keep>,
@@ -343,7 +366,10 @@ impl Service {
         };
         let dir = config.data_dir.join("certificates");
         let (seen, seen_rx) = watch::channel(Seen::default());
-        let (https, https_rx) = watch::channel(Https::default());
+        let (https, https_rx) = watch::channel(Admitted {
+            https: Https::default(),
+            answers: Some(Seen::default()),
+        });
         let (status, status_rx) = watch::channel(Vec::new());
         let (send, requests) = mpsc::channel(8);
         Ok((
@@ -437,6 +463,8 @@ impl Service {
                 path = %Index::path(&self.dir).display(),
                 "cannot read the held certificate index, serving no certificates until it reads"
             );
+            self.https
+                .send_if_modified(|current| current.answers.take().is_some());
             let retry = tokio::time::sleep(INDEX_RETRY);
             tokio::pin!(retry);
             loop {
@@ -827,9 +855,13 @@ impl Service {
                 });
             }
         }
+        let admitted = Admitted {
+            https,
+            answers: Some(seen.clone()),
+        };
         self.https.send_if_modified(|current| {
-            let changed = *current != https;
-            *current = https.clone();
+            let changed = *current != admitted;
+            *current = admitted;
             changed
         });
 

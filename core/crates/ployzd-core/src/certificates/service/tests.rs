@@ -545,11 +545,12 @@ impl Lab {
         let mut https = self.certificates.https();
         let pins = tokio::time::timeout(
             Duration::from_secs(10),
-            https.wait_for(|https| until(https)),
+            https.wait_for(|admitted| until(&admitted.https)),
         )
         .await
         .expect("Caddy's pins settle")
         .unwrap()
+        .https
         .clone();
         pins
     }
@@ -947,7 +948,8 @@ async fn a_held_index_this_release_cannot_read_is_left_alone_and_nothing_is_serv
         .publish(lab.local.clone(), set(&ca, "other.example.com"))
         .await;
     assert!(refused.is_err(), "nothing new is kept over an unread index");
-    assert!(lab.certificates.https().borrow().certificates.is_empty());
+    let admitted = lab.certificates.https();
+    assert!(admitted.borrow().https.certificates.is_empty());
     assert!(lab.public.borrow().offers.is_empty());
     assert_eq!(
         std::fs::read(&index).unwrap(),
@@ -1111,3 +1113,6 @@ fn a_schedule_never_carries_across_a_new_round_or_lost_material() {
         "a time with no round decides nothing"
     );
 }
+
+#[path = "first_load.rs"]
+mod first_load;
