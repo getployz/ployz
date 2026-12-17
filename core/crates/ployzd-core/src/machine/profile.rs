@@ -14,7 +14,6 @@ pub(crate) struct Profile {
     labels: BTreeMap<MachineLabelKey, MachineLabelValue>,
     accepts_builds: bool,
     accepts_services: bool,
-    accepts_ingress: bool,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     public_ip: Option<IpAddr>,
     advertised_endpoints: Vec<AdvertisedEndpoint>,
@@ -50,7 +49,6 @@ impl From<&Machine> for Profile {
             labels: machine.labels.clone(),
             accepts_builds: machine.accepts_builds,
             accepts_services: machine.accepts_services,
-            accepts_ingress: machine.accepts_ingress,
             public_ip: machine.public_ip,
             advertised_endpoints: machine.advertised_endpoints.clone(),
             runtime: machine.runtime.clone(),
@@ -110,7 +108,14 @@ mod tests {
 
         let wire = to_value(Profile::from(&observed)).unwrap();
         let mut public = to_value(&observed).unwrap();
-        for field in ["id", "subnet", "public_key", "waypost_key", "join_approval"] {
+        for field in [
+            "id",
+            "subnet",
+            "public_key",
+            "waypost_key",
+            "join_approval",
+            "accepts_ingress",
+        ] {
             public.as_object_mut().unwrap().remove(field);
         }
         assert_eq!(wire, public);
@@ -137,7 +142,6 @@ mod tests {
         for field in [
             "accepts_services",
             "accepts_builds",
-            "accepts_ingress",
             "build_concurrency",
             "public_ip",
             "labels",
@@ -174,7 +178,7 @@ mod tests {
             ("labels", json!({"": "west"})),
             ("accepts_builds", json!(1)),
             ("accepts_services", json!(null)),
-            ("accepts_ingress", json!("true")),
+            ("accepts_ingress", json!(true)),
             ("public_ip", json!("invalid")),
             ("advertised_endpoints", json!(["no-port"])),
             ("build_concurrency", json!(0)),

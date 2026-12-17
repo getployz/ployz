@@ -109,6 +109,11 @@ impl ViewedMachines {
         )
     }
 
+    /// A peer is Up while its profile is complete and the latest probe round heard it.
+    pub(crate) fn up(&self, id: &MachineId, heard: &crate::runtime_probe::Heard) -> bool {
+        !self.incomplete_ids.contains(id) && heard.answered.contains(id)
+    }
+
     /// The certificate hints in `machine`'s live report, while that report is current
     /// and still bound to this exact assignment.
     #[must_use]

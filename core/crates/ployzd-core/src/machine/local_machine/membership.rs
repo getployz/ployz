@@ -32,7 +32,7 @@ impl LocalMachine {
             Some(machines) => machines.current(),
             None => viewed,
         };
-        let view = ViewedMachines::reproject(&local, latest.as_deref());
+        let mut view = ViewedMachines::reproject(&local, latest.as_deref());
         let mut snapshot = EnrollmentSnapshot {
             network: local.roster_network().ok_or(Error::ClusterNetworkPending)?,
             machines: Vec::new(),
@@ -57,7 +57,7 @@ impl LocalMachine {
             snapshot.machines = enrollment_machines(local.assignments(), &view)
                 .cloned()
                 .collect();
-            view.observations
+            std::mem::take(&mut view.observations)
         } else {
             view.observations
                 .iter()
@@ -66,11 +66,10 @@ impl LocalMachine {
         };
         let states = rows
             .iter()
-            .filter(|m| !view.incomplete_ids.contains(&m.id))
             .filter(|m| {
                 latest
                     .as_ref()
-                    .is_some_and(|reports| reports.heard.answered.contains(&m.id))
+                    .is_some_and(|reports| view.up(&m.id, &reports.heard))
             })
             .map(|m| (Member::from(m), MembershipEvidence::Up))
             .collect();

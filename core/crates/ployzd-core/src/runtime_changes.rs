@@ -208,24 +208,26 @@ fn machine_rows(
 ) -> Vec<RowOp> {
     let view = ViewedMachines::reproject(record, profiles);
     let mut ops = Vec::new();
-    for machine in view.observations {
+    for machine in &view.observations {
         let id = machine.id;
-        let complete = !view.incomplete_ids.contains(&id);
-        let answer = if id == record.id() || heard.answered.contains(&id) {
+        let local = id == record.id();
+        let answer = if local || heard.answered.contains(&id) {
             Some(Heard::Answered)
         } else if heard.unanswered.contains(&id) {
             Some(Heard::Unanswered)
         } else {
             None
         };
-        let membership = if answer == Some(Heard::Answered) && complete {
+        // The entry answers for itself; only its profile can hold it back.
+        let up = view.up(&id, heard) || (local && !view.incomplete_ids.contains(&id));
+        let membership = if up {
             MembershipObservation::Up
         } else {
             MembershipObservation::Unknown
         };
         ops.push(RowOp::Put(Row::Machine(MachineRow {
             joined_at: machine.joined_at(),
-            machine,
+            machine: machine.clone(),
             membership,
             membership_evidence: None,
             heard: answer,
