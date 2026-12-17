@@ -63,6 +63,8 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 const REFUSED_FOR: Duration = Duration::from_secs(60);
 /// The next look when nothing else names a time.
 const RECHECK: Duration = Duration::from_secs(60 * 60);
+/// How often an index that cannot be read is read again.
+const INDEX_RETRY: Duration = Duration::from_secs(60);
 
 /// `PLOYZ_ACME_DIRECTORY`: empty turns ACME off, unset uses Let's Encrypt production.
 #[must_use]
@@ -315,7 +317,7 @@ pub struct Service {
 
 impl Service {
     /// # Errors
-    /// The opt-in roots do not parse, or the held index cannot be read.
+    /// The opt-in roots do not parse.
     pub fn new(config: Config) -> io::Result<(Self, Certificates)> {
         let invalid = |what| io::Error::new(io::ErrorKind::InvalidInput, what);
         let (trust, roots) = match &config.roots_pem {
@@ -329,7 +331,6 @@ impl Service {
             None => (Trust::public(), issuer::AcmeRoots::default()),
         };
         let dir = config.data_dir.join("certificates");
-        let index = Index::load(&dir)?;
         let (seen, seen_rx) = watch::channel(Seen::default());
         let (https, https_rx) = watch::channel(Https::default());
         let (status, status_rx) = watch::channel(Vec::new());
@@ -348,7 +349,7 @@ impl Service {
                 ordering: watch::Sender::new(BTreeMap::new()),
                 requests,
                 installs: Installs::under(&config.data_dir),
-                index,
+                index: Index::default(),
                 bundles: BTreeMap::new(),
                 challenges: BTreeMap::new(),
                 orders: BTreeMap::new(),
@@ -373,6 +374,10 @@ impl Service {
             dir: self.acme_dir.clone(),
             roots: self.roots.clone(),
         }));
+        let Some(index) = self.load_index(&shutdown).await else {
+            return;
+        };
+        self.index = index;
         self.reread();
         let (events_tx, mut events) = mpsc::channel(64);
         loop {
@@ -404,6 +409,38 @@ impl Service {
         }
         for (_, (_, task)) in std::mem::take(&mut self.pulls) {
             task.abort();
+        }
+    }
+
+    /// The held index. One that cannot be read, damaged or written by a newer release, stays
+    /// exactly as it is: until it reads, nothing is served, kept, ordered or removed, so an
+    /// empty index never replaces it and its pairs are never pruned.
+    async fn load_index(&mut self, shutdown: &CancellationToken) -> Option<Index> {
+        loop {
+            let error = match Index::load(&self.dir) {
+                Ok(index) => return Some(index),
+                Err(error) => error,
+            };
+            tracing::error!(
+                %error,
+                path = %Index::path(&self.dir).display(),
+                "cannot read the held certificate index, serving no certificates until it reads"
+            );
+            let retry = tokio::time::sleep(INDEX_RETRY);
+            tokio::pin!(retry);
+            loop {
+                tokio::select! {
+                    biased;
+                    () = shutdown.cancelled() => return None,
+                    Some(keep) = self.requests.recv() => {
+                        let _ = keep.reply.send(Err(PublishError::Io(io::Error::new(
+                            error.kind(),
+                            "the held certificate index cannot be read",
+                        ))));
+                    }
+                    () = &mut retry => break,
+                }
+            }
         }
     }
 
@@ -519,7 +556,13 @@ impl Service {
                     }
                     Some(_) => {}
                     None => {
-                        self.challenges.remove(&host);
+                        if self
+                            .challenges
+                            .get(&host)
+                            .is_some_and(|(t, _)| *t == target)
+                        {
+                            self.challenges.remove(&host);
+                        }
                     }
                 }
                 let _ = done.send(());
@@ -550,33 +593,28 @@ impl Service {
                 if self.orders.get(&host).is_some_and(|(t, _)| *t == target) {
                     self.orders.remove(&host);
                 }
-                let now = SystemTime::now();
                 let note = self.notes.entry(host).or_default();
-                match outcome {
+                let (kind, reason) = match outcome {
                     Outcome::Next(at, route) => {
                         note.route = route.or(note.route);
                         note.failure = None;
                         note.failures = 0;
                         note.next = Some(at);
+                        return;
                     }
-                    Outcome::Refused { kind, reason } => {
-                        note.failures = note.failures.saturating_add(1);
-                        note.failure = Some((kind, reason));
-                        note.next = Some(
-                            now + issuance_backoff(
-                                note.failures,
-                                self.policy.backoff_base(),
-                                self.policy.backoff_cap(),
-                            ),
-                        );
-                    }
-                    Outcome::Failed(reason) => {
-                        // The issuer recorded the failure and holds its own backoff.
-                        note.failures = note.failures.saturating_add(1);
-                        note.failure = Some((CertificateFailureKind::Authority, reason));
-                        note.next = Some(now);
-                    }
-                }
+                    Outcome::Refused { kind, reason } => (kind, reason),
+                    Outcome::Failed(reason) => (CertificateFailureKind::Authority, reason),
+                };
+                note.failures = note.failures.saturating_add(1);
+                note.failure = Some((kind, reason));
+                note.next = Some(
+                    SystemTime::now()
+                        + issuance_backoff(
+                            note.failures,
+                            self.policy.backoff_base(),
+                            self.policy.backoff_cap(),
+                        ),
+                );
             }
             Event::Pulled {
                 name,

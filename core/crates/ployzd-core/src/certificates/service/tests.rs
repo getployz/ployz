@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -18,12 +18,12 @@ use tokio::{sync::watch, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Certificates, Config, Inputs, Service,
+    Certificates, Config, Event, Inputs, Service,
     index::Index,
     plan::{self, Kept, Round, Target},
 };
 use crate::{
-    certificates::peer::{self, Exchange, Offer, Public},
+    certificates::peer::{self, Challenge, Exchange, Offer, Public},
     ingress::{Https, PublishedRoutes},
     machine::{
         CertificateFingerprint, Declared, LocalMachine, LocalMachineRecord, LocalMachineStore,
@@ -338,8 +338,9 @@ fn clear(host: &str) -> PublishCertificateMaterialRequest {
 }
 
 fn coordinate(
-    data: &std::path::Path,
+    data: &Path,
     roots: &[u8],
+    directory: Option<String>,
     records: &watch::Sender<Arc<LocalMachineRecord>>,
     views: &watch::Sender<MachinesSnapshot>,
     served: &watch::Sender<PublishedRoutes>,
@@ -347,7 +348,7 @@ fn coordinate(
 ) -> (Certificates, CancellationToken, JoinHandle<()>) {
     let (service, certificates) = Service::new(Config {
         data_dir: data.to_owned(),
-        directory: None,
+        directory,
         roots_pem: Some(roots.to_owned()),
     })
     .unwrap();
@@ -431,7 +432,7 @@ impl Lab {
             let roots = ca.pem.clone().into_bytes();
             let data = dir.path().join("data");
             let (certificates, shutdown, task) =
-                coordinate(&data, &roots, &records, &views, &served, &exchange);
+                coordinate(&data, &roots, None, &records, &views, &served, &exchange);
             let public = exchange.watch();
             labs.push(Self {
                 local,
@@ -463,7 +464,7 @@ impl Lab {
 
     /// Stop the coordinator and everything it offered, as a stopped daemon does, then run a
     /// fresh one on the same files, as a daemon start does.
-    async fn restart(&mut self) {
+    async fn restart(&mut self, directory: Option<String>) {
         self.shutdown.cancel();
         (&mut self.task).await.unwrap();
         self.exchange.publish(
@@ -475,6 +476,7 @@ impl Lab {
         (self.certificates, self.shutdown, self.task) = coordinate(
             &self.data,
             &self.roots,
+            directory,
             &self.records,
             &self.views,
             &self.served,
@@ -871,7 +873,7 @@ async fn an_upload_reaches_every_other_holder_at_its_signed_round() {
         a.offers(|public| public.offers.contains_key(&name(uploaded)))
             .await;
         if restart {
-            a.restart().await;
+            a.restart(None).await;
             a.admit(&[app]);
             a.offers(|public| public.offers.contains_key(&name(uploaded)))
                 .await;
@@ -892,4 +894,158 @@ async fn an_upload_reaches_every_other_holder_at_its_signed_round() {
             lab.router.shutdown().await.unwrap();
         }
     }
+}
+
+/// A rolled-back release meets an index a newer one wrote. The daemon still starts, serves
+/// no certificate, keeps nothing new and deletes nothing, and the files serve again once the
+/// index reads.
+#[tokio::test]
+async fn a_held_index_this_release_cannot_read_is_left_alone_and_nothing_is_served() {
+    let ca = ca();
+    let mut lab = Lab::new(&ca).await;
+    let app = "app.example.com";
+    lab.admit(&[app]);
+    lab.publish(set(&ca, app)).await;
+    let pinned = lab
+        .pins(|https| https.certificates.contains_key(&hostname(app)))
+        .await;
+    let pin = pinned.certificates.get(&hostname(app)).unwrap().clone();
+    lab.serve(app, pin.fingerprint);
+    lab.offers(|public| !public.offers.is_empty()).await;
+
+    let data = lab.dir.path().join("data");
+    let index = Index::path(&data.join("certificates"));
+    let written = std::fs::read(&index).unwrap();
+    let mut newer: serde_json::Value = serde_json::from_slice(&written).unwrap();
+    let names = newer
+        .get_mut("names")
+        .and_then(serde_json::Value::as_object_mut);
+    for pairs in names.unwrap().values_mut() {
+        for kept in pairs.as_object_mut().unwrap().values_mut() {
+            kept.as_object_mut()
+                .unwrap()
+                .insert("added_later".to_owned(), 1.into());
+        }
+    }
+    let newer = serde_json::to_vec(&newer).unwrap();
+    std::fs::write(&index, &newer).unwrap();
+    let certs = crate::ingress::certificate_dir(&data);
+    let files = |dir: &Path| {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let pairs = files(&certs);
+
+    lab.restart(None).await;
+    lab.admit(&[app, "other.example.com"]);
+    let refused = lab
+        .certificates
+        .publish(lab.local.clone(), set(&ca, "other.example.com"))
+        .await;
+    assert!(refused.is_err(), "nothing new is kept over an unread index");
+    assert!(lab.certificates.https().borrow().certificates.is_empty());
+    assert!(lab.public.borrow().offers.is_empty());
+    assert_eq!(
+        std::fs::read(&index).unwrap(),
+        newer,
+        "the index is untouched"
+    );
+    assert_eq!(files(&certs), pairs, "no pair is removed or added");
+
+    std::fs::write(&index, &written).unwrap();
+    lab.restart(None).await;
+    lab.admit(&[app]);
+    let pinned = lab
+        .pins(|https| https.certificates.contains_key(&hostname(app)))
+        .await;
+    assert_eq!(pinned.certificates.get(&hostname(app)), Some(&pin));
+    lab.shutdown.cancel();
+}
+
+/// An order that cannot even read its own record backs off instead of starting again at once.
+#[tokio::test]
+async fn an_order_that_fails_before_the_authority_waits_before_the_next() {
+    let ca = ca();
+    let mut lab = Lab::new(&ca).await;
+    lab.restart(Some("https://127.0.0.1:9/directory".to_owned()))
+        .await;
+    let acme = lab.dir.path().join("data").join("acme");
+    std::fs::create_dir_all(&acme).unwrap();
+    std::fs::write(acme.join("attempts"), b"").unwrap();
+    lab.admit(&["app.example.com"]);
+    let mut status = lab.certificates.status();
+    let backoff = tokio::time::timeout(
+        Duration::from_secs(10),
+        status.wait_for(|rows| rows.first().is_some_and(|row| row.backoff.is_some())),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .first()
+    .unwrap()
+    .backoff
+    .clone()
+    .unwrap();
+    let next = chrono::DateTime::parse_from_rfc3339(&backoff.next_attempt_at).unwrap();
+    assert!(
+        next > chrono::Utc::now() && backoff.failures == 1,
+        "the next order waits: {backoff:?}"
+    );
+    lab.shutdown.cancel();
+}
+
+/// A withdrawal an aborted round sends late never removes the answer of the round after it.
+#[tokio::test]
+async fn a_late_withdrawal_from_an_old_round_keeps_the_new_rounds_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = founder(&dir.path().join("record"), "edge");
+    let record = store.record();
+    let (mut service, _certificates) = Service::new(Config {
+        data_dir: dir.path().join("data"),
+        directory: None,
+        roots_pem: None,
+    })
+    .unwrap();
+    let host = hostname("app.example.com");
+    let round = |generation| Target {
+        name: name("app.example.com"),
+        generation,
+        binding: bound(generation),
+        manual: None,
+    };
+    let answer = Challenge {
+        token: "token".to_owned(),
+        key_authorization: "token.key".to_owned(),
+    };
+    service
+        .orders
+        .insert(host.clone(), (round(2), tokio::spawn(async {})));
+    let (done, _) = tokio::sync::oneshot::channel();
+    service.event(
+        record,
+        Event::Challenge {
+            host: host.clone(),
+            target: round(2),
+            answer: Some(answer.clone()),
+            done,
+        },
+    );
+    let (done, _) = tokio::sync::oneshot::channel();
+    service.event(
+        record,
+        Event::Challenge {
+            host: host.clone(),
+            target: round(1),
+            answer: None,
+            done,
+        },
+    );
+    assert_eq!(
+        service.challenges.get(&host).map(|(_, answer)| answer),
+        Some(&answer)
+    );
 }
