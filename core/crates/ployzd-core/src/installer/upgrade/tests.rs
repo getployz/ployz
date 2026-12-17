@@ -952,3 +952,23 @@ async fn a_channel_that_fails_to_resolve_does_not_hide_the_other() {
         "an unresolvable channel did not refuse by capability: {refused:?}"
     );
 }
+
+#[test]
+fn worker_executable_falls_back_when_current_exe_was_unlinked() {
+    let root = tempfile::tempdir().unwrap();
+    let installed = root.path().join("ployzd");
+    let deleted = root.path().join("ployzd (deleted)");
+    fs::write(&installed, b"installed").unwrap();
+
+    assert_eq!(
+        resolve_worker_executable(deleted.clone(), installed.clone()),
+        installed
+    );
+
+    let live = root.path().join("live-ployzd");
+    fs::write(&live, b"live").unwrap();
+    assert_eq!(resolve_worker_executable(live.clone(), installed), live);
+
+    let absent = root.path().join("missing-ployzd");
+    assert_eq!(resolve_worker_executable(deleted.clone(), absent), deleted);
+}

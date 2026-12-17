@@ -226,6 +226,13 @@ impl LocalMachine {
         self.finish_admitted(claims, work).await
     }
 
+    /// Boot-only membership recovery before the daemon serves requests. Takes the in-process
+    /// membership claims without `MutationGate`, because `ployzd install` and `upgrade-worker`
+    /// hold the installation lock while restarting the daemon.
+    pub(super) async fn boot_members_claim(&self) -> Claimed {
+        self.claim_all(&Work::Members).await
+    }
+
     /// Run `work`, a change to the keys this Machine trusts, alone and between switch
     /// steps.
     pub(super) async fn finish_keys<T, F, Fut>(&self, work: F) -> Result<T, Error>

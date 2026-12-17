@@ -483,12 +483,24 @@ async fn reconcile_locked(
     Ok(())
 }
 
+fn resolve_worker_executable(current: PathBuf, installed: PathBuf) -> PathBuf {
+    if current.is_file() {
+        current
+    } else if installed.is_file() {
+        installed
+    } else {
+        current
+    }
+}
+
 async fn launch_worker(
     attempt_id: MachineUpgradeAttemptId,
     data_dir: &Path,
     run_dir: &Path,
 ) -> Result<(), Error> {
-    let executable = env::current_exe().map_err(Error::InspectWorker)?;
+    let current = env::current_exe().map_err(Error::InspectWorker)?;
+    let executable =
+        resolve_worker_executable(current, InstallPaths::system(data_dir, run_dir).daemon());
     let unit = unit_name(attempt_id);
     let writable = format!(
         "ReadWritePaths=/usr/local/bin /etc/systemd/system {} {}",

@@ -675,4 +675,18 @@ async fn a_warning_before_the_join_grant_also_stops_ordinary_imports() {
     }
 }
 
+#[tokio::test]
+async fn resume_membership_succeeds_while_an_installation_or_upgrade_is_active() {
+    let dir = tempfile::tempdir().unwrap();
+    let machine = entry(dir.path());
+    let gate = machine.owner().mutation_gate().clone();
+    let _guard = gate.try_installation().unwrap();
+    gate.mark_active("upgrade-restart-check").unwrap();
+
+    machine
+        .resume_membership()
+        .await
+        .expect("daemon startup must succeed while the installer or upgrade worker holds the lock");
+}
+
 mod settings;

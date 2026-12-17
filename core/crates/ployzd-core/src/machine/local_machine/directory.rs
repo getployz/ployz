@@ -93,41 +93,37 @@ impl LocalMachine {
     /// The one-use log can commit just before a crash. Only a settled local
     /// receipt can recreate its witness. An offered approval is insufficient.
     pub(in crate::machine) async fn resume_membership(&self) -> Result<(), Error> {
-        self.finish_members(|local| async move {
-            local.refresh_directory().await?;
-            let record = local.record();
-            if record.require_participating().is_ok() {
-                let mut missing = Vec::new();
-                for approval in local.approvals.settled_join_approvals().await? {
-                    let body = approval.open().map_err(Error::JoinRefused)?;
-                    if record.removes_member(body.machine.id, Some(body.machine.public_key)) {
-                        continue;
-                    }
-                    let item = witness(&record, approval)?;
-                    if !record
-                        .history
-                        .index
-                        .contains_key(&item.digest().map_err(Error::JoinRecord)?)
-                    {
-                        missing.push(item);
-                    }
+        let _claims = self.boot_members_claim().await;
+        self.refresh_directory().await?;
+        let record = self.record();
+        if record.require_participating().is_ok() {
+            let mut missing = Vec::new();
+            for approval in self.approvals.settled_join_approvals().await? {
+                let body = approval.open().map_err(Error::JoinRefused)?;
+                if record.removes_member(body.machine.id, Some(body.machine.public_key)) {
+                    continue;
                 }
-                if !missing.is_empty() {
-                    local
-                        .owner
-                        .mutate(move |store| store.commit_facts(missing))
-                        .await??;
+                let item = witness(&record, approval)?;
+                if !record
+                    .history
+                    .index
+                    .contains_key(&item.digest().map_err(Error::JoinRecord)?)
+                {
+                    missing.push(item);
                 }
             }
-            if local.record().join_assignment_ready() {
-                local
-                    .owner
-                    .mutate(LocalMachineStore::complete_catch_up)
+            if !missing.is_empty() {
+                self.owner
+                    .mutate(move |store| store.commit_facts(missing))
                     .await??;
             }
-            Ok(())
-        })
-        .await
+        }
+        if self.record().join_assignment_ready() {
+            self.owner
+                .mutate(LocalMachineStore::complete_catch_up)
+                .await??;
+        }
+        Ok(())
     }
 
     pub(in crate::machine) async fn receive_facts(
