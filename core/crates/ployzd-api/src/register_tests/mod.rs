@@ -69,6 +69,73 @@ async fn register_refuses_a_mixed_protocol_before_drafting_or_consuming_a_join()
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
+// Catches a join consumed by a Server that can't hand over the Cluster's own key: its
+// joiner refuses that answer, and every retry replays it.
+#[tokio::test]
+async fn a_server_without_the_clusters_key_uses_no_join_until_it_holds_it_again() {
+    use ployz_core::authority::Signed;
+    let (data_dir, owner, _) = open_store("ployzd-register-keyless");
+    let service = machine_service(owner);
+    let entry = service.local();
+    let cluster = SealingKey::load(&data_dir).unwrap().unwrap();
+    let signer = join_signer();
+    trust_device(&entry, &signer).await;
+    let identity = request("joiner", WireGuardPublicKey([1; 32]));
+    let mut body = {
+        assert!(entry.register(identity.clone()).await.is_err());
+        entry
+            .pending_joins(None)
+            .await
+            .unwrap()
+            .joins
+            .pop()
+            .unwrap()
+    };
+    body.signer = signer.public().into();
+    body.devices = entry.record().devices().collect();
+    let approved = RegisterRequest {
+        join_approval: Some(Signed::sign(&body, &signer).unwrap()),
+        ..identity.clone()
+    };
+
+    std::fs::remove_file(data_dir.join("sealing.key")).unwrap();
+    let refused = rpc_register(&service, approved.clone()).await.unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::Unavailable);
+    assert!(
+        refused
+            .details
+            .get("next")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("ployz recover")
+    );
+    entry
+        .require_unused_join(identity.machine_id)
+        .await
+        .unwrap();
+
+    // A key file that isn't the Cluster's drafts nothing a person could approve under it.
+    SealingKey::set(&data_dir, Some(&SealingKey::generate())).unwrap();
+    let other = request("other", WireGuardPublicKey([2; 32]));
+    assert!(matches!(
+        entry.register(other.clone()).await,
+        Err(LocalMachineError::JoinNeedsClusterKey { .. })
+    ));
+    let drafted = entry.pending_joins(None).await.unwrap().joins;
+    assert!(
+        !drafted
+            .iter()
+            .any(|join| join.machine.id == other.machine_id)
+    );
+
+    SealingKey::set(&data_dir, Some(&cluster)).unwrap();
+    let registered = entry.register(approved).await.unwrap();
+    assert!(registered.sealing_key.is_some());
+    drop((entry, service));
+    let _ = std::fs::remove_dir_all(data_dir);
+}
+
 #[tokio::test]
 async fn register_rpc_exact_replay_returns_the_original_joinable_assignment() {
     let (data_dir, store, _) = open_store("ployzd-register-replay");

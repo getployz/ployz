@@ -1554,6 +1554,14 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             "capability": ployz_core::SET_CLUSTER_DOORS_CAPABILITY,
             "next": "upgrade ployz where the join runs, then rerun it",
         }))),
+        // Once this Server holds the key again, the same join goes through.
+        LocalMachineError::JoinNeedsClusterKey { ref joiner } => Ok(RpcError::unavailable(
+            error.to_string(),
+        )
+        .with_details(serde_json::json!({
+            "target": joiner.to_string(),
+            "next": "run ployz recover for this Server, or wait while a Server that holds the key shares it, then rerun the same command",
+        }))),
         LocalMachineError::CallerLeft
         | LocalMachineError::ApprovalRecordUnavailable(_) => {
             Ok(RpcError::caused(RpcErrorCode::Unavailable, &error))

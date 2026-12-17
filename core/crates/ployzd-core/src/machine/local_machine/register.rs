@@ -5,7 +5,9 @@ use ployz_core::{RegisterRequest, Registered};
 
 use crate::{machine::LocalMachineRecord, sealing_key::SealingKey};
 
-use super::{Error, LocalMachine, consumption, ingress_doors::DoorsDeclared, join_approval};
+use super::{
+    Error, LocalMachine, RecoveryError, consumption, ingress_doors::DoorsDeclared, join_approval,
+};
 
 impl LocalMachine {
     /// Reserve an approved assignment and publish it once the joiner confirms.
@@ -71,6 +73,20 @@ impl LocalMachine {
                 return self.replay_join(stored, &request).await;
             }
         };
+        // Read once: the joiner refuses a capsule without the key its approval names, and
+        // a consumed join is answered only from what it kept, so it could never join.
+        let key = self.held_cluster_key().map_err(|error| {
+            if matches!(
+                error,
+                Error::Recovery(RecoveryError::NotHeld | RecoveryError::HeldAnother { .. })
+            ) {
+                Error::JoinNeedsClusterKey {
+                    joiner: request.name.clone(),
+                }
+            } else {
+                error
+            }
+        })?;
         let admitted = self
             .approvals
             .unexpired_admissions(ployz_core::authority::Timestamp::now())
@@ -101,21 +117,23 @@ impl LocalMachine {
         let approval = self
             .admit_join(&fresh, &assignment.machine, network, &request)
             .await?;
+        if approval.open().map_err(Error::JoinRefused)?.cluster != key.public_key() {
+            return Err(Error::JoinRefused(
+                ployz_core::authority::AuthorityRefusal::Mismatch {
+                    field: MismatchField::Cluster,
+                },
+            ));
+        }
         assignment.machine.join_approval = Some(approval.clone());
         assignment.machine.runtime.management_identity = None;
         let seals_trust = claims(&request, ployz_core::JOIN_TRUST_CAPABILITY);
-        let sealing_key =
-            match SealingKey::load(self.owner.data_dir()).map_err(Error::JoinRecord)? {
-                Some(key) => Some(
-                    self.seal_capsule(&key, &assignment.machine.public_key, &approval, &request)
-                        .await?,
-                ),
-                None => None,
-            };
+        let sealing_key = self
+            .seal_capsule(&key, &assignment.machine.public_key, &approval, &request)
+            .await?;
         let registration = consumption::StoredRegistration {
             first_key: request.first_key,
             assigned_machine: assignment.machine,
-            sealing_key,
+            sealing_key: Some(sealing_key),
             devices: self.record().devices().collect(),
             grants: self
                 .record()

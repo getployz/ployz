@@ -363,6 +363,12 @@ pub enum Error {
         capability = ployz_core::SET_CLUSTER_DOORS_CAPABILITY
     )]
     JoinerCannotFollowDoors { joiner: MachineName },
+    /// This Machine holds no Sealing Key, or one that isn't the Cluster's, so it can't
+    /// hand one to a joiner. The join stays unused for a retry.
+    #[error(
+        "This Server doesn't hold the Cluster's Sealing Key, so it can't add Server {joiner} yet. The add wasn't used up."
+    )]
+    JoinNeedsClusterKey { joiner: MachineName },
     #[error(transparent)]
     Admission(#[from] crate::mutation::Error),
     #[error(transparent)]
