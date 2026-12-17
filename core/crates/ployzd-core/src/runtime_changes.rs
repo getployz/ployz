@@ -10,8 +10,8 @@ use std::{
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::Stream;
 use ployz_core::{
-    Heard, MachineId, MachineRow, MembershipObservation, OpaquePayload, ROWS_PAGE_BYTES, Row,
-    RowKind, RowOp, RowsError, RuntimeChangesRequest, RuntimeRows,
+    CertificateObservation, Heard, MachineId, MachineRow, MembershipObservation, OpaquePayload,
+    ROWS_PAGE_BYTES, Row, RowKind, RowOp, RowsError, RuntimeChangesRequest, RuntimeRows,
 };
 use tokio::sync::{mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
@@ -28,9 +28,13 @@ const DELIVERY_DEADLINE: Duration = Duration::from_secs(30);
 
 pub type RuntimeChangesStream = Pin<Box<dyn Stream<Item = Result<OpaquePayload, Status>> + Send>>;
 
+type Certificates = watch::Receiver<Vec<CertificateObservation>>;
+
 #[derive(Default)]
 pub struct RuntimeChanges {
     current: Mutex<Weak<Producer>>,
+    /// The certificate service's redacted status. Without one, no certificate rows.
+    certificates: Option<Certificates>,
 }
 
 struct Producer {
@@ -45,6 +49,14 @@ struct Sample {
 }
 
 impl RuntimeChanges {
+    #[must_use]
+    pub fn with_certificates(certificates: Certificates) -> Self {
+        Self {
+            current: Mutex::default(),
+            certificates: Some(certificates),
+        }
+    }
+
     /// # Errors
     /// Refuses an entry without a current local assignment.
     pub async fn subscribe(
@@ -66,12 +78,13 @@ impl RuntimeChanges {
             }
             _ => {
                 let (publish, samples) = watch::channel(None);
+                let certificates = self.certificates.clone();
                 let producer = Arc::new(Producer { entry, samples });
                 *current = Arc::downgrade(&producer);
                 tokio::spawn(async move {
                     tokio::select! {
                         () = publish.closed() => {}
-                        () = produce(&local, machines, &publish) => {}
+                        () = produce(&local, machines, certificates, &publish) => {}
                     }
                 });
                 producer
@@ -102,6 +115,7 @@ fn same_roster(a: &LocalMachineRecord, b: &LocalMachineRecord) -> bool {
 async fn produce(
     local: &LocalMachine,
     view: Option<MachineView>,
+    mut certificates: Option<Certificates>,
     publish: &watch::Sender<Option<Arc<Sample>>>,
 ) {
     let Some(view) = view else { return };
@@ -113,9 +127,19 @@ async fn produce(
             return;
         }
         let latest = updates.borrow_and_update().clone();
+        // Marked seen every turn, so a change before the first view can't spin the loop.
+        let status = certificates
+            .as_mut()
+            .map(|status| status.borrow_and_update().clone());
         if let Some(view) = latest {
             let mut ops = machine_rows(&record, Some(&view), &view.heard);
             append_inventory(&mut ops, &record, &view);
+            ops.extend(
+                status
+                    .into_iter()
+                    .flatten()
+                    .map(|row| RowOp::Put(Row::Certificate(row))),
+            );
             publish.send_replace(Some(Arc::new(Sample {
                 record: record.clone(),
                 ops,
@@ -125,7 +149,21 @@ async fn produce(
         tokio::select! {
             result = records.wait_for(|new| !same_roster(&record, new)) => if result.is_err() {return},
             result = updates.changed() => if result.is_err() {return},
+            running = certificates_changed(certificates.as_mut()) => {
+                // A stopped service answers nothing more, so its rows go.
+                if !running {
+                    certificates = None;
+                }
+            }
         }
+    }
+}
+
+/// Whether the status changed, or `false` once the service stopped.
+async fn certificates_changed(certificates: Option<&mut Certificates>) -> bool {
+    match certificates {
+        Some(status) => status.changed().await.is_ok(),
+        None => std::future::pending().await,
     }
 }
 

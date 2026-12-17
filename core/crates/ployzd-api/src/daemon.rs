@@ -266,6 +266,7 @@ impl Daemon {
         let membership =
             Embedded::start(ployzd_core::machine::LocalMachine::new(local.clone())).await?;
         let waiting_for_membership = membership.is_none();
+        let exchange = membership.as_ref().map(Embedded::exchange);
         let plugin_socket = config
             .volume_plugin_socket
             .clone()
@@ -308,7 +309,8 @@ impl Daemon {
                         ContainerRuntime::health,
                     ),
                     ployzd_core::host_posture::watch(shutdown.clone()),
-                ),
+                )
+                .with_certificates(exchange.as_ref()),
                 shutdown.clone(),
             )
         });
@@ -320,14 +322,20 @@ impl Daemon {
             &local.record(),
         )
         .await?;
-        let (serving, published_routes) = ployzd_core::serving::Serving::new(
-            dns.clone(),
-            ingress::Publisher::new(
-                &config.data_dir,
-                &run_dir,
-                containers.as_ref().map(ContainerRuntime::local_docker),
-            )?,
-        );
+        let publisher = ingress::Publisher::new(
+            &config.data_dir,
+            &run_dir,
+            containers.as_ref().map(ContainerRuntime::local_docker),
+        )?;
+        // What Caddy confirmed serving, read before route acks gate it, so a pass whose
+        // routes are still incomplete keeps certificate offers current.
+        let served = publisher.subscribe();
+        let (certificate_service, certificates) = ployzd_core::certificates::service::Service::new(
+            ployzd_core::certificates::service::Config::from_env(config.data_dir.clone())?,
+        )?;
+        let (serving, published_routes) =
+            ployzd_core::serving::Serving::new(dns.clone(), publisher);
+        let serving = serving.with_certificates(certificates.clone());
         let serving_local = planes::serving_local(
             local.clone(),
             containers.clone(),
@@ -363,7 +371,8 @@ impl Daemon {
             .with_builds(builds)
             .with_local(serving_local.clone())
             .with_image_ingest(Arc::clone(&ingest))
-            .with_published_routes(published_routes.clone());
+            .with_published_routes(published_routes.clone())
+            .with_certificates(certificates);
         if let Some(link) = &link {
             machine_api = machine_api.with_machines(link.clone());
         }
@@ -505,6 +514,23 @@ impl Daemon {
                     )
                 },
             );
+            let certifying = optional_plane(
+                link.as_ref().zip(containers.as_ref()).zip(exchange),
+                &shutdown,
+                |((machines, _), exchange)| {
+                    let inputs = ployzd_core::certificates::service::Inputs {
+                        records: records.clone(),
+                        views: machines.watch(),
+                        served,
+                        exchange,
+                    };
+                    let run = certificate_service.run(inputs, shutdown.clone());
+                    async move {
+                        run.await;
+                        Ok(())
+                    }
+                },
+            );
             let login_gate = async {
                 if !participation.wait().await? {
                     return Ok(());
@@ -577,6 +603,7 @@ impl Daemon {
                 collector,
                 login_gate,
                 publishing,
+                certifying,
                 serving_dns.run(records.clone(), shutdown.clone()),
                 boot_pass,
                 helper_image,

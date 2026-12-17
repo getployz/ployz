@@ -122,6 +122,15 @@ impl MachineApiBuilder {
         self
     }
 
+    #[must_use]
+    pub(crate) fn with_certificates(
+        mut self,
+        certificates: ployzd_core::certificates::service::Certificates,
+    ) -> Self {
+        self.service = self.service.with_certificates(certificates);
+        self
+    }
+
     /// List other Machines by the daemon's shared Machines view.
     #[must_use]
     pub(crate) fn with_machines(mut self, machines: ployzd_core::owners::MachineView) -> Self {

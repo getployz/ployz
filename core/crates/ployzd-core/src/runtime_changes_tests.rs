@@ -381,3 +381,53 @@ async fn an_interrupted_replacement_never_exposes_only_its_first_page() {
         result = serve => panic!("delivery ended early: {result:?}"),
     }
 }
+
+#[tokio::test]
+async fn certificate_rows_carry_the_service_status_and_none_without_a_service() {
+    use futures_util::StreamExt;
+    use ployz_core::{CertificateAvailability, CertificateHost, CertificateObservation};
+
+    use crate::{
+        machine::{LocalMachine, RecordOwner},
+        owners::MachineView,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let local = LocalMachine::new(RecordOwner::spawn(founder(dir.path(), "edge")).unwrap());
+    let record = local.record();
+    let pending = CertificateObservation {
+        hostname: CertificateHost::parse("app.example.com").unwrap(),
+        status: CertificateAvailability::Pending,
+        last_error: None,
+        backoff: None,
+        via_proxy: false,
+    };
+    let (_service, status) = tokio::sync::watch::channel(vec![pending.clone()]);
+    for (changes, shown) in [
+        (
+            super::RuntimeChanges::with_certificates(status),
+            vec![pending],
+        ),
+        (super::RuntimeChanges::default(), vec![]),
+    ] {
+        let view = MachineView::fixed(ViewedMachines::from_assignments(&record));
+        let mut stream = changes
+            .subscribe(
+                Some(view),
+                local.clone(),
+                record.id(),
+                RuntimeChangesRequest::default(),
+            )
+            .await
+            .unwrap();
+        let mut rows = RuntimeRows::new();
+        while !rows.ready() {
+            let change = stream.next().await.unwrap().unwrap().decode_json().unwrap();
+            rows.apply(change).unwrap();
+        }
+        assert_eq!(
+            rows.view().certificates().cloned().collect::<Vec<_>>(),
+            shown
+        );
+    }
+}

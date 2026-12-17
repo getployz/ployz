@@ -3,12 +3,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ployz_core::{
-    EnrollmentSnapshot, ListMachinesRequest, ListedJoinRecords, ListedProjection, Machine,
-    MachineId, MachineList, MachineObservation, MembershipEvidence, MembershipObservation,
+    EnrollmentSnapshot, IngressDoors, ListMachinesRequest, ListedJoinRecords, ListedProjection,
+    Machine, MachineId, MachineList, MachineObservation, MembershipEvidence, MembershipObservation,
     SelectedEndpoint, authority::Member,
 };
 
-use crate::owners::{MachinesSnapshot, ViewedMachines};
+use crate::{
+    machine::{Declared, LocalMachineRecord},
+    owners::{MachinesSnapshot, ViewedMachines},
+};
 
 use super::{Error, LocalMachine};
 
@@ -33,7 +36,7 @@ impl LocalMachine {
         let mut snapshot = EnrollmentSnapshot {
             network: local.roster_network().ok_or(Error::ClusterNetworkPending)?,
             machines: Vec::new(),
-            doors: None,
+            doors: declared_doors(&local),
         };
         if let Some(projection @ (ListedProjection::Allocation | ListedProjection::Versions)) =
             request.projection
@@ -82,6 +85,15 @@ impl LocalMachine {
                 .then_some(snapshot),
             machines,
         })
+    }
+}
+
+/// The Doors the Cluster signed, an explicit empty set included. Never declared, cleared,
+/// conflicting or unknown to this release reads as `None`, so readers infer the Doors.
+fn declared_doors(local: &LocalMachineRecord) -> Option<IngressDoors> {
+    match local.cluster_doors() {
+        Ok(Declared::Set(doors)) => Some(doors).filter(IngressDoors::is_known),
+        Ok(Declared::Missing | Declared::Cleared) | Err(_) => None,
     }
 }
 

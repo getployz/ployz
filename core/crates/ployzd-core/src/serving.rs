@@ -11,14 +11,18 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    certificates::service::Certificates,
     dns::{DnsService, Publish},
     docker::Scans,
-    ingress::{PublishedRoutes, Publisher},
+    ingress::{Https, PublishedRoutes, Publisher},
     machine::LocalMachineRecord,
     owners::{MachinesSnapshot, ViewedMachines},
 };
 
 type Check = oneshot::Sender<PublishedRoutes>;
+
+/// How soon a pinned leaf no handshake showed yet is asked for again.
+const LEAF_RECHECK: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct Routes {
@@ -83,8 +87,13 @@ impl From<watch::Receiver<PublishedRoutes>> for Routes {
 pub struct Serving {
     dns: DnsService,
     publisher: Publisher,
+    /// What the Publisher confirmed serving, before route acks gate it.
+    served: watch::Receiver<PublishedRoutes>,
     current: watch::Sender<PublishedRoutes>,
     checks: mpsc::Receiver<Check>,
+    /// The certificate service, what it admits, and whether it still runs. Once it stops,
+    /// the last pins keep serving.
+    certificates: Option<(Certificates, watch::Receiver<Https>, bool)>,
 }
 
 impl Serving {
@@ -95,15 +104,25 @@ impl Serving {
         (
             Self {
                 dns,
+                served: publisher.subscribe(),
                 publisher,
                 current,
                 checks,
+                certificates: None,
             },
             Routes {
                 current: read,
                 checks: Some(send),
             },
         )
+    }
+
+    /// Serve the certificates `certificates` admits, and tell it each pass what is served.
+    #[must_use]
+    pub fn with_certificates(mut self, certificates: Certificates) -> Self {
+        let https = certificates.https();
+        self.certificates = Some((certificates, https, true));
+        self
     }
 
     /// # Errors
@@ -124,6 +143,11 @@ impl Serving {
             let record = records.borrow_and_update().clone();
             let view = views.borrow_and_update().clone();
             let inspected = scans.borrow_and_update().containers.clone();
+            let https = self
+                .certificates
+                .as_mut()
+                .map(|(_, https, _)| https.borrow_and_update().clone())
+                .unwrap_or_default();
             if dirty {
                 dirty = false;
                 loaded = match self
@@ -131,6 +155,7 @@ impl Serving {
                         &record,
                         view.as_deref(),
                         inspected.as_deref().map(Vec::as_slice),
+                        &https,
                         &mut reach,
                     )
                     .await
@@ -165,6 +190,7 @@ impl Serving {
                 .filter(|_| confirmed(http, dns, !obsolete))
                 .cloned();
             let retry = dirty || (loaded.is_some() && answer.is_none());
+            let unshown = !dirty && self.unshown(&https);
             self.update(answer.unwrap_or_default());
             if let Some(reply) = pending.take() {
                 let _ = reply.send(self.current.borrow().clone());
@@ -175,14 +201,38 @@ impl Serving {
                 update = records.changed() => { if update.is_err() {break}; dirty = true; }
                 update = views.changed() => { if update.is_err() {break}; dirty = true; }
                 update = scans.changed() => { if update.is_err() {break}; dirty = true; }
+                // New pins or HTTP-01 answers reload Caddy. Routed copies are unchanged, so
+                // an answer already confirmed stands.
+                running = https_changed(self.certificates.as_mut()) => {
+                    if running {
+                        dirty = true;
+                    } else if let Some((_, _, open)) = &mut self.certificates {
+                        tracing::warn!("the certificate service stopped; serving the last certificates");
+                        *open = false;
+                    }
+                }
                 request = self.checks.recv() => {
                     let Some(request) = request else {break};
                     pending = Some(request);
                 }
                 () = tokio::time::sleep(Duration::from_millis(250)), if retry => {}
+                () = tokio::time::sleep(LEAF_RECHECK), if unshown => { dirty = true; }
             }
         }
         Ok(())
+    }
+
+    /// Whether Caddy confirmed a load but no handshake showed some pinned leaf yet. A pass
+    /// asks only for the leaves still unshown.
+    fn unshown(&self, https: &Https) -> bool {
+        let served = self.served.borrow();
+        let Some(shown) = &served.certificates else {
+            return false;
+        };
+        https
+            .certificates
+            .iter()
+            .any(|(host, pinned)| shown.get(host) != Some(&pinned.fingerprint))
     }
 
     fn update(&self, mut next: PublishedRoutes) {
@@ -202,6 +252,7 @@ impl Serving {
         record: &LocalMachineRecord,
         view: Option<&ViewedMachines>,
         inspected: Option<&[ContainerObservation]>,
+        https: &Https,
         reach: &mut Reach,
     ) -> io::Result<Option<PublishedRoutes>> {
         let Some(own) = record.machine() else {
@@ -248,6 +299,10 @@ impl Serving {
                         .cloned(),
                 );
             }
+            // Only owner reports name hostnames. Without them the held pins stay.
+            if let Some((certificates, ..)) = &self.certificates {
+                certificates.observe(&machines.observations, &observations);
+            }
         } else {
             pending.extend(machines.observations.iter().map(|m| m.id));
             complete = false;
@@ -263,9 +318,13 @@ impl Serving {
             .iter()
             .map(|m| (m.id, Region::of(m)))
             .collect();
-        let dns = self
-            .dns
-            .publish(record, &observations, &pass, None, &pending);
+        let dns = self.dns.publish(
+            record,
+            &observations,
+            &pass,
+            record.cluster_name(),
+            &pending,
+        );
         if matches!(dns, Ok(Publish::WaitingForOwner)) {
             return Ok(None);
         }
@@ -276,7 +335,7 @@ impl Serving {
                 &pass,
                 &regions,
                 inspected.unwrap_or_default(),
-                &Default::default(),
+                https,
             )
             .await?;
         dns?;
@@ -295,5 +354,15 @@ impl Serving {
             routes.evidence = RouteEvidence::Bounded(answers.collect());
         }
         Ok(Some(routes))
+    }
+}
+
+/// Whether the certificate service sent new pins, or `false` once it stopped.
+async fn https_changed(
+    certificates: Option<&mut (Certificates, watch::Receiver<Https>, bool)>,
+) -> bool {
+    match certificates {
+        Some((_, https, true)) => https.changed().await.is_ok(),
+        _ => std::future::pending().await,
     }
 }

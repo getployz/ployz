@@ -7077,7 +7077,7 @@ mod cluster_name {
     }
 
     #[tokio::test]
-    async fn a_fresh_cluster_stays_unnamed_after_a_refused_write() {
+    async fn a_refused_write_leaves_the_cluster_unnamed_and_a_signed_name_reads_back() {
         let dir = tempfile::tempdir().unwrap();
         let service = super::read_live_routes::serve(dir.path(), &[]);
         assert_eq!(read(&service).await.name, None);
@@ -7094,14 +7094,10 @@ mod cluster_name {
         let response = service
             .set_cluster_name(Request::new(request.encode().unwrap()))
             .await
-            .unwrap()
-            .into_inner()
-            .decode_response()
             .unwrap();
-        assert!(
-            matches!(response.body, RpcResponseBody::Error(error) if error.code == RpcErrorCode::Unavailable)
-        );
-        assert_eq!(read(&service).await.name, None);
+        let acme = Some(ClusterName::parse("acme").unwrap());
+        assert_eq!(named::<op::SetClusterName>(response).name, acme);
+        assert_eq!(read(&service).await.name, acme);
     }
 
     #[tokio::test]
@@ -7128,9 +7124,19 @@ mod cluster_name {
 }
 
 mod cluster_doors {
-    use ployz_core::{IngressDoors, RpcResponse, RpcResponseBody, SetClusterDoorsRequest};
+    use ployz_core::{
+        ClusterDoorsDeclared, IngressDoors, ListMachinesRequest, ListedProjection, RpcResponse,
+        RpcResponseBody, SetClusterDoorsRequest,
+    };
 
     use super::*;
+
+    /// The Doors a joiner's enrollment snapshot carries.
+    async fn enrolled(service: &MachineService) -> Option<IngressDoors> {
+        let request = ListMachinesRequest::projected(ListedProjection::Doors);
+        let listed = service.local().list_machines(None, request).await.unwrap();
+        listed.enrollment.unwrap().doors
+    }
 
     async fn declare(service: &MachineService, doors: IngressDoors) -> RpcResponse {
         let request = op::SetClusterDoors::into_request(SetClusterDoorsRequest { doors });
@@ -7144,16 +7150,25 @@ mod cluster_doors {
     }
 
     #[tokio::test]
-    async fn a_known_door_declaration_is_unavailable() {
+    async fn a_declaration_reaches_enrollment_and_an_explicit_empty_set_stays_declared() {
         let dir = std::env::temp_dir().join(format!("ployzd-doors-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
         let service = super::read_live_routes::serve(&dir, &[]);
+        assert_eq!(enrolled(&service).await, None);
 
         for doors in [IngressDoors::tunnel(), IngressDoors::closed()] {
-            let response = declare(&service, doors).await;
-            assert!(
-                matches!(response.body, RpcResponseBody::Error(error) if error.code == RpcErrorCode::Unavailable)
+            let response = declare(&service, doors.clone()).await;
+            let shown = format!("{response:?}");
+            let declared = response
+                .decode::<op::SetClusterDoors>()
+                .unwrap_or_else(|error| panic!("{error:?}: {shown}"));
+            assert_eq!(
+                declared,
+                ClusterDoorsDeclared {
+                    doors: doors.clone()
+                }
             );
+            assert_eq!(enrolled(&service).await, Some(doors));
         }
         std::fs::remove_dir_all(dir).ok();
     }
@@ -7175,6 +7190,7 @@ mod cluster_doors {
             error.details.get("capability"),
             Some(&serde_json::json!(ployz_core::SET_CLUSTER_DOORS_CAPABILITY))
         );
+        assert_eq!(enrolled(&service).await, None);
         std::fs::remove_dir_all(dir).ok();
     }
 }

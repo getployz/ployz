@@ -11,17 +11,18 @@ use std::{
 };
 
 use ployz_core::{
-    CapabilityAdvertisement, ClientKey, ClusterNamed, ContainerId, ContainerList,
-    ContainerObservation, ContractDescription, EndpointSelected, EnvironmentValues, Evidence, Gate,
-    GateReason, LiveLogTarget, LiveRoutesRead, LocalMachinePhase, LogMetadata, LogOrigin,
-    MachineRpc, OpaquePayload, PROTOCOL_MAJOR, RouteAnswer, RoutedAddresses, RoutedCopies, Rpc,
-    RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, SelectEndpointRequest,
+    CapabilityAdvertisement, ClientKey, ClusterDoorsDeclared, ClusterNamed, ContainerId,
+    ContainerList, ContainerObservation, ContractDescription, EndpointSelected, EnvironmentValues,
+    Evidence, Gate, GateReason, LiveLogTarget, LiveRoutesRead, LocalMachinePhase, LogMetadata,
+    LogOrigin, MachineRpc, OpaquePayload, PROTOCOL_MAJOR, RouteAnswer, RoutedAddresses,
+    RoutedCopies, Rpc, RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, SelectEndpointRequest,
     metrics::MetricsLiveReply, op,
 };
 use tonic::{Request, Response, Status};
 
 use super::provenance::Provenance;
 use ployzd_core::{
+    certificates::service::{Certificates, PublishError},
     docker::{ContainerRuntime, ImageIngest},
     live_routes::Heard,
     logs::{RpcStream, open_journal_logs, serve_logs},
@@ -46,6 +47,8 @@ pub struct MachineService {
     pub(crate) grants: Arc<ployzd_core::management::BuildGrants>,
     pub(crate) endpoint_chooser: Option<ployzd_core::network::EndpointChooser>,
     pub(crate) published_routes: ployzd_core::serving::Routes,
+    /// Takes operators' certificate pairs. `None` where no certificate service runs.
+    pub(crate) certificates: Option<Certificates>,
     pub(crate) paths: ployzd_core::network::PathBook,
     /// The daemon's shared Machines view, which ListMachines answers from.
     pub(crate) machines: Option<MachineView>,
@@ -111,6 +114,7 @@ impl MachineService {
             #[cfg(test)]
             github: None,
             published_routes: ployzd_core::serving::Routes::unavailable(),
+            certificates: None,
         }
     }
 
@@ -163,6 +167,14 @@ impl MachineService {
     #[must_use]
     pub(crate) fn with_volume_plugin(mut self, plugin: ployzd_core::storage::Plugin) -> Self {
         self.local = self.local.with_plugin(plugin);
+        self
+    }
+
+    /// Take certificate pairs through `certificates`, and report its status in runtime rows.
+    #[must_use]
+    pub(crate) fn with_certificates(mut self, certificates: Certificates) -> Self {
+        self.runtime_changes = Arc::new(RuntimeChanges::with_certificates(certificates.status()));
+        self.certificates = Some(certificates);
         self
     }
 
@@ -988,13 +1000,30 @@ impl MachineRpc for MachineService {
     }
 
     async fn publish_certificate_material(&self, request: Request<OpaquePayload>) -> Answer {
-        expect::<op::PublishCertificateMaterial>(request)?;
+        let caller = self.at(&request);
+        let request = expect::<op::PublishCertificateMaterial>(request)?;
         if let Err(error) = self.participating() {
             return local_error(error);
         }
-        local_error(LocalMachineError::Unavailable(
-            "Certificate publication is unavailable.",
-        ))
+        let Some(certificates) = &self.certificates else {
+            return local_error(LocalMachineError::Unavailable(
+                "Certificate publication is unavailable.",
+            ));
+        };
+        match certificates.publish(caller, request).await {
+            Ok(published) => respond(published),
+            Err(PublishError::Policy(error)) => local_error(error),
+            Err(error @ PublishError::Material(_)) => {
+                respond(RpcError::invalid_argument(error.to_string()))
+            }
+            Err(error @ PublishError::NotHolder) => respond(RpcError::conflict(error.to_string())),
+            Err(error @ PublishError::Io(_)) => {
+                respond(RpcError::caused(RpcErrorCode::Internal, &error))
+            }
+            Err(error @ PublishError::Unavailable) => {
+                respond(RpcError::unavailable(error.to_string()))
+            }
+        }
     }
 
     async fn read_live_routes(&self, request: Request<OpaquePayload>) -> Answer {
@@ -1091,23 +1120,30 @@ impl MachineRpc for MachineService {
 
     async fn read_cluster_name(&self, request: Request<OpaquePayload>) -> Answer {
         expect::<op::ReadClusterName>(request)?;
-        if let Err(error) = self.participating() {
-            return local_error(error);
+        match self.participating() {
+            Ok(record) => respond(ClusterNamed {
+                name: record.cluster_name(),
+            }),
+            Err(error) => local_error(error),
         }
-        respond(ClusterNamed { name: None })
     }
 
     async fn set_cluster_name(&self, request: Request<OpaquePayload>) -> Answer {
-        expect::<op::SetClusterName>(request)?;
+        let local = self.at(&request);
+        let request = expect::<op::SetClusterName>(request)?;
         if let Err(error) = self.participating() {
             return local_error(error);
         }
-        local_error(LocalMachineError::Unavailable(
-            "Cluster renaming is unavailable.",
-        ))
+        match local.set_cluster_name(request.name.clone()).await {
+            Ok(_) => respond(ClusterNamed {
+                name: Some(request.name),
+            }),
+            Err(error) => local_error(error),
+        }
     }
 
     async fn set_cluster_doors(&self, request: Request<OpaquePayload>) -> Answer {
+        let local = self.at(&request);
         let request = expect::<op::SetClusterDoors>(request)?;
         if !request.doors.is_known() {
             return respond(
@@ -1122,9 +1158,12 @@ impl MachineRpc for MachineService {
         if let Err(error) = self.participating() {
             return local_error(error);
         }
-        local_error(LocalMachineError::Unavailable(
-            "Cluster Door declarations are unavailable.",
-        ))
+        match local.set_cluster_doors(Some(request.doors.clone())).await {
+            Ok(_) => respond(ClusterDoorsDeclared {
+                doors: request.doors,
+            }),
+            Err(error) => local_error(error),
+        }
     }
 }
 
