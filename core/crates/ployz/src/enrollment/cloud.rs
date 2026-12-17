@@ -171,7 +171,7 @@ where
         match outcome {
             Outcome::Join(_) if plan.shaping().abandons_sealing_key().is_some() => {
                 Err(Error::conflict(format!(
-                    "--{ABANDON_SEALING_KEY} starts a new Cluster, and Ployz Cloud answered with a Cluster to join, so this Server joined nothing. Stop and forget your Organization's Servers first, as Start over in Ployz Cloud shows, then make a new line."
+                    "--{ABANDON_SEALING_KEY} starts a new Cluster, and Ployz Cloud answered with a Cluster to join, so this Server joined nothing. If you already started a new Cluster and never saw its recovery code, run ployz recovery rotate on its first Server. If you are locked out of the old key, follow Start over in Ployz Cloud from its first step."
                 )))
             }
             Outcome::Join(join) => {

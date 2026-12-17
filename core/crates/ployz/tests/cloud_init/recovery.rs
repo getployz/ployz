@@ -420,6 +420,8 @@ async fn an_abandon_line_cloud_answers_with_a_join_joins_nothing() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(!output.status.success(), "{stdout}");
     assert!(stdout.contains("joined nothing"), "{stdout}");
+    assert!(stdout.contains("ployz recovery rotate"), "{stdout}");
+    assert!(!stdout.to_lowercase().contains("forget"), "{stdout}");
     assert_eq!(daemon.join_attempts(), 0);
     assert_eq!(enroll.posts().len(), 1);
 }
