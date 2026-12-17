@@ -8,7 +8,9 @@ use ployz_core::{
     },
     error_chain::inline,
 };
-use ployz_decide::baton::{Begin, Steps, Take, TakeRefused, begin_pass, end_pass, leaving, take};
+use ployz_decide::baton::{
+    Begin, Here, Steps, Take, TakeRefused, begin_pass, end_pass, leaving, take, unfenced,
+};
 
 use super::{RECORDS, refused};
 use crate::{
@@ -166,6 +168,18 @@ impl LocalMachine {
                 )));
             }
         }
+        let mut here: Vec<Here<MachineIds>> = names
+            .iter()
+            .map(|(origin, _)| Here::Root(*origin))
+            .collect();
+        if unfenced(&passing, &here).is_some() {
+            here.extend(self.slots_in(key, &birth.namespace).await?);
+            if let Some(volume) = unfenced(&passing, &here) {
+                return Err(refused(format!(
+                    "this Server holds no copy of Volume {volume} the pass can leave read-only, so the Baton stays here"
+                )));
+            }
+        }
         lifecycle
             .keep_baton(&birth, &Record::Passing(passing.clone()))
             .await?;
@@ -210,6 +224,82 @@ impl LocalMachine {
                 pass.number.0
             ))),
         }
+    }
+
+    /// Every slot of `namespace` here a pass back reads when it finds no root to fence.
+    /// A slot a departure or a cut parked, or one holding writes made here, is `Parked`.
+    /// A slot counts as a `Mirror` only when it is whole (no receive or pull under way),
+    /// and a Mirror start this Cluster stamped put it here at the very point and origin
+    /// it holds. Any other slot proves nothing, and a read that fails fails the pass.
+    async fn slots_in(
+        &self,
+        key: &SealingKey,
+        namespace: &ployz_core::Namespace,
+    ) -> Result<Vec<Here<MachineIds>>, Error> {
+        let capacity: ployz_core::StorageCapacity = self
+            .plugin
+            .call(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
+            .await?;
+        let prefix = format!("{namespace}_");
+        let mut slots = Vec::new();
+        for (name, copy) in capacity.copies {
+            if !name.as_str().starts_with(&prefix)
+                || !matches!(copy.place(), ployz_core::CopyPlace::Slot(_))
+            {
+                continue;
+            }
+            let view: ployz_core::VolumeCopyView = self
+                .plugin
+                .call(
+                    crate::volume_copy::VOLUME_INSPECT_ROUTE,
+                    &ployz_core::InspectVolumeCopyRequest {
+                        name: name.clone(),
+                        prove: false,
+                    },
+                )
+                .await?;
+            let Some(ployz_core::VolumeCopy::Slot {
+                origin: Some(origin),
+                newest,
+                written_here,
+                role,
+                resume_token,
+                pull,
+                ..
+            }) = view.copy
+            else {
+                continue;
+            };
+            if written_here || role != Some(ployz_core::SlotRole::Mirror) {
+                slots.push(Here::Parked(origin));
+                continue;
+            }
+            let Some(newest) = newest.filter(|_| resume_token.is_none() && pull.is_none()) else {
+                continue;
+            };
+            let stamped: Option<ployz_core::baton::MirroredBaton> = self
+                .plugin
+                .call(
+                    crate::volume_copy::MIRROR_BATON_ROUTE,
+                    &crate::volume_copy::MirrorBatonRequest { name: name.clone() },
+                )
+                .await?;
+            if stamped.is_some_and(|mirrored| {
+                let baton = &mirrored.stamped.baton;
+                key.made_stamp(&mirrored.stamped)
+                    && baton.volume == name
+                    && baton.point == newest.guid
+                    && baton.origin == origin
+                    && mirrored.origin == Some(origin)
+                    && mirrored.newest.is_some_and(|seen| seen.guid == newest.guid)
+            }) {
+                slots.push(Here::Mirror {
+                    volume: origin,
+                    point: newest.guid,
+                });
+            }
+        }
+        Ok(slots)
     }
 
     fn passed(
@@ -459,8 +549,11 @@ mod tests {
     /// A pass back from a Server whose take landed a root, but no Container ever
     /// mounted it, leaves that root read-only: Docker hides a landed root until a
     /// Create takes it up, so no Container or Docker list names it. With no root of
-    /// the Volume here, as after a take cut before its landing, the pass still goes
-    /// back. A root whose origin can't be read refuses the pass and keeps the Baton.
+    /// the Volume here, the pass goes back only on a take cut before its landing: a
+    /// Mirror this Cluster's stamp put here of the giver's Volume at the receipt's point.
+    /// A root that departed before the pass, no copy at all, a Mirror at another point or
+    /// with no stamp or a forged one, and a root whose origin can't be read each refuse
+    /// the pass and keep the Baton.
     #[tokio::test]
     async fn a_pass_back_leaves_a_landed_root_no_container_mounted_read_only() {
         use ployz_core::{
@@ -469,24 +562,101 @@ mod tests {
             baton::{BatonHanded, Held, Mount, Number, Record, ServiceBirth},
         };
 
-        use crate::volume_copy::{READONLY_ROUTE, STORAGE_INSPECT_ROUTE, VOLUME_INSPECT_ROUTE};
+        use crate::volume_copy::{
+            MIRROR_BATON_ROUTE, READONLY_ROUTE, STORAGE_INSPECT_ROUTE, VOLUME_INSPECT_ROUTE,
+        };
+
+        /// Who stamped the Mirror, and at which point.
+        enum Stamp {
+            Unstamped,
+            Cluster(u64),
+            Forged(u64),
+        }
 
         let landed = VolumeOrigin::parse(&"3".repeat(64)).unwrap();
+        let giver = VolumeOrigin::parse(&"2".repeat(64)).unwrap();
         let root = json!({"copy": {"kind": "root", "readonly": false, "epoch": 0,
             "newest": null, "origin": landed}});
-        for (case, roots, inspect, passed, readonly) in [
+        let slot = |origin: VolumeOrigin, guid: &str, parked: bool| {
+            json!({"copy": {"kind": "slot", "slot": "1", "readonly": true,
+                "newest": {"name": "f-1", "guid": guid, "created_unix_seconds": 1},
+                "resume_token": null, "pull": null, "origin": origin,
+                "role": if parked { "old_copy" } else { "mirror" }, "written_here": parked}})
+        };
+        let slotted = |name: &str| {
+            json!({name: {"role": "slot", "slot_role": "mirror",
+                "maximum_bytes": 1024, "used_bytes": 0}})
+        };
+        for (case, roots, copies, inspect, stamp, passed, readonly) in [
             (
                 "landed root",
                 json!({"app_pgdata-3": 1024}),
+                json!({}),
                 Some(root.clone()),
+                Stamp::Unstamped,
                 true,
                 vec![json!({"name": "app_pgdata-3", "readonly": true})],
             ),
-            ("no root yet", json!({}), Some(root.clone()), true, vec![]),
+            (
+                "unlanded mirror",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(slot(giver, "7", false)),
+                Stamp::Cluster(7),
+                true,
+                vec![],
+            ),
+            (
+                "departed root",
+                json!({}),
+                slotted("app_pgdata-3"),
+                Some(slot(landed, "9", true)),
+                Stamp::Unstamped,
+                false,
+                vec![],
+            ),
+            (
+                "mirror at another point",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(slot(giver, "8", false)),
+                Stamp::Cluster(8),
+                false,
+                vec![],
+            ),
+            (
+                "unstamped mirror",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(slot(giver, "7", false)),
+                Stamp::Unstamped,
+                false,
+                vec![],
+            ),
+            (
+                "forged stamp",
+                json!({}),
+                slotted("app_pgdata-2"),
+                Some(slot(giver, "7", false)),
+                Stamp::Forged(7),
+                false,
+                vec![],
+            ),
+            (
+                "no copy",
+                json!({}),
+                json!({}),
+                Some(root.clone()),
+                Stamp::Unstamped,
+                false,
+                vec![],
+            ),
             (
                 "origin unread",
                 json!({"app_pgdata-3": 1024}),
+                json!({}),
                 None,
+                Stamp::Unstamped,
                 false,
                 vec![],
             ),
@@ -526,12 +696,49 @@ mod tests {
                 STORAGE_INSPECT_ROUTE,
                 json!({"Ok": {
                 "backing": {"type": "fixed", "pool_size_bytes": 4_294_967_296_u64},
-                "unmanaged_used_bytes": 0, "volumes": roots, "slot_bound_bytes": 0}}),
+                "unmanaged_used_bytes": 0, "volumes": roots, "copies": copies,
+                "slot_bound_bytes": 0}}),
             );
             if let Some(inspect) = inspect {
                 plugin.reply(VOLUME_INSPECT_ROUTE, json!({"Ok": inspect}));
             }
             plugin.reply(READONLY_ROUTE, json!({"Ok": null}));
+            let (key, point) = match stamp {
+                Stamp::Unstamped => (None, 0),
+                Stamp::Cluster(point) => (
+                    fixture
+                        .machine
+                        .held_sealing_key(fixture.machine.record().phase()),
+                    point,
+                ),
+                Stamp::Forged(point) => (Some(crate::sealing_key::SealingKey::generate()), point),
+            };
+            let stamped = key.and_then(|key| {
+                key.stamp(ployz_core::baton::MirrorBaton {
+                    home: MachineId::random(),
+                    volume: ployz_core::DockerVolumeName::parse("app_pgdata-2").unwrap(),
+                    slot: ployz_core::SlotId::new(1),
+                    birth: birth.clone(),
+                    number: Number(4),
+                    skipped: Vec::new(),
+                    passed: None,
+                    point: SnapshotGuid::new(point),
+                    origin: giver,
+                })
+            });
+            plugin.reply(
+                MIRROR_BATON_ROUTE,
+                json!({"Ok": stamped.map(|stamped| ployz_core::baton::MirroredBaton {
+                    newest: Some(ployz_core::Snapshot {
+                        name: "f-1".parse().unwrap(),
+                        guid: SnapshotGuid::new(point),
+                        created_unix_seconds: 1,
+                    }),
+                    stamped,
+                    fence: None,
+                    origin: Some(giver),
+                })}),
+            );
             let (served, _server) = plugin.serve(dir.path());
             let machine = fixture
                 .machine
@@ -546,7 +753,7 @@ mod tests {
                         to: MachineId::random(),
                         run: DeploymentLogId::parse("r1").unwrap(),
                         successor: vec![Mount {
-                            volume: VolumeOrigin::parse(&"2".repeat(64)).unwrap(),
+                            volume: giver,
                             point: Some(SnapshotGuid::new(7)),
                         }],
                         back: true,

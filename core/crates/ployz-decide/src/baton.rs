@@ -290,6 +290,49 @@ pub fn leaving<I: Ids>(passing: &Passing<I>) -> Vec<I::Volume> {
         .collect()
 }
 
+/// A copy on this Machine of a Volume a pass gives, as the pass reads it before it begins.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum Here<I: Ids> {
+    /// A root of the Volume, which the pass sets read-only.
+    Root(I::Volume),
+    /// A slot no write here made, holding `volume` at `point`.
+    Mirror { volume: I::Volume, point: I::Point },
+    /// A slot holding writes made here: a departure or a cut parked a root of the Volume.
+    Parked(I::Volume),
+}
+
+/// The first Volume `passing` gives that it can't leave read-only from what is `here`.
+/// Each needs a root the pass fences, or else a take that never landed: a Mirror of its
+/// successor at the point the take would land it at, and no root of it parked here. A
+/// root that departed before the pass is no longer one the pass can fence, so the pass
+/// never ends with the data still this Machine's to hand on.
+#[must_use]
+pub fn unfenced<I: Ids>(passing: &Passing<I>, here: &[Here<I>]) -> Option<I::Volume> {
+    let gives = leaving(passing);
+    passing
+        .held
+        .volumes
+        .iter()
+        .enumerate()
+        .filter(|(_, mine)| gives.contains(&mine.volume))
+        .find(|(index, mine)| {
+            if here.contains(&Here::Root(mine.volume.clone())) {
+                return false;
+            }
+            let unlanded = passing.pass.volumes.get(*index).is_some_and(|successor| {
+                mine.point.as_ref().is_some_and(|point| {
+                    successor.point.as_ref() == Some(point)
+                        && here.contains(&Here::Mirror {
+                            volume: successor.volume.clone(),
+                            point: point.clone(),
+                        })
+                })
+            });
+            !unlanded || here.contains(&Here::Parked(mine.volume.clone()))
+        })
+        .map(|(_, mine)| mine.volume.clone())
+}
+
 /// Whether the pass fixes a new point. A pass to another Machine reuses the one the last
 /// pass fixed, which [`begin_pass`] checked.
 #[must_use]
