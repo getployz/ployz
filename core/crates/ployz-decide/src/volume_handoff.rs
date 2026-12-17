@@ -163,6 +163,26 @@ pub fn promote_gate(
     }
 }
 
+/// A root a departure is about to freeze, read under the plugin's lock before its snapshot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrozenRoot {
+    pub readonly: bool,
+    /// `ployz:cut` is set: this Machine's own cut made the root read-only.
+    pub cut: bool,
+    /// `ployz:promote` is set: a promote or landing this Machine admitted, not yet registered.
+    pub unregistered: bool,
+}
+
+/// Whether a departure's snapshot of `root` is a point this Machine made, which its own
+/// marks may then name. A writable root is its writer's. A read-only one is only while a
+/// cut or a promote of this Machine holds it so. A Baton pass or Retire leaves a registered
+/// root read-only with neither mark, its point gone to the Baton's holder, so its departure
+/// keeps the bytes and claims nothing.
+#[must_use]
+pub const fn departure_owns(root: FrozenRoot) -> bool {
+    !root.readonly || root.cut || root.unregistered
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::Ipv6Addr;

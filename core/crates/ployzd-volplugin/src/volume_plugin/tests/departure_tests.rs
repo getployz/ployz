@@ -798,3 +798,105 @@ async fn mount_admits_a_writable_root_and_refuses_an_absent_or_readonly_one() {
         server.abort();
     }
 }
+
+/// `(case, markers, root marks, whether the departure claims its point)`.
+type Claim<'a> = (&'a str, &'a [&'a str], &'a [(&'a str, &'a str)], bool);
+
+/// A departure claims its snapshot as this Server's own only for a root its writer still
+/// held: a writable one, one its own cut or an admitted promote stopped on while
+/// read-only. A root a Baton pass left read-only claims nothing, through a retry too, and
+/// loses whatever stale claim it carried.
+#[tokio::test]
+async fn departure_claims_its_point_only_for_a_root_this_server_still_wrote() {
+    let cases: &[Claim] = &[
+        ("writable", &[], &[], true),
+        ("passed", &["readonly-volume"], &[], false),
+        (
+            "cut before its snapshot",
+            &["readonly-volume"],
+            &[("ployz:cut", "on")],
+            true,
+        ),
+        ("cut", &["readonly-volume"], &[("ployz:cut", "901")], true),
+        (
+            "promote",
+            &["readonly-volume"],
+            &[("ployz:promote", "on")],
+            true,
+        ),
+        (
+            "passed with stale claims",
+            &["readonly-volume"],
+            &[("ployz:frozen", "7"), ("ployz:departed", "7")],
+            false,
+        ),
+        (
+            "passed, retried",
+            &["readonly-volume", "rename-fails"],
+            &[],
+            false,
+        ),
+    ];
+    for (case, markers, marks, owns) in cases {
+        let test = test_dir();
+        set_property(
+            &test,
+            "tank/ployz/data",
+            "snapshots",
+            "tank/ployz/data@w-3-1\t901\t1690000001",
+        );
+        let markers: Vec<&str> = ["root", "volume"].iter().chain(*markers).copied().collect();
+        let (socket, server) = start(&test, USABLE_POOL, &markers);
+        if markers.contains(&"readonly-volume") {
+            set_property(&test, "tank/ployz/data", "readonly", "on");
+        }
+        for (mark, value) in *marks {
+            set_property(&test, "tank/ployz/data", mark, value);
+        }
+        if markers.contains(&"rename-fails") {
+            let interrupted = post(&socket, "/Storage.Demote", json!(null)).await;
+            assert!(
+                failure_reason(&interrupted).contains("rename interrupted"),
+                "{case}: {interrupted}"
+            );
+            fs::remove_file(test.0.join("rename-fails")).unwrap();
+        }
+        let response = post(&socket, "/Storage.Demote", json!(null)).await;
+        assert_eq!(
+            response,
+            json!({"Ok": {"demoted": ["data"], "stuck": [], "failed": []}}),
+            "{case}"
+        );
+        assert_departed_into_a_slot(&test, &socket).await;
+        let copy = post(&socket, "/Volume.Copy.Inspect", json!({"name": "data"})).await;
+        let newest = copy.pointer("/Ok/newest/guid").cloned().unwrap_or_default();
+        let reply = post(
+            &socket,
+            "/Volume.Copy.Writer",
+            json!({"name": "data", "at": newest, "epoch": 1}),
+        )
+        .await;
+        if *owns {
+            assert_eq!(
+                reply.pointer("/Ok/kind"),
+                Some(&json!("root")),
+                "{case}: {reply}"
+            );
+        } else {
+            assert_eq!(
+                reply.pointer("/Err/details/reason"),
+                Some(&json!("no_transition")),
+                "{case}: {reply}"
+            );
+            for mark in ["ployz:frozen", "ployz:departed"] {
+                assert_eq!(
+                    property(&test, "tank/ployz-mirror/data/fs", mark),
+                    None,
+                    "{case}: {mark}"
+                );
+            }
+            assert!(test.0.join("mirror-fs").exists(), "{case}: the bytes stay");
+        }
+        server.abort();
+    }
+}

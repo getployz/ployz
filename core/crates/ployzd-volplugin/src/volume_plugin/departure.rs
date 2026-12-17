@@ -16,6 +16,11 @@
 //! survives the departure. A slot with no snapshot holds only a resumable receive that
 //! never completed, so it holds no point and a demote destroys it.
 //!
+//! A departure's own marks claim its snapshot only for a root this Machine still wrote. A
+//! Baton pass or Retire leaves the old holder's root read-only, its point gone to the
+//! Baton's holder, so that root departs as a kept slot nothing here or elsewhere promotes
+//! on this Machine's word.
+//!
 //! A seal is a departure that keeps every mirror: a Machine installing afresh or
 //! enrolling again (#3591) cannot tell whether a copy elsewhere still holds what its
 //! mirror holds, so it seals its roots and leaves every mirror where it is.
@@ -28,6 +33,7 @@ use crate::{
 };
 use axum::{Json, extract::State};
 use ployz_core::{DepartureFailure, RpcError, StorageDeparture};
+use ployz_decide::volume_handoff::{FrozenRoot, departure_owns};
 
 use super::{
     Dataset, VolumeName, VolumeStorage,
@@ -263,6 +269,9 @@ impl VolumeStorage {
         self.marks(fs).holds_alone().await
     }
 
+    /// Snapshots the root for its slot. The snapshot keeps the slot whoever owns its point;
+    /// the marks that claim the point go on only where [`departure_owns`] says this Server
+    /// made it, and a root claiming nothing loses any stale claim it carried.
     async fn freeze_root(
         &self,
         root: &Dataset,
@@ -270,6 +279,18 @@ impl VolumeStorage {
         now_unix_seconds: i64,
     ) -> super::Result<()> {
         root.require_provisioned(name)?;
+        let marks = self.marks(&root.name);
+        // A writable root owns its point whatever it carries, so only a read-only one is read.
+        let owns = departure_owns(FrozenRoot {
+            readonly: root.readonly,
+            cut: root.readonly && marks.is_set(Mark::Cut).await?,
+            unregistered: root.readonly && marks.unregistered().await?,
+        });
+        if !owns {
+            for mark in [Mark::Frozen, Mark::Departed] {
+                marks.drop_local(mark).await?;
+            }
+        }
         if root.mounted {
             self.zfs(&["unmount", &root.name]).await?;
         }
@@ -286,6 +307,9 @@ impl VolumeStorage {
             root.name
         );
         self.zfs(&["snapshot", &snapshot]).await?;
+        if !owns {
+            return Ok(());
+        }
         let guid = self
             .snapshot_listed(&root.name)
             .await?
@@ -295,15 +319,13 @@ impl VolumeStorage {
             .ok_or_else(|| {
                 super::PluginError::from(format!("{snapshot} is missing after its snapshot"))
             })?;
-        self.marks(&root.name)
+        marks
             .apply(&[Write::Set(Mark::Frozen, guid.clone())])
             .await?;
-        if self.marks(&root.name).local(Mark::Arrived).await?.is_some() {
+        if marks.local(Mark::Arrived).await?.is_some() {
             return Ok(());
         }
-        self.marks(&root.name)
-            .apply(&[Write::Set(Mark::Departed, guid)])
-            .await?;
+        marks.apply(&[Write::Set(Mark::Departed, guid)]).await?;
         Ok(())
     }
 

@@ -110,7 +110,8 @@ pub(super) enum Mark {
     /// On a root a Writer promote made of a copy: its data arrived outside a hand-over and
     /// a Copy step, so a Baton's first start refuses it.
     Arrived,
-    /// On a root a departure froze: the guid of the departure snapshot it took. A slot
+    /// On a root a departure froze as this Machine's own: the guid of the departure snapshot
+    /// it took. A slot
     /// whose newest snapshot has that guid holds this Machine's own data, so promoting it
     /// back marks no arrival.
     Departed,
@@ -132,8 +133,8 @@ pub(super) enum Mark {
     /// ([`super::handoff`]). While the slot's newest is that point, nothing here makes it a
     /// writer and no other Server gets it.
     Handed,
-    /// On a root a departure froze, whatever else it carries: the guid of the departure
-    /// snapshot it took. A slot whose newest is that guid holds a point this Server made
+    /// On a root a departure froze as this Machine's own, whatever else it carries: the guid
+    /// of the departure snapshot it took. A slot whose newest is that guid holds a point this Server made
     /// ([`super::handoff`]). Unlike `ployz:departed`, it says nothing about arrival.
     Frozen,
     /// On a slot's `fs`: the management address of the writer whose stream a mirror pull
