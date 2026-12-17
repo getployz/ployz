@@ -25,7 +25,9 @@ pub fn no_writer_message(
     restage: Option<&Restage>,
 ) -> String {
     // Releasing such a copy would make stale data writable, and the move can't land on
-    // it again, so the way back keeps it and stages a move into a new Volume.
+    // it again, so the way back keeps it and stages a move into a new Volume. The move
+    // staged two changes, the Service's and the new Volume's creation, and a Service's
+    // discard takes every other change staged to it, so the diff comes first.
     if let Some(Restage { service, from, to }) = restage {
         let held = copies
             .iter()
@@ -33,7 +35,7 @@ pub fn no_writer_message(
             .collect::<Vec<_>>()
             .join(" and ");
         return format!(
-            "Volume {name} already has a copy on {held} from a move that didn't finish, and {from} has its writer again, so {service} won't move into {name}. Ployz keeps that copy. Drop the staged move with ployz discard {service}, then stage it again with ployz service move {service} --to {to} and deploy"
+            "Volume {name} already has a copy on {held} from a move that didn't finish, and {from} has its writer again, so {service} won't move into {name}. Ployz keeps that copy and {from}'s data. Check ployz diff first: ployz discard {service} drops every change staged to {service}, so note any besides the move and stage it again afterwards; changes to anything else stay staged. Drop the move with ployz discard {service}, then ployz discard volumes.{name}, its new Volume; never discard volumes.{from}. Then mirror {from} again with ployz volume mirror {from} --to {to} --wait, stage the move with ployz service move {service} --to {to} and deploy. It moves into a new Volume beside the copy Ployz kept"
         );
     }
     let observed = no_writer_observation(name, copies);

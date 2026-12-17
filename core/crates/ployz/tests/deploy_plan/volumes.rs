@@ -1119,7 +1119,9 @@ fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
 /// A staged move whose hand-over failed and passed back leaves the new Volume's copy on the
 /// Server it was moving to, while its source writes again. Releasing that copy would make a
 /// stale root writable, and reusing its name lands on other data, so the retry stages a new
-/// move. Only while the source has no writer is it a move to finish with a release.
+/// move. The move staged the Service and the new Volume's creation, so both are discarded,
+/// in that order, and the source never. Only while the source has no writer is it a move to
+/// finish with a release.
 #[test]
 fn a_failed_move_handed_back_to_its_writer_stages_a_new_move_and_keeps_the_leftover() {
     let mut intent = automatic_provisioned_intent();
@@ -1138,10 +1140,19 @@ fn a_failed_move_handed_back_to_its_writer_stages_a_new_move_and_keeps_the_lefto
             Some(CopyRole::Writer),
             vec![
                 "Volume data already has a copy on second",
+                "ployz diff",
                 "ployz discard api",
+                "ployz discard volumes.data,",
+                "ployz volume mirror data-old --to second --wait",
                 "ployz service move api --to second",
             ],
-            vec!["volume release", "volume rm", "mirror rm", "--from"],
+            vec![
+                "volume release",
+                "volume rm",
+                "mirror rm",
+                "--from",
+                "ployz discard volumes.data-old",
+            ],
         ),
         (
             "its source handed over",
@@ -1172,8 +1183,12 @@ fn a_failed_move_handed_back_to_its_writer_stages_a_new_move_and_keeps_the_lefto
         }
         let preview = runner_preview(&intent, &snapshot).unwrap();
         let rpc = only_blocked(&preview);
+        let mut after = 0;
         for line in expected {
-            assert!(rpc.message.contains(line), "{case}: {}", rpc.message);
+            let at = rpc.message[after..]
+                .find(line)
+                .unwrap_or_else(|| panic!("{case}: {line:?} in order in {}", rpc.message));
+            after += at + line.len();
         }
         for line in refused {
             assert!(!rpc.message.contains(line), "{case}: {}", rpc.message);
