@@ -216,6 +216,31 @@ async fn a_leaf_caddy_does_not_serve_for_the_hostname_is_never_claimed() {
 }
 
 #[tokio::test]
+async fn a_replacement_caddy_claims_no_leaf_until_its_own_handshake_shows_it() {
+    let mut harness = started().await;
+    let first = harness.pin("first", &["api.example"]);
+    harness.https.certificates = pinned(&[(host(), &first)]);
+    let routes = harness.serve().await.unwrap();
+    assert_eq!(
+        claimed(&routes),
+        Some(BTreeMap::from([(host(), first.fingerprint)]))
+    );
+    // Another Caddy starts from the file the last load wrote, but serves no leaf for the name.
+    let file = harness.file();
+    harness.start_caddy(&file);
+    harness.admin.lock().unwrap().keys.clear();
+
+    let copies = vec![https_only(copy(1, machine('a'), CopyRotation::In))];
+    let replaced = harness
+        .apply(&local(), copies, &[caddy_container(0xd)])
+        .await
+        .unwrap();
+
+    assert_eq!(replaced.evidence, super::settled(&[1]));
+    assert_eq!(claimed(&replaced), Some(BTreeMap::new()));
+}
+
+#[tokio::test]
 async fn material_whose_file_holds_another_leaf_is_not_served_and_https_never_falls_to_http() {
     let mut harness = started().await;
     let first = harness.pin("first", &["api.example"]);

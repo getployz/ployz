@@ -449,6 +449,21 @@ async fn a_server_taking_no_ingress_must_confirm_that_no_web_listener_remains() 
         file.pointer("/apps/http/servers"),
         Some(&serde_json::json!({}))
     );
+
+    // A route loaded while the role was on leaves Caddy, and its ack, once it is off again.
+    let caddy = [caddy_container(0xc)];
+    let on = harness.apply(&local(), copies(), &caddy).await.unwrap();
+    assert_eq!(dialed(&on), Some(BTreeSet::from([id(1)])));
+    let withdrawn = harness.apply(&off, copies(), &caddy).await.unwrap();
+    assert_eq!(withdrawn.addresses, Some(BTreeMap::new()));
+    assert_eq!(withdrawn.evidence, RouteEvidence::settled(&BTreeMap::new()));
+    for config in [harness.file(), harness.admin.lock().unwrap().config.clone()] {
+        let config: Value = serde_json::from_str(&config).unwrap();
+        assert_eq!(
+            config.pointer("/apps/http/servers"),
+            Some(&serde_json::json!({}))
+        );
+    }
 }
 
 #[tokio::test]
@@ -673,4 +688,131 @@ async fn a_proxy_ack_waits_for_dns_and_rechecks_both_running_consumers() {
     assert_eq!(read().await.evidence, RouteEvidence::Unknown);
     stop.cancel();
     handle.await.unwrap().unwrap();
+}
+
+/// Every handler named `name` under `value`, in the order Caddy meets them.
+fn handlers<'a>(value: &'a Value, name: &str) -> Vec<&'a Value> {
+    match value {
+        Value::Object(fields) => {
+            let mut found: Vec<&Value> = fields
+                .values()
+                .flat_map(|field| handlers(field, name))
+                .collect();
+            if fields.get("handler").and_then(Value::as_str) == Some(name) {
+                found.insert(0, value);
+            }
+            found
+        }
+        Value::Array(items) => items.iter().flat_map(|item| handlers(item, name)).collect(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => Vec::new(),
+    }
+}
+
+fn raised(route: &Value) -> Vec<(String, u64)> {
+    handlers(route, "error")
+        .into_iter()
+        .map(|error| {
+            (
+                error["error"].as_str().unwrap().to_owned(),
+                error["status_code"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
+async fn caddy_answers_a_stopped_app_and_an_unknown_hostname_with_their_own_error_pages() {
+    let mut harness = Harness::new();
+    harness.start_caddy("{}");
+    let mut stopped = copy(1, machine('a'), CopyRotation::In);
+    stopped
+        .try_update(|parts| {
+            parts.runtime = ployz_core::ContainerRuntimeObservation::Exited { code: 137 };
+        })
+        .unwrap();
+
+    harness
+        .apply(&local(), vec![stopped], &[caddy_container(0xc)])
+        .await
+        .unwrap();
+
+    let config: Value = serde_json::from_str(&harness.admin.lock().unwrap().config).unwrap();
+    assert_eq!(
+        config,
+        serde_json::from_str::<Value>(&harness.file()).unwrap()
+    );
+    let servers = config
+        .pointer("/apps/http/servers")
+        .unwrap()
+        .as_object()
+        .unwrap();
+    for (name, server) in servers {
+        let routes = server["routes"].as_array().unwrap();
+        let site = routes
+            .iter()
+            .find(|route| route.pointer("/match/0/host/0") == Some(&"api.example".into()));
+        if let Some(site) = site {
+            assert_eq!(raised(site), [("NOT_RUNNING".to_owned(), 503)], "{name}");
+            assert!(handlers(site, "reverse_proxy").is_empty(), "{name}");
+        } else {
+            assert_ne!(
+                name, "srv1",
+                "the public listener has the stopped app's site"
+            );
+        }
+        let catch_all = routes.last().unwrap();
+        assert!(catch_all.get("match").is_none(), "{name}");
+        assert_eq!(
+            raised(catch_all),
+            [("NOT_DEPLOYED".to_owned(), 404)],
+            "{name}"
+        );
+
+        // One route answers every site's errors, by the code each failure carries.
+        let errors = server["errors"]["routes"].as_array().unwrap();
+        assert_eq!(errors.len(), 1, "{name}");
+        assert!(errors[0].get("match").is_none(), "{name}");
+        let codes = handlers(&errors[0], "map")
+            .into_iter()
+            .find(|map| map["source"] == "{http.error.status_code} {http.error.message}")
+            .unwrap();
+        assert_eq!(codes["defaults"][0], "INTERNAL_ERROR", "{name}");
+        let code_of = |key: &str, input: &str| {
+            codes["mappings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|mapping| mapping[key] == input)
+                .map(|mapping| mapping["outputs"][0].clone())
+        };
+        assert_eq!(
+            code_of("input", "503 NOT_RUNNING"),
+            Some("NOT_RUNNING".into())
+        );
+        assert_eq!(
+            code_of("input", "404 NOT_DEPLOYED"),
+            Some("NOT_DEPLOYED".into())
+        );
+        assert_eq!(
+            code_of("input_regexp", "^50[234]"),
+            Some("NO_RESPONSE".into())
+        );
+        // Only a stopped app asks the visitor to come back.
+        let retries: Vec<&Value> = errors[0]
+            .pointer("/handle/0/routes/0/handle/0/routes")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|step| step.to_string().contains("Retry-After"))
+            .collect();
+        assert_eq!(retries.len(), 1, "{name}");
+        assert_eq!(
+            retries[0]["match"],
+            serde_json::json!([{"vars": {"{ployz_error}": ["NOT_RUNNING"]}}]),
+            "{name}"
+        );
+    }
+    assert!(servers.contains_key("srv1") && servers.contains_key("srv2"));
 }
