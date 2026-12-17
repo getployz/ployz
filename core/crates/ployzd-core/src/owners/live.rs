@@ -1,7 +1,7 @@
 use crate::certificates::peer::{Exchange, Public};
 use crate::machine::{LocalMachineBody, LocalMachineRecord};
 use crate::sealing_key::KeyFile;
-use ployz_core::{Machine, Sealing, SealingPublicKey};
+use ployz_core::{Machine, SealingPublicKey};
 use tokio::sync::watch;
 
 /// What this Machine observes of itself live: published in its profile, never held in
@@ -91,11 +91,7 @@ impl LiveRuntime {
             under_build_floor: disk.under_build_floor && machine.accepts_builds,
             ..disk
         });
-        machine.runtime.sealing = match sealing {
-            Some(KeyFile::Held(public_key)) => Some(Sealing::Held { public_key }),
-            Some(KeyFile::Absent) => Some(Sealing::NeedsAccess),
-            Some(KeyFile::Unusable) | None => None,
-        };
+        machine.runtime.sealing = sealing.map(|file| file.sealing(local.recovery_seed()));
         machine.runtime.health = health;
         machine.runtime.host_posture = posture.map(Box::new);
         machine.runtime.device_enforcement = Some(true);

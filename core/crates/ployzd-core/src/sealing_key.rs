@@ -3,7 +3,7 @@
 use std::{fmt, fs, io, path::Path};
 
 use ployz_core::{
-    Ciphertext, PlatformPurpose, SealedSealingKey, SealingPublicKey, WireGuardPublicKey,
+    Ciphertext, PlatformPurpose, SealedSealingKey, Sealing, SealingPublicKey, WireGuardPublicKey,
     hpke_suite::{self, OpenAs, OpenFailed, SealAs},
     separation,
 };
@@ -86,6 +86,19 @@ impl KeyFile<SealingPublicKey> {
         match self {
             Self::Held(public_key) => Some(public_key),
             Self::Absent | Self::Unusable => None,
+        }
+    }
+
+    /// What this Machine reports of its Sealing: the key its file holds, and otherwise the
+    /// key its recovery seed awaits, which only a founder that founded without a key has.
+    /// Any other Machine without a key needs one handed over.
+    pub(crate) fn sealing(self, seed: Option<&ployz_core::RecoverySeed>) -> Sealing {
+        match (self, seed) {
+            (Self::Held(public_key), _) => Sealing::Held { public_key },
+            (Self::Absent | Self::Unusable, Some(seed)) => Sealing::AwaitsRecovery {
+                public_key: seed.expected_public_key,
+            },
+            (Self::Absent | Self::Unusable, None) => Sealing::NeedsAccess,
         }
     }
 }

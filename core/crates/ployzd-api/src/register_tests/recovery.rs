@@ -39,6 +39,11 @@ async fn recovery_restores_only_the_clusters_own_key() {
         backup: backup.clone(),
     };
     std::fs::remove_file(dir.join("sealing.key")).unwrap();
+    // An ordinary founder that lost its file has no seed: it needs access, it awaits nothing.
+    assert_eq!(
+        super::sealing(&holder).await,
+        Some(ployz_core::Sealing::NeedsAccess)
+    );
 
     // Another Cluster's key, a seed this founder never had, a bucket and a wrong code all
     // leave the lost key lost: nothing here founds, replaces or renames the Cluster.

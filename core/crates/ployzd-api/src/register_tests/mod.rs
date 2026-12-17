@@ -926,6 +926,15 @@ async fn a_recovery_founder_waits_for_only_its_seeds_key_across_a_restart() {
     assert_eq!(local.record().phase(), LocalMachinePhase::Participating);
     assert_eq!(local.record().membership_cluster(), Some(key.public_key()));
     assert_eq!(SealingKey::load(dir.path()).unwrap(), None);
+    // It reports the key it awaits, so Cloud and the CLI offer recovery, not a hand-over.
+    let awaits = Some(ployz_core::Sealing::AwaitsRecovery {
+        public_key: key.public_key(),
+    });
+    assert_eq!(sealing(&local).await, awaits);
+    // An unusable key file is replaced by recovery, so it awaits the same key.
+    std::fs::write(dir.path().join("sealing.key"), b"not a key").unwrap();
+    assert_eq!(sealing(&local).await, awaits);
+    std::fs::remove_file(dir.path().join("sealing.key")).unwrap();
     assert!(matches!(
         local.wrap_sealing_key(ployz_core::WrapSealingKeyRequest { code: code.clone() }),
         Err(LocalMachineError::Recovery(RecoveryError::NotHeld))
@@ -950,6 +959,13 @@ async fn a_recovery_founder_waits_for_only_its_seeds_key_across_a_restart() {
     let recovered = recover(&code, CopyFrom::Seed).await.unwrap();
     assert_eq!(recovered.public_key, key.public_key());
     assert_eq!(recover(&code, CopyFrom::Seed).await.unwrap(), recovered);
+    // The seed stays, but the key it held wins.
+    assert_eq!(
+        sealing(&local).await,
+        Some(ployz_core::Sealing::Held {
+            public_key: key.public_key()
+        })
+    );
     drop(local);
     let local = open();
     assert_eq!(

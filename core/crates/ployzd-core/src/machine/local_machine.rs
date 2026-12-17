@@ -721,10 +721,8 @@ impl LocalMachine {
                 }
             };
         let sealing = if record.has_cluster_identity() {
-            SealingKey::observe(self.owner.data_dir()).map(|file| match file.held() {
-                Some(public_key) => ployz_core::Sealing::Held { public_key },
-                None => ployz_core::Sealing::NeedsAccess,
-            })
+            SealingKey::observe(self.owner.data_dir())
+                .map(|file| file.sealing(record.recovery_seed()))
         } else {
             None
         };
