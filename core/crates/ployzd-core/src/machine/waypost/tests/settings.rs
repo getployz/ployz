@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::machine::{
-    CertificateFingerprint, CertificatePolicy, Declared, SettingConflict,
-    waypost::setting::{Setting, Value},
+    CertificateFingerprint, Declared, SettingConflict,
+    waypost::setting::{CertificatePolicy, Setting, Value},
 };
 use ployz_core::{
     CertificateHost, ClusterName, IngressDoors, MachineUpdate, PlatformPurpose,

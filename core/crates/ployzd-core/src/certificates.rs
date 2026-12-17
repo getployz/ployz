@@ -15,25 +15,7 @@ use ployz_core::{
 use std::{
     collections::BTreeSet,
     net::{IpAddr, SocketAddr},
-    time::Duration,
 };
-
-/// Jitter in `[0, span)` from the Machine identity.
-#[must_use]
-pub(crate) fn machine_jitter(machine_id: &MachineId, span: Duration) -> Duration {
-    if span.is_zero() {
-        return Duration::ZERO;
-    }
-    let seed = machine_id
-        .as_str()
-        .as_bytes()
-        .iter()
-        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
-        });
-    let nanos = span.as_nanos().saturating_mul(u128::from(seed)) / (u128::from(u64::MAX) + 1);
-    Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
-}
 
 /// Addresses the ordering Machine must see the challenge on before validation.
 ///

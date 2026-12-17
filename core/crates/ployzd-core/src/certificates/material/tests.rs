@@ -99,7 +99,7 @@ fn validate(leaf: &Leaf, host: &CertificateHost, trust: &Trust) -> Result<Materi
 #[test]
 fn admits_only_complete_trusted_current_material_for_the_host() {
     let root = ca("local acme");
-    let trust = Trust::from_roots_pem(root.pem.as_bytes()).unwrap();
+    let trust = Trust::public().with_roots_pem(root.pem.as_bytes()).unwrap();
     let app = host("app.example.com");
     let good = leaf(&root, &["app.example.com"], current());
 
@@ -162,7 +162,8 @@ fn good_clone(leaf: &Leaf) -> Leaf {
 fn operator_roots_add_to_the_trusted_set() {
     let operator = ca("operator");
     let acme = ca("acme");
-    let trust = Trust::from_roots_pem(acme.pem.as_bytes())
+    let trust = Trust::public()
+        .with_roots_pem(acme.pem.as_bytes())
         .unwrap()
         .with_roots_pem(operator.pem.as_bytes())
         .unwrap();
@@ -171,7 +172,7 @@ fn operator_roots_add_to_the_trusted_set() {
         validate(&leaf(root, &["app.example.com"], current()), &app, &trust).unwrap();
     }
     assert_eq!(
-        Trust::from_roots_pem(b"not pem").unwrap_err(),
+        Trust::public().with_roots_pem(b"not pem").unwrap_err(),
         MaterialError::InvalidRoots
     );
 }
@@ -179,7 +180,7 @@ fn operator_roots_add_to_the_trusted_set() {
 #[test]
 fn refuses_a_key_from_other_material() {
     let root = ca("acme");
-    let trust = Trust::from_roots_pem(root.pem.as_bytes()).unwrap();
+    let trust = Trust::public().with_roots_pem(root.pem.as_bytes()).unwrap();
     let app = host("app.example.com");
     let mut mixed = leaf(&root, &["app.example.com"], current());
     mixed.key = leaf(&root, &["app.example.com"], current()).key;
@@ -192,7 +193,7 @@ fn refuses_a_key_from_other_material() {
 #[test]
 fn refuses_malformed_mixed_and_oversize_input() {
     let root = ca("acme");
-    let trust = Trust::from_roots_pem(root.pem.as_bytes()).unwrap();
+    let trust = Trust::public().with_roots_pem(root.pem.as_bytes()).unwrap();
     let app = host("app.example.com");
     let good = leaf(&root, &["app.example.com"], current());
     let cases = [
@@ -250,7 +251,7 @@ fn refuses_malformed_mixed_and_oversize_input() {
 #[test]
 fn a_wildcard_host_needs_the_wildcard_name_itself() {
     let root = ca("acme");
-    let trust = Trust::from_roots_pem(root.pem.as_bytes()).unwrap();
+    let trust = Trust::public().with_roots_pem(root.pem.as_bytes()).unwrap();
     let wildcard = host("*.example.com");
     validate(
         &leaf(&root, &["*.example.com"], current()),
@@ -279,7 +280,7 @@ fn a_wildcard_host_needs_the_wildcard_name_itself() {
 #[test]
 fn a_transfer_carries_only_the_offered_material() {
     let root = ca("acme");
-    let trust = Trust::from_roots_pem(root.pem.as_bytes()).unwrap();
+    let trust = Trust::public().with_roots_pem(root.pem.as_bytes()).unwrap();
     let app = host("app.example.com");
     let material = validate(&leaf(&root, &["app.example.com"], current()), &app, &trust).unwrap();
     let bytes = material.to_transfer();
@@ -352,7 +353,7 @@ fn a_transfer_carries_only_the_offered_material() {
 fn installs_immutable_private_pairs_and_reads_them_back() {
     let data = tempfile::tempdir().unwrap();
     let root = ca("acme");
-    let trust = Trust::from_roots_pem(root.pem.as_bytes()).unwrap();
+    let trust = Trust::public().with_roots_pem(root.pem.as_bytes()).unwrap();
     let app = host("app.example.com");
     let first = validate(&leaf(&root, &["app.example.com"], current()), &app, &trust).unwrap();
     let second = validate(&leaf(&root, &["app.example.com"], current()), &app, &trust).unwrap();
@@ -365,6 +366,13 @@ fn installs_immutable_private_pairs_and_reads_them_back() {
     assert_eq!(new.certificate_file(), format!("{}.crt", new.tag()));
 
     let directory = data.path().join("ingress/caddy/certs");
+    let files = || {
+        fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<BTreeSet<_>>()
+    };
+    let pair = |installed: &Installed| [installed.certificate_file(), installed.key_file()];
     let mode = |name: String| {
         fs::metadata(directory.join(name))
             .unwrap()
@@ -376,9 +384,10 @@ fn installs_immutable_private_pairs_and_reads_them_back() {
     assert_eq!(mode(format!("{}.key", new.tag())), 0o600);
     assert_eq!(mode(format!("{}.crt", new.tag())), 0o640);
 
-    // A restart finds both pairs and checks each again.
-    let found = installs.installed().unwrap();
-    assert_eq!(found, BTreeSet::from([old, new.clone()]));
+    assert_eq!(
+        files(),
+        BTreeSet::from_iter(pair(&old).into_iter().chain(pair(&new)))
+    );
     let read = installs
         .read(
             &Installed::from_tag(new.tag()).unwrap(),
@@ -390,18 +399,26 @@ fn installs_immutable_private_pairs_and_reads_them_back() {
     assert_eq!(read.fingerprint(), second.fingerprint());
     assert!(Installed::from_tag("../etc/passwd").is_none());
 
-    // Pruning keeps what the serving config names and leaves foreign files.
+    // Pruning keeps what the serving config names and foreign files, and removes the
+    // other pair and a write a crash left.
     fs::write(directory.join("notes.txt"), "keep").unwrap();
+    fs::write(
+        directory.join(format!(".{}.crt.1.0.tmp", old.tag())),
+        "torn",
+    )
+    .unwrap();
     installs.prune(&BTreeSet::from([new.clone()])).unwrap();
-    assert_eq!(installs.installed().unwrap(), BTreeSet::from([new]));
-    assert!(directory.join("notes.txt").exists());
+    assert_eq!(
+        files(),
+        BTreeSet::from_iter(pair(&new).into_iter().chain(["notes.txt".to_owned()]))
+    );
 }
 
 #[test]
 fn reading_refuses_swapped_symlinked_or_changed_files() {
     let data = tempfile::tempdir().unwrap();
     let root = ca("acme");
-    let trust = Trust::from_roots_pem(root.pem.as_bytes()).unwrap();
+    let trust = Trust::public().with_roots_pem(root.pem.as_bytes()).unwrap();
     let app = host("app.example.com");
     let one = validate(&leaf(&root, &["app.example.com"], current()), &app, &trust).unwrap();
     let two = validate(&leaf(&root, &["app.example.com"], current()), &app, &trust).unwrap();
@@ -446,12 +463,11 @@ fn refuses_a_symlinked_certificate_directory() {
     fs::create_dir_all(data.path().join("ingress/caddy")).unwrap();
     symlink(elsewhere.path(), data.path().join("ingress/caddy/certs")).unwrap();
     let root = ca("acme");
-    let trust = Trust::from_roots_pem(root.pem.as_bytes()).unwrap();
+    let trust = Trust::public().with_roots_pem(root.pem.as_bytes()).unwrap();
     let app = host("app.example.com");
     let material = validate(&leaf(&root, &["app.example.com"], current()), &app, &trust).unwrap();
     let mut installs = Installs::under(data.path());
     assert!(installs.install(&material).is_err());
-    assert!(installs.installed().is_err());
     assert!(installs.prune(&BTreeSet::new()).is_err());
     assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
 }

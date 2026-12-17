@@ -51,7 +51,7 @@ impl Installed {
         &self.stem
     }
 
-    /// The pair `tag` names, from a loaded Caddy config or a restart's scan. It holds
+    /// The pair `tag` names, from a loaded Caddy config or a kept record. It holds
     /// nothing until [`Installs::read`] checks the files again.
     #[must_use]
     pub(crate) fn from_tag(tag: &str) -> Option<Self> {
@@ -88,38 +88,6 @@ impl Installs {
         Self {
             directory: crate::ingress::certificate_dir(data_dir),
         }
-    }
-
-    /// Every complete pair here, for a restart to find what it installed before. Each is
-    /// checked again only by [`Installs::read`].
-    ///
-    /// # Errors
-    /// The directory is a symlink or could not be listed.
-    pub(crate) fn installed(&self) -> io::Result<BTreeSet<Installed>> {
-        let mut found = BTreeSet::new();
-        match fs::symlink_metadata(&self.directory) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(found),
-            result => check_is_directory(&result?)?,
-        }
-        for entry in fs::read_dir(&self.directory)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let Some(installed) = name
-                .to_str()
-                .and_then(|name| name.strip_suffix(CERTIFICATE_SUFFIX))
-                .and_then(Installed::from_tag)
-            else {
-                continue;
-            };
-            let is_file = |suffix| {
-                fs::symlink_metadata(self.path(&installed, suffix))
-                    .is_ok_and(|metadata| metadata.file_type().is_file())
-            };
-            if is_file(CERTIFICATE_SUFFIX) && is_file(KEY_SUFFIX) {
-                found.insert(installed);
-            }
-        }
-        Ok(found)
     }
 
     /// Write `material`'s pair unless the same pair is already there.

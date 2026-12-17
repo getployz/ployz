@@ -5,7 +5,7 @@ use std::{
 };
 
 use super::{
-    DoorStanding, challenge_probe_addresses, door_standing, ingress_challenge_ips, machine_jitter,
+    DoorStanding, challenge_probe_addresses, door_standing, ingress_challenge_ips,
     ordering_machines, verify_answers,
 };
 use ployz_core::{
@@ -14,17 +14,6 @@ use ployz_core::{
     MachineId, Namespace, PortPublication, ResolvedServiceSpec, ServiceId, ServiceName,
 };
 use serde_json::json;
-
-#[test]
-fn machine_jitter_stays_inside_its_span() {
-    let span = Duration::from_secs(3 * 86_400);
-    let first = machine_jitter(&machine_id("a"), span);
-    let second = machine_jitter(&machine_id("f"), span);
-    assert!(first < span, "{first:?}");
-    assert!(second < span, "{second:?}");
-    assert_ne!(first, second);
-    assert_eq!(machine_jitter(&machine_id("a"), span), first);
-}
 
 #[test]
 fn probe_addresses_are_the_ingress_intersection_or_every_proxy_address() {

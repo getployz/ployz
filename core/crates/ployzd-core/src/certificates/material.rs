@@ -90,17 +90,6 @@ impl Trust {
         }
     }
 
-    /// Only the roots in `pem`, such as a local ACME directory's CA.
-    ///
-    /// # Errors
-    /// [`MaterialError::InvalidRoots`] unless `pem` holds one or more parseable root certificates.
-    pub(crate) fn from_roots_pem(pem: &[u8]) -> Result<Self, MaterialError> {
-        Self {
-            roots: Arc::new(RootCertStore::empty()),
-        }
-        .with_roots_pem(pem)
-    }
-
     /// These roots and the ones in `pem`, such as the roots an operator's own certificates use.
     ///
     /// # Errors
