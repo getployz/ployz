@@ -31,7 +31,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::{FutureExt, StreamExt, future::Shared};
-use ployz_core::{DockerVolumeName, ManagementAddress, SendSource, SendStream, SnapshotName};
+use ployz_core::{
+    DockerVolumeName, MachineId, ManagementAddress, SendSource, SendStream, SnapshotName,
+};
 use tokio::{net::TcpListener, process::Command};
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 
@@ -44,8 +46,8 @@ use crate::{
     machine_pool,
     storage::Plugin,
     volume_copy::{
-        MIRROR_PULL_ROUTE, MirrorPullRequest, MirrorSeen, SEND_POINT_ROUTE, SendPoint,
-        SendPointRequest,
+        HANDOFF_ROUTE, HandoffRequest, MIRROR_PULL_ROUTE, MirrorPullRequest, MirrorSeen,
+        SEND_POINT_ROUTE, SendPoint, SendPointRequest,
     },
 };
 
@@ -105,12 +107,12 @@ pub type Removal = futures_util::future::BoxFuture<'static, io::ErrorKind>;
 pub trait Recipients: Clone + Send + Sync + 'static {
     type Error: std::fmt::Display + Send;
 
-    /// Return the admitted peer's removal notice, or `None` if it may not read
-    /// Volumes. An error means the membership record could not be read.
+    /// Return the admitted peer's Machine and its removal notice, or `None` if it may not
+    /// read Volumes. An error means the membership record could not be read.
     fn admission(
         &self,
         peer: IpAddr,
-    ) -> impl Future<Output = Result<Option<Removal>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<(MachineId, Removal)>, Self::Error>> + Send;
 
     /// Whether a Server of this Cluster made `stamp`.
     fn made_stamp(&self, stamp: &ployz_core::baton::StampedBaton) -> bool;
@@ -165,6 +167,9 @@ async fn send<R: Recipients>(
     if request.uri().path() == protocol::MIRROR_PATH {
         return mirror(&sender, peer.ip(), request).await;
     }
+    if request.uri().path() == protocol::HANDOFF_PATH {
+        return handoff(&sender, peer.ip(), request).await;
+    }
     if request.method() != axum::http::Method::GET {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
@@ -174,7 +179,7 @@ async fn send<R: Recipients>(
             return (StatusCode::NOT_FOUND, "no such Volume").into_response();
         };
         let removed = match admit(&sender.recipients, peer.ip(), &name, None).await {
-            Ok(removed) => removed,
+            Ok((_, removed)) => removed,
             Err(refusal) => return refusal,
         };
         return admitted_reply(removed, bound(programs, &name)).await;
@@ -188,7 +193,7 @@ async fn send<R: Recipients>(
         | SendSource::Resume { target, .. } => target,
     };
     let removed = match admit(&sender.recipients, peer.ip(), &stream.name, Some(target)).await {
-        Ok(removed) => removed.shared(),
+        Ok((_, removed)) => removed.shared(),
         Err(refusal) => return refusal,
     };
     let capable = ployz_core::claims_capability(
@@ -221,7 +226,7 @@ async fn mirror<R: Recipients>(sender: &Sender<R>, peer: IpAddr, request: Reques
         return StatusCode::BAD_REQUEST.into_response();
     };
     let removed = match admit(&sender.recipients, peer, &ask.name, None).await {
-        Ok(removed) => removed,
+        Ok((_, removed)) => removed,
         Err(refusal) => return refusal,
     };
     let request = MirrorPullRequest {
@@ -240,6 +245,46 @@ async fn mirror<R: Recipients>(sender: &Sender<R>, peer: IpAddr, request: Reques
             .call(MIRROR_PULL_ROUTE, &request)
             .await;
         axum::Json(answer)
+    })
+    .await
+}
+
+/// A pulling Server's ask for the point this Server's cut left in its slot. The plugin
+/// records the handoff to the Machine the mesh admission names before it answers, so the
+/// asker's word names nothing but the Volume and the point.
+async fn handoff<R: Recipients>(sender: &Sender<R>, peer: IpAddr, request: Request) -> Response {
+    if request.method() != axum::http::Method::POST {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
+    let Ok(body) = axum::body::to_bytes(request.into_body(), 64 * 1024).await else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Ok(ask) = serde_json::from_slice::<protocol::Handoff>(&body) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let (to, removed) = match admit(&sender.recipients, peer, &ask.name, None).await {
+        Ok(admitted) => admitted,
+        Err(refusal) => return refusal,
+    };
+    let request = HandoffRequest {
+        name: ask.name.clone(),
+        at: ask.at,
+        to,
+    };
+    admitted_reply(removed, async {
+        let answer: Result<ployz_core::SnapshotGuid, ployz_core::RpcError> =
+            sender.programs.plugin.call(HANDOFF_ROUTE, &request).await;
+        match answer {
+            Ok(at) if at == ask.at => {
+                axum::Json(protocol::Handoff { name: ask.name, at }).into_response()
+            }
+            Ok(at) => (
+                StatusCode::CONFLICT,
+                format!("this Server answered snapshot {at}, not {}", ask.at),
+            )
+                .into_response(),
+            Err(refused) => (StatusCode::CONFLICT, refused.message).into_response(),
+        }
     })
     .await
 }
@@ -385,7 +430,7 @@ async fn admit<R: Recipients>(
     peer: IpAddr,
     volume: &DockerVolumeName,
     snapshot: Option<&SnapshotName>,
-) -> Result<Removal, Response> {
+) -> Result<(MachineId, Removal), Response> {
     // A preview's data stays on its home Server, so no peer pulls it.
     if ployz_core::PreviewNamespace::holding(volume).is_some() {
         tracing::warn!(%peer, %volume, "send stream refused: a preview's Volume");
@@ -396,7 +441,7 @@ async fn admit<R: Recipients>(
             .into_response());
     }
     match recipients.admission(peer).await {
-        Ok(Some(removed)) => Ok(removed),
+        Ok(Some(admitted)) => Ok(admitted),
         Ok(None) => {
             tracing::warn!(
                 %peer,
@@ -694,6 +739,10 @@ mod tests {
 
     const POOLS: &str = "tank\t4294967296\t0\t4294967296\tONLINE\toff\nold\t4294967296\t0\t4294967296\tONLINE\ton\n";
 
+    fn peer_machine() -> MachineId {
+        MachineId::parse("b".repeat(32)).unwrap()
+    }
+
     /// Serves every peer.
     #[derive(Clone)]
     struct ToAll(CancellationToken);
@@ -701,14 +750,15 @@ mod tests {
     impl Recipients for ToAll {
         type Error = &'static str;
 
-        async fn admission(&self, _: IpAddr) -> Result<Option<Removal>, Self::Error> {
-            Ok(Some(
+        async fn admission(&self, _: IpAddr) -> Result<Option<(MachineId, Removal)>, Self::Error> {
+            Ok(Some((
+                peer_machine(),
                 self.0
                     .clone()
                     .cancelled_owned()
                     .map(|()| io::ErrorKind::PermissionDenied)
                     .boxed(),
-            ))
+            )))
         }
 
         fn made_stamp(&self, _: &ployz_core::baton::StampedBaton) -> bool {
@@ -723,8 +773,11 @@ mod tests {
     impl Recipients for Asked {
         type Error = &'static str;
 
-        async fn admission(&self, peer: IpAddr) -> Result<Option<Removal>, Self::Error> {
-            Ok((self.0)(peer)?.then(|| std::future::pending().boxed()))
+        async fn admission(
+            &self,
+            peer: IpAddr,
+        ) -> Result<Option<(MachineId, Removal)>, Self::Error> {
+            Ok((self.0)(peer)?.then(|| (peer_machine(), std::future::pending().boxed())))
         }
 
         fn made_stamp(&self, _: &ployz_core::baton::StampedBaton) -> bool {

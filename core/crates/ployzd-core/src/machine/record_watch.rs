@@ -161,7 +161,7 @@ mod tests {
         let address = source.management_address();
         let own = owner.record().machine().unwrap().subnet;
         for (seed, subnet) in [(23, source.subnet), (24, own)] {
-            let mut send = local
+            let (_, mut send) = local
                 .admission(IpAddr::V6(address.0))
                 .await
                 .unwrap()

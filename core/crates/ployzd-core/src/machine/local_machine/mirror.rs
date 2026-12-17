@@ -36,7 +36,7 @@ impl crate::volume_send::Recipients for LocalMachine {
     async fn admission(
         &self,
         peer: IpAddr,
-    ) -> Result<Option<crate::volume_send::Removal>, Self::Error> {
+    ) -> Result<Option<(MachineId, crate::volume_send::Removal)>, Self::Error> {
         let IpAddr::V6(address) = peer.to_canonical() else {
             return Ok(None);
         };
@@ -44,10 +44,12 @@ impl crate::volume_send::Recipients for LocalMachine {
         let Some(member) = self.record().mesh_member_at(&address) else {
             return Ok(None);
         };
-        Ok(Some(Box::pin(
-            crate::machine::RecordOwner::peer_disconnect(self.owner().watch(), move |r| {
-                r.mesh_member_at(&address).as_ref() != Some(&member)
-            }),
+        Ok(Some((
+            member.id,
+            Box::pin(crate::machine::RecordOwner::peer_disconnect(
+                self.owner().watch(),
+                move |r| r.mesh_member_at(&address).as_ref() != Some(&member),
+            )),
         )))
     }
 
@@ -664,11 +666,12 @@ mod tests {
         let address = peer.management_address();
         assert_eq!(local.machine_at(&address), Some(id));
         assert_eq!(local.machine_address(&id).unwrap(), address);
-        let mut removed = local
+        let (admitted, mut removed) = local
             .admission(IpAddr::V6(address.0))
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(admitted, id);
         let forget = |machine_id| {
             local.forget(ForgetRequest {
                 machine_id,

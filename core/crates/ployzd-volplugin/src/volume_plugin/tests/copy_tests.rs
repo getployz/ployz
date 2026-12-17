@@ -22,6 +22,7 @@ use super::super::transfer::{Busy, Receives, Status, Stop, ZfsChild};
 use super::first_pool_tests::fake_first_pool;
 use super::inspect_tests::{set_property, start};
 use super::*;
+use ployz_core::MachineId;
 
 const ROOT: &str = "tank/ployz/data";
 pub(super) const SLOT: &str = "tank/ployz-mirror/data";
@@ -53,20 +54,41 @@ fn writer(test: &TestDir, snapshots: &[(&str, u64)]) -> (PathBuf, Server) {
     started
 }
 
-/// A slot holding a received copy with `snapshots` newest first.
-fn slot(test: &TestDir, snapshots: &[(&str, u64)]) -> (PathBuf, Server) {
-    let started = start(test, USABLE_POOL, &["root", "mirror", "mirror-fs"]);
+/// A slot holding a copy with `snapshots` newest first, received from a Server that hands
+/// over every point it is asked for.
+pub(super) fn slot(test: &TestDir, snapshots: &[(&str, u64)]) -> (PathBuf, Server) {
+    let started = puller(test, &["root", "mirror", "mirror-fs"], granting());
     set_snapshots(test, SLOT_FS, snapshots);
+    pulled_from_here(test);
     started
 }
 
-fn guid(copy: &Value) -> &str {
+/// Marks the slot received from `::1`, where [`granting`] answers.
+pub(super) fn pulled_from_here(test: &TestDir) {
+    set_property(test, SLOT_FS, "ployz:pulled-from", "::1");
+}
+
+/// The port of a send server that hands over every point it is asked for, as the Server a
+/// copy was pulled from does once its cut parked that point.
+pub(super) fn granting() -> u16 {
+    let listener = std::net::TcpListener::bind("[::1]:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let router = Router::new().route(
+        crate::volume_send::protocol::HANDOFF_PATH,
+        axum::routing::post(|ask: axum::Json<Value>| async move { ask }),
+    );
+    tokio::spawn(axum::serve(TcpListener::from_std(listener).unwrap(), router).into_future());
+    port
+}
+
+pub(super) fn guid(copy: &Value) -> &str {
     copy.pointer("/Ok/newest/guid")
         .and_then(Value::as_str)
         .unwrap_or_else(|| panic!("{copy}"))
 }
 
-fn reason(reply: &Value) -> &str {
+pub(super) fn reason(reply: &Value) -> &str {
     reply
         .pointer("/Err/details/reason")
         .and_then(Value::as_str)
@@ -200,6 +222,7 @@ async fn the_cut_parks_the_root_in_the_slot_at_the_target() {
             "zfs set readonly=on tank/ployz/data",
             "zfs set ployz:cut=on tank/ployz/data",
             "zfs snapshot tank/ployz/data@f-1",
+            "zfs set ployz:cut=1002 tank/ployz/data",
             "zfs unmount tank/ployz/data",
             "zfs create -o canmount=off -o mountpoint=/var/lib/ployz-mirror -o readonly=on tank/ployz-mirror",
             "zfs create -o canmount=off -o readonly=on -o refquota=1073741824 tank/ployz-mirror/data",
@@ -207,7 +230,10 @@ async fn the_cut_parks_the_root_in_the_slot_at_the_target() {
             "zfs rename tank/ployz/data tank/ployz-mirror/data/fs",
         ]
     );
-    assert_eq!(property(&test, SLOT_FS, "ployz:cut").as_deref(), Some("on"));
+    assert_eq!(
+        property(&test, SLOT_FS, "ployz:cut").as_deref(),
+        Some("1002")
+    );
     assert_eq!(
         property(&test, SLOT, "refquota").as_deref(),
         Some("1073741824")
@@ -743,8 +769,9 @@ async fn a_malformed_image_record_is_rewritten_by_the_next_promote() {
 #[tokio::test]
 async fn the_writer_route_promotes_a_pulled_slot_on_a_pool_without_the_managed_parent() {
     let test = test_dir();
-    let (socket, server) = start(&test, USABLE_POOL, &["mirror", "mirror-fs"]);
+    let (socket, server) = puller(&test, &["mirror", "mirror-fs"], granting());
     set_snapshots(&test, SLOT_FS, &[("f-1", 13)]);
+    pulled_from_here(&test);
 
     let reply = post(
         &socket,
@@ -2643,10 +2670,11 @@ async fn a_pull_whose_mark_cleanup_fails_leaves_a_slot_the_departure_keeps() {
 #[tokio::test]
 async fn departure_keeps_a_pulled_slot_whose_promote_stopped_before_the_rename() {
     let test = test_dir();
-    let (socket, server) = puller(&test, &["root", "mirror", "mirror-fs"], 1);
+    let (socket, server) = puller(&test, &["root", "mirror", "mirror-fs"], granting());
     set_snapshots(&test, SLOT_FS, &[("w-1-2", 12)]);
     set_property(&test, SLOT, "ployz:pull", "w-1-2");
     set_property(&test, SLOT_FS, "ployz:pulled", "12");
+    pulled_from_here(&test);
     fs::write(
         test.0.join("props/fail-command"),
         "rename tank/ployz-mirror/data/fs tank/ployz/data",
@@ -3458,32 +3486,40 @@ async fn docker_sees_a_cut_root_through_its_slot_until_the_root_is_back() {
 }
 
 /// One Machine: its plugin socket and its send server over the same fake ZFS.
-struct Machine {
-    test: TestDir,
-    socket: PathBuf,
+pub(super) struct Machine {
+    pub(super) test: TestDir,
+    pub(super) socket: PathBuf,
 }
 
 impl Machine {
-    async fn call(&self, route: &str, request: Value) -> Value {
+    pub(super) async fn call(&self, route: &str, request: Value) -> Value {
         post(&self.socket, route, request).await
     }
 
-    async fn copy(&self) -> Value {
+    pub(super) async fn copy(&self) -> Value {
         self.call("/Volume.Copy.Inspect", json!({"name": "data"}))
             .await
     }
 }
 
+pub(super) fn machine_a() -> MachineId {
+    MachineId::parse("a".repeat(32)).unwrap()
+}
+
+pub(super) fn machine_b() -> MachineId {
+    MachineId::parse("b".repeat(32)).unwrap()
+}
+
 /// Two Machines, each pulling from the other's real send server.
-async fn pair(a_markers: &[&str], b_markers: &[&str]) -> (Machine, Machine) {
+pub(super) async fn pair(a_markers: &[&str], b_markers: &[&str]) -> (Machine, Machine) {
     let a_listener = TcpListener::bind("[::1]:0").await.unwrap();
     let b_listener = TcpListener::bind("[::1]:0").await.unwrap();
     let a_port = a_listener.local_addr().unwrap().port();
     let b_port = b_listener.local_addr().unwrap().port();
     let mut machines = Vec::new();
-    for (markers, listener, peer) in [
-        (a_markers, a_listener, b_port),
-        (b_markers, b_listener, a_port),
+    for (markers, listener, peer, asker) in [
+        (a_markers, a_listener, b_port, machine_b()),
+        (b_markers, b_listener, a_port, machine_a()),
     ] {
         let test = test_dir();
         for marker in markers {
@@ -3500,7 +3536,7 @@ async fn pair(a_markers: &[&str], b_markers: &[&str]) -> (Machine, Machine) {
             listener,
             (zfs, zpool),
             socket.clone(),
-            SendsToAll,
+            SendsToAll(asker),
             CancellationToken::new(),
         ));
         machines.push(Machine { test, socket });
@@ -3525,7 +3561,7 @@ async fn send(a: &Machine, b: &Machine, (side, route, request): &(Side, &str, Va
     machine.call(route, request.clone()).await
 }
 
-async fn writable_roots(a: &Machine, b: &Machine) -> usize {
+pub(super) async fn writable_roots(a: &Machine, b: &Machine) -> usize {
     let mut count = 0;
     for machine in [a, b] {
         let copy = machine.copy().await;
@@ -3539,7 +3575,7 @@ async fn writable_roots(a: &Machine, b: &Machine) -> usize {
     count
 }
 
-async fn pull_until_pruned(machine: &Machine, target: &str) {
+pub(super) async fn pull_until_pruned(machine: &Machine, target: &str) {
     let reply = machine.call("/Volume.Copy.Pull", pull(target)).await;
     assert!(reply.get("Ok").is_some(), "{reply}");
     let copy = landed(&machine.socket, target).await;
@@ -3788,13 +3824,23 @@ async fn a_writer_planned_against_a_forgotten_slot_refuses_the_slot_pulled_again
     assert_eq!(b.copy().await, again);
     assert_eq!(writable_roots(&a, &b).await, 1);
 
-    let promoted = set_writer(&b, mirror_expect(&again), &at).await;
+    // The pulled slot becomes the writer only once A's cut hands it over.
+    let refused = set_writer(&b, mirror_expect(&again), &at).await;
+    assert_eq!(reason(&refused), "no_transition", "{refused}");
+    assert_eq!(b.copy().await, again);
+    let cut = json!({"name": "data", "target": "f-1"});
+    let cut = a.call("/Volume.Copy.Cut", cut).await;
+    assert!(cut.get("Ok").is_some(), "{cut}");
+    pull_until_pruned(&b, "f-1").await;
+    let last = b.copy().await;
+    let promoted = set_writer(&b, mirror_expect(&last), guid(&last)).await;
     assert_eq!(
         promoted.pointer("/Ok/kind"),
         Some(&json!("root")),
         "{promoted}"
     );
     assert_eq!(promoted.pointer("/Ok/readonly"), Some(&json!(false)));
+    assert_eq!(writable_roots(&a, &b).await, 1);
 }
 
 /// What the daemon does for a `SetVolumeCopy` Mirror want: plan against the inspected
@@ -4756,7 +4802,7 @@ async fn every_stop_of_a_writer_path_leaves_a_slot_the_departure_keeps_until_a_p
 
 /// A send stream that serves every peer, as a Machine that doesn't enforce does.
 #[derive(Clone)]
-struct SendsToAll;
+struct SendsToAll(MachineId);
 
 impl crate::volume_send::Recipients for SendsToAll {
     type Error = std::convert::Infallible;
@@ -4764,8 +4810,8 @@ impl crate::volume_send::Recipients for SendsToAll {
     async fn admission(
         &self,
         _: std::net::IpAddr,
-    ) -> std::result::Result<Option<crate::volume_send::Removal>, Self::Error> {
-        Ok(Some(Box::pin(std::future::pending())))
+    ) -> std::result::Result<Option<(MachineId, crate::volume_send::Removal)>, Self::Error> {
+        Ok(Some((self.0, Box::pin(std::future::pending()))))
     }
 
     fn made_stamp(&self, _: &ployz_core::baton::StampedBaton) -> bool {

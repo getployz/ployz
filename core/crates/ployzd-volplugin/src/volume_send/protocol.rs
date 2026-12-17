@@ -29,6 +29,24 @@ pub fn mirror_url(address: ManagementAddress, port: u16) -> String {
     format!("http://[{}]:{port}{MIRROR_PATH}", address.0)
 }
 
+/// The path on the send port of the Server that cut a Volume, where the Server that pulled
+/// the cut point asks for it before it promotes it. The Server asking is the connection's
+/// mesh admission, never a name in the body.
+pub const HANDOFF_PATH: &str = "/handoff";
+
+/// The body of a POST to [`HANDOFF_PATH`], and of its answer once the point is handed to
+/// the Server asking.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Handoff {
+    pub name: DockerVolumeName,
+    pub at: ployz_core::SnapshotGuid,
+}
+
+#[must_use]
+pub fn handoff_url(address: ManagementAddress, port: u16) -> String {
+    format!("http://[{}]:{port}{HANDOFF_PATH}", address.0)
+}
+
 /// The path on the writer Machine's send port that answers a Volume's bound in bytes.
 pub const BOUND_PATH_PREFIX: &str = "/volume-bound/";
 

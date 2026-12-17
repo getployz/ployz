@@ -29,6 +29,7 @@ mod close;
 mod copy;
 mod departure;
 mod error;
+mod handoff;
 mod holders;
 mod inspect;
 mod marks;
@@ -51,7 +52,7 @@ use crate::{
     dataset_layout::VolumeName,
     volume_copy::{
         ADOPT_ROUTE, ARRIVED_ROUTE, BACKUP_KEEP_ROUTE, BACKUP_RECEIVE_ROUTE, BACKUP_SINCE_ROUTE,
-        BACKUP_SNAP_ROUTE, CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, INSPECT_ROUTE,
+        BACKUP_SNAP_ROUTE, CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, HANDOFF_ROUTE, INSPECT_ROUTE,
         MIRROR_BATON_ROUTE, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE, MIRROR_LAND_ROUTE,
         MIRROR_POINT_ROUTE, MIRROR_PULL_ROUTE, MIRROR_START_ROUTE, MIRROR_STOP_ROUTE,
         PREVIEW_CLOSE_ROUTE, PULL_ROUTE, READONLY_ROUTE, SEND_POINT_ROUTE, SNAPSHOT_LIST_ROUTE,
@@ -193,6 +194,7 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(WRITER_ROUTE), post(copy::writer))
         .route(&at(PULL_ROUTE), post(copy::pull))
         .route(&at(DESTROY_ROUTE), post(copy::destroy))
+        .route(&at(HANDOFF_ROUTE), post(handoff::route))
         .route(&at(SEND_POINT_ROUTE), post(send_point::send_point))
         .route(&at(SNAPSHOT_TAKE_ROUTE), post(snapshots::take))
         .route(&at(SNAPSHOT_LIST_ROUTE), post(snapshots::list))
@@ -478,6 +480,7 @@ mod tests {
     mod adopt_tests;
     #[path = "copy_tests.rs"]
     mod copy_tests;
+    mod handoff_tests;
     #[path = "holders_tests.rs"]
     mod holders_tests;
     mod marks_tests;

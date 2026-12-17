@@ -7,7 +7,7 @@ use ployz_core::{DockerVolumeName, VolumeOrigin};
 use tokio::io::AsyncWriteExt as _;
 
 use super::super::holders::{Holder, Holders};
-use super::copy_tests::{BORN, SLOT_FS, poll, set_snapshots};
+use super::copy_tests::{BORN, SLOT_FS, granting, poll, pulled_from_here, set_snapshots};
 use super::inspect_tests::set_property;
 use super::*;
 
@@ -32,6 +32,7 @@ fn start_listing(test: &TestDir, markers: &[&str], holders: Holders) -> PathBuf 
     let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
     let mut storage = VolumeStorage::with_programs(zpool, zfs);
     storage.holders = holders;
+    storage.send_port = granting();
     let socket = test.0.join("plugin.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     tokio::spawn(serve(listener, storage));
@@ -169,6 +170,7 @@ async fn a_promote_under_holders_expecting_its_data_lands() {
             ]),
         );
         set_snapshots(&test, SLOT_FS, &[("f-1", 13)]);
+        pulled_from_here(&test);
         if let Some(origin) = origin {
             set_property(&test, SLOT_FS, "ployz:origin", origin);
         }

@@ -2,7 +2,8 @@
 //! on its mirror slot and its landed copy, and grows in place or shrinks when allowed.
 
 use super::copy_tests::{
-    SLOT, SLOT_FS, Source, eventually, landed, poll, pull, puller, set_snapshots,
+    SLOT, SLOT_FS, Source, eventually, granting, landed, poll, pull, pulled_from_here, puller,
+    set_snapshots,
 };
 use super::first_pool_tests::start_pool_with_data;
 use super::inspect_tests::{set_property, start};
@@ -19,6 +20,21 @@ fn mirror(test: &TestDir, pool: &str) -> (PathBuf, tokio::task::JoinHandle<io::R
     let started = start(test, pool, &["root", "mirror", "mirror-fs"]);
     set_property(test, SLOT_FS, "refquota", "3221225472");
     started
+}
+
+/// [`mirror`], pulled from a Server that hands its point over.
+fn handed_mirror(test: &TestDir, pool: &str) -> (PathBuf, tokio::task::JoinHandle<io::Result<()>>) {
+    fs::write(test.0.join("root"), "").unwrap();
+    fs::write(test.0.join("mirror"), "").unwrap();
+    fs::write(test.0.join("mirror-fs"), "").unwrap();
+    let (zpool, zfs) = fake_zfs(&test.0, pool);
+    let socket = test.0.join("plugin.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let mut storage = VolumeStorage::with_programs(zpool, zfs);
+    storage.send_port = granting();
+    set_property(test, SLOT_FS, "refquota", "3221225472");
+    pulled_from_here(test);
+    (socket, tokio::spawn(serve(listener, storage)))
 }
 
 fn grow(maximum_bytes: u64) -> Value {
@@ -121,7 +137,7 @@ async fn a_resend_raises_a_copy_a_grow_left_behind_without_committing_again() {
 #[tokio::test]
 async fn a_grown_mirror_promoted_to_writer_holds_the_new_bound() {
     let test = test_dir();
-    let (socket, server) = mirror(&test, ROOMY_POOL);
+    let (socket, server) = handed_mirror(&test, ROOMY_POOL);
     set_snapshots(&test, SLOT_FS, &[("w-1-1", 11)]);
 
     let grown = post(&socket, "/Volume.Size.Set", grow(4 * GIB)).await;

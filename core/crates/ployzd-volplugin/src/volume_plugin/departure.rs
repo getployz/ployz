@@ -286,9 +286,6 @@ impl VolumeStorage {
             root.name
         );
         self.zfs(&["snapshot", &snapshot]).await?;
-        if self.marks(&root.name).local(Mark::Arrived).await?.is_some() {
-            return Ok(());
-        }
         let guid = self
             .snapshot_listed(&root.name)
             .await?
@@ -298,6 +295,12 @@ impl VolumeStorage {
             .ok_or_else(|| {
                 super::PluginError::from(format!("{snapshot} is missing after its snapshot"))
             })?;
+        self.marks(&root.name)
+            .apply(&[Write::Set(Mark::Frozen, guid.clone())])
+            .await?;
+        if self.marks(&root.name).local(Mark::Arrived).await?.is_some() {
+            return Ok(());
+        }
         self.marks(&root.name)
             .apply(&[Write::Set(Mark::Departed, guid)])
             .await?;
