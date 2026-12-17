@@ -416,7 +416,6 @@ impl Resealing {
                         public_key: answering.public_key,
                         advertised_endpoints: Vec::new(),
                         machine: Some(answering),
-                        store_version: Default::default(),
                         rtts: Vec::new(),
                         passkeys: Vec::new(),
                         management_clients: Vec::new(),

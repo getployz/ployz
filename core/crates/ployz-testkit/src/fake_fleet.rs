@@ -943,7 +943,6 @@ impl Fleet {
                         public_key: record.public_key,
                         machine: Some(record),
                         advertised_endpoints: Vec::new(),
-                        store_version: BTreeMap::new(),
                         rtts: Vec::new(),
                         management_clients: Vec::new(),
                         passkeys: Vec::new(),

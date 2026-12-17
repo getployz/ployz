@@ -958,7 +958,6 @@ impl FakeMachine for DiscoveryService {
             machine: None,
             public_key: WireGuardPublicKey([0; 32]),
             advertised_endpoints: Vec::new(),
-            store_version: Default::default(),
             rtts: Vec::new(),
             passkeys: Vec::new(),
             management_clients: self.management_clients.lock().unwrap().clone(),

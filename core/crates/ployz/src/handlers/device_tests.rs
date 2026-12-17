@@ -177,7 +177,6 @@ async fn cluster(
                         machine: Some(listed),
                         phase: ployz_core::LocalMachinePhase::Participating,
                         advertised_endpoints: Vec::new(),
-                        store_version: Default::default(),
                         rtts: Vec::new(),
                         management_clients: Vec::new(),
                         passkeys: if daemon == Some(Daemon::RemovesItself) {
@@ -720,7 +719,6 @@ async fn fleet(
                         machine: Some(listed),
                         phase: ployz_core::LocalMachinePhase::Participating,
                         advertised_endpoints: Vec::new(),
-                        store_version: Default::default(),
                         rtts: Vec::new(),
                         management_clients: Vec::new(),
                         passkeys: Vec::new(),
@@ -969,7 +967,6 @@ async fn raced(
                         machine: Some(listed_machine),
                         phase: ployz_core::LocalMachinePhase::Participating,
                         advertised_endpoints: Vec::new(),
-                        store_version: Default::default(),
                         rtts: Vec::new(),
                         management_clients: Vec::new(),
                         passkeys: if listed == Kind::Passkey {

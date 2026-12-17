@@ -197,7 +197,7 @@ impl InstallPaths {
             pacing: Pacing::default(),
             bin_dir: PathBuf::from(DEFAULT_BIN_DIR),
             systemd_dir: PathBuf::from(DEFAULT_SYSTEMD_DIR),
-            layout: MachineLayout::production_in(run_dir, data_dir),
+            layout: MachineLayout::new(run_dir, data_dir),
             docker_config: PathBuf::from("/etc/docker/daemon.json"),
             man_db_auto_update: PathBuf::from("/var/lib/man-db/auto-update"),
             modprobe_dir: PathBuf::from("/etc/modprobe.d"),
@@ -236,7 +236,7 @@ impl InstallPaths {
     fn at(root: &Path) -> Self {
         Self {
             pacing: test_support::quick_pacing(),
-            layout: MachineLayout::new(root.join("run"), root.join("data"), root.join("etc")),
+            layout: MachineLayout::new(root.join("run"), root.join("data")),
             bin_dir: root.join("bin"),
             systemd_dir: root.join("systemd"),
             docker_config: root.join("docker/daemon.json"),

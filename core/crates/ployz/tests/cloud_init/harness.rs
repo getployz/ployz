@@ -726,7 +726,6 @@ impl FakeMachine for JoinDaemon {
                 .assigned_machine
                 .advertised_endpoints
                 .clone(),
-            store_version: Default::default(),
             rtts: Vec::new(),
             passkeys: Vec::new(),
             management_clients: self

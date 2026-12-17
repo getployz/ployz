@@ -667,7 +667,6 @@ impl LocalMachine {
         } else {
             discover_network(PublicIpDiscovery::Auto).await?.endpoints
         };
-        let store_version = BTreeMap::new();
         let telemetry = match request.telemetry {
             ployz_core::InspectTelemetry::None => None,
             ployz_core::InspectTelemetry::BridgeCapacity => {
@@ -722,7 +721,6 @@ impl LocalMachine {
             machine: record.machine().cloned(),
             public_key: record.wireguard_private_key.public_key(),
             advertised_endpoints,
-            store_version,
             rtts,
             management_clients: record.management_clients().cloned().collect(),
             devices: record.devices().collect(),

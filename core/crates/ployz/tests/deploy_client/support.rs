@@ -1160,7 +1160,6 @@ impl FakeMachine for DeployService {
             machine: record,
             public_key: WireGuardPublicKey([0; 32]),
             advertised_endpoints: Vec::new(),
-            store_version: BTreeMap::new(),
             rtts: Vec::new(),
             passkeys: Vec::new(),
             management_clients: Vec::new(),

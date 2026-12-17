@@ -2002,7 +2002,6 @@ fn machine_upgrade_request_and_receipt_have_one_typed_wire_contract() {
         machine: None,
         public_key: ployz_core::WireGuardPublicKey([7; 32]),
         advertised_endpoints: Vec::new(),
-        store_version: BTreeMap::new(),
         rtts: Vec::new(),
         management_clients: Vec::new(),
         passkeys: Vec::new(),

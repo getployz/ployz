@@ -654,7 +654,6 @@ mod tests {
             public_key: machine.public_key,
             advertised_endpoints: Vec::new(),
             machine: Some(machine.clone()),
-            store_version: Default::default(),
             rtts: Vec::new(),
             passkeys: Vec::new(),
             management_clients: Vec::new(),

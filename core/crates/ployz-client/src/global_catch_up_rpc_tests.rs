@@ -110,7 +110,6 @@ async fn catch_up_beside_doors(role: bool, busy: bool) -> BesideDoors {
                             machine: Some(target.clone()),
                             phase: LocalMachinePhase::Participating,
                             advertised_endpoints: Vec::new(),
-                            store_version: Default::default(),
                             rtts: Vec::new(),
                             management_clients: Vec::new(),
                             passkeys: Vec::new(),
