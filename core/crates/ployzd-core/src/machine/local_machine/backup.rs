@@ -547,10 +547,12 @@ impl LocalMachine {
     /// The Cluster's current signed bucket, opened with the current Sealing Key, under
     /// the local turn. A newer record raises this Server's floor. An older or forked
     /// one, a conflicting setting or a record sealed to another key refuses; the floor
-    /// held here never stands in for the current setting.
+    /// held here never stands in for the current setting. It only keeps that exact
+    /// setting counting once the Device that approved it is removed.
     pub(super) async fn raise_held_bucket(&self) -> Result<(Opened, SealingKey), Error> {
         self.finish_mutation(move |local| async move {
-            let setting = local.record().bucket_approval()?;
+            let installed = read_held(local.owner.data_dir())?.map(|held| held.digest);
+            let setting = local.record().bucket_approval(installed)?;
             let key = local.sealing_for_backups()?;
             let opened = raise(setting.as_ref(), &key, local.owner.data_dir())?;
             Ok((opened, key))

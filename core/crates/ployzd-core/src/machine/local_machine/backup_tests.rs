@@ -4,7 +4,9 @@ use ployz_core::{
 };
 
 use super::*;
+use crate::machine::{KeyChangeHeld, RecordOwner, test_support::founder};
 use crate::test_dir::TestDir;
+use ployz_core::authority::KeyRef;
 
 fn device() -> Signer {
     Signer::from_seed(&[7; 32])
@@ -431,4 +433,73 @@ async fn a_cluster_re_adds_and_retries_its_own_bucket() {
     bucket.delete(&record_key()).await.unwrap();
     store_in_bucket(&bucket, &key, &third, &copy).await.unwrap();
     assert_eq!(stored_record(&bucket, &key).await.unwrap(), third);
+}
+
+async fn raised(local: &LocalMachine) -> Result<BucketApproval, Error> {
+    local
+        .raise_held_bucket()
+        .await
+        .map(|(opened, _)| opened.held.approval)
+}
+
+async fn remove_device(local: &LocalMachine, by: &Signer) {
+    let key = KeyRef::Signing {
+        key: by.public().into(),
+    };
+    local
+        .owner
+        .mutate(move |store| store.remove_key(&KeyChangeHeld::for_test(), key))
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_server_keeps_the_bucket_it_installed_after_the_approving_device_is_removed() {
+    let dir = TestDir::new("backup-installed");
+    let mut store = founder(&dir.0, "entry");
+    let [approver, successor, last] = [7, 8, 9].map(|seed| Signer::from_seed(&[seed; 32]));
+    for signer in [&approver, &successor, &last] {
+        store.approve_device(signer.public().into()).unwrap();
+    }
+    let local =
+        LocalMachine::new(RecordOwner::spawn(store).unwrap()).without_docker_or_volume_plugin();
+    let cluster = local.record().membership_cluster.unwrap();
+    let held_file = dir.0.join(HELD_FILE);
+    let by = |generation, signer: &Signer| {
+        let mut record = record(cluster, generation);
+        record.signer = SignerKey::Device(signer.public().into());
+        signed(&record, signer)
+    };
+
+    let first = by(1, &approver);
+    local.publish_bucket(first.clone()).await.unwrap();
+    assert_eq!(raised(&local).await.unwrap(), first);
+    let installed_first = std::fs::read(&held_file).unwrap();
+    remove_device(&local, &approver).await;
+    // This Server took `first` while its Device was trusted, so backups go on.
+    assert_eq!(raised(&local).await.unwrap(), first);
+    // Without that installation, `first` needs a trusted approval again.
+    std::fs::remove_file(&held_file).unwrap();
+    assert!(matches!(
+        raised(&local).await,
+        Err(Error::SettingConflict(_))
+    ));
+    std::fs::write(&held_file, &installed_first).unwrap();
+    // The removed Device can't pick a new destination.
+    assert!(local.publish_bucket(by(2, &approver)).await.is_err());
+    assert_eq!(raised(&local).await.unwrap(), first);
+
+    // A trusted successor replaces it, with `first` kept only as history.
+    let second = by(2, &successor);
+    local.publish_bucket(second.clone()).await.unwrap();
+    assert_eq!(raised(&local).await.unwrap(), second);
+    remove_device(&local, &successor).await;
+    assert_eq!(raised(&local).await.unwrap(), second);
+    // An older installation never stands in for the current head.
+    std::fs::write(&held_file, &installed_first).unwrap();
+    assert!(matches!(
+        raised(&local).await,
+        Err(Error::SettingConflict(_))
+    ));
 }

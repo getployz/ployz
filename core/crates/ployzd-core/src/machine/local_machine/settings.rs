@@ -50,7 +50,7 @@ impl LocalMachine {
         )
         .map_err(BackupError::Refused)?;
         if let (Ok(Some(held)), Some(cluster)) =
-            (record.bucket_approval(), record.membership_cluster)
+            (record.bucket_approval(None), record.membership_cluster)
             && let Ok(held) = bucket::installed(&held, cluster)
             && held.digest != verified.digest
             && held.record.generation >= verified.record.generation

@@ -10,7 +10,7 @@ use iroh::Signature;
 use ployz_core::{
     CertificateHost, ClusterName, IngressDoors, MachineId,
     authority::{
-        BucketApproval, Member,
+        BucketApproval, Member, RecordDigest,
         bucket::{self, BucketFacts},
     },
 };
@@ -389,6 +389,7 @@ impl LocalMachineRecord {
         Counts {
             record: self,
             witnessed,
+            installed: None,
         }
     }
 
@@ -397,7 +398,15 @@ impl LocalMachineRecord {
         heads: &[(&Id, &'d Setting)],
         what: &'static str,
     ) -> Result<Option<&'d Value>, SettingConflict> {
-        let counts = self.counts();
+        self.one_counted(&self.counts(), heads, what)
+    }
+
+    fn one_counted<'d>(
+        &self,
+        counts: &Counts<'_>,
+        heads: &[(&Id, &'d Setting)],
+        what: &'static str,
+    ) -> Result<Option<&'d Value>, SettingConflict> {
         settings::counted(heads, |id, s| counts.counts(id, s))
             .map_err(|settings::Conflict| SettingConflict(what))
     }
@@ -507,9 +516,24 @@ impl LocalMachineRecord {
         )
     }
 
-    /// The original customer approval of the backup destination.
-    pub(crate) fn bucket_approval(&self) -> Result<Option<BucketApproval>, SettingConflict> {
-        match self.one(&heads(&self.history, Subject::Bucket), "backup bucket")? {
+    /// The original customer approval of the backup destination. `installed` is the
+    /// digest of the record this Server already took after checking it against the
+    /// trust of that moment. That exact record still counts once its signer is gone,
+    /// so removing a Device leaves the bucket in use here. Any other record counts only
+    /// while current trust approves it.
+    pub(crate) fn bucket_approval(
+        &self,
+        installed: Option<RecordDigest>,
+    ) -> Result<Option<BucketApproval>, SettingConflict> {
+        let counts = Counts {
+            installed,
+            ..self.counts()
+        };
+        match self.one_counted(
+            &counts,
+            &heads(&self.history, Subject::Bucket),
+            "backup bucket",
+        )? {
             None => Ok(None),
             Some(Value::Bucket(approval)) => Ok(Some(BucketApproval::clone(approval))),
             Some(
@@ -561,12 +585,15 @@ struct Counts<'r> {
     record: &'r LocalMachineRecord,
     /// Changes an active Member's witness names.
     witnessed: BTreeSet<Id>,
+    /// The bucket record this Server took when its signer was trusted.
+    installed: Option<RecordDigest>,
 }
 
 impl Counts<'_> {
     /// A change counts when it only narrows, its author has not left, this
     /// replica took it before it learned the author left, or an active Member
-    /// witnessed it. A bucket counts only while current trust approves it.
+    /// witnessed it. A bucket counts while current trust approves it, or when it is
+    /// exactly the record this Server installed.
     fn counts(&self, id: &Id, item: &Setting) -> bool {
         let record = self.record;
         let author = &item.author;
@@ -582,14 +609,22 @@ impl Counts<'_> {
             || (self.witnessed.contains(id) && !matches!(item.value, Value::Ingress { .. }));
         standing
             && match &item.value {
-                Value::Bucket(approval) => bucket::verify(
-                    approval,
-                    &BucketFacts {
-                        cluster: record.membership_cluster,
-                        trusted: &record.trusted_keys(),
-                    },
-                )
-                .is_ok(),
+                Value::Bucket(approval) => {
+                    bucket::verify(
+                        approval,
+                        &BucketFacts {
+                            cluster: record.membership_cluster,
+                            trusted: &record.trusted_keys(),
+                        },
+                    )
+                    .is_ok()
+                        || self.installed.zip(record.membership_cluster).is_some_and(
+                            |(installed, cluster)| {
+                                bucket::installed(approval, cluster)
+                                    .is_ok_and(|held| held.digest == installed)
+                            },
+                        )
+                }
                 Value::Name(_)
                 | Value::Doors(_)
                 | Value::Certificate { .. }
