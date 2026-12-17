@@ -320,25 +320,42 @@ fn statement(
 }
 
 #[tokio::test]
-async fn unavailable_recovery_cannot_install_a_signed_copy() {
-    let key = SealingKey::generate();
-    let sealing_key = key.public_key();
+async fn a_signed_hand_off_restores_only_the_clusters_key_to_the_named_machine() {
     let (founder, _, dir) = participating();
     let passkey = Authenticator::new(7);
     trust_passkey(&founder, passkey.trusted().passkey).await;
-    let held = SealingKey::load(&dir).unwrap().unwrap();
+    let cluster = SealingKey::load(&dir).unwrap().unwrap();
+    let sealing_key = cluster.public_key();
     let record = founder.record();
     let (machine, wireguard) = (record.id(), record.private_key().public_key());
-    let handed = recovery_copy::hand_off(key.secret(), &sealing_key, &wireguard).unwrap();
-    let statement = passkey.answer(&statement(machine, wireguard, sealing_key));
-    let result = founder
-        .recover_with_copy(RecoverWithCopyRequest {
-            statement,
-            sealed: handed,
-        })
-        .await;
-    assert!(matches!(result, Err(LocalMachineError::Unavailable(_))));
-    assert_eq!(SealingKey::load(&dir).unwrap(), Some(held));
+    std::fs::remove_file(dir.join("sealing.key")).unwrap();
+    let recover =
+        |statement, sealed| founder.recover_with_copy(RecoverWithCopyRequest { statement, sealed });
+    let handed = recovery_copy::hand_off(cluster.secret(), &sealing_key, &wireguard).unwrap();
+
+    // Another key, signed and handed as itself, names no key this Cluster has.
+    let other = SealingKey::generate();
+    let other_handed =
+        recovery_copy::hand_off(other.secret(), &other.public_key(), &wireguard).unwrap();
+    let for_other = passkey.answer(&statement(machine, wireguard, other.public_key()));
+    assert!(matches!(
+        refusal(recover(for_other, other_handed).await),
+        AuthorityRefusal::Mismatch { .. }
+    ));
+    // A statement for another Machine, or from an untrusted passkey, hands nothing over.
+    let elsewhere = passkey.answer(&statement(MachineId::random(), wireguard, sealing_key));
+    refusal(recover(elsewhere, handed.clone()).await);
+    let stranger = Authenticator::new(8).answer(&statement(machine, wireguard, sealing_key));
+    refusal(recover(stranger, handed.clone()).await);
+    assert_eq!(SealingKey::load(&dir).unwrap(), None);
+
+    let signed = passkey.answer(&statement(machine, wireguard, sealing_key));
+    let recovered = recover(signed.clone(), handed.clone()).await.unwrap();
+    assert_eq!(recovered.public_key, sealing_key);
+    assert_eq!(SealingKey::load(&dir).unwrap(), Some(cluster.clone()));
+    // A lost reply: the same hand-off answers the same.
+    assert_eq!(recover(signed, handed).await.unwrap(), recovered);
+    assert_eq!(SealingKey::load(&dir).unwrap(), Some(cluster));
     let _ = std::fs::remove_dir_all(dir);
 }
 

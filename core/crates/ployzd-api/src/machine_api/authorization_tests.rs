@@ -1146,6 +1146,16 @@ async fn bounded(case: &Case, check: &str, machine: &Enforcing) {
                 "{case:?}: nothing was removed"
             );
         }
+        "the key installed is the one the Cluster publishes" => {
+            let held = SealingKey::load(&machine.data_dir)
+                .unwrap()
+                .map(|key| key.public_key());
+            assert_eq!(
+                held,
+                machine.store.record().membership_cluster(),
+                "{case:?}: only the Cluster's own key is held"
+            );
+        }
         other => panic!("{case:?} names a check this test does not run: {other}"),
     }
 }
@@ -1198,9 +1208,6 @@ async fn answer(case: &'static Case, machine: &Enforcing) -> Outcome {
     if matches!(
         case.capability,
         ployz_core::GENERATE_SEALING_KEY_CAPABILITY
-            | ployz_core::SHARE_SEALING_KEY_CAPABILITY
-            | ployz_core::INSTALL_SEALING_KEY_CAPABILITY
-            | ployz_core::RECOVER_WITH_COPY_CAPABILITY
             | ployz_core::ENROLL_FOR_RECOVERY_CAPABILITY
             | ployz_core::SET_BACKUP_BUCKET_CAPABILITY
             | ployz_core::BACKUP_NOW_CAPABILITY

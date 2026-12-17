@@ -6,7 +6,6 @@ use ployzd_core::machine::{
 use ployzd_core::owners::ViewedMachines;
 use ployzd_core::sealing_key::SealingKey;
 
-mod backfill;
 mod doors;
 mod floors;
 mod harness;

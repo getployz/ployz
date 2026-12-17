@@ -432,6 +432,13 @@ impl LocalMachineRecord {
             .is_some_and(|assigned| ployz_core::authority::Member::from(assigned) == machine.into())
     }
 
+    /// The Cluster's Sealing public key this Machine enrolled under. Recovery and Share
+    /// accept only the key behind it, and nothing replaces it.
+    #[must_use]
+    pub fn membership_cluster(&self) -> Option<ployz_core::SealingPublicKey> {
+        self.membership_cluster
+    }
+
     #[must_use]
     pub fn removed_keys(&self) -> &[ployz_core::authority::KeyRef] {
         &self.removed_keys

@@ -4,7 +4,7 @@ use ployz_core::{
     MachineRpc, RecoverSealingKeyRequest, RecoveryCode, RecoveryRefusal, RpcErrorCode,
     RpcResponseBody, SealingPublicKey, WrapSealingKeyRequest, op,
 };
-use ployzd_core::machine::{LocalMachine, LocalMachineError};
+use ployzd_core::machine::{LocalMachine, LocalMachineError, RecoveryError};
 use ployzd_core::sealing_key::SealingKey;
 use tonic::{Code, Request};
 
@@ -21,28 +21,58 @@ fn held(data_dir: &std::path::Path) -> Option<SealingPublicKey> {
 }
 
 #[tokio::test]
-async fn recovery_cannot_replace_the_founders_key() {
+async fn recovery_restores_only_the_clusters_own_key() {
     let (holder, _, dir) = participating();
     let (other, _, other_dir) = participating();
     let code = RecoveryCode::generate();
     let own = held(&dir).unwrap();
-    let wrapped = wrap(&other, &code);
-    assert_ne!(wrapped.public_key, own);
-    for from in [
-        ployz_core::CopyFrom::Seed,
-        ployz_core::CopyFrom::Sent {
-            backup: wrapped.backup,
-        },
-    ] {
-        let result = holder
-            .recover_sealing_key(RecoverSealingKeyRequest {
-                code: code.clone(),
-                from,
-            })
-            .await;
-        assert!(matches!(result, Err(LocalMachineError::Unavailable(_))));
-        assert_eq!(held(&dir), Some(own));
-    }
+    let backup = wrap(&holder, &code).backup;
+    let foreign = wrap(&other, &code);
+    assert_ne!(foreign.public_key, own);
+    let recover = |code: &RecoveryCode, from| {
+        holder.recover_sealing_key(RecoverSealingKeyRequest {
+            code: code.clone(),
+            from,
+        })
+    };
+    let sent = |backup: &ployz_core::SealingKeyBackup| ployz_core::CopyFrom::Sent {
+        backup: backup.clone(),
+    };
+    std::fs::remove_file(dir.join("sealing.key")).unwrap();
+
+    // Another Cluster's key, a seed this founder never had, a bucket and a wrong code all
+    // leave the lost key lost: nothing here founds, replaces or renames the Cluster.
+    assert!(matches!(
+        recover(&code, sent(&foreign.backup)).await,
+        Err(LocalMachineError::Recovery(RecoveryError::OtherKey(cluster))) if cluster == own
+    ));
+    assert!(matches!(
+        recover(&code, ployz_core::CopyFrom::Seed).await,
+        Err(LocalMachineError::Recovery(RecoveryError::NoBackup))
+    ));
+    assert!(matches!(
+        recover(&RecoveryCode::generate(), sent(&backup)).await,
+        Err(LocalMachineError::Recovery(RecoveryError::WrongCode))
+    ));
+    assert_eq!(held(&dir), None);
+
+    let recovered = recover(&code, sent(&backup)).await.unwrap();
+    assert_eq!(recovered.public_key, own);
+    assert_eq!(held(&dir), Some(own));
+    // A lost reply: recovering again answers the same.
+    assert_eq!(recover(&code, sent(&backup)).await.unwrap(), recovered);
+    assert_eq!(holder.record().membership_cluster(), Some(own));
+
+    // A key file holding another key is never overwritten.
+    let stray = SealingKey::generate();
+    SealingKey::set(&dir, Some(&stray)).unwrap();
+    assert!(matches!(
+        recover(&code, sent(&backup)).await,
+        Err(LocalMachineError::Recovery(
+            RecoveryError::HeldAnother { .. }
+        ))
+    ));
+    assert_eq!(held(&dir), Some(stray.public_key()));
     drop((holder, other));
     std::fs::remove_dir_all(dir).unwrap();
     std::fs::remove_dir_all(other_dir).unwrap();
@@ -77,26 +107,19 @@ async fn the_management_tunnel_never_carries_a_recovery_code() {
         .unwrap()
     };
 
-    let response = service
-        .recover_sealing_key(routed(recover(), true))
-        .await
-        .unwrap()
-        .into_inner()
-        .decode_response()
-        .unwrap();
-    assert!(
-        matches!(response.body,RpcResponseBody::Error(error) if error.code == RpcErrorCode::Unavailable)
-    );
-    let response = service.wrap_sealing_key(routed(wrap(), true)).await;
-    let response = response.unwrap().into_inner().decode_response().unwrap();
-    let RpcResponseBody::Error(error) = response.body else {
-        panic!("a Cloud-routed recovery code was accepted");
-    };
-    assert_eq!(error.code, RpcErrorCode::Unsupported, "{error:?}");
-    assert_eq!(
-        error.evidence::<RecoveryRefusal>(),
-        Some(RecoveryRefusal::CloudRouted)
-    );
+    let recovered = service.recover_sealing_key(routed(recover(), true)).await;
+    let wrapped = service.wrap_sealing_key(routed(wrap(), true)).await;
+    for response in [recovered, wrapped] {
+        let response = response.unwrap().into_inner().decode_response().unwrap();
+        let RpcResponseBody::Error(error) = response.body else {
+            panic!("a Cloud-routed recovery code was accepted");
+        };
+        assert_eq!(error.code, RpcErrorCode::Unsupported, "{error:?}");
+        assert_eq!(
+            error.evidence::<RecoveryRefusal>(),
+            Some(RecoveryRefusal::CloudRouted)
+        );
+    }
     let direct = service
         .wrap_sealing_key(routed(wrap(), false))
         .await
