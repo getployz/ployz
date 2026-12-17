@@ -75,6 +75,7 @@ function setup({
   templates = [N8N_TEMPLATE, POSTGRES_TEMPLATE, REQUIRED_SECRET_TEMPLATE],
   templateId,
   panel = "template",
+  projects = [],
 }: {
   project: Answer;
   database: Answer;
@@ -83,6 +84,7 @@ function setup({
   templates?: TemplateSpec[];
   templateId?: string;
   panel?: "template" | "database";
+  projects?: string[];
 }) {
   const queryClient = new QueryClient();
   const scope = { queryClient, sessionId: "session", userId: "user" };
@@ -107,6 +109,8 @@ function setup({
     const template = templates.find(({ id }) => id === data.id);
     return template ? { ok: true, value: template } : { ok: false, message: `There is no ${data.id} template.` };
   });
+  vi.spyOn(functions, "readStoreViewServerFn").mockResolvedValue({ ok: true, value: { view: "projects", projects: projects.map((name) =>
+    ({ id: name, name, default_environment: "production", environments: ["production"], created_at: null, active_at: null })) } } as never);
   const sent: ConfigCommand["command"][] = [];
   const commands: ConfigCommand[] = [];
   vi.spyOn(functions, "writeStoreServerFn").mockImplementation(async ({ data }) => {
@@ -273,6 +277,15 @@ it("starts a new project's Environment in the region of the Cluster's first Serv
   await choosePostgres();
 
   await waitFor(() => expect(commands[0]).toMatchObject({ command: "create_project", region: "fsn" }));
+});
+
+it("numbers a new project's random name past a Project that has it", async () => {
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  const { commands, choosePostgres } = setup({ project: saved, database: saved, projects: ["able-albatross"] });
+
+  await choosePostgres();
+
+  await waitFor(() => expect(commands[0]).toMatchObject({ command: "create_project", name: "able-albatross-2" }));
 });
 
 it("sends no region for a Cluster that pins none, rather than guess one", async () => {

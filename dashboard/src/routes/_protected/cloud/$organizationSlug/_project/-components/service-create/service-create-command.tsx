@@ -50,7 +50,7 @@ import {
   TemplateConfigureForm,
   type TemplateConfigureSubmission,
 } from "./template-configure-form";
-import { newProjectName, randomName, type NewServiceSource } from "#/modules/config-store/store-services";
+import { newProjectName, type NewServiceSource } from "#/modules/config-store/store-services";
 import {
   environmentsQuery,
   fetchStoreView,
@@ -410,9 +410,8 @@ function useServiceCreateActions({
     const made = createdProjectRef.current ?? await (async (): Promise<CreationTarget> => {
       const id = crypto.randomUUID();
       const environment = crypto.randomUUID();
-      const name = source?.type === "git" || source?.type === "image"
-        ? newProjectName(source, (await fetchStoreView(props.organizationSlug, collectionScope, projectsQuery())).projects)
-        : randomName();
+      const name = newProjectName(source ?? { type: "empty" },
+        (await fetchStoreView(props.organizationSlug, collectionScope, projectsQuery())).projects);
       const create = { command: "create_project", id, name, default_environment: environment } as const;
       const region = await resolveRegion();
       const written = await storeWriter.commit(region === null ? create : { ...create, region });
