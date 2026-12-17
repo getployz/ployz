@@ -853,24 +853,19 @@ impl LocalMachineStore {
         Ok(())
     }
 
-    /// An explicit ingress role is also signed into the directory. Withdrawing
-    /// it is signed first, granting it only after the profile is kept. A retry
-    /// finishes an interrupted grant.
+    /// The ingress role is only ever the signed setting. It is signed before
+    /// the rest of the profile is kept, and the local row reads it back from
+    /// the history, so a failed profile write leaves no second answer.
     pub fn update(
         &mut self,
-        update: MachineUpdate,
+        mut update: MachineUpdate,
         visible: &[Machine],
     ) -> Result<Machine, StoreError> {
         let pinned = self.record.pinned_addresses.with_update(&update);
-        let role = update.accepts_ingress;
-        if role == Some(false) {
-            self.sign_ingress(false)?;
+        if let Some(accepts) = update.accepts_ingress.take() {
+            self.sign_ingress(accepts)?;
         }
-        let machine = self.apply(update, visible, pinned)?;
-        if role == Some(true) {
-            self.sign_ingress(true)?;
-        }
-        Ok(machine)
+        self.apply(update, visible, pinned)
     }
 
     fn sign_ingress(&mut self, accepts: bool) -> Result<bool, StoreError> {

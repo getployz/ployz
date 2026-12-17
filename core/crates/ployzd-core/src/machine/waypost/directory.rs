@@ -11,7 +11,7 @@ use std::{
 };
 
 use super::{Grant, key};
-use crate::machine::{LocalMachineRecord, StoreError};
+use crate::machine::{LocalMachineBody, LocalMachineRecord, StoreError};
 use iroh::{EndpointId, Signature};
 use ployz_core::{
     Machine, RemovedMember, WaypostPublicKey,
@@ -473,6 +473,10 @@ impl LocalMachineRecord {
         }
         self.directory_checkpoint = Some(directory.prefix(directory.facts.len())?);
         self.history = Arc::new(directory.clone());
+        let role = self.certificate_holders().contains(&self.id());
+        if let LocalMachineBody::Participating { machine, .. } = &mut self.body {
+            machine.accepts_ingress = role;
+        }
         Ok(())
     }
 }

@@ -146,12 +146,13 @@ impl ViewedMachines {
         if record.assignments().is_empty() && incomplete_ids.is_empty() {
             incomplete_ids.push(record.id());
         }
+        let holders = record.certificate_holders();
         let observations = record
             .assignments()
             .iter()
             .map(|assigned| {
                 if let Some(profile) = profile(assigned) {
-                    profile.apply(assigned)
+                    profile.apply(assigned, holders.contains(&assigned.id))
                 } else {
                     incomplete_ids.push(assigned.id);
                     without_profile(assigned)

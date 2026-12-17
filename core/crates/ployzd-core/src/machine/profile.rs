@@ -60,7 +60,8 @@ impl From<&Machine> for Profile {
 }
 
 impl Profile {
-    pub(crate) fn apply(&self, assignment: &Machine) -> Machine {
+    /// The ingress role comes from the signed history, never from a profile.
+    pub(crate) fn apply(&self, assignment: &Machine, accepts_ingress: bool) -> Machine {
         Machine {
             id: assignment.id,
             subnet: assignment.subnet,
@@ -71,7 +72,7 @@ impl Profile {
             labels: self.labels.clone(),
             accepts_builds: self.accepts_builds,
             accepts_services: self.accepts_services,
-            accepts_ingress: self.accepts_ingress,
+            accepts_ingress,
             public_ip: self.public_ip,
             advertised_endpoints: self.advertised_endpoints.clone(),
             runtime: self.runtime.clone(),
@@ -115,8 +116,9 @@ mod tests {
         assert_eq!(wire, public);
         let profile: Profile = from_value(wire).unwrap();
         assert_eq!(
-            profile.apply(&assignment),
+            profile.apply(&assignment, true),
             Machine {
+                accepts_ingress: true,
                 id: assignment.id,
                 subnet: assignment.subnet,
                 public_key: assignment.public_key,

@@ -370,35 +370,71 @@ async fn a_bucket_keeps_the_customer_approval_and_refuses_a_rollback() {
 }
 
 #[tokio::test]
-async fn certificate_holders_follow_each_servers_own_signed_role_not_its_profile() {
+async fn the_ingress_role_is_each_servers_own_signed_setting_not_its_profile() {
     let Three { a, b, c, _dir } = Three::new().await;
     let b_id = b.local.record().id();
-    let role = |accepts| MachineUpdate {
-        accepts_ingress: Some(accepts),
-        ..Default::default()
-    };
-    let update = |local: &LocalMachine, accepts| {
-        let update = role(accepts);
+    let update = |local: &LocalMachine, update: MachineUpdate| {
         let owner = local.owner().clone();
         async move {
             owner
                 .mutate(move |store| store.update(update, &[]).map(drop))
                 .await
+                .unwrap()
         }
     };
-    update(&b.local, false).await.unwrap().unwrap();
-    assert!(!b.local.record().certificate_holders().contains(&b_id));
+    let role = |accepts| MachineUpdate {
+        accepts_ingress: Some(accepts),
+        ..Default::default()
+    };
+    // B serves only while it may hold keys, so a refused profile write in the
+    // same update cannot leave one without the other.
+    let serves = |local: &LocalMachine| {
+        let record = local.record();
+        let serves = record.machine().unwrap().accepts_ingress;
+        assert_eq!(serves, record.certificate_holders().contains(&b_id));
+        serves
+    };
+    // Another Server lists B by B's signed role, whatever B's profile claims.
+    let listed = |local: &LocalMachine, claimed| {
+        let record = local.record();
+        let mut row = record
+            .assignments()
+            .iter()
+            .find(|row| row.id == b_id)
+            .cloned()
+            .unwrap();
+        row.accepts_ingress = claimed;
+        let view = crate::owners::ViewedMachines::new(vec![row], Vec::new());
+        let listed = crate::owners::ViewedMachines::reproject(&record, Some(&view));
+        let listed = listed.get(&b_id).unwrap().accepts_ingress;
+        assert_eq!(listed, record.certificate_holders().contains(&b_id));
+        listed
+    };
+    assert!(serves(&b.local) && listed(&a.local, false));
+    let refused = MachineUpdate {
+        advertised_endpoints: Some(Vec::new()),
+        ..role(false)
+    };
+    assert!(update(&b.local, refused).await.is_err());
+    assert!(!serves(&b.local));
     assert!(pull(&a, &b, None).await.unwrap());
-    assert!(!a.local.record().certificate_holders().contains(&b_id));
-    update(&b.local, true).await.unwrap().unwrap();
+    assert!(!listed(&a.local, true));
+    update(&b.local, role(true)).await.unwrap();
     let revision = b.local.record().history.revision();
-    update(&b.local, true).await.unwrap().unwrap();
+    update(&b.local, role(true)).await.unwrap();
     assert_eq!(b.local.record().history.revision(), revision);
-    // A's view moves only with B's signed role, never B's live profile.
-    assert!(!a.local.record().certificate_holders().contains(&b_id));
+    assert!(serves(&b.local));
+    assert!(!listed(&a.local, true));
     assert!(pull(&a, &b, None).await.unwrap());
-    assert!(a.local.record().certificate_holders().contains(&b_id));
-    for site in [a, b, c] {
+    assert!(listed(&a.local, false));
+    // A restart reads the role back from the signed history.
+    let path = b.local.owner().data_dir().to_owned();
+    b.router.shutdown().await.unwrap();
+    b.local.owner().close().await.unwrap();
+    drop(b);
+    let b = local(LocalMachineStore::open(path).unwrap());
+    assert!(serves(&b));
+    for site in [a, c] {
         site.router.shutdown().await.unwrap();
     }
 }
