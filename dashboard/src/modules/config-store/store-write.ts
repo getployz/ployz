@@ -42,8 +42,6 @@ const SPANS = {
   record_restore: false,
   restore_trash: false,
   record_trash_restore: false,
-  record_failover: false,
-  record_start_anyway: false,
   set_volume_storage: false,
   set_volume_shared_writes: false,
   remove_volume: false,

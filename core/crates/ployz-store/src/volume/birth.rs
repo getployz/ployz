@@ -353,7 +353,7 @@ pub(crate) fn take_back_forgotten_birth(
     insert(tx, &environment.summary.id, volume, &birth)
 }
 
-pub(super) fn insert(
+fn insert(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
     volume: &str,

@@ -4,7 +4,6 @@
 //! needs its destructive review (see `crate::removal`).
 
 pub(crate) mod birth;
-pub(crate) mod failover;
 pub(crate) mod first_copy;
 pub(crate) mod query;
 pub(crate) mod size;
@@ -28,9 +27,6 @@ use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
 use crate::settings::{SettingPath, Target};
 use crate::storage::Tx;
 use crate::storage::json_text;
-pub use failover::{
-    FailoverRecorded, RecordFailover, RecordStartAnyway, Remounted, StartAnywayRecorded,
-};
 pub(crate) use size::{StorageRule, check_storage};
 
 /// Create a Volume, optionally mounted into Services.
