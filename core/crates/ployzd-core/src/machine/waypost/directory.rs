@@ -295,6 +295,15 @@ impl Directory {
         crate::filesystem::atomic_write(&data.join(FILE), &bytes, 0o600)
     }
 
+    /// Whether `extra` still fits this history's item and byte limits.
+    pub(in crate::machine) fn fits(&self, extra: &[Fact]) -> io::Result<bool> {
+        let mut bytes = serde_json::to_vec(&self.facts)?.len() + 1024;
+        for fact in extra {
+            bytes += serde_json::to_vec(fact)?.len() + 1;
+        }
+        Ok(self.facts.len() + extra.len() <= MAX_ITEMS && bytes <= MAX_BYTES)
+    }
+
     pub(in crate::machine) fn reserve_join(&self, pending: usize) -> io::Result<()> {
         // Leave capacity to withdraw every accepted or pending assignment,
         // even at the largest allowed approval size.

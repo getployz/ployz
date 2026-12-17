@@ -1,7 +1,10 @@
 //! Cluster settings that must outlive the Server that wrote them. Each change is
 //! one signed fact that names the changes it replaces.
 
-use std::{collections::BTreeSet, io};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+};
 
 use iroh::Signature;
 use ployz_core::{
@@ -20,6 +23,9 @@ use crate::machine::LocalMachineRecord;
 
 const MAX_SETTINGS: usize = super::directory::MAX_ITEMS / 4;
 const MAX_SETTING_BYTES: usize = super::directory::MAX_BYTES / 16;
+/// A witness part names at most this many changes, so it fits one fact.
+const WITNESS_PART: usize = 256;
+const WITNESS_PARTS: usize = MAX_SETTINGS.div_ceil(WITNESS_PART);
 
 /// SHA-256 of a manual certificate's leaf in DER. Never key material.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -42,6 +48,14 @@ pub(crate) enum Value {
         member: Member,
         accepts: bool,
     },
+    /// The author's withdrawal `withdrawal` took these exact changes, current here
+    /// and signed by Members that have now left, as still current. Counts only
+    /// while the author is active. Never a setting of its own.
+    Witness {
+        withdrawal: Id,
+        part: u8,
+        settings: BTreeSet<Id>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,6 +65,7 @@ enum Subject<'a> {
     Bucket,
     Certificate(&'a CertificateHost),
     Ingress(&'a Member),
+    Witness,
 }
 
 impl Value {
@@ -61,6 +76,7 @@ impl Value {
             Self::Bucket(_) => Subject::Bucket,
             Self::Certificate { host, .. } => Subject::Certificate(host),
             Self::Ingress { member, .. } => Subject::Ingress(member),
+            Self::Witness { .. } => Subject::Witness,
         }
     }
 
@@ -195,6 +211,22 @@ fn setting<'d>(history: &'d Directory, id: &Id) -> Option<&'d Setting> {
     }
 }
 
+fn witness(item: &Setting) -> bool {
+    named(item).is_some()
+}
+
+/// The changes a witness names.
+fn named(item: &Setting) -> Option<&BTreeSet<Id>> {
+    match &item.value {
+        Value::Witness { settings, .. } => Some(settings),
+        Value::Name(_)
+        | Value::Doors(_)
+        | Value::Bucket(_)
+        | Value::Certificate { .. }
+        | Value::Ingress { .. } => None,
+    }
+}
+
 fn settings(history: &Directory) -> impl Iterator<Item = (&Id, &Setting)> + Clone {
     history
         .index
@@ -206,19 +238,12 @@ fn heads<'d>(history: &'d Directory, subject: Subject<'_>) -> Vec<(&'d Id, &'d S
     settings::heads(settings(history), |s| s.value.subject() == subject)
 }
 
-fn one<'d>(
-    heads: &[(&Id, &'d Setting)],
-    what: &'static str,
-) -> Result<Option<&'d Value>, SettingConflict> {
-    settings::settled(heads).map_err(|settings::Conflict| SettingConflict(what))
-}
-
 impl Directory {
     /// Settings may never take the room membership keeps for withdrawals.
     pub(in crate::machine) fn setting_room(&self) -> io::Result<(usize, usize)> {
         let mut count = 0;
         let mut bytes = 0;
-        for (_, item) in settings(self) {
+        for (_, item) in settings(self).filter(|(_, item)| !witness(item)) {
             count += 1;
             bytes += serde_json::to_vec(item)?.len();
         }
@@ -228,28 +253,37 @@ impl Directory {
         ))
     }
 
-    pub(in crate::machine) fn setting_size(fact: &Fact) -> io::Result<usize> {
+    /// A witness takes membership's room, never the settings budget, so a full
+    /// budget never stops a withdrawal.
+    pub(in crate::machine) fn setting_size(fact: &Fact) -> io::Result<Option<usize>> {
         match fact {
-            Fact::Setting(item) => Ok(serde_json::to_vec(item)?.len()),
+            Fact::Setting(item) if witness(item) => Ok(None),
+            Fact::Setting(item) => Ok(Some(serde_json::to_vec(item)?.len())),
             Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => Err(invalid()),
         }
     }
 }
 
 impl LocalMachineRecord {
+    fn active(&self, member: &Member) -> bool {
+        self.journal_active
+            .iter()
+            .any(|row| Member::from(row) == *member)
+    }
+
     /// Check a change against `history`, which may hold changes staged beside it.
+    /// `vouched` is whether an accepted change that counts names it, which lets a
+    /// departed author's change in as history. Only a read decides it counts.
     pub(in crate::machine) fn admit_setting(
         &self,
         item: &Setting,
         history: &Directory,
+        vouched: bool,
     ) -> Admission {
         if !item.signed(self) {
             return Admission::Refuse;
         }
-        let active = self
-            .journal_active
-            .iter()
-            .any(|row| Member::from(row) == item.author);
+        let active = self.active(&item.author) || (vouched && !witness(item));
         // A departed author can still narrow. Only a held withdrawal of its
         // exact binding proves it was ever a member.
         let departed = || {
@@ -276,15 +310,27 @@ impl LocalMachineRecord {
         }
         let valid = match &item.value {
             Value::Doors(Some(doors)) => doors.is_known(),
-            Value::Bucket(approval) => bucket::verify(
-                approval,
-                &BucketFacts {
-                    cluster: self.membership_cluster,
-                    trusted: &self.trusted_keys(),
-                },
-            )
-            .is_ok_and(|verified| verified.record.generation > floor),
+            // Current trust decides whether it counts when read, so a successor
+            // never waits on a predecessor whose Device has since left.
+            Value::Bucket(approval) => self.membership_cluster.is_some_and(|cluster| {
+                bucket::installed(approval, cluster)
+                    .is_ok_and(|held| held.record.generation > floor)
+            }),
             Value::Ingress { member, .. } => *member == item.author,
+            Value::Witness {
+                withdrawal,
+                part,
+                settings: named,
+            } => {
+                usize::from(*part) < WITNESS_PARTS
+                    && !named.is_empty()
+                    && named.len() <= WITNESS_PART
+                    && matches!(history.get(withdrawal), Some(Fact::Deny(d)) if d.author == item.author)
+                    && !settings(history).any(|(_, held)| {
+                        matches!(&held.value, Value::Witness { withdrawal: w, part: p, .. }
+                            if w == withdrawal && p == part)
+                    })
+            }
             Value::Name(_) | Value::Doors(None) | Value::Certificate { .. } => true,
         };
         if valid {
@@ -294,11 +340,105 @@ impl LocalMachineRecord {
         }
     }
 
-    /// Changes to `value`'s subject that no held change replaces.
-    pub(in crate::machine) fn setting_heads(&self, value: &Value) -> Vec<(Id, Setting)> {
-        heads(&self.history, value.subject())
+    /// A change a departed author signed that no active Member witnessed. It
+    /// may enter only as history of a change that counts.
+    pub(in crate::machine) fn tentative(&self, item: &Setting) -> bool {
+        !self.active(&item.author) && !item.value.clears() && !witness(item)
+    }
+
+    /// The changes `candidates` by active authors, clears, and active Members'
+    /// witnesses name, with everything they name in turn among `history` and
+    /// `candidates`.
+    pub(in crate::machine) fn vouched<'a>(
+        &self,
+        history: &'a Directory,
+        candidates: impl Iterator<Item = (&'a Id, &'a Setting)> + Clone,
+    ) -> BTreeSet<Id> {
+        let known: BTreeMap<&Id, &Setting> = settings(history).chain(candidates.clone()).collect();
+        let roots = candidates
+            .filter(|(_, item)| !self.tentative(item) && !witness(item))
+            .map(|(id, _)| id)
+            .chain(
+                known
+                    .values()
+                    .copied()
+                    .filter(|item| self.active(&item.author))
+                    .filter_map(named)
+                    .flatten(),
+            );
+        settings::vouched(roots, |id| known.get(id).copied())
+    }
+
+    /// The generation and `after` of a write of `value`, or `None` when it would
+    /// change nothing. It names every head, so it settles a conflict and a head
+    /// that stopped counting.
+    pub(in crate::machine) fn setting_next(&self, value: &Value) -> Option<(u64, BTreeSet<Id>)> {
+        let counts = self.counts();
+        settings::next_counted(&heads(&self.history, value.subject()), value, |id, s| {
+            counts.counts(id, s)
+        })
+    }
+
+    fn counts(&self) -> Counts<'_> {
+        let witnessed = settings(&self.history)
+            .filter(|(_, item)| self.active(&item.author))
+            .filter_map(|(_, item)| named(item))
+            .flatten()
+            .copied()
+            .collect();
+        Counts {
+            record: self,
+            witnessed,
+        }
+    }
+
+    fn one<'d>(
+        &self,
+        heads: &[(&Id, &'d Setting)],
+        what: &'static str,
+    ) -> Result<Option<&'d Value>, SettingConflict> {
+        let counts = self.counts();
+        settings::counted(heads, |id, s| counts.counts(id, s))
+            .map_err(|settings::Conflict| SettingConflict(what))
+    }
+
+    /// The witness a withdrawal of `target` commits with it: every current
+    /// positive change whose author is leaving or has left. That restates what an
+    /// earlier withdrawal witnessed once its own author leaves. A role is never
+    /// witnessed, since only its own Member speaks for it.
+    pub(in crate::machine) fn witnesses(
+        &self,
+        target: &super::directory::Withdrawal,
+        withdrawal: Id,
+    ) -> io::Result<Vec<Fact>> {
+        let counts = self.counts();
+        let current: Vec<Id> = settings::heads(settings(&self.history), |s| !witness(s))
             .into_iter()
-            .map(|(id, s)| (*id, s.clone()))
+            .filter(|(id, s)| {
+                !s.value.clears()
+                    && !matches!(s.value, Value::Ingress { .. })
+                    && (target.matches(&s.author)
+                        || self.removes_member(s.author.id, Some(s.author.public_key)))
+                    && counts.counts(id, s)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        current
+            .chunks(WITNESS_PART)
+            .zip(0u8..)
+            .map(|(named, part)| {
+                let value = Value::Witness {
+                    withdrawal,
+                    part,
+                    settings: named.iter().copied().collect(),
+                };
+                Ok(Fact::Setting(Box::new(Setting::issue(
+                    self,
+                    1,
+                    BTreeSet::new(),
+                    value,
+                )?)))
+            })
             .collect()
     }
 
@@ -310,7 +450,7 @@ impl LocalMachineRecord {
             .iter()
             .filter(|row| {
                 let member = Member::from(*row);
-                match one(
+                match self.one(
                     &heads(&self.history, Subject::Ingress(&member)),
                     "ingress role",
                 ) {
@@ -327,51 +467,57 @@ impl LocalMachineRecord {
     /// value only, never authority.
     #[must_use]
     pub fn cluster_name(&self) -> Option<ClusterName> {
-        let (_, latest) =
-            heads(&self.history, Subject::Name)
-                .into_iter()
-                .max_by(|(a_id, a), (b_id, b)| {
-                    (a.generation, a.author.id.as_str(), a_id).cmp(&(
-                        b.generation,
-                        b.author.id.as_str(),
-                        b_id,
-                    ))
-                })?;
+        let counts = self.counts();
+        let (_, latest) = heads(&self.history, Subject::Name)
+            .into_iter()
+            .filter(|(id, s)| counts.counts(id, s))
+            .max_by(|(a_id, a), (b_id, b)| {
+                (a.generation, a.author.id.as_str(), a_id).cmp(&(
+                    b.generation,
+                    b.author.id.as_str(),
+                    b_id,
+                ))
+            })?;
         match &latest.value {
             Value::Name(name) => Some(name.clone()),
             Value::Doors(_)
             | Value::Bucket(_)
             | Value::Certificate { .. }
-            | Value::Ingress { .. } => None,
+            | Value::Ingress { .. }
+            | Value::Witness { .. } => None,
         }
     }
 
     pub(crate) fn cluster_doors(&self) -> Result<Declared<IngressDoors>, SettingConflict> {
-        Ok(match one(&heads(&self.history, Subject::Doors), "Doors")? {
-            None => Declared::Missing,
-            Some(Value::Doors(None)) => Declared::Cleared,
-            Some(Value::Doors(Some(doors))) => Declared::Set(doors.clone()),
-            Some(
-                Value::Name(_)
-                | Value::Bucket(_)
-                | Value::Certificate { .. }
-                | Value::Ingress { .. },
-            ) => {
-                return Err(SettingConflict("Doors"));
-            }
-        })
+        Ok(
+            match self.one(&heads(&self.history, Subject::Doors), "Doors")? {
+                None => Declared::Missing,
+                Some(Value::Doors(None)) => Declared::Cleared,
+                Some(Value::Doors(Some(doors))) => Declared::Set(doors.clone()),
+                Some(
+                    Value::Name(_)
+                    | Value::Bucket(_)
+                    | Value::Certificate { .. }
+                    | Value::Ingress { .. }
+                    | Value::Witness { .. },
+                ) => {
+                    return Err(SettingConflict("Doors"));
+                }
+            },
+        )
     }
 
     /// The original customer approval of the backup destination.
     pub(crate) fn bucket_approval(&self) -> Result<Option<BucketApproval>, SettingConflict> {
-        match one(&heads(&self.history, Subject::Bucket), "backup bucket")? {
+        match self.one(&heads(&self.history, Subject::Bucket), "backup bucket")? {
             None => Ok(None),
             Some(Value::Bucket(approval)) => Ok(Some(BucketApproval::clone(approval))),
             Some(
                 Value::Name(_)
                 | Value::Doors(_)
                 | Value::Certificate { .. }
-                | Value::Ingress { .. },
+                | Value::Ingress { .. }
+                | Value::Witness { .. },
             ) => Err(SettingConflict("backup bucket")),
         }
     }
@@ -382,7 +528,7 @@ impl LocalMachineRecord {
     ) -> Result<CertificatePolicy, SettingConflict> {
         let what = "manual certificate";
         let heads = heads(&self.history, Subject::Certificate(host));
-        let state = match one(&heads, what)? {
+        let state = match self.one(&heads, what)? {
             None => Declared::Missing,
             Some(Value::Certificate {
                 fingerprint: None, ..
@@ -391,7 +537,13 @@ impl LocalMachineRecord {
                 fingerprint: Some(fingerprint),
                 ..
             }) => Declared::Set(*fingerprint),
-            Some(Value::Name(_) | Value::Doors(_) | Value::Bucket(_) | Value::Ingress { .. }) => {
+            Some(
+                Value::Name(_)
+                | Value::Doors(_)
+                | Value::Bucket(_)
+                | Value::Ingress { .. }
+                | Value::Witness { .. },
+            ) => {
                 return Err(SettingConflict(what));
             }
         };
@@ -401,5 +553,48 @@ impl LocalMachineRecord {
             binding: (!heads.is_empty())
                 .then(|| Directory::inventory(heads.iter().map(|(id, _)| *id))),
         })
+    }
+}
+
+/// Which held changes a read may use.
+struct Counts<'r> {
+    record: &'r LocalMachineRecord,
+    /// Changes an active Member's witness names.
+    witnessed: BTreeSet<Id>,
+}
+
+impl Counts<'_> {
+    /// A change counts when it only narrows, its author has not left, this
+    /// replica took it before it learned the author left, or an active Member
+    /// witnessed it. A bucket counts only while current trust approves it.
+    fn counts(&self, id: &Id, item: &Setting) -> bool {
+        let record = self.record;
+        let author = &item.author;
+        let standing = item.value.clears()
+            || !record.removes_member(author.id, Some(author.public_key))
+            || record
+                .history
+                .facts
+                .iter()
+                .position(|f| matches!(f, Fact::Deny(d) if d.matches(author)))
+                .zip(record.history.index.get(id))
+                .is_some_and(|(denied, at)| at < &denied)
+            || (self.witnessed.contains(id) && !matches!(item.value, Value::Ingress { .. }));
+        standing
+            && match &item.value {
+                Value::Bucket(approval) => bucket::verify(
+                    approval,
+                    &BucketFacts {
+                        cluster: record.membership_cluster,
+                        trusted: &record.trusted_keys(),
+                    },
+                )
+                .is_ok(),
+                Value::Name(_)
+                | Value::Doors(_)
+                | Value::Certificate { .. }
+                | Value::Ingress { .. }
+                | Value::Witness { .. } => true,
+            }
     }
 }

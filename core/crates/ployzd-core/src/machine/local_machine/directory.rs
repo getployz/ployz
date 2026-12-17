@@ -47,9 +47,23 @@ impl LocalMachine {
     pub(super) async fn withdraw(&self, target: RemovedMember) -> Result<(), Error> {
         self.owner
             .mutate(move |store| {
-                let withdrawal =
-                    Withdrawal::issue(store.record(), target).map_err(Error::JoinRecord)?;
-                store.commit_facts(vec![Fact::Deny(withdrawal)])?;
+                let record = store.record();
+                let withdrawal = Withdrawal::issue(record, target).map_err(Error::JoinRecord)?;
+                let deny = Fact::Deny(withdrawal.clone());
+                let id = deny.digest().map_err(Error::JoinRecord)?;
+                let witnesses = record
+                    .witnesses(&withdrawal, id)
+                    .map_err(Error::JoinRecord)?;
+                // The withdrawal always lands. Its witness only when it fits.
+                let mut facts = vec![deny];
+                if record
+                    .history
+                    .fits(&[facts.as_slice(), &witnesses].concat())
+                    .map_err(Error::JoinRecord)?
+                {
+                    facts.extend(witnesses);
+                }
+                store.commit_facts(facts)?;
                 Ok::<_, Error>(())
             })
             .await?
@@ -382,10 +396,12 @@ impl LocalMachineRecord {
 
     /// Judge settings against the roster this batch leaves, in any delivery
     /// order. A change whose predecessor never arrives waits for a later offer.
+    /// A departed author's change enters only as history of an accepted change
+    /// that counts, and leaves with it when that change is not accepted.
     fn accept_settings(
         &self,
         mut accepted: Vec<Fact>,
-        mut pending: Vec<Fact>,
+        pending: Vec<Fact>,
     ) -> io::Result<Vec<Fact>> {
         if pending.is_empty() {
             return Ok(accepted);
@@ -398,34 +414,57 @@ impl LocalMachineRecord {
         projected
             .apply_directory(&history)
             .map_err(io::Error::other)?;
+        let mut pending = pending
+            .into_iter()
+            .filter_map(|item| match item {
+                Fact::Setting(change) => Some(change),
+                Fact::Join(_) | Fact::Deny(_) | Fact::Dispute(_) => None,
+            })
+            .map(|change| Ok((Fact::Setting(change.clone()).digest()?, change)))
+            .collect::<io::Result<Vec<_>>>()?;
+        let vouched = projected.vouched(
+            &history,
+            pending.iter().map(|(id, change)| (id, change.as_ref())),
+        );
         let (mut count, mut bytes) = history.setting_room()?;
+        let mut taken = Vec::new();
         loop {
             let mut progressed = false;
             let mut waiting = Vec::new();
-            for item in pending {
-                let Fact::Setting(change) = &item else {
-                    continue;
-                };
-                match projected.admit_setting(change, &history) {
-                    Admission::Wait => waiting.push(item),
+            for (id, change) in pending {
+                match projected.admit_setting(&change, &history, vouched.contains(&id)) {
+                    Admission::Wait => waiting.push((id, change)),
                     Admission::Refuse => {}
                     Admission::Accept => {
-                        let size = Directory::setting_size(&item)?;
-                        if count == 0 || size > bytes {
-                            continue;
+                        let item = Fact::Setting(change.clone());
+                        if let Some(size) = Directory::setting_size(&item)? {
+                            if count == 0 || size > bytes {
+                                continue;
+                            }
+                            count -= 1;
+                            bytes -= size;
                         }
-                        count -= 1;
-                        bytes -= size;
-                        history.push(item.clone())?;
-                        accepted.push(item);
+                        history.push(item)?;
+                        taken.push((id, change));
                         progressed = true;
                     }
                 }
             }
             pending = waiting;
             if !progressed || pending.is_empty() {
-                return Ok(accepted);
+                break;
             }
         }
+        let kept = projected.vouched(
+            &history,
+            taken.iter().map(|(id, change)| (id, change.as_ref())),
+        );
+        accepted.extend(
+            taken
+                .into_iter()
+                .filter(|(id, change)| !projected.tentative(change) || kept.contains(id))
+                .map(|(_, change)| Fact::Setting(change)),
+        );
+        Ok(accepted)
     }
 }

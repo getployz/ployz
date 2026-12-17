@@ -61,6 +61,37 @@ async fn deliver(to: &LocalMachine, from: &LocalMachine, facts: Vec<Fact>) {
     .unwrap();
 }
 
+/// Withdraw `target` at `at` with no witness, as a Server before witnesses did.
+async fn withdraw_unwitnessed(at: &LocalMachine, target: &LocalMachine) {
+    let target = RemovedMember {
+        id: target.record().id(),
+        public_key: Some(target.record().private_key().public_key()),
+    };
+    at.owner()
+        .mutate(move |store| {
+            let withdrawal = Withdrawal::issue(store.record(), target).unwrap();
+            store.commit_facts(vec![Fact::Deny(withdrawal)])
+        })
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+fn denies(local: &LocalMachine) -> Vec<Fact> {
+    local
+        .record()
+        .history
+        .facts
+        .iter()
+        .filter(|f| matches!(f, Fact::Deny(_)))
+        .cloned()
+        .collect()
+}
+
+fn id(fact: &Fact) -> [u8; 32] {
+    fact.digest().unwrap()
+}
+
 fn name(text: &str) -> ClusterName {
     ClusterName::parse(text).unwrap()
 }
@@ -244,8 +275,9 @@ async fn a_removed_author_can_still_narrow_but_never_widen() {
         .unwrap();
     a.local.set_cluster_name(name("late")).await.unwrap();
     assert!(pull(&b, &a, None).await.unwrap());
-    forget(&b.local, a.local.record().id()).await;
-    // C learns the removal and A's late changes in one batch from B.
+    withdraw_unwitnessed(&b.local, &a.local).await;
+    // C learns the removal and A's late changes in one batch from B. No
+    // active Member witnessed them, so the widening and the name stay out.
     assert!(pull(&c, &b, None).await.unwrap());
     let record = c.local.record();
     assert!(record.removes_member(a.local.record().id(), None));
@@ -360,6 +392,219 @@ async fn certificate_holders_follow_each_servers_own_signed_role_not_its_profile
     assert!(!a.local.record().certificate_holders().contains(&b_id));
     assert!(pull(&a, &b, None).await.unwrap());
     assert!(a.local.record().certificate_holders().contains(&b_id));
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_witnessed_removal_carries_settings_to_lagging_and_new_servers() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    let first = bucket(&a.local, 1, "backups");
+    a.local.publish_bucket(first.clone()).await.unwrap();
+    a.local
+        .set_cluster_doors(Some(IngressDoors::public()))
+        .await
+        .unwrap();
+    assert!(pull(&c, &a, None).await.unwrap());
+    a.local
+        .set_cluster_doors(Some(IngressDoors::both()))
+        .await
+        .unwrap();
+    a.local.set_cluster_name(name("late")).await.unwrap();
+    assert!(pull(&b, &a, None).await.unwrap());
+    let a_id = a.local.record().id();
+    forget(&b.local, a_id).await;
+    // C held only A's first Doors. B's witness brings the rest.
+    assert!(pull(&c, &b, None).await.unwrap());
+    let d = attached(enroll(&b.local, &_dir.path().join("d"), 4).await).await;
+    assert!(pull(&d, &b, None).await.unwrap());
+    for site in [&b, &c, &d] {
+        let record = site.local.record();
+        assert!(record.removes_member(a_id, None));
+        assert_eq!(
+            record.cluster_doors(),
+            Ok(Declared::Set(IngressDoors::both()))
+        );
+        assert_eq!(record.cluster_name(), Some(name("late")));
+        assert_eq!(record.bucket_approval(), Ok(Some(first.clone())));
+    }
+    // A change signed after the withdrawal is refused, and so is A's own witness.
+    let held = d.local.record();
+    let both = changes(&d.local)
+        .into_iter()
+        .find(|f| matches!(f, Fact::Setting(s) if s.value == Value::Doors(Some(IngressDoors::both()))))
+        .unwrap();
+    let forged = Setting::issue(
+        &a.local.record(),
+        3,
+        BTreeSet::from([id(&both)]),
+        Value::Doors(Some(IngressDoors::public())),
+    )
+    .unwrap();
+    let late = Setting::issue(
+        &a.local.record(),
+        1,
+        BTreeSet::new(),
+        Value::Witness {
+            withdrawal: id(&denies(&b.local).pop().unwrap()),
+            part: 1,
+            settings: BTreeSet::from([id(&both)]),
+        },
+    )
+    .unwrap();
+    let mut replay = changes(&b.local);
+    replay.extend([
+        Fact::Setting(Box::new(forged)),
+        Fact::Setting(Box::new(late)),
+    ]);
+    deliver(&d.local, &b.local, replay).await;
+    assert_eq!(d.local.record().history.digest(), held.history.digest());
+    // B's next write names A's change, so it reaches every Server.
+    assert!(
+        b.local
+            .set_cluster_doors(Some(IngressDoors::closed()))
+            .await
+            .unwrap()
+    );
+    assert!(pull(&c, &b, None).await.unwrap());
+    assert!(pull(&d, &b, None).await.unwrap());
+    for site in [&c, &d] {
+        assert_eq!(
+            site.local.record().cluster_doors(),
+            Ok(Declared::Set(IngressDoors::closed()))
+        );
+    }
+    for site in [a, b, c, d] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_departed_authors_change_without_a_counted_successor_never_becomes_current() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    a.local
+        .set_cluster_doors(Some(IngressDoors::public()))
+        .await
+        .unwrap();
+    a.local
+        .set_cluster_doors(Some(IngressDoors::both()))
+        .await
+        .unwrap();
+    assert!(pull(&b, &a, None).await.unwrap());
+    let [public, both] = <[Fact; 2]>::try_from(changes(&a.local)).unwrap();
+    forget(&b.local, a.local.record().id()).await;
+    deliver(&c.local, &b.local, denies(&b.local)).await;
+    // A successor that is itself refused cannot leave its predecessor behind.
+    let refused = Setting::issue(
+        &b.local.record(),
+        5,
+        BTreeSet::from([id(&public)]),
+        Value::Doors(Some(IngressDoors::closed())),
+    )
+    .unwrap();
+    let before = c.local.record().history.digest();
+    deliver(
+        &c.local,
+        &b.local,
+        vec![public.clone(), Fact::Setting(Box::new(refused))],
+    )
+    .await;
+    // Nor does the witnessed successor's absence, or the witness's absence.
+    deliver(&c.local, &b.local, vec![public.clone()]).await;
+    deliver(&c.local, &b.local, vec![public, both]).await;
+    assert_eq!(c.local.record().history.digest(), before);
+    assert_eq!(c.local.record().cluster_doors(), Ok(Declared::Missing));
+    assert!(pull(&c, &b, None).await.unwrap());
+    assert_eq!(
+        c.local.record().cluster_doors(),
+        Ok(Declared::Set(IngressDoors::both()))
+    );
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_delayed_clear_beats_a_witness_that_changes_no_revision() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    let fingerprint = CertificateFingerprint([6; 32]);
+    a.local
+        .set_certificate_policy(host(), Some(fingerprint))
+        .await
+        .unwrap();
+    assert!(pull(&b, &a, None).await.unwrap());
+    a.local.set_certificate_policy(host(), None).await.unwrap();
+    let clear = changes(&a.local).pop().unwrap();
+    forget(&b.local, a.local.record().id()).await;
+    assert!(pull(&c, &b, None).await.unwrap());
+    let carried = policy(&c.local);
+    assert_eq!(policy(&b.local), carried);
+    assert_eq!(
+        (&carried.state, carried.revision),
+        (&Declared::Set(fingerprint), 1)
+    );
+    deliver(&c.local, &b.local, vec![clear]).await;
+    let cleared = policy(&c.local);
+    assert_eq!((&cleared.state, cleared.revision), (&Declared::Cleared, 2));
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_second_removal_restates_what_the_first_witnessed() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    a.local
+        .set_cluster_doors(Some(IngressDoors::public()))
+        .await
+        .unwrap();
+    assert!(pull(&b, &a, None).await.unwrap());
+    forget(&b.local, a.local.record().id()).await;
+    assert!(pull(&c, &b, None).await.unwrap());
+    forget(&c.local, b.local.record().id()).await;
+    let d = attached(enroll(&c.local, &_dir.path().join("d"), 4).await).await;
+    assert!(pull(&d, &c, None).await.unwrap());
+    for site in [&c, &d] {
+        assert_eq!(
+            site.local.record().cluster_doors(),
+            Ok(Declared::Set(IngressDoors::public()))
+        );
+    }
+    for site in [a, b, c, d] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_witness_whose_signer_leaves_unrestated_fails_closed_until_set_again() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    a.local
+        .set_cluster_doors(Some(IngressDoors::public()))
+        .await
+        .unwrap();
+    assert!(pull(&b, &a, None).await.unwrap());
+    forget(&b.local, a.local.record().id()).await;
+    assert!(pull(&c, &b, None).await.unwrap());
+    assert_eq!(
+        c.local.record().cluster_doors(),
+        Ok(Declared::Set(IngressDoors::public()))
+    );
+    withdraw_unwitnessed(&c.local, &b.local).await;
+    assert_eq!(
+        c.local.record().cluster_doors(),
+        Err(SettingConflict("Doors"))
+    );
+    assert!(
+        c.local
+            .set_cluster_doors(Some(IngressDoors::public()))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        c.local.record().cluster_doors(),
+        Ok(Declared::Set(IngressDoors::public()))
+    );
     for site in [a, b, c] {
         site.router.shutdown().await.unwrap();
     }

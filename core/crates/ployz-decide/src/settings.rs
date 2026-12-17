@@ -50,6 +50,21 @@ pub fn heads<'a, C: Change + 'a>(
 /// # Errors
 /// [`Conflict`] when two heads hold different values.
 pub fn settled<'a, C: Change>(heads: &[(&C::Id, &'a C)]) -> Result<Option<&'a C::Value>, Conflict> {
+    counted(heads, |_, _| true)
+}
+
+/// [`settled`] over heads that must all count. A head that no longer counts fails closed
+/// until a write names it, so neither it nor what it replaced is read.
+///
+/// # Errors
+/// [`Conflict`] when a head does not count or two heads hold different values.
+pub fn counted<'a, C: Change>(
+    heads: &[(&C::Id, &'a C)],
+    counts: impl Fn(&C::Id, &C) -> bool,
+) -> Result<Option<&'a C::Value>, Conflict> {
+    if heads.iter().any(|(id, change)| !counts(id, change)) {
+        return Err(Conflict);
+    }
     let mut values = heads.iter().map(|(_, change)| change.value());
     let first = values.next();
     if values.any(|value| Some(value) != first) {
@@ -58,8 +73,26 @@ pub fn settled<'a, C: Change>(heads: &[(&C::Id, &'a C)]) -> Result<Option<&'a C:
     Ok(first)
 }
 
+/// Every change the roots name, directly or through changes `known` holds, and the roots.
+pub fn vouched<'a, C: Change + 'a>(
+    roots: impl IntoIterator<Item = &'a C::Id>,
+    known: impl Fn(&C::Id) -> Option<&'a C>,
+) -> BTreeSet<C::Id> {
+    let mut found = BTreeSet::new();
+    let mut next: Vec<&C::Id> = roots.into_iter().collect();
+    while let Some(id) = next.pop() {
+        if found.insert(id.clone())
+            && let Some(change) = known(id)
+        {
+            next.extend(change.after());
+        }
+    }
+    found
+}
+
 /// Whether a replica takes a change it does not hold yet. `active` is whether the roster
-/// the offer leaves counts the author, `departed` whether a held withdrawal names the
+/// the offer leaves counts the author, or an accepted change that counts names this one
+/// through [`vouched`], `departed` whether a held withdrawal names the
 /// author's exact binding, and `priors` the replica's copy of each change in `after`.
 pub fn admit<'a, C: Change + 'a>(
     item: &C,
@@ -91,8 +124,18 @@ pub fn admit<'a, C: Change + 'a>(
 /// The generation and `after` of a write of `value` over `heads`, or `None` when the one
 /// head already holds it and the write would change nothing.
 pub fn next<C: Change>(heads: &[(&C::Id, &C)], value: &C::Value) -> Option<(u64, BTreeSet<C::Id>)> {
-    if let [(_, only)] = heads
+    next_counted(heads, value, |_, _| true)
+}
+
+/// [`next`] that restates `value` over a head that no longer counts.
+pub fn next_counted<C: Change>(
+    heads: &[(&C::Id, &C)],
+    value: &C::Value,
+    counts: impl Fn(&C::Id, &C) -> bool,
+) -> Option<(u64, BTreeSet<C::Id>)> {
+    if let [(id, only)] = heads
         && only.value() == value
+        && counts(id, only)
     {
         return None;
     }

@@ -892,21 +892,16 @@ impl LocalMachineStore {
         if record.phase() != LocalMachinePhase::Participating || record.assignments().is_empty() {
             return Err(StoreError::NotParticipating);
         }
-        let heads = record.setting_heads(&value);
-        if let [(_, only)] = heads.as_slice()
-            && only.value == value
-        {
+        let Some((generation, after)) = record.setting_next(&value) else {
             return Ok(false);
-        }
-        let generation = heads.iter().map(|(_, s)| s.generation).max().unwrap_or(0) + 1;
-        let after = heads.into_iter().map(|(id, _)| id).collect();
+        };
         let item = Setting::issue(record, generation, after, value)?;
-        if record.admit_setting(&item, &record.history) != Admission::Accept {
+        if record.admit_setting(&item, &record.history, false) != Admission::Accept {
             return Err(StoreError::NotParticipating);
         }
         let item = Fact::Setting(Box::new(item));
         let (count, bytes) = record.history.setting_room()?;
-        if count == 0 || Directory::setting_size(&item)? > bytes {
+        if count == 0 || Directory::setting_size(&item)?.is_some_and(|size| size > bytes) {
             return Err(io::Error::other("the Cluster's settings history is full").into());
         }
         self.commit_facts(vec![item])?;
