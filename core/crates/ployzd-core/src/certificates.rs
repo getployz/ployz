@@ -1,5 +1,6 @@
 //! Certificate renewal timing and hostname checks.
 
+pub(crate) mod issuer;
 pub(crate) mod material;
 
 use futures_util::future::join_all;
