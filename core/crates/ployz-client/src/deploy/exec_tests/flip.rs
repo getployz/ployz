@@ -2205,7 +2205,7 @@ pub(super) fn left_running(copy: &ContainerId, machine: &str, reason: &str) -> S
 }
 
 #[test]
-fn an_old_copy_a_move_handed_on_that_cant_come_back_names_start_anyway() {
+fn an_old_copy_a_move_handed_on_that_cant_come_back_names_the_server_to_wait_for() {
     use super::super::report::{Left, Report};
     let (from, to) = (machine('1'), machine('2'));
     let names = BTreeMap::from([
@@ -2234,7 +2234,7 @@ fn an_old_copy_a_move_handed_on_that_cant_come_back_names_start_anyway() {
     };
 
     leave();
-    report.moved((from, api()), to, "db-data".to_owned());
+    report.moved((from, api()), to);
     leave();
 
     let mut warnings = Vec::new();
@@ -2255,7 +2255,7 @@ fn an_old_copy_a_move_handed_on_that_cant_come_back_names_start_anyway() {
                 &old,
                 "machine-1",
                 &format!(
-                    "the Deploy failed, and it could not go back In: {refused}. Deploy again once machine-2 answers, or start api on machine-1 by running ployz volume start-anyway db-data --on machine-1 in this deploy's Project and Environment"
+                    "the Deploy failed, and it could not go back In: {refused}. Deploy again once machine-2 answers"
                 ),
             ),
         ]

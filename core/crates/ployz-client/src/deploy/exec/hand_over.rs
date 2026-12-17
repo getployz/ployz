@@ -345,7 +345,6 @@ pub(super) async fn replace<C: MachineOperations>(
                             QualifiedService::new(shared.plan.namespace.clone(), service.clone()),
                         ),
                         to,
-                        shared.volume_name(&hand_over.new_volume).to_owned(),
                     );
                     let mirror_on = keep_mirror(client, operation, hand_over, shared).await;
                     progress.warn(DeployWarning::Moved {
@@ -423,8 +422,7 @@ pub(super) async fn replace<C: MachineOperations>(
                         &service,
                         if silent && !passed_back {
                             format!(
-                                "{service} is stopped on {from_name}: {to_name} stopped answering during the move, so Ployz can't tell if {service} is there. Deploy again once {to_name} answers, or start {service} on {from_name} by running ployz volume start-anyway {} --on {from_name} in this deploy's Project and Environment.",
-                                shared.volume_name(&hand_over.new_volume)
+                                "{service} is stopped on {from_name}: {to_name} stopped answering during the move, so Ployz can't tell if {service} is there. Deploy again once {to_name} answers."
                             )
                         } else {
                             format!(

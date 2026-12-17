@@ -1,18 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use futures_util::{StreamExt as _, stream};
 use ployz_core::{
-    BatonAsk, BatonHandRequest, CopyMove, DeployIntent, DeployWarning, DockerVolumeName, MachineId,
+    BatonAsk, BatonHandRequest, DeployIntent, DeployWarning, DockerVolumeName, MachineId,
     MachineObservation, MachineTarget, Namespace, OldWriter, OperationId, RpcError, RpcErrorCode,
-    SealingPublicKey, ServiceName, SlotId, SnapshotGuid, VolumeBirth, VolumeOrigin,
-    authority::{
-        ConfirmationStep, ConfirmationTerms, ConfirmedMirror, ConfirmedVolume, RetireStep,
-        RetireTerms, Signed, SkippedHolder, StepDigest, Timestamp,
-    },
-    baton::{
-        BatonHanded, BatonStatus, BatonStatusRequest, ListSnapshotsRequest, Number, Record,
-        ServiceBirth,
-    },
+    SealingPublicKey, ServiceName, SlotId, SnapshotGuid, VolumeOrigin,
+    authority::{RetireStep, RetireTerms, Signed, SkippedHolder, StepDigest, Timestamp},
+    baton::{BatonHanded, BatonStatus, BatonStatusRequest, Number, Record, ServiceBirth},
     op,
 };
 use serde::{Deserialize, Serialize};
@@ -21,37 +14,27 @@ use ts_rs::TS;
 use crate::cluster::{Call, Deadline};
 use crate::connect::{Client, TARGET_RPC_TIMEOUT};
 
-const ASKED_AT_ONCE: usize = 8;
-
-/// A Server whose Mirror of a Volume could start its Service, and what a confirmation
-/// names for it: the Service birth, and the Server the Mirror copies with the last Baton
-/// number its pull saw there, as that Server MACed them.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+/// A Server's Mirror of a Volume whose Service it doesn't hold: the Service birth, and
+/// the Server the Mirror copies with the last Baton number its pull saw there, as that
+/// Server MACed them.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct FailoverChoice {
     pub server: MachineId,
     pub server_name: String,
     /// The Volume the Mirror copies.
     pub volume: DockerVolumeName,
     pub slot: SlotId,
-    /// The newest whole point the Mirror holds, which the Service starts from.
+    /// The newest whole point the Mirror holds.
     pub point: SnapshotGuid,
-    /// When it was taken: writes after it may be lost.
+    /// When it was taken.
     pub taken_at: Timestamp,
     pub birth: ServiceBirth,
     pub skipped: SkippedHolder,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(optional, as = "Option<Vec<SkippedHolder>>")]
     pub before: Vec<SkippedHolder>,
     /// Why this Mirror's Server can't take over yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
     pub blocked: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
-pub struct ConfirmedStart {
-    #[ts(type = "number")]
-    pub number: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
@@ -80,29 +63,6 @@ pub fn blocked(
                 choice.server_name
             )
         })
-}
-
-pub async fn choices(
-    client: &mut Client,
-    volume: &DockerVolumeName,
-) -> Result<Vec<FailoverChoice>, RpcError> {
-    let machines = client.machines().await.map_err(RpcError::from)?;
-    let client = &*client;
-    let mut found: Vec<FailoverChoice> = stream::iter(machines)
-        .map(|observed| {
-            offered(
-                client,
-                observed.machine.id,
-                observed.machine.name.to_string(),
-                volume,
-            )
-        })
-        .buffer_unordered(ASKED_AT_ONCE)
-        .filter_map(std::future::ready)
-        .collect()
-        .await;
-    found.sort_by_key(|choice| std::cmp::Reverse(choice.taken_at));
-    Ok(found)
 }
 
 pub async fn offered(
@@ -167,57 +127,6 @@ pub async fn offered(
     Some(choice)
 }
 
-pub async fn confirm(
-    client: &Client,
-    step: Signed<ConfirmationStep>,
-) -> Result<ConfirmedStart, RpcError> {
-    let target = step
-        .open()
-        .map_err(|refusal| RpcError::invalid_argument(refusal.to_string()))?
-        .target;
-    match hand(
-        client,
-        target,
-        BatonAsk::Confirm {
-            step: Box::new(step),
-        },
-    )
-    .await?
-    {
-        BatonHanded::Taken { number } => Ok(ConfirmedStart { number: number.0 }),
-        BatonHanded::Passed { .. }
-        | BatonHanded::Retired { .. }
-        | BatonHanded::Rechecked { .. } => Err(RpcError::internal(
-            "the target answered a confirmation with a pass",
-        )),
-    }
-}
-
-pub fn one_governed_volume(
-    listed: &[ployz_store::VolumeListing],
-    service: &ServiceName,
-) -> Result<(), RpcError> {
-    let governed = listed
-        .iter()
-        .filter(|listing| {
-            matches!(
-                listing.volume.storage,
-                ployz_core::config::VolumeKind::Provisioned { .. }
-            ) && !listing.volume.shared_writes
-                && listing.mounts.iter().any(|mount| mount.service == *service)
-        })
-        .count();
-    if governed > 1 {
-        return Err(RpcError::new(
-            RpcErrorCode::Conflict,
-            format!(
-                "{service} mounts more than one volume, and it starts somewhere else only with one. Nothing changed."
-            ),
-        ));
-    }
-    Ok(())
-}
-
 pub fn mounting<'a>(
     volume: &'a ployz_store::VolumeName,
     listed: &'a [ployz_store::VolumeListing],
@@ -236,363 +145,7 @@ pub fn mounting<'a>(
         .map(|mount| &mount.service)
 }
 
-#[must_use]
-pub fn restored_as<'a>(
-    listed: &'a [ployz_store::VolumeListing],
-    into: &DockerVolumeName,
-) -> Option<&'a ployz_store::VolumeName> {
-    listed
-        .iter()
-        .find(|listing| {
-            listing
-                .restore
-                .as_ref()
-                .is_some_and(|restore| restore.into.as_ref() == Some(into))
-        })
-        .map(|listing| &listing.volume.name)
-}
-
-#[must_use]
-pub fn staged_elsewhere<'a>(
-    listed: &'a [ployz_store::VolumeListing],
-    volume: &ployz_store::VolumeName,
-    service: &ServiceName,
-    at: u64,
-) -> Option<&'a ployz_store::VolumeName> {
-    listed
-        .iter()
-        .find(|listing| {
-            listing.restore.as_ref().is_some_and(|restore| {
-                restore.state == ployz_store::RestoreState::Pending
-                    && !restore.moved
-                    && restore.from.as_ref() == Some(volume)
-                    && restore.at != at
-            }) && listing.mounts.iter().any(|mount| mount.service == *service)
-        })
-        .map(|listing| &listing.volume.name)
-}
-
 const TERMS_WINDOW_MILLIS: u64 = 10 * 60 * 1000;
-
-pub async fn failover_terms(
-    client: &Client,
-    choice: &FailoverChoice,
-    service: ServiceName,
-    (into, birth): (&DockerVolumeName, &VolumeBirth),
-    moves: &[CopyMove],
-) -> Result<ConfirmationTerms, RpcError> {
-    let cluster = cluster_key(client, choice.server, &choice.server_name).await?;
-    let origin =
-        VolumeOrigin::of(birth).map_err(|error| RpcError::invalid_argument(error.to_string()))?;
-    let handing_to = handing_to(choice, &service, moves);
-    terms(
-        cluster,
-        TermsOf {
-            service,
-            birth: choice.birth.clone(),
-            skipped: choice.skipped.clone(),
-            before: choice.before.clone(),
-            handing_to,
-            target: choice.server,
-            volumes: vec![ConfirmedVolume {
-                name: into.clone(),
-                origin,
-                point: choice.point,
-                taken_at: choice.taken_at,
-                mirror: Some(ConfirmedMirror {
-                    of: choice.volume.clone(),
-                    slot: choice.slot,
-                }),
-            }],
-        },
-    )
-}
-
-#[must_use]
-pub fn handing_to(
-    choice: &FailoverChoice,
-    service: &ServiceName,
-    moves: &[CopyMove],
-) -> Option<SkippedHolder> {
-    moves
-        .iter()
-        .find(|moving| {
-            moving.service == *service
-                && moving.from == choice.skipped.machine
-                && moving.to != choice.server
-        })
-        .map(|moving| SkippedHolder {
-            machine: moving.to,
-            number: choice.skipped.number.saturating_add(1),
-        })
-}
-
-pub async fn start_anyway_terms(
-    client: &Client,
-    server: MachineId,
-    volumes: &[DockerVolumeName],
-) -> Result<ConfirmationTerms, RpcError> {
-    let target = MachineTarget::from(&server);
-    let ask = || {
-        Call::once()
-            .to(&target)
-            .within(Deadline::Target(TARGET_RPC_TIMEOUT))
-    };
-    let status = client
-        .call_shared::<op::BatonStatus>(BatonStatusRequest::default(), ask())
-        .await
-        .map_err(crate::connect::rpc_error)?;
-    let mut listed = Vec::with_capacity(volumes.len());
-    let mut origins = Vec::with_capacity(volumes.len());
-    for volume in volumes {
-        let mut points: Vec<(SnapshotGuid, i64)> = client
-            .call_shared::<op::ListSnapshots>(
-                ListSnapshotsRequest {
-                    name: volume.clone(),
-                },
-                ask(),
-            )
-            .await
-            .map_err(crate::connect::rpc_error)?
-            .snapshots
-            .into_iter()
-            .map(|listed| (listed.guid, listed.created_unix_seconds))
-            .collect();
-        let inspected = client
-            .call_shared::<op::InspectVolumeCopy>(
-                ployz_core::InspectVolumeCopyRequest {
-                    name: volume.clone(),
-                    prove: false,
-                },
-                ask(),
-            )
-            .await
-            .map_err(crate::connect::rpc_error)?;
-        if let Some(ployz_core::VolumeCopy::Root { origin, newest, .. }) = inspected.copy {
-            if let Some(newest) = newest {
-                points.push((newest.guid, newest.created_unix_seconds));
-            }
-            if let Some(origin) = origin {
-                origins.push((origin, volume));
-            }
-        }
-        listed.push((volume, points));
-    }
-    let not_handed = || {
-        RpcError::new(
-            RpcErrorCode::Conflict,
-            "This Server didn't hand a Service on these volumes to another Server, so there is nothing to start anyway.",
-        )
-    };
-    let handed = status.batons.iter().find_map(|kept| {
-        let Record::Passed(passed) = &kept.record else {
-            return None;
-        };
-        let successor = passed.successor?;
-        let confirmed = given_on(passed, &listed)?;
-        Some((kept.birth.clone(), passed.clone(), successor, confirmed))
-    });
-    let Some((birth, passed, successor, confirmed)) = handed else {
-        let requested: BTreeSet<VolumeOrigin> = origins.iter().map(|(origin, _)| *origin).collect();
-        let retired_records: Vec<_> = status
-            .batons
-            .into_iter()
-            .filter_map(|kept| match kept.record {
-                Record::Passed(passed) if passed.successor.is_none() && !passed.gave.is_empty() => {
-                    Some((kept.birth, passed))
-                }
-                Record::Held(_) | Record::Passing(_) | Record::Passed(_) => None,
-            })
-            .collect();
-        let (birth, retired) = retired_records
-            .iter()
-            .find(|(_, passed)| passed.gave.iter().copied().collect::<BTreeSet<_>>() == requested)
-            .or_else(|| retired_records.first())
-            .cloned()
-            .ok_or_else(not_handed)?;
-        let (holder, failover) = retired_failover(client, server, &birth)
-            .await?
-            .ok_or_else(|| {
-                RpcError::new(
-                    RpcErrorCode::Conflict,
-                    "This Server's copy was retired, and the failover that went past it isn't. Retire the failover first, then start anyway again.",
-                )
-            })?;
-        let confirmed = retired_on(&retired, &listed, &origins).ok_or_else(|| {
-            RpcError::new(
-                RpcErrorCode::Conflict,
-                "This Server has no snapshot of these volumes to start from. Take one, then start anyway again.",
-            )
-        })?;
-        let service = retired.service.clone().ok_or_else(not_handed)?;
-        let cluster = cluster_key(client, server, "This Server").await?;
-        return terms(
-            cluster,
-            TermsOf {
-                service: service.name,
-                birth,
-                skipped: SkippedHolder {
-                    machine: holder,
-                    number: failover.number.0,
-                },
-                before: failover
-                    .skipped
-                    .iter()
-                    .map(|skipped| SkippedHolder {
-                        machine: skipped.machine,
-                        number: skipped.number.0,
-                    })
-                    .collect(),
-                handing_to: None,
-                target: server,
-                volumes: confirmed,
-            },
-        );
-    };
-    let service = passed.service.clone().ok_or_else(not_handed)?;
-    let cluster = cluster_key(client, server, "This Server").await?;
-    terms(
-        cluster,
-        TermsOf {
-            service: service.name,
-            birth,
-            skipped: SkippedHolder {
-                machine: successor,
-                number: passed.number.next().0,
-            },
-            before: passed
-                .skipped
-                .iter()
-                .map(|skipped| SkippedHolder {
-                    machine: skipped.machine,
-                    number: skipped.number.0,
-                })
-                .collect(),
-            handing_to: None,
-            target: server,
-            volumes: confirmed,
-        },
-    )
-}
-
-async fn retired_failover(
-    client: &Client,
-    server: MachineId,
-    birth: &ServiceBirth,
-) -> Result<
-    Option<(
-        MachineId,
-        ployz_core::baton::Passed<ployz_core::baton::MachineIds>,
-    )>,
-    RpcError,
-> {
-    let machines = client.clone().machines().await.map_err(RpcError::from)?;
-    let statuses = futures_util::future::join_all(
-        machines
-            .iter()
-            .map(|observed| observed.machine.id)
-            .filter(|id| *id != server)
-            .map(|id| async move {
-                let status = client
-                    .call_shared::<op::BatonStatus>(
-                        BatonStatusRequest::default(),
-                        Call::once()
-                            .to(&MachineTarget::from(&id))
-                            .within(Deadline::Target(OLD_COPY_READ)),
-                    )
-                    .await
-                    .ok();
-                (id, status)
-            }),
-    )
-    .await;
-    Ok(statuses.into_iter().find_map(|(id, status)| {
-        status?
-            .batons
-            .into_iter()
-            .find_map(|kept| match kept.record {
-                Record::Passed(passed)
-                    if kept.birth == *birth
-                        && passed.successor.is_none()
-                        && passed.branch.is_some()
-                        && passed.never_started
-                        && ployz_decide::baton::last_writer(&passed.skipped, &server) =>
-                {
-                    Some((id, passed))
-                }
-                Record::Held(_) | Record::Passing(_) | Record::Passed(_) => None,
-            })
-    }))
-}
-
-fn retired_on(
-    retired: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>,
-    listed: &[(&DockerVolumeName, Vec<(SnapshotGuid, i64)>)],
-    origins: &[(ployz_core::VolumeOrigin, &DockerVolumeName)],
-) -> Option<Vec<ConfirmedVolume>> {
-    if retired.gave.len() != listed.len() {
-        return None;
-    }
-    retired
-        .gave
-        .iter()
-        .map(|origin| {
-            let name = origins
-                .iter()
-                .find_map(|(held, name)| (held == origin).then_some(*name))?;
-            let (point, created) = listed
-                .iter()
-                .find(|(listed, _)| *listed == name)?
-                .1
-                .iter()
-                .max_by_key(|(_, created)| *created)
-                .copied()?;
-            Some(ConfirmedVolume {
-                name: name.clone(),
-                origin: *origin,
-                point,
-                taken_at: Timestamp::from_millis(
-                    u64::try_from(created).unwrap_or(0).saturating_mul(1000),
-                )
-                .ok()?,
-                mirror: None,
-            })
-        })
-        .collect()
-}
-
-fn given_on(
-    passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>,
-    listed: &[(&DockerVolumeName, Vec<(SnapshotGuid, i64)>)],
-) -> Option<Vec<ConfirmedVolume>> {
-    if passed.gave.len() != listed.len() || passed.volumes.len() != listed.len() {
-        return None;
-    }
-    passed
-        .gave
-        .iter()
-        .zip(&passed.volumes)
-        .map(|(origin, given)| {
-            let point = given.point?;
-            let (name, created) = listed.iter().find_map(|(name, points)| {
-                points
-                    .iter()
-                    .find(|(guid, _)| *guid == point)
-                    .map(|(_, created)| (*name, *created))
-            })?;
-            Some(ConfirmedVolume {
-                name: name.clone(),
-                origin: *origin,
-                point,
-                taken_at: Timestamp::from_millis(
-                    u64::try_from(created).unwrap_or(0).saturating_mul(1000),
-                )
-                .ok()?,
-                mirror: None,
-            })
-        })
-        .collect()
-}
 
 pub async fn retire_terms(
     client: &Client,
@@ -616,53 +169,6 @@ pub async fn retire_terms(
         issued_at,
         expires_at: issued_at.plus(TERMS_WINDOW_MILLIS),
     })
-}
-
-struct TermsOf {
-    service: ServiceName,
-    birth: ServiceBirth,
-    skipped: SkippedHolder,
-    before: Vec<SkippedHolder>,
-    handing_to: Option<SkippedHolder>,
-    target: MachineId,
-    volumes: Vec<ConfirmedVolume>,
-}
-
-fn terms(cluster: SealingPublicKey, of: TermsOf) -> Result<ConfirmationTerms, RpcError> {
-    let issued_at = Timestamp::now();
-    Ok(ConfirmationTerms {
-        cluster,
-        namespace: of.birth.namespace.clone(),
-        service: of.service,
-        birth: of.birth,
-        skipped: of.skipped,
-        before: of.before,
-        handing_to: of.handing_to,
-        target: of.target,
-        volumes: of.volumes,
-        operation: OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
-            .map_err(|error| RpcError::internal(error.to_string()))?,
-        issued_at,
-        expires_at: issued_at.plus(TERMS_WINDOW_MILLIS),
-    })
-}
-
-pub async fn cluster_of(
-    client: &Client,
-    machines: &[ployz_core::MachineObservation],
-) -> Result<SealingPublicKey, RpcError> {
-    stream::iter(machines)
-        .map(|observed| cluster_key(client, observed.machine.id, observed.machine.name.as_str()))
-        .buffer_unordered(ASKED_AT_ONCE)
-        .filter_map(|key| std::future::ready(key.ok()))
-        .next()
-        .await
-        .ok_or_else(|| {
-            RpcError::new(
-                RpcErrorCode::Unavailable,
-                "No Server of this Cluster answered, so nothing was sent.",
-            )
-        })
 }
 
 async fn cluster_key(
@@ -797,7 +303,7 @@ pub fn keep_old_writer(failover: &UnstartedFailover<'_>) -> String {
     let (service, on, writer) = (failover.service, failover.on, &failover.writer.on);
     if failover.writer.retired {
         format!(
-            "{service}'s failover to {on} never started, and its copy on {writer} was retired. Retire the failover on {on}, then start {service} on {writer} with ployz volume start-anyway."
+            "{service}'s failover to {on} never started, and its copy on {writer} was retired, so this version can't start {service} on {writer} again. Retire the failover on {on} so it never starts."
         )
     } else if failover.writer.running {
         format!(

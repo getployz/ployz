@@ -163,11 +163,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::authority::RetireTerms>();
     declarations.add::<ployz_core::authority::RetireDraft>();
     declarations.add::<ployz_core::baton::ServiceBirth>();
-    declarations.add::<crate::failover::FailoverChoice>();
-    declarations.add::<crate::failover::ConfirmedStart>();
     declarations.add::<crate::failover::Retired>();
-    declarations.add::<crate::sdk::FailoverTermsQuery>();
-    declarations.add::<crate::sdk::StartAnywayQuery>();
     declarations.add::<ployz_core::authority::MirrorStopStep>();
     declarations.add::<ployz_core::authority::MirrorStopTerms>();
     declarations.add::<ployz_core::authority::MirrorStopDraft>();
