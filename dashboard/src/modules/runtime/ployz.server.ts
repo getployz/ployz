@@ -187,7 +187,7 @@ export interface PloyzSession {
   readonly emptyTrash: (machine: MachineTarget, approval: Signed) => Effect.Effect<TrashEmptied, PloyzSdkError>;
   /** Remove Docker Volumes on target Machines (moves plugin-managed roots into Trash when not in use). */
   readonly removeVolumes: (request: RemoveVolumesRequest) => Effect.Effect<VolumeRemoval[], PloyzSdkError>;
-  /** Bring every Machine of the Cluster to hold its Sealing Key, generating one only on `generator`. */
+  /** Carry the Cluster’s existing Sealing Key to Members that lack it. */
   readonly backfillSealingKey: (request: BackfillSealingKeyRequest) => Effect.Effect<BackfillSealingKeyReport, PloyzSdkError>;
   readonly wrapRecoveryCopy: (
     machine: MachineTarget,
