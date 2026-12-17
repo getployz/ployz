@@ -456,8 +456,8 @@ gone.
 2. Run the line on the server and paste the token when it asks. See
    [Add a server](../servers/add-a-server.md).
 
-To take Ployz off the server instead, run `sudo ployz-uninstall`. It removes what's left of the
-Fleet Token install too.
+To take Ployz off the server instead, run the 0.x installation's `sudo ployz-uninstall`.
+The private 1.0 preview doesn't support Fleet Token installs or clean up their files.
 
 ## Another program holds UDP port 51820
 

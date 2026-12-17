@@ -96,7 +96,7 @@ This needs Docker's default iptables firewall. With `"firewall-backend": "nftabl
 
 Run the same Ployz release on every server in a cluster. A server still on an older release can
 drop traffic from containers on newer servers until you upgrade it.
-After upgrading from 0.4.0-beta.5 or earlier, run the
+On the 0.4 release line only, after upgrading from 0.4.0-beta.5 or earlier, run the
 [one-time cleanup](../servers/manage-servers.md#upgrading-a-server-from-040-beta5-or-earlier)
 on each server.
 
@@ -252,19 +252,25 @@ and running `off` again finishes the removal.
   [healthcheck](settings.md#healthcheck) if it has one. One that passed stays even if its check
   fails later, and its service card shows an amber **⚠**. While no replica is ready, the name
   doesn't resolve. Check that service's **Logs**.
-- **A name that ran signed stays signed.** Once a service runs from a deploy an
+- **In the private 1.0 preview, every service needs a signature from its first deploy.**
+  Private DNS lists only replicas from an approved deployment. Use a
+  [passkey](../deploy/deployments.md#deploy-from-the-dashboard), an
+  [approved device](../deploy/deployments.md#deploy-from-an-approved-device) or an
+  [approved deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push).
+  Connecting over SSH or running the CLI on the server doesn't sign a deployment.
+- **On 0.4, a name that ran signed stays signed.** Once a service runs from a deploy an
   [approved device](../deploy/deployments.md#deploy-from-an-approved-device) or your
   [passkey](../deploy/deployments.md#deploy-from-the-dashboard) signed, or from an
   automatic deploy rule, its name answers only with replicas deployed that way, even after
   you delete the service. A container started any other way under that name gets no answers,
   and your servers refuse to create one. Deploy it with your passkey or `ployz deploy`.
-- **A deploy run on a server without an approved device doesn't protect a name.** A deploy
+- **On 0.4, a deploy without an approved device doesn't protect a name.** A deploy
   with `--connect ssh://` or on the server itself that no approved device signs counts like any
   other unsigned container: its name doesn't stay signed, and once the name has run signed, your
   servers refuse it. Deploy with your passkey or from an
   [approved device](../servers/manage-servers.md#what-needs-an-approved-device) to protect the
   name.
-- **After upgrading from 0.4.0-beta.2 or earlier, deploy each environment once.** Upgrade every
+- **After upgrading within 0.4 from beta.2 or earlier, deploy each environment once.** Upgrade every
   server first, then deploy with your passkey or `ployz deploy`. Until then, names from before
   the upgrade aren't kept signed. The deploy restarts each service once, including ones that
   hold a volume.

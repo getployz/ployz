@@ -886,6 +886,11 @@ From the CLI, `ployz server upgrade-policy show` reads the same two settings, an
 
 ### New release lines
 
+> [!WARNING]
+> The private 1.0 preview requires fresh servers. A 1.x installer refuses a 0.x
+> installation, and 0.x and 1.x servers can't join the same cluster. Keep existing
+> servers and their data on their current line. There is no migration to the preview.
+
 Upgrades stay on your servers' release line: `0.4.x` while Ployz is below 1.0, since each 0.x minor
 can break, then `1.x`. When a new line like 0.5 or 1.0 is published, the top of the **Servers** page
 links **Ployz 0.5 is out** to its release notes. Nothing installs the new line for you: your servers
@@ -1003,6 +1008,8 @@ the command follows the upgrade that's running.
 
 ### Upgrading a server from 0.4.0-beta.5 or earlier
 
+This cleanup applies only to servers staying on 0.4. Skip it on the private 1.0 preview.
+
 Earlier releases left a firewall fence between containers, build containers, a build cache and
 unnamed images that Ployz no longer removes. Until the fence goes, it can block traffic between
 containers. Once the server runs the new release, run this as root on it. It removes only what
@@ -1037,6 +1044,9 @@ docker image prune --force --filter label=ployz.build.free=true || true
 It's safe to run again: each line skips what's already gone.
 
 ## Servers on different versions
+
+The compatibility details below cover the 0.x releases. The private 1.0 preview
+accepts only other servers on the 1.x line.
 
 Ployz Cloud and the CLI keep working with servers that run an older Ployz release, back to the
 first release after 0.3.0-beta.6. The **Servers** page shows each one and offers its upgrade, as in

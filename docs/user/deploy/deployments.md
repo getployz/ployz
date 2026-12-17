@@ -459,6 +459,11 @@ agent's deploy that still has services to sign is refused instead.
 
 ### Upgrade servers before you sign
 
+> [!IMPORTANT]
+> The private 1.0 preview requires a fresh installation. Every service needs a signed
+> deployment from the start. The upgrade instructions for unsigned services and old
+> volumes below apply only to 0.x installations.
+
 A server on Ployz 0.3 checks no signature, and a server on 0.4.0-beta.2 or earlier reads only
 the older kind, so each refuses every version a newer `ployz` signs, and every rollback or
 redeploy Ployz Cloud sends it. Upgrade each such server first, then update `ployz` on your
