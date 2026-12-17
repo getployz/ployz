@@ -127,7 +127,7 @@ failover today, wait. Ployz is young and changes quickly. Work through the
   history. A failed deploy doesn't undo itself.
 - **Docker Compose files don't run as they are.** Your coding agent reads one and adds each
   container as its own service.
-- **Alerts are email only.** Ployz Cloud emails you when a service keeps crashing, a server goes
+- **Alerts are email only.** Ployz Cloud emails you when a service crashes, a server goes
   offline or a disk passes 90% full. With Production it also emails you when a service goes down.
 
 **Soon:** automatic rollback of a failed deploy.
