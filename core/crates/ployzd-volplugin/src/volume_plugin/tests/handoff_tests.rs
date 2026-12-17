@@ -1,10 +1,16 @@
 //! The handoff a pulled copy needs before it becomes the writer: two Machines over the
 //! real send server, and one Machine's own claims read from its marks.
 
+use std::sync::{Arc, Mutex};
+
 use ployz_core::MachineId;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
 
 use super::copy_tests::{
-    Machine, SLOT, SLOT_FS, guid, machine_b, pair, pull_until_pruned, puller, reason,
+    Machine, SLOT, SLOT_FS, guid, machine_b, pair, pair_via, pull_until_pruned, puller, reason,
     set_snapshots, writable_roots,
 };
 use super::inspect_tests::set_property;
@@ -27,6 +33,84 @@ fn message(reply: &Value) -> &str {
         .pointer("/Err/message")
         .and_then(Value::as_str)
         .unwrap_or_else(|| panic!("{reply}"))
+}
+
+/// A refusal that is no answer about the point: no structured reason, so Cloud asks again.
+fn unanswered(reply: &Value) {
+    assert_eq!(
+        reply.pointer("/Err/code"),
+        Some(&json!("unavailable")),
+        "{reply}"
+    );
+    assert_eq!(reply.pointer("/Err/details/reason"), None, "{reply}");
+    assert!(!message(reply).contains("::1"), "{reply}");
+}
+
+/// What the relay between B and A's send port does with the next ask.
+#[derive(Clone)]
+enum Relay {
+    /// Passes every byte both ways.
+    Pass,
+    /// Passes the ask to A, waits for A to start its answer, then hangs up on B.
+    Lose,
+    /// Answers B with these raw bytes, never asking A.
+    Answer(String),
+}
+
+/// The whole HTTP request a client sent, read up to its body's `content-length`.
+async fn read_request(client: &mut TcpStream) -> Vec<u8> {
+    let mut request = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let read = client.read(&mut buffer).await.unwrap();
+        assert!(read > 0, "the ask ended early");
+        request.extend_from_slice(buffer.get(..read).unwrap());
+        let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") else {
+            continue;
+        };
+        let head = String::from_utf8_lossy(request.get(..end).unwrap()).to_ascii_lowercase();
+        let length = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length:"))
+            .map_or(0, |value| value.trim().parse::<usize>().unwrap());
+        if request.len() >= end + 4 + length {
+            return request;
+        }
+    }
+}
+
+async fn relay(listener: TcpListener, to: u16, mode: Arc<Mutex<Relay>>) {
+    loop {
+        let (mut client, _) = listener.accept().await.unwrap();
+        let mode = mode.lock().unwrap().clone();
+        tokio::spawn(async move {
+            let server = || TcpStream::connect(("::1", to));
+            match mode {
+                Relay::Pass => {
+                    let mut server = server().await.unwrap();
+                    let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                }
+                Relay::Lose => {
+                    let request = read_request(&mut client).await;
+                    let mut server = server().await.unwrap();
+                    server.write_all(&request).await.unwrap();
+                    let _ = server.read(&mut [0; 1]).await.unwrap();
+                }
+                Relay::Answer(raw) => {
+                    read_request(&mut client).await;
+                    client.write_all(raw.as_bytes()).await.unwrap();
+                    client.shutdown().await.unwrap();
+                }
+            }
+        });
+    }
+}
+
+/// A relay on its own port, in front of `to` once it is known.
+async fn relay_port() -> (TcpListener, u16) {
+    let listener = TcpListener::bind("[::1]:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    (listener, port)
 }
 
 /// A Move up to its last pull: B holds A's cut point, and A's root waits in its slot.
@@ -60,7 +144,10 @@ async fn a_pulled_copy_becomes_the_writer_only_once_its_cut_server_hands_it_over
     let early = guid(&b.copy().await).to_owned();
     let refused = b.call("/Volume.Copy.Writer", writer(&early)).await;
     assert_eq!(reason(&refused), "no_transition", "{refused}");
-    assert!(message(&refused).contains("is the writer"), "{refused}");
+    assert!(
+        message(&refused).contains("refused to hand over"),
+        "{refused}"
+    );
     assert_eq!(writable_roots(&a, &b).await, 1);
 
     let cut = json!({"name": "data", "target": "f-1"});
@@ -123,6 +210,104 @@ async fn a_lost_answer_is_asked_again_and_a_third_server_is_refused() {
         "{promoted}"
     );
     assert_eq!(writable_roots(&a, &b).await, 1);
+}
+
+/// A recorded handoff whose answer never reached B leaves B a Mirror with an error Cloud
+/// retries, not a refusal that ends the run. A keeps the point for B alone, and B's same
+/// ask, once answered, promotes it.
+#[tokio::test]
+async fn a_lost_answer_leaves_the_copy_to_the_same_ask_again() {
+    let (listener, port) = relay_port().await;
+    let (a, b, a_port) = pair_via(&["root", "volume", "mounted"], &["root"], Some(port)).await;
+    let mode = Arc::new(Mutex::new(Relay::Pass));
+    tokio::spawn(relay(listener, a_port, mode.clone()));
+    let at = moved(&a, &b).await;
+
+    *mode.lock().unwrap() = Relay::Lose;
+    for _ in 0..2 {
+        unanswered(&b.call("/Volume.Copy.Writer", writer(&at)).await);
+        assert_eq!(b.copy().await.pointer("/Ok/kind"), Some(&json!("slot")));
+    }
+    assert_eq!(
+        property(&a.test, SLOT_FS, "ployz:handed"),
+        Some(format!("{at}:{}", machine_b()))
+    );
+    assert_eq!(writable_roots(&a, &b).await, 0);
+    let takeback = a.call("/Volume.Copy.Writer", writer(&at)).await;
+    assert_eq!(reason(&takeback), "no_transition", "{takeback}");
+    assert!(!message(&takeback).contains("next release"), "{takeback}");
+    let third = a
+        .call("/Volume.Copy.Handoff", handoff(&at, &machine_c()))
+        .await;
+    assert_eq!(reason(&third), "no_transition", "{third}");
+
+    *mode.lock().unwrap() = Relay::Pass;
+    let promoted = b.call("/Volume.Copy.Writer", writer(&at)).await;
+    assert_eq!(
+        promoted.pointer("/Ok/readonly"),
+        Some(&json!(false)),
+        "{promoted}"
+    );
+    assert_eq!(writable_roots(&a, &b).await, 1);
+}
+
+/// Only an echo of the ask hands the point over, and only a known reason refuses it. Any
+/// other answer is no answer, and no byte of it reaches the error.
+#[tokio::test]
+async fn only_a_known_refusal_ends_the_ask() {
+    let echo = r#"{"name":"data","at":"13"}"#;
+    let reply = |status: &str, body: &str| {
+        format!(
+            "HTTP/1.1 {status}\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let cut = "HTTP/1.1 200 OK\r\ncontent-length: 400\r\n\r\n{\"name\"".to_owned();
+    let long = " ".repeat(5000);
+    for (raw, outcome) in [
+        (reply("200 OK", echo), Some("root")),
+        (reply("200 OK", r#"{"name":"data","at":"12"}"#), None),
+        (reply("200 OK", "{}"), None),
+        (cut, None),
+        (reply("200 OK", &long), None),
+        (reply("503 Service Unavailable", ""), None),
+        (reply("403 Forbidden", ""), None),
+        (reply("409 Conflict", "fd00::9 refused"), None),
+        (reply("409 Conflict", r#""docker_unavailable""#), None),
+        (
+            reply("409 Conflict", r#""no_transition""#),
+            Some("no_transition"),
+        ),
+        (reply("409 Conflict", r#""busy""#), Some("busy")),
+    ] {
+        let (listener, port) = relay_port().await;
+        tokio::spawn(relay(
+            listener,
+            0,
+            Arc::new(Mutex::new(Relay::Answer(raw.clone()))),
+        ));
+        let test = test_dir();
+        let (socket, server) = puller(&test, &["root", "mirror", "mirror-fs"], port);
+        set_snapshots(&test, SLOT_FS, &[("f-1", 13)]);
+        set_property(&test, SLOT_FS, "ployz:pulled-from", "::1");
+        let answer = post(&socket, "/Volume.Copy.Writer", writer("13")).await;
+        match outcome {
+            Some("root") => assert_eq!(
+                answer.pointer("/Ok/kind"),
+                Some(&json!("root")),
+                "{raw}: {answer}"
+            ),
+            Some(refusal) => {
+                assert_eq!(reason(&answer), refusal, "{raw}: {answer}");
+                assert!(!message(&answer).contains("::"), "{answer}");
+            }
+            None => unanswered(&answer),
+        }
+        if outcome != Some("root") {
+            assert!(test.0.join("mirror-fs").exists(), "{raw}");
+        }
+        server.abort();
+    }
 }
 
 /// A backward release that resumed the cut copy first wins: the pulled copy is refused.
@@ -240,7 +425,14 @@ async fn a_slot_promotes_on_its_own_only_from_a_mark_naming_its_point() {
                 "{marks:?}: {reply}"
             );
         } else {
-            assert_eq!(reason(&reply), "no_transition", "{marks:?}: {reply}");
+            if marks
+                .iter()
+                .any(|(_, mark, _)| *mark == "ployz:pulled-from")
+            {
+                unanswered(&reply);
+            } else {
+                assert_eq!(reason(&reply), "no_transition", "{marks:?}: {reply}");
+            }
             assert!(test.0.join("mirror-fs").exists(), "{marks:?}");
             assert_eq!(
                 property(&test, SLOT_FS, "ployz:epoch").as_deref(),

@@ -13,13 +13,18 @@
 //! Nothing here reads silence, a Cloud lane, an epoch or the lack of a pulled mark as the
 //! first Server's consent. A slot promotes on its own only when its marks bind the point
 //! to a cut or a departure made here, and never once it handed that point away.
+//!
+//! The first Server may record the handoff and lose its answer. So only its refusal fails
+//! the promote. Silence, a cut or foreign answer, or a failure before it decided leaves
+//! the slot a Mirror with an `unavailable` error, and the same ask from the same Server
+//! gets the same yes.
 
 use std::{fmt, time::Duration};
 
 use axum::{Json, extract::State};
 use ployz_core::{
     CopyRefusal, DockerVolumeName as WireName, MachineId, ManagementAddress, RpcError, Snapshot,
-    SnapshotGuid, error_chain::inline,
+    SnapshotGuid,
 };
 
 use super::{
@@ -27,7 +32,11 @@ use super::{
     copy::{Scope, refuse},
     marks::{Mark, Write},
 };
-use crate::{dataset_layout::DatasetLayout, volume_copy::HandoffRequest, volume_send::protocol};
+use crate::{
+    dataset_layout::DatasetLayout,
+    volume_copy::HandoffRequest,
+    volume_send::protocol::{self, HandoffReply},
+};
 
 /// How long a promote waits for the Server it pulled from, holding this Server's plugin
 /// lock. Two Servers asking each other at once both give up after it.
@@ -169,7 +178,7 @@ impl HandoffRefusal {
                 "Volume {name}'s snapshot {at} was not cut or parked on this Server, so it is not this Server's to hand over"
             ),
             Self::HandedTo(to) => format!(
-                "Volume {name}'s snapshot {at} was handed to Server {to}; it writes there, or takes it on the next release"
+                "Volume {name}'s snapshot {at} was handed to Server {to}, so only that Server can make it the writer; this copy is kept as it is"
             ),
             Self::Unreadable(mark) => {
                 format!("Volume {name} carries a {mark} this Ployz can't read, so it was kept")
@@ -328,69 +337,67 @@ impl VolumeStorage {
                     .await);
             }
         };
-        let asked = tokio::select! {
-            biased;
-            reason = (self.disconnected)(from) => Err(format!("the ask to {} was stopped ({reason})", from.0)),
-            answer = self.ask_handoff(from, wire, at) => answer,
+        let ask = protocol::Handoff {
+            name: wire.clone(),
+            at,
         };
-        match asked {
+        let reply = tokio::select! {
+            biased;
+            _ = (self.disconnected)(from) => HandoffReply::Unknown,
+            reply = self.ask_handoff(from, &ask) => reply,
+        };
+        match reply {
             // The answer binds only the point it named, so the slot must still hold it.
-            Ok(()) if self.newest_snapshot(fs).await?.map(|now| now.guid) == Some(at) => Ok(()),
-            Ok(()) => Err(self
+            HandoffReply::Handed if self.newest_snapshot(fs).await?.map(|now| now.guid) == Some(at) => Ok(()),
+            HandoffReply::Handed => Err(self
                 .refuse_found(
                     scope,
                     CopyRefusal::Behind,
                     format!("Volume {name} moved past snapshot {at} while its handoff was asked"),
                 )
                 .await),
-            Err(why) => Err(self
+            HandoffReply::Refused(reason) => Err(self
                 .refuse_found(
                     scope,
-                    CopyRefusal::NoTransition,
+                    reason,
                     format!(
-                        "Volume {name} stays a Mirror here: the Server it was pulled from did not hand over snapshot {at}: {why}"
+                        "Volume {name} stays a Mirror here: the Server it was pulled from refused to hand over snapshot {at}"
                     ),
                 )
                 .await),
+            // That Server may have handed the point here and lost its answer, so this is no
+            // refusal: the same ask may be sent again, and nothing else can take the point.
+            HandoffReply::Unknown => Err(RpcError::unavailable(format!(
+                "Volume {name} stays a Mirror here until the Server it was pulled from answers the handoff of snapshot {at}; ask again"
+            ))),
         }
     }
 
-    /// Asks `from` on its send port to hand over `at`. Only an answer that names this
-    /// Volume and this point is a yes.
-    async fn ask_handoff(
-        &self,
-        from: ManagementAddress,
-        name: &WireName,
-        at: SnapshotGuid,
-    ) -> Result<(), String> {
+    /// Asks `from` on its send port to hand over `ask.at`.
+    async fn ask_handoff(&self, from: ManagementAddress, ask: &protocol::Handoff) -> HandoffReply {
         let url = protocol::handoff_url(from, self.send_port);
-        let client = ployz_core::http_client_builder()
+        let Ok(client) = ployz_core::http_client_builder()
             .connect_timeout(ASK_CONNECT)
             .timeout(ASK_TIMEOUT)
             .build()
-            .map_err(|error| format!("could not build the handoff client: {}", inline(&error)))?;
-        let ask = protocol::Handoff {
-            name: name.clone(),
-            at,
+        else {
+            return HandoffReply::Unknown;
         };
-        let response = client
-            .post(&url)
-            .json(&ask)
-            .send()
-            .await
-            .map_err(|error| format!("POST {url}: {}", inline(&error)))?;
-        let status = response.status();
-        let body = response
-            .text()
-            .await
-            .map_err(|error| format!("POST {url}: {}", inline(&error)))?;
-        if !status.is_success() {
-            return Err(format!("{status}: {body}"));
-        }
-        match serde_json::from_str::<protocol::Handoff>(&body) {
-            Ok(answer) if answer == ask => Ok(()),
-            _ => Err(format!("answered {body:?}, not snapshot {at} of {name}")),
-        }
+        let Ok(mut response) = client.post(&url).json(ask).send().await else {
+            return HandoffReply::Unknown;
+        };
+        let status = response.status().as_u16();
+        let mut body = Vec::new();
+        let complete = loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) if body.len() + chunk.len() <= protocol::HANDOFF_ANSWER_LIMIT => {
+                    body.extend_from_slice(&chunk);
+                }
+                Ok(None) => break true,
+                Ok(Some(_)) | Err(_) => break false,
+            }
+        };
+        protocol::handoff_reply(ask, status, complete.then_some(&body[..]))
     }
 }
 

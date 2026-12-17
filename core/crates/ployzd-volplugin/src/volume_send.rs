@@ -32,7 +32,8 @@ use axum::{
 };
 use futures_util::{FutureExt, StreamExt, future::Shared};
 use ployz_core::{
-    DockerVolumeName, MachineId, ManagementAddress, SendSource, SendStream, SnapshotName,
+    DockerVolumeName, MachineId, ManagementAddress, SendSource, SendStream, SetVolumeCopyRefused,
+    SnapshotName,
 };
 use tokio::{net::TcpListener, process::Command};
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
@@ -274,16 +275,20 @@ async fn handoff<R: Recipients>(sender: &Sender<R>, peer: IpAddr, request: Reque
     admitted_reply(removed, async {
         let answer: Result<ployz_core::SnapshotGuid, ployz_core::RpcError> =
             sender.programs.plugin.call(HANDOFF_ROUTE, &request).await;
+        // Only a refusal the plugin decided is a no. Anything else may have recorded the
+        // handoff, so it says nothing, and the asker asks again.
         match answer {
             Ok(at) if at == ask.at => {
                 axum::Json(protocol::Handoff { name: ask.name, at }).into_response()
             }
-            Ok(at) => (
-                StatusCode::CONFLICT,
-                format!("this Server answered snapshot {at}, not {}", ask.at),
-            )
-                .into_response(),
-            Err(refused) => (StatusCode::CONFLICT, refused.message).into_response(),
+            Ok(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            Err(error) => match error
+                .evidence::<SetVolumeCopyRefused>()
+                .and_then(|refused| protocol::handoff_refusal(refused.reason))
+            {
+                Some(reason) => (StatusCode::CONFLICT, axum::Json(reason)).into_response(),
+                None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            },
         }
     })
     .await

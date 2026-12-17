@@ -3512,6 +3512,16 @@ pub(super) fn machine_b() -> MachineId {
 
 /// Two Machines, each pulling from the other's real send server.
 pub(super) async fn pair(a_markers: &[&str], b_markers: &[&str]) -> (Machine, Machine) {
+    let (a, b, _) = pair_via(a_markers, b_markers, None).await;
+    (a, b)
+}
+
+/// Two Machines, B asking A on `b_asks` when given, and A's send port.
+pub(super) async fn pair_via(
+    a_markers: &[&str],
+    b_markers: &[&str],
+    b_asks: Option<u16>,
+) -> (Machine, Machine, u16) {
     let a_listener = TcpListener::bind("[::1]:0").await.unwrap();
     let b_listener = TcpListener::bind("[::1]:0").await.unwrap();
     let a_port = a_listener.local_addr().unwrap().port();
@@ -3519,7 +3529,7 @@ pub(super) async fn pair(a_markers: &[&str], b_markers: &[&str]) -> (Machine, Ma
     let mut machines = Vec::new();
     for (markers, listener, peer, asker) in [
         (a_markers, a_listener, b_port, machine_b()),
-        (b_markers, b_listener, a_port, machine_a()),
+        (b_markers, b_listener, b_asks.unwrap_or(a_port), machine_a()),
     ] {
         let test = test_dir();
         for marker in markers {
@@ -3543,7 +3553,7 @@ pub(super) async fn pair(a_markers: &[&str], b_markers: &[&str]) -> (Machine, Ma
     }
     let b = machines.pop().unwrap();
     let a = machines.pop().unwrap();
-    (a, b)
+    (a, b, a_port)
 }
 
 /// One request of the move, addressed to one of the two Machines.
