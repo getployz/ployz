@@ -54,9 +54,10 @@ $ ployz deploy
 ## What's different
 
 - **The CLI does what the dashboard does.** Commands print JSON with `--json`, so your agent can
-  run the whole platform. Every deploy, stop or restart your agent asks for through `ployz mcp`
-  waits for you to approve it, and a change that would delete a service, a volume or a domain
-  asks a person first.
+  run the whole platform. By default, every deploy, stop or restart your agent asks for through
+  `ployz mcp` waits for you to approve it, and so does a change that would delete a service, a
+  volume or a domain. You can let an environment's agent deploys go out on their own
+  ([permissions](docs/user/account/permissions.md)).
 - **A preview environment for any pull request.** Turn previews on once, and each open pull
   request gets a **Deploy as a preview** link. One click runs the pull request's code as a copy of
   staging at its own https address, with its own empty databases. Each push from a member
@@ -113,23 +114,24 @@ A record pointing at your servers doesn't.
 
 ## Status
 
-**Can I move a production app?** Yes, if the gaps below are fine for you. If you need managed
-backups and automatic failover today, wait. Ployz is young and changes quickly. Work through the
+**Can I move a production app?** Yes, if the gaps below are fine for you. If you need automatic
+failover today, wait. Ployz is young and changes quickly. Work through the
 [production checklist](docs/user/production-checklist.md) first.
 
 - **You look after the OS.** Ployz doesn't install OS updates.
-- **No offsite backups yet.** Volume mirrors keep a copy on another server. Dump your databases
-  on a schedule and keep the dumps off your servers, or keep your hosted database.
+- **Offsite backups need your own bucket.** Ployz backs up your volumes on a schedule, encrypted
+  on your servers, to an S3-compatible bucket you add, such as Cloudflare R2. See
+  [Back up volumes](docs/user/services/backups.md).
 - **No automatic failover.** If a server dies, what ran only there stops. Replicas on other
   servers keep running.
 - **Rollback is by hand.** Roll back to an earlier deployment or saved version from the deploy
   history. A failed deploy doesn't undo itself.
 - **Docker Compose files don't run as they are.** Your coding agent reads one and adds each
   container as its own service.
-- **Alerts are email only.** Ployz Cloud emails you when a service crashes. With Production it also
-  emails you when a service goes down.
+- **Alerts are email only.** Ployz Cloud emails you when a service keeps crashing, a server goes
+  offline or a disk passes 90% full. With Production it also emails you when a service goes down.
 
-**Soon:** offsite backups and automatic rollback of a failed deploy.
+**Soon:** automatic rollback of a failed deploy.
 
 ## Pricing
 
