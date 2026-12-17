@@ -602,6 +602,8 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
           };
         }
         if (current.founderMachineId) {
+          // Only a founder gives up the Organization's key: a join that names one would register with no key to give up.
+          if (input.abandons !== undefined) return yield* refuse("founded_elsewhere");
           yield* claimEnrollmentToken(input.token, input);
           return { kind: "ready" as const, pairing };
         }

@@ -1960,6 +1960,37 @@ describe("organization enrollment coordinator", () => {
       expect(await complete()).toMatchObject({ failure: {} });
       expect(await recoverable()).toEqual(intact);
     });
+
+    it("is refused for a Server joining another founder's Cluster, claiming, reaching and registering nothing", async () => {
+      const fake = fakeSession(harness.database);
+      const founder = await pendingFounder(fake);
+      const joiner = { token: tokens[1] ?? "", identity: { ...identity(1), abandonsSealingKey: abandoned } };
+      const state = async () => ({
+        pairing: (await harness.pool.query("select * from organization_pairing")).rows,
+        tokens: (await harness.pool.query("select token_hash, claimed_machine_id, claimed_public_key, join_drafter, joined_machine_id from machine_enrollment_token order by token_hash")).rows,
+        allocations: (await harness.pool.query("select * from enrollment_allocation")).rows,
+        machines: (await harness.pool.query("select * from organization_machine")).rows,
+        recoverable: await recoverable(),
+      });
+
+      // While another Server founds, it waits without claiming its token.
+      const pending = await state();
+      expect(await fake.coordinator.enroll(joiner)).toMatchObject({ success: { kind: "not_yet" } });
+      expect(await state()).toEqual(pending);
+
+      await fake.coordinator.publish({ ...founder, capability });
+      await fake.coordinator.completeFounding(founder);
+      const observed = fake.observations();
+      const before = await state();
+      expect(await fake.coordinator.enroll(joiner)).toMatchObject({ failure: { reason: "founded_elsewhere" } });
+      expect(await state()).toEqual(before);
+      expect(fake.observations()).toBe(observed);
+      expect(fake.registerCalls()).toBe(0);
+
+      // The same Server and token, without the flag, joins.
+      expect(await fake.coordinator.enroll({ ...joiner, identity: identity(1) })).toMatchObject({ success: { kind: "join" } });
+      expect(fake.registerCalls()).toBe(1);
+    });
   });
 
   /** Whether each of `issued` is still a live enrollment token. */
