@@ -725,12 +725,11 @@ impl VolumeStorage {
         Ok(())
     }
 
-    /// The copy is read-only and carries the slot's bound, whatever the stream said.
+    /// The copy carries the slot's bound, whatever the stream said.
+    /// `readonly=on` stays inherited from `<pool>/ployz-mirror` so an atomic
+    /// `zfs rename` into `<pool>/ployz/<into>` flips to `readonly=off` without a local override.
     pub(super) async fn finish_copy(&self, fs: &str, bound: u64) -> super::Result<()> {
-        for (property, value) in [("readonly", "on"), ("refquota", bound.to_string().as_str())] {
-            self.set_verified(fs, property, value).await?;
-        }
-        Ok(())
+        self.set_verified(fs, "refquota", &bound.to_string()).await
     }
 }
 
