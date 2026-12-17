@@ -1,10 +1,11 @@
 //! A fake fleet of Machines for the agent eval.
 //!
 //! Each online Machine answers `MachineRpc` on `{socket_dir}/{machine_id}.sock`, the
-//! way a real daemon answers on its local socket. Every socket shares one state, so a
-//! request routed through web-1 to web-2 sees and changes web-2. Every request is
-//! appended to the ledger before its effect, which lets an eval grade the actions an
-//! agent issued even when a fault drops the reply.
+//! way a real daemon answers on its local socket, and serves only itself: a call naming
+//! another Machine is refused, so a client reaches web-2 over web-2's own socket. Every
+//! socket shares one state, so a read on web-1 sees what a call on web-2 changed. Every
+//! request is appended to the ledger before its effect, which lets an eval grade the
+//! actions an agent issued even when a fault drops the reply.
 //!
 //! `ployz.runtime.changes.v1` serves the fleet as the route does: a snapshot of the
 //! Machine, Container and Docker Volume rows, ready, then the rows each later request or
@@ -801,18 +802,15 @@ impl Fleet {
             .ok_or_else(|| Status::not_found(format!("no Machine {id} in the fleet")))
     }
 
-    fn route(&self, routing: RoutingRequest, local: MachineId) -> Result<MachineId, Status> {
+    /// As a daemon's Machine API: a Machine serves only itself, so a call naming anything
+    /// but its exact ID is refused before it has any effect.
+    fn route(routing: RoutingRequest, local: MachineId) -> Result<MachineId, Status> {
         match routing {
             RoutingRequest::Local => Ok(local),
-            RoutingRequest::One(target) => self
-                .machines
-                .iter()
-                .find(|machine| {
-                    machine.id.as_str() == target.as_str()
-                        || machine.name.as_str() == target.as_str()
-                })
-                .map(|machine| machine.id)
-                .ok_or_else(|| Status::not_found(format!("no Machine matches {target}"))),
+            RoutingRequest::One(target) if target.as_str() == local.as_str() => Ok(local),
+            RoutingRequest::One(_) => Err(Status::failed_precondition(
+                "This call names another Server. Connect to that Server directly.",
+            )),
         }
     }
 
@@ -1749,10 +1747,7 @@ impl FleetService {
     fn target(&self, metadata: &tonic::metadata::MetadataMap) -> Result<MachineId, Status> {
         let routing = ployz_core::routing_from_metadata(metadata)
             .map_err(|error| Status::invalid_argument(error.to_string()))?;
-        self.shared
-            .lock()
-            .map_err(internal)?
-            .route(routing, self.machine)
+        Fleet::route(routing, self.machine)
     }
 
     async fn answer(&self, target: MachineId, body: RpcRequestBody) -> Result<Reply, Status> {
