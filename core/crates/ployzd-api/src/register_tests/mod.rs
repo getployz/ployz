@@ -799,34 +799,99 @@ fn found(name: &str) -> ployz_core::EnrollRequest {
 }
 
 #[tokio::test]
-async fn unavailable_recovery_enrollment_leaves_a_fresh_machine_unclaimed() {
-    let dir = tempfile::tempdir().unwrap();
-    let owner = RecordOwner::spawn(LocalMachineStore::open(dir.path()).unwrap()).unwrap();
-    let local = LocalMachine::new(owner);
-    let key = SealingKey::generate();
-    let recovery = ployz_core::RecoverySeed {
-        expected_public_key: key.public_key(),
-        backup: Some(ployzd_core::machine::local_machine::back_up(
-            &key,
-            &ployz_core::RecoveryCode::generate(),
-        )),
+async fn a_recovery_founder_waits_for_only_its_seeds_key_across_a_restart() {
+    use ployz_core::{
+        CopyFrom, EnrollForRecoveryRequest, Enrolled, RecoverSealingKeyRequest, RecoveryCode,
+        RecoverySeed,
     };
-    let result = local
-        .enroll_for_recovery(ployz_core::EnrollForRecoveryRequest {
-            enroll: found("edge"),
-            recovery,
-        })
-        .await;
-    assert!(matches!(result, Err(LocalMachineError::Unavailable(_))));
+    use ployzd_core::machine::RecoveryError;
+    let dir = tempfile::tempdir().unwrap();
+    let open = || {
+        LocalMachine::new(RecordOwner::spawn(LocalMachineStore::open(dir.path()).unwrap()).unwrap())
+            .without_docker_or_volume_plugin()
+    };
+    let code = RecoveryCode::generate();
+    let (key, other) = (SealingKey::generate(), SealingKey::generate());
+    let seed = |key: &SealingKey| RecoverySeed {
+        expected_public_key: key.public_key(),
+        backup: Some(ployzd_core::machine::local_machine::back_up(key, &code)),
+    };
+    let enroll = |local: &LocalMachine, recovery| {
+        let local = local.clone();
+        async move {
+            local
+                .enroll_for_recovery(EnrollForRecoveryRequest {
+                    enroll: found("edge"),
+                    recovery,
+                })
+                .await
+        }
+    };
+
+    // The Cloud slot founds nothing.
+    let local = open();
+    assert!(matches!(
+        enroll(&local.clone().at_operator_scope(), seed(&key)).await,
+        Err(LocalMachineError::NeedsFullScope)
+    ));
+    assert_eq!(local.record().phase(), LocalMachinePhase::Uninitialized);
+
+    let Enrolled::Enrolled { machine, .. } = enroll(&local, seed(&key)).await.unwrap() else {
+        panic!("a recovery founding was refused");
+    };
+    // A lost reply replays; another seed or a plain Enroll of the same request is refused.
+    assert!(matches!(
+        enroll(&local, seed(&key)).await.unwrap(),
+        Enrolled::Enrolled { machine: replayed, .. } if replayed == machine
+    ));
+    assert!(matches!(
+        enroll(&local, seed(&other)).await.unwrap(),
+        Enrolled::Refused { .. }
+    ));
+    assert!(matches!(
+        local.enroll(found("edge")).await.unwrap(),
+        Enrolled::Refused { .. }
+    ));
     drop(local);
-    let mut store = LocalMachineStore::open(dir.path()).unwrap();
-    assert_eq!(store.record().phase(), LocalMachinePhase::Uninitialized);
+
+    // Restarted before the code arrives: it still waits for exactly that key, holding none.
+    let local = open();
+    assert_eq!(local.record().phase(), LocalMachinePhase::Participating);
+    assert_eq!(local.record().membership_cluster(), Some(key.public_key()));
     assert_eq!(SealingKey::load(dir.path()).unwrap(), None);
-    assert_eq!(store.enroll(found("edge")).unwrap(), EnrollPlan::Fresh(()));
-    assert_ne!(
-        SealingKey::load(dir.path()).unwrap().unwrap().public_key(),
-        key.public_key()
+    assert!(matches!(
+        local.wrap_sealing_key(ployz_core::WrapSealingKeyRequest { code: code.clone() }),
+        Err(LocalMachineError::Recovery(RecoveryError::NotHeld))
+    ));
+    let recover = |code: &RecoveryCode, from| {
+        local.recover_sealing_key(RecoverSealingKeyRequest {
+            code: code.clone(),
+            from,
+        })
+    };
+    let foreign = seed(&other).backup.unwrap();
+    assert!(matches!(
+        recover(&code, CopyFrom::Sent { backup: foreign }).await,
+        Err(LocalMachineError::Recovery(RecoveryError::OtherKey(awaited))) if awaited == key.public_key()
+    ));
+    assert!(matches!(
+        recover(&RecoveryCode::generate(), CopyFrom::Seed).await,
+        Err(LocalMachineError::Recovery(RecoveryError::WrongCode))
+    ));
+    assert_eq!(SealingKey::load(dir.path()).unwrap(), None);
+
+    let recovered = recover(&code, CopyFrom::Seed).await.unwrap();
+    assert_eq!(recovered.public_key, key.public_key());
+    assert_eq!(recover(&code, CopyFrom::Seed).await.unwrap(), recovered);
+    drop(local);
+    let local = open();
+    assert_eq!(
+        SealingKey::load(dir.path())
+            .unwrap()
+            .map(|held| held.public_key()),
+        Some(key.public_key())
     );
+    assert_eq!(local.record().membership_cluster(), Some(key.public_key()));
 }
 
 #[test]

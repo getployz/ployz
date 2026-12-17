@@ -107,9 +107,20 @@ async fn the_management_tunnel_never_carries_a_recovery_code() {
         .unwrap()
     };
 
+    let founding = op::EnrollForRecovery::into_request(ployz_core::EnrollForRecoveryRequest {
+        enroll: super::found("edge"),
+        recovery: ployz_core::RecoverySeed {
+            expected_public_key: SealingKey::generate().public_key(),
+            backup: None,
+        },
+    })
+    .encode()
+    .unwrap();
+
     let recovered = service.recover_sealing_key(routed(recover(), true)).await;
     let wrapped = service.wrap_sealing_key(routed(wrap(), true)).await;
-    for response in [recovered, wrapped] {
+    let founded = service.enroll_for_recovery(routed(founding, true)).await;
+    for response in [recovered, wrapped, founded] {
         let response = response.unwrap().into_inner().decode_response().unwrap();
         let RpcResponseBody::Error(error) = response.body else {
             panic!("a Cloud-routed recovery code was accepted");

@@ -542,8 +542,13 @@ impl LocalMachineStore {
         now: ployz_core::authority::Timestamp,
     ) -> Result<EnrollPlan<Installation>, StoreError> {
         if self.record.enrollment.as_ref() == Some(&request) {
+            // A replay founds for the same awaited key, or for none, as the first did.
+            let awaited = |seed: Option<&RecoverySeed>| seed.map(|seed| seed.expected_public_key);
+            let same = awaited(self.record.recovery_seed()) == awaited(recovery.as_ref());
             return Ok(match (self.record.phase(), self.record.machine()) {
-                (LocalMachinePhase::Joining | LocalMachinePhase::Participating, Some(machine)) => {
+                (LocalMachinePhase::Joining | LocalMachinePhase::Participating, Some(machine))
+                    if same =>
+                {
                     EnrollPlan::Replay(machine.clone())
                 }
                 _ => EnrollPlan::Conflict(self.record.now()),
@@ -774,6 +779,16 @@ impl LocalMachineStore {
             ployz_core::authority::join::windows(approval, now).map_err(StoreError::JoinRefused)?;
         }
         self.set_sealing_key(installation.sealing_key.as_ref())?;
+        // A recovery founder holds no key yet: it is bound to the one its seed names, so
+        // only that key can end its wait.
+        let cluster = match (&installation.sealing_key, &installation.installing) {
+            (Some(key), _) => Some(key.public_key()),
+            (None, Installing::Founding(cluster)) => cluster
+                .recovery
+                .as_ref()
+                .map(|seed| seed.expected_public_key),
+            (None, Installing::Joining { .. }) => None,
+        };
         let data = self.data_dir.clone();
         self.commit(|installed| {
             installed.body = match installation.installing {
@@ -788,10 +803,7 @@ impl LocalMachineStore {
                 },
             };
             let joins = installed.phase() == LocalMachinePhase::Joining;
-            installed.membership_cluster = installation
-                .sealing_key
-                .as_ref()
-                .map(SealingKey::public_key);
+            installed.membership_cluster = cluster;
             installed.enrollment = Some(installation.enrollment);
             installed.wireguard_mtu = installation.wireguard_mtu;
             installed.pinned_addresses = installation.pinned;

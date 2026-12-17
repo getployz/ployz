@@ -135,15 +135,25 @@ pub(super) fn keep(
 }
 
 impl LocalMachine {
-    /// A recovery seed founds a second Cluster for a key, so it stays unavailable: a lost key
-    /// is recovered onto a Machine that already holds its membership.
+    /// Found a Cluster that holds no Sealing Key and waits for the one `recovery` names, its
+    /// own installation with a fresh roster. Only a Full caller on a direct connection founds
+    /// one, as only such a caller sends the code that ends the wait.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::Error::NeedsFullScope`] for an Operator, [`Error::CloudRouted`]
+    /// through the management tunnel, and otherwise as [`LocalMachine::enroll`] does.
     pub async fn enroll_for_recovery(
         &self,
-        _: EnrollForRecoveryRequest,
+        EnrollForRecoveryRequest { enroll, recovery }: EnrollForRecoveryRequest,
     ) -> Result<Enrolled, super::Error> {
-        Err(super::Error::Unavailable(
-            "Enrollment with a recovery seed is unavailable.",
-        ))
+        self.finish_mutation(move |local| async move {
+            if local.full_caller()?.cloud_routed() {
+                return Err(Error::CloudRouted.into());
+            }
+            local.enroll_admitted(enroll, Some(recovery)).await
+        })
+        .await
     }
 
     /// Wrap this Machine's Sealing Key under the caller's recovery code.
@@ -308,10 +318,13 @@ impl LocalMachine {
                 .recovery_seed()
                 .and_then(|seed| seed.backup.clone())
                 .ok_or(Error::NoBackup)?,
-            CopyFrom::Bucket { .. } => {
-                return Err(super::Error::Unavailable(
-                    "Recovery from a backup bucket is unavailable. Send the recovery backup instead.",
-                ));
+            CopyFrom::Bucket { bucket } => {
+                let bucket = crate::bucket::Bucket::reach(&bucket)
+                    .map_err(super::backup::BackupError::from)?;
+                super::backup::read_key_copy(&bucket)
+                    .await?
+                    .ok_or(Error::NoBackup)?
+                    .backup
             }
         };
         let key = restore(&backup, &code, expected)?;
