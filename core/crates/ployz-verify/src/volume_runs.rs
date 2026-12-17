@@ -87,7 +87,10 @@
 //!   its newest point and that never handed it away promotes on its own word; a pulled slot
 //!   asks the Machine it pulled from, which answers with `volume_handoff::handoff` and
 //!   records the recipient before it answers. A source away answers nothing, an answer may
-//!   be lost after the source recorded it, and a restart may land mid-ask. So a Restore in
+//!   be lost after the source recorded it, and a restart may land mid-ask. Silence or a
+//!   lost answer is unknown, not a refusal, so Cloud sends the same request to the same
+//!   Machine again while it has attempts left; only a source's Busy refusal is asked again
+//!   among its refusals, and the rest are final. So a Restore in
 //!   place of a pulled copy waits for its source, and a Machine Cloud forgot never comes
 //!   back writable beside a restored copy: `never two Writers` holds with no exemption.
 //!   `Scenario::Handoff` races two recipients and the source's own resume for one point.
@@ -438,6 +441,9 @@ enum Reply {
     Bound(Size),
     PullFailed,
     Refused(Refusal),
+    /// `RpcError::unavailable` with no refusal: the promote's source was silent or its
+    /// answer did not arrive whole, so it may have handed the point here.
+    Unknown,
 }
 
 /// Where one request is on its Machine.
@@ -611,6 +617,8 @@ struct Driver<S> {
     waiting: Option<usize>,
     resends: u8,
     busy: u8,
+    /// Inngest's retries of a step whose answer was `Reply::Unknown`.
+    attempts: u8,
 }
 
 impl<S> Driver<S> {
@@ -620,7 +628,30 @@ impl<S> Driver<S> {
             waiting: None,
             resends,
             busy: 1,
+            attempts: 1,
         }
+    }
+
+    /// An unknown answer fails only the attempt: while attempts remain, Cloud sends the
+    /// same request to the same Machine again (`SwitchAttemptError`), never another.
+    fn retry(&mut self, state: &mut State) -> bool {
+        let Some(index) = self.waiting else {
+            return false;
+        };
+        if self.attempts == 0 || state.replied(Some(index)) != Some(Reply::Unknown) {
+            return false;
+        }
+        self.attempts -= 1;
+        let Request {
+            lane,
+            to,
+            r#gen,
+            expect,
+            want,
+            ..
+        } = state.request(index);
+        self.waiting = Some(state.send(lane, r#gen, to, expect, want));
+        true
     }
 }
 
@@ -1300,6 +1331,9 @@ struct Broken {
     grant_to_anyone: bool,
     /// A source that does not answer counts as having handed its point.
     silence_grants: bool,
+    /// An unknown handoff answer refuses `NoTransition`, as before 5f1892162c, so Cloud
+    /// reads it as final.
+    unknown_refuses: bool,
     /// A cut or departure mark counts as own whatever point it names, as a bare `on` would.
     own_any_point: bool,
     /// A slot the plugin reports `written_here` counts as own: the missing pull mark of a
@@ -1431,8 +1465,7 @@ struct VolumeRuns {
     /// or daemons from before the handoff under `Skew::OldDaemon`).
     exempt: bool,
     /// Handoff answers a source records and that may then be lost on the way back. The
-    /// three-Machine slices lose one; two Machines lose none by default, as
-    /// `a_lost_handoff_answer_fails_its_release` shows why.
+    /// three-Machine slices and `ResizeThenMove` in `volume_runs_hold` lose one.
     losses: u8,
     /// On three Machines: Deploys Cloud may start, and stretches a Machine may be away.
     deploys: u8,
@@ -1807,7 +1840,7 @@ impl VolumeRuns {
 
     /// `from` answers request `index`'s ask for `at`: it records the handoff before it
     /// answers. A source that is not here answers nothing, and the plugin's patience runs
-    /// out: the slot stays a Mirror.
+    /// out: the slot stays a Mirror, and the answer is unknown.
     fn ask(&self, state: &mut State, index: usize, from: Machine, at: Snap) {
         let to = state.request(index).to;
         if !state.host(from).here() {
@@ -1815,7 +1848,7 @@ impl VolumeRuns {
                 return self.promote(state, index);
             }
             state.silent = true;
-            return state.reply(index, Reply::Refused(Refusal::NoTransition));
+            return self.unknown(state, index);
         }
         let facts = self.facts(state.host(from));
         match handoff(&facts, snapshot(at).guid, machine_id(to)) {
@@ -1838,9 +1871,32 @@ impl VolumeRuns {
                     | HandoffRefusal::NotOwn
                     | HandoffRefusal::NoSource => {}
                 }
-                state.reply(index, Reply::Refused(Refusal::NoTransition));
+                // `HandoffRefusal::reason` in the plugin: Busy stays Busy, so Cloud asks
+                // again; every other refusal is final.
+                let refusal = match refused {
+                    HandoffRefusal::Busy => Refusal::Busy,
+                    HandoffRefusal::Moved => Refusal::Behind,
+                    HandoffRefusal::HandedTo(_)
+                    | HandoffRefusal::Writer
+                    | HandoffRefusal::Foreign
+                    | HandoffRefusal::NoCopy
+                    | HandoffRefusal::NotOwn
+                    | HandoffRefusal::NoSource => Refusal::NoTransition,
+                };
+                state.reply(index, Reply::Refused(refusal));
             }
         }
+    }
+
+    /// The promote's answer is unknown (`HandoffReply::Unknown`): no refusal, so Cloud
+    /// may ask again.
+    fn unknown(&self, state: &mut State, index: usize) {
+        let reply = if self.broken.unknown_refuses {
+            Reply::Refused(Refusal::NoTransition)
+        } else {
+            Reply::Unknown
+        };
+        state.reply(index, reply);
     }
 
     /// `copy_writer`'s slot branch past its gate: `promote_slot`, the rename, then the start.
@@ -2588,7 +2644,7 @@ impl VolumeRuns {
                     state.resize.driver.busy -= 1;
                     state.resize.driver.waiting = None;
                 }
-                Some(Reply::Refused(_) | Reply::Copy(_) | Reply::PullFailed) => {
+                Some(Reply::Refused(_) | Reply::Copy(_) | Reply::PullFailed | Reply::Unknown) => {
                     state.resize.refused = true;
                     if self.broken.resize_skips_failures {
                         next(state, self.after(direction, driver.step));
@@ -2703,6 +2759,11 @@ impl VolumeRuns {
         // Every Move step that talks to a Machine or the row checks ownership first.
         if !row.running() && !self.broken.owner_checks {
             return next(state, MoveStep::Over);
+        }
+        let mut retried = driver;
+        if retried.retry(state) {
+            state.run_mut(k).driver = retried;
+            return;
         }
         let wait = |state: &mut State, sent: usize| state.run_mut(k).driver.waiting = Some(sent);
         let reply = state.replied(driver.waiting);
@@ -2870,7 +2931,11 @@ impl VolumeRuns {
                     }
                     (
                         None,
-                        Reply::Refused(_) | Reply::PullFailed | Reply::Copy(_) | Reply::Bound(_),
+                        Reply::Refused(_)
+                        | Reply::PullFailed
+                        | Reply::Copy(_)
+                        | Reply::Bound(_)
+                        | Reply::Unknown,
                     ) => {
                         self.end_move(state, k);
                         next(state, MoveStep::Over);
@@ -2933,6 +2998,10 @@ impl VolumeRuns {
                 release.driver.step = ReleaseStep::Over;
                 release.driver.waiting = None;
             });
+        }
+        let mut retried = driver;
+        if retried.retry(state) {
+            return set(state, &|release| release.driver = retried);
         }
         if let Some(index) = driver.waiting
             && reply.is_none()
@@ -3043,7 +3112,9 @@ impl VolumeRuns {
                 {
                     next(state, next_other(&release, Some(machine), plan.on));
                 }
-                Some(Reply::Refused(_) | Reply::PullFailed | Reply::Bound(_)) => fail(state),
+                Some(Reply::Refused(_) | Reply::PullFailed | Reply::Bound(_) | Reply::Unknown) => {
+                    fail(state);
+                }
             },
             (ReleaseStep::RemoveBehind(machine), _) => {
                 let host = state.host_mut(machine);
@@ -3307,6 +3378,13 @@ impl VolumeRuns {
         };
         if !restore.row.running() {
             return end(state, Row::Failed);
+        }
+        let mut retried = restore.driver;
+        if retried.retry(state) {
+            if let Some(restore) = state.restore.as_mut() {
+                restore.driver = retried;
+            }
+            return;
         }
         let reply = state.replied(restore.driver.waiting);
         if let Some(index) = restore.driver.waiting
@@ -3892,6 +3970,7 @@ impl VolumeRuns {
                 driver: Driver {
                     step: self.walk(start.direction)[0],
                     waiting: None,
+                    attempts: 1,
                     resends: match self.scenario {
                         Scenario::Resize => self.resends,
                         Scenario::ResizeThenMove
@@ -4321,7 +4400,7 @@ impl Model for VolumeRuns {
             Action::Crash(index) => Self::crash(&mut state, index),
             Action::Lose(index) => {
                 state.losses -= 1;
-                state.reply(index, Reply::Refused(Refusal::NoTransition));
+                self.unknown(&mut state, index);
             }
             Action::Return => {
                 let writer = Self::returns_from(&state)?;
@@ -4687,6 +4766,16 @@ impl VolumeRuns {
             Scenario::ResizeThenMove => {
                 let mut reached = resizes();
                 reached.extend(move_ends());
+                reached.extend((self.losses > 0).then(|| {
+                    Property::sometimes(
+                        "B's promote is asked again after A's answer was lost, and B writes",
+                        |model: &Self, state: &State| {
+                            state.losses < model.losses
+                                && state.regranted
+                                && state.host(Machine::B).copy.is_writer()
+                        },
+                    )
+                }));
                 reached.push(Property::sometimes(
                     "a Release back to A promotes a grown copy with no pull",
                     |_, state: &State| {
@@ -5145,6 +5234,7 @@ mod tests {
         ] {
             let checker = check(VolumeRuns {
                 scenario,
+                losses: u8::from(scenario == Scenario::ResizeThenMove),
                 ..VolumeRuns::default()
             });
             println!("{scenario:?}: {} states", checker.unique_state_count());
@@ -5204,23 +5294,26 @@ mod tests {
     }
 
     /// A forward Release resends B's start. The resent copy asks A, A records the handoff,
-    /// and the answer is lost on the way back: the plugin refuses `NoTransition`, which the
-    /// Release reads as final and fails, though the first copy then promotes B. One Writer
-    /// still, but a run reported failed that took the Volume. Cloud has to read a lost or
-    /// silent handoff as retryable before two-Machine runs may lose answers.
+    /// and the answer is lost on the way back. Read as a refusal, as before 5f1892162c, it
+    /// fails the Release though the first copy then promotes B: a run reported failed that
+    /// took the Volume. Read as unknown, the Release sends the same start again.
     #[test]
-    fn a_lost_handoff_answer_fails_its_release() {
+    fn a_lost_handoff_answer_is_asked_again() {
         let checker = discoveries(
             VolumeRuns {
                 losses: 1,
                 direction: Some(Direction::Grow),
                 b_held: Some(true),
+                broken: Broken {
+                    unknown_refuses: true,
+                    ..Broken::default()
+                },
                 ..VolumeRuns::default()
             },
             &[RELEASE_WINS],
         );
         let path = checker.assert_any_discovery(RELEASE_WINS);
-        println!("{RELEASE_WINS} breaks on a lost handoff answer:\n{path}");
+        println!("{RELEASE_WINS} breaks on a lost handoff answer read as a refusal:\n{path}");
     }
 
     #[test]
