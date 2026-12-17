@@ -241,6 +241,7 @@ pub fn device_in_two_slots(store: &mut super::LocalMachineStore) -> DeviceKey {
 
 /// Sign a change to `host`'s certificate policy that replaces none held, as a Server that had
 /// not seen them writes it. Beside a held change of another value, the policy conflicts.
+#[cfg(test)]
 pub(crate) fn concurrent_certificate_policy(
     store: &mut super::LocalMachineStore,
     host: ployz_core::CertificateHost,
