@@ -37,7 +37,7 @@ Your passkeys can hold the key too. Once a server holds it and trusts your passk
 **Security → Passkeys and devices** shows **Add recovery copy** on that passkey. Click it and
 answer two passkey prompts. If your authenticator can't hold a copy, the dashboard says so.
 Each passkey and computer that holds a copy is tagged **Recovery**.
-On 0.x, [Start fresh](#start-fresh) removes every copy.
+[Starting over](#start-fresh) removes the old key's recovery copies from Ployz Cloud.
 
 When a server waits in **Needs recovery**, **Sealed values are locked** on the **Servers** page
 shows **Recover** to an owner or admin whose passkey holds a copy. Click it and answer the
@@ -148,21 +148,40 @@ and the dashboard says "Add a server to set sealed values.", both before and aft
 If you lose every server, check whether you kept a recovery copy on a passkey or computer.
 Without a copy or the recovery code, no one can open the values you sealed, Ployz included.
 
-If your organization has no sealed values when you add a server after forgetting the others,
-Ployz doesn't ask for the code. The new server makes a new key, as when your organization never
-had a code, and `ployz server add` prints a new recovery code.
+On 0.x, if your organization has no sealed values when you add a server after forgetting
+the others, the new server makes a new key and prints a new recovery code. In the private
+1.0 preview, the server waits for the old key whenever Cloud still has a backup or recovery
+copy. Even an organization with no sealed values can have a database backup that needs it.
 
 ### Start fresh
 
 > [!WARNING]
-> In the private 1.0 preview, choose **Start over** under **Sealed values are locked**
-> on the **Servers** page to see which values need the old key. Only an owner or admin
-> can see the list. Opening it changes nothing. If the list includes a value, even one
-> in an earlier deployment, a new server still waits for the old key. Forgetting or
-> resetting servers won't unlock it. Keep any server that holds the key and make a
-> recovery copy while you can.
+> A new installation can't open the old sealed values or restore backups encrypted
+> with the old key. If any server still holds that key, keep it and make a recovery
+> copy. Try the code, a passkey or a computer copy before you give up the key.
 
-The following steps apply to 0.x only.
+#### Private 1.0 preview
+
+1. As an owner or admin, choose **Servers → Sealed values are locked → Start over**.
+   Opening the dialog changes nothing. Save the list of values to set again and
+   copy the command **before** forgetting the servers. If the servers and Cloud
+   disagree about the key, Ployz can't give you a command.
+2. Stop Ployz on each old server and [forget the servers](manage-servers.md#forget-servers-you-deleted).
+   Forgetting a server doesn't stop its containers. Keep old writers stopped before
+   putting a replacement database in service.
+3. Run the command on your computer. It includes `--abandon-sealing-key` and the
+   **public** key to give up. Run the line it prints on a new server. Save the new
+   recovery code. Using `--reset` alone still asks you to recover the old key.
+4. Set the listed values again and make new recovery copies. If the CLI refuses
+   to seal because it remembers the old key, [pin the new server’s key](manage-servers.md#pin-your-clusters-key)
+   with `ployz device pin --connect ssh://root@203.0.113.10`, using your server's address.
+
+Cloud keeps the old recovery copies until the new server finishes enrollment
+with a different key and a new backup. It then removes the backup and recovery
+copies for the old key. Files in an existing backup bucket stay there. Keep the
+old recovery code and bucket credentials if you might need those backups.
+
+#### 0.x
 
 On the **Servers** page, **Sealed values are locked** has a **Start fresh** button. Only an owner
 or admin can use it.
