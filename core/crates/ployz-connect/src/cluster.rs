@@ -1716,13 +1716,14 @@ impl StreamRpc for op::RuntimeChanges {
 
 /// Leave on `machine`, then Forget its row through the entry unless it is the entry. Both
 /// are idempotent. A Leave the entry can't route finds no row: Forget already ran, and
-/// whether the reset did is unknown, so it departed [`Departed::AlreadyForgotten`].
+/// whether the reset did is unknown, so it departed [`Departed::AlreadyForgotten`]. A reset's
+/// warning that its old Cluster may still list it is settled once that Forget succeeds.
 async fn depart(
     client: &mut Client,
     machine: MachineId,
     current: MachineId,
 ) -> Result<LocalMachineRemoved, RpcError> {
-    let departed = match client
+    let mut departed = match client
         .call::<op::Leave>(
             LeaveRequest {},
             Call::keyed().to(&MachineTarget::from(&machine)),
@@ -1743,6 +1744,9 @@ async fn depart(
     };
     if machine != current {
         forget(client, machine, None).await?;
+        if let Departed::Reset { row_warning } = &mut departed {
+            *row_warning = None;
+        }
     }
     Ok(departed.into())
 }

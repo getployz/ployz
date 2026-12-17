@@ -42,10 +42,6 @@ pub enum AuthorityRefusal {
     },
     #[error("nothing signed the spec")]
     NeedsSignature,
-    /// No Device or rule signed the spec, but its Service has run signed in this Cluster,
-    /// and such a name answers only for a signed Container.
-    #[error("{service} has run signed, and nothing signed this spec")]
-    SignedName { service: crate::QualifiedService },
     #[error("the approval names {field} this request does not match")]
     Mismatch { field: MismatchField },
     #[error(

@@ -854,3 +854,120 @@ fn advice_names_each_ssh_destination_by_its_machine_without_its_user() {
         ])
     );
 }
+
+/// Removing Server `b` through entry `current`, whose Leave answers `leave` and whose
+/// Forget answers `forget`, with a route to `b` when `routed`. Returns what the removal
+/// reported and the calls made.
+async fn departed_through(
+    current: char,
+    routed: bool,
+    leave: Result<ployz_core::RpcResponse, tonic::Status>,
+    forget: ployz_core::RpcResponse,
+) -> (Result<LocalMachineRemoved, RpcError>, Vec<&'static str>) {
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (mut client, _server) = test_support::rpc_client({
+        let calls = calls.clone();
+        move |rpc: tonic::Request<OpaquePayload>| {
+            let calls = calls.clone();
+            let leave = leave.clone();
+            let forget = forget.clone();
+            async move {
+                let answer = match rpc.into_inner().decode_request().unwrap().body {
+                    ployz_core::RpcRequestBody::Leave(_) => {
+                        calls.lock().unwrap().push("Leave");
+                        leave?
+                    }
+                    ployz_core::RpcRequestBody::Forget(_) => {
+                        calls.lock().unwrap().push("Forget");
+                        forget
+                    }
+                    ployz_core::RpcRequestBody::DescribeContract(_) => {
+                        ployz_core::RpcResponse::from(ployz_core::ContractDescription {
+                            attest: None,
+                            machine_id: machine_id('b'),
+                            protocol_major: ployz_core::PROTOCOL_MAJOR,
+                            daemon_version: "test".into(),
+                            capabilities: Default::default(),
+                            sealing: None,
+                        })
+                    }
+                    other => panic!("unexpected call {other:?}"),
+                };
+                Ok(tonic::Response::new(answer.encode().unwrap()))
+            }
+        }
+    })
+    .await;
+    client.enter_at(machine_id(current));
+    let route = Connection::unix("/run/ployz/b.sock")
+        .unwrap()
+        .with_machine_id(machine_id('b'));
+    if routed {
+        client = client.with_routes(Routes::chosen(vec![route], false));
+    }
+    let departed = depart(&mut client, machine_id('b'), machine_id(current)).await;
+    let calls = calls.lock().unwrap().clone();
+    (departed, calls)
+}
+
+/// A reset's warning that its old Cluster may still list it stands until a Forget through
+/// another entry deletes that row. An entry removing itself sends no Forget, a Leave whose
+/// reset no reply confirmed keeps saying so, and a refused Forget fails the removal.
+#[tokio::test]
+async fn a_removal_drops_the_reset_warning_only_once_another_entry_forgot_the_row() {
+    let still_listed = "no removal of it had arrived, and it still listed a";
+    let reset = || {
+        Ok(ployz_core::RpcResponse::from(Left::Left {
+            phase: ployz_core::LeftPhase::Resetting,
+            reset_warning: Some(still_listed.into()),
+        }))
+    };
+    let forgotten = || ployz_core::RpcResponse::from(Forgotten::Forgotten);
+    for (case, current, leave, departed, calls) in [
+        (
+            "forgotten through another entry",
+            'a',
+            reset(),
+            Departed::Reset { row_warning: None },
+            vec!["Leave", "Forget"],
+        ),
+        (
+            "the entry removing itself",
+            'b',
+            reset(),
+            Departed::Reset {
+                row_warning: Some(still_listed.into()),
+            },
+            vec!["Leave"],
+        ),
+        (
+            "a Leave the entry found no route for",
+            'a',
+            Err(tonic::Status::not_found("no such Machine")),
+            Departed::AlreadyForgotten,
+            vec!["Leave", "Forget"],
+        ),
+    ] {
+        let (removed, made) = departed_through(current, true, leave, forgotten()).await;
+        let removed = removed.unwrap_or_else(|error| panic!("{case}: {error:?}"));
+        assert_eq!(removed, LocalMachineRemoved::from(departed), "{case}");
+        assert_eq!(made, calls, "{case}");
+    }
+
+    let refused = ployz_core::RpcResponse::from(Forgotten::Refused {
+        now: ployz_core::MachineNow {
+            id: machine_id('a'),
+            phase: ployz_core::LocalMachinePhase::Participating,
+            machine: None,
+        },
+        error: RpcError::new(RpcErrorCode::InvalidArgument, "not yours"),
+    });
+    let (removed, made) = departed_through('a', true, reset(), refused).await;
+    assert!(removed.is_err(), "{removed:?}");
+    assert_eq!(made, vec!["Leave", "Forget"]);
+
+    // No route to the Server is no evidence it reset or left: nothing is sent or forgotten.
+    let (removed, made) = departed_through('a', false, reset(), forgotten()).await;
+    assert!(removed.is_err(), "{removed:?}");
+    assert!(made.is_empty(), "{made:?}");
+}
