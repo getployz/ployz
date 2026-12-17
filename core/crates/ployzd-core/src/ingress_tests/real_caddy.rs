@@ -9,7 +9,6 @@
 use std::{
     collections::BTreeMap,
     path::Path,
-    process::{Child, Command},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -20,6 +19,10 @@ use ployz_core::{
     PortPublication, service_containers,
 };
 use ployz_decide::caddy_load::RouteEvidence;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::{Child, Command},
+};
 
 use super::{api, caddy_container, id, settled};
 use crate::{
@@ -33,6 +36,7 @@ const RUN_DIR: &str = "/run";
 
 fn spawn_caddy(data_dir: &Path, caddy: &str) -> Child {
     Command::new(caddy)
+        .kill_on_drop(true)
         .args(["run", "--config"])
         .arg(data_dir.join(caddy::CONFIG_FILE))
         .env(
@@ -214,8 +218,7 @@ async fn real_caddy_serves_the_confirmed_load_and_keeps_serving_without_the_daem
     assert_eq!(get("api.example", "/").await.0, StatusCode::OK);
 
     // Caddy restarts from the file while the daemon is away, then a new daemon confirms it.
-    process.kill().unwrap();
-    process.wait().unwrap();
+    process.kill().await.unwrap();
     let mut process = spawn_caddy(&data.0, &binary);
     until_admin_answers().await;
     assert_eq!(get("api.example", "/").await.0, StatusCode::OK);
@@ -238,6 +241,46 @@ async fn real_caddy_serves_the_confirmed_load_and_keeps_serving_without_the_daem
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(headers.get("ployz-error").unwrap(), "NOT_DEPLOYED");
 
-    process.kill().unwrap();
-    process.wait().unwrap();
+    fail_over_after_a_warm_connection_stalls(&mut publisher, port, &caddy_one).await;
+    process.kill().await.unwrap();
+}
+
+async fn fail_over_after_a_warm_connection_stalls(
+    publisher: &mut Publisher,
+    healthy_port: u16,
+    caddies: &[ContainerObservation],
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stalled = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        drop(listener);
+        let mut lines = BufReader::new(&mut socket).lines();
+        while !lines.next_line().await.unwrap().unwrap().is_empty() {}
+        socket
+            .write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+            .await
+            .unwrap();
+        socket
+    });
+    let copies = vec![
+        upstream_copy(1, "api", "api.example", healthy_port, None),
+        upstream_copy(2, "api", "api.example", port, None),
+    ];
+    apply(publisher, &local(), copies, caddies).await.unwrap();
+
+    let mut warmed = false;
+    for _ in 0..32 {
+        // real-wait: a visitor to the real proxy gives up after one second.
+        let (status, _, _) = tokio::time::timeout(Duration::from_secs(1), get("api.example", "/"))
+            .await
+            .expect("a stalled upstream connection cost the visitor its request");
+        if status == StatusCode::NO_CONTENT {
+            warmed = true;
+        } else {
+            assert_eq!(status, StatusCode::OK);
+        }
+    }
+    assert!(warmed);
+    drop(stalled.await.unwrap());
 }
