@@ -493,8 +493,8 @@ pub struct MachineUpdated {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Departed {
-    /// It answered Leave with [`Left::Left`]: its reset committed. `row_warning` is that
-    /// reply's `reset_warning`, why its own row removal failed after the reset.
+    /// Leave confirmed the reset. A warning remains if the old Cluster might
+    /// still list this Machine and no subsequent Forget confirmed its removal.
     Reset { row_warning: Option<String> },
     /// Its Leave failed as unavailable or unreachable, so no successful Leave reply confirmed
     /// the reset: it may have reset and lost its reply. Its row was forgotten anyway.

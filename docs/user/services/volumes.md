@@ -165,10 +165,12 @@ again. A
 ## When its server goes down
 
 > [!WARNING]
-> In the private 1.0 preview, offline mirror promotion and **Start Anyway** are disabled.
-> A server that's cut off can still be writing. Forgetting it removes access without stopping
-> that writer. Keep the existing copies and restore contact with the writer. The failover
-> steps below apply to the released 0.x line.
+> In the private 1.0 preview, a server that's cut off can still be writing. Forgetting
+> it won't stop it. Keep the copies and restore contact with the writer. If a move
+> lost its reply, reconnect the destination and deploy again to finish the move.
+> For a separate copy of the data, [restore a backup into a new volume](backups.md#restore-a-backup).
+> Check the backup time and keep the two databases separate until you've accounted for
+> any newer writes. The offline failover and **Start anyway** steps below apply only to 0.x.
 
 The services that mount the volume stop until the server is back. Nothing moves to another
 server on its own, and neither the CLI nor Ployz Cloud [moves](move-a-volume.md) a volume while

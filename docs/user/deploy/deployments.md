@@ -608,7 +608,7 @@ on an approved device, or push under an automatic deploy rule instead. A server 
 nothing signed too:
 
 ```
-Nothing signed this deploy, so this server won't run it.
+Nothing signed this deploy, so this server won't run it. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule.
 ```
 
 The deployment page shows why, and what already runs keeps running. A service with a volume stops

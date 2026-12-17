@@ -382,8 +382,8 @@ ployz key scope mmg42klgyq --add-volume db/data-2
 ```
 
 A key's volume is one particular volume, so a service that moves to a new one leaves the key
-behind. When you run `ployz service move` and deploy it, `ployz volume failover`,
-`ployz volume start-anyway` or `ployz volume rollback` from the CLI, each key that could mount
+behind. When you run `ployz service move` and deploy it, `ployz volume rollback` or, on 0.x,
+`ployz volume failover` or `ployz volume start-anyway` from the CLI, each key that could mount
 the old volume moves to the new one, signed by your device, and the command prints
 `Key <code> now mounts <new> in place of <old>.` The same operation from the dashboard leaves the
 key on the old volume. Its next deploy then refuses with the `ployz key scope --add-volume` line

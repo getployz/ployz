@@ -35,6 +35,12 @@ starts your services.
 
 ## Check on a mirror
 
+> [!NOTE]
+> In the private 1.0 preview, even a current mirror needs the writer to release
+> the volume before a [move](move-a-volume.md). If the writer stops answering,
+> [recover contact or restore a separate backup](volumes.md#when-its-server-goes-down).
+> The offline failover instructions on this page apply only to 0.x.
+
 **Copies** lists where the volume's data lives. **Live** is the server your service writes on.
 **Elsewhere** holds the mirror and any old copy a move left, each with when it last refreshed.
 
