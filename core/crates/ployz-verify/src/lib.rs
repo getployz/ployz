@@ -44,6 +44,8 @@ mod machine_order;
 #[cfg(test)]
 mod member_removal;
 #[cfg(test)]
+mod pass_land;
+#[cfg(test)]
 mod pool_ownership;
 #[cfg(test)]
 mod published_acks;
