@@ -1,3 +1,4 @@
+use crate::certificates::peer::{Exchange, Public};
 use crate::machine::{LocalMachineBody, LocalMachineRecord};
 use crate::sealing_key::KeyFile;
 use ployz_core::{Machine, Sealing, SealingPublicKey};
@@ -12,6 +13,7 @@ pub struct LiveRuntime {
     docker_disk: watch::Receiver<Option<ployz_core::DockerDiskFlags>>,
     health: watch::Receiver<Option<ployz_core::MachineHealth>>,
     host_posture: watch::Receiver<Option<ployz_core::HostPosture>>,
+    pub(super) certificates: Option<watch::Receiver<Public>>,
 }
 
 impl LiveRuntime {
@@ -31,7 +33,26 @@ impl LiveRuntime {
             docker_disk,
             health,
             host_posture,
+            certificates: None,
         }
+    }
+
+    /// Publish this Machine's certificate hints in its owner report as they change.
+    #[must_use]
+    pub fn with_certificates(mut self, exchange: Option<&Exchange>) -> Self {
+        self.certificates = exchange.map(Exchange::watch);
+        self
+    }
+
+    pub(super) fn certificates(&mut self) -> Public {
+        let Some(public) = self.certificates.as_mut() else {
+            return Public::default();
+        };
+        let public = public.borrow_and_update().clone();
+        super::bounded(public).unwrap_or_else(|| {
+            tracing::warn!("certificate hints exceed the owner report bound; publishing none");
+            Public::default()
+        })
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -84,6 +105,13 @@ impl LiveRuntime {
 
     pub(super) async fn changed(&mut self) {
         // A closed channel (no Build runner, no storage observer) never changes again.
+        let certificates = self.certificates.as_mut();
+        let certificates = async move {
+            match certificates {
+                Some(public) => public.changed().await,
+                None => std::future::pending().await,
+            }
+        };
         tokio::select! {
             Ok(()) = self.scans.changed() => {}
             Ok(()) = self.building.changed() => {}
@@ -91,6 +119,7 @@ impl LiveRuntime {
             Ok(()) = self.docker_disk.changed() => {}
             Ok(()) = self.health.changed() => {}
             Ok(()) = self.host_posture.changed() => {}
+            Ok(()) = certificates => {}
             else => std::future::pending().await,
         }
     }

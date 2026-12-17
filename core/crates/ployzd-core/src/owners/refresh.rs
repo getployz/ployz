@@ -89,11 +89,7 @@ impl ViewedMachines {
         machine: &Machine,
         stamp: impl FnOnce(inspection::Inspection) -> Option<Stamp>,
     ) -> Option<Generation> {
-        let bound = self.get(&machine.id)?;
-        if Member::from(bound) != Member::from(machine) {
-            return None;
-        }
-        let report = self.announced.get(&machine.id)?;
+        let report = self.announcement(machine)?;
         Some(Generation {
             owner: Member::from(machine),
             subscription: report.subscription,
@@ -338,6 +334,7 @@ impl ViewedMachines {
             super::Announcement {
                 subscription: Some(1),
                 inspection: inspection::Inspection::of(&scans),
+                certificates: Default::default(),
             },
         );
         if let Some(read) = self.request(machine) {
@@ -362,6 +359,7 @@ mod tests {
             Announcement {
                 subscription: Some(link),
                 inspection: inspection::Inspection::of(&scans),
+                certificates: super::super::tests::hints(link),
             },
         );
         (view, scans)
@@ -372,12 +370,17 @@ mod tests {
         let original = ApprovingCluster::new(1).admitting;
         let (mut current, scans) = announce(&original, 1);
         let before = current.request(&original).unwrap();
-        let mut replacement = original;
+        let mut replacement = original.clone();
         replacement.waypost_key = ployz_core::WaypostPublicKey([4; 32]);
+        assert_eq!(
+            current.certificates(&original),
+            Some(&super::super::tests::hints(1))
+        );
         let (after, _) = announce(&replacement, 1);
         assert!(current.reconcile(after));
         assert!(!current.install(before, scans));
         assert!(!current.containers(&replacement).1);
+        assert_eq!(current.certificates(&original), None);
     }
 
     #[test]
@@ -390,6 +393,10 @@ mod tests {
         assert!(current.install(first, scans.clone()));
         let (next, _) = announce(&peer, 2);
         assert!(current.reconcile(next));
+        assert_eq!(
+            current.certificates(&peer),
+            Some(&super::super::tests::hints(2))
+        );
         assert!(current.heard.answered.is_empty());
         assert_eq!(current.heard.service_paths.get(&peer.id), Some(&true));
         assert!(!current.containers(&peer).1);
@@ -398,6 +405,7 @@ mod tests {
         assert!(current.containers(&peer).1);
         assert!(!current.volumes(&peer).1);
         assert!(current.reconcile(ViewedMachines::new(vec![], vec![])));
+        assert_eq!(current.certificates(&peer), None);
         assert!(current.heard.service_paths.is_empty());
         assert!(!current.containers(&peer).1);
     }

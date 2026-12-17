@@ -7,6 +7,7 @@ pub use inspection::matching;
 use inspection::{Inspection, Loaded};
 pub use live::LiveRuntime;
 
+use crate::certificates::peer::Public;
 use crate::machine::{LocalMachineRecord, RecordOwner, profile::Profile};
 use ployz_core::{
     ContainerObservation, DockerVolume, Machine, MachineId, MachineObservation,
@@ -19,6 +20,9 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) const TOPIC: &str = "ployz.owner.v1";
 pub(crate) const KEY: &str = "self";
+/// Largest certificate hints one report carries, as JSON. The peer bounds what it
+/// publishes the same way; a report over it carries no hints.
+pub(crate) const CERTIFICATE_HINTS_LIMIT: usize = 128 << 10;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,12 +30,25 @@ struct Report {
     member: Member,
     profile: Profile,
     inspection: Inspection,
+    #[serde(default, skip_serializing_if = "no_hints")]
+    certificates: Public,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+fn no_hints(public: &Public) -> bool {
+    *public == Public::default()
+}
+
+fn bounded(public: Public) -> Option<Public> {
+    serde_json::to_vec(&public)
+        .is_ok_and(|bytes| bytes.len() <= CERTIFICATE_HINTS_LIMIT)
+        .then_some(public)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct Announcement {
     subscription: Option<u64>,
     inspection: Inspection,
+    certificates: Public,
 }
 
 type Pinned = BTreeMap<String, (iroh::EndpointId, Option<u64>, Option<waypost::Change>)>;
@@ -50,6 +67,7 @@ fn read_profile(assigned: &Machine, pinned: &Pinned) -> Option<(Profile, Announc
         Announcement {
             subscription: Some(*link),
             inspection: report.inspection,
+            certificates: bounded(report.certificates).unwrap_or_default(),
         },
     ))
 }
@@ -89,6 +107,20 @@ impl ViewedMachines {
                 .binary_search_by_key(id, |row| row.id)
                 .ok()?,
         )
+    }
+
+    /// The certificate hints in `machine`'s live report, while that report is current
+    /// and still bound to this exact assignment.
+    #[must_use]
+    pub fn certificates(&self, machine: &Machine) -> Option<&Public> {
+        Some(&self.announcement(machine)?.certificates)
+    }
+
+    fn announcement(&self, machine: &Machine) -> Option<&Announcement> {
+        let bound = self.get(&machine.id)?;
+        (Member::from(bound) == Member::from(machine))
+            .then(|| self.announced.get(&machine.id))
+            .flatten()
     }
 
     #[must_use]
@@ -212,12 +244,14 @@ impl MachineView {
                 };
                 let record = Arc::clone(&records.borrow_and_update());
                 let scans = live.scans.borrow_and_update().clone();
+                let certificates = live.certificates();
                 let own = live
                     .observe(&record, *sealing.borrow_and_update())
                     .map(|machine| Report {
                         member: Member::from(&machine),
                         profile: Profile::from(&machine),
                         inspection: Inspection::of(&scans),
+                        certificates,
                     });
                 if published.as_ref() != Some(&own) {
                     published = replace(&node, own.as_ref()).then_some(own.clone());
@@ -231,6 +265,7 @@ impl MachineView {
                             Announcement {
                                 subscription: None,
                                 inspection: me.inspection,
+                                certificates: me.certificates.clone(),
                             },
                         )
                     } else {
@@ -319,9 +354,84 @@ fn replace(node: &waypost::Node, own: Option<&Report>) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use crate::certificates::peer::{Challenge, Offer};
     use crate::machine::test_support::ApprovingCluster;
+
+    pub(in crate::owners) fn hints(generation: u64) -> Public {
+        let host = ployz_core::CertificateHost::parse("app.example.com").unwrap();
+        let offer = Offer {
+            generation,
+            fingerprint: [7; 32],
+            manual: false,
+            expires: 1_900_000_000,
+        };
+        Public {
+            offers: BTreeMap::from([(host, offer)]),
+            challenges: BTreeMap::new(),
+        }
+    }
+
+    fn oversized() -> Public {
+        let challenges = (0..512)
+            .map(|n| {
+                let host = ployz_core::IngressHost::parse(format!("h{n}.example.com")).unwrap();
+                let challenge = Challenge {
+                    token: "t".repeat(200),
+                    key_authorization: "k".repeat(200),
+                };
+                (host, challenge)
+            })
+            .collect();
+        Public {
+            offers: BTreeMap::new(),
+            challenges,
+        }
+    }
+
+    #[test]
+    fn a_report_without_hints_keeps_the_bytes_older_releases_read() {
+        let machine = ApprovingCluster::new(1).admitting;
+        let report = Report {
+            member: Member::from(&machine),
+            profile: Profile::from(&machine),
+            inspection: Inspection::default(),
+            certificates: Public::default(),
+        };
+        let value = serde_json::to_value(&report).unwrap();
+        assert!(value.get("certificates").is_none());
+        let with = Report {
+            certificates: hints(3),
+            ..report
+        };
+        let read: Report = serde_json::from_str(&serde_json::to_string(&with).unwrap()).unwrap();
+        assert_eq!(read, with);
+    }
+
+    #[test]
+    fn own_hints_follow_the_exchange_and_oversized_hints_are_withheld() {
+        let (exchange, public) = watch::channel(Public::default());
+        let mut live = LiveRuntime::unobserved();
+        assert_eq!(live.certificates(), Public::default());
+        live.certificates = Some(public);
+        exchange.send_replace(hints(4));
+        assert_eq!(live.certificates(), hints(4));
+        exchange.send_replace(oversized());
+        assert_eq!(live.certificates(), Public::default());
+    }
+
+    #[tokio::test]
+    async fn a_hint_change_wakes_the_owner_report() {
+        let (exchange, public) = watch::channel(Public::default());
+        let mut live = LiveRuntime::unobserved();
+        live.certificates = Some(public);
+        live.certificates();
+        exchange.send_replace(hints(5));
+        tokio::time::timeout(Duration::from_secs(5), live.changed())
+            .await
+            .expect("a hint change wakes the owner report");
+    }
 
     #[test]
     fn a_rekeyed_assignment_stays_listed_without_the_old_placement_policy() {
@@ -350,6 +460,7 @@ mod tests {
             member: Member::from(&machine),
             profile: Profile::from(&machine),
             inspection: Inspection::default(),
+            certificates: hints(1),
         };
         let change = waypost::Change {
             owner: machine.id.to_string(),
@@ -361,8 +472,18 @@ mod tests {
         };
         let mut pinned = BTreeMap::from([(change.owner.clone(), (pin, Some(1), Some(change)))]);
         assert_eq!(
-            read_profile(&machine, &pinned).map(|p| p.0),
-            Some(report.profile)
+            read_profile(&machine, &pinned).map(|p| (p.0, p.1.certificates)),
+            Some((report.profile.clone(), hints(1)))
+        );
+        let faulty = Report {
+            certificates: oversized(),
+            ..report.clone()
+        };
+        let entry = pinned.get_mut(machine.id.as_str()).unwrap();
+        entry.2.as_mut().unwrap().value = serde_json::to_string(&faulty).unwrap();
+        assert_eq!(
+            read_profile(&machine, &pinned).map(|p| (p.0, p.1.certificates)),
+            Some((report.profile, Public::default()))
         );
         pinned.get_mut(machine.id.as_str()).unwrap().1 = None;
         assert_eq!(read_profile(&machine, &pinned), None);
