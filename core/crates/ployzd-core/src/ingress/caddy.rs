@@ -510,16 +510,21 @@ fn transport(upstreams: usize) -> Value {
     let can_fail_over = upstreams > 1;
     // Two failed dials to each of two lost copies leave 200 ms of a one-second request.
     let dial_ms = if can_fail_over { 200 } else { 500 };
-    let mut transport = json!({
-        "protocol": "http",
-        "dial_timeout": nanos(Duration::from_millis(dial_ms)),
-        "response_header_timeout": nanos(Duration::from_secs(60)),
-    });
+    let mut transport = serde_json::Map::new();
+    transport.insert("protocol".into(), json!("http"));
+    transport.insert(
+        "dial_timeout".into(),
+        nanos(Duration::from_millis(dial_ms)).into(),
+    );
+    transport.insert(
+        "response_header_timeout".into(),
+        nanos(Duration::from_secs(60)).into(),
+    );
     if can_fail_over {
         // A pooled connection bypasses Caddy's dial timeout when the path breaks.
-        transport["keep_alive"] = json!({"enabled": false});
+        transport.insert("keep_alive".into(), json!({"enabled": false}));
     }
-    transport
+    Value::Object(transport)
 }
 
 const MAX_FAILS: usize = 2;
