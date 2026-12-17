@@ -82,13 +82,12 @@ impl DoorMachine {
     }
 }
 
-/// The Servers that should run the Ingress Proxy: reachable, holding the ingress role, and
-/// not leaving.
+/// The Servers that should run the Ingress Proxy: reachable and holding the ingress role.
 #[must_use]
 pub fn door_machines(observed: &[MachineObservation]) -> Vec<DoorMachine> {
     observed
         .iter()
-        .filter(|machine| machine.can_be_asked() && machine.machine.accepts_ingress)
+        .filter(|machine| machine.invites_rpc() && machine.machine.accepts_ingress)
         .map(|machine| DoorMachine::of(&machine.machine))
         .collect()
 }

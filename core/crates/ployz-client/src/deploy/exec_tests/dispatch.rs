@@ -1414,116 +1414,27 @@ fn an_ingress_server_the_entry_no_longer_lists_is_not_left_unchecked() {
     assert_eq!(unchecked, [(silent.id, "Docker is down".to_owned())]);
 }
 
-/// An ingress Server whose own daemon says it is leaving is on its way out with its
-/// ingress role, so the plan puts no Ingress Proxy there, and the check doesn't call it
-/// unchecked when its listing times out during the removal (#3277), whether or not its
-/// row names a daemon version. A Server that is silent without saying so stays
-/// unchecked, and an empty one that answered gets its proxy.
-#[test]
-fn an_ingress_server_that_is_leaving_is_neither_filled_nor_left_unchecked() {
-    use std::collections::BTreeMap;
-
-    use crate::deploy::planning::ingress_repairs::{ingress_on, servers};
-    use crate::deploy::{SlotAction, plan_ingress_repairs};
-
-    let leaving = |hex, name| {
-        let mut machine = crate::global_fixtures::machine(hex, name);
-        machine.runtime.leaving = true;
-        machine
-    };
-    let leaving_versioned = |hex, name| {
-        let mut machine = leaving(hex, name);
-        machine.runtime.daemon_version = "0.3.17".into();
-        machine
-    };
-    let serving = crate::global_fixtures::machine('1', "edge-1");
-    let leaving_answered = leaving('2', "edge-2");
-    let leaving_silent = leaving('3', "edge-3");
-    let silent = crate::global_fixtures::machine('4', "edge-4");
-    let empty = crate::global_fixtures::machine('5', "edge-5");
-    let versioned_answered = leaving_versioned('6', "edge-6");
-    let versioned_silent = leaving_versioned('7', "edge-7");
-    let mut snapshot = servers(
-        &[
-            serving.clone(),
-            leaving_answered,
-            leaving_silent.clone(),
-            silent.clone(),
-            empty.clone(),
-            versioned_answered,
-            versioned_silent.clone(),
-        ],
-        vec![ingress_on('a', &serving)],
-    );
-    let timed_out = |machine: &ployz_core::Machine| ployz_core::MachineFailure {
-        machine_id: machine.id,
-        error: error("target Machine RPC timed out"),
-    };
-    snapshot.container_failures = vec![
-        timed_out(&leaving_silent),
-        timed_out(&silent),
-        timed_out(&versioned_silent),
-    ];
-
-    let repairs: BTreeMap<_, _> = plan_ingress_repairs(&snapshot)
-        .into_iter()
-        .map(|repair| {
-            let action = match repair.action {
-                SlotAction::Create => "create".to_owned(),
-                SlotAction::Unchecked(cause) => format!("unchecked: {cause}"),
-                action @ (SlotAction::Start(_) | SlotAction::Restarting(_)) => panic!("{action:?}"),
-            };
-            (repair.machine_id, action)
-        })
-        .collect();
-
-    assert_eq!(
-        repairs,
-        BTreeMap::from([
-            (
-                silent.id,
-                "unchecked: target Machine RPC timed out".to_owned()
-            ),
-            (empty.id, "create".to_owned()),
-        ])
-    );
-}
-
-/// A plan can read membership just before a Leave marks the Server, then time out
-/// on it as it goes. Read again, a Server now marked leaving, whether or not its row
-/// names a daemon version, or no longer listed left with its ingress role, so it owes
-/// no check; one still listed and not leaving stays unchecked, and a re-read that
-/// failed changes nothing (#3288).
+/// A plan can read membership just before a Leave, then time out on the Server as it
+/// goes. Read again, a Server no longer listed left with its ingress role, so it owes
+/// no check; one still listed stays unchecked, and a re-read that failed changes
+/// nothing (#3288).
 #[test]
 fn an_unchecked_server_that_left_since_the_plan_read_is_dropped() {
     use crate::deploy::planning::ingress_repairs::{ingress_on, servers};
     use crate::deploy::{SlotAction, plan_ingress_repairs, without_departed};
 
     let serving = crate::global_fixtures::machine('1', "edge-1");
-    let marked = crate::global_fixtures::machine('2', "edge-2");
     let gone = crate::global_fixtures::machine('3', "edge-3");
     let silent = crate::global_fixtures::machine('4', "edge-4");
-    let marked_versioned = crate::global_fixtures::machine('5', "edge-5");
     let mut snapshot = servers(
-        &[
-            serving.clone(),
-            marked.clone(),
-            gone.clone(),
-            silent.clone(),
-            marked_versioned.clone(),
-        ],
+        &[serving.clone(), gone.clone(), silent.clone()],
         vec![ingress_on('a', &serving)],
     );
     let timed_out = |machine: &ployz_core::Machine| ployz_core::MachineFailure {
         machine_id: machine.id,
         error: error("target Machine RPC timed out"),
     };
-    snapshot.container_failures = vec![
-        timed_out(&marked),
-        timed_out(&gone),
-        timed_out(&silent),
-        timed_out(&marked_versioned),
-    ];
+    snapshot.container_failures = vec![timed_out(&gone), timed_out(&silent)];
     let planned = plan_ingress_repairs(&snapshot);
     let unchecked = |repairs: &[crate::deploy::SlotRepair]| {
         repairs
@@ -1532,17 +1443,9 @@ fn an_unchecked_server_that_left_since_the_plan_read_is_dropped() {
             .map(|repair| repair.machine_id)
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        unchecked(&planned),
-        [marked.id, gone.id, silent.id, marked_versioned.id]
-    );
+    assert_eq!(unchecked(&planned), [gone.id, silent.id]);
 
-    let mut now_leaving = marked.clone();
-    now_leaving.runtime.leaving = true;
-    let mut now_leaving_versioned = marked_versioned.clone();
-    now_leaving_versioned.runtime.daemon_version = "0.3.17".into();
-    now_leaving_versioned.runtime.leaving = true;
-    let reread: Vec<_> = [serving, now_leaving, silent.clone(), now_leaving_versioned]
+    let reread: Vec<_> = [serving, silent.clone()]
         .into_iter()
         .map(|machine| {
             ployz_core::MachineObservation::new(machine, ployz_core::MembershipObservation::Up)
@@ -1554,7 +1457,7 @@ fn an_unchecked_server_that_left_since_the_plan_read_is_dropped() {
     );
     assert_eq!(
         unchecked(&without_departed(planned, None)),
-        [marked.id, gone.id, silent.id, marked_versioned.id]
+        [gone.id, silent.id]
     );
 }
 

@@ -9,8 +9,7 @@ use ployz_core::{
 
 use crate::deploy::{DeploySnapshot, ServerAway};
 
-/// Why a Machine cannot take a Service's Containers in this Deploy. A Machine marked
-/// leaving is no exclusion: it is no placement rule.
+/// Why a Machine cannot take a Service's Containers in this Deploy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Exclusion {
     /// The Service's placement names other Machines.

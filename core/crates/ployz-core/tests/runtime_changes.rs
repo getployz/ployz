@@ -330,7 +330,6 @@ fn machine() -> Machine {
             capabilities: BTreeSet::new(),
             device_enforcement: None,
             management_identity: None,
-            leaving: false,
             storage: None,
             docker_disk_flags: None,
             legacy_docker_disk: None,

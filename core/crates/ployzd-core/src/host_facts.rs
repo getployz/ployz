@@ -68,7 +68,6 @@ pub fn local_runtime_blocking(data_dir: &Path) -> MachineRuntime {
         capabilities: ployz_core::served_capabilities(),
         device_enforcement: None,
         management_identity: None,
-        leaving: false,
         storage: None,
         docker_disk_flags: None,
         legacy_docker_disk: None,

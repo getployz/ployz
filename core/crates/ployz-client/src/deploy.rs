@@ -808,8 +808,8 @@ impl DeploySnapshot {
             })
     }
 
-    /// The Servers an Ingress Proxy belongs on. One whose daemon says it is leaving
-    /// is on its way out with its ingress role, so it gets no proxy and owes no check.
+    /// The Servers an Ingress Proxy belongs on: reachable, holding the ingress role, and
+    /// matching the proxy's placement.
     fn ingress_eligible(&self) -> impl Iterator<Item = &MachineObservation> {
         let placement = self
             .system_ingress()
@@ -818,7 +818,7 @@ impl DeploySnapshot {
             .map(|spec| spec.placement.clone())
             .unwrap_or_default();
         self.machines.iter().filter(move |machine| {
-            machine.can_be_asked()
+            machine.invites_rpc()
                 && machine.machine.accepts_ingress
                 && ployz_core::machine_matches_placement(&machine.machine, &placement)
         })

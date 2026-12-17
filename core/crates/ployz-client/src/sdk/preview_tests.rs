@@ -373,8 +373,6 @@ fn a_preview_is_placed_only_on_a_server_taking_services_that_can_close_it() {
     let home = capable('a', "one");
     let mut no_services = capable('b', "two");
     no_services.machine.accepts_services = false;
-    let mut leaving = capable('c', "three");
-    leaving.machine.runtime.leaving = true;
     let mut older = capable('d', "four");
     older
         .machine
@@ -383,7 +381,7 @@ fn a_preview_is_placed_only_on_a_server_taking_services_that_can_close_it() {
         .retain(|capability| capability != CLOSE_PREVIEW_CAPABILITY);
     let unclaimed = support::machine('e', "five");
 
-    let found = homes(&[home.clone(), no_services, leaving, older, unclaimed]);
+    let found = homes(&[home.clone(), no_services, older, unclaimed]);
 
     assert_eq!(found, [home.machine.id]);
 }

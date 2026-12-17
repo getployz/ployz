@@ -82,7 +82,7 @@ fn first_server(
         .and_then(|pick| pick.servers.first());
     inventory
         .iter()
-        .filter(|server| server.can_be_asked())
+        .filter(|server| server.invites_rpc())
         .filter(|server| {
             ployz_core::requested_placement_eligibility(
                 spec,
@@ -2279,7 +2279,7 @@ pub(in crate::handlers) fn probe(matches: &ArgMatches) -> Probe {
 fn unclaimed(observed: &[MachineObservation]) -> BTreeSet<MachineId> {
     observed
         .iter()
-        .filter(|observed| observed.can_be_asked())
+        .filter(|observed| observed.invites_rpc())
         .map(|observed| &observed.machine)
         .filter(|machine| machine.runtime.claim(SIGNED_VERSION_CAPABILITY) == Claim::Unclaimed)
         .map(|machine| machine.id)

@@ -96,7 +96,7 @@ const EDGE: &str = concat!(
     r#""public_key":[19,190,79,234,234,242,4,199,253,51,88,252,156,0,114,24,129,209,116,39,129,40,34,126,198,116,243,127,127,233,123,109],"#,
     r#""waypost_key":[19,152,246,44,109,26,69,124,81,186,106,75,95,61,189,47,105,252,169,50,22,33,141,200,153,126,65,107,209,125,147,202],"#,
     r#""public_ip":null,"advertised_endpoints":["192.0.2.4:51820"],"#,
-    r#""runtime":{"daemon_version":"","docker_version":"","hostname":"","architecture":"","os_pretty_name":"","kernel_version":"","memory_total_bytes":null,"sealing":null,"store_filesystem":null,"store_syncs_commits":null,"capabilities":[],"device_enforcement":null,"management_identity":null,"leaving":false},"#,
+    r#""runtime":{"daemon_version":"","docker_version":"","hostname":"","architecture":"","os_pretty_name":"","kernel_version":"","memory_total_bytes":null,"sealing":null,"store_filesystem":null,"store_syncs_commits":null,"capabilities":[],"device_enforcement":null,"management_identity":null},"#,
     r#""build_concurrency":null}"#,
 );
 

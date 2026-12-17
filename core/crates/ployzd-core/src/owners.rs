@@ -183,7 +183,6 @@ impl ViewedMachines {
                     Member::from(a) == Member::from(b)
                         && a.name == b.name
                         && a.advertised_endpoints == b.advertised_endpoints
-                        && a.runtime.leaving == b.runtime.leaving
                 })
     }
 }

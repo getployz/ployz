@@ -24,14 +24,13 @@ pub(crate) struct Profile {
     build_concurrency: Option<BuildConcurrency>,
 }
 
-// MachineRuntime defaults these for old rows. A profile must state both facts
-// because together they decide Machine::standing.
+// MachineRuntime defaults this for old rows. A profile must state it, so an omission
+// cannot read as a Machine whose daemon was never observed.
 fn observed_runtime<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> Result<MachineRuntime, D::Error> {
     #[derive(Deserialize)]
     struct Runtime {
-        leaving: bool,
         daemon_version: String,
         #[serde(flatten)]
         hints: MachineRuntime,
@@ -39,7 +38,6 @@ fn observed_runtime<'de, D: serde::Deserializer<'de>>(
 
     let runtime = Runtime::deserialize(input)?;
     Ok(MachineRuntime {
-        leaving: runtime.leaving,
         daemon_version: runtime.daemon_version,
         ..runtime.hints
     })
@@ -106,7 +104,6 @@ mod tests {
         observed.advertised_endpoints.clear();
         observed.runtime.daemon_version = "1.0.0".into();
         observed.runtime.management_identity = Some(ManagementIdentity::from_bytes([4; 32]));
-        observed.runtime.leaving = true;
         observed.build_concurrency = Some(BuildConcurrency::ONE);
         let observed = approved(observed);
 
@@ -153,18 +150,16 @@ mod tests {
     }
 
     #[test]
-    fn an_incomplete_runtime_cannot_clear_a_departure_or_change_enrollment_standing() {
+    fn an_incomplete_runtime_cannot_change_enrollment_standing() {
         let wire = to_value(Profile::from(&ApprovingCluster::new(1).admitting)).unwrap();
-        for field in ["leaving", "daemon_version"] {
-            let mut partial = wire.clone();
-            partial
-                .get_mut("runtime")
-                .unwrap()
-                .as_object_mut()
-                .unwrap()
-                .remove(field);
-            assert!(from_value::<Profile>(partial).is_err(), "{field}");
-        }
+        let mut partial = wire;
+        partial
+            .get_mut("runtime")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("daemon_version");
+        assert!(from_value::<Profile>(partial).is_err());
     }
 
     #[test]

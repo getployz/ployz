@@ -40,23 +40,6 @@ impl Default for InitialMachinePolicy {
     }
 }
 
-/// Where a Machine's row stands in this observer's copy of it. It is neither the
-/// Machine's Local Machine Phase nor a Membership Observation: it reads only what the
-/// row holds. A row without the leaving mark claims nothing about whether its Machine
-/// is leaving: see [`MachineRuntime::leaving`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RowStanding {
-    /// The member has no observed daemon version.
-    Registered,
-    /// The member has an observed daemon version.
-    Versioned,
-    /// The row is marked leaving, as its own daemon marks it once a Leave is admitted.
-    Leaving {
-        /// Whether the row also names a daemon version.
-        versioned: bool,
-    },
-}
-
 /// A Management Client's public key, as a Machine's local record stores it in a slot and
 /// the management transport proves it. It is a distinct type from a Management Identity,
 /// a Build Grant key or any secret, so none of them passes for it. It serializes as its
@@ -171,12 +154,6 @@ pub struct MachineRuntime {
     #[serde(default, with = "crate::management_identity_hex")]
     #[ts(skip)]
     pub management_identity: Option<ManagementIdentity>,
-    /// Whether this Machine is leaving the Cluster: its own daemon sets it once a Leave
-    /// is admitted, and its row goes when the Leave completes. False claims nothing: a
-    /// daemon from before the field never sets it, and an older entry Machine drops it
-    /// when it relays the row.
-    #[ts(as = "Option<bool>", optional)]
-    pub leaving: bool,
     /// This Machine's own storage reading, republished only when it changes past
     /// [`StorageReading::republishes`]. Live, never persisted. Absent before the
     /// Machine's first reading, from older daemons, and when an older entry relays the

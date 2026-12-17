@@ -392,7 +392,6 @@ async fn reopening_a_participating_machine_refreshes_runtime_metadata() {
             capabilities: Default::default(),
             device_enforcement: None,
             management_identity: None,
-            leaving: false,
             storage: None,
             docker_disk_flags: None,
             legacy_docker_disk: None,

@@ -141,22 +141,20 @@ fn an_unchecked_ingress_names_the_server_and_why() {
     );
 }
 
-// Catches the Ingress Proxy being set on a Server without the role, one that is leaving
-// or unreachable, or a Server with an older daemon being asked at all.
+// Catches the Ingress Proxy being set on a Server without the role or one that is
+// unreachable, or a Server with an older daemon being asked at all.
 #[test]
-fn only_reachable_staying_ingress_servers_get_doors() {
+fn only_reachable_ingress_servers_get_doors() {
     let with_role = observed(machine('a', "one"));
     let mut without_role = observed(machine('b', "two"));
     without_role.machine.accepts_ingress = false;
-    let mut leaving = observed(machine('c', "three"));
-    leaving.machine.runtime.leaving = true;
     let down = MachineObservation::new(machine('d', "four"), MembershipObservation::Down);
     let mut older = observed(machine('e', "five"));
     older.machine.runtime.capabilities = ["ployz.something.else.v1".to_owned()].into();
     let mut newer = observed(machine('f', "six"));
     newer.machine.runtime.capabilities = [SET_INGRESS_DOORS_CAPABILITY.to_owned()].into();
 
-    let doors = door_machines(&[with_role, without_role, leaving, down, older, newer]);
+    let doors = door_machines(&[with_role, without_role, down, older, newer]);
 
     assert_eq!(
         doors

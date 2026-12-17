@@ -20,7 +20,6 @@ use crate::MembershipObservation;
 use crate::PathObservation;
 use crate::Placement;
 use crate::PublicIpUpdate;
-use crate::RowStanding;
 use crate::RttStatistics;
 use crate::SealingPublicKey;
 use crate::SelectedEndpoint;
@@ -124,31 +123,6 @@ impl Machine {
     #[must_use]
     pub fn management_address(&self) -> ManagementAddress {
         management_address(self.public_key)
-    }
-
-    /// Where this copy of the row stands, read from its daemon version and its leaving
-    /// mark alone. The leaving mark wins over the version.
-    #[must_use]
-    pub fn standing(&self) -> RowStanding {
-        let versioned = !self.runtime.daemon_version.is_empty();
-        if self.runtime.leaving {
-            RowStanding::Leaving { versioned }
-        } else if versioned {
-            RowStanding::Versioned
-        } else {
-            RowStanding::Registered
-        }
-    }
-
-    /// Whether this Machine takes part in the ingress, door and access sets: its row is
-    /// not marked leaving. Placement of a Service Container keeps its own rule for a
-    /// departing Machine.
-    #[must_use]
-    pub fn takes_part(&self) -> bool {
-        match self.standing() {
-            RowStanding::Registered | RowStanding::Versioned => true,
-            RowStanding::Leaving { .. } => false,
-        }
     }
 
     /// The Cluster's Sealing public key when this Machine's row says it holds it.
@@ -282,14 +256,6 @@ impl MachineObservation {
             || self.membership.invites_rpc(),
             MembershipEvidence::invites_rpc,
         )
-    }
-
-    /// Whether a command that sets something on every Server may ask this one: it
-    /// responds, and its row is not marked leaving. A role or a capability narrows the set
-    /// further, where the command has one.
-    #[must_use]
-    pub fn can_be_asked(&self) -> bool {
-        self.invites_rpc() && self.machine.takes_part()
     }
 
     /// Start an observer-relative Machine view with optional observations absent.
@@ -471,8 +437,8 @@ mod placement_tests {
     };
 
     use super::{
-        BuildConcurrency, BuildConcurrencyUpdate, Machine, MachineObservation, MachineUpdate,
-        MembershipObservation, RowStanding, cluster_sealing_key, machine_matches_placement,
+        BuildConcurrency, BuildConcurrencyUpdate, Machine, MachineUpdate, cluster_sealing_key,
+        machine_matches_placement,
     };
 
     fn machine(hex: char, name: &str) -> Machine {
@@ -553,86 +519,6 @@ mod placement_tests {
         let cleared = update(&set, BuildConcurrencyUpdate::Automatic);
         assert_eq!(cleared.build_concurrency, None);
         assert_eq!(usize::from(cleared.effective_build_concurrency()), 4);
-    }
-
-    #[test]
-    fn a_rows_standing_reads_its_version_and_leaving_mark_and_leaving_wins() {
-        for (version, leaving, expected) in [
-            ("", false, RowStanding::Registered),
-            ("0.3.0", false, RowStanding::Versioned),
-            ("", true, RowStanding::Leaving { versioned: false }),
-            ("0.3.0", true, RowStanding::Leaving { versioned: true }),
-            ("  ", false, RowStanding::Versioned),
-            ("  ", true, RowStanding::Leaving { versioned: true }),
-        ] {
-            let mut row = machine('a', "row");
-            row.runtime.daemon_version = version.into();
-            row.runtime.leaving = leaving;
-            assert_eq!(
-                row.standing(),
-                expected,
-                "daemon version {version:?}, leaving {leaving}"
-            );
-        }
-
-        for (runtime, expected) in [
-            (serde_json::json!({}), RowStanding::Registered),
-            (
-                serde_json::json!({ "daemon_version": "0.3.0" }),
-                RowStanding::Versioned,
-            ),
-            (
-                serde_json::json!({ "daemon_version": "0.3.0", "leaving": false }),
-                RowStanding::Versioned,
-            ),
-            (
-                serde_json::json!({ "daemon_version": "", "leaving": true }),
-                RowStanding::Leaving { versioned: false },
-            ),
-        ] {
-            let mut wire = serde_json::to_value(machine('a', "row")).unwrap();
-            *wire.get_mut("runtime").unwrap() = runtime.clone();
-            let row: Machine = serde_json::from_value(wire).unwrap();
-            assert_eq!(row.standing(), expected, "runtime {runtime}");
-        }
-    }
-
-    #[test]
-    fn a_machine_takes_part_unless_its_row_is_marked_leaving() {
-        for (version, leaving, takes_part) in [
-            ("", false, true),
-            ("0.3.0", false, true),
-            ("", true, false),
-            ("0.3.0", true, false),
-        ] {
-            let mut row = machine('a', "row");
-            row.runtime.daemon_version = version.into();
-            row.runtime.leaving = leaving;
-            assert_eq!(
-                row.takes_part(),
-                takes_part,
-                "daemon version {version:?}, leaving {leaving}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_command_asks_only_a_responding_machine_that_is_not_leaving() {
-        for (membership, leaving, asked) in [
-            (MembershipObservation::Up, false, true),
-            (MembershipObservation::Suspect, false, true),
-            (MembershipObservation::Down, false, false),
-            (MembershipObservation::Up, true, false),
-        ] {
-            let mut row = machine('a', "row");
-            row.runtime.leaving = leaving;
-            let observed = MachineObservation::new(row, membership.clone());
-            assert_eq!(
-                observed.can_be_asked(),
-                asked,
-                "{membership:?}, leaving {leaving}"
-            );
-        }
     }
 
     #[test]

@@ -900,10 +900,9 @@ pub fn plan_ingress_repairs(snapshot: &DeploySnapshot) -> Vec<SlotRepair> {
 }
 
 /// `repairs` without the unchecked Servers that left since the plan read membership,
-/// by `reread`, a later read of it: one now marked leaving, or no longer listed,
-/// went with its ingress role. A plan can read membership just before a Leave marks
-/// the Server and then time out on it as it goes (#3288). Without a re-read, the
-/// repairs stand.
+/// by `reread`, a later read of it: one no longer listed went with its ingress role.
+/// A plan can read membership just before a Leave and then time out on the Server as
+/// it goes (#3288). Without a re-read, the repairs stand.
 #[must_use]
 pub fn without_departed(
     repairs: Vec<SlotRepair>,
@@ -916,9 +915,9 @@ pub fn without_departed(
         .into_iter()
         .filter(|repair| {
             !matches!(repair.action, SlotAction::Unchecked(_))
-                || reread.iter().any(|machine| {
-                    machine.machine.id == repair.machine_id && machine.machine.takes_part()
-                })
+                || reread
+                    .iter()
+                    .any(|machine| machine.machine.id == repair.machine_id)
         })
         .collect()
 }
