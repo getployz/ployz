@@ -111,12 +111,15 @@ pub const PREVIEW_HOME: &[u8] = b"ployz-preview-home-v1\0";
 /// Hashed before a preview Namespace and a Docker Volume name into a preview birth's nonce.
 pub const PREVIEW_BIRTH: &[u8] = b"ployz-preview-birth-v1\0";
 
-pub const BACKUP_CHUNK_KEY: &[u8] = b"ployz-backup-chunk-key-v1";
-pub const BACKUP_MAC_KEY: &[u8] = b"ployz-backup-mac-key-v1";
+/// HKDF labels of the backup keys derived from a Sealing Key. Ployz 0.x derived them under
+/// `v1`, so a 0.x and a 1.x Cluster holding one Sealing Key still open none of each other's
+/// bucket records, catalogs, manifests or chunks.
+pub const BACKUP_CHUNK_KEY: &[u8] = b"ployz-backup-chunk-key-v2";
+pub const BACKUP_MAC_KEY: &[u8] = b"ployz-backup-mac-key-v2";
 pub const BACKUP_CHUNK: &[u8] = b"ployz-backup-chunk/v1\n";
 pub const BACKUP_MANIFEST: &[u8] = b"ployz-backup-manifest/v1\n";
 pub const BACKUP_CATALOG: &[u8] = b"ployz-backup-catalog/v1\n";
-pub const BACKUP_RECORD_KEY: &[u8] = b"ployz-backup-record-key-v1";
+pub const BACKUP_RECORD_KEY: &[u8] = b"ployz-backup-record-key-v2";
 pub const BACKUP_RECORD: &[u8] = b"ployz-backup-record/v1\n";
 
 #[cfg(test)]
@@ -216,8 +219,8 @@ mod tests {
             b"ployz-baton-stamp/v1\n",
             b"ployz-login-cookie-key-v1",
             b"ployz-login-cookie/v1\n",
-            b"ployz-backup-chunk-key-v1",
-            b"ployz-backup-mac-key-v1",
+            b"ployz-backup-chunk-key-v2",
+            b"ployz-backup-mac-key-v2",
             b"ployz-backup-chunk/v1\n",
             b"ployz-backup-manifest/v1\n",
             b"ployz-backup-catalog/v1\n",

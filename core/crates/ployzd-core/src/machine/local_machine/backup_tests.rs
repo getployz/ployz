@@ -352,6 +352,43 @@ async fn contents(bucket: &Bucket) -> [Option<bytes::Bytes>; 2] {
     [read(key_copy_key()).await, read(record_key()).await]
 }
 
+/// What Ployz 0.x keeps at `ployz/sealing-key`: a copy with no `line`.
+fn copy_from_0x(key: &SealingKey) -> Vec<u8> {
+    let backup =
+        super::super::sealing_recovery::back_up(key, &ployz_core::RecoveryCode::generate());
+    serde_json::to_vec(&serde_json::json!({
+        "public_key": key.public_key(),
+        "backup": backup,
+        "generation": 1,
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_key_copy_ployz_0x_wrote_seeds_no_recovery() {
+    let bucket = Bucket::in_memory();
+    let key = SealingKey::generate();
+    bucket
+        .put(&key_copy_key(), copy_from_0x(&key))
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert!(matches!(
+            read_key_copy(&bucket).await,
+            Err(BackupError::NoKeyCopyInBucket)
+        ));
+    }
+    bucket.delete(&key_copy_key()).await.unwrap();
+    let KeyCopy::Wrapped { backup, .. } = wrapped(&key, None) else {
+        unreachable!()
+    };
+    replace_key_copy(&bucket, key.public_key(), backup.clone(), Some(1))
+        .await
+        .unwrap();
+    let kept = read_key_copy(&bucket).await.unwrap().unwrap();
+    assert_eq!((kept.public_key, kept.backup), (key.public_key(), backup));
+}
+
 #[tokio::test]
 async fn a_bucket_another_cluster_holds_is_left_as_it_is() {
     let key = SealingKey::generate();
@@ -359,6 +396,7 @@ async fn a_bucket_another_cluster_holds_is_left_as_it_is() {
     let ours = signed(&record(key.public_key(), 1), &device());
     let theirs = serde_json::to_vec(&signed(&record(other.public_key(), 1), &device())).unwrap();
     let their_copy = serde_json::to_vec(&BucketKeyCopy {
+        line: KeyCopyLine::V1,
         public_key: other.public_key(),
         backup: super::super::sealing_recovery::back_up(
             &other,
@@ -369,6 +407,7 @@ async fn a_bucket_another_cluster_holds_is_left_as_it_is() {
     .unwrap();
     let held = [
         [Some(their_copy.clone()), None],
+        [Some(copy_from_0x(&key)), None],
         [Some(b"not a key copy".to_vec()), None],
         [None, Some(other.backup_keys().seal_record(&theirs))],
         [Some(their_copy), Some(theirs)],

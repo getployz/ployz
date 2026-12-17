@@ -14,7 +14,7 @@ use ployz_core::{
         AuthorityRefusal, BucketApproval, BucketFacts, BucketRecord, InstalledBucket, RecordDigest,
         bucket,
     },
-    backup::{BackupKeys, BucketCredentials, BucketKeyCopy},
+    backup::{BackupKeys, BucketCredentials, BucketKeyCopy, KeyCopyLine},
 };
 use ployz_decide::backup::{self as decide, Accept, Record, Schedule};
 use serde::{Deserialize, Serialize};
@@ -105,7 +105,9 @@ pub enum BackupError {
         "The bucket already holds a newer copy of the Sealing Key, under another recovery code."
     )]
     KeyCopyNewer,
-    #[error("The bucket holds no copy of this Cluster's Sealing Key under a Recovery code.")]
+    #[error(
+        "The bucket holds no copy of this Cluster's Sealing Key under a Recovery code. Ployz 1.x doesn't read a copy Ployz 0.x wrote."
+    )]
     NoKeyCopyInBucket,
     #[error(
         "The bucket holds no backup bucket record that opens with this Cluster's Sealing Key. Recover the key first: ployz recover --bucket"
@@ -304,6 +306,7 @@ async fn replace_key_copy(
         }
     }
     let copy = BucketKeyCopy {
+        line: KeyCopyLine::V1,
         public_key,
         backup,
         generation: generation
