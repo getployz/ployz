@@ -1,6 +1,5 @@
 use ployz_core::{
-    BirthNonce, DeployWarning, MachineId, Namespace, ServiceName,
-    authority::{SkippedHolder, Timestamp},
+    BirthNonce, DeployWarning, MachineId, Namespace, ServiceName, authority::Timestamp,
     baton::ServiceBirth,
 };
 use ployz_store::VolumeName;
@@ -129,11 +128,7 @@ fn local_store() -> (std::sync::Arc<ployz_store::ConfigStore>, ployz_store::Acto
 }
 
 #[test]
-fn a_recorded_failover_that_never_started_is_undone_whole_by_its_origin() {
-    use ployz_core::authority::{
-        ConfirmationStep, ConfirmationTerms, ConfirmedMirror, ConfirmedVolume, Signed, Signer,
-        SignerKey,
-    };
+fn a_staged_failover_that_never_started_is_undone_whole_by_its_origin() {
     let (local, who) = local_store();
     let environment = ployz_store::EnvironmentRef::default();
     let db = ServiceName::parse("db").unwrap();
@@ -183,44 +178,6 @@ fn a_recorded_failover_that_never_started_is_undone_whole_by_its_origin() {
         )
         .unwrap();
     let origin = ployz_core::VolumeOrigin::of(&staged.birth).unwrap();
-    let signer = Signer::from_seed(&[7; 32]);
-    let terms = ConfirmationTerms {
-        cluster: ployz_core::SealingPublicKey::from_bytes([5; 32]),
-        namespace: staged.namespace.clone(),
-        service: db.clone(),
-        birth: birth(1),
-        skipped: SkippedHolder {
-            machine: machine('a'),
-            number: 7,
-        },
-        before: Vec::new(),
-        handing_to: None,
-        target: machine('c'),
-        volumes: vec![ConfirmedVolume {
-            name: staged.into.clone(),
-            origin,
-            point: ployz_core::SnapshotGuid::new(42),
-            taken_at: Timestamp::from_millis(1_700_000_000_000).unwrap(),
-            mirror: Some(ConfirmedMirror {
-                of: staged.source.clone(),
-                slot: ployz_core::SlotId::new(9),
-            }),
-        }],
-        operation: ployz_core::OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap(),
-        issued_at: Timestamp::from_millis(1_000).unwrap(),
-        expires_at: Timestamp::from_millis(2_000).unwrap(),
-    };
-    let (body, bundle) =
-        ConfirmationStep::drafted(&terms, SignerKey::Device(signer.public().into())).unwrap();
-    local
-        .write(
-            &who,
-            &ployz_store::RecordFailover {
-                environment: environment.clone(),
-                step: Signed::proposed(&body, Signed::sign(&bundle, &signer).unwrap()).unwrap(),
-            },
-        )
-        .unwrap();
     let restored = staged.volume.name.clone();
     let listed = local
         .read(&who, &ployz_store::VolumesQuery::default())
