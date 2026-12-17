@@ -214,7 +214,6 @@ const COMMAND_FILES = {
   "modules/ingress/cloudflare-setup.ts": "setting up the tunnel creates it in Cloudflare and runs on the first Server, so the card waits for the result",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/first-tunnel.tsx": "setting up the tunnel creates it in Cloudflare and runs on the first Server, so the card waits for the result",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/remove-server-section.tsx": "removing a server is destructive and waits on the runtime",
-  "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/sealing-alerts.tsx": "Recover hands the Sealing Key to the awaiting Server and waits on its answer",
   "routes/_protected/cloud/$organizationSlug/_org/-components/trust-asks-section.tsx": "trusting a passkey waits on the identity step and then on every Server, which each check the approval before they trust it",
   "modules/key-removal/use-sign-key-removal.ts": "removing a former member's keys waits on the passkey and then on every Server, which each check the signature",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/stray-namespaces.tsx": "removing a Namespace no Project owns deletes its Volumes' data: it reads what goes before the user confirms, then waits on the Servers",

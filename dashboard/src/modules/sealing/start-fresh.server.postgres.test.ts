@@ -58,12 +58,25 @@ describe("Start over", () => {
     for (const command of commands) await opened.write(organizationId, command);
   });
 
-  it("lists every Sealed value to set again, and no plain one", async () => {
+  it("lists every Sealed value to set again, and no plain one, with no key to abandon while Cloud records none", async () => {
     const read = await run(provide(readStartFresh({ userId: ownerId }, "acme")));
 
     expect(read).toEqual(Result.succeed({
       values: [{ project: "shop", environment: "production", service: "api", key: "SECRET_KEY" }],
+      sealingKey: null,
     }));
+  });
+
+  it("names the public Sealing Key Cloud records", async () => {
+    const sealingKey = `${"A".repeat(42)}k=`;
+    await harness.pool.query(
+      `insert into organization_sealing_key (organization_id, public_key, recovery_blob, recovery_generation) values ($1, $2, $3, 1)`,
+      [organizationId, sealingKey, `${"B".repeat(103)}=`],
+    );
+
+    const read = await run(provide(readStartFresh({ userId: ownerId }, "acme")));
+
+    expect(Result.isSuccess(read) && read.success.sealingKey).toBe(sealingKey);
   });
 
   it("refuses a member who may not remove Servers", async () => {
