@@ -1196,7 +1196,6 @@ impl FakeMachine for JoinDaemon {
         reply(ployz_testkit::fake_machine::live_routes(
             &read.questions,
             false,
-            Default::default(),
             |_| Default::default(),
         ))
     }

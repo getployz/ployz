@@ -198,7 +198,6 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
                 "routes": { (MACHINE_ID): { (CONTAINER_ID): "in" }, (OTHER_MACHINE_ID): null },
             }],
             "complete": true,
-            "down": [],
         });
         ReadRoutedAddressesRequest => json!({});
         RoutedAddresses => json!({ "routes": null });
@@ -227,6 +226,19 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
             "error": { "code": "unavailable", "message": "inspect failed", "details": null },
         });
     }
+}
+
+#[test]
+fn a_live_routes_read_from_a_daemon_that_sends_down_still_reads() {
+    let read: LiveRoutesRead =
+        serde_json::from_value(json!({ "answers": [], "complete": true, "down": [] })).unwrap();
+    assert_eq!(
+        read,
+        LiveRoutesRead {
+            answers: Vec::new(),
+            complete: true,
+        }
+    );
 }
 
 #[test]

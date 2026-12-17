@@ -4507,7 +4507,7 @@ async fn a_cut_off_owner_leaves_only_its_own_old_copy_of_the_group_running() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_copy_whose_proxy_went_down_before_the_unlisting_is_left_as_maybe_serving() {
+async fn a_proxy_that_went_down_mid_replacement_still_has_to_confirm() {
     let (first, second) = (machine('1'), machine('2'));
     let (one, two) = (container('a'), container('b'));
     let (new_one, new_two) = (container('c'), container('d'));
@@ -4522,32 +4522,34 @@ async fn a_copy_whose_proxy_went_down_before_the_unlisting_is_left_as_maybe_serv
             created(Call::Run(second, ContainerKind::ServiceContainer), &new_two),
             observed(Call::Inspect(first, one), running()),
             observed(Call::Inspect(second, two), running()),
-            Step(
-                Call::Remove(first, one),
-                Reply::Error(RpcError::unanswered_target(
-                    RpcErrorCode::Internal,
-                    "target Machine RPC timed out".into(),
-                )),
-            ),
-            ok(Call::Remove(second, two)),
         ])
     }
     .with_copy(&first, &one, CopyRotation::In)
     .with_copy(&second, &two, CopyRotation::In);
 
-    let (outcome, warnings) =
+    let (outcome, _) =
         execute_reported(&plan, &[first, second], &client, &CancellationToken::new()).await;
 
+    let DeployOutcome::Failed {
+        failed, unexecuted, ..
+    } = &outcome
+    else {
+        panic!("{outcome:?}");
+    };
     assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
+        format!("{failed:?}").contains("proxy on machine-1 did not confirm"),
+        "{failed:?}"
     );
+    assert_eq!(unexecuted.len(), 1, "{unexecuted:?}");
     assert_eq!(
-        warnings,
+        client.moves(),
         [
-            left_running(&one, "machine-1", "machine-1 did not answer"),
-            mixed_after_return("machine-1"),
-        ]
+            Move::To(new_one, CopyRotation::In),
+            Move::To(new_two, CopyRotation::In),
+            Move::To(one, CopyRotation::Out),
+            Move::To(two, CopyRotation::Out),
+        ],
+        "no old copy goes while machine-1's proxy has not confirmed"
     );
     client.assert_done();
 }
@@ -6215,8 +6217,8 @@ fn a_proxy_that_may_still_route_a_copy_keeps_the_proxy_wait() {
 }
 
 #[test]
-fn a_down_proxy_does_not_keep_the_proxy_wait() {
-    let (machine, down, copy) = (machine('1'), machine('2'), container('a'));
+fn a_listed_proxy_that_did_not_answer_keeps_the_proxy_wait() {
+    let (machine, silent, copy) = (machine('1'), machine('2'), container('a'));
     let planned = cleanup::PlannedCopies {
         planned_in: BTreeSet::from([copy]),
         retiring: BTreeSet::new(),
@@ -6228,18 +6230,16 @@ fn a_down_proxy_does_not_keep_the_proxy_wait() {
                 machine,
                 Some(BTreeMap::from([(copy, ployz_core::Routed::In)])),
             ),
-            (down, None),
+            (silent, None),
         ]),
         complete: true,
-        down: BTreeSet::from([down]),
         token: None,
     };
 
-    assert!(cleanup::fenced_retry_has_nothing_stale(
-        &read,
-        &planned,
-        &BTreeSet::new()
-    ));
+    assert!(
+        !cleanup::fenced_retry_has_nothing_stale(&read, &planned, &BTreeSet::new()),
+        "a listed proxy acknowledges for itself, Down or not"
+    );
 }
 
 #[tokio::test(start_paused = true)]

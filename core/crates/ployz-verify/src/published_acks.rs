@@ -842,7 +842,7 @@ impl PublishedAcks {
     }
 
     /// As `read_live_routes` builds it: every Machine the reader's list names, heard only
-    /// from those with an address, complete only on a whole list, with `down` always empty.
+    /// from those with an address, complete only on a whole list.
     fn read(self, state: &State, reader: Reader) -> RoutesRead {
         let listed = state.listed(reader.observer());
         let ackers = listed.ackers();
@@ -859,7 +859,6 @@ impl PublishedAcks {
                 })
                 .collect(),
             complete: self.mutated(Mutation::TrustsIncomplete) || ackers.complete(),
-            down: BTreeSet::new(),
             token: None,
         }
     }

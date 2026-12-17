@@ -60,7 +60,7 @@ fn web(copies: [ContainerObservation; 2]) -> ServiceObservation {
     service("web", 'a', copies)
 }
 
-fn routes_as_ployzd_answers(acked: &[(&Machine, &[char])], down: &[&Machine]) -> RoutesRead {
+fn routes_as_ployzd_answers(acked: &[(&Machine, &[char])], unanswered: &[&Machine]) -> RoutesRead {
     RoutesRead {
         routes: acked
             .iter()
@@ -71,10 +71,9 @@ fn routes_as_ployzd_answers(acked: &[(&Machine, &[char])], down: &[&Machine]) ->
                     .collect();
                 (machine.id, Some(copies))
             })
-            .chain(down.iter().map(|machine| (machine.id, None)))
+            .chain(unanswered.iter().map(|machine| (machine.id, None)))
             .collect(),
         complete: true,
-        down: down.iter().map(|machine| machine.id).collect(),
         token: None,
     }
 }
@@ -1932,42 +1931,6 @@ fn status_names_no_machine_for_a_removed_copy_whose_owner_is_down() {
 }
 
 #[test]
-fn status_names_no_machine_for_a_removed_copy_whose_owner_the_reader_calls_down() {
-    let [one, two, three] = machines();
-    let check = judged_in_app(Observed {
-        down_with_full_disk: BTreeSet::new(),
-        machines: listed(&[&one, &two, &three], &[]),
-        copies: Copies::Listed {
-            live: listing(&[]),
-            reads: vec![(
-                web([routed_on(&one, '1'), routed_on(&three, '3')]),
-                Ok(routes_as_ployzd_answers(
-                    &[(&one, &['1', '3']), (&two, &['1', '3'])],
-                    &[&three],
-                )),
-            )],
-            routed: BTreeMap::from([(
-                two.id,
-                Ok(web_routed_at(&[
-                    ('1', [10, 210, 0, 1]),
-                    ('0', [10, 210, 12, 5]),
-                ])),
-            )]),
-            handed: BTreeMap::new(),
-        },
-    });
-
-    assert!(
-        check
-            .attention
-            .iter()
-            .all(|attention| attention.reason() != "routes_stale_address"),
-        "{}",
-        serde_json::to_value(&check.attention).unwrap()
-    );
-}
-
-#[test]
 fn status_names_no_machine_whose_listing_failed_for_what_its_proxy_routes() {
     let [one, two, three] = machines();
     let check = routing_a_removed_copy(
@@ -2346,7 +2309,7 @@ fn a_server_the_entry_has_not_learned_reads_unknown_not_down() {
 }
 
 #[test]
-fn status_warns_it_skips_a_machine_only_the_reader_calls_down() {
+fn a_machine_the_reader_has_not_heard_from_still_counts() {
     let [one, two, three] = machines();
     let check = checked(
         listed(&[&one, &two, &three], &[]),
@@ -2359,48 +2322,19 @@ fn status_warns_it_skips_a_machine_only_the_reader_calls_down() {
         )],
     );
 
-    assert!(check.attention.is_empty(), "no routes_not_acked row");
     assert_eq!(
-        warned(&check),
-        [
-            "The Server status asked sees machine-3 Down, so status is not checking what it routes or who routes its copies of web."
-        ]
-    );
-}
-
-#[test]
-fn status_names_no_stale_address_for_a_machine_only_the_reader_calls_down() {
-    let [one, two, three] = machines();
-    let check = checked_routing(
-        listed(&[&one, &two, &three], &[]),
-        vec![(
-            web([routed_on(&one, '1'), routed_on(&three, '3')]),
-            Ok(routes_as_ployzd_answers(
-                &[(&one, &['1']), (&two, &['1'])],
-                &[&three],
-            )),
-        )],
-        BTreeMap::from([
-            (
-                two.id,
-                web_routed_at(&[('1', [10, 210, 0, 1]), ('3', [10, 210, 2, 2])]),
-            ),
-            (
-                three.id,
-                web_routed_at(&[('1', [10, 210, 2, 2]), ('3', [10, 210, 0, 1])]),
-            ),
-        ]),
-    );
-
-    assert!(
-        check.attention.is_empty(),
-        "no routes_stale_address row for what machine-3 routes or for its copies"
+        serde_json::to_value(&check.attention).unwrap(),
+        json!([{
+            "reason": "routes_not_acked",
+            "message": "machine-1, machine-2 have not picked up the new copies. Check their network.",
+            "service": "app/web",
+            "machines": ["machine-1", "machine-2"],
+        }]),
+        "machine-3's copy still counts as serving"
     );
     assert_eq!(
         warned(&check),
-        [
-            "The Server status asked sees machine-3 Down, so status is not checking what it routes or who routes its copies of web."
-        ]
+        ["machine-3 has not reported which copies it routes."]
     );
 }
 

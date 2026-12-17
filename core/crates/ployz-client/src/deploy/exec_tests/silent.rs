@@ -439,20 +439,14 @@ async fn live_and_second(
                         *reads
                     };
                     let acked = copy.lock().unwrap().is_some().then(|| container('a'));
-                    let (stale, down) = if read <= SUSPECT_READS {
-                        (Some(Some(BTreeSet::new())), BTreeSet::new())
-                    } else {
-                        (None, BTreeSet::from([machine('2')]))
-                    };
-                    let routes: BTreeMap<_, _> =
-                        [(machine('1'), Some(acked.into_iter().collect()))]
-                            .into_iter()
-                            .chain(stale.map(|stale| (machine('2'), stale)))
-                            .collect();
+                    let second = (read <= SUSPECT_READS).then(BTreeSet::new);
+                    let routes = BTreeMap::from([
+                        (machine('1'), Some(acked.into_iter().collect())),
+                        (machine('2'), second),
+                    ]);
                     RpcResponse::from(ployz_testkit::fake_machine::live_routes(
                         &asked.questions,
                         true,
-                        down,
                         |_| routes.clone(),
                     ))
                 }

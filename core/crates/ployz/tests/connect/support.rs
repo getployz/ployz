@@ -1535,7 +1535,6 @@ impl FakeMachine for DiscoveryService {
         reply(ployz_testkit::fake_machine::live_routes(
             &read.questions,
             true,
-            BTreeSet::new(),
             |service| self.routes(service),
         ))
     }

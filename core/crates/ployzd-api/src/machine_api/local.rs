@@ -1064,7 +1064,6 @@ impl MachineRpc for MachineService {
         respond(LiveRoutesRead {
             answers,
             complete: membership.ackers.complete(),
-            down: BTreeSet::new(),
         })
     }
 

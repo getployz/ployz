@@ -635,7 +635,6 @@ async fn every_proxy_dropped<C: MachineOperations>(client: &C, copy: &cleanup::C
         .await
         .is_ok_and(|read| {
             read.complete
-                && read.down.is_empty()
                 && cleanup::still_waiting(&read, &|routed| routes_none(routed, &copies))
                     .machines
                     .is_empty()

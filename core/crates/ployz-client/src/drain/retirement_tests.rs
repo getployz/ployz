@@ -262,7 +262,6 @@ impl CopyLifecycle for Cluster {
         Ok(ployz_testkit::fake_machine::live_routes(
             questions,
             true,
-            self.down.clone(),
             |service| {
                 self.proxies
                     .iter()

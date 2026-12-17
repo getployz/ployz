@@ -1732,7 +1732,6 @@ impl FakeMachine for DeployService {
         reply(ployz_testkit::fake_machine::live_routes(
             &read.questions,
             true,
-            BTreeSet::new(),
             |service| self.routes(service),
         ))
     }

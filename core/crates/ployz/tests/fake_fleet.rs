@@ -366,13 +366,14 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
 
     let read = routes(&mut client).await;
     assert!(read.complete);
-    assert_eq!(read.down, BTreeSet::from([fleet_id("web-3")]));
     assert_eq!(
         read.routes,
         BTreeMap::from([
             (fleet_id("web-1"), routed(&[copy, sibling])),
             (fleet_id("web-2"), routed(&[copy, sibling])),
-        ])
+            (fleet_id("web-3"), None),
+        ]),
+        "an offline Machine stays listed, unanswered"
     );
 
     let refused = ensure(&mut client, stop("app-production-web-1").want).await;

@@ -1149,14 +1149,11 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
                             MembershipObservation::Up,
                         )],
                     }),
-                    RpcRequestBody::ReadLiveRoutes(read) => {
-                        RpcResponse::from(ployz_testkit::fake_machine::live_routes(
-                            &read.questions,
-                            true,
-                            Default::default(),
-                            |_| Default::default(),
-                        ))
-                    }
+                    RpcRequestBody::ReadLiveRoutes(read) => RpcResponse::from(
+                        ployz_testkit::fake_machine::live_routes(&read.questions, true, |_| {
+                            Default::default()
+                        }),
+                    ),
                     RpcRequestBody::PullImage(_) => {
                         RpcResponse::from(ployz_core::ImagePulled::default())
                     }

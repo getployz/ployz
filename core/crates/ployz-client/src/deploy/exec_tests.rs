@@ -522,24 +522,19 @@ impl Scripted {
                 .filter(|(applied, _)| self.moves().contains(applied))
                 .map(|(_, machine)| *machine),
         );
-        Ok(live_routes(
-            questions,
-            !self.incomplete,
-            down.clone(),
-            |service| {
-                let mut routes = if lags {
-                    self.before(service)
-                } else {
-                    self.routes(service, true)
-                };
-                for (machine, routed) in &mut routes {
-                    if down.contains(machine) {
-                        *routed = None;
-                    }
+        Ok(live_routes(questions, !self.incomplete, |service| {
+            let mut routes = if lags {
+                self.before(service)
+            } else {
+                self.routes(service, true)
+            };
+            for (machine, routed) in &mut routes {
+                if down.contains(machine) {
+                    *routed = None;
                 }
-                routes
-            },
-        ))
+            }
+            routes
+        }))
     }
 
     /// Every proxy already routes the In copies of `service`, as it would

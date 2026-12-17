@@ -142,20 +142,17 @@ pub struct ReadLiveRoutesRequest {
 pub struct LiveRoutesRead {
     #[serde(default)]
     pub answers: Vec<RouteAnswer>,
-    /// The Machine list replicated in full, so each answer names every live Machine.
+    /// The Machine list replicated in full, so each answer names every listed Machine.
     #[serde(default)]
     pub complete: bool,
-    /// Machines the membership sample reported Down; their routes no longer count.
-    #[serde(default)]
-    pub down: BTreeSet<MachineId>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RouteAnswer {
     /// Send it with the wait's next question.
     pub token: RouteToken,
-    /// Each Machine not reported Down and the asked copies its proxy may route. `None`
-    /// when it hasn't answered since the wait began, answered unknown, or failed.
+    /// Each listed Machine and the asked copies its proxy may route. `None` when it
+    /// hasn't answered since the wait began, answered unknown, or failed.
     #[serde(default)]
     pub routes: BTreeMap<MachineId, Option<BTreeMap<ContainerId, Routed>>>,
 }
@@ -164,7 +161,6 @@ pub struct RouteAnswer {
 pub struct RoutesRead {
     pub routes: BTreeMap<MachineId, Option<BTreeMap<ContainerId, Routed>>>,
     pub complete: bool,
-    pub down: BTreeSet<MachineId>,
     /// As [`RouteAnswer::token`]; `None` for a read no observer answered.
     pub token: Option<RouteToken>,
 }
@@ -176,7 +172,6 @@ impl LiveRoutesRead {
         Some(RoutesRead {
             routes: answer.routes.clone(),
             complete: self.complete,
-            down: self.down.clone(),
             token: Some(answer.token),
         })
     }
@@ -496,15 +491,13 @@ impl Unacked {
 }
 
 impl RoutesRead {
-    /// Each listed Machine outside this read's `down` whose proxy's answer `satisfied`
-    /// doesn't accept.
+    /// Each listed Machine whose proxy's answer `satisfied` doesn't accept.
     pub fn unacked<'read>(
         &'read self,
         satisfied: impl Fn(&BTreeMap<ContainerId, Routed>) -> bool + 'read,
     ) -> impl Iterator<Item = Unacked> + 'read {
         self.routes
             .iter()
-            .filter(|(machine, _)| !self.down.contains(*machine))
             .filter_map(move |(machine, routed)| match routed {
                 None => Some(Unacked::Unanswered(*machine)),
                 Some(routed) if !satisfied(routed) => Some(Unacked::Stale(*machine)),
@@ -512,18 +505,14 @@ impl RoutesRead {
             })
     }
 
-    /// Each listed Machine outside this read's `down` whose proxy answered and whose
-    /// answer `satisfied` accepts.
+    /// Each listed Machine whose proxy answered and whose answer `satisfied` accepts.
     pub fn acked<'read>(
         &'read self,
         satisfied: impl Fn(&BTreeMap<ContainerId, Routed>) -> bool + 'read,
     ) -> impl Iterator<Item = MachineId> + 'read {
-        self.routes
-            .iter()
-            .filter(|(machine, _)| !self.down.contains(*machine))
-            .filter_map(move |(machine, routed)| {
-                routed.as_ref().is_some_and(&satisfied).then_some(*machine)
-            })
+        self.routes.iter().filter_map(move |(machine, routed)| {
+            routed.as_ref().is_some_and(&satisfied).then_some(*machine)
+        })
     }
 }
 

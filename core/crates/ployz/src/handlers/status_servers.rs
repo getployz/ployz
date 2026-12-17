@@ -488,10 +488,6 @@ enum Unseen {
         services: Vec<QualifiedService>,
         machines: Option<BTreeSet<MachineId>>,
     },
-    DownToReader {
-        services: Vec<QualifiedService>,
-        machines: BTreeSet<MachineId>,
-    },
 }
 
 struct ServicesByFact<Fact>(Vec<(Fact, Vec<QualifiedService>)>);
@@ -658,23 +654,18 @@ fn judge(
     let mut unreported = BTreeSet::new();
     let mut unread = ServicesByFact(Vec::new());
     let mut unjudged = ServicesByFact(Vec::new());
-    let mut down_to_reader = ServicesByFact(Vec::new());
+    let subnets: Vec<(Ipv4Net, bool)> = machines
+        .iter()
+        .map(|observed| {
+            let id = &observed.machine.id;
+            (
+                observed.machine.subnet.into(),
+                !away.contains(id) && !unanswered.contains(id),
+            )
+        })
+        .collect();
     for (service, read) in reads {
-        let unchecked: BTreeSet<MachineId> = match &read {
-            Ok(read) => away.union(&read.down).copied().collect(),
-            Err(_) => away.clone(),
-        };
-        let subnets: Vec<(Ipv4Net, bool)> = machines
-            .iter()
-            .map(|observed| {
-                let id = &observed.machine.id;
-                (
-                    observed.machine.subnet.into(),
-                    !unchecked.contains(id) && !unanswered.contains(id),
-                )
-            })
-            .collect();
-        for (machine, addresses) in stale_addresses(&service, &routed, &unchecked, &subnets) {
+        for (machine, addresses) in stale_addresses(&service, &routed, &away, &subnets) {
             let attention =
                 stale_address(service.identity.clone(), check.name(&machine), addresses);
             check.attention.push(attention);
@@ -693,10 +684,10 @@ fn judge(
             .filter(|copy| copy.resolved_spec.publishes_hostname())
             .collect();
         let no_public_in = public.is_empty();
-        let up_copies: Vec<(MachineId, ContainerId)> = public
+        let serving: BTreeSet<ContainerId> = public
             .into_iter()
             .filter(|copy| !away.contains(&copy.machine_id))
-            .map(|copy| (copy.machine_id, copy.container_id))
+            .map(|copy| copy.container_id)
             .collect();
         let retired: BTreeSet<ContainerId> = service
             .containers
@@ -706,35 +697,20 @@ fn judge(
                 matches!(copy.rotation(), CopyRotation::Out | CopyRotation::Held(_))
                     && copy.resolved_spec.publishes_hostname()
                     && !away.contains(&copy.machine_id)
-                    && !read.down.contains(&copy.machine_id)
             })
             .map(|copy| copy.container_id)
             .collect();
         let hostname_removed = no_public_in && !retired.is_empty();
-        if up_copies.is_empty() && !hostname_removed {
-            continue;
-        }
-        let (reader_down, missing): (BTreeSet<MachineId>, BTreeSet<MachineId>) = machines
-            .iter()
-            .map(|observed| observed.machine.id)
-            .filter(|machine| {
-                !away.contains(machine)
-                    && (read.down.contains(machine) || !read.routes.contains_key(machine))
-            })
-            .partition(|machine| read.down.contains(machine));
-        if !reader_down.is_empty() {
-            down_to_reader.add(reader_down, service.identity.clone());
-        }
-        if !read.complete || !missing.is_empty() {
-            unjudged.add(read.complete.then_some(missing), service.identity.clone());
-        }
-        let serving: BTreeSet<ContainerId> = up_copies
-            .into_iter()
-            .filter(|(machine, _)| !read.down.contains(machine))
-            .map(|(_, container)| container)
-            .collect();
         if serving.is_empty() && !hostname_removed {
             continue;
+        }
+        let missing: BTreeSet<MachineId> = machines
+            .iter()
+            .map(|observed| observed.machine.id)
+            .filter(|machine| !away.contains(machine) && !read.routes.contains_key(machine))
+            .collect();
+        if !read.complete || !missing.is_empty() {
+            unjudged.add(read.complete.then_some(missing), service.identity.clone());
         }
         let mut waiting = Vec::new();
         for unacked in read
@@ -771,12 +747,6 @@ fn judge(
             .0
             .into_iter()
             .map(|(machines, services)| Unseen::Unjudged { services, machines }),
-    );
-    check.unseen.extend(
-        down_to_reader
-            .0
-            .into_iter()
-            .map(|(machines, services)| Unseen::DownToReader { services, machines }),
     );
     check
 }
@@ -1336,17 +1306,6 @@ impl Check {
                     ),
                     service_names(services)
                 )),
-                Unseen::DownToReader { services, machines } => {
-                    let (it, routes, its) = match machines.len() {
-                        1 => ("it", "routes", "its"),
-                        _ => ("they", "route", "their"),
-                    };
-                    crate::ui::warn(format!(
-                        "The Server status asked sees {} Down, so status is not checking what {it} {routes} or who routes {its} copies of {}.",
-                        self.names(machines),
-                        service_names(services)
-                    ));
-                }
             }
         }
     }

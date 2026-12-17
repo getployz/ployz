@@ -2122,7 +2122,6 @@ mod rotation_commands {
 
         let routes = fleet.read_routes(1, &api).await;
 
-        assert!(routes.down.is_empty());
         assert_eq!(
             routes.routes,
             BTreeMap::from([
@@ -2714,7 +2713,6 @@ async fn a_profile_alone_cannot_retire_a_proxy() {
         .with_machines(MachineView::fixed(ViewedMachines::new(machines, vec![])));
     let read = fleet.read_routes(0, &service("api")).await;
     assert_eq!(read.routes.get(&fleet.id(2)), Some(&None));
-    assert!(read.down.is_empty());
 }
 
 #[path = "restore_fleet_tests.rs"]

@@ -1372,8 +1372,6 @@ impl Fleet {
     }
 
     fn live_routes(&self, questions: Vec<RouteQuestion>) -> LiveRoutesRead {
-        let (online, offline): (Vec<_>, Vec<_>) =
-            self.machines.iter().partition(|machine| machine.online);
         let answers = questions
             .into_iter()
             .zip(0..)
@@ -1395,9 +1393,10 @@ impl Fleet {
                         observer: 0,
                         reader,
                     },
-                    routes: online
+                    routes: self
+                        .machines
                         .iter()
-                        .map(|machine| (machine.id, Some(routed.clone())))
+                        .map(|machine| (machine.id, machine.online.then(|| routed.clone())))
                         .collect(),
                 }
             })
@@ -1405,7 +1404,6 @@ impl Fleet {
         LiveRoutesRead {
             answers,
             complete: true,
-            down: offline.iter().map(|machine| machine.id).collect(),
         }
     }
 
