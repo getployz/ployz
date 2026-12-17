@@ -166,6 +166,11 @@ pub(super) struct ImagePullCall {
     pub(super) mutations_before: usize,
 }
 
+/// The refusal of a call to a fake that lists no Machine.
+fn lists_no_machine() -> Status {
+    Status::unavailable("this fake lists no Machine")
+}
+
 impl DeployService {
     pub(super) fn new(machine: MachineObservation) -> Self {
         Self {
@@ -253,12 +258,6 @@ impl DeployService {
     fn here(&self) -> Option<MachineId> {
         self.this
             .or_else(|| self.machines.first().map(|observed| observed.machine.id))
-    }
-
-    /// [`Self::here`], refusing a call to a fake that lists no Machine.
-    fn answering(&self) -> Result<MachineId, Status> {
-        self.here()
-            .ok_or_else(|| Status::unavailable("this fake lists no Machine"))
     }
 
     pub(super) fn fail_create_volume(mut self, message: &str) -> Self {
@@ -962,7 +961,7 @@ impl FakeMachine for DeployService {
             .builds
             .clone()
             .ok_or_else(|| Status::unimplemented("Build is not used by this fixture"))?
-            .stream(self.answering()?, request)?;
+            .stream(self.here().ok_or_else(lists_no_machine)?, request)?;
         Ok(frames.map(|frames| Box::pin(frames) as FakeStream))
     }
 
@@ -1095,7 +1094,7 @@ impl FakeMachine for DeployService {
             blocked.notify_one();
             std::future::pending::<()>().await;
         }
-        let machine_id = self.answering()?;
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         if self.listing_failures.contains(&machine_id) {
             return reply(RpcError::unavailable("listing failed"));
         }
@@ -1136,7 +1135,7 @@ impl FakeMachine for DeployService {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine_id = self.answering()?;
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         let request = request
             .into_inner()
             .decode_request()
@@ -1284,7 +1283,7 @@ impl FakeMachine for DeployService {
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         self.record_mutation();
-        let machine_id = self.answering()?;
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         let RpcRequestBody::RemoveVolume(remove) =
             request.into_inner().decode_request().unwrap().body
         else {
@@ -1332,7 +1331,7 @@ impl FakeMachine for DeployService {
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         self.record_mutation();
-        let machine_id = self.answering()?;
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         let RpcRequestBody::EnsureContainer(ensure) =
             request.into_inner().decode_request().unwrap().body
         else {
@@ -1537,7 +1536,7 @@ impl FakeMachine for DeployService {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<FakeStream>, Status> {
-        let machine_id = self.answering()?;
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         let RpcRequestBody::TailLogs(tail) = request.into_inner().decode_request().unwrap().body
         else {
             return Err(Status::invalid_argument("expected tail_logs"));
@@ -1589,7 +1588,7 @@ impl FakeMachine for DeployService {
         &self,
         _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine = self.answering()?;
+        let machine = self.here().ok_or_else(lists_no_machine)?;
         let images = self
             .builds
             .as_ref()
@@ -1609,7 +1608,7 @@ impl FakeMachine for DeployService {
         _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         if let Some(builds) = &self.builds {
-            let machine = self.answering()?;
+            let machine = self.here().ok_or_else(lists_no_machine)?;
             let machine = self
                 .machines
                 .iter()
@@ -1660,7 +1659,7 @@ impl FakeMachine for DeployService {
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         self.record_mutation();
-        let machine_id = self.answering()?;
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         let RpcRequestBody::SetIngressDoors(doors) =
             request.into_inner().decode_request().unwrap().body
         else {
@@ -1760,7 +1759,7 @@ impl FakeMachine for DeployService {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine = self.answering()?;
+        let machine = self.here().ok_or_else(lists_no_machine)?;
         let RpcRequestBody::PullImage(pull) = request.into_inner().decode_request().unwrap().body
         else {
             return Err(Status::invalid_argument("expected pull_image"));
@@ -1789,7 +1788,7 @@ impl FakeMachine for DeployService {
         &self,
         _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine = self.answering()?;
+        let machine = self.here().ok_or_else(lists_no_machine)?;
         let reports = self
             .builds
             .as_ref()
@@ -1806,7 +1805,7 @@ impl FakeMachine for DeployService {
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         if let Some(builds) = &self.builds {
-            let machine = self.answering()?;
+            let machine = self.here().ok_or_else(lists_no_machine)?;
             let RpcRequestBody::PullImageFromMachine(pull) =
                 request.into_inner().decode_request().unwrap().body
             else {
@@ -1837,7 +1836,7 @@ impl FakeMachine for DeployService {
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         self.record_mutation();
-        let machine_id = self.answering()?;
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         if self.silent_updates.contains(&machine_id) {
             std::future::pending::<()>().await;
         }

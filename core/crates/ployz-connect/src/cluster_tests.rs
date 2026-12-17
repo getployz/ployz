@@ -872,26 +872,24 @@ async fn departed_through(
             let leave = leave.clone();
             let forget = forget.clone();
             async move {
-                let answer = match rpc.into_inner().decode_request().unwrap().body {
-                    ployz_core::RpcRequestBody::Leave(_) => {
-                        calls.lock().unwrap().push("Leave");
-                        leave?
-                    }
-                    ployz_core::RpcRequestBody::Forget(_) => {
-                        calls.lock().unwrap().push("Forget");
-                        forget
-                    }
-                    ployz_core::RpcRequestBody::DescribeContract(_) => {
-                        ployz_core::RpcResponse::from(ployz_core::ContractDescription {
-                            attest: None,
-                            machine_id: machine_id('b'),
-                            protocol_major: ployz_core::PROTOCOL_MAJOR,
-                            daemon_version: "test".into(),
-                            capabilities: Default::default(),
-                            sealing: None,
-                        })
-                    }
-                    other => panic!("unexpected call {other:?}"),
+                let body = rpc.into_inner().decode_request().unwrap().body;
+                let answer = if matches!(body, ployz_core::RpcRequestBody::Leave(_)) {
+                    calls.lock().unwrap().push("Leave");
+                    leave?
+                } else if matches!(body, ployz_core::RpcRequestBody::Forget(_)) {
+                    calls.lock().unwrap().push("Forget");
+                    forget
+                } else if matches!(body, ployz_core::RpcRequestBody::DescribeContract(_)) {
+                    ployz_core::RpcResponse::from(ployz_core::ContractDescription {
+                        attest: None,
+                        machine_id: machine_id('b'),
+                        protocol_major: ployz_core::PROTOCOL_MAJOR,
+                        daemon_version: "test".into(),
+                        capabilities: Default::default(),
+                        sealing: None,
+                    })
+                } else {
+                    panic!("unexpected call {body:?}")
                 };
                 Ok(tonic::Response::new(answer.encode().unwrap()))
             }
@@ -917,24 +915,24 @@ async fn departed_through(
 async fn a_removal_drops_the_reset_warning_only_once_another_entry_forgot_the_row() {
     let still_listed = "no removal of it had arrived, and it still listed a";
     let reset = || {
-        Ok(ployz_core::RpcResponse::from(Left::Left {
+        ployz_core::RpcResponse::from(Left::Left {
             phase: ployz_core::LeftPhase::Resetting,
             reset_warning: Some(still_listed.into()),
-        }))
+        })
     };
     let forgotten = || ployz_core::RpcResponse::from(Forgotten::Forgotten);
     for (case, current, leave, departed, calls) in [
         (
             "forgotten through another entry",
             'a',
-            reset(),
+            Ok(reset()),
             Departed::Reset { row_warning: None },
             vec!["Leave", "Forget"],
         ),
         (
             "the entry removing itself",
             'b',
-            reset(),
+            Ok(reset()),
             Departed::Reset {
                 row_warning: Some(still_listed.into()),
             },
@@ -962,12 +960,12 @@ async fn a_removal_drops_the_reset_warning_only_once_another_entry_forgot_the_ro
         },
         error: RpcError::new(RpcErrorCode::InvalidArgument, "not yours"),
     });
-    let (removed, made) = departed_through('a', true, reset(), refused).await;
+    let (removed, made) = departed_through('a', true, Ok(reset()), refused).await;
     assert!(removed.is_err(), "{removed:?}");
     assert_eq!(made, vec!["Leave", "Forget"]);
 
     // No route to the Server is no evidence it reset or left: nothing is sent or forgotten.
-    let (removed, made) = departed_through('a', false, reset(), forgotten()).await;
+    let (removed, made) = departed_through('a', false, Ok(reset()), forgotten()).await;
     assert!(removed.is_err(), "{removed:?}");
     assert!(made.is_empty(), "{made:?}");
 }
