@@ -3,6 +3,9 @@
 pub(crate) mod issuer;
 pub(crate) mod material;
 pub mod peer;
+pub mod service;
+
+pub use service::{Certificates, Config, Inputs, PublishError, Service};
 
 use futures_util::future::join_all;
 use ployz_core::{

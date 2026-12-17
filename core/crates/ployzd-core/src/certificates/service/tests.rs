@@ -1,0 +1,583 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
+use iroh::{Endpoint, endpoint::presets};
+use ployz_core::{
+    CertificateAvailability, CertificateHost, CertificateMaterialChange, IngressHost, MachineId,
+    PublishCertificateMaterialRequest,
+};
+use rcgen::{
+    BasicConstraints, CertificateParams, DistinguishedName, ExtendedKeyUsagePurpose, IsCa, Issuer,
+    KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256,
+};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+
+use super::{
+    Certificates, Config, Inputs, Service,
+    index::Index,
+    plan::{self, Kept, Round, Target},
+};
+use crate::{
+    certificates::peer::{Exchange, Offer, Public},
+    ingress::{Https, PublishedRoutes},
+    machine::{LocalMachine, LocalMachineRecord, RecordOwner, test_support::founder},
+};
+
+const DAY: u64 = 86_400;
+
+fn name(value: &str) -> CertificateHost {
+    CertificateHost::parse(value).unwrap()
+}
+
+fn hostname(value: &str) -> IngressHost {
+    IngressHost::parse(value).unwrap()
+}
+
+fn now() -> SystemTime {
+    SystemTime::now()
+}
+
+fn secs() -> u64 {
+    plan::seconds(now())
+}
+
+fn kept(manual: bool, generation: u64, fingerprint: u8) -> Kept {
+    Kept {
+        manual,
+        generation,
+        binding: bound(generation),
+        fingerprint: [fingerprint; 32],
+        not_before: secs() - DAY,
+        not_after: secs() + 60 * DAY,
+    }
+}
+
+/// Stands for the digest of the changes a revision resolves from.
+fn bound(revision: u64) -> Option<[u8; 32]> {
+    (revision != 0).then(|| [u8::try_from(revision).unwrap(); 32])
+}
+
+fn round(manual: Option<u8>, revision: u64) -> Round {
+    Round {
+        manual: manual.map(|byte| [byte; 32]),
+        revision,
+        binding: bound(revision),
+    }
+}
+
+#[test]
+fn the_exact_setting_then_a_covering_wildcard_then_acme_decide_the_round() {
+    let app = hostname("app.example.com");
+    let cases: [(&str, Round, Round, Target); 4] = [
+        (
+            "exact manual wins over the wildcard",
+            round(Some(1), 3),
+            round(Some(2), 5),
+            Target {
+                name: name("app.example.com"),
+                generation: 3,
+                binding: bound(3),
+                manual: Some([1; 32]),
+            },
+        ),
+        (
+            "a wildcard declared first covers a hostname with no setting",
+            round(None, 0),
+            round(Some(2), 5),
+            Target {
+                name: name("*.example.com"),
+                generation: 5,
+                binding: bound(5),
+                manual: Some([2; 32]),
+            },
+        ),
+        (
+            "a cleared exact name falls to the wildcard, as published material did",
+            round(None, 4),
+            round(Some(2), 5),
+            Target {
+                name: name("*.example.com"),
+                generation: 5,
+                binding: bound(5),
+                manual: Some([2; 32]),
+            },
+        ),
+        (
+            "a clear orders again at the new revision",
+            round(None, 4),
+            round(None, 0),
+            Target {
+                name: name("app.example.com"),
+                generation: 4,
+                binding: bound(4),
+                manual: None,
+            },
+        ),
+    ];
+    for (why, exact, wildcard, expected) in cases {
+        let target = plan::target::<()>(&app, |asked| {
+            Ok(if asked.is_wildcard() { wildcard } else { exact })
+        });
+        assert_eq!(target, Ok(expected), "{why}");
+    }
+    let conflicted = plan::target(&app, |asked| {
+        if asked.is_wildcard() {
+            Err("conflict")
+        } else {
+            Ok(round(None, 0))
+        }
+    });
+    assert_eq!(
+        conflicted,
+        Err("conflict"),
+        "a conflicting wildcard fails closed"
+    );
+}
+
+#[test]
+fn a_later_change_retires_material_and_an_older_one_never_does() {
+    let at = now();
+    let upload = kept(true, 4, 7);
+    let acme = kept(false, 4, 8);
+    let cases = [
+        (
+            "an upload waits for its own signature",
+            upload,
+            round(Some(9), 4),
+            true,
+        ),
+        (
+            "an upload is kept once signed",
+            upload,
+            round(Some(7), 5),
+            true,
+        ),
+        (
+            "an older clear cannot retire a newer upload",
+            upload,
+            round(None, 3),
+            true,
+        ),
+        (
+            "a later clear retires an upload",
+            upload,
+            round(None, 5),
+            false,
+        ),
+        (
+            "a later upload retires an upload",
+            upload,
+            round(Some(9), 5),
+            false,
+        ),
+        (
+            "ACME material of the round is kept",
+            acme,
+            round(None, 4),
+            true,
+        ),
+        (
+            "a clear starts a new ACME round",
+            acme,
+            round(None, 5),
+            false,
+        ),
+        (
+            "manual material replaces ACME material",
+            acme,
+            round(Some(7), 5),
+            false,
+        ),
+        (
+            "other changes at the same revision are another round",
+            acme,
+            Round {
+                binding: Some([0xee; 32]),
+                ..round(None, 4)
+            },
+            false,
+        ),
+    ];
+    for (why, kept, round, retained) in cases {
+        assert_eq!(kept.retained(round, at), retained, "{why}");
+    }
+    let mut expired = acme;
+    expired.not_after = secs();
+    assert!(
+        !expired.retained(round(None, 4), at),
+        "expired material is dropped"
+    );
+}
+
+#[test]
+fn a_pull_takes_the_first_ranked_holder_offering_exactly_this_round() {
+    let [a, b, c] = [
+        MachineId::random(),
+        MachineId::random(),
+        MachineId::random(),
+    ];
+    let ranked = [a, b, c];
+    let target = Target {
+        name: name("app.example.com"),
+        generation: 2,
+        binding: bound(2),
+        manual: None,
+    };
+    let offer = |generation, fingerprint, manual, expires: u64| Offer {
+        generation,
+        fingerprint: [fingerprint; 32],
+        manual,
+        expires: i64::try_from(expires).unwrap(),
+    };
+    let live = secs() + 30 * DAY;
+    let offers: BTreeMap<_, _> = [
+        (a, offer(1, 1, false, live)),
+        (b, offer(2, 2, false, live)),
+        (c, offer(2, 3, false, live)),
+    ]
+    .into();
+    let none = BTreeSet::new();
+    let pulled = |held: Option<&Kept>, refused: &BTreeSet<_>| {
+        plan::pull(&target, held, &ranked, &offers, refused, now()).map(|(from, _)| from)
+    };
+    assert_eq!(
+        pulled(None, &none),
+        Some(b),
+        "an older round is never pulled"
+    );
+    assert_eq!(
+        pulled(None, &[(b, [2; 32])].into()),
+        Some(c),
+        "a refused offer passes to the next holder"
+    );
+    let mut held = kept(false, 2, 9);
+    held.not_after = live + 1;
+    assert_eq!(
+        pulled(Some(&held), &none),
+        None,
+        "nothing later than what is held"
+    );
+
+    let manual = Target {
+        manual: Some([3; 32]),
+        ..target.clone()
+    };
+    let manual_offers: BTreeMap<_, _> = [
+        (a, offer(2, 2, true, live)),
+        (b, offer(2, 3, false, live)),
+        (c, offer(2, 3, true, secs())),
+    ]
+    .into();
+    assert_eq!(
+        plan::pull(&manual, None, &ranked, &manual_offers, &none, now()),
+        None,
+        "only the signed leaf, as manual material, while it lasts"
+    );
+}
+
+#[test]
+fn a_damaged_index_never_reads_as_nothing_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut index = Index::default();
+    index.insert(name("app.example.com"), "tag".to_owned(), kept(true, 1, 1));
+    index.save(dir.path()).unwrap();
+    assert_eq!(Index::load(dir.path()).unwrap(), index);
+    std::fs::write(Index::path(dir.path()), b"{").unwrap();
+    assert!(Index::load(dir.path()).is_err());
+}
+
+struct Ca {
+    pem: String,
+    issuer: Issuer<'static, KeyPair>,
+}
+
+fn ca() -> Ca {
+    let mut params = CertificateParams::default();
+    params.distinguished_name = DistinguishedName::new();
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
+    let pem = params.self_signed(&key).unwrap().pem();
+    Ca {
+        pem,
+        issuer: Issuer::new(params, key),
+    }
+}
+
+fn set(ca: &Ca, host: &str) -> PublishCertificateMaterialRequest {
+    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
+    let mut params = CertificateParams::new(vec![host.to_owned()]).unwrap();
+    params.not_before = (now() - Duration::from_secs(DAY)).into();
+    params.not_after = (now() + Duration::from_secs(30 * DAY)).into();
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    PublishCertificateMaterialRequest {
+        hostname: name(host),
+        change: CertificateMaterialChange::Set {
+            certificate_chain_pem: params.signed_by(&key, &ca.issuer).unwrap().pem(),
+            private_key_pem: key.serialize_pem(),
+        },
+    }
+}
+
+fn clear(host: &str) -> PublishCertificateMaterialRequest {
+    PublishCertificateMaterialRequest {
+        hostname: name(host),
+        change: CertificateMaterialChange::Clear,
+    }
+}
+
+/// One founder holding the ingress role, its coordinator, and Caddy's confirmations.
+struct Lab {
+    local: LocalMachine,
+    records: watch::Sender<Arc<LocalMachineRecord>>,
+    served: watch::Sender<PublishedRoutes>,
+    _views: watch::Sender<crate::owners::MachinesSnapshot>,
+    certificates: Certificates,
+    public: watch::Receiver<Public>,
+    shutdown: CancellationToken,
+    dir: tempfile::TempDir,
+}
+
+impl Lab {
+    async fn new(ca: &Ca) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = founder(&dir.path().join("record"), "edge");
+        let row = store.record().machine().unwrap().clone();
+        store.set_assignments_for_test(vec![row]);
+        let local =
+            LocalMachine::new(RecordOwner::spawn(store).unwrap()).without_docker_or_volume_plugin();
+        let (records, watched) = watch::channel(local.record());
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .clear_ip_transports()
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let exchange = Exchange::new(watched.clone(), endpoint);
+        let public = exchange.watch();
+        let (service, certificates) = Service::new(Config {
+            data_dir: dir.path().join("data"),
+            directory: None,
+            roots_pem: Some(ca.pem.clone().into_bytes()),
+        })
+        .unwrap();
+        let (served, served_rx) = watch::channel(PublishedRoutes::default());
+        let (views, views_rx) = watch::channel(None);
+        let shutdown = CancellationToken::new();
+        tokio::spawn(service.run(
+            Inputs {
+                records: watched,
+                views: views_rx,
+                served: served_rx,
+                exchange,
+            },
+            shutdown.clone(),
+        ));
+        Self {
+            local,
+            records,
+            served,
+            _views: views,
+            certificates,
+            public,
+            shutdown,
+            dir,
+        }
+    }
+
+    async fn publish(&self, request: PublishCertificateMaterialRequest) {
+        self.certificates
+            .publish(self.local.clone(), request)
+            .await
+            .unwrap();
+        self.records.send_replace(self.local.record());
+    }
+
+    fn admit(&self, hosts: &[&str]) {
+        self.certificates.seen.send_modify(|seen| {
+            seen.hosts = hosts.iter().map(|host| hostname(host)).collect();
+        });
+    }
+
+    fn serve(&self, host: &str, fingerprint: [u8; 32]) {
+        self.served.send_modify(|routes| {
+            routes.certificates = Some([(hostname(host), fingerprint)].into());
+        });
+    }
+
+    #[expect(clippy::let_and_return, reason = "the guard borrows the receiver")]
+    async fn pins(&self, until: impl Fn(&Https) -> bool) -> Https {
+        let mut https = self.certificates.https();
+        let pins = tokio::time::timeout(
+            Duration::from_secs(10),
+            https.wait_for(|https| until(https)),
+        )
+        .await
+        .expect("Caddy's pins settle")
+        .unwrap()
+        .clone();
+        pins
+    }
+
+    #[expect(clippy::let_and_return, reason = "the guard borrows the receiver")]
+    async fn offers(&self, until: impl Fn(&Public) -> bool) -> Public {
+        let mut public = self.public.clone();
+        let offers = tokio::time::timeout(
+            Duration::from_secs(10),
+            public.wait_for(|public| until(public)),
+        )
+        .await
+        .expect("the offers settle")
+        .unwrap()
+        .clone();
+        offers
+    }
+}
+
+#[tokio::test]
+async fn an_upload_is_served_offered_once_confirmed_and_withdrawn_by_its_clear() {
+    let ca = ca();
+    let lab = Lab::new(&ca).await;
+    let app = "app.example.com";
+    lab.admit(&[app]);
+    lab.publish(set(&ca, app)).await;
+    let pinned = lab
+        .pins(|https| https.certificates.contains_key(&hostname(app)))
+        .await;
+    let fingerprint = pinned.certificates.get(&hostname(app)).unwrap().fingerprint;
+    assert!(
+        lab.public.borrow().offers.is_empty(),
+        "nothing is offered before Caddy confirms serving it"
+    );
+    assert_eq!(
+        lab.certificates.status().borrow().first().unwrap().status,
+        CertificateAvailability::Pending
+    );
+
+    lab.serve(app, fingerprint);
+    let offered = lab.offers(|public| !public.offers.is_empty()).await;
+    let offer = offered.offers.get(&name(app)).unwrap();
+    assert!(offer.manual && offer.fingerprint == fingerprint);
+    let revision = lab
+        .local
+        .record()
+        .certificate_policy(&name(app))
+        .unwrap()
+        .revision;
+    assert_eq!(
+        offer.generation, revision,
+        "the offer names the signed round"
+    );
+    let mut status = lab.certificates.status();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        status.wait_for(|rows| {
+            rows.first()
+                .is_some_and(|row| row.status == CertificateAvailability::Available)
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+
+    lab.publish(clear(app)).await;
+    lab.pins(|https| https.certificates.is_empty()).await;
+    lab.offers(|public| public.offers.is_empty()).await;
+    lab.shutdown.cancel();
+}
+
+#[tokio::test]
+async fn a_wildcard_sent_before_any_hostname_is_held_unserved_until_one_is_admitted() {
+    let ca = ca();
+    let lab = Lab::new(&ca).await;
+    lab.publish(set(&ca, "*.example.com")).await;
+    lab.admit(&["other.example.org"]);
+    let unrelated = lab.pins(|_| true).await;
+    assert!(
+        unrelated.certificates.is_empty(),
+        "a held wildcard serves nothing alone"
+    );
+
+    lab.admit(&["app.example.com"]);
+    let pinned = lab
+        .pins(|https| {
+            https
+                .certificates
+                .contains_key(&hostname("app.example.com"))
+        })
+        .await;
+    let fingerprint = pinned
+        .certificates
+        .get(&hostname("app.example.com"))
+        .unwrap()
+        .fingerprint;
+    lab.serve("app.example.com", fingerprint);
+    let offered = lab.offers(|public| !public.offers.is_empty()).await;
+    assert_eq!(
+        offered.offers.keys().collect::<Vec<_>>(),
+        [&name("*.example.com")],
+        "the wildcard is offered under its own name"
+    );
+
+    lab.admit(&[]);
+    lab.pins(|https| https.certificates.is_empty()).await;
+    lab.offers(|public| public.offers.is_empty()).await;
+    lab.shutdown.cancel();
+}
+
+#[tokio::test]
+async fn losing_the_role_drops_pins_and_offers_at_once() {
+    let ca = ca();
+    let lab = Lab::new(&ca).await;
+    let app = "app.example.com";
+    lab.admit(&[app]);
+    lab.publish(set(&ca, app)).await;
+    let pinned = lab
+        .pins(|https| https.certificates.contains_key(&hostname(app)))
+        .await;
+    lab.serve(
+        app,
+        pinned.certificates.get(&hostname(app)).unwrap().fingerprint,
+    );
+    lab.offers(|public| !public.offers.is_empty()).await;
+
+    lab.records.send_modify(|record| {
+        let record = Arc::make_mut(record);
+        let mut rows = record.assignments().to_vec();
+        for row in &mut rows {
+            row.accepts_ingress = false;
+        }
+        record.set_assignments_for_test(rows);
+    });
+    lab.pins(|https| https.certificates.is_empty()).await;
+    lab.offers(|public| public.offers.is_empty()).await;
+    lab.shutdown.cancel();
+}
+
+#[tokio::test]
+async fn a_pin_caddy_stops_confirming_is_read_back_and_dropped_when_its_files_are_gone() {
+    let ca = ca();
+    let lab = Lab::new(&ca).await;
+    let app = "app.example.com";
+    lab.admit(&[app]);
+    lab.publish(set(&ca, app)).await;
+    let pinned = lab
+        .pins(|https| https.certificates.contains_key(&hostname(app)))
+        .await;
+    let pin = &pinned.certificates.get(&hostname(app)).unwrap();
+    lab.serve(app, pin.fingerprint);
+    lab.offers(|public| !public.offers.is_empty()).await;
+
+    let certs = crate::ingress::certificate_dir(&lab.dir.path().join("data"));
+    std::fs::remove_file(certs.join(&pin.certificate)).unwrap();
+    lab.served
+        .send_modify(|routes| routes.certificates = Some(BTreeMap::new()));
+    lab.pins(|https| https.certificates.is_empty()).await;
+    lab.offers(|public| public.offers.is_empty()).await;
+    lab.shutdown.cancel();
+}
