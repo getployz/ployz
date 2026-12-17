@@ -5,7 +5,7 @@ use ployz_core::{RegisterRequest, Registered};
 
 use crate::{machine::LocalMachineRecord, sealing_key::SealingKey};
 
-use super::{Error, LocalMachine, consumption, join_approval};
+use super::{Error, LocalMachine, consumption, ingress_doors::DoorsDeclared, join_approval};
 
 impl LocalMachine {
     /// Reserve an approved assignment and publish it once the joiner confirms.
@@ -30,6 +30,7 @@ impl LocalMachine {
     /// The membership turn covers admission, publication and the protected reply.
     async fn publish_assignment(&self, request: RegisterRequest) -> Result<Registered, Error> {
         let record = self.record();
+        admit_joiner(&DoorsDeclared::of(&record), &request)?;
         let network = record
             .roster_network()
             .ok_or(Error::ClusterNetworkPending)?;
@@ -256,6 +257,19 @@ fn require_unused(joiner: Member, reserved: impl Iterator<Item = Member>) -> Res
     Ok(())
 }
 
+/// Refuse a joiner whose client can't follow the Cluster's declared Doors, judged on
+/// this Server's retained facts. Such a client opens the Public Door, so only a
+/// declaration of exactly the Public Door admits it.
+fn admit_joiner(declared: &DoorsDeclared, request: &RegisterRequest) -> Result<(), Error> {
+    if claims(request, ployz_core::SET_CLUSTER_DOORS_CAPABILITY) || declared.public_follows() {
+        Ok(())
+    } else {
+        Err(Error::JoinerCannotFollowDoors {
+            joiner: request.name.clone(),
+        })
+    }
+}
+
 /// Whether the joiner `request` registers claims `capability`.
 fn claims(request: &RegisterRequest, capability: &str) -> bool {
     request
@@ -293,6 +307,53 @@ mod tests {
     };
     use consumption::{JoinReply, JoinResult, StoredRegistration};
     use ployz_core::{JoinRestrictionSet, authority::Timestamp, first_key::FirstKeyHint};
+
+    // Catches a joiner admitted on a client that opens the Public Door where the Cluster
+    // declared otherwise, or where no declaration has reached this Server yet.
+    #[test]
+    fn a_client_that_cannot_follow_the_doors_joins_only_a_public_only_cluster() {
+        use super::super::ingress_doors::DoorsDeclared;
+        use ployz_core::IngressDoors;
+        let mut request = RegisterRequest {
+            join_approval: None,
+            join_confirmation: None,
+            machine_id: ployz_core::MachineId::random(),
+            assigned_subnet: Some("10.210.1.0/24".parse().unwrap()),
+            initial_policy: Default::default(),
+            name: ployz_core::MachineName::parse("joiner").unwrap(),
+            storage: ployz_core::StorageChoice::None,
+            public_key: ployz_core::WireGuardPublicKey([1; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
+            public_ip: None,
+            advertised_endpoints: Vec::new(),
+            runtime: Default::default(),
+            capabilities: Vec::new(),
+            first_key: None,
+            adding_cli_approves: false,
+        };
+        let refused = [
+            DoorsDeclared::Missing,
+            DoorsDeclared::Cleared,
+            DoorsDeclared::Unreadable,
+            DoorsDeclared::Set(IngressDoors::closed()),
+            DoorsDeclared::Set(IngressDoors::tunnel()),
+            DoorsDeclared::Set(IngressDoors::both()),
+        ];
+        assert!(admit_joiner(&DoorsDeclared::Set(IngressDoors::public()), &request).is_ok());
+        for declared in &refused {
+            assert!(
+                matches!(
+                    admit_joiner(declared, &request),
+                    Err(Error::JoinerCannotFollowDoors { .. })
+                ),
+                "{declared:?}"
+            );
+        }
+        request.capabilities = vec![ployz_core::SET_CLUSTER_DOORS_CAPABILITY.to_owned()];
+        for declared in &refused {
+            assert!(admit_joiner(declared, &request).is_ok(), "{declared:?}");
+        }
+    }
 
     #[test]
     fn a_restarted_joiner_passes_the_original_roster_to_the_next_machine() {
