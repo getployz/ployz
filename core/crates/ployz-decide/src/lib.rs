@@ -6,7 +6,7 @@
 //! filesystem calls. Callers map their I/O types to the facts, so the daemon, the CLI and
 //! the Store call the same function `ployz-verify` explores.
 //!
-//! The pure cores `ployz-core` already holds (`issuance_gate`, `plan`, `shrink_floor`,
+//! The pure cores `ployz-core` already holds (`issuance_backoff`, `plan`, `shrink_floor`,
 //! `RestartPolicy`) stay there.
 
 pub mod backup;
