@@ -425,6 +425,12 @@ for.
 
 ## Old and new versions answer at once
 
+In the private 1.0 preview, a restarting server needs a current list of
+copies from every server and confirmation from every listed proxy before
+it can take its replaced copies out of traffic. It waits up to 30 seconds
+for the lists to settle. If any server stays away, old copies can keep
+answering. Bring all servers back online and deploy again.
+
 `If web-2 restarts and confirms the new copies within a few minutes of starting, it takes its replaced copies out of traffic. Otherwise they keep answering beside the new copies. Either way they keep running, and a left worker still takes jobs, until the next deploy.`
 or `my-app-production/web copy 3f9c1e2a7b04 left running on web-2 and may still get requests (web-2 did not answer). The next deploy cleans it up.`
 

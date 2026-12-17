@@ -35,7 +35,7 @@ pub fn no_writer_message(
             .collect::<Vec<_>>()
             .join(" and ");
         return format!(
-            "Volume {name} already has a copy on {held} from a move that didn't finish, and {from} has its writer again, so {service} won't move into {name}. Ployz keeps that copy and {from}'s data. Check ployz diff first: ployz discard {service} drops every change staged to {service}, so note any besides the move and stage it again afterwards; changes to anything else stay staged. Drop the move with ployz discard {service}, then ployz discard volumes.{name}, its new Volume; never discard volumes.{from}. Then mirror {from} again with ployz volume mirror {from} --to {to} --wait, stage the move with ployz service move {service} --to {to} and deploy. It moves into a new Volume beside the copy Ployz kept"
+            "Volume {name} already has a copy on {held} from a move that didn't finish. {from} has its writer again. Ployz keeps both copies. Check ployz diff and save any other edits to {service}. Run ployz discard {service} to drop all its staged changes, then ployz discard volumes.{name} to drop the staged Volume. Keep {from}. Run ployz volume mirror {from} --to {to} --wait, then ployz service move {service} --to {to}. Reapply your edits and deploy"
         );
     }
     let observed = no_writer_observation(name, copies);

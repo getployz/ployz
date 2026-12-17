@@ -185,6 +185,11 @@ with a different key and a new backup. It then removes the backup and recovery
 copies for the old key. Files in an existing backup bucket stay there. Keep the
 old recovery code and bucket credentials if you might need those backups.
 
+If the connection dropped before you saw the code, check **Servers**. If
+the new server has already started the cluster, run `ployz recovery rotate`
+on it and save the code it prints. Leave the server enrolled. If enrollment
+is still pending, retry the same line on that server without `--reset`.
+
 #### 0.x
 
 On the **Servers** page, **Sealed values are locked** has a **Start fresh** button. Only an owner

@@ -38,6 +38,15 @@ never sees them.
 Use a bucket only Ployz writes to, and don't add lifecycle rules to it: Ployz deletes old backups
 itself, and a rule that deletes earlier can break the backups that build on them.
 
+In the private 1.0 preview, a server keeps using the bucket it has already
+verified if you remove the device that approved it. A new server, or one
+that missed a bucket change, needs approval from a device it still trusts.
+Approve the current bucket again on a trusted device. A server that learns
+of a newer destination stops sending backups to the old one.
+
+If Ployz finds another installation's backups or recovery key in the bucket,
+it leaves them untouched. Choose an empty bucket for the new installation.
+
 ## What gets backed up
 
 Each volume a service mounts is backed up on a fixed schedule, from the server that runs the
@@ -113,5 +122,10 @@ ployz set db.mounts.data-restored=/var/lib/postgresql/data
 ployz deploy
 ```
 
-If a restore from the terminal stops partway, discard the restored volume and restore again. In
-the dashboard, click **Try again**.
+In the private 1.0 preview, retry a restore on the server you originally
+approved. Run the same command or click **Try again** in the dashboard.
+The new volume can start only after that server has received the copy.
+To change servers, discard the pending restore and start a new one.
+
+On 0.x, if a restore from the terminal stops partway, discard the restored
+volume and restore again. In the dashboard, click **Try again**.

@@ -1142,7 +1142,7 @@ fn a_failed_move_handed_back_to_its_writer_stages_a_new_move_and_keeps_the_lefto
                 "Volume data already has a copy on second",
                 "ployz diff",
                 "ployz discard api",
-                "ployz discard volumes.data,",
+                "ployz discard volumes.data",
                 "ployz volume mirror data-old --to second --wait",
                 "ployz service move api --to second",
             ],
