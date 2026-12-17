@@ -8,7 +8,7 @@ use ployz_core::{
     EnsuredContainer, HealthVerdict, PlacedImage, QualifiedService, RpcError, RpcErrorCode,
     RunRotation, RunTarget, SeedCopyRequest, SeedVolumeRequest, SetVolumeCopyRefused,
     SetVolumeCopyRequest, SetVolumeSizeReply, SetVolumeSizeRequest, Start, VolumeCopy,
-    VolumeCopyView, VolumeGen, VolumeOrigin, WantedCopy, WriterEpoch,
+    VolumeCopyView, VolumeGen, WantedCopy, WriterEpoch,
 };
 
 use ployz_core::authority::{
@@ -613,10 +613,6 @@ impl SwitchGuard {
             Some(Identity::new(&name, &want, r#gen)),
         )
         .await;
-        let origin = match &copy {
-            Some(VolumeCopy::Root { origin, .. } | VolumeCopy::Slot { origin, .. }) => *origin,
-            None => None,
-        };
         match (transition, want) {
             (CopyTransition::WriterToWriter, WantedCopy::Writer { at, epoch, start }) => {
                 let placed = self
@@ -629,16 +625,16 @@ impl SwitchGuard {
                 // image. A root promoted at `epoch` without it, by a plugin from before the
                 // record or under a mark that doesn't parse, is promoted again: the Writer
                 // route is idempotent at `epoch` and writes the record.
-                let copy = match copy {
+                let copy = match &copy {
                     Some(VolumeCopy::Root {
                         readonly,
                         epoch: held,
                         placed: on_root,
                         ..
-                    }) if readonly || held != epoch || image.is_some() && on_root != image => {
+                    }) if *readonly || *held != epoch || image.is_some() && *on_root != image => {
                         // Only the record would change: it names the image another holder may
                         // run from, so it's rewritten only when nothing else holds the Volume.
-                        if !readonly && held == epoch {
+                        if !*readonly && *held == epoch {
                             self.refuse_other_holder(start.as_ref(), &name).await?;
                         }
                         let request = WriterRequest {
@@ -648,9 +644,9 @@ impl SwitchGuard {
                             r#gen,
                             image,
                         };
-                        self.promote(&request, origin).await?
+                        self.promote(&request, &copy).await?
                     }
-                    copy => copy,
+                    _ => copy,
                 };
                 // Another holder already runs: starting this one too would run two. Read
                 // again here, since a holder can exit or go while the Writer route runs.
@@ -681,7 +677,7 @@ impl SwitchGuard {
                     r#gen,
                     image: placed.as_ref().and_then(|placed| placed.record(epoch)),
                 };
-                let copy = self.promote(&request, origin).await?;
+                let copy = self.promote(&request, &copy).await?;
                 crate::faults::kill_inside(
                     Point::Copy(CopyTransition::MirrorToWriter),
                     Some(Identity {
@@ -879,14 +875,10 @@ impl LocalMachine {
             .await
     }
 
-    /// The Writer route, which makes the copy of `request.name` writable, under the Baton
+    /// The Writer route, which makes `copy` of `request.name` writable, under the Baton
     /// records and only while no record here keeps that copy fenced.
-    async fn promote(
-        &self,
-        request: &WriterRequest,
-        origin: Option<VolumeOrigin>,
-    ) -> Result<Copy, Error> {
-        let _records = self.baton_promote_turn(&request.name, origin).await?;
+    async fn promote(&self, request: &WriterRequest, copy: &Copy) -> Result<Copy, Error> {
+        let _records = self.baton_promote_turn(&request.name, copy).await?;
         recorded(
             self.plugin_copy(WRITER_ROUTE, request).await?,
             request.image.as_ref(),

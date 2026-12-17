@@ -1,5 +1,6 @@
 use ployz_core::{
-    DeploymentLogId, DockerVolumeName, SnapshotGuid, VolumeOrigin,
+    CopyRefusal, DeploymentLogId, DockerVolumeName, SetVolumeCopyRefused, SnapshotGuid,
+    VolumeOrigin,
     baton::{Held, MachineIds, Mount, Number, Pass, Passed, Passing, Record, ServiceBirth, To},
 };
 use serde_json::{Value, json};
@@ -163,12 +164,25 @@ async fn a_copy_a_baton_handed_on_stays_read_only_until_the_baton_comes_back() {
         if promotes {
             assert!(answer.is_ok(), "{case}: {answer:?}");
         } else {
+            // A structured refusal that names the read-only copy it kept, so a Release
+            // reads it as nothing changed, never as a writer whose Service failed to start.
+            let Err(Error::StoragePreparation(refused)) = answer else {
+                panic!("{case}: {answer:?}");
+            };
+            assert_eq!(refused.code, ployz_core::RpcErrorCode::Conflict, "{case}");
             assert!(
-                matches!(
-                    answer,
-                    Err(Error::Docker(crate::docker::Error::BatonRefused(_)))
-                ),
-                "{case}: {answer:?}"
+                refused.message.contains("app_data stays read-only"),
+                "{case}: {refused:?}"
+            );
+            assert_eq!(
+                serde_json::from_value::<SetVolumeCopyRefused>(refused.details).unwrap(),
+                SetVolumeCopyRefused {
+                    reason: CopyRefusal::NoTransition,
+                    copy: serde_json::from_value(copy.0.clone()).unwrap(),
+                    floor: None,
+                    holder: None,
+                },
+                "{case}"
             );
         }
     }
