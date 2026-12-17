@@ -339,6 +339,11 @@ fn silent() -> u16 {
         .port()
 }
 
+/// `(dataset, mark, value)` set before a case runs.
+type Marks<'a> = &'a [(&'a str, &'a str, &'a str)];
+/// `(name, guid)` of each snapshot on the slot.
+type Snapshots<'a> = &'a [(&'a str, u64)];
+
 /// A slot promotes on its own only from a cut or a departure mark naming its newest point,
 /// never handed away; every other slot needs its source's answer, which a silent source
 /// never gives.
@@ -347,7 +352,8 @@ async fn a_slot_promotes_on_its_own_only_from_a_mark_naming_its_point() {
     let b = machine_b().to_string();
     let handed = format!("13:{b}");
     let old_handoff = format!("9:{b}");
-    let cases: &[(&[(&str, &str, &str)], &[(&str, u64)], bool)] = &[
+    let signed_handoff = format!("+9:{b}");
+    let cases: &[(Marks, Snapshots, bool)] = &[
         (&[], &[("f-1", 13)], false),
         (
             &[(SLOT_FS, "ployz:pulled-from", "::1")],
@@ -393,6 +399,16 @@ async fn a_slot_promotes_on_its_own_only_from_a_mark_naming_its_point() {
             &[
                 (SLOT_FS, "ployz:cut", "13"),
                 (SLOT_FS, "ployz:handed", "on"),
+            ],
+            &[("f-1", 13)],
+            false,
+        ),
+        // Only the bytes a handoff mark is written as: an old point spelled any other way
+        // is unreadable, not old.
+        (
+            &[
+                (SLOT_FS, "ployz:cut", "13"),
+                (SLOT_FS, "ployz:handed", &signed_handoff),
             ],
             &[("f-1", 13)],
             false,
