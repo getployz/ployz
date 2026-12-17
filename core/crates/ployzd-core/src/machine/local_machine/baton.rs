@@ -891,6 +891,29 @@ impl LocalMachine {
         }
     }
 
+    /// Holds the Baton records still for a Writer want's promote of `name`, which carries
+    /// `origin`. A pass or a Retire left that copy read-only when a record here names it
+    /// and doesn't hold it, and only a take of the Baton makes it writable again.
+    ///
+    /// # Errors
+    /// [`crate::docker::Error::BatonRefused`] when a record here names the copy and isn't
+    /// Held, and the error of the read.
+    pub(super) async fn baton_promote_turn(
+        &self,
+        name: &ployz_core::DockerVolumeName,
+        origin: Option<VolumeOrigin>,
+    ) -> Result<tokio::sync::MutexGuard<'static, ()>, Error> {
+        let origin = origin.unwrap_or_else(|| VolumeOrigin::legacy(name));
+        let records = RECORDS.lock().await;
+        let batons = self.docker()?.lifecycle().batons().await?;
+        match naming(&batons, &[origin]) {
+            Some(kept) if kept.record.held().is_none() => Err(refused(format!(
+                "{name} stays read-only: this Server handed its data on with its Service, so only a deploy that moves the Service back here makes it writable. Nothing changed."
+            ))),
+            Some(_) | None => Ok(records),
+        }
+    }
+
     /// A person's or a Deploy's snapshot of `request.name`, named by who asked, never
     /// letting go of a point a Baton record here names.
     ///

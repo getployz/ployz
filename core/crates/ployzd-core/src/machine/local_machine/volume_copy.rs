@@ -8,7 +8,7 @@ use ployz_core::{
     EnsuredContainer, HealthVerdict, PlacedImage, QualifiedService, RpcError, RpcErrorCode,
     RunRotation, RunTarget, SeedCopyRequest, SeedVolumeRequest, SetVolumeCopyRefused,
     SetVolumeCopyRequest, SetVolumeSizeReply, SetVolumeSizeRequest, Start, VolumeCopy,
-    VolumeCopyView, VolumeGen, WantedCopy, WriterEpoch,
+    VolumeCopyView, VolumeGen, VolumeOrigin, WantedCopy, WriterEpoch,
 };
 
 use ployz_core::authority::{
@@ -613,6 +613,10 @@ impl SwitchGuard {
             Some(Identity::new(&name, &want, r#gen)),
         )
         .await;
+        let origin = match &copy {
+            Some(VolumeCopy::Root { origin, .. } | VolumeCopy::Slot { origin, .. }) => *origin,
+            None => None,
+        };
         match (transition, want) {
             (CopyTransition::WriterToWriter, WantedCopy::Writer { at, epoch, start }) => {
                 let placed = self
@@ -644,10 +648,7 @@ impl SwitchGuard {
                             r#gen,
                             image,
                         };
-                        recorded(
-                            self.plugin_copy(WRITER_ROUTE, &request).await?,
-                            request.image.as_ref(),
-                        )?
+                        self.promote(&request, origin).await?
                     }
                     copy => copy,
                 };
@@ -680,10 +681,7 @@ impl SwitchGuard {
                     r#gen,
                     image: placed.as_ref().and_then(|placed| placed.record(epoch)),
                 };
-                let copy = recorded(
-                    self.plugin_copy(WRITER_ROUTE, &request).await?,
-                    request.image.as_ref(),
-                )?;
+                let copy = self.promote(&request, origin).await?;
                 crate::faults::kill_inside(
                     Point::Copy(CopyTransition::MirrorToWriter),
                     Some(Identity {
@@ -879,6 +877,20 @@ impl LocalMachine {
     pub(super) async fn inspect_copy(&self, name: &DockerVolumeName) -> Result<Copy, Error> {
         self.plugin_copy(INSPECT_ROUTE, &CopyRequest { name: name.clone() })
             .await
+    }
+
+    /// The Writer route, which makes the copy of `request.name` writable, under the Baton
+    /// records and only while no record here keeps that copy fenced.
+    async fn promote(
+        &self,
+        request: &WriterRequest,
+        origin: Option<VolumeOrigin>,
+    ) -> Result<Copy, Error> {
+        let _records = self.baton_promote_turn(&request.name, origin).await?;
+        recorded(
+            self.plugin_copy(WRITER_ROUTE, request).await?,
+            request.image.as_ref(),
+        )
     }
 
     async fn plugin_copy(
@@ -1292,3 +1304,7 @@ fn plugin_closes(verified: &CopyVerified, (read, now): (Timestamp, Timestamp)) -
     Timestamp::from_millis(verified.closes.as_millis().saturating_sub(ahead))
         .unwrap_or(verified.closes)
 }
+
+#[cfg(test)]
+#[path = "volume_copy_tests.rs"]
+mod tests;
