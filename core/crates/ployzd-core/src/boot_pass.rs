@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -17,7 +17,7 @@ use crate::{
     live_routes::{Heard, Question},
     machine::{LocalMachine, LocalMachineError, LocalMachineRecord},
     mesh_peer::{confirmed_row, deploy_input, recreates},
-    owners::MachineView,
+    owners::{MachineView, ViewedMachines},
     route_acks::{Membership, required_ackers},
 };
 
@@ -56,12 +56,27 @@ const PEER_RETRY: Duration = Duration::from_secs(1);
 const OUT_MARGIN: Duration = Duration::from_secs(30);
 const ROUND_BACKOFF: Duration = Duration::from_secs(1);
 const ROUND_BACKOFF_MAX: Duration = Duration::from_secs(8);
+/// The most the pass waits, in all, for a view it can judge. The Machine view
+/// publishes within a second, an owner's inventory fetch takes up to 3s, and a
+/// missed fetch retries 2s later, so this covers the first round and five retries
+/// of a peer still coming up. A Server away longer leaves every copy here In, and
+/// held-back restarts wait no longer for it.
+const SETTLE: Duration = Duration::from_secs(30);
 
 pub(crate) type Answers = BTreeMap<QualifiedService, BTreeMap<MachineId, Heard>>;
 
+/// Why a sweep has no view to judge.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Unready {
+    /// The Machine view, an inventory, the roster or the record is still changing.
+    Settling(&'static str),
+    /// Waiting cannot help.
+    Never(&'static str),
+}
+
 trait BootHost: Send + Sync {
     fn machine_id(&self) -> MachineId;
-    fn observe(&self) -> impl Future<Output = Result<Observed, LocalMachineError>> + Send;
+    fn observe(&self) -> impl Future<Output = Result<Observed, Unready>> + Send;
     fn routes(
         &self,
         membership: &Membership,
@@ -84,6 +99,9 @@ trait BootHost: Send + Sync {
 struct Observed {
     pub(crate) containers: Vec<ContainerObservation>,
     pub(crate) membership: Membership,
+    /// Changes with the Machine record the view was read under. A spec confirmed
+    /// under another record decides nothing.
+    pub(crate) record: u64,
 }
 
 /// A local In copy, and the gen of the newest In siblings every live proxy routes.
@@ -119,6 +137,7 @@ fn pre_candidates<'a>(
     Observed {
         containers,
         membership,
+        ..
     }: &'a Observed,
 ) -> Vec<&'a ContainerObservation> {
     if !membership.ackers.complete() {
@@ -174,6 +193,7 @@ fn candidates<'a>(
     Observed {
         containers,
         membership,
+        ..
     }: &'a Observed,
     heard: &Answers,
 ) -> Vec<Candidate<'a>> {
@@ -370,8 +390,8 @@ async fn confirmed<H: BootHost>(
 }
 
 pub async fn run(host: DaemonHost, first_synced: watch::Receiver<bool>) {
-    let record = host.machine.record();
-    run_pass(Session { host, record }, first_synced).await;
+    let round = Mutex::new((host.machine.record(), 0));
+    run_pass(Session { host, round }, first_synced).await;
 }
 
 async fn run_pass<H: BootHost>(host: H, first_synced: watch::Receiver<bool>) {
@@ -380,8 +400,12 @@ async fn run_pass<H: BootHost>(host: H, first_synced: watch::Receiver<bool>) {
     let pass = pass(&host, first_synced, deadline, &mut sent);
     match tokio::time::timeout_at(deadline, pass).await {
         Ok(Ok(())) => {}
-        Ok(Err(error)) => {
-            tracing::warn!(error = %ployz_core::error_chain::inline(&error), "boot pass skipped, could not confirm current copies");
+        Ok(Err(Unready::Never(why))) => tracing::info!("boot pass skipped: {why}"),
+        Ok(Err(Unready::Settling(why))) => {
+            tracing::warn!(
+                "boot pass left every copy here In, no view settled within {}s: {why}",
+                SETTLE.as_secs()
+            );
         }
         Err(_) => {
             // An admitted Out finishes even when the pass stops waiting for it.
@@ -398,7 +422,7 @@ async fn pass<H: BootHost>(
     mut first_synced: watch::Receiver<bool>,
     deadline: Instant,
     sent: &mut usize,
-) -> Result<(), LocalMachineError> {
+) -> Result<(), Unready> {
     if first_synced.wait_for(|synced| *synced).await.is_err() {
         std::future::pending::<()>().await;
     }
@@ -416,8 +440,31 @@ async fn pass<H: BootHost>(
     let mut tried = BTreeSet::new();
     let mut outs = BTreeSet::new();
     let mut backoff = ROUND_BACKOFF;
+    let (mut settling, mut settle_backoff) = (Duration::ZERO, ROUND_BACKOFF);
+    let mut record = None;
     loop {
-        let (observed, heard) = sweep(host).await?;
+        let (observed, heard) = match sweep(host).await {
+            Ok(swept) => swept,
+            Err(Unready::Settling(why)) => {
+                let wait = jittered(settle_backoff);
+                if settling + wait > SETTLE || Instant::now() + wait >= retry_until {
+                    return Err(Unready::Settling(why));
+                }
+                tracing::info!("boot pass looks again in {wait:?}: {why}");
+                tokio::time::sleep(wait).await;
+                settling += wait;
+                settle_backoff = (settle_backoff * 2).min(ROUND_BACKOFF_MAX);
+                continue;
+            }
+            Err(never) => return Err(never),
+        };
+        if record
+            .replace(observed.record)
+            .is_some_and(|was| was != observed.record)
+        {
+            fetched.clear();
+            tried.clear();
+        }
         let rows = candidates(&local, &observed, &heard)
             .iter()
             .flat_map(Candidate::rows)
@@ -450,7 +497,7 @@ async fn pass<H: BootHost>(
         if left == 0 {
             return Ok(());
         }
-        let wait = backoff.mul_f64(1.0 + fastrand::f64() / 2.0);
+        let wait = jittered(backoff);
         if Instant::now() + wait >= retry_until {
             tracing::info!(
                 "boot pass left {left} In copies here, a proxy never answered for their Service"
@@ -466,7 +513,11 @@ async fn pass<H: BootHost>(
     }
 }
 
-async fn sweep<H: BootHost>(host: &H) -> Result<(Observed, Answers), LocalMachineError> {
+fn jittered(backoff: Duration) -> Duration {
+    backoff.mul_f64(1.0 + fastrand::f64() / 2.0)
+}
+
+async fn sweep<H: BootHost>(host: &H) -> Result<(Observed, Answers), Unready> {
     let observed = host.observe().await?;
     let heard = ask(host, &observed).await;
     Ok((observed, heard))
@@ -550,18 +601,31 @@ pub struct DaemonHost {
 
 struct Session {
     host: DaemonHost,
-    record: Arc<LocalMachineRecord>,
+    /// The record the latest sweep read, and how often it changed. Every fetch and
+    /// Out after that sweep runs only while the record is still this one.
+    round: Mutex<(Arc<LocalMachineRecord>, u64)>,
 }
 
 impl Session {
     fn check_record(&self) -> Result<(), LocalMachineError> {
-        if Arc::ptr_eq(&self.record, &self.host.machine.record()) {
+        let round = self.round.lock().unwrap_or_else(PoisonError::into_inner);
+        if Arc::ptr_eq(&round.0, &self.host.machine.record()) {
             Ok(())
         } else {
             Err(LocalMachineError::Unavailable(
                 "Machine assignments changed during the boot pass.",
             ))
         }
+    }
+
+    /// Binds this sweep to the current record.
+    fn rebind(&self) -> (Arc<LocalMachineRecord>, u64) {
+        let record = self.host.machine.record();
+        let mut round = self.round.lock().unwrap_or_else(PoisonError::into_inner);
+        if !Arc::ptr_eq(&round.0, &record) {
+            *round = (record, round.1 + 1);
+        }
+        round.clone()
     }
 }
 
@@ -570,64 +634,78 @@ fn has_peer(assignments: &[Machine], local: MachineId) -> bool {
         && assignments.iter().any(|machine| machine.id != local)
 }
 
+/// What this Machine's record and view show, or why they show nothing to judge
+/// yet. A Machine alone, a record of another Machine or a conflict never settles.
+fn read(
+    local: MachineId,
+    record: &LocalMachineRecord,
+    machines: Option<&ViewedMachines>,
+) -> Result<(Vec<ContainerObservation>, Membership), Unready> {
+    let assignments = record.assignments();
+    if record.id() != local || record.conflicts().next().is_some() || !has_peer(assignments, local)
+    {
+        return Err(Unready::Never(
+            "Boot cleanup needs undisputed assignments for this Machine and a peer.",
+        ));
+    }
+    let machines = machines.ok_or(Unready::Settling("The Machine view is unavailable."))?;
+    if !machines.conflicts.is_empty() {
+        return Err(Unready::Never(
+            "The Machine view holds conflicting Machines.",
+        ));
+    }
+    let membership = required_ackers(machines);
+    if !membership.ackers.complete()
+        || assignments.len() != machines.observations.len()
+        || assignments.iter().any(|assigned| {
+            !machines.get(&assigned.id).is_some_and(|peer| {
+                peer.subnet == assigned.subnet
+                    && peer.public_key == assigned.public_key
+                    && peer.waypost_key == assigned.waypost_key
+            })
+        })
+    {
+        return Err(Unready::Settling(
+            "The Machine view does not match the current assignments yet.",
+        ));
+    }
+    let mut containers = Vec::new();
+    for assigned in assignments {
+        let (copies, current) = machines.containers(assigned);
+        if !current {
+            return Err(Unready::Settling(
+                "An owner's inventory is not current yet.",
+            ));
+        }
+        containers.extend_from_slice(copies);
+    }
+    let mut ids = BTreeSet::new();
+    if containers.iter().any(|copy| !ids.insert(copy.container_id)) {
+        return Err(Unready::Never(
+            "More than one copy has the same Container ID.",
+        ));
+    }
+    Ok((containers, membership))
+}
+
 impl BootHost for Session {
     fn machine_id(&self) -> MachineId {
         self.host.machine_id
     }
 
-    async fn observe(&self) -> Result<Observed, LocalMachineError> {
-        self.check_record()?;
-        let assignments = self.record.assignments();
-        if self.record.id() != self.machine_id()
-            || self.record.conflicts().next().is_some()
-            || !has_peer(assignments, self.machine_id())
-        {
-            return Err(LocalMachineError::Unavailable(
-                "Boot cleanup needs undisputed assignments for this Machine and a peer.",
-            ));
-        }
-        let machines = self
-            .host
-            .machines
-            .current()
-            .ok_or(LocalMachineError::Unavailable(
-                "The Machine view is unavailable.",
-            ))?;
-        let membership = required_ackers(&machines);
-        if !membership.ackers.complete()
-            || assignments.len() != machines.observations.len()
-            || assignments.iter().any(|assigned| {
-                !machines.get(&assigned.id).is_some_and(|peer| {
-                    peer.subnet == assigned.subnet
-                        && peer.public_key == assigned.public_key
-                        && peer.waypost_key == assigned.waypost_key
-                })
-            })
-        {
-            return Err(LocalMachineError::Unavailable(
-                "The Machine view does not match the current assignments.",
-            ));
-        }
-        let mut containers = Vec::new();
-        for assigned in assignments {
-            let (copies, current) = machines.containers(assigned);
-            if !current {
-                return Err(LocalMachineError::Unavailable(
-                    "Boot cleanup needs complete inventories.",
-                ));
-            }
-            containers.extend_from_slice(copies);
-        }
-        self.check_record()?;
-        let mut ids = BTreeSet::new();
-        if containers.iter().any(|copy| !ids.insert(copy.container_id)) {
-            return Err(LocalMachineError::Unavailable(
-                "More than one copy has the same Container ID.",
+    async fn observe(&self) -> Result<Observed, Unready> {
+        let (record, epoch) = self.rebind();
+        let machines = self.host.machines.current();
+        let (containers, membership) = read(self.machine_id(), &record, machines.as_deref())?;
+        if self.check_record().is_err() {
+            return Err(Unready::Settling(
+                "Machine assignments changed while the boot pass read them.",
             ));
         }
         Ok(Observed {
             containers,
             membership,
+            record: epoch,
         })
     }
 

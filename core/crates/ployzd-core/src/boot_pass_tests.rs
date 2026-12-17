@@ -16,7 +16,7 @@ use ployz_decide::caddy_load::RouteEvidence;
 use serde_json::json;
 use tokio::{sync::watch, time::Instant};
 
-use super::{Answers, BOOT_PASS_WAIT, BootHost, Observed};
+use super::{Answers, BOOT_PASS_WAIT, BootHost, Observed, SETTLE, Unready};
 use crate::{
     live_routes::{Heard, Question},
     machine::LocalMachineError,
@@ -101,6 +101,8 @@ fn routes(routing: &[(&Machine, &[&ContainerObservation])]) -> Routes {
 struct View {
     observed: Observed,
     routes: Routes,
+    /// Owners whose Containers stop answering once this view is read.
+    gone: BTreeSet<ContainerId>,
 }
 
 fn observed(machines: &[&Machine], containers: Vec<ContainerObservation>, routes: Routes) -> View {
@@ -112,8 +114,10 @@ fn observed(machines: &[&Machine], containers: Vec<ContainerObservation>, routes
         observed: Observed {
             containers,
             membership,
+            record: 0,
         },
         routes,
+        gone: BTreeSet::new(),
     }
 }
 
@@ -166,7 +170,8 @@ impl Cluster {
 struct FakeHost {
     own: BTreeMap<QualifiedService, BTreeSet<ContainerId>>,
     local: MachineId,
-    observed: Arc<Mutex<VecDeque<View>>>,
+    /// What each sweep reads; the last one repeats.
+    observed: Arc<Mutex<VecDeque<Result<View, Unready>>>>,
     routes: Arc<Mutex<Routes>>,
     silent: Arc<Mutex<BTreeMap<MachineId, usize>>>,
     /// What each owner answers for its Containers; a Container missing here gets no answer.
@@ -188,7 +193,7 @@ impl FakeHost {
             local: local.id,
             own: BTreeMap::new(),
             routes: Arc::new(Mutex::new(view.routes.clone())),
-            observed: Arc::new(Mutex::new(VecDeque::from([view]))),
+            observed: Arc::new(Mutex::new(VecDeque::from([Ok(view)]))),
             silent: Arc::default(),
             answers,
             refusals: Arc::default(),
@@ -206,15 +211,21 @@ impl BootHost for FakeHost {
         self.local
     }
 
-    async fn observe(&self) -> Result<Observed, LocalMachineError> {
+    async fn observe(&self) -> Result<Observed, Unready> {
         let mut views = self.observed.lock().unwrap();
         let view = if views.len() > 1 {
             views.pop_front()
         } else {
             views.front().cloned()
         }
-        .expect("a current view");
+        .expect("a current view")?;
         *self.routes.lock().unwrap() = view.routes;
+        let mut refusals = self.refusals.lock().unwrap();
+        refusals.extend(
+            view.gone
+                .into_iter()
+                .map(|container| (container, usize::MAX)),
+        );
         Ok(view.observed)
     }
 
@@ -1194,4 +1205,104 @@ async fn first_sync_counts_toward_the_deadline() {
 
     assert_eq!(started.elapsed(), BOOT_PASS_WAIT);
     assert!(host.wants().is_empty());
+}
+
+const SETTLING: Unready = Unready::Settling("An owner's inventory is not current yet.");
+
+/// The Outs a pass sends when its sweeps read `views` in turn, and how long it ran.
+async fn through(
+    cluster: &Cluster,
+    views: Vec<Result<View, Unready>>,
+) -> (Vec<ContainerWant>, Duration) {
+    let observed = cluster.acked_everywhere();
+    let own = own_acks(&cluster.local, &observed);
+    let host = FakeHost::new(&cluster.local, observed);
+    *host.observed.lock().unwrap() = views.into();
+    let started = Instant::now();
+    run(host.clone(), synced(), own).await;
+    (host.wants(), started.elapsed())
+}
+
+#[tokio::test(start_paused = true)]
+async fn waits_for_inventories_still_settling_at_boot() {
+    let cluster = Cluster::new();
+    let view = cluster.acked_everywhere();
+
+    let (wants, _) = through(&cluster, vec![Err(SETTLING), Err(SETTLING), Ok(view)]).await;
+
+    assert_eq!(wants, vec![out(&cluster.old)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waits_out_an_inventory_gap_between_sweeps() {
+    let cluster = Cluster::new();
+    let view = cluster.acked_everywhere();
+
+    let (wants, _) = through(&cluster, vec![Ok(view.clone()), Err(SETTLING), Ok(view)]).await;
+
+    assert_eq!(wants, vec![out(&cluster.old)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_view_that_never_settles_keeps_every_copy_in_within_the_settle_bound() {
+    let (wants, took) = through(&Cluster::new(), vec![Err(SETTLING)]).await;
+
+    assert!(wants.is_empty());
+    assert!(took <= SETTLE, "{took:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn gaps_between_sweeps_share_one_settle_bound() {
+    let cluster = Cluster::new();
+    let view = cluster.acked_everywhere();
+    let mut views = vec![Ok(view)];
+    views.extend(std::iter::repeat_n(Err(SETTLING), 64));
+
+    let (wants, took) = through(&cluster, views).await;
+
+    assert!(wants.is_empty());
+    assert!(took <= SETTLE, "{took:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_machine_that_cannot_clean_up_skips_at_once() {
+    let cluster = Cluster::new();
+    let view = cluster.acked_everywhere();
+    let never =
+        Unready::Never("Boot cleanup needs undisputed assignments for this Machine and a peer.");
+
+    let (wants, took) = through(&cluster, vec![Err(SETTLING), Err(never), Ok(view)]).await;
+
+    assert!(wants.is_empty());
+    assert!(took < SETTLE, "{took:?}");
+}
+
+/// The newer copy's owner stops answering after the first fetch, and the second
+/// sweep reads the record as `record`.
+async fn set_out_when_the_record_reads(record: u64) -> bool {
+    let cluster = Cluster::new();
+    let view = cluster.acked_everywhere();
+    let mut later = view.clone();
+    later.observed.record = record;
+    later.gone.insert(cluster.new.container_id);
+
+    match through(&cluster, vec![Ok(view), Ok(later)])
+        .await
+        .0
+        .as_slice()
+    {
+        [] => false,
+        [want] if *want == out(&cluster.old) => true,
+        other => panic!("unexpected wants {other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn set_out_on_a_spec_confirmed_under_the_same_record() {
+    assert!(set_out_when_the_record_reads(0).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn kept_when_the_record_changes_after_the_fetch() {
+    assert!(!set_out_when_the_record_reads(1).await);
 }
