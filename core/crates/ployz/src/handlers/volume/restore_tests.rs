@@ -213,17 +213,50 @@ fn restore_refuses_while_a_server_is_still_arriving_or_cant_fence_it() {
 }
 
 #[test]
-fn a_writable_root_beside_another_copy_is_refused_not_already_the_writer() {
-    assert_eq!(
-        refused(
-            &[
+fn restore_beside_another_copy_keeps_every_copy_and_names_a_way_back() {
+    let slot = || old_copy(Some(snapshot("w-4-2", 99, 1_790_000_000)));
+    for (case, seen, others) in [
+        (
+            "a writable root beside another root",
+            vec![
                 seen("web-1", Some(root(false, 5))),
                 seen("web-2", Some(root(false, 7))),
             ],
-            "web-1"
+            &["web-2"][..],
         ),
-        "data also has a copy on web-2; Restore needs web-1's copy to be the only one. Remove web-2 from the Cluster with ployz server rm first, or keep its copy and restore from it instead"
-    );
+        (
+            "a slot beside a slot",
+            vec![seen("web-1", Some(slot())), seen("web-2", Some(slot()))],
+            &["web-2"][..],
+        ),
+        (
+            "a slot beside two slots",
+            vec![
+                seen("web-1", Some(slot())),
+                seen("web-2", Some(slot())),
+                seen("web-3", Some(slot())),
+            ],
+            &["web-2", "web-3"][..],
+        ),
+    ] {
+        let refusal = refused(&seen, "web-1");
+        for other in others {
+            assert!(refusal.contains(other), "{case}: {refusal}");
+        }
+        for deletes in [
+            "server rm",
+            "mirror rm",
+            "volume rm",
+            "leftovers rm",
+            "delete",
+        ] {
+            assert!(!refusal.contains(deletes), "{case}: {refusal}");
+        }
+        assert!(
+            refusal.contains("ployz volume restore --backup <digest> --into <new name>"),
+            "{case}: {refusal}"
+        );
+    }
 }
 
 #[test]

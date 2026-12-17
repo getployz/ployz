@@ -1065,46 +1065,52 @@ fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
         automatic_provisioned_intent()
             .with_first_copies([(app_volume("data"), machine_id('1'))].into())
     };
-    for (case, intent, copies, rows, needle) in [
+    let backup = "ployz volume restore --backup <digest> --into <new name>";
+    for (case, intent, copies, rows, commands) in [
         (
             "a slot alone",
             automatic_provisioned_intent(),
             vec![('2', CopyRole::Slot)],
             vec![],
-            "Volume data has no writer; second holds its only copy. Make it the writer: ployz volume restore data --from second",
+            vec!["ployz volume restore data --from second", backup],
         ),
         (
             "a switching root",
             automatic_provisioned_intent(),
             vec![('1', CopyRole::Switching)],
             vec![provisioned_row('1')],
-            "Volume data is mid-Move; it is held as first (switching); ployz volume release data stops it",
+            vec!["ployz volume release data"],
         ),
         (
             "slots on both",
             automatic_provisioned_intent(),
             vec![('1', CopyRole::Slot), ('2', CopyRole::Slot)],
             vec![],
-            "Restore needs a single copy: keep the newest, delete each other one from the Volume's page in Ployz Cloud, which shows whether it is a mirror or an old copy, then run ployz volume restore data --from <server you kept>",
+            vec![backup],
         ),
         (
             "a deployed volume's slot",
             placed().with_deployed_volumes([app_volume("data")].into()),
             vec![('2', CopyRole::Slot)],
             vec![],
-            "Volume data has no writer; second holds its only copy. Make it the writer: ployz volume restore data --from second",
+            vec!["ployz volume restore data --from second", backup],
         ),
         (
             "a slot beside a restored volume's trash",
             placed(),
             vec![('2', CopyRole::Slot)],
             vec![],
-            "Volume data has no writer; second holds its only copy. Its newest data may wait in first's Trash, which keeps it for 7 days after the delete; ployz volume trash ls --server first shows it and when it expires. Nothing is lost, but bringing it back into this Environment isn't supported yet",
+            vec!["ployz volume trash restore <id> --server first --into <new name>"],
         ),
     ] {
         let preview = runner_preview(&intent, &copies_snapshot(&copies, rows)).unwrap();
         let rpc = only_blocked(&preview);
-        assert!(rpc.message.contains(needle), "{case}: {}", rpc.message);
+        for command in commands {
+            assert!(rpc.message.contains(command), "{case}: {}", rpc.message);
+        }
+        for deletes in ["volume rm", "server rm", "mirror rm", "delete each"] {
+            assert!(!rpc.message.contains(deletes), "{case}: {}", rpc.message);
+        }
         assert_eq!(rpc.code, RpcErrorCode::Conflict, "{case}");
         assert_eq!(rpc.details.get("reason").unwrap(), "no_writer", "{case}");
     }
@@ -2433,10 +2439,12 @@ fn a_deployed_volume_no_member_holds_refuses_instead_of_starting_empty() {
     let preview = runner_preview(&intent, &copies_snapshot_of(&physical, &[], vec![])).unwrap();
 
     let rpc = only_blocked(&preview);
-    assert_eq!(
-        rpc.message,
-        "Volume echo was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore echo --from <server>. If the data is gone, run ployz volume rm echo --env <environment> to delete the Volume's record, then add it back with ployz volume add echo --env <environment> --mount <service>:<path> and deploy"
-    );
+    for command in [
+        "ployz volume restore echo --from <server>",
+        "ployz volume restore --backup <digest> --into <new name>",
+    ] {
+        assert!(rpc.message.contains(command), "{}", rpc.message);
+    }
     assert_eq!(rpc.details.get("reason").unwrap(), "no_writer");
 }
 

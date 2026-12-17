@@ -13,9 +13,19 @@ pub fn no_writer_message(
 ) -> String {
     let observed = no_writer_observation(name, copies);
     match (NoWriterCase::of(copies), operator, trashed_on) {
-        (NoWriterCase::OneCopy(_) | NoWriterCase::SeveralCopies, _, Some(trashed)) => format!(
-            "{observed}. Its newest data may wait in {trashed}'s Trash, which keeps it for 7 days after the delete; ployz volume trash ls --server {trashed} shows it and when it expires. Nothing is lost, but bringing it back into this Environment isn't supported yet"
+        // The copies here may predate the Trash entry, so none is named to promote.
+        (
+            NoWriterCase::OneCopy(_) | NoWriterCase::SeveralCopies,
+            Operator::Cloud,
+            Some(trashed),
+        ) => format!(
+            "{observed}. Its newest data may wait in {trashed}'s Trash, which keeps it for 7 days after the delete; ployz volume trash ls --server {trashed} shows it and when it expires. Keep every copy and restore that entry as a new Volume with ployz volume trash restore <id> --server {trashed} --into <new name>"
         ),
+        (NoWriterCase::OneCopy(_) | NoWriterCase::SeveralCopies, Operator::Cli, Some(trashed)) => {
+            format!(
+                "{observed}. Its newest data may wait in {trashed}'s Trash, which keeps it for 7 days after the delete; sudo ployz volume trash ls on {trashed} shows it and when it expires. Restoring it as a new Volume needs Ployz Cloud, so keep every copy and {RESTORE_BACKUP}"
+            )
+        }
         (NoWriterCase::WriterElsewhere(_), _, _) => observed,
         (NoWriterCase::MidMove, Operator::Cloud, _) => {
             format!("{observed}; ployz volume release {name} stops it")
@@ -41,8 +51,10 @@ pub fn no_writer_message(
     }
 }
 
-/// The way back when no copy here can show it may write, which deletes no data.
-fn way_back(name: &str) -> String {
+/// The way back when no copy here can show it may write, which deletes no data. `ployz volume
+/// restore` names it too when it refuses beside another copy.
+#[must_use]
+pub fn way_back(name: &str) -> String {
     format!("reconnect the Server that wrote {name}, or {RESTORE_BACKUP}")
 }
 
@@ -65,26 +77,56 @@ mod tests {
         }
     }
 
+    const RESTORE_A_BACKUP: &str = "ployz volume restore --backup <digest> --into <new name>";
+
     #[test]
-    fn no_writer_message_offers_restore_as_a_try_and_keeps_every_copy() {
+    fn no_writer_message_tries_the_only_copy_and_falls_back_to_a_backup() {
         for operator in [Operator::Cloud, Operator::Cli] {
-            assert_eq!(
-                no_writer_message("data", &[copy("fsn-2", CopyRole::Slot)], operator, None),
-                "Volume data has no writer; fsn-2 holds its only copy. Make it the writer: ployz volume restore data --from fsn-2. fsn-2 accepts that only if it wrote data itself or its writer handed it over; if it refuses, keep its copy and reconnect the Server that wrote data, or restore a backup as a new Volume with ployz volume restore --backup <digest> --into <new name>"
+            let one = no_writer_message("data", &[copy("fsn-2", CopyRole::Slot)], operator, None);
+            assert!(
+                one.contains("ployz volume restore data --from fsn-2"),
+                "{one}"
             );
-            assert_eq!(
-                no_writer_message(
-                    "data",
-                    &[copy("fsn-2", CopyRole::Slot), copy("hel-1", CopyRole::Slot)],
-                    operator,
-                    None
-                ),
-                "Volume data has no writer; it is held as fsn-2 (copy), hel-1 (copy). Restore needs a single copy, so keep every one and reconnect the Server that wrote data, or restore a backup as a new Volume with ployz volume restore --backup <digest> --into <new name>"
+            assert!(one.contains(RESTORE_A_BACKUP), "{one}");
+
+            let none = no_writer_message("data", &[], operator, None);
+            assert!(
+                none.contains("ployz volume restore data --from <server>"),
+                "{none}"
             );
-            assert_eq!(
-                no_writer_message("data", &[], operator, None),
-                "Volume data was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore data --from <server>. Otherwise restore a backup as a new Volume with ployz volume restore --backup <digest> --into <new name>. If no backup holds it either, run ployz volume rm data --env <environment> to delete the Volume's record, then add it back with ployz volume add data --env <environment> --mount <service>:<path> and deploy"
+            assert!(none.contains(RESTORE_A_BACKUP), "{none}");
+        }
+    }
+
+    #[test]
+    fn no_writer_message_promotes_none_of_several_copies() {
+        let copies = [copy("fsn-2", CopyRole::Slot), copy("hel-1", CopyRole::Slot)];
+        for operator in [Operator::Cloud, Operator::Cli] {
+            let message = no_writer_message("data", &copies, operator, None);
+            assert!(!message.contains("--from"), "{message}");
+            assert!(message.contains(RESTORE_A_BACKUP), "{message}");
+        }
+    }
+
+    #[test]
+    fn no_writer_message_restores_trashed_data_as_a_new_volume_through_cloud_only() {
+        let first = name("fsn-1");
+        for copies in [
+            vec![copy("fsn-2", CopyRole::Slot)],
+            vec![copy("fsn-2", CopyRole::Slot), copy("hel-1", CopyRole::Slot)],
+        ] {
+            let cloud = no_writer_message("data", &copies, Operator::Cloud, Some(&first));
+            assert!(
+                cloud.contains("ployz volume trash restore <id> --server fsn-1 --into <new name>"),
+                "{cloud}"
             );
+            let cli = no_writer_message("data", &copies, Operator::Cli, Some(&first));
+            assert!(!cli.contains("--server"), "{cli}");
+            assert!(cli.contains(RESTORE_A_BACKUP), "{cli}");
+            for message in [&cloud, &cli] {
+                assert!(!message.contains("--from"), "{message}");
+                assert!(message.contains("trash ls"), "{message}");
+            }
         }
     }
 
@@ -100,7 +142,14 @@ mod tests {
             for operator in [Operator::Cloud, Operator::Cli] {
                 for trashed_on in [None, Some(&first)] {
                     let message = no_writer_message("data", &copies, operator, trashed_on);
-                    for deletes in ["volume rm", "server rm", "mirror rm", "delete each"] {
+                    for deletes in [
+                        "volume rm",
+                        "server rm",
+                        "mirror rm",
+                        "leftovers rm",
+                        "trash empty",
+                        "delete each",
+                    ] {
                         assert!(!message.contains(deletes), "{copies:?}: {message}");
                     }
                 }

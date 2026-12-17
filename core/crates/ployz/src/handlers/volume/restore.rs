@@ -90,13 +90,16 @@ pub(super) fn plan(
         .map(|(seen, _)| seen.name.as_str())
         .collect();
     if !others.is_empty() {
-        let (a_copy, them) = match others.as_slice() {
-            [_] => ("a copy", "its copy"),
-            _ => ("copies", "one of theirs"),
+        // Removing a Server can't stop it writing while isolated, and copies carry no age, so
+        // no copy is named to drop or to promote.
+        let a_copy = match others.as_slice() {
+            [_] => "a copy",
+            _ => "copies",
         };
-        let others = others.join(", ");
         return Err(Error::conflict(format!(
-            "{volume} also has {a_copy} on {others}; Restore needs {from}'s copy to be the only one. Remove {others} from the Cluster with ployz server rm first, or keep {them} and restore from it instead"
+            "{volume} also has {a_copy} on {}; Restore needs {from}'s copy to be the only one, so keep every copy and {}",
+            others.join(", "),
+            crate::volume_recovery::way_back(volume.as_str())
         )));
     }
     // Only once no other copy exists: a rerun after a lost answer finds its own restore.
