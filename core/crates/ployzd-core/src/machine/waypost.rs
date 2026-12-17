@@ -22,6 +22,10 @@ use std::{
 pub(super) fn key(record: &LocalMachineRecord) -> SecretKey {
     SecretKey::from_bytes(&record.waypost_secret.0)
 }
+#[cfg(test)]
+pub(crate) fn endpoint_key(record: &LocalMachineRecord) -> SecretKey {
+    key(record)
+}
 pub(super) fn owner(record: &LocalMachineRecord) -> Option<Member> {
     let machine = match &record.body {
         LocalMachineBody::Participating { machine, .. }
@@ -61,6 +65,7 @@ pub(super) fn contact_addresses(
 mod visit;
 
 use super::LocalMachine;
+use crate::certificates::peer::{self, Exchange};
 use directory::{binding, invalid};
 use futures_util::{StreamExt, stream};
 use iroh::{
@@ -78,6 +83,7 @@ pub struct Embedded {
     node: waypost::Node,
     ep: Endpoint,
     router: Router,
+    exchange: Exchange,
 }
 
 impl Embedded {
@@ -136,15 +142,18 @@ impl Embedded {
             records: local.owner().watch(),
             slots: tokio::sync::Semaphore::new(64),
         };
+        let exchange = Exchange::new(local.owner().watch(), ep.clone());
         let router = Router::builder(ep.clone())
             .accept(waypost::ALPN, node.protocol())
             .accept(visit::ALPN, server)
+            .accept(peer::ALPN, exchange.clone())
             .spawn();
         let embedded = Self {
             local,
             node,
             ep,
             router,
+            exchange,
         };
         embedded.follow(&embedded.local.record())?;
         Ok(embedded)
@@ -153,6 +162,11 @@ impl Embedded {
     #[must_use]
     pub fn node(&self) -> waypost::Node {
         self.node.clone()
+    }
+
+    #[must_use]
+    pub fn exchange(&self) -> Exchange {
+        self.exchange.clone()
     }
 
     fn follow(&self, record: &LocalMachineRecord) -> io::Result<()> {

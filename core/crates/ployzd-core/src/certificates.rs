@@ -2,6 +2,7 @@
 
 pub(crate) mod issuer;
 pub(crate) mod material;
+pub mod peer;
 
 use futures_util::future::join_all;
 use ployz_core::{
