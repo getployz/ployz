@@ -12,12 +12,22 @@
 //! prune), a write `write_setting` in store.rs over `setting_next`, and a read `counted`
 //! over `Counts::counts`.
 //!
-//! The bucket slice has no withdrawal. Its `Set(1)` is an approval from a Device that may
-//! lose trust, learned by each Server when it arrives. Trust decides only whether an
-//! approval counts when read, never whether it is admitted.
+//! The bucket slices have no withdrawal. Their `Set(1)` is an approval from a Device that
+//! may lose trust, learned by each Server when it arrives. Trust decides only whether an
+//! approval counts when read, never whether it is admitted. In the install slice a Server
+//! installs the lone approval it reads (`raise_held_bucket`), and that exact record keeps
+//! counting in its reads once its Device leaves (`bucket_approval(installed)`), though not
+//! in its writes. Any other record counts only while its Device is trusted, a later one
+//! from the same Device included, so a Server that never installed a record cannot take it
+//! after its Device left.
+//!
+//! Every writer is a Member from the start, so `admit` never asks whether an author is a
+//! known Member. Vouching for a change only from an exactly known Member is checked outside
+//! this model.
 //!
 //! Not modelled: the settings budget and the Directory's room (so a witness always fits),
-//! witness parts, a removed Server that keeps writing, and removal by anything but a Deny.
+//! witness parts, a removed Server that keeps writing, removal by anything but a Deny, and
+//! the installed generation floor (a lone head always descends from the installed record).
 
 use std::collections::BTreeSet;
 
@@ -26,11 +36,15 @@ use stateright::{Model, Property};
 
 use crate::harness::Narrated;
 
-const A: usize = 0;
-const B: usize = 1;
-const C: usize = 2;
-const D: usize = 3;
-const NAMES: [&str; 4] = ["A", "B", "C", "D"];
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+enum Server {
+    A,
+    B,
+    C,
+    D,
+}
+
+use Server::{A, B, C, D};
 
 /// What a writer may set. In the bucket slice the number is the approving Device.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -51,7 +65,7 @@ enum Value {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct Fact {
-    author: usize,
+    author: Server,
     generation: u64,
     after: BTreeSet<usize>,
     value: Value,
@@ -137,6 +151,12 @@ enum Control {
     TrustIgnored,
     /// An approval whose Device lost trust is refused, as before 864bbf1211.
     TrustAtAdmission,
+    /// An installed approval counts only while its Device is trusted, as before 72c2f73a45.
+    InstallForgotten,
+    /// The installation keeps every approval from its Device counting, not just its record.
+    InstallByDevice,
+    /// A record any Server installed counts here, as if the installation were the Cluster's.
+    InstallShared,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -149,37 +169,47 @@ enum Scenario {
     TwoRemovals,
     /// A and B publish approvals, C reads, and Device 1 may lose trust.
     Bucket,
+    /// A and B publish approvals and install what they read, and Device 1 may lose trust.
+    Installed,
 }
 
 impl Scenario {
-    const fn servers(self) -> usize {
+    const fn servers(self) -> &'static [Server] {
         match self {
-            Self::Original | Self::Bucket => 3,
-            Self::TwoRemovals => 4,
+            Self::Original | Self::Bucket => &[A, B, C],
+            Self::TwoRemovals => &[A, B, C, D],
+            Self::Installed => &[A, B],
         }
     }
 
-    const fn writers(self) -> &'static [usize] {
+    const fn writers(self) -> &'static [Server] {
         match self {
-            Self::Original | Self::Bucket => &[A, B],
+            Self::Original | Self::Bucket | Self::Installed => &[A, B],
             Self::TwoRemovals => &[B, D],
         }
     }
 
     const fn picks(self) -> &'static [Pick] {
         match self {
-            Self::Original | Self::Bucket => &[Pick::Set(1), Pick::Set(2), Pick::Clear],
+            Self::Original | Self::Bucket | Self::Installed => {
+                &[Pick::Set(1), Pick::Set(2), Pick::Clear]
+            }
             Self::TwoRemovals => &[Pick::Set(1), Pick::Clear],
         }
     }
 
     /// Who may withdraw whom, each at most once.
-    const fn withdrawals(self) -> &'static [(usize, usize)] {
+    const fn withdrawals(self) -> &'static [(Server, Server)] {
         match self {
             Self::Original => &[(A, B)],
             Self::TwoRemovals => &[(A, B), (C, A)],
-            Self::Bucket => &[],
+            Self::Bucket | Self::Installed => &[],
         }
+    }
+
+    /// `Set(1)` is an approval from a Device that may lose trust.
+    const fn approvals(self) -> bool {
+        matches!(self, Self::Bucket | Self::Installed)
     }
 }
 
@@ -201,12 +231,30 @@ impl Default for Settings {
     }
 }
 
-#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct Withdrawal {
-    by: usize,
-    target: usize,
+    by: Server,
+    target: Server,
     /// The withdrawer held every earlier withdrawal when it signed this one.
     informed: bool,
+}
+
+/// What one Server holds.
+#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
+struct Replica {
+    held: BTreeSet<usize>,
+    /// The withdrawals it holds, by index.
+    denies: u8,
+    /// Changes it held before it held their author's Deny.
+    early: BTreeSet<usize>,
+    /// It learned that Device 1 lost trust.
+    distrusts: bool,
+    /// Changes that waited here for a change they replace.
+    waited: BTreeSet<usize>,
+    /// A clear `StaleClear` reads again.
+    stale: bool,
+    /// The approval it installed, which `bucket_approval` keeps counting.
+    installed: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
@@ -215,19 +263,9 @@ struct State {
     signed: Vec<Fact>,
     /// Every Deny signed so far, in order.
     withdrawals: Vec<Withdrawal>,
-    held: [BTreeSet<usize>; 4],
-    /// The withdrawals the Server holds, by index.
-    denies: [u8; 4],
-    /// Changes the Server held before it held their author's Deny.
-    early: [BTreeSet<usize>; 4],
+    replicas: [Replica; 4],
     /// Device 1 lost trust.
     revoked: bool,
-    /// The Server learned that Device 1 lost trust.
-    distrusts: [bool; 4],
-    /// Changes that waited at the Server for a change they replace.
-    waited: [BTreeSet<usize>; 4],
-    /// A clear `StaleClear` reads again.
-    stale: [bool; 4],
     unvouched: bool,
     refused_supplied: bool,
     withdrawal_moved: bool,
@@ -243,26 +281,30 @@ struct State {
     stale_witness: bool,
     restated: bool,
     untrusted_taken: bool,
+    untrusted_installed: bool,
+    healed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
-    Write(usize, Pick),
+    Write(Server, Pick),
     Withdraw {
-        by: usize,
-        target: usize,
+        by: Server,
+        target: Server,
     },
     /// Device 1 loses trust.
     Revoke,
     /// The changes and Denies in the masks, Device 1's loss of trust when `distrust`, and
     /// the changes walked from the newest when `reverse`.
     Offer {
-        to: usize,
+        to: Server,
         changes: u8,
         denies: u8,
         distrust: bool,
         reverse: bool,
     },
+    /// The Server installs the approval it reads.
+    Install(Server),
 }
 
 type Read = Result<Option<Pick>, settings::Conflict>;
@@ -271,22 +313,61 @@ fn bits(mask: u8) -> impl Iterator<Item = usize> {
     (0..8).filter(move |bit| mask & (1 << bit) != 0)
 }
 
+/// The mask of the first `count` facts or Denies.
+fn all(count: usize) -> u8 {
+    u8::try_from((1u16 << count) - 1).expect("at most 8 facts")
+}
+
 impl State {
-    fn live(&self, server: usize) -> bool {
+    fn at(&self, server: Server) -> &Replica {
+        let [a, b, c, d] = &self.replicas;
+        match server {
+            A => a,
+            B => b,
+            C => c,
+            D => d,
+        }
+    }
+
+    fn at_mut(&mut self, server: Server) -> &mut Replica {
+        let [a, b, c, d] = &mut self.replicas;
+        match server {
+            A => a,
+            B => b,
+            C => c,
+            D => d,
+        }
+    }
+
+    fn fact(&self, id: usize) -> &Fact {
+        self.signed.get(id).expect("an ID indexes what was signed")
+    }
+
+    fn withdrawal(&self, k: usize) -> &Withdrawal {
+        self.withdrawals
+            .get(k)
+            .expect("a Deny indexes what was signed")
+    }
+
+    fn held(&self, server: Server) -> impl Iterator<Item = (usize, &Fact)> {
+        self.at(server).held.iter().map(|id| (*id, self.fact(*id)))
+    }
+
+    fn live(&self, server: Server) -> bool {
         self.withdrawals.iter().all(|w| w.target != server)
     }
 
-    fn removed(&self, server: usize, author: usize) -> bool {
-        bits(self.denies[server]).any(|k| self.withdrawals[k].target == author)
+    fn removed(&self, server: Server, author: Server) -> bool {
+        bits(self.at(server).denies).any(|k| self.withdrawal(k).target == author)
     }
 
     fn settings_signed(&self) -> usize {
         self.signed.iter().filter(|f| !f.witness()).count()
     }
 
-    fn heads(&self, server: usize) -> Vec<(&usize, &Fact)> {
+    fn heads(&self, server: Server) -> Vec<(&usize, &Fact)> {
         settings::heads(
-            self.held[server].iter().map(|id| (id, &self.signed[*id])),
+            self.at(server).held.iter().map(|id| (id, self.fact(*id))),
             |f| !f.witness(),
         )
     }
@@ -294,35 +375,41 @@ impl State {
     /// Every change `id` replaces, directly or through others.
     fn ancestors(&self, id: usize) -> BTreeSet<usize> {
         let mut found = BTreeSet::new();
-        let mut next: Vec<usize> = self.signed[id].after.iter().copied().collect();
+        let mut next: Vec<usize> = self.fact(id).after.iter().copied().collect();
         while let Some(prior) = next.pop() {
             if found.insert(prior) {
-                next.extend(self.signed[prior].after.iter().copied());
+                next.extend(self.fact(prior).after.iter().copied());
             }
         }
         found
     }
 
     /// The held settings no held change replaces, by every change ever signed.
-    fn frontier(&self, server: usize) -> BTreeSet<usize> {
-        let held: BTreeSet<usize> = self.held[server]
-            .iter()
-            .copied()
-            .filter(|id| !self.signed[*id].witness())
+    fn frontier(&self, server: Server) -> BTreeSet<usize> {
+        let held: BTreeSet<usize> = self
+            .held(server)
+            .filter(|(_, f)| !f.witness())
+            .map(|(id, _)| id)
             .collect();
         let replaced: BTreeSet<usize> = held.iter().flat_map(|id| self.ancestors(*id)).collect();
         held.difference(&replaced).copied().collect()
     }
 
-    /// The witnesses the Server holds whose signer it counts as active.
-    fn witnesses(&self, server: usize) -> impl Iterator<Item = &Fact> {
-        self.held[server]
+    fn frontier_picks(&self, server: Server) -> BTreeSet<Option<Pick>> {
+        self.frontier(server)
             .iter()
-            .map(|id| &self.signed[*id])
+            .map(|id| self.fact(*id).pick())
+            .collect()
+    }
+
+    /// The witnesses the Server holds whose signer it counts as active.
+    fn witnesses(&self, server: Server) -> impl Iterator<Item = &Fact> {
+        self.held(server)
+            .map(|(_, f)| f)
             .filter(move |f| f.witness() && !self.removed(server, f.author))
     }
 
-    fn witnessed(&self, server: usize, id: usize) -> bool {
+    fn witnessed(&self, server: Server, id: usize) -> bool {
         self.witnesses(server)
             .any(|w| w.named().is_some_and(|named| named.contains(&id)))
     }
@@ -330,98 +417,151 @@ impl State {
     /// Spec: a held departed author's positive change taken after its Deny is named, at
     /// most through other held changes, by a held change that is not one or by an active
     /// Member's witness.
-    fn vouched_by_spec(&self, server: usize, id: usize) -> bool {
-        self.held[server].iter().any(|root| {
-            let fact = &self.signed[*root];
-            match fact.named() {
-                Some(named) => {
-                    !self.removed(server, fact.author)
-                        && named
-                            .iter()
-                            .any(|n| *n == id || self.ancestors(*n).contains(&id))
-                }
-                None => {
-                    !self.tentative_by_spec(server, *root) && self.ancestors(*root).contains(&id)
-                }
+    fn vouched_by_spec(&self, server: Server, id: usize) -> bool {
+        self.held(server).any(|(root, fact)| match fact.named() {
+            Some(named) => {
+                !self.removed(server, fact.author)
+                    && named
+                        .iter()
+                        .any(|n| *n == id || self.ancestors(*n).contains(&id))
             }
+            None => !self.tentative_by_spec(server, root) && self.ancestors(root).contains(&id),
         })
     }
 
-    fn tentative_by_spec(&self, server: usize, id: usize) -> bool {
-        let fact = &self.signed[id];
+    fn tentative_by_spec(&self, server: Server, id: usize) -> bool {
+        let fact = self.fact(id);
         !fact.witness()
             && !fact.clears()
             && self.removed(server, fact.author)
-            && !self.early[server].contains(&id)
+            && !self.at(server).early.contains(&id)
+    }
+
+    /// The Server takes the Deny at index `k`, and what it held from the target is early.
+    fn learn_deny(&mut self, server: Server, k: usize) {
+        let target = self.withdrawal(k).target;
+        let early: Vec<usize> = self
+            .held(server)
+            .filter(|(_, f)| f.author == target)
+            .map(|(id, _)| id)
+            .collect();
+        let replica = self.at_mut(server);
+        replica.early.extend(early);
+        replica.denies |= 1 << k;
     }
 }
 
 impl Settings {
-    fn active(self, state: &State, server: usize, author: usize) -> bool {
+    fn active(self, state: &State, server: Server, author: Server) -> bool {
         !state.removed(server, author) || self.control == Control::DepartedWidens
     }
 
     /// `LocalMachineRecord::tentative`.
-    fn tentative(self, state: &State, server: usize, fact: &Fact) -> bool {
+    fn tentative(self, state: &State, server: Server, fact: &Fact) -> bool {
         !self.active(state, server, fact.author) && !fact.clears() && !fact.witness()
     }
 
-    /// `Counts::counts`.
-    fn counts(self, state: &State, server: usize, id: usize, fact: &Fact) -> bool {
-        let witnessed = state.held[server].iter().any(|w| {
-            let w = &state.signed[*w];
+    /// An approval from Device 1 at a Server that learned it lost trust.
+    fn untrusted(self, state: &State, server: Server, fact: &Fact) -> bool {
+        self.scenario.approvals() && fact.pick() == Some(Pick::Set(1)) && state.at(server).distrusts
+    }
+
+    /// `Counts::installed`: the record the Server installed.
+    fn installed(self, state: &State, server: Server, id: usize) -> bool {
+        let here = state.at(server).installed;
+        match self.control {
+            Control::InstallForgotten => false,
+            Control::InstallByDevice => {
+                here.is_some_and(|installed| state.fact(installed).value == state.fact(id).value)
+            }
+            Control::InstallShared => state.replicas.iter().any(|r| r.installed == Some(id)),
+            Control::Shipped
+            | Control::NoWait
+            | Control::StaleClear
+            | Control::LatestWins
+            | Control::DepartedWidens
+            | Control::DepartedSilenced
+            | Control::NoWitness
+            | Control::NoReattest
+            | Control::TentativeRoots
+            | Control::NoPrune
+            | Control::RemovedWitnessCounts
+            | Control::NoEarly
+            | Control::FallBack
+            | Control::PlainNext
+            | Control::TrustIgnored
+            | Control::TrustAtAdmission => here == Some(id),
+        }
+    }
+
+    /// `Counts::counts`. A read passes `installed`, as `bucket_approval` does, while a
+    /// write and a withdrawal's witness count with no installation.
+    fn counts(
+        self,
+        state: &State,
+        server: Server,
+        id: usize,
+        fact: &Fact,
+        installed: bool,
+    ) -> bool {
+        let witnessed = state.held(server).any(|(_, w)| {
             (self.control == Control::RemovedWitnessCounts || !state.removed(server, w.author))
                 && w.named().is_some_and(|named| named.contains(&id))
         });
         let standing = fact.clears()
             || !state.removed(server, fact.author)
-            || (self.control != Control::NoEarly && state.early[server].contains(&id))
+            || (self.control != Control::NoEarly && state.at(server).early.contains(&id))
             || witnessed;
         let trusted = self.control == Control::TrustIgnored
-            || !(self.scenario == Scenario::Bucket
-                && fact.pick() == Some(Pick::Set(1))
-                && state.distrusts[server]);
+            || !self.untrusted(state, server, fact)
+            || (installed && self.installed(state, server, id));
         standing && trusted
     }
 
-    fn read(self, state: &State, server: usize) -> Read {
+    fn read(self, state: &State, server: Server) -> Read {
+        if self.control == Control::StaleClear && state.at(server).stale {
+            return Ok(Some(Pick::Clear));
+        }
         let heads = state.heads(server);
-        let pick = |value: Option<&Value>| {
-            value.map(|value| match value {
-                Value::Pick(pick) => *pick,
-                Value::Witness { .. } => unreachable!("a read takes no witness"),
-            })
-        };
-        match self.control {
-            Control::StaleClear if state.stale[server] => Ok(Some(Pick::Clear)),
-            Control::LatestWins => Ok(heads
+        if self.control == Control::LatestWins {
+            return Ok(heads
                 .iter()
                 .max_by_key(|(id, f)| (f.generation, f.author, **id))
-                .and_then(|(_, f)| f.pick())),
-            Control::FallBack => {
-                let counted = settings::heads(
-                    state.held[server]
-                        .iter()
-                        .map(|id| (id, &state.signed[*id]))
-                        .filter(|(id, f)| self.counts(state, server, **id, f)),
-                    |f| !f.witness(),
-                );
-                settings::settled(&counted).map(pick)
-            }
-            _ => settings::counted(&heads, |id, f| self.counts(state, server, *id, f)).map(pick),
+                .and_then(|(_, f)| f.pick()));
         }
+        let read = if self.control == Control::FallBack {
+            let counted = settings::heads(
+                state
+                    .at(server)
+                    .held
+                    .iter()
+                    .map(|id| (id, state.fact(*id)))
+                    .filter(|(id, f)| self.counts(state, server, **id, f, true)),
+                |f| !f.witness(),
+            );
+            settings::settled(&counted)
+        } else {
+            settings::counted(&heads, |id, f| self.counts(state, server, *id, f, true))
+        };
+        // Heads are never witnesses, so every value read is a pick.
+        read.map(|value| {
+            value.and_then(|value| match value {
+                Value::Pick(pick) => Some(*pick),
+                Value::Witness { .. } => None,
+            })
+        })
     }
 
     /// `admit_setting` against `history`, the held changes and those this batch took.
     fn admit(
         self,
         state: &State,
-        server: usize,
+        server: Server,
         history: &BTreeSet<usize>,
         id: usize,
         vouched: bool,
     ) -> Admission {
-        let fact = &state.signed[id];
+        let fact = state.fact(id);
         // A clear is a root, so it vouches for itself here and `departed` never decides it.
         let silenced =
             self.control == Control::DepartedSilenced && state.removed(server, fact.author);
@@ -430,8 +570,7 @@ impl Settings {
         let departed =
             || state.removed(server, fact.author) && self.control != Control::DepartedSilenced;
         let priors = fact.after.iter().map(|prior| {
-            (self.control == Control::NoWait || history.contains(prior))
-                .then(|| &state.signed[*prior])
+            (self.control == Control::NoWait || history.contains(prior)).then(|| state.fact(*prior))
         });
         let admission = settings::admit(fact, active, departed, priors);
         if admission != Admission::Accept {
@@ -439,14 +578,11 @@ impl Settings {
         }
         let valid = match &fact.value {
             Value::Witness { withdrawal, .. } => {
-                state.denies[server] & (1 << withdrawal) != 0
-                    && state.withdrawals[*withdrawal].by == fact.author
+                state.at(server).denies & (1 << withdrawal) != 0
+                    && state.withdrawal(*withdrawal).by == fact.author
             }
-            Value::Pick(pick) => {
-                !(self.control == Control::TrustAtAdmission
-                    && self.scenario == Scenario::Bucket
-                    && *pick == Pick::Set(1)
-                    && state.distrusts[server])
+            Value::Pick(_) => {
+                !(self.control == Control::TrustAtAdmission && self.untrusted(state, server, fact))
             }
         };
         if valid {
@@ -460,14 +596,14 @@ impl Settings {
     fn vouched(
         self,
         state: &State,
-        server: usize,
+        server: Server,
         known: &BTreeSet<usize>,
         candidates: &[usize],
     ) -> BTreeSet<usize> {
         let roots = candidates
             .iter()
             .filter(|id| {
-                let fact = &state.signed[**id];
+                let fact = state.fact(**id);
                 !fact.witness()
                     && (self.control == Control::TentativeRoots
                         || !self.tentative(state, server, fact))
@@ -475,72 +611,60 @@ impl Settings {
             .chain(
                 known
                     .iter()
-                    .map(|id| &state.signed[*id])
+                    .map(|id| state.fact(*id))
                     .filter(|f| self.active(state, server, f.author))
                     .filter_map(Fact::named)
                     .flatten(),
             );
-        settings::vouched(roots, |id| known.contains(id).then(|| &state.signed[*id]))
+        settings::vouched(roots, |id| known.contains(id).then(|| state.fact(*id)))
     }
 
     fn offer(
         self,
         state: &mut State,
-        to: usize,
+        to: Server,
         changes: u8,
         denies: u8,
         distrust: bool,
         reverse: bool,
     ) {
         let before = self.read(state, to);
-        let learned = denies & !state.denies[to];
+        let learned = denies & !state.at(to).denies;
         for k in bits(learned) {
-            let target = state.withdrawals[k].target;
-            let early: Vec<usize> = state.held[to]
-                .iter()
-                .copied()
-                .filter(|id| state.signed[*id].author == target)
-                .collect();
-            state.early[to].extend(early);
+            state.learn_deny(to, k);
         }
-        state.denies[to] |= denies;
-        state.distrusts[to] |= distrust;
+        state.at_mut(to).distrusts |= distrust;
         let mut pending: Vec<usize> = bits(changes).collect();
         if reverse {
             pending.reverse();
         }
-        for id in &pending {
-            if state.held[to].contains(id) {
-                state.stale[to] |=
-                    self.control == Control::StaleClear && state.signed[*id].clears();
-            }
-        }
-        pending.retain(|id| !state.held[to].contains(id));
+        let repeated_clear = pending
+            .iter()
+            .any(|id| state.at(to).held.contains(id) && state.fact(*id).clears());
+        state.at_mut(to).stale |= self.control == Control::StaleClear && repeated_clear;
+        pending.retain(|id| !state.at(to).held.contains(id));
         if pending.is_empty() {
             let witnessed_by_removed = bits(learned).any(|k| {
-                let target = state.withdrawals[k].target;
-                state.held[to]
-                    .iter()
-                    .any(|id| state.signed[*id].witness() && state.signed[*id].author == target)
+                let target = state.withdrawal(k).target;
+                state
+                    .held(to)
+                    .any(|(_, f)| f.witness() && f.author == target)
             });
             state.deny_moved |=
                 learned != 0 && !witnessed_by_removed && self.read(state, to) != before;
             return;
         }
-        let known: BTreeSet<usize> = state.held[to].iter().chain(&pending).copied().collect();
+        let known: BTreeSet<usize> = state.at(to).held.iter().chain(&pending).copied().collect();
         let vouched = self.vouched(state, to, &known, &pending);
-        let mut history = state.held[to].clone();
+        let mut history = state.at(to).held.clone();
         let mut taken = Vec::new();
         loop {
             let mut progressed = false;
             let mut waiting = Vec::new();
             for id in pending {
-                let fact = &state.signed[id];
+                let fact = state.fact(id);
                 match self.admit(state, to, &history, id, vouched.contains(&id)) {
-                    Admission::Wait => {
-                        state.waited[to].insert(id);
-                        waiting.push(id);
-                    }
+                    Admission::Wait => waiting.push(id),
                     Admission::Refuse if fact.witness() => {
                         state.stale_witness |= state.removed(to, fact.author);
                     }
@@ -555,40 +679,43 @@ impl Settings {
                     }
                 }
             }
+            state.at_mut(to).waited.extend(&waiting);
             pending = waiting;
             if !progressed || pending.is_empty() {
                 break;
             }
         }
-        let roots: Vec<usize> = taken.clone();
-        let kept = self.vouched(state, to, &history, &roots);
+        let kept = self.vouched(state, to, &history, &taken);
         let accepted: Vec<usize> = taken
             .iter()
             .copied()
             .filter(|id| {
                 self.control == Control::NoPrune
-                    || !self.tentative(state, to, &state.signed[*id])
+                    || !self.tentative(state, to, state.fact(*id))
                     || kept.contains(id)
             })
             .collect();
         state.pruned |= accepted.len() < taken.len();
         for id in &accepted {
-            let fact = state.signed[*id].clone();
+            let fact = state.fact(*id).clone();
             let gone = state.removed(to, fact.author);
-            state.held[to].insert(*id);
-            state.stale[to] = false;
             state.departed_clear |= gone && fact.clears();
             state.delayed_clear |=
                 fact.clears() && state.signed.iter().any(|later| later.after.contains(id));
-            state.retried |= state.waited[to].contains(id);
-            state.untrusted_taken |= self.scenario == Scenario::Bucket
-                && fact.pick() == Some(Pick::Set(1))
-                && state.distrusts[to];
-            if let Some(named) = fact.named() {
+            state.untrusted_taken |= self.untrusted(state, to, &fact);
+            if let Value::Witness {
+                withdrawal,
+                settings,
+            } = &fact.value
+            {
                 state.batch_witness |= reverse
-                    && learned & (1 << named_withdrawal(&fact)) != 0
-                    && named.iter().any(|n| accepted.contains(n));
+                    && learned & (1 << withdrawal) != 0
+                    && settings.iter().any(|n| accepted.contains(n));
             }
+            let replica = state.at_mut(to);
+            replica.held.insert(*id);
+            replica.stale = false;
+            state.retried |= state.at(to).waited.contains(id);
         }
         for id in &accepted {
             if state.tentative_by_spec(to, *id) {
@@ -601,16 +728,13 @@ impl Settings {
 
     /// What `server` holds and reads once it is offered every fact, as a fresh joiner when
     /// `fresh`.
-    fn delivered(self, state: &State, server: usize, fresh: bool) -> State {
+    fn delivered(self, state: &State, server: Server, fresh: bool) -> State {
         let mut next = state.clone();
         if fresh {
-            next.held[server].clear();
-            next.early[server].clear();
-            next.denies[server] = 0;
-            next.distrusts[server] = false;
+            *next.at_mut(server) = Replica::default();
         }
-        let changes = u8::try_from((1u16 << state.signed.len()) - 1).expect("at most 8 facts");
-        let denies = u8::try_from((1u16 << state.withdrawals.len()) - 1).expect("few Denies");
+        let changes = all(state.signed.len());
+        let denies = all(state.withdrawals.len());
         for _ in 0..3 {
             self.offer(&mut next, server, changes, denies, state.revoked, false);
         }
@@ -633,32 +757,43 @@ impl Settings {
 
     /// A Server offered every approval reads the heads of all of them when they all count.
     fn delivery_settles(self, state: &State) -> bool {
-        (0..self.scenario.servers())
-            .filter(|s| state.live(*s))
-            .all(|server| {
-                let full = self.delivered(state, server, false);
-                let all: BTreeSet<usize> = (0..state.signed.len()).collect();
-                let replaced: BTreeSet<usize> =
-                    all.iter().flat_map(|id| state.ancestors(*id)).collect();
-                let tips: Vec<usize> = all.difference(&replaced).copied().collect();
-                let values: BTreeSet<Option<Pick>> =
-                    tips.iter().map(|id| state.signed[*id].pick()).collect();
-                let counted = tips
-                    .iter()
-                    .all(|id| self.counts(&full, server, *id, &state.signed[*id]));
-                match values.into_iter().collect::<Vec<_>>().as_slice() {
-                    [] => self.read(&full, server) == Ok(None),
-                    [only] if counted => self.read(&full, server) == Ok(*only),
-                    _ => true,
-                }
-            })
+        live(self, state).all(|server| {
+            let full = self.delivered(state, server, false);
+            let all: BTreeSet<usize> = (0..state.signed.len()).collect();
+            let replaced: BTreeSet<usize> =
+                all.iter().flat_map(|id| state.ancestors(*id)).collect();
+            let tips: Vec<usize> = all.difference(&replaced).copied().collect();
+            let values: BTreeSet<Option<Pick>> =
+                tips.iter().map(|id| state.fact(*id).pick()).collect();
+            let counted = tips
+                .iter()
+                .all(|id| self.counts(&full, server, *id, state.fact(*id), true));
+            let mut values = values.into_iter();
+            match (values.next(), values.next()) {
+                (None, _) => self.read(&full, server) == Ok(None),
+                (Some(only), None) if counted => self.read(&full, server) == Ok(only),
+                _ => true,
+            }
+        })
     }
-}
 
-fn named_withdrawal(fact: &Fact) -> usize {
-    match fact.value {
-        Value::Witness { withdrawal, .. } => withdrawal,
-        Value::Pick(_) => unreachable!("only a witness names a withdrawal"),
+    /// `raise_held_bucket`: the Server takes the lone approval it reads as its own.
+    fn install(self, state: &State, server: Server) -> Option<State> {
+        let heads = state.heads(server);
+        let [(id, fact)] = *heads.as_slice() else {
+            return None;
+        };
+        let id = *id;
+        let installed = state.at(server).installed;
+        if installed == Some(id) || !matches!(self.read(state, server), Ok(Some(Pick::Set(_)))) {
+            return None;
+        }
+        let mut next = state.clone();
+        next.untrusted_installed |= self.untrusted(state, server, fact);
+        next.healed |= installed.is_some_and(|old| self.untrusted(state, server, state.fact(old)))
+            && !self.untrusted(state, server, fact);
+        next.at_mut(server).installed = Some(id);
+        Some(next)
     }
 }
 
@@ -679,7 +814,7 @@ impl Model for Settings {
                 }
                 for &pick in scenario.picks() {
                     // A Device that lost trust approves nothing new.
-                    if scenario != Scenario::Bucket || pick != Pick::Set(1) || !state.revoked {
+                    if !scenario.approvals() || pick != Pick::Set(1) || !state.revoked {
                         actions.push(Action::Write(server, pick));
                     }
                 }
@@ -693,17 +828,18 @@ impl Model for Settings {
                 actions.push(Action::Withdraw { by, target });
             }
         }
-        if scenario == Scenario::Bucket && !state.revoked {
+        if scenario.approvals() && !state.revoked {
             actions.push(Action::Revoke);
         }
-        let all = u8::try_from((1u16 << state.signed.len()) - 1).expect("at most 8 facts");
-        let issued = u8::try_from((1u16 << state.withdrawals.len()) - 1).expect("few Denies");
-        for to in 0..scenario.servers() {
-            if !state.live(to) {
-                continue;
-            }
-            let unknown = issued & !state.denies[to];
-            let distrusts: &[bool] = if state.revoked && !state.distrusts[to] {
+        if scenario == Scenario::Installed {
+            actions.extend(scenario.servers().iter().map(|s| Action::Install(*s)));
+        }
+        let changes = all(state.signed.len());
+        let issued = all(state.withdrawals.len());
+        for to in live(*self, state) {
+            let replica = state.at(to);
+            let unknown = issued & !replica.denies;
+            let distrusts: &[bool] = if state.revoked && !replica.distrusts {
                 &[false, true]
             } else {
                 &[false]
@@ -711,7 +847,7 @@ impl Model for Settings {
             for denies in (0..=unknown).filter(|d| d & !unknown == 0) {
                 for &distrust in distrusts {
                     let first = u8::from(denies == 0 && !distrust);
-                    for changes in first..=all {
+                    for changes in first..=changes {
                         let orders: &[bool] = if changes.count_ones() > 1 {
                             &[false, true]
                         } else {
@@ -742,7 +878,7 @@ impl Model for Settings {
                     settings::next(&heads, &value)
                 } else {
                     settings::next_counted(&heads, &value, |id, f| {
-                        self.counts(state, server, *id, f)
+                        self.counts(state, server, *id, f, false)
                     })
                 };
                 let Some((generation, after)) = planned else {
@@ -761,16 +897,17 @@ impl Model for Settings {
                     value,
                 });
                 // write_setting signs only what its own Server admits.
-                if self.admit(&next, server, &state.held[server], id, false) != Admission::Accept {
+                if self.admit(&next, server, &state.at(server).held, id, false) != Admission::Accept
+                {
                     return None;
                 }
-                next.held[server].insert(id);
-                next.stale[server] = false;
+                let replica = next.at_mut(server);
+                replica.held.insert(id);
+                replica.stale = false;
             }
             Action::Withdraw { by, target } => {
                 let before = self.read(state, by);
                 let k = state.withdrawals.len();
-                let issued = u8::try_from((1u16 << k) - 1).expect("few Denies");
                 let current: BTreeSet<usize> = state
                     .heads(by)
                     .into_iter()
@@ -779,22 +916,16 @@ impl Model for Settings {
                             && (f.author == target
                                 || (self.control != Control::NoReattest
                                     && state.removed(by, f.author)))
-                            && self.counts(state, by, **id, f)
+                            && self.counts(state, by, **id, f, false)
                     })
                     .map(|(id, _)| *id)
                     .collect();
                 next.withdrawals.push(Withdrawal {
                     by,
                     target,
-                    informed: state.denies[by] & issued == issued,
+                    informed: state.at(by).denies == all(k),
                 });
-                let early: Vec<usize> = state.held[by]
-                    .iter()
-                    .copied()
-                    .filter(|id| state.signed[*id].author == target)
-                    .collect();
-                next.early[by].extend(early);
-                next.denies[by] |= 1 << k;
+                next.learn_deny(by, k);
                 if !current.is_empty() && self.control != Control::NoWitness {
                     let id = next.signed.len();
                     next.signed.push(Fact {
@@ -806,7 +937,7 @@ impl Model for Settings {
                             settings: current,
                         },
                     });
-                    next.held[by].insert(id);
+                    next.at_mut(by).held.insert(id);
                 }
                 next.withdrawal_moved |= self.read(&next, by) != before;
             }
@@ -818,6 +949,7 @@ impl Model for Settings {
                 distrust,
                 reverse,
             } => self.offer(&mut next, to, changes, denies, distrust, reverse),
+            Action::Install(server) => return self.install(state, server),
         }
         Some(next)
     }
@@ -827,16 +959,18 @@ impl Model for Settings {
             Property::always(
                 "a Server holds every change a held change replaces",
                 |_, state: &State| {
-                    state.held.iter().all(|held| {
-                        held.iter()
-                            .all(|id| state.signed[*id].after.is_subset(held))
+                    state.replicas.iter().all(|replica| {
+                        replica
+                            .held
+                            .iter()
+                            .all(|id| state.fact(*id).after.is_subset(&replica.held))
                     })
                 },
             ),
             Property::always(
                 "a Server reads only changes nothing it holds replaces",
                 |model: &Self, state: &State| {
-                    live(model, state).all(|server| {
+                    live(*model, state).all(|server| {
                         let frontier = state.frontier(server);
                         match model.read(state, server) {
                             Ok(None) => frontier.is_empty(),
@@ -844,7 +978,7 @@ impl Model for Settings {
                                 !frontier.is_empty()
                                     && frontier
                                         .iter()
-                                        .all(|id| state.signed[*id].pick() == Some(pick))
+                                        .all(|id| state.fact(*id).pick() == Some(pick))
                             }
                             Err(settings::Conflict) => true,
                         }
@@ -854,13 +988,8 @@ impl Model for Settings {
             Property::always(
                 "different concurrent heads block until a write names them all",
                 |model: &Self, state: &State| {
-                    live(model, state).all(|server| {
-                        let values: BTreeSet<_> = state
-                            .frontier(server)
-                            .iter()
-                            .map(|id| state.signed[*id].pick())
-                            .collect();
-                        values.len() < 2 || model.read(state, server).is_err()
+                    live(*model, state).all(|server| {
+                        state.frontier_picks(server).len() < 2 || model.read(state, server).is_err()
                     })
                 },
             ),
@@ -875,7 +1004,7 @@ impl Model for Settings {
             Property::always(
                 "no Server reads a departed author's change it took after the Deny unless an active Member witnessed it",
                 |model: &Self, state: &State| {
-                    live(model, state).all(|server| {
+                    live(*model, state).all(|server| {
                         !matches!(model.read(state, server), Ok(Some(_)))
                             || state.heads(server).iter().all(|(id, _)| {
                                 !state.tentative_by_spec(server, **id)
@@ -901,7 +1030,7 @@ impl Model for Settings {
                 |model: &Self, state: &State| model.joiner_agrees(state),
             ),
             Property::sometimes("a change waits for one it replaces", |_, state: &State| {
-                state.waited.iter().any(|waited| !waited.is_empty())
+                state.replicas.iter().any(|r| !r.waited.is_empty())
             }),
             Property::sometimes(
                 "a change that waited is taken on a later offer",
@@ -914,22 +1043,17 @@ impl Model for Settings {
             Property::sometimes(
                 "a held clear defeats an older offer",
                 |model: &Self, state: &State| {
-                    live(model, state).any(|server| {
+                    live(*model, state).any(|server| {
                         model.read(state, server) == Ok(Some(Pick::Clear))
-                            && state.held[server].iter().any(|id| {
-                                state.signed[*id].pick().is_some_and(|p| p != Pick::Clear)
-                            })
+                            && state
+                                .held(server)
+                                .any(|(_, f)| f.pick().is_some_and(|p| p != Pick::Clear))
                     })
                 },
             ),
             Property::sometimes("different heads block", |model: &Self, state: &State| {
-                live(model, state).any(|server| {
-                    let values: BTreeSet<_> = state
-                        .frontier(server)
-                        .iter()
-                        .map(|id| state.signed[*id].pick())
-                        .collect();
-                    values.len() > 1 && model.read(state, server).is_err()
+                live(*model, state).any(|server| {
+                    state.frontier_picks(server).len() > 1 && model.read(state, server).is_err()
                 })
             }),
         ];
@@ -937,12 +1061,11 @@ impl Model for Settings {
             properties.push(Property::sometimes(
                 "a write naming different heads settles them",
                 |model: &Self, state: &State| {
-                    live(model, state).any(|server| {
+                    live(*model, state).any(|server| {
                         model.read(state, server).is_ok()
-                            && state.held[server].iter().any(|id| {
-                                let after = &state.signed[*id].after;
+                            && state.held(server).any(|(_, f)| {
                                 let values: BTreeSet<_> =
-                                    after.iter().map(|p| state.signed[*p].pick()).collect();
+                                    f.after.iter().map(|p| state.fact(*p).pick()).collect();
                                 values.len() > 1
                             })
                     })
@@ -953,7 +1076,7 @@ impl Model for Settings {
             Property::sometimes(
                 "a departed author's held setting still reads",
                 |model: &Self, state: &State| {
-                    live(model, state).any(|server| {
+                    live(*model, state).any(|server| {
                         matches!(model.read(state, server), Ok(Some(Pick::Set(_))))
                             && state
                                 .heads(server)
@@ -973,7 +1096,7 @@ impl Model for Settings {
             Property::sometimes(
                 "a Server reads a departed author's change it took after the Deny through a witness",
                 |model: &Self, state: &State| {
-                    live(model, state).any(|server| {
+                    live(*model, state).any(|server| {
                         matches!(model.read(state, server), Ok(Some(Pick::Set(_))))
                             && state
                                 .heads(server)
@@ -997,7 +1120,7 @@ impl Model for Settings {
             Property::sometimes(
                 "a departed author's clear replaces a witnessed change",
                 |model: &Self, state: &State| {
-                    live(model, state).any(|server| {
+                    live(*model, state).any(|server| {
                         model.read(state, server) == Ok(Some(Pick::Clear))
                             && state.heads(server).iter().all(|(id, f)| {
                                 state.removed(server, f.author)
@@ -1014,27 +1137,28 @@ impl Model for Settings {
             Property::sometimes(
                 "a head that no longer counts blocks its Server's read",
                 |model: &Self, state: &State| {
-                    live(model, state).any(|server| {
-                        let values: BTreeSet<_> = state
-                            .frontier(server)
-                            .iter()
-                            .map(|id| state.signed[*id].pick())
-                            .collect();
-                        values.len() == 1 && model.read(state, server).is_err()
+                    live(*model, state).any(|server| {
+                        state.frontier_picks(server).len() == 1
+                            && model.read(state, server).is_err()
                     })
                 },
             ),
             Property::sometimes(
                 "a Server reads a change through a second withdrawer's witness",
                 |model: &Self, state: &State| {
-                    live(model, state).any(|server| {
+                    live(*model, state).any(|server| {
                         matches!(model.read(state, server), Ok(Some(Pick::Set(_))))
                             && state.heads(server).iter().all(|(id, f)| {
                                 state.tentative_by_spec(server, **id)
-                                    && state.witnesses(server).any(|w| {
-                                        w.named().is_some_and(|n| n.contains(*id))
-                                            && state.withdrawals[named_withdrawal(w)].target
-                                                != f.author
+                                    && state.witnesses(server).any(|w| match &w.value {
+                                        Value::Witness {
+                                            withdrawal,
+                                            settings,
+                                        } => {
+                                            settings.contains(*id)
+                                                && state.withdrawal(*withdrawal).target != f.author
+                                        }
+                                        Value::Pick(_) => false,
                                     })
                             })
                     })
@@ -1051,11 +1175,16 @@ impl Model for Settings {
         ];
         let bucket = [
             Property::always(
-                "no Server reads an approval from a Device it no longer trusts",
+                "a Server reads an approval from a Device it no longer trusts only as the record it installed",
                 |model: &Self, state: &State| {
-                    live(model, state).all(|server| {
-                        !state.distrusts[server]
+                    live(*model, state).all(|server| {
+                        let replica = state.at(server);
+                        !replica.distrusts
                             || model.read(state, server) != Ok(Some(Pick::Set(1)))
+                            || state
+                                .heads(server)
+                                .iter()
+                                .all(|(id, _)| replica.installed == Some(**id))
                     })
                 },
             ),
@@ -1066,25 +1195,25 @@ impl Model for Settings {
             Property::sometimes(
                 "a writer reads a conflict once its approving Device leaves",
                 |model: &Self, state: &State| {
-                    [A, B].into_iter().any(|server| {
-                        state.distrusts[server]
+                    model.scenario.writers().iter().any(|&server| {
+                        state.at(server).distrusts
                             && model.read(state, server).is_err()
-                            && state.heads(server).iter().any(|(id, f)| {
-                                f.author == server
-                                    && state.signed[**id].pick() == Some(Pick::Set(1))
-                            })
+                            && state
+                                .heads(server)
+                                .iter()
+                                .any(|(_, f)| f.author == server && f.pick() == Some(Pick::Set(1)))
                     })
                 },
             ),
             Property::sometimes(
                 "a trusted approval replaces one whose Device left",
                 |model: &Self, state: &State| {
-                    live(model, state).any(|server| {
-                        state.distrusts[server]
+                    live(*model, state).any(|server| {
+                        state.at(server).distrusts
                             && model.read(state, server) == Ok(Some(Pick::Set(2)))
-                            && state.held[server]
-                                .iter()
-                                .any(|id| state.signed[*id].pick() == Some(Pick::Set(1)))
+                            && state
+                                .held(server)
+                                .any(|(_, f)| f.pick() == Some(Pick::Set(1)))
                     })
                 },
             ),
@@ -1093,41 +1222,93 @@ impl Model for Settings {
                 |_, state: &State| state.untrusted_taken,
             ),
         ];
+        let installs = [
+            Property::always(
+                "a Server reads the record it installed while that is its only head",
+                |model: &Self, state: &State| {
+                    live(*model, state).all(|server| {
+                        match (state.heads(server).as_slice(), state.at(server).installed) {
+                            ([(id, f)], Some(installed)) if **id == installed => {
+                                model.read(state, server) == Ok(f.pick())
+                            }
+                            _ => true,
+                        }
+                    })
+                },
+            ),
+            Property::always(
+                "a Server installs an approval only while its Device is trusted",
+                |_, state: &State| !state.untrusted_installed,
+            ),
+            Property::sometimes(
+                "an installed approval still reads after its Device leaves",
+                |model: &Self, state: &State| {
+                    live(*model, state).any(|server| {
+                        state.at(server).distrusts
+                            && model.read(state, server) == Ok(Some(Pick::Set(1)))
+                    })
+                },
+            ),
+            Property::sometimes(
+                "a later approval from a Device that left blocks a Server that installed an earlier one",
+                |model: &Self, state: &State| {
+                    live(*model, state).any(|server| {
+                        let replica = state.at(server);
+                        let heads = state.heads(server);
+                        replica.distrusts
+                            && model.read(state, server).is_err()
+                            && replica
+                                .installed
+                                .is_some_and(|i| state.fact(i).pick() == Some(Pick::Set(1)))
+                            && matches!(heads.as_slice(), [(id, f)]
+                                if Some(**id) != replica.installed
+                                    && f.pick() == Some(Pick::Set(1)))
+                    })
+                },
+            ),
+            Property::sometimes(
+                "a Server installs a trusted approval over one whose Device left",
+                |_, state: &State| state.healed,
+            ),
+        ];
         match self.scenario {
             Scenario::Original => properties.extend(withdrawals),
             Scenario::TwoRemovals => properties.extend(withdrawals.into_iter().chain(two_removals)),
             Scenario::Bucket => properties.extend(bucket),
+            Scenario::Installed => properties.extend(bucket.into_iter().chain(installs)),
         }
         properties
     }
 }
 
-fn live<'a>(model: &Settings, state: &'a State) -> impl Iterator<Item = usize> + use<'a> {
-    (0..model.scenario.servers()).filter(|s| state.live(*s))
+fn live(model: Settings, state: &State) -> impl Iterator<Item = Server> + use<'_> {
+    model
+        .scenario
+        .servers()
+        .iter()
+        .copied()
+        .filter(|s| state.live(*s))
 }
 
 impl Narrated for Settings {
     fn story(&self, path: &[(State, Option<Action>)]) -> String {
         path.windows(2)
             .filter_map(|step| {
-                let [(_, Some(action)), (after, _)] = step else {
+                let [(before, Some(action)), (after, _)] = step else {
                     return None;
                 };
-                let reads: Vec<String> = live(self, after)
-                    .map(|s| format!("{} {:?}", NAMES[s], self.read(after, s)))
+                let reads: Vec<String> = live(*self, after)
+                    .map(|s| format!("{s:?} {:?}", self.read(after, s)))
                     .collect();
                 let what = match *action {
                     Action::Write(server, pick) => match after.signed.last() {
-                        Some(fact) if fact.author == server && fact.value == Value::Pick(pick) => {
-                            format!(
-                                "{} writes #{} {pick:?} gen {} after {:?}",
-                                NAMES[server],
-                                after.signed.len() - 1,
-                                fact.generation,
-                                fact.after
-                            )
-                        }
-                        _ => format!("{} writes {pick:?}, which changes nothing", NAMES[server]),
+                        Some(fact) if after.signed.len() > before.signed.len() => format!(
+                            "{server:?} writes #{} {pick:?} gen {} after {:?}",
+                            after.signed.len() - 1,
+                            fact.generation,
+                            fact.after
+                        ),
+                        _ => format!("{server:?} writes {pick:?}, which changes nothing"),
                     },
                     Action::Withdraw { by, target } => {
                         let witness = after
@@ -1142,7 +1323,7 @@ impl Narrated for Settings {
                                 )
                             })
                             .unwrap_or_default();
-                        format!("{} withdraws {}{witness}", NAMES[by], NAMES[target])
+                        format!("{by:?} withdraws {target:?}{witness}")
                     }
                     Action::Revoke => "Device 1 loses trust".to_owned(),
                     Action::Offer {
@@ -1156,9 +1337,8 @@ impl Narrated for Settings {
                         if reverse {
                             ids.reverse();
                         }
-                        let denied: Vec<&str> = bits(denies)
-                            .map(|k| NAMES[after.withdrawals[k].target])
-                            .collect();
+                        let denied: Vec<Server> =
+                            bits(denies).map(|k| after.withdrawal(k).target).collect();
                         let with = if denied.is_empty() {
                             String::new()
                         } else {
@@ -1166,9 +1346,12 @@ impl Narrated for Settings {
                         };
                         let trust = if distrust { " and Device 1's loss" } else { "" };
                         format!(
-                            "{} is offered {ids:?}{with}{trust}, holds {:?}",
-                            NAMES[to], after.held[to]
+                            "{to:?} is offered {ids:?}{with}{trust}, holds {:?}",
+                            after.at(to).held
                         )
+                    }
+                    Action::Install(server) => {
+                        format!("{server:?} installs {:?}", after.at(server).installed)
                     }
                 };
                 Some(format!("{what}; reads {}", reads.join(", ")))
@@ -1221,6 +1404,11 @@ mod tests {
         assert_holds(scenario(Scenario::Bucket, Control::Shipped));
     }
 
+    #[test]
+    fn an_installed_approval_alone_outlives_its_device() {
+        assert_holds(scenario(Scenario::Installed, Control::Shipped));
+    }
+
     fn control(control: Control) -> Settings {
         scenario(Scenario::Original, control)
     }
@@ -1252,14 +1440,14 @@ mod tests {
             "a Server reads only changes nothing it holds replaces",
             |path| {
                 let state = last(path);
-                (0..3).any(|server| {
-                    let held = &state.held[server];
-                    state.stale[server]
+                state.replicas.iter().any(|replica| {
+                    let held = &replica.held;
+                    replica.stale
                         && held.iter().any(|id| {
-                            state.signed[*id].clears()
+                            state.fact(*id).clears()
                                 && held
                                     .iter()
-                                    .any(|later| state.signed[*later].after.contains(id))
+                                    .any(|later| state.fact(*later).after.contains(id))
                         })
                 })
             },
@@ -1358,7 +1546,7 @@ mod tests {
     fn an_approval_read_without_its_device_trust_is_caught() {
         breaks(
             scenario(Scenario::Bucket, Control::TrustIgnored),
-            "no Server reads an approval from a Device it no longer trusts",
+            "a Server reads an approval from a Device it no longer trusts only as the record it installed",
         );
     }
 
@@ -1367,6 +1555,30 @@ mod tests {
         breaks(
             scenario(Scenario::Bucket, Control::TrustAtAdmission),
             "a Server offered every approval reads their heads when they all count",
+        );
+    }
+
+    #[test]
+    fn an_installed_approval_that_stops_counting_strands_its_server() {
+        breaks(
+            scenario(Scenario::Installed, Control::InstallForgotten),
+            "a Server reads the record it installed while that is its only head",
+        );
+    }
+
+    #[test]
+    fn an_installation_that_stands_for_its_device_reads_a_later_approval() {
+        breaks(
+            scenario(Scenario::Installed, Control::InstallByDevice),
+            "a Server reads an approval from a Device it no longer trusts only as the record it installed",
+        );
+    }
+
+    #[test]
+    fn an_installation_shared_across_servers_is_taken_without_trust() {
+        breaks(
+            scenario(Scenario::Installed, Control::InstallShared),
+            "a Server installs an approval only while its Device is trusted",
         );
     }
 }
