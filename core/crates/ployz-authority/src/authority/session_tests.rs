@@ -454,6 +454,7 @@ fn what_a_session_signed_stands_after_it_only_by_a_witness_of_that_body() {
             &key,
             at(when),
         )
+        .map(Box::new)
     };
     let covers = |statement: &Signed<RemovalApproval>, clock: SessionClock| {
         let trusted = trusting(&[&passkey]).with_session_clock(clock);

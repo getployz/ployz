@@ -291,7 +291,9 @@ impl Fixture {
         (target, place, proof): (Subject, Place, Option<Issued>),
         trusts_issuer: bool,
     ) -> bool {
-        let proof = proof.and_then(|issued| self.proofs.get(&issued).copied());
+        let proof = proof
+            .and_then(|issued| self.proofs.get(&issued).copied())
+            .map(Box::new);
         let mut bundle = self.bundle.clone();
         let mut step = self.step.clone();
         step.body = target.body().into();

@@ -897,6 +897,7 @@ mod session_parent {
                 &key,
                 Timestamp::from_millis(admitted_at).unwrap(),
             )
+            .map(Box::new)
         });
         asked.against.receipts = Some(crate::authority::ReceiptTrust {
             installation,
@@ -974,7 +975,8 @@ mod session_parent {
             &issuer,
             &key,
             plan.issued_at.plus(60_000),
-        );
+        )
+        .map(Box::new);
         let witnessed = Signed::proposed(&rule, bundle).unwrap();
         let opens = |step: &Signed<AutoDeployRule>, now: u64| {
             let trusted = trusting(&passkey).with_session_clock(SessionClock {

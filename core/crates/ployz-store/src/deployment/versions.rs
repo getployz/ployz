@@ -333,7 +333,7 @@ pub(crate) fn keep_admitted(
     };
     for statement in admitted {
         let (Some(admission), Some(_), Ok(body)) = (
-            statement.admission,
+            statement.admission.clone(),
             ployz_core::authority::SessionAdmission::of(statement),
             statement.open(),
         ) else {
@@ -500,8 +500,8 @@ fn merged(statements: Vec<Signed<ServiceVersion>>) -> Vec<Signed<ServiceVersion>
     for statement in statements {
         match kept.iter_mut().find(|held| bare(held) == bare(&statement)) {
             Some(held) => {
-                held.witness = held.witness.or(statement.witness);
-                held.admission = held.admission.or(statement.admission);
+                held.witness = held.witness.take().or(statement.witness);
+                held.admission = held.admission.take().or(statement.admission);
             }
             None => kept.push(statement),
         }

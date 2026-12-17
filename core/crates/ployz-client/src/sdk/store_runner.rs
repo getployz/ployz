@@ -541,7 +541,7 @@ impl Run {
         let mut admitted = Vec::new();
         for (version, held) in asked.into_iter().zip(answer.admitted) {
             if let Some(held) = held {
-                version.admission = Some(held.receipt);
+                version.admission = Some(Box::new(held.receipt));
                 admitted.push(version.clone());
             }
         }

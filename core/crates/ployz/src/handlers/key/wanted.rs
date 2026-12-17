@@ -351,7 +351,11 @@ fn root_volume(
             let mut answer = admitted(asked);
             // A receipt the version already carries stands when the entry holds none.
             if statement.admission.is_none() {
-                statement.admission = answer.admitted.pop().flatten().map(|held| held.receipt);
+                statement.admission = answer
+                    .admitted
+                    .pop()
+                    .flatten()
+                    .map(|held| Box::new(held.receipt));
             }
             answer.trust
         }

@@ -198,9 +198,9 @@ fn a_birth_cloud_relays_as_new_reads_as_the_data_it_names() {
     retargeted.first_on = Some(MachineId::parse("1".repeat(32)).unwrap());
     let mut unrestored = VolumeBirth {
         restored: true,
-        ..saved.clone()
+        ..saved
     };
-    let restored = vec![files(Some(&unrestored))];
+    let restored = [files(Some(&unrestored))];
     unrestored.restored = false;
     for (changed, base) in [(&retargeted, &target[0]), (&unrestored, &restored[0])] {
         assert!(matches!(
@@ -1170,7 +1170,8 @@ mod session_parent {
             &issuer,
             &key,
             at(admitted),
-        );
+        )
+        .map(Box::new);
         carried
     }
 

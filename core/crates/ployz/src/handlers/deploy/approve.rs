@@ -2025,7 +2025,7 @@ fn bases(
                                 SessionAdmission::of(&statement).and_then(|asked| {
                                     (evidence.admitted.iter())
                                         .find(|(admission, _)| *admission == asked)
-                                        .map(|(_, receipt)| *receipt)
+                                        .map(|(_, receipt)| Box::new(*receipt))
                                 });
                         }
                         Approved::verify(

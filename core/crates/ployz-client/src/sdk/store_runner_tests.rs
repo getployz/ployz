@@ -3089,7 +3089,7 @@ async fn a_run_presents_the_admission_receipt_it_recovers_and_keeps_it() {
     let receipt = ReceiptProof::from_bytes([7; 96]);
     let admitted = |statement: &Signed<ServiceVersion>| {
         let mut statement = statement.clone();
-        statement.admission = Some(receipt);
+        statement.admission = Some(Box::new(receipt));
         statement
     };
 

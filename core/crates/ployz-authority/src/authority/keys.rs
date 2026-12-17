@@ -266,11 +266,11 @@ pub struct Signed<T> {
     /// statement or, on a bundle, the bundle. Nobody signs it into the body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub witness: Option<ReceiptProof>,
+    pub witness: Option<Box<ReceiptProof>>,
     /// A Server's receipt that it admitted this exact version while its session was live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub admission: Option<ReceiptProof>,
+    pub admission: Option<Box<ReceiptProof>>,
     #[serde(skip)]
     #[ts(skip)]
     statement: PhantomData<T>,
@@ -364,11 +364,13 @@ impl<T: Statement> Signed<T> {
     #[must_use]
     pub fn evidence(&self) -> Option<Evidence> {
         match T::RECEIPT {
-            ReceiptPurpose::Witness => self.witness.map(Evidence::Witness),
-            ReceiptPurpose::Admission => self.admission.map(|proof| Evidence::Admission {
-                proof,
-                version: VersionBodyDigest::of_body(&self.body),
-            }),
+            ReceiptPurpose::Witness => self.witness.as_deref().copied().map(Evidence::Witness),
+            ReceiptPurpose::Admission => {
+                self.admission.as_deref().map(|&proof| Evidence::Admission {
+                    proof,
+                    version: VersionBodyDigest::of_body(&self.body),
+                })
+            }
         }
     }
 

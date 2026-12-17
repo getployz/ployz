@@ -272,7 +272,8 @@ fn a_lapsed_session_stands_only_by_a_receipt_for_that_exact_statement() {
         &issuer,
         &signer,
         at(LIVE),
-    );
+    )
+    .map(Box::new);
     let roster = Some(trust(vec![issuer.clone()]));
 
     assert_eq!(opens(&direct, &trusted(&passkey, LIVE, None)), Ok(()));
@@ -296,7 +297,7 @@ fn a_lapsed_session_stands_only_by_a_receipt_for_that_exact_statement() {
         Err(AuthorityRefusal::Expired)
     );
     let mut swapped = direct.clone();
-    swapped.witness = admitted.admission;
+    swapped.witness = admitted.admission.clone();
     assert_eq!(
         opens(&swapped, &trusted(&passkey, LATE, roster.clone())),
         Err(AuthorityRefusal::Expired),
@@ -309,7 +310,8 @@ fn a_lapsed_session_stands_only_by_a_receipt_for_that_exact_statement() {
         &issuer,
         &signer,
         at(LIVE),
-    );
+    )
+    .map(Box::new);
     assert_eq!(
         opens(&witnessed, &trusted(&passkey, LATE, roster.clone())),
         Err(AuthorityRefusal::Expired),
@@ -322,7 +324,8 @@ fn a_lapsed_session_stands_only_by_a_receipt_for_that_exact_statement() {
         &issuer,
         &signer,
         at(LATE),
-    );
+    )
+    .map(Box::new);
     assert_eq!(
         opens(&backdated, &trusted(&passkey, LATE, roster.clone())),
         Err(AuthorityRefusal::Expired),
@@ -366,7 +369,8 @@ fn a_bundle_witness_or_a_sibling_admission_admits_no_other_version() {
         &issuer,
         &signer,
         at(LIVE),
-    );
+    )
+    .map(Box::new);
     let mut web_under_witness = web.clone();
     web_under_witness.proposal = Some(Box::new(signed_bundle));
     assert_eq!(
@@ -383,10 +387,10 @@ fn a_bundle_witness_or_a_sibling_admission_admits_no_other_version() {
         at(LIVE),
     );
     let mut web_admitted = web;
-    web_admitted.admission = receipt;
+    web_admitted.admission = receipt.map(Box::new);
     assert_eq!(opens(&web_admitted, &late), Ok(()));
     let mut db_borrowing = db;
-    db_borrowing.admission = receipt;
+    db_borrowing.admission = receipt.map(Box::new);
     assert_eq!(
         opens(&db_borrowing, &late),
         Err(AuthorityRefusal::Expired),

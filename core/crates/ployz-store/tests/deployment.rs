@@ -11303,7 +11303,7 @@ fn a_runner_keeps_the_admission_a_server_issued_for_the_version_it_runs() {
     let other = in_session(posted(&store, &who, "web", P2));
     let with = |statement: &ployz_core::authority::Signed<_>, n| {
         let mut statement = statement.clone();
-        statement.admission = Some(receipt(n));
+        statement.admission = Some(Box::new(receipt(n)));
         statement
     };
     // `other` is held too, from a Deployment the next one replaces before it runs.

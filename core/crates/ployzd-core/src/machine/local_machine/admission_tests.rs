@@ -1387,7 +1387,7 @@ async fn a_live_admission_keeps_a_receipt_and_never_reopens_an_ended_session() {
         Err(Error::DeployRefused(AuthorityRefusal::SessionEnded))
     ));
     let mut carried = version.clone();
-    carried.admission = Some(admitted.receipt);
+    carried.admission = Some(Box::new(admitted.receipt));
     assert!(
         admit(std::slice::from_ref(&carried))
             .await
@@ -1428,7 +1428,7 @@ async fn a_session_version_stands_after_its_session_only_by_its_own_trusted_rece
     };
     assert!(expired(admit(version.clone()).await), "omitted");
     let mut carried = version.clone();
-    carried.admission = Some(admitted.receipt);
+    carried.admission = Some(Box::new(admitted.receipt));
     assert!(admit(carried.clone()).await.unwrap(), "its own receipt");
     assert_eq!(
         admission_receipt(&operator, &version).await.admitted,
@@ -1436,15 +1436,17 @@ async fn a_session_version_stands_after_its_session_only_by_its_own_trusted_rece
         "a replay leaves the first receipt as it was"
     );
     let mut swapped = version.clone();
-    swapped.witness = Some(admitted.receipt);
+    swapped.witness = Some(Box::new(admitted.receipt));
     assert!(expired(admit(swapped).await), "under the witness purpose");
     let mut borrowed = sibling.clone();
-    borrowed.admission = Some(admitted.receipt);
+    borrowed.admission = Some(Box::new(admitted.receipt));
     assert!(expired(admit(borrowed).await), "on a sibling version");
     let mut altered = version.clone();
     let mut bytes = *admitted.receipt.as_bytes();
     bytes[40] ^= 1;
-    altered.admission = Some(ployz_core::authority::ReceiptProof::from_bytes(bytes));
+    altered.admission = Some(Box::new(ployz_core::authority::ReceiptProof::from_bytes(
+        bytes,
+    )));
     assert!(expired(admit(altered).await), "altered");
 
     let stranger = ployz_core::authority::Signer::from_seed(&[77; 32]);
@@ -1466,7 +1468,8 @@ async fn a_session_version_stands_after_its_session_only_by_its_own_trusted_rece
         &member,
         &stranger,
         admitted.at,
-    );
+    )
+    .map(Box::new);
     assert!(forged.admission.is_some());
     assert!(
         expired(admit(forged).await),
