@@ -116,7 +116,10 @@ async fn apply_https(
 }
 
 async fn get(host: &str, path: &str) -> (StatusCode, HeaderMap, String) {
-    let response = ployz_core::http_client()
+    let response = ployz_core::http_client_builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
         .get(format!("http://127.0.0.1:80{path}"))
         .header("Host", host)
         .send()
