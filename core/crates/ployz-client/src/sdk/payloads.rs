@@ -153,12 +153,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::SessionAdmitted>();
     declarations.add::<ployz_core::SessionSigned>();
     declarations.add::<ployz_core::SessionWitnessed>();
-    declarations.add::<ployz_core::authority::ConfirmationStep>();
-    declarations.add::<ployz_core::authority::ConfirmationTerms>();
-    declarations.add::<ployz_core::authority::ConfirmationDraft>();
     declarations.add::<ployz_core::authority::SkippedHolder>();
-    declarations.add::<ployz_core::authority::ConfirmedVolume>();
-    declarations.add::<ployz_core::authority::ConfirmedMirror>();
     declarations.add::<ployz_core::authority::RetireStep>();
     declarations.add::<ployz_core::authority::RetireTerms>();
     declarations.add::<ployz_core::authority::RetireDraft>();

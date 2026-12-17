@@ -54,10 +54,7 @@ pub use birth::{
 pub use bucket::{
     BucketApproval, BucketFacts, BucketRecord, InstalledBucket, VerifiedBucket, bucket_challenge,
 };
-pub use confirmation::{
-    ConfirmationDraft, ConfirmationFacts, ConfirmationStep, ConfirmationTerms,
-    ConfirmationVerified, ConfirmationWindow, ConfirmedMirror, ConfirmedVolume, SkippedHolder,
-};
+pub use confirmation::{ConfirmationStep, ConfirmedMirror, ConfirmedVolume, SkippedHolder};
 pub use copy::{CopyDraft, CopyFacts, CopyStep, CopyTerms, CopyVerified, CopyWindow};
 pub use deploy::{ApprovedChange, PayloadDigest};
 pub use join::{JoinApproval, Member, PasskeyJoinDraft};
