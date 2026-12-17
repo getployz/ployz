@@ -23,15 +23,12 @@ impl LocalMachine {
         .await
     }
 
-    pub(crate) async fn set_cluster_name(&self, name: ClusterName) -> Result<bool, Error> {
+    pub async fn set_cluster_name(&self, name: ClusterName) -> Result<bool, Error> {
         self.write_setting(Value::Name(name)).await
     }
 
     /// `None` clears the declaration.
-    pub(crate) async fn set_cluster_doors(
-        &self,
-        doors: Option<IngressDoors>,
-    ) -> Result<bool, Error> {
+    pub async fn set_cluster_doors(&self, doors: Option<IngressDoors>) -> Result<bool, Error> {
         if doors.as_ref().is_some_and(|doors| !doors.is_known()) {
             return Err(Error::Unavailable(
                 "This release doesn't know every Door in the change.",

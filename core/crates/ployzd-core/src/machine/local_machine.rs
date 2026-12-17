@@ -301,6 +301,8 @@ pub enum Error {
     PrivateAccessRouterSpec,
     #[error(transparent)]
     Backup(#[from] BackupError),
+    #[error(transparent)]
+    SettingConflict(#[from] super::SettingConflict),
     #[error("Private Access needs a Tailscale auth key.")]
     PrivateAccessKeyMissing,
     #[error(transparent)]
@@ -540,13 +542,21 @@ impl LocalMachine {
         self.containers.as_ref().ok_or(Error::DockerUnavailable)
     }
 
-    /// Restore the previously approved local Private Access router.
+    /// Restore previously approved local Private Access and ingress placements.
     pub async fn restore_held_at_boot(&self) {
         if let Err(error) = self.restore_private_access().await {
             tracing::warn!(
                 error = %ployz_core::error_chain::inline(&error),
                 "could not place the Private Access router this Machine held again; it stays as it is until the next `ployz private-access on`"
             );
+        }
+        let unplaced = match self.restore_doors().await {
+            Ok(Some(set)) => set.failure.map(|failure| failure.error.message),
+            Ok(None) => None,
+            Err(error) => Some(ployz_core::error_chain::inline(&error)),
+        };
+        if let Some(error) = unplaced {
+            tracing::warn!(%error, "could not restore the Ingress Doors this Machine held");
         }
     }
 

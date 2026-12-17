@@ -108,7 +108,7 @@ pub(crate) struct CertificatePolicy {
 
 #[derive(Debug, thiserror::Error, Eq, PartialEq)]
 #[error("Servers hold conflicting changes to the Cluster's {0}. Set it again to settle them.")]
-pub(crate) struct SettingConflict(pub &'static str);
+pub struct SettingConflict(pub &'static str);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::machine) enum Admission {
@@ -323,7 +323,8 @@ impl LocalMachineRecord {
 
     /// The latest logical revision wins, then the higher author ID. A display
     /// value only, never authority.
-    pub(crate) fn cluster_name(&self) -> Option<ClusterName> {
+    #[must_use]
+    pub fn cluster_name(&self) -> Option<ClusterName> {
         let (_, latest) =
             heads(&self.history, Subject::Name)
                 .into_iter()
