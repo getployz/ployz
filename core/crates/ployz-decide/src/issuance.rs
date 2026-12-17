@@ -13,7 +13,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use ployz_core::{CertificateHost, CertificatePolicy, IngressHost, MachineId, issuance_backoff};
+use ployz_core::{
+    CertificateFailureKind, CertificateHost, CertificatePolicy, IngressHost, IssuanceFailure,
+    MachineId, issuance_backoff,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -100,9 +103,12 @@ pub struct Attempts {
     first_wanted: Option<u64>,
     /// The latest order starts, at most [`ATTEMPT_BUDGET`].
     starts: Vec<u64>,
-    /// Failures since the last success.
+    /// Failures since the last success, refusals before an order included.
     failures: u32,
     last_failure: Option<u64>,
+    /// The last of those failures, as [`CertificateFailureKind`] spells it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failure: Option<String>,
 }
 
 /// How an order that [`begin`] started ended.
@@ -112,7 +118,8 @@ pub enum Outcome {
     /// No longer owed part way: it counts toward the budget only, and a later need starts the
     /// rank delay again.
     Abandoned,
-    Failed,
+    /// The order failed, or the probe refused it before it started, which costs no start.
+    Failed(IssuanceFailure),
 }
 
 impl Attempts {
@@ -136,17 +143,27 @@ impl Attempts {
         self.last_failure.map(time)
     }
 
+    /// What the last failure since the last success was.
+    #[must_use]
+    pub fn failure(&self) -> Option<IssuanceFailure> {
+        self.failure
+            .as_deref()
+            .and_then(|kind| CertificateFailureKind::from(kind).issuance_failure())
+    }
+
     pub fn settle(&mut self, outcome: Outcome, now: SystemTime) {
         match outcome {
             Outcome::Adopted => {
                 self.failures = 0;
                 self.last_failure = None;
+                self.failure = None;
                 self.first_wanted = None;
             }
             Outcome::Abandoned => self.unwanted(),
-            Outcome::Failed => {
+            Outcome::Failed(failure) => {
                 self.failures = self.failures.saturating_add(1);
                 self.last_failure = Some(seconds(now));
+                self.failure = Some(CertificateFailureKind::from(failure).as_str().to_owned());
             }
         }
     }

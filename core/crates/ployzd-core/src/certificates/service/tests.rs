@@ -2,15 +2,17 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use chrono::{DateTime, SecondsFormat, Utc};
 use iroh::{Endpoint, endpoint::presets, protocol::Router};
 use ployz_core::{
-    CertificateAvailability, CertificateHost, CertificateMaterialChange, IngressHost, Machine,
-    MachineId, PublishCertificateMaterialRequest,
+    CertificateAvailability, CertificateBackoff, CertificateFailureKind, CertificateHost,
+    CertificateMaterialChange, CertificatePolicy, IngressHost, Machine, MachineId,
+    PublishCertificateMaterialRequest, issuance_backoff,
 };
-use ployz_decide::certificate_transfer::Policy;
+use ployz_decide::{certificate_transfer::Policy, issuance::ATTEMPT_WINDOW};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, ExtendedKeyUsagePurpose, IsCa, Issuer,
     KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256,
@@ -1107,6 +1109,70 @@ async fn an_order_that_fails_before_the_authority_waits_before_the_next() {
         next > chrono::Utc::now() && backoff.failures == 1,
         "the next order waits: {backoff:?}"
     );
+    lab.shutdown.cancel();
+}
+
+/// The issuer's record is the only retry schedule. A Server started again reports the backoff
+/// a refused probe left and the budget three starts spent, each with the time the next order
+/// is due.
+#[tokio::test]
+async fn a_restart_reports_the_wait_the_attempt_record_holds() {
+    let ca = ca();
+    let mut lab = Lab::new(&ca).await;
+    let records = lab.data.join("acme").join("attempts");
+    std::fs::create_dir_all(&records).unwrap();
+    let policy = CertificatePolicy::built_in(None);
+    let at = |seconds: u64| {
+        DateTime::<Utc>::from(UNIX_EPOCH + Duration::from_secs(seconds))
+            .to_rfc3339_opts(SecondsFormat::Secs, true)
+    };
+    let now = secs();
+    let refused = issuance_backoff(2, policy.backoff_base(), policy.backoff_cap()).as_secs();
+    let cases = [
+        (
+            "a refused probe's backoff",
+            serde_json::json!({
+                "first_wanted": now - 600, "starts": [], "failures": 2,
+                "last_failure": now - 10, "failure": "unreachable",
+            }),
+            CertificateBackoff {
+                failure_kind: CertificateFailureKind::Unreachable,
+                next_attempt_at: at(now - 10 + refused),
+                failures: 2,
+            },
+        ),
+        (
+            "three starts in the last hour",
+            serde_json::json!({
+                "first_wanted": now - 600, "starts": [now - 300, now - 200, now - 100],
+                "failures": 1, "last_failure": now - 100, "failure": "authority",
+            }),
+            CertificateBackoff {
+                failure_kind: CertificateFailureKind::Authority,
+                next_attempt_at: at(now - 300 + ATTEMPT_WINDOW.as_secs()),
+                failures: 1,
+            },
+        ),
+    ];
+    for (why, record, backoff) in cases {
+        std::fs::write(records.join("app.example.com.json"), record.to_string()).unwrap();
+        lab.restart(Some("https://127.0.0.1:9/directory".to_owned()))
+            .await;
+        lab.admit(&["app.example.com"]);
+        let mut status = lab.certificates.status();
+        let row = tokio::time::timeout(
+            Duration::from_secs(10),
+            status.wait_for(|rows| rows.first().is_some_and(|row| row.backoff.is_some())),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{why}: the row names the wait"))
+        .unwrap()
+        .first()
+        .unwrap()
+        .clone();
+        assert_eq!(row.status, CertificateAvailability::Failure, "{why}");
+        assert_eq!(row.backoff, Some(backoff), "{why}");
+    }
     lab.shutdown.cancel();
 }
 

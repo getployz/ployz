@@ -11,14 +11,14 @@ use std::{
 
 use ployz_core::{
     CertificatePolicy, ClusterRoute, HostnameProbe, HostnameVerdict, IngressHost, IssuanceFailure,
-    Machine, MachineId, hostname_verdict, refusal_reason, resolve_ingress_addresses,
+    Machine, MachineId, error_chain, hostname_verdict, resolve_ingress_addresses,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::{Event, FETCH_TIMEOUT, Ordering, Outcome, RECHECK, Seen, plan::Target};
+use super::{Event, FETCH_TIMEOUT, Failing, Ordering, Outcome, RECHECK, Seen, plan::Target};
 use crate::certificates::{
     challenge_probe_addresses,
-    issuer::{self, Current, Decision, Hooks, Issued, Issuer, Step, Validity},
+    issuer::{self, Current, Decision, Held, Hooks, Issued, Issuer, Step, Validity},
     material::{Expect, Fingerprint, Material, MaterialError, Source, Trust},
     peer::{self, Exchange, Offer},
     verify_answers,
@@ -107,13 +107,35 @@ pub(super) async fn order(order: Order) {
     };
     let stepped = issuer.attempt(&policy, &host, &holders, &run).await;
     let route = *run.route.lock().unwrap_or_else(PoisonError::into_inner);
-    let outcome = match stepped {
-        Ok(Step::Decided(decision)) => Outcome::Next(next(decision), route),
-        Ok(Step::NotWanted | Step::Adopted { .. } | Step::Abandoned) => {
-            Outcome::Next(SystemTime::now(), route)
-        }
-        Err(issuer::Error::Refused { kind, reason }) => Outcome::Refused { kind, reason },
-        Err(error) => Outcome::Failed(ployz_core::error_chain::inline(&error)),
+    let (next, failing) = match stepped {
+        Ok(Step::Decided {
+            decision,
+            held,
+            failed,
+        }) => (
+            next(decision),
+            held.map(|held| Failing {
+                held,
+                words: failed.map(|error| error_chain::inline(&error)),
+            }),
+        ),
+        Ok(Step::NotWanted | Step::Adopted | Step::Abandoned) => (SystemTime::now(), None),
+        // The record cannot hold this failure, so the next turn waits one backoff step.
+        Err(error) => (
+            SystemTime::now() + policy.backoff_base(),
+            Some(Failing {
+                held: Held {
+                    failures: 1,
+                    failure: IssuanceFailure::Authority,
+                },
+                words: Some(error_chain::inline(&error)),
+            }),
+        ),
+    };
+    let outcome = Outcome {
+        next,
+        route,
+        failing,
     };
     let _ = run
         .turn
@@ -189,10 +211,7 @@ impl Hooks for Run {
                     route,
                 ))
             }
-            HostnameVerdict::Refused(refusal) => Err(issuer::Error::Refused {
-                kind: IssuanceFailure::Refused(refusal).into(),
-                reason: refusal_reason(host, refusal, &self.seen.cluster),
-            }),
+            HostnameVerdict::Refused(refusal) => Err(issuer::Error::Refused(refusal)),
         }
     }
 

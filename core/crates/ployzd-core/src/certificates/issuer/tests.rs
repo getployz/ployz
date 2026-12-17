@@ -56,12 +56,16 @@ fn the_attempt_record_survives_a_restart_and_a_damaged_one_never_resets_it() {
     let file = dir.path().join("app.example.com.json");
     std::fs::write(
         &file,
-        br#"{"first_wanted":10,"starts":[20,30,40],"failures":2,"last_failure":40}"#,
+        br#"{"first_wanted":10,"starts":[20,30,40],"failures":2,"last_failure":40,"failure":"unreachable"}"#,
     )
     .unwrap();
     let loaded = attempts::load(dir.path(), &name).unwrap();
     assert_eq!(loaded.starts().len(), ATTEMPT_BUDGET);
     assert_eq!(loaded.failures(), 2);
+    assert_eq!(
+        loaded.failure(),
+        Some(IssuanceFailure::Refused(Refusal::Unreachable))
+    );
     attempts::save(dir.path(), &name, &loaded).unwrap();
     assert_eq!(attempts::load(dir.path(), &name).unwrap(), loaded);
     assert_eq!(
@@ -101,10 +105,9 @@ impl Proxy {
 
 impl Hooks for Proxy {
     async fn endpoints(&self, _: &IngressHost) -> Result<Vec<SocketAddr>, Error> {
-        self.endpoints.clone().ok_or_else(|| Error::Refused {
-            kind: CertificateFailureKind::Authority,
-            reason: "refused".to_owned(),
-        })
+        self.endpoints
+            .clone()
+            .ok_or(Error::Refused(Refusal::Unreachable))
     }
 
     async fn publish(&self, _: &IngressHost, challenge: &Challenge) -> Result<(), Error> {
@@ -170,7 +173,7 @@ impl Lab {
         nth(&cert(self.host.as_str()), &holders(), 0)
     }
 
-    async fn attempt(&self, issuer: &Issuer, proxy: &Proxy) -> Result<Step, Error> {
+    async fn attempt(&self, issuer: &Issuer, proxy: &Proxy) -> io::Result<Step> {
         issuer
             .attempt(
                 &policy(Some(self.ca.directory_url())),
@@ -189,10 +192,10 @@ impl Lab {
         attempts::load(&self.dir.path().join("attempts"), &self.host).unwrap()
     }
 
-    /// Moves the record's note back by `by`, as if that much time had passed since.
-    fn age(&self, by: Duration) {
+    /// Moves the record's `field` back by `by`, as if that much time had passed since.
+    fn age(&self, field: &str, by: Duration) {
         let mut record = serde_json::to_value(self.attempts()).unwrap();
-        let since = record.get_mut("first_wanted").unwrap();
+        let since = record.get_mut(field).unwrap();
         *since = (since.as_u64().unwrap() - by.as_secs()).into();
         let aged = serde_json::from_value(record).unwrap();
         attempts::save(&self.dir.path().join("attempts"), &self.host, &aged).unwrap();
@@ -206,12 +209,7 @@ async fn the_first_rank_orders_once_every_proxy_serves_the_challenge_and_adopts_
     let step = lab.attempt(&lab.issuer(lab.first()), &proxy).await.unwrap();
 
     let adopted = proxy.adopted.lock().unwrap().take().expect("adopted");
-    assert_eq!(
-        step,
-        Step::Adopted {
-            fingerprint: adopted.fingerprint
-        }
-    );
+    assert!(matches!(step, Step::Adopted), "{step:?}");
     let check = rcgen::KeyPair::from_pem(&adopted.key).unwrap();
     assert!(order::issued(&lab.host, adopted.chain.clone(), &check, SystemTime::now()).is_ok());
     assert!(!format!("{adopted:?}").contains("PRIVATE"));
@@ -240,10 +238,14 @@ async fn a_lower_rank_leaves_a_fresh_hostname_to_the_first_and_tells_the_authori
     assert!(
         matches!(
             step,
-            Step::Decided(Decision::Wait {
-                why: Wait::Rank,
-                ..
-            })
+            Step::Decided {
+                decision: Decision::Wait {
+                    why: Wait::Rank,
+                    ..
+                },
+                held: None,
+                failed: None,
+            }
         ),
         "{step:?}"
     );
@@ -259,18 +261,22 @@ async fn rank_1_rescues_a_hostname_rank_0_never_orders_and_again_when_it_returns
     let proxy = Proxy::new(Arc::clone(&lab.answers), &[lab.endpoint()]);
     let issuer = lab.issuer(nth(&cert(lab.host.as_str()), &holders(), 1));
     let step = issuance_step(&policy(None));
-    let rank_wait = |stepped: Result<Step, Error>| match stepped {
-        Ok(Step::Decided(Decision::Wait {
-            until,
-            why: Wait::Rank,
-        })) => until,
+    let rank_wait = |stepped: io::Result<Step>| match stepped {
+        Ok(Step::Decided {
+            decision:
+                Decision::Wait {
+                    until,
+                    why: Wait::Rank,
+                },
+            ..
+        }) => until,
         other => panic!("rank 1 waits its turn: {other:?}"),
     };
 
     let until = rank_wait(lab.attempt(&issuer, &proxy).await);
     let noted = lab.attempts().first_wanted();
     assert_eq!(noted.map(|noted| noted + step), Some(until));
-    lab.age(Duration::from_secs(1));
+    lab.age("first_wanted", Duration::from_secs(1));
     assert_eq!(
         rank_wait(lab.attempt(&issuer, &proxy).await),
         until - Duration::from_secs(1),
@@ -281,26 +287,41 @@ async fn rank_1_rescues_a_hostname_rank_0_never_orders_and_again_when_it_returns
     assert_eq!(lab.attempts().first_wanted(), None, "the hostname left");
     let _ = rank_wait(lab.attempt(&issuer, &proxy).await);
     assert!(lab.ca.ordered().is_empty());
-    lab.age(step);
+    lab.age("first_wanted", step);
     let stepped = lab.attempt(&issuer, &proxy).await.unwrap();
-    assert!(matches!(stepped, Step::Adopted { .. }), "{stepped:?}");
+    assert!(matches!(stepped, Step::Adopted), "{stepped:?}");
     assert_eq!(lab.ca.ordered(), ["app.example.com"]);
 }
 
 /// A probe that refuses the hostname skips the order before the authority hears of it, so it
-/// spends nothing of the budget and holds no backoff.
+/// spends nothing of the budget. The record holds its backoff, so an issuer started again
+/// waits it out too.
 #[tokio::test]
-async fn an_order_the_probe_refuses_costs_no_start() {
+async fn a_refused_probe_costs_no_start_and_its_backoff_outlives_the_issuer() {
     let lab = Lab::new().await;
     let mut proxy = Proxy::new(Arc::clone(&lab.answers), &[lab.endpoint()]);
     proxy.endpoints = None;
-    let issuer = lab.issuer(lab.first());
-    for _ in 0..=ATTEMPT_BUDGET {
-        let error = lab.attempt(&issuer, &proxy).await.unwrap_err();
-        assert!(matches!(error, Error::Refused { .. }), "{error:?}");
+    let refused = |step: &Step, refusals: u32, own: bool| {
+        matches!(
+            step,
+            Step::Decided {
+                decision: Decision::Wait { why: Wait::Backoff, .. },
+                held: Some(Held {
+                    failures,
+                    failure: IssuanceFailure::Refused(Refusal::Unreachable),
+                }),
+                failed,
+            } if *failures == refusals && failed.is_some() == own
+        )
+    };
+    for refusals in 1..=u32::try_from(ATTEMPT_BUDGET + 1).unwrap() {
+        let step = lab.attempt(&lab.issuer(lab.first()), &proxy).await.unwrap();
+        assert!(refused(&step, refusals, true), "{step:?}");
+        let again = lab.attempt(&lab.issuer(lab.first()), &proxy).await.unwrap();
+        assert!(refused(&again, refusals, false), "{again:?}");
+        lab.age("last_failure", policy(None).backoff_cap());
     }
-    let attempts = lab.attempts();
-    assert_eq!((attempts.starts().len(), attempts.failures()), (0, 0));
+    assert!(lab.attempts().starts().is_empty());
     assert!(lab.ca.ordered().is_empty());
 }
 
@@ -312,8 +333,17 @@ async fn a_challenge_one_proxy_does_not_serve_never_goes_to_the_authority() {
     let proxy = Proxy::new(Arc::clone(&lab.answers), &endpoints);
     let issuer = lab.issuer(lab.first());
 
-    let error = lab.attempt(&issuer, &proxy).await.unwrap_err();
-    assert!(matches!(error, Error::ChallengeNotServed), "{error:?}");
+    let failed = lab.attempt(&issuer, &proxy).await.unwrap();
+    assert!(
+        matches!(
+            failed,
+            Step::Decided {
+                failed: Some(Error::ChallengeNotServed),
+                ..
+            }
+        ),
+        "{failed:?}"
+    );
     assert_eq!(
         *proxy.withdrawn.lock().unwrap(),
         *proxy.published.lock().unwrap()
@@ -325,10 +355,17 @@ async fn a_challenge_one_proxy_does_not_serve_never_goes_to_the_authority() {
     assert!(
         matches!(
             again,
-            Step::Decided(Decision::Wait {
-                why: Wait::Backoff,
-                ..
-            })
+            Step::Decided {
+                decision: Decision::Wait {
+                    why: Wait::Backoff,
+                    ..
+                },
+                held: Some(Held {
+                    failures: 1,
+                    failure: IssuanceFailure::Authority,
+                }),
+                failed: None,
+            }
         ),
         "{again:?}"
     );
@@ -348,7 +385,10 @@ async fn an_order_no_longer_owed_while_presenting_is_abandoned_before_validation
         let mut proxy = Proxy::new(Arc::clone(&lab.answers), &[lab.endpoint()]);
         proxy.after_publish = after_publish;
         let step = lab.attempt(&lab.issuer(lab.first()), &proxy).await.unwrap();
-        assert_eq!(step, Step::Abandoned, "{after_publish:?}");
+        assert!(
+            matches!(step, Step::Abandoned),
+            "{after_publish:?}: {step:?}"
+        );
         assert_eq!(proxy.withdrawn.lock().unwrap().len(), 1);
         assert!(proxy.adopted.lock().unwrap().is_none());
         let attempts = lab.attempts();
@@ -365,11 +405,17 @@ async fn an_order_no_longer_owed_while_presenting_is_abandoned_before_validation
 async fn no_proxy_endpoint_is_no_proof() {
     let lab = Lab::new().await;
     let proxy = Proxy::new(Arc::clone(&lab.answers), &[]);
-    let error = lab
-        .attempt(&lab.issuer(lab.first()), &proxy)
-        .await
-        .unwrap_err();
-    assert!(matches!(error, Error::ChallengeNotServed), "{error:?}");
+    let step = lab.attempt(&lab.issuer(lab.first()), &proxy).await.unwrap();
+    assert!(
+        matches!(
+            step,
+            Step::Decided {
+                failed: Some(Error::ChallengeNotServed),
+                ..
+            }
+        ),
+        "{step:?}"
+    );
 }
 
 #[test]

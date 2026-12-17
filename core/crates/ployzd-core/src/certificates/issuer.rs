@@ -1,8 +1,9 @@
 //! Orders certificates for exact hostnames this Machine holds the serving role for. Every
 //! holder may order, higher ranks first and later ranks as a bounded rescue. Nothing claims a
 //! hostname, so two Machines with different views can both order. Each Machine keeps its own
-//! backoff and attempt budget on disk, written before it contacts the authority. Every turn
-//! decides through `ployz_decide::issuance`, the functions the ACME issuance model checks.
+//! backoff and attempt budget on disk, written before it contacts the authority, and its turns
+//! are the only schedule of its orders. Every turn decides through `ployz_decide::issuance`, the
+//! functions the ACME issuance model checks.
 
 mod attempts;
 mod order;
@@ -19,15 +20,15 @@ use std::{
 };
 
 use instant_acme::{AuthorizationStatus, OrderStatus};
-use ployz_core::{CertificateFailureKind, CertificatePolicy, IngressHost, MachineId};
+use ployz_core::{CertificatePolicy, IngressHost, IssuanceFailure, MachineId, Refusal};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
 pub(crate) use order::AcmeRoots;
 #[cfg(test)]
-use ployz_decide::issuance::{ATTEMPT_BUDGET, Wait};
+use ployz_decide::issuance::ATTEMPT_BUDGET;
 pub(crate) use ployz_decide::issuance::{Attempts, Current, Decision, Validity, ranked};
-use ployz_decide::issuance::{Begin, Facts, Outcome, begin, still_owed};
+use ployz_decide::issuance::{Begin, Facts, Outcome, Wait, begin, still_owed};
 
 /// Overrides the built-in certificate authority directory. Empty disables issuance.
 pub(crate) const DIRECTORY_ENV: &str = "PLOYZ_ACME_DIRECTORY";
@@ -107,7 +108,8 @@ impl fmt::Debug for Issued {
 /// What the caller does for the issuer. Each call names the exact hostname.
 pub(crate) trait Hooks: Sync {
     /// Every proxy address the challenge must be served through, probed only once an order is
-    /// due. An error skips the order before the authority hears of it, so it costs no start.
+    /// due. An error skips the order before the authority hears of it, so it costs no start,
+    /// and is recorded as a failure the backoff waits out.
     fn endpoints(
         &self,
         host: &IngressHost,
@@ -154,16 +156,28 @@ pub(crate) struct Issuer {
 }
 
 /// What one call to [`Issuer::attempt`] did.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub(crate) enum Step {
     NotWanted,
     /// No order now. The caller passes again by the decision's time.
-    Decided(Decision),
-    Adopted {
-        fingerprint: [u8; 32],
+    Decided {
+        decision: Decision,
+        /// The recorded failures a backoff or the budget waits out.
+        held: Option<Held>,
+        /// This turn's own failure, recorded before the decision.
+        failed: Option<Error>,
     },
+    Adopted,
     /// The order stopped being owed part way. It counts toward the budget only.
     Abandoned,
+}
+
+/// Failures since the last adoption that hold the next order back, read from the record.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Held {
+    pub(crate) failures: u32,
+    /// What the last of them was.
+    pub(crate) failure: IssuanceFailure,
 }
 
 impl Issuer {
@@ -178,22 +192,22 @@ impl Issuer {
 
     /// One turn for `host`: note what a fresh read says and decide, then, when an order is due,
     /// probe the endpoints, record the start and order. `holders` are the Machines authorized
-    /// to serve `host`.
+    /// to serve `host`. A refused probe or a failed order is recorded before the turn decides
+    /// again.
     ///
     /// # Errors
     ///
-    /// Returns when the attempt record cannot be read or written, the endpoints refused the
-    /// order before it started, or the order failed, after recording the failure.
+    /// Returns when the attempt record cannot be read or written.
     pub(crate) async fn attempt<H: Hooks>(
         &self,
         policy: &CertificatePolicy,
         host: &IngressHost,
         holders: &BTreeSet<MachineId>,
         hooks: &H,
-    ) -> Result<Step, Error> {
+    ) -> io::Result<Step> {
         let current = hooks.current(host).await;
-        let begun = self.update(host, |attempts| {
-            begin(
+        let decide = |attempts: &mut Attempts| {
+            let begun = begin(
                 current,
                 attempts,
                 host,
@@ -201,57 +215,107 @@ impl Issuer {
                 &self.me,
                 SystemTime::now(),
                 policy,
+            );
+            let decision = match begun {
+                Begin::NotWanted => return None,
+                Begin::Decided(decision) => decision,
+                Begin::Order => Decision::Order,
+            };
+            let held = matches!(
+                decision,
+                Decision::Wait {
+                    why: Wait::Backoff | Wait::Budget,
+                    ..
+                }
             )
-        })?;
-        match begun {
-            Begin::NotWanted => return Ok(Step::NotWanted),
-            Begin::Decided(decision) => return Ok(Step::Decided(decision)),
-            Begin::Order => {}
-        }
-        let endpoints = hooks.endpoints(host).await?;
-        let attempts = self.update(host, |attempts| {
-            attempts.start(SystemTime::now());
-            attempts.clone()
-        })?;
-        let owed = |current| {
-            still_owed(
-                current,
-                &Facts {
-                    host,
-                    holders,
-                    me: &self.me,
-                    held: None,
-                    attempts: &attempts,
-                    now: SystemTime::now(),
-                    policy,
-                },
-            )
+            .then(|| attempts.failure())
+            .flatten()
+            .map(|failure| Held {
+                failures: attempts.failures(),
+                failure,
+            });
+            Some((decision, held))
         };
-        let ordered = order::order(
-            &self.dir,
-            &self.roots,
-            policy,
-            host,
-            &endpoints,
-            hooks,
-            owed,
-        )
-        .await;
-        let (outcome, step) = match ordered {
-            Ok(issued) => {
-                let fingerprint = issued.fingerprint;
-                match hooks.adopt(host, issued).await {
-                    Ok(()) => (Outcome::Adopted, Ok(Step::Adopted { fingerprint })),
-                    Err(error) => (Outcome::Failed, Err(error)),
+        match self.update(host, decide)? {
+            None => return Ok(Step::NotWanted),
+            Some((Decision::Order, _)) => {}
+            Some((decision, held)) => {
+                return Ok(Step::Decided {
+                    decision,
+                    held,
+                    failed: None,
+                });
+            }
+        }
+        let ordered = match hooks.endpoints(host).await {
+            Ok(endpoints) => {
+                let attempts = self.update(host, |attempts| {
+                    attempts.start(SystemTime::now());
+                    attempts.clone()
+                })?;
+                let owed = |current| {
+                    still_owed(
+                        current,
+                        &Facts {
+                            host,
+                            holders,
+                            me: &self.me,
+                            held: None,
+                            attempts: &attempts,
+                            now: SystemTime::now(),
+                            policy,
+                        },
+                    )
+                };
+                match order::order(
+                    &self.dir,
+                    &self.roots,
+                    policy,
+                    host,
+                    &endpoints,
+                    hooks,
+                    owed,
+                )
+                .await
+                {
+                    Ok(issued) => hooks.adopt(host, issued).await,
+                    Err(error) => Err(error),
                 }
             }
-            Err(Error::NotOwed) => (Outcome::Abandoned, Ok(Step::Abandoned)),
-            Err(error) => (Outcome::Failed, Err(error)),
+            Err(error) => Err(error),
         };
-        self.update(host, |attempts| {
-            attempts.settle(outcome, SystemTime::now());
+        let error = match ordered {
+            Ok(()) => {
+                self.update(host, |attempts| {
+                    attempts.settle(Outcome::Adopted, SystemTime::now());
+                })?;
+                return Ok(Step::Adopted);
+            }
+            Err(Error::NotOwed) => {
+                self.update(host, |attempts| {
+                    attempts.settle(Outcome::Abandoned, SystemTime::now());
+                })?;
+                return Ok(Step::Abandoned);
+            }
+            Err(error) => error,
+        };
+        let failure = if let Error::Refused(refusal) = error {
+            IssuanceFailure::Refused(refusal)
+        } else {
+            IssuanceFailure::Authority
+        };
+        let decided = self.update(host, |attempts| {
+            attempts.settle(Outcome::Failed(failure), SystemTime::now());
+            decide(attempts)
         })?;
-        step
+        Ok(match decided {
+            None => Step::NotWanted,
+            Some((decision, held)) => Step::Decided {
+                decision,
+                held,
+                failed: Some(error),
+            },
+        })
     }
 
     /// Notes that every hostname `wanted` refuses is not wanted here, as a turn that read it
@@ -347,12 +411,9 @@ pub(crate) enum Error {
     InvalidMaterial,
     #[error("the hostname no longer needs this order")]
     NotOwed,
-    /// The endpoints refused the hostname before an order started.
-    #[error("{reason}")]
-    Refused {
-        kind: CertificateFailureKind,
-        reason: String,
-    },
+    /// The probe refused the hostname before an order started.
+    #[error("the hostname probe refused the order: {0:?}")]
+    Refused(Refusal),
     /// A hook's own failure, in words with no key material.
     #[error("{0}")]
     Hook(String),

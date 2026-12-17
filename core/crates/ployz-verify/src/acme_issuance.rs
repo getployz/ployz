@@ -5,9 +5,11 @@
 //! (`Issuer::attempt` in core/crates/ployzd-core/src/certificates/issuer.rs), the order rechecks
 //! `still_owed` before the authority validates and before it adopts (`order` and `validate` in
 //! issuer/order.rs), withdraws exactly its own challenge, and `Attempts::settle` records the
-//! outcome.
+//! outcome. A probe that refuses the hostname before the order starts is settled as a failure
+//! with no start, so the record is the only backoff.
 //!
-//! Against that run the clock in 30 s ticks, orders that fail or a daemon killed mid-order, a
+//! Against that run the clock in 30 s ticks, orders that fail or a probe that refuses them, a
+//! daemon killed mid-order, a
 //! partition, offers of a peer's certificate that arrive late or never, and the hostname
 //! leaving and coming back. Nothing here claims the hostname: both holders can order at once,
 //! and the properties bound what that costs instead of forbidding it.
@@ -23,7 +25,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use ployz_core::{CertificateHost, CertificatePolicy, IngressHost, MachineId, issuance_backoff};
+use ployz_core::{
+    CertificateHost, CertificatePolicy, IngressHost, IssuanceFailure, MachineId, Refusal,
+    issuance_backoff,
+};
 use ployz_decide::issuance::{
     ATTEMPT_BUDGET, Attempts, Begin, Current, Facts, Outcome, Validity, begin, issuance_step,
     ranked, renewal_window, still_owed,
@@ -68,6 +73,8 @@ enum Mutation {
     RoleOnlyGuard,
     /// Withdraws every challenge for the hostname rather than this order's own.
     WithdrawByHost,
+    /// Leaves a probe's refusal off the record, as when the coordinator kept its own backoff.
+    RefusalUnrecorded,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -76,6 +83,7 @@ struct AcmeIssuance {
     /// The last tick.
     horizon: u8,
     kills: u8,
+    /// Orders that fail and probes that refuse, together.
     fails: u8,
     /// Partitions, and the hostname leaving and coming back.
     turns: u8,
@@ -271,6 +279,8 @@ enum Action {
     Adopt(usize),
     Fail(usize),
     Kill(usize),
+    /// The probe refuses an order that is due, before it starts.
+    Refuse(usize),
     Offer(usize),
     Partition,
     Heal,
@@ -299,8 +309,8 @@ impl AcmeIssuance {
         }
     }
 
-    /// One pass of `Issuer::attempt` up to the order: the record it would write and whether
-    /// it orders.
+    /// One pass of `Issuer::attempt` up to the probe: the record it would write and whether
+    /// an order is due.
     fn pass(self, state: &State, who: usize) -> (Attempts, bool) {
         let node = &state.node(who);
         let current = Self::current(state, who);
@@ -322,10 +332,7 @@ impl AcmeIssuance {
             let _ = begin(Current::NotWanted, &mut record);
         }
         match begin(current, &mut record) {
-            Begin::Order => {
-                record.start(now);
-                (record, true)
-            }
+            Begin::Order => (record, true),
             Begin::NotWanted if self.is(Mutation::StaleTurn) => (node.record.clone(), false),
             Begin::NotWanted | Begin::Decided(_) => (record, false),
         }
@@ -415,7 +422,7 @@ impl AcmeIssuance {
                 node.failed_at = None;
                 node.want_since = None;
             }
-            Outcome::Failed => {
+            Outcome::Failed(_) => {
                 node.failures += 1;
                 node.failed_at = Some(tick);
             }
@@ -506,7 +513,12 @@ impl Model for AcmeIssuance {
         for who in (0..2).filter(|who| self.live(*who)) {
             let node = &state.node(who);
             match node.phase {
-                Phase::Idle => actions.push(Action::Pass(who)),
+                Phase::Idle => {
+                    actions.push(Action::Pass(who));
+                    if state.fails < self.fails {
+                        actions.push(Action::Refuse(who));
+                    }
+                }
                 Phase::Starting => actions.push(Action::Publish(who)),
                 Phase::Presenting(_) => actions.push(Action::Validate(who)),
                 Phase::Validated => actions.push(Action::Adopt(who)),
@@ -541,9 +553,10 @@ impl Model for AcmeIssuance {
         match action {
             Action::Tick => next.now += 1,
             Action::Pass(who) => {
-                let (record, orders) = self.pass(state, who);
+                let (mut record, orders) = self.pass(state, who);
                 next.node_mut(who).saw_unwanted |= !state.desired;
                 if orders {
+                    record.start(at(state.now));
                     next.broke = Self::start_breaks(state, who);
                     let node = next.node_mut(who);
                     node.starts += 1;
@@ -581,7 +594,7 @@ impl Model for AcmeIssuance {
                     next.node_mut(who).phase = Phase::Validated;
                 } else {
                     next.broke = next.broke.or(Some(EXACT));
-                    self.settle(&mut next, who, Outcome::Failed);
+                    self.settle(&mut next, who, Outcome::Failed(IssuanceFailure::Authority));
                 }
             }
             Action::Adopt(who) => {
@@ -599,7 +612,23 @@ impl Model for AcmeIssuance {
             Action::Fail(who) => {
                 next.fails += 1;
                 self.withdraw(&mut next, who);
-                self.settle(&mut next, who, Outcome::Failed);
+                self.settle(&mut next, who, Outcome::Failed(IssuanceFailure::Authority));
+            }
+            Action::Refuse(who) => {
+                let (record, true) = self.pass(state, who) else {
+                    return None;
+                };
+                next.fails += 1;
+                next.node_mut(who).saw_unwanted |= !state.desired;
+                next.node_mut(who).record = record;
+                let refused = Outcome::Failed(IssuanceFailure::Refused(Refusal::Unreachable));
+                if self.is(Mutation::RefusalUnrecorded) {
+                    let node = next.node_mut(who);
+                    node.failures += 1;
+                    node.failed_at = Some(state.now);
+                } else {
+                    self.settle(&mut next, who, refused);
+                }
             }
             Action::Kill(who) => {
                 next.kills += 1;
@@ -697,6 +726,11 @@ impl Narrated for AcmeIssuance {
                 ),
                 Action::Adopt(w) => format!("{} rechecks and adopts", who(w)),
                 Action::Fail(w) => format!("{}'s order fails and settles Failed", who(w)),
+                Action::Refuse(w) => format!(
+                    "{}'s probe refuses the due order at tick {}, before it starts",
+                    who(w),
+                    state.now
+                ),
                 Action::Kill(w) => format!(
                     "{}'s daemon is killed in {:?}",
                     who(w),
@@ -783,6 +817,16 @@ mod tests {
     fn a_record_kept_in_memory_loses_the_backoff_to_a_kill() {
         breaks(
             AcmeIssuance::crashes(1, 2).with(Mutation::MemoryRecord),
+            BACKOFF,
+        );
+    }
+
+    /// The bug this change fixes: a refusal the record never held let the next pass order
+    /// inside its backoff, after a restart or once a rank wait reset the coordinator's count.
+    #[test]
+    fn a_refusal_left_off_the_record_orders_inside_its_backoff() {
+        breaks(
+            AcmeIssuance::fresh().with(Mutation::RefusalUnrecorded),
             BACKOFF,
         );
     }

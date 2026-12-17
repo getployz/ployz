@@ -241,7 +241,7 @@ fn local_backoff_budget_and_clock_hold_an_order_that_is_due() {
 
     let mut failed = Attempts::default();
     assert_eq!(pass(&first, want, &mut failed, now), Begin::Order);
-    failed.settle(Outcome::Failed, now);
+    failed.settle(Outcome::Failed(IssuanceFailure::Authority), now);
     assert_eq!(
         pass(&first, want, &mut failed, now + Duration::from_secs(1)),
         Begin::Decided(Decision::Wait {

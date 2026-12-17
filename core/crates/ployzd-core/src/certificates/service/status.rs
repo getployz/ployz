@@ -7,12 +7,12 @@ use std::{
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use ployz_core::{
-    CertificateAvailability, CertificateBackoff, CertificateFailureKind, CertificateHold,
-    CertificateHost, CertificateObservation, ClusterRoute, IngressHost, MachineId,
+    CertificateAvailability, CertificateBackoff, CertificateHold, CertificateHost,
+    CertificateObservation, ClusterRoute, IngressHost, IssuanceFailure, MachineId, refusal_reason,
 };
 
 use super::{
-    Note, Seen, Service,
+    Seen, Service,
     plan::{self, Digest, Target},
 };
 use crate::{
@@ -70,10 +70,7 @@ impl Service {
     ) {
         let mut rows: BTreeMap<CertificateHost, CertificateObservation> = BTreeMap::new();
         for (host, conflict) in conflicts {
-            rows.insert(
-                host.clone(),
-                failure(host, None, conflict.to_string(), None),
-            );
+            rows.insert(host.clone(), failure(host, conflict.to_string(), None));
         }
         for (host, target) in targets {
             let note = self.notes.get(host);
@@ -89,14 +86,29 @@ impl Service {
             } else if target.manual.is_none() && seen.tunnel {
                 failure(
                     &target.name,
-                    None,
                     CertificateHold::TunnelServes.sentence().to_owned(),
                     None,
                 )
             } else if let Some(note) = note
-                && let Some((kind, reason)) = &note.failure
+                && let Some(failing) = &note.failing
+                && let Some(next) = note.next
             {
-                failure(&target.name, Some(kind.clone()), reason.clone(), Some(note))
+                let reason = match failing.held.failure {
+                    IssuanceFailure::Refused(refusal) => {
+                        refusal_reason(host, refusal, &seen.cluster)
+                    }
+                    IssuanceFailure::Authority => failing
+                        .words
+                        .clone()
+                        .unwrap_or_else(|| "The last certificate order failed.".to_owned()),
+                };
+                let backoff = CertificateBackoff {
+                    failure_kind: failing.held.failure.into(),
+                    next_attempt_at: DateTime::<Utc>::from(next)
+                        .to_rfc3339_opts(SecondsFormat::Secs, true),
+                    failures: failing.held.failures,
+                };
+                failure(&target.name, reason, Some(backoff))
             } else {
                 CertificateObservation {
                     hostname: target.name.clone(),
@@ -126,18 +138,9 @@ impl Service {
 
 fn failure(
     name: &CertificateHost,
-    kind: Option<CertificateFailureKind>,
     reason: String,
-    note: Option<&Note>,
+    backoff: Option<CertificateBackoff>,
 ) -> CertificateObservation {
-    let backoff = kind.zip(note).and_then(|(failure_kind, note)| {
-        Some(CertificateBackoff {
-            failure_kind,
-            next_attempt_at: DateTime::<Utc>::from(note.next?)
-                .to_rfc3339_opts(SecondsFormat::Secs, true),
-            failures: note.failures,
-        })
-    });
     CertificateObservation {
         hostname: name.clone(),
         status: CertificateAvailability::Failure,

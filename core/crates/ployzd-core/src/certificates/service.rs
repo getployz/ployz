@@ -22,10 +22,9 @@ use std::{
 };
 
 use ployz_core::{
-    CertificateFailureKind, CertificateHost, CertificateMaterialChange,
-    CertificateMaterialPublished, CertificateObservation, CertificatePolicy, ClusterRoute,
-    ContainerObservation, HttpProtocol, IngressHost, Machine, MachineId,
-    PublishCertificateMaterialRequest, issuance_backoff, published_hostnames,
+    CertificateHost, CertificateMaterialChange, CertificateMaterialPublished,
+    CertificateObservation, CertificatePolicy, ClusterRoute, ContainerObservation, HttpProtocol,
+    IngressHost, Machine, MachineId, PublishCertificateMaterialRequest, published_hostnames,
 };
 use ployz_decide::certificate_transfer::Policy;
 use tokio::{
@@ -44,7 +43,7 @@ use self::{
 use crate::{
     certificates::{
         door_standing, ingress_challenge_ips,
-        issuer::{self, Issuer, Validity},
+        issuer::{self, Held, Issuer, Validity},
         material::{Expect, Fingerprint, Installed, Installs, Material, Source, Trust},
         ordering_machines,
         peer::{self, Exchange, Offer, Public},
@@ -288,22 +287,28 @@ enum Event {
     },
 }
 
-enum Outcome {
-    /// The next decision is due then, and the route the hostname reached this Cluster by.
-    Next(SystemTime, Option<ClusterRoute>),
-    Refused {
-        kind: CertificateFailureKind,
-        reason: String,
-    },
-    Failed(String),
+/// What a turn decided.
+struct Outcome {
+    /// When the next turn is due.
+    next: SystemTime,
+    /// How the hostname reached this Cluster, when the turn probed it.
+    route: Option<ClusterRoute>,
+    failing: Option<Failing>,
+}
+
+/// Failures that hold a hostname's next order back.
+#[derive(Clone, Debug)]
+struct Failing {
+    held: Held,
+    /// The last failure's own words, kept only in memory: the authority's are not trusted.
+    words: Option<String>,
 }
 
 /// One hostname's last word for status.
 #[derive(Clone, Debug, Default)]
 struct Note {
     route: Option<ClusterRoute>,
-    failure: Option<(CertificateFailureKind, String)>,
-    failures: u32,
+    failing: Option<Failing>,
     next: Option<SystemTime>,
     /// The round and held material `next` was decided on.
     on: Option<Ordering>,
@@ -657,27 +662,19 @@ impl Service {
                 }
                 let note = self.notes.entry(host).or_default();
                 note.on = Some(round);
-                let (kind, reason) = match outcome {
-                    Outcome::Next(at, route) => {
-                        note.route = route.or(note.route);
-                        note.failure = None;
-                        note.failures = 0;
-                        note.next = Some(at);
-                        return;
+                note.next = Some(outcome.next);
+                note.route = outcome.route.or(note.route);
+                let before = note.failing.take();
+                note.failing = outcome.failing.map(|mut failing| {
+                    // A later turn waiting out the same failure keeps its words.
+                    if failing.words.is_none()
+                        && let Some(before) = before
+                        && before.held.failure == failing.held.failure
+                    {
+                        failing.words = before.words;
                     }
-                    Outcome::Refused { kind, reason } => (kind, reason),
-                    Outcome::Failed(reason) => (CertificateFailureKind::Authority, reason),
-                };
-                note.failures = note.failures.saturating_add(1);
-                note.failure = Some((kind, reason));
-                note.next = Some(
-                    SystemTime::now()
-                        + issuance_backoff(
-                            note.failures,
-                            self.policy.backoff_base(),
-                            self.policy.backoff_cap(),
-                        ),
-                );
+                    failing
+                });
             }
             Event::Pulled {
                 name,
