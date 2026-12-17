@@ -15,7 +15,7 @@ import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
 import { AppConfig } from "#/server/config.server";
 import { NotFound, Validation } from "#/server/public-error";
 import type { RestoreTerms } from "./restore";
-import type { EnvironmentPlaces, VolumeSnapshots } from "./volumes";
+import { type EnvironmentPlaces, restoreLandsOn, type VolumeSnapshots } from "./volumes";
 
 const verifying = Effect.gen(function* () {
   if (!import.meta.env.DEV || !(yield* AppConfig).verify.runtime) return null;
@@ -238,7 +238,9 @@ export const stageRollback = Effect.fn("Volumes.stageRollback")(function* (by: A
     && (volume.mounts.length > 0 || plan.volume.services.length === 0))?.id;
   if (id === undefined) {
     id = crypto.randomUUID();
-    const command: ConfigCommand = { command: "restore_volume", id, environment, volume: plan.volume.name, at: plan.point.takenAtSeconds, keep_as_new: false };
+    const command: ConfigCommand = {
+      command: "restore_volume", id, environment, volume: plan.volume.name, at: plan.point.takenAtSeconds, keep_as_new: false, machine: plan.server.machine,
+    };
     const written = yield* callStoreBy(organizationId, by, { operation: "write", command });
     if (!written.ok) return yield* refuse(written.refusal.message);
   }
@@ -246,6 +248,9 @@ export const stageRollback = Effect.fn("Volumes.stageRollback")(function* (by: A
   const restore = volumes.find((volume) => volume.id === id)?.restore;
   if (restore?.state !== "pending" || restore.source === undefined || restore.into === undefined || restore.birth === undefined) {
     return yield* refuse(`${plan.volume.name}'s restore can't be read. Discard the restored volume, then approve again.`);
+  }
+  if (!restoreLandsOn(restore.birth, plan.server.machine)) {
+    return yield* refuse(`${plan.volume.name}'s restore wasn't staged to land on ${plan.server.name}. Discard the restored volume, then approve again.`);
   }
   return {
     namespace, machine: plan.server.machine, source: restore.source, sourceBirth: restore.source_birth ?? null, into: restore.into, birth: restore.birth, point: plan.point,

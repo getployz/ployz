@@ -155,7 +155,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
 
   async function restore(snapshot: ListedSnapshot, keepAsNew: boolean) {
     if (home === null) throw new Error("Waiting for your servers.");
-    const staged = await writer.commit(restoreVolumeCommand({ environment, volume, at: snapshot.created_unix_seconds, keepAsNew }));
+    const staged = await writer.commit(restoreVolumeCommand({ environment, volume, at: snapshot.created_unix_seconds, keepAsNew, machine: home }));
     if (staged.written !== "restored") throw new Error("The restore wasn't staged. Try again.");
     const terms = {
       namespace: staged.namespace, machine: home, source: staged.source, into: staged.into, birth: staged.birth,
