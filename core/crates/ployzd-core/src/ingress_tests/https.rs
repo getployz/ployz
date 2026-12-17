@@ -138,6 +138,12 @@ fn claimed(routes: &PublishedRoutes) -> Option<BTreeMap<IngressHost, [u8; 32]>> 
     routes.certificates.clone()
 }
 
+fn files(pins: &[&Pinned]) -> BTreeSet<String> {
+    pins.iter()
+        .flat_map(|pin| [pin.certificate.clone(), pin.key.clone()])
+        .collect()
+}
+
 fn challenge(token: &str) -> Http01 {
     Http01 {
         token: token.to_owned(),
@@ -275,7 +281,13 @@ async fn a_refused_reload_keeps_serving_and_claiming_the_previous_leaf() {
     let mut harness = started().await;
     let first = harness.pin("first", &["api.example"]);
     harness.https.certificates = pinned(&[(host(), &first)]);
-    harness.serve().await.unwrap();
+    assert_eq!(
+        harness.publisher.subscribe().borrow().certificate_files,
+        None,
+        "files are unbounded before a confirmed load"
+    );
+    let loaded = harness.serve().await.unwrap();
+    assert_eq!(loaded.certificate_files, Some(files(&[&first])));
     let safe = harness.file();
     let second = harness.pin("second", &["api.example"]);
     harness.https.certificates = pinned(&[(host(), &second)]);
@@ -284,15 +296,23 @@ async fn a_refused_reload_keeps_serving_and_claiming_the_previous_leaf() {
     assert!(harness.serve().await.is_err());
 
     assert_eq!(harness.file(), safe, "a restart serves the healthy load");
+    let refused = harness.publisher.subscribe().borrow().clone();
     assert_eq!(
-        claimed(&harness.publisher.subscribe().borrow()),
+        claimed(&refused),
         Some(BTreeMap::from([(host(), first.fingerprint)]))
     );
-    harness.admin.lock().unwrap().refuse = false;
     assert_eq!(
-        claimed(&harness.serve().await.unwrap()),
+        refused.certificate_files,
+        Some(files(&[&first, &second])),
+        "the refused load may have landed, and Caddy kept the one before it"
+    );
+    harness.admin.lock().unwrap().refuse = false;
+    let reloaded = harness.serve().await.unwrap();
+    assert_eq!(
+        claimed(&reloaded),
         Some(BTreeMap::from([(host(), second.fingerprint)]))
     );
+    assert_eq!(reloaded.certificate_files, Some(files(&[&second])));
 }
 
 #[tokio::test]

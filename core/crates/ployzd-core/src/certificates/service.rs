@@ -345,6 +345,9 @@ pub struct Service {
     refused: BTreeMap<(MachineId, Digest), SystemTime>,
     notes: BTreeMap<IngressHost, Note>,
     prune: bool,
+    /// Files of pins this replaced in `https` since Serving last answered: a load Serving
+    /// renders from them names files it has not reported yet.
+    handed: BTreeSet<String>,
     /// Pairs read back once because Caddy did not confirm serving them.
     rechecked: BTreeSet<String>,
 }
@@ -394,6 +397,7 @@ impl Service {
                 refused: BTreeMap::new(),
                 notes: BTreeMap::new(),
                 prune: true,
+                handed: BTreeSet::new(),
                 rechecked: BTreeSet::new(),
             },
             Certificates {
@@ -418,7 +422,7 @@ impl Service {
         self.reread();
         let (events_tx, mut events) = mpsc::channel(64);
         loop {
-            let due = self.pass(&inputs, &events_tx);
+            let due = self.pass(&mut inputs, &events_tx);
             let wait = due
                 .duration_since(SystemTime::now())
                 .unwrap_or_default()
@@ -429,7 +433,12 @@ impl Service {
                 changed = inputs.records.changed() => if changed.is_err() { break },
                 changed = self.seen.changed() => if changed.is_err() { break },
                 changed = inputs.views.changed() => if changed.is_err() { break },
-                changed = inputs.served.changed() => if changed.is_err() { break },
+                changed = inputs.served.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    self.handed.clear();
+                }
                 Some(event) = events.recv() => {
                     let record = inputs.records.borrow().clone();
                     self.event(&record, event);
@@ -717,12 +726,18 @@ impl Service {
     }
 
     /// One full look. Returns when the next look is due.
-    fn pass(&mut self, inputs: &Inputs, events: &mpsc::Sender<Event>) -> SystemTime {
+    fn pass(&mut self, inputs: &mut Inputs, events: &mpsc::Sender<Event>) -> SystemTime {
         let now = SystemTime::now();
         let record = inputs.records.borrow().clone();
         let seen = self.seen.borrow().clone();
         let view = inputs.views.borrow().clone();
-        let served = inputs.served.borrow().certificates.clone();
+        let (served, named) = {
+            let routes = inputs.served.borrow();
+            (
+                routes.certificates.clone(),
+                routes.certificate_files.clone(),
+            )
+        };
         let me = record.id();
         let holders = record.certificate_holders();
         let holding = holders.contains(&me) && record.machine().is_some();
@@ -855,6 +870,8 @@ impl Service {
                 });
             }
         }
+        let replaced = pinned_files(&self.https.borrow().https);
+        let pins_changed = replaced != pinned_files(&https);
         let admitted = Admitted {
             https,
             answers: Some(seen.clone()),
@@ -864,6 +881,10 @@ impl Service {
             *current = admitted;
             changed
         });
+        if pins_changed {
+            self.handed.extend(replaced);
+            inputs.served.mark_unchanged();
+        }
 
         // What holders may pull: only pairs of the current round Caddy confirmed serving.
         let mut public = Public {
@@ -989,7 +1010,7 @@ impl Service {
             Evidence::Offered(&publics)
         };
         self.report(&seen, &wanted, &conflicts, &evidence, now);
-        self.prune_unserved(served.as_ref());
+        self.prune_unserved(named.as_ref());
         due
     }
 
@@ -1021,25 +1042,26 @@ impl Service {
         }
     }
 
-    /// Remove pairs no longer indexed, once Caddy serves none of them, so a refused load
-    /// can still fall back to what it served before.
-    fn prune_unserved(&mut self, served: Option<&BTreeMap<IngressHost, Digest>>) {
+    /// Remove pairs no longer indexed once nothing Caddy may load names them: its running
+    /// config, a load in flight, the file a restart reads, or pins Serving may still render.
+    /// A refused load can still fall back to what it served before.
+    fn prune_unserved(&mut self, named: Option<&BTreeSet<String>>) {
         if !self.prune {
             return;
         }
-        let Some(served) = served else { return };
-        let held: BTreeSet<Digest> = self
-            .index
-            .names()
-            .flat_map(|name| self.index.held(name).map(|(kept, _)| kept.fingerprint))
+        let Some(named) = named else { return };
+        let keep: BTreeSet<Installed> = self.index.tags().filter_map(Installed::from_tag).collect();
+        let kept: BTreeSet<String> = keep
+            .iter()
+            .flat_map(|installed| [installed.certificate_file(), installed.key_file()])
             .collect();
-        if !served
-            .values()
-            .all(|fingerprint| held.contains(fingerprint))
+        if !named
+            .iter()
+            .chain(&self.handed)
+            .all(|file| kept.contains(file))
         {
             return;
         }
-        let keep: BTreeSet<Installed> = self.index.tags().filter_map(Installed::from_tag).collect();
         match self.installs.prune(&keep) {
             Ok(()) => {
                 let tags: BTreeSet<&str> = self.index.tags().collect();
@@ -1075,6 +1097,14 @@ fn expect<'a>(name: &'a CertificateHost, kept: &Kept) -> Expect<'a> {
         generation: kept.generation,
         fingerprint: Some(Fingerprint(kept.fingerprint)),
     }
+}
+
+fn pinned_files(https: &Https) -> BTreeSet<String> {
+    https
+        .certificates
+        .values()
+        .flat_map(|pinned| [pinned.certificate.clone(), pinned.key.clone()])
+        .collect()
 }
 
 /// The pin for an installed pair, by file names under the certificate directory.

@@ -315,6 +315,7 @@ async fn a_silent_or_unpinned_admin_never_acks() {
     for routes in [unpinned, harness.publisher.subscribe().borrow().clone()] {
         assert_eq!(routes.evidence, RouteEvidence::Unknown);
         assert_eq!(routes.addresses, None);
+        assert_eq!(routes.certificate_files, None);
     }
 }
 

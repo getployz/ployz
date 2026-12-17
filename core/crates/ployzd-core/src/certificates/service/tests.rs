@@ -540,6 +540,33 @@ impl Lab {
         });
     }
 
+    /// Return once a whole look that began after this call has finished, pruning included:
+    /// a passing hostname's row appears, then goes.
+    async fn looked(&self) {
+        let passing = hostname("passing.example.net");
+        for admitted in [true, false] {
+            self.certificates.seen.send_modify(|seen| {
+                if admitted {
+                    seen.hosts.insert(passing.clone());
+                } else {
+                    seen.hosts.remove(&passing);
+                }
+            });
+            let mut status = self.certificates.status();
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                status.wait_for(|rows| {
+                    rows.iter()
+                        .any(|row| row.hostname == CertificateHost::from(passing.clone()))
+                        == admitted
+                }),
+            )
+            .await
+            .expect("the coordinator looks again")
+            .unwrap();
+        }
+    }
+
     #[expect(clippy::let_and_return, reason = "the guard borrows the receiver")]
     async fn pins(&self, until: impl Fn(&Https) -> bool) -> Https {
         let mut https = self.certificates.https();
@@ -710,6 +737,85 @@ async fn a_pin_caddy_stops_confirming_is_read_back_and_dropped_when_its_files_ar
         .send_modify(|routes| routes.certificates = Some(BTreeMap::new()));
     lab.pins(|https| https.certificates.is_empty()).await;
     lab.offers(|public| public.offers.is_empty()).await;
+    lab.shutdown.cancel();
+}
+
+#[tokio::test]
+async fn a_retired_pair_stays_on_disk_while_caddy_a_restart_or_a_load_in_flight_may_name_it() {
+    let ca = ca();
+    let lab = Lab::new(&ca).await;
+    let app = "app.example.com";
+    lab.admit(&[app]);
+    lab.publish(set(&ca, app)).await;
+    let pinned = lab
+        .pins(|https| https.certificates.contains_key(&hostname(app)))
+        .await;
+    let pin = pinned.certificates.get(&hostname(app)).unwrap().clone();
+    let certs = crate::ingress::certificate_dir(&lab.data);
+    let on_disk = || [&pin.certificate, &pin.key].map(|file| certs.join(file).exists());
+    // Caddy loaded the pair and its restart file names it, but no handshake showed it yet.
+    let named = BTreeSet::from([pin.certificate.clone(), pin.key.clone()]);
+    lab.served.send_modify(|routes| {
+        routes.certificates = Some(BTreeMap::new());
+        routes.certificate_files = Some(named.clone());
+    });
+
+    lab.publish(clear(app)).await;
+    lab.pins(|https| https.certificates.is_empty()).await;
+    lab.looked().await;
+    assert_eq!(
+        on_disk(),
+        [true; 2],
+        "a render of the last pins may be in flight"
+    );
+    // A refused load keeps Caddy and its restart file on the cleared pair.
+    lab.served
+        .send_modify(|routes| routes.certificates = Some(BTreeMap::new()));
+    lab.looked().await;
+    assert_eq!(
+        on_disk(),
+        [true; 2],
+        "Caddy may still name the cleared pair"
+    );
+    lab.served
+        .send_modify(|routes| routes.certificate_files = None);
+    lab.looked().await;
+    assert_eq!(on_disk(), [true; 2], "nothing bounds what Caddy names");
+
+    lab.served
+        .send_modify(|routes| routes.certificate_files = Some(BTreeSet::new()));
+    lab.looked().await;
+    assert_eq!(on_disk(), [false; 2], "a load without it retires its files");
+    lab.shutdown.cancel();
+}
+
+#[tokio::test]
+async fn a_pair_handed_to_caddy_stays_on_disk_until_serving_answers_after_it_is_retired() {
+    let ca = ca();
+    let lab = Lab::new(&ca).await;
+    let app = "app.example.com";
+    lab.served.send_modify(|routes| {
+        routes.certificates = Some(BTreeMap::new());
+        routes.certificate_files = Some(BTreeSet::new());
+    });
+    lab.admit(&[app]);
+    lab.publish(set(&ca, app)).await;
+    let pinned = lab
+        .pins(|https| https.certificates.contains_key(&hostname(app)))
+        .await;
+    let pin = pinned.certificates.get(&hostname(app)).unwrap().clone();
+    let certs = crate::ingress::certificate_dir(&lab.data);
+    let on_disk = || [&pin.certificate, &pin.key].map(|file| certs.join(file).exists());
+
+    // Serving read the pin and has not answered since: its load may name the pair.
+    lab.publish(clear(app)).await;
+    lab.pins(|https| https.certificates.is_empty()).await;
+    lab.looked().await;
+    assert_eq!(on_disk(), [true; 2]);
+
+    lab.served.send_modify(|routes| routes.count += 1);
+    lab.looked().await;
+    assert_eq!(on_disk(), [false; 2], "a later answer retires it");
     lab.shutdown.cancel();
 }
 

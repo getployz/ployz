@@ -59,6 +59,10 @@ pub struct PublishedRoutes {
     /// The leaf fingerprint each hostname's handshake served under the confirmed load, `None`
     /// while no load is confirmed. A hostname whose leaf no handshake showed is left out.
     pub certificates: Option<BTreeMap<IngressHost, [u8; 32]>>,
+    /// Every pinned file the running Caddy, a load in flight or the file a restart reads may
+    /// name. `None` until a confirmed load, with the file a restart reads holding it, bounds
+    /// them.
+    pub certificate_files: Option<BTreeSet<String>>,
 }
 
 /// Where the daemon reaches the Ingress Proxy's HTTPS listener, the host port it publishes.
@@ -73,6 +77,18 @@ struct CaddyInput {
     projection: Option<IngressProjection>,
     caddy: Option<ContainerId>,
     marker: Marker,
+}
+
+impl CaddyInput {
+    /// The pinned files this config names.
+    fn files(&self) -> BTreeSet<String> {
+        self.projection
+            .iter()
+            .flat_map(|projection| &projection.sites)
+            .filter_map(|site| Some(site.https()?.0))
+            .flat_map(pinned_files)
+            .collect()
+    }
 }
 
 impl Input for CaddyInput {
@@ -212,6 +228,9 @@ impl Publisher {
         caddies: &[ContainerObservation],
         https: &Https,
     ) -> io::Result<PublishedRoutes> {
+        if local.accepts_ingress {
+            self.name_files(https.certificates.values());
+        }
         let https = if local.accepts_ingress {
             let (https, certs) = (https.clone(), self.certs.clone());
             off_runtime(move || Ok(https.admitted(&certs))).await?
@@ -266,7 +285,7 @@ impl Publisher {
             })
         };
         if retired && result.is_ok() {
-            self.settle(&acked);
+            self.settle(&acked, BTreeSet::new());
         }
         let (public, with_door) = self
             .load
@@ -329,6 +348,7 @@ impl Publisher {
             routes.addresses = None;
             routes.with_door = None;
             routes.certificates = None;
+            routes.certificate_files = None;
         });
         ProxyProof::Unknown
     }
@@ -452,7 +472,7 @@ impl Publisher {
             },
         ) {
             self.after(PassOutcome::Cached { addresses: served });
-            self.settle(acked);
+            self.settle(acked, input.files());
             return Ok(());
         }
         self.widen(acked);
@@ -484,6 +504,7 @@ impl Publisher {
         };
         let marker_after = self.admin.marker_after().await;
         let confirmed = applied == Applied::Ok && marker_after.as_ref() == Some(&input.marker);
+        let files = input.files();
         self.after(PassOutcome::Loaded {
             input,
             addresses: served,
@@ -491,7 +512,7 @@ impl Publisher {
             marker_after,
         });
         if confirmed {
-            self.settle(acked);
+            self.settle(acked, files);
             return Ok(());
         }
         result.and(Err(io::Error::other(
@@ -512,12 +533,29 @@ impl Publisher {
         });
     }
 
-    /// Caddy and the file a restart reads both route exactly `acked`.
-    fn settle(&self, acked: &AckedCopies) {
+    /// Caddy and the file a restart reads may name `pins`' files from here on, so a load
+    /// carrying them is never sent before they are reported.
+    fn name_files<'a>(&self, pins: impl IntoIterator<Item = &'a Pinned>) {
+        self.routes
+            .send_if_modified(|routes| match &mut routes.certificate_files {
+                Some(named) => {
+                    let before = named.len();
+                    named.extend(pins.into_iter().flat_map(pinned_files));
+                    named.len() != before
+                }
+                None => false,
+            });
+    }
+
+    /// Caddy and the file a restart reads both route exactly `acked` and name exactly
+    /// `files`.
+    fn settle(&self, acked: &AckedCopies, files: BTreeSet<String>) {
         let settled = RouteEvidence::settled(acked);
         self.routes.send_if_modified(|routes| {
-            let changed = routes.evidence != settled;
+            let changed =
+                routes.evidence != settled || routes.certificate_files.as_ref() != Some(&files);
             routes.evidence = settled;
+            routes.certificate_files = Some(files);
             changed
         });
     }
@@ -549,6 +587,10 @@ async fn served_leaf(at: SocketAddr, host: &IngressHost, local: &MachineId) -> O
     let answered = response.status() == reqwest::StatusCode::OK
         && response.text().await.ok()? == local.as_str();
     answered.then_some(leaf)
+}
+
+fn pinned_files(pinned: &Pinned) -> [String; 2] {
+    [pinned.certificate.clone(), pinned.key.clone()]
 }
 
 /// File work that fsyncs runs on a blocking thread, so a slow disk never stalls the runtime.
