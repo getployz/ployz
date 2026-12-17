@@ -1,11 +1,11 @@
 ---
 name: verify-copy-order
-description: Model-check how Deploy runs order their copies by gen (the run's one gen minted at execution start from the operator's clock and the plan's newest copy, the destination's OlderThanIn guard, the boot pass) against two operators, a skewed clock, a stale plan snapshot, a dead run's late steps, replication lag and a power cycle, with the Stateright model in core/crates/ployz-verify/src/copy_order.rs. Use when a change touches core/crates/ployz-decide/src/copy_gen.rs, Gens or Start in core/crates/ployz-client/src/deploy/exec/gens.rs, Facts::newest_copy in deploy/planning.rs, Approved::confirm in deploy/pipeline.rs, or newer_in in ployzd's machine/local_machine/rotation.rs.
+description: Model-check how Deploy runs order their copies by gen (the run's one gen minted at execution start from the operator's clock and the plan's newest copy, the destination's OlderThanIn guard, the boot pass) against two operators, a skewed clock, a stale plan snapshot, a dead run's late steps, direct owner reads interleaved with other steps, and a power cycle, with the Stateright model in core/crates/ployz-verify/src/copy_order.rs. Use when a change touches core/crates/ployz-decide/src/copy_gen.rs, Gens or Start in core/crates/ployz-client/src/deploy/exec/gens.rs, Facts::newest_copy in deploy/planning.rs, Approved::confirm in deploy/pipeline.rs, or guard_reads, confirm_newer or newer_in in ployzd's machine/local_machine/rotation.rs, or peer_containers in ployzd's mesh_peer.rs.
 ---
 
 # Verify copy order
 
-The model in `core/crates/ployz-verify/src/copy_order.rs` explores every interleaving of two Deploy runs of one Service across three Machines. D1 places on M1 and M2, D2 on M2 and M3. Each run plans (its snapshot lists every copy, or none), starts and mints its gen with the real `ployz_decide::copy_gen::mint`, then sends Create and In to each Machine. D1's clock is exact and D2's is exact, behind or ahead. A run may end at any point while its sent steps still land. Machines read each other's rows one at a time, and one may power cycle and run its boot pass. The In guard and the boot pass are re-stated from ployzd; the module doc names the code each step copies.
+The model in `core/crates/ployz-verify/src/copy_order.rs` explores every interleaving of two Deploy runs of one Service across three Machines. D1 places on M1 and M2, D2 on M2 and M3. Each run plans (its snapshot lists every copy, or none), starts and mints its gen with the real `ployz_decide::copy_gen::mint`, then sends Create and In to each Machine. An In asks each other Machine's owner for its copies one read at a time, then decides from those answers and its own Machine's copies listed afresh, as `guard_reads`, `confirm_newer` and `newer_in` do. D1's clock is exact and D2's is exact, behind or ahead. A run may end at any point while its sent steps still land. An owner that never answers is the path where that In never decides. One Machine may power cycle and run its boot pass over every owner's copies. The In guard and the boot pass are re-stated from ployzd; the module doc names the code each step copies.
 
 The properties, in one sentence each:
 
@@ -16,7 +16,7 @@ The properties, in one sentence each:
 - After its boot pass a Machine routes no copy below a newer In sibling it sees.
 - No run mints past 2^53 − 1.
 
-Each `sometimes` is reached: an ended run's copy In beside a newer run's copy its Machine hadn't read (the accepted window), a boot pass retiring a superseded copy, and a clock-behind run whose plan missed the newer copies refused `NewerServing`.
+Each `sometimes` is reached: an ended run's copy In beside a newer run's copy its owner reads hadn't seen (the accepted window), a boot pass retiring a superseded copy, and a clock-behind run whose plan missed the newer copies refused `NewerServing`.
 
 ## Run it
 

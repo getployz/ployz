@@ -13,17 +13,23 @@
 //!   at the operator's clock. D1's clock is exact; D2's is exact, a second behind, or a
 //!   second ahead, more than the whole schedule takes. Draws differ per operator.
 //! - Create (`EnsureContainer` with `RunRotation::Pending`): a Pending copy at the run's gen.
-//! - In (the daemon's `newer_in` in ployzd's local_machine/rotation.rs): refused while the
-//!   Machine's own copies, or the replicated rows it has read, show an In sibling at a
+//! - Read (`guard_reads` in ployzd's local_machine/rotation.rs, through `peer_containers`):
+//!   an In asks each other Machine's owner for its copies directly. Each owner answers at
+//!   its own moment, so other steps interleave between the reads. An owner that doesn't
+//!   answer fails the In with no decision, which is the path where that In never lands.
+//! - In (`confirm_newer`, then `newer_in` under the Service's claim): refused while a
+//!   copy this Machine lists afresh, or one an owner answered with, is an In sibling at a
 //!   strictly higher gen. Copies of the two runs supersede each other by spec, and one
-//!   run's copies are `created_by` it, so every newer In sibling counts. The guard lives in
-//!   the daemon and is unchanged here, so the model re-states it; the decision under check
-//!   is `mint`.
+//!   run's copies are `created_by` it, so every newer In sibling counts. `route_in` also
+//!   runs this guard on earlier reads before it starts the copy; that check refuses only
+//!   where a decision at that moment would, so the model keeps the deciding one. The
+//!   guard lives in the daemon, so the model re-states it; the decision under check is
+//!   `mint`.
 //! - End: the run finishes or its operator dies. Steps it sent may still land after, as a
 //!   dead run's late steps do, since nothing here waits on a run being alive.
-//! - Replicate: one Machine reads every other Machine's copies through Corrosion.
-//! - Power cycle (`boot_pass::candidates`): one Machine reads the others, then sets Out each
-//!   of its In copies whose newest In sibling it sees has a strictly higher gen.
+//! - Power cycle (`boot_pass::candidates`): one Machine reads every owner's copies, then
+//!   sets Out each of its In copies whose newest In sibling it sees has a strictly higher
+//!   gen.
 //!
 //! Out of scope: drains and Global catch-up, which copy their source copy's gen; the
 //! replica count the boot pass trims; Volumes, whose safety rides `VolumeGen`.
@@ -95,7 +101,12 @@ struct Run {
     after_other_ended: bool,
     /// Steps sent: Create then In, per placed Machine.
     sent: [u8; 2],
+    /// What each owner answered the pending In on each placed Machine, by Machine.
+    asked: [Answers; 2],
 }
+
+/// One In's reads: each owner's copies by run, once that owner answered.
+type Answers = [Option<[Option<Copy>; RUNS]>; MACHINES];
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub(crate) struct State {
@@ -104,8 +115,6 @@ pub(crate) struct State {
     runs: [Run; RUNS],
     /// Each Machine's own copies, by run.
     local: [[Option<Copy>; RUNS]; MACHINES],
-    /// What each Machine last read of the other Machines' copies, by Machine and run.
-    replicated: [[[Option<Copy>; RUNS]; MACHINES]; MACHINES],
     power_cycled: bool,
     /// Ghost: an In refused, as (refused run, run of the newer copy).
     refusals: BTreeSet<(usize, usize)>,
@@ -118,9 +127,9 @@ pub(crate) enum Action {
     Plan { run: usize, full: bool },
     Start(usize),
     Create { run: usize, at: usize },
+    Read { run: usize, at: usize, owner: usize },
     In { run: usize, at: usize },
     End(usize),
-    Replicate(usize),
     PowerCycle(usize),
 }
 
@@ -184,21 +193,29 @@ impl CopyOrder {
             .filter_map(|(run, copy)| copy.map(|copy| (run, copy)))
     }
 
-    /// The In siblings Machine `at` sees: its own, then the replicated rows it read.
-    fn seen_in(state: &State, at: usize) -> impl Iterator<Item = (usize, u64)> + '_ {
+    /// The In siblings an In of `run` on Machine `at` sees: the Machine's own copies,
+    /// listed afresh, then what each owner answered.
+    fn seen_in(state: &State, run: usize, at: usize) -> impl Iterator<Item = (usize, u64)> + '_ {
         let own = state.machine(at).iter().enumerate();
         let read = state
-            .replicated
-            .get(at)
+            .run(run)
+            .asked
+            .get(slot(run, at))
             .into_iter()
             .flatten()
-            .enumerate()
-            .filter(move |(machine, _)| *machine != at)
-            .flat_map(|(_, copies)| copies.iter().enumerate());
-        own.chain(read).filter_map(|(run, copy)| {
-            copy.filter(|copy| copy.rotation == Rotation::In)
-                .map(|copy| (run, copy.r#gen))
-        })
+            .flatten()
+            .flat_map(|copies| copies.iter().enumerate());
+        serving(own.chain(read))
+    }
+
+    /// Every In copy on every Machine, as the boot pass reads them from their owners.
+    fn every_in(state: &State) -> impl Iterator<Item = (usize, u64)> + '_ {
+        serving(
+            state
+                .local
+                .iter()
+                .flat_map(|copies| copies.iter().enumerate()),
+        )
     }
 
     fn newer(self, sibling: u64, copy: u64) -> bool {
@@ -206,21 +223,6 @@ impl CopyOrder {
             sibling >= copy
         } else {
             sibling > copy
-        }
-    }
-
-    fn replicate(state: &mut State, at: usize) {
-        for machine in 0..MACHINES {
-            if machine != at {
-                let copies = *state.machine(machine);
-                if let Some(read) = state
-                    .replicated
-                    .get_mut(at)
-                    .and_then(|read| read.get_mut(machine))
-                {
-                    *read = copies;
-                }
-            }
         }
     }
 }
@@ -242,12 +244,12 @@ impl Model for CopyOrder {
                     r#gen: None,
                     after_other_ended: false,
                     sent: [0; 2],
+                    asked: [[None; MACHINES]; 2],
                 };
                 starts.push(State {
                     now: 0,
                     runs: [run(first), run(second)],
                     local: [[None; RUNS]; MACHINES],
-                    replicated: [[[None; RUNS]; MACHINES]; MACHINES],
                     power_cycled: false,
                     refusals: BTreeSet::new(),
                     booted: None,
@@ -275,21 +277,33 @@ impl Model for CopyOrder {
                 Phase::Ended => {}
             }
             if matches!(run.phase, Phase::Started | Phase::Ended) {
-                for (at, sent) in placed(index).into_iter().zip(run.sent) {
+                for ((at, sent), asked) in placed(index).into_iter().zip(run.sent).zip(run.asked) {
                     match sent {
                         0 => actions.push(Action::Create { run: index, at }),
-                        1 => actions.push(Action::In { run: index, at }),
+                        1 => {
+                            let unread: Vec<_> = (0..MACHINES)
+                                .filter(|owner| *owner != at)
+                                .filter(|owner| asked.get(*owner).is_some_and(Option::is_none))
+                                .collect();
+                            if unread.is_empty() {
+                                actions.push(Action::In { run: index, at });
+                            }
+                            for owner in unread {
+                                actions.push(Action::Read {
+                                    run: index,
+                                    at,
+                                    owner,
+                                });
+                            }
+                        }
                         _ => {}
                     }
                 }
             }
         }
-        if Self::all_copies(state).next().is_some() {
+        if !state.power_cycled && Self::all_copies(state).next().is_some() {
             for at in 0..MACHINES {
-                actions.push(Action::Replicate(at));
-                if !state.power_cycled {
-                    actions.push(Action::PowerCycle(at));
-                }
+                actions.push(Action::PowerCycle(at));
             }
         }
     }
@@ -335,15 +349,29 @@ impl Model for CopyOrder {
                 });
                 state.mark_sent(run, at, 1);
             }
+            Action::Read { run, at, owner } => {
+                let copies = *state.machine(owner);
+                if let Some(answer) = state
+                    .run_mut(run)
+                    .asked
+                    .get_mut(slot(run, at))
+                    .and_then(|asked| asked.get_mut(owner))
+                {
+                    *answer = Some(copies);
+                }
+            }
             Action::In { run, at } => {
-                state.mark_sent(run, at, 2);
                 let copy = state.copy(at, run)?;
+                let newer = Self::seen_in(&state, run, at)
+                    .filter(|(_, r#gen)| self.newer(*r#gen, copy.r#gen))
+                    .max_by_key(|(_, r#gen)| *r#gen);
+                state.mark_sent(run, at, 2);
+                if let Some(asked) = state.run_mut(run).asked.get_mut(slot(run, at)) {
+                    *asked = [None; MACHINES];
+                }
                 if copy.rotation != Rotation::Pending {
                     return Some(state);
                 }
-                let newer = Self::seen_in(&state, at)
-                    .filter(|(_, r#gen)| self.newer(*r#gen, copy.r#gen))
-                    .max_by_key(|(_, r#gen)| *r#gen);
                 match newer {
                     Some((blocker, _)) => {
                         state.refusals.insert((run, blocker));
@@ -356,10 +384,8 @@ impl Model for CopyOrder {
                     }
                 }
             }
-            Action::Replicate(at) => Self::replicate(&mut state, at),
             Action::PowerCycle(at) => {
-                Self::replicate(&mut state, at);
-                let newest = Self::seen_in(&state, at).map(|(_, r#gen)| r#gen).max();
+                let newest = Self::every_in(&state).map(|(_, r#gen)| r#gen).max();
                 for copy in state.local.get_mut(at).into_iter().flatten().flatten() {
                     if copy.rotation == Rotation::In
                         && newest.is_some_and(|newest| newest > copy.r#gen)
@@ -412,7 +438,7 @@ impl Model for CopyOrder {
             }),
             Property::always(NO_OLDER_OVER_SEEN, |_, state: &State| {
                 state.booted.is_none_or(|at| {
-                    let newest = CopyOrder::seen_in(state, at).map(|(_, r#gen)| r#gen).max();
+                    let newest = CopyOrder::every_in(state).map(|(_, r#gen)| r#gen).max();
                     state.machine(at).iter().flatten().all(|copy| {
                         copy.rotation != Rotation::In
                             || newest.is_none_or(|newest| newest <= copy.r#gen)
@@ -460,6 +486,24 @@ fn placed(run: usize) -> [usize; 2] {
     *PLACED.get(run).expect("a run")
 }
 
+/// Which of its placed Machines `at` is for `run`.
+fn slot(run: usize, at: usize) -> usize {
+    placed(run)
+        .iter()
+        .position(|machine| *machine == at)
+        .expect("a placed Machine")
+}
+
+/// The In copies among `copies`, by run and gen.
+fn serving<'a>(
+    copies: impl Iterator<Item = (usize, &'a Option<Copy>)> + 'a,
+) -> impl Iterator<Item = (usize, u64)> + 'a {
+    copies.filter_map(|(run, copy)| {
+        copy.filter(|copy| copy.rotation == Rotation::In)
+            .map(|copy| (run, copy.r#gen))
+    })
+}
+
 impl State {
     fn run(&self, run: usize) -> &Run {
         self.runs.get(run).expect("a run")
@@ -485,11 +529,7 @@ impl State {
     }
 
     fn mark_sent(&mut self, run: usize, at: usize, step: u8) {
-        let slot = placed(run)
-            .iter()
-            .position(|machine| *machine == at)
-            .expect("a placed Machine");
-        if let Some(sent) = self.run_mut(run).sent.get_mut(slot) {
+        if let Some(sent) = self.run_mut(run).sent.get_mut(slot(run, at)) {
             *sent = step;
         }
     }
@@ -504,7 +544,7 @@ const NO_OLDER_OVER_SEEN: &str =
     "after its boot pass a Machine routes no copy below a newer In sibling it sees";
 const BELOW_CEILING: &str = "no run mints past 2^53 - 1";
 const LATE_IN_BESIDE_NEWER: &str =
-    "an ended run's copy is In beside a newer run's In copy that its Machine hadn't read";
+    "an ended run's copy is In beside a newer run's In copy its owner reads hadn't seen";
 const BOOT_PASS_RETIRES: &str = "a boot pass sets Out a copy a newer one superseded";
 const CLOCK_BEHIND_REFUSED: &str =
     "a run behind the clock whose plan missed the newer copies is refused NewerServing";
@@ -564,9 +604,14 @@ fn reads_as(action: Action) -> String {
         }
         Action::Start(run) => format!("D{}: confirm mints the run's gen", run + 1),
         Action::Create { run, at } => format!("D{}: Create on M{}", run + 1, at + 1),
+        Action::Read { run, at, owner } => format!(
+            "D{}'s In on M{} reads M{}'s copies from their owner",
+            run + 1,
+            at + 1,
+            owner + 1
+        ),
         Action::In { run, at } => format!("D{}: In on M{}, newer_in decides", run + 1, at + 1),
         Action::End(run) => format!("D{} ends; its sent steps may still land", run + 1),
-        Action::Replicate(at) => format!("M{} reads the others' rows", at + 1),
         Action::PowerCycle(at) => format!("M{} powers off and on; the boot pass runs", at + 1),
     }
 }
@@ -589,7 +634,7 @@ mod tests {
         }
     }
 
-    /// Every interleaving of two runs, skewed clocks, stale plans, late steps, replication
+    /// Every interleaving of two runs, skewed clocks, stale plans, late steps, owner reads
     /// and a power cycle keeps every property, and every `sometimes` is reached.
     #[test]
     fn a_run_minted_gen_orders_copies_by_execution() {
