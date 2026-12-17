@@ -450,17 +450,6 @@ async fn run_worker_case(root: &Path, case: &str) {
             mark("active-ployz-volume-plugin.socket");
             mark("active-ployz-volume-plugin.service");
         }
-        "succeeded" => {
-            // A release before the daemon owned the Observe Store installed and enabled it here.
-            let wants = paths.systemd_dir.join("multi-user.target.wants");
-            fs::create_dir_all(&wants).unwrap();
-            fs::write(paths.systemd_dir.join("ployz-observe.service"), "").unwrap();
-            std::os::unix::fs::symlink(
-                paths.systemd_dir.join("ployz-observe.service"),
-                wants.join("ployz-observe.service"),
-            )
-            .unwrap();
-        }
         "activation-restored" => fs::write(&paths.systemd_dir, "blocked").unwrap(),
         "downgrade-before-fence" | "downgrade-fence-aware" => {
             if case == "downgrade-fence-aware" {
@@ -629,13 +618,6 @@ async fn run_worker_case(root: &Path, case: &str) {
             );
             assert_eq!(installed, upgraded);
             assert_eq!(transitions(root), started);
-            assert!(
-                !paths
-                    .systemd_dir
-                    .join("multi-user.target.wants/ployz-observe.service")
-                    .exists()
-            );
-            assert!(!paths.systemd_dir.join("ployz-observe.service").exists());
         }
         "readiness-restored" => {
             assert_eq!(outcome, failed(&format!("{unready}; restored 1.2.2")));

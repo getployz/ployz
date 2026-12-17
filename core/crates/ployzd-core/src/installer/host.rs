@@ -225,7 +225,7 @@ pub(super) async fn install_units(paths: &InstallPaths) -> Result<(), Error> {
 ///
 /// # Errors
 ///
-/// Returns the first unit directory, file, or legacy unit removal that failed.
+/// Returns the first unit directory or file write that failed.
 pub fn write_units(bin_dir: &Path, run_dir: &Path, systemd_dir: &Path) -> Result<(), Error> {
     fs::create_dir_all(systemd_dir).map_err(|source| Error::Io {
         stage: "create systemd unit directory",
@@ -250,8 +250,7 @@ pub fn write_units(bin_dir: &Path, run_dir: &Path, systemd_dir: &Path) -> Result
         &systemd_dir.join(Unit::VolumePluginService.name()),
         &volume_plugin_service_unit(bin_dir),
         "write Volume plugin service unit",
-    )?;
-    remove_legacy_observe_unit(systemd_dir)
+    )
 }
 
 pub(super) fn remove_unknown_retired(running: &RunningDaemon) -> Result<(), Error> {
@@ -380,29 +379,6 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=true
 "
     )
-}
-
-/// The daemon writes the Observe Store as a runtime unit, which a
-/// leftover `/etc` copy would shadow.
-fn remove_legacy_observe_unit(systemd_dir: &Path) -> Result<(), Error> {
-    for path in [
-        systemd_dir
-            .join("multi-user.target.wants")
-            .join(Unit::Observe.name()),
-        systemd_dir.join(Unit::Observe.name()),
-    ] {
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => {
-                return Err(Error::Io {
-                    stage: "remove legacy Log Store unit",
-                    source,
-                });
-            }
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn write_file_atomically(

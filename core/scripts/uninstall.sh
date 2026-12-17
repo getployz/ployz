@@ -9,8 +9,6 @@ RUNTIME_SYSTEMD_DIR=${RUNTIME_SYSTEMD_DIR:-/run/systemd/system}
 PLOYZ_USER=ployz
 PLOYZ_DATA_DIR=${PLOYZ_DATA_DIR:-/var/lib/ployz}
 PLOYZ_RUN_DIR=${PLOYZ_RUN_DIR:-/run/ployz}
-PLOYZ_CHECKIN_DIR=${PLOYZ_CHECKIN_DIR:-/var/lib/ployz-checkin}
-PLOYZ_FLEET_TOKEN_FILE=${PLOYZ_FLEET_TOKEN_FILE:-/etc/ployz/fleet-token}
 
 log() { echo "$1"; }
 error() { echo "ERROR: $1" >&2; exit 1; }
@@ -22,7 +20,7 @@ confirm() {
 }
 
 safe_owned_directory() {
-    case "$1" in /var/lib/ployz|/var/lib/ployz-checkin|/run/ployz|/tmp/*) return ;; *) return 1 ;; esac
+    case "$1" in /var/lib/ployz|/run/ployz|/tmp/*) return ;; *) return 1 ;; esac
 }
 
 check_state() {
@@ -96,8 +94,6 @@ EOF
     [ "$EUID" -eq 0 ] || error "Run this uninstaller with sudo or as root"
     safe_owned_directory "$PLOYZ_DATA_DIR" || error "Refusing unsafe data directory: $PLOYZ_DATA_DIR"
     safe_owned_directory "$PLOYZ_RUN_DIR" || error "Refusing unsafe run directory: $PLOYZ_RUN_DIR"
-    safe_owned_directory "$PLOYZ_CHECKIN_DIR" || error "Refusing unsafe check-in directory: $PLOYZ_CHECKIN_DIR"
-    case "$PLOYZ_FLEET_TOKEN_FILE" in /etc/ployz/fleet-token|/tmp/*) ;; *) error "Refusing unsafe Fleet Token file: $PLOYZ_FLEET_TOKEN_FILE" ;; esac
     log "This removes Ployz state and managed containers but retains Docker, images, and named volumes."
     if ! confirm "Continue with destructive Ployz uninstall?"; then
         log "Uninstall cancelled"
@@ -105,7 +101,6 @@ EOF
     fi
 
     check_state >/dev/null
-    stop_loaded_units ployz-checkin.service
     stop_loaded_units 'ployz-upgrade-*.service'
     # Share MutationGate's flock so installation cannot race destructive cleanup.
     umask 077
@@ -158,25 +153,17 @@ EOF
     fi
 
     systemctl stop ployz-volume-plugin.socket ployz-volume-plugin.service 2>/dev/null || true
-    systemctl disable ployz-checkin.service ployz.service ployz.socket ployz-volume-plugin.socket ployz-volume-plugin.service ployz-observe.service ployz-fence.service 2>/dev/null || true
-    # Docker requires the fence unit through this drop-in; left behind, Docker never starts.
-    rm -f "$INSTALL_SYSTEMD_DIR/docker.service.d/ployz-fence.conf"
-    rm -f "$INSTALL_SYSTEMD_DIR/ployz-checkin.service" \
-        "$INSTALL_SYSTEMD_DIR/ployz.service" \
+    systemctl disable ployz.service ployz.socket ployz-volume-plugin.socket ployz-volume-plugin.service ployz-observe.service 2>/dev/null || true
+    rm -f "$INSTALL_SYSTEMD_DIR/ployz.service" \
         "$INSTALL_SYSTEMD_DIR/ployz.socket" \
-        "$INSTALL_SYSTEMD_DIR/ployz-observe.service" \
         "$INSTALL_SYSTEMD_DIR/ployz-volume-plugin.socket" \
         "$INSTALL_SYSTEMD_DIR/ployz-volume-plugin.service" \
-        "$INSTALL_SYSTEMD_DIR/ployz-fence.service" \
         "$RUNTIME_SYSTEMD_DIR/ployz-dns.service" \
         "$RUNTIME_SYSTEMD_DIR/ployz-observe.service"
     systemctl daemon-reload
     remove_fence
 
     rm -rf "$PLOYZ_DATA_DIR"
-    # Left by a host that waited to join with a Fleet Token, before releases dropped them.
-    rm -rf "$PLOYZ_CHECKIN_DIR"
-    rm -f "$PLOYZ_FLEET_TOKEN_FILE"
     # Preserve the locked inode until reboot; replacing it would bypass exclusion.
     find "$PLOYZ_RUN_DIR" -mindepth 1 -maxdepth 1 ! -name .install.lock -exec rm -rf -- {} +
     if id "$PLOYZ_USER" >/dev/null 2>&1; then userdel "$PLOYZ_USER"; fi

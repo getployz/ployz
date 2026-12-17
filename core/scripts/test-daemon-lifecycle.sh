@@ -17,8 +17,8 @@ export DOCKER_ROOT
 cat > "$TMP/bin/docker" <<'EOF'
 #!/bin/sh
 echo "docker $*" >> "$LOG"
-[ ! -e "$PLOYZ_RUN_DIR/checkin" ] && [ ! -e "$PLOYZ_RUN_DIR/worker" ] && [ ! -e "$PLOYZ_RUN_DIR/daemon" ] && [ ! -e "$PLOYZ_RUN_DIR/dns" ] || {
-    echo "unsafe cleanup: active check-in, upgrade worker, daemon or dns" | tee -a "$LOG" >&2
+[ ! -e "$PLOYZ_RUN_DIR/worker" ] && [ ! -e "$PLOYZ_RUN_DIR/daemon" ] && [ ! -e "$PLOYZ_RUN_DIR/dns" ] || {
+    echo "unsafe cleanup: active upgrade worker, daemon or dns" | tee -a "$LOG" >&2
     exit 1
 }
 if flock -n "$PLOYZ_RUN_DIR/.install.lock" true; then
@@ -28,6 +28,7 @@ fi
 case "$*" in
     'ps -aq --filter label=ployz.managed') echo managed-container ;;
     'network ls -q --filter name=^ployz$') echo ployz-network ;;
+    'network rm ployz-network') ;;
     'info --format {{.DockerRootDir}}') echo "$DOCKER_ROOT" ;;
     'rm -f '*)
         grep -Eq '^systemctl stop .*ployz-volume-plugin\.(socket|service)' "$LOG" && {
@@ -52,9 +53,6 @@ case "$*" in
             *'ployz-upgrade-*.service')
                 [ ! -e "$PLOYZ_RUN_DIR/worker" ] || echo 'ployz-upgrade-test.service loaded active running Upgrade'
                 ;;
-            *'ployz-checkin.service')
-                [ ! -e "$PLOYZ_RUN_DIR/checkin" ] || echo 'ployz-checkin.service loaded active running Check-in'
-                ;;
             *'ployz.service')
                 [ ! -e "$PLOYZ_RUN_DIR/daemon" ] || echo 'ployz.service loaded active running Daemon'
                 ;;
@@ -65,10 +63,6 @@ case "$*" in
                 [ ! -e "$PLOYZ_RUN_DIR/dns" ] || echo 'ployz-dns.service loaded active running Internal DNS'
                 ;;
         esac
-        ;;
-    'stop ployz-checkin.service')
-        [ "$SCENARIO" != checkin-stop-failure ] || exit 1
-        rm -f "$PLOYZ_RUN_DIR/checkin"
         ;;
     'stop ployz-upgrade-test.service')
         [ "$SCENARIO" != worker-stop-failure ] || exit 1
@@ -111,18 +105,16 @@ chmod 0755 "$TMP/bin"/*
 run_uninstall() {
     sudo env PATH="$TMP/bin:$PATH" LOG="$LOG" SCENARIO="$SCENARIO" DOCKER_ROOT="$DOCKER_ROOT" PLOYZ_AUTO_CONFIRM=true \
         INSTALL_BIN_DIR="$TMP/install" INSTALL_SYSTEMD_DIR="$TMP/systemd" RUNTIME_SYSTEMD_DIR="$TMP/runtime-systemd" \
-        PLOYZ_DATA_DIR="$TMP/state" PLOYZ_RUN_DIR="$TMP/run" PLOYZ_CHECKIN_DIR="$TMP/checkin" \
-        PLOYZ_FLEET_TOKEN_FILE="$TMP/etc/fleet-token" bash "$ROOT/scripts/uninstall.sh"
+        PLOYZ_DATA_DIR="$TMP/state" PLOYZ_RUN_DIR="$TMP/run" bash "$ROOT/scripts/uninstall.sh"
 }
 
-for SCENARIO in incompatible-failure symlink-failure dangling-failure fifo-failure directory-failure active late absent checkin-stop-failure worker-stop-failure list-failure daemon-stop-failure wireguard-delete-failure busy; do
+for SCENARIO in incompatible-failure symlink-failure dangling-failure fifo-failure directory-failure active late absent worker-stop-failure list-failure daemon-stop-failure wireguard-delete-failure busy; do
     : > "$LOG"
     mkdir -p "$TMP/state" "$TMP/run"
     touch "$TMP/state/receipt" "$TMP/run/socket"
-    mkdir -p "$TMP/checkin" "$TMP/etc"
-    touch "$TMP/checkin/key" "$TMP/checkin/status.json" "$TMP/etc/fleet-token" "$TMP/etc/config.yaml"
-    if [ "$SCENARIO" != absent ]; then touch "$TMP/run/checkin" "$TMP/run/worker" "$TMP/run/daemon" "$TMP/run/dns"; fi
-    touch "$TMP/systemd/ployz-checkin.service"
+    mkdir -p "$TMP/etc"
+    touch "$TMP/etc/config.yaml"
+    if [ "$SCENARIO" != absent ]; then touch "$TMP/run/worker" "$TMP/run/daemon" "$TMP/run/dns"; fi
     touch "$TMP/runtime-systemd/ployz-dns.service" "$TMP/runtime-systemd/ployz-observe.service"
     cat > "$TMP/install/ployzd" <<'EOF'
 #!/bin/sh
@@ -159,7 +151,7 @@ EOF
     run_uninstall || result=$?
     case "$SCENARIO" in
         incompatible-failure) [ ! -s "$LOG" ] ;;
-        checkin-stop-failure|worker-stop-failure|list-failure) ;;
+        worker-stop-failure|list-failure) ;;
         *) [ "$(sudo stat -c %u "$TMP/run")" = 0 ] || {
             echo "runtime directory is not root-controlled" >&2
             exit 1
@@ -179,19 +171,11 @@ EOF
     fi
     if [ "$result" -eq 0 ]; then
         case "$SCENARIO" in *failure|busy) echo "unexpected uninstall success: $SCENARIO" >&2; exit 1 ;; esac
-        [ ! -e "$TMP/systemd/ployz-checkin.service" ]
-        if [ "$SCENARIO" != absent ]; then
-            grep -Fxq 'systemctl stop ployz-checkin.service' "$LOG"
-        fi
-        grep -Eq '^systemctl disable .*ployz-checkin.service' "$LOG"
         [ ! -e "$TMP/install/ployzd" ]
         [ ! -e "$TMP/install/ployz-uninstall" ]
         [ ! -e "$TMP/runtime-systemd/ployz-dns.service" ]
         [ ! -e "$TMP/runtime-systemd/ployz-observe.service" ]
         [ ! -e "$TMP/state" ]
-        # A reinstall must check in as a new host, not as the Server this one was.
-        [ ! -e "$TMP/checkin" ]
-        [ ! -e "$TMP/etc/fleet-token" ]
         # Keep the lock inode: unlinking it lets a concurrent installer bypass ownership.
         [ "$(ls -A "$TMP/run")" = .install.lock ]
         sudo flock -n "$TMP/run/.install.lock" true
@@ -214,8 +198,6 @@ EOF
         [ -e "$TMP/install/ployzd" ] && [ -e "$TMP/install/ployz-uninstall" ]
         [ -e "$TMP/state/receipt" ] && [ -e "$TMP/run/socket" ] && [ -e "$TMP/runtime-systemd/ployz-dns.service" ]
         [ -e "$TMP/runtime-systemd/ployz-observe.service" ]
-        [ -e "$TMP/checkin/key" ]
-        [ -e "$TMP/etc/fleet-token" ]
         if [ "$SCENARIO" = wireguard-delete-failure ]; then
             grep -Fxq 'ip link delete ployz-wg' "$LOG"
         elif grep -q '^docker ' "$LOG"; then
@@ -228,7 +210,7 @@ EOF
     [ -e "$TMP/install/ployz-unrelated" ]
     [ -e "$TMP/etc/config.yaml" ]
     [ -f "$TMP/docker" ] && [ -f "$TMP/images" ] && [ -f "$TMP/volumes" ] && [ -f "$TMP/docker-config" ]
-    sudo rm -rf "$TMP/run" "$TMP/state" "$TMP/state-first-key.json" "$TMP/state-first-key.lock" "$TMP/checkin" "$TMP/etc"
+    sudo rm -rf "$TMP/run" "$TMP/state" "$TMP/state-first-key.json" "$TMP/state-first-key.lock" "$TMP/etc"
 done
 
 for flag in --help -h; do
