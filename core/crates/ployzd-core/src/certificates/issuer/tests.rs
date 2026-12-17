@@ -192,8 +192,8 @@ impl Lab {
     /// Moves the record's note back by `by`, as if that much time had passed since.
     fn age(&self, by: Duration) {
         let mut record = serde_json::to_value(self.attempts()).unwrap();
-        let since = record["first_wanted"].as_u64().unwrap();
-        record["first_wanted"] = (since - by.as_secs()).into();
+        let since = record.get_mut("first_wanted").unwrap();
+        *since = (since.as_u64().unwrap() - by.as_secs()).into();
         let aged = serde_json::from_value(record).unwrap();
         attempts::save(&self.dir.path().join("attempts"), &self.host, &aged).unwrap();
     }
