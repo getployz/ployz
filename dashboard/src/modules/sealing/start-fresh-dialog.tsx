@@ -89,8 +89,8 @@ function StartOverSteps({ values, sealingKey }: { values: readonly SealedValue[]
         <ul className="flex list-disc flex-col gap-1 pl-5 text-muted-foreground">
           <li>{values.length === 0 ? "Nothing is sealed right now."
             : "These sealed values won't open on the new installation. Keep this list to set each one again."}</li>
-          <li>Once the new server makes its key, Ployz Cloud forgets the old key's backup and its passkey copies. Your recovery
-            code opens only the old key.</li>
+          <li>When the new server finishes enrollment with a different key and a new backup, Ployz Cloud removes the old
+            key's backup and recovery copies. Your old code opens only the old key.</li>
           <li>Backups already in your backup buckets stay there, and the new installation can't restore them. They still open
             with your old recovery code for anyone who also has the bucket's keys.</li>
         </ul>
@@ -99,13 +99,13 @@ function StartOverSteps({ values, sealingKey }: { values: readonly SealedValue[]
       <section className="flex flex-col gap-2">
         <h3 className="font-medium">Start over</h3>
         <ol className="flex list-decimal flex-col gap-2 pl-5">
-          <li>Stop Ployz on each server, then forget your servers.</li>
           <li className="flex flex-col gap-2">
-            On your computer, run this, then run the line it prints on a new server.
+            Copy this command before you forget your servers.
             <CopyBlock value={startOverCommand(sealingKey)} />
           </li>
+          <li>Stop Ployz on each old server, then forget the servers. Forgetting a server leaves its containers running.</li>
+          <li>Run the command on your computer, then run the line it prints on a new server. Save the new recovery code.</li>
         </ol>
-        <p className="text-muted-foreground">Until that server sets up the new installation, the old key stays recoverable.</p>
       </section>
     </div>
   );

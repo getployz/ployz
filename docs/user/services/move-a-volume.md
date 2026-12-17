@@ -41,6 +41,12 @@ Ployz Cloud copies the volume to `web-2` while your service keeps running, then 
 `web-1` for a final sync and starts it on `web-2`. The service is down only for that last step.
 The command prints the run's id. Add `--wait` to wait for it to finish.
 
+In the private 1.0 preview, `web-2` needs confirmation from `web-1` that
+it can write to the final copy. If the connection drops at that point, the
+service can stay down until both servers answer. Reconnect them and retry
+the move. Once `web-1` has handed that copy to `web-2`, it refuses to start
+writing again, even if `web-2` never received the reply.
+
 ## What a move needs
 
 Before anything stops, Ployz Cloud asks `web-2` whether it would start your service, and asks again

@@ -260,6 +260,12 @@ data.
 
 ### When a deploy handed it to a server that stopped answering
 
+> [!IMPORTANT]
+> In the private 1.0 preview, reconnect the destination server and deploy
+> again. If the server is gone for good, keep the old copy intact and
+> [restore a backup to a separate volume](backups.md#restore-a-backup).
+> Only 0.x offers the **Start anyway** option described below.
+
 If a deploy moved the service and the server it moved to stopped answering, the deploy fails. When it
 can't tell where the service is, it says:
 
@@ -421,6 +427,15 @@ the restore until that deploy ends.
 server. See [Move a volume](move-a-volume.md).
 
 ## When a volume has no writer
+
+> [!WARNING]
+> In the private 1.0 preview, finding a single copy doesn't prove that its
+> server can write to it. A server can resume a copy it set aside only if it
+> hasn't handed that point to another server. A mirror needs a handoff from
+> the writer. If a move stopped partway through, reconnect both servers and
+> retry it. Keep the copies intact. If you can't recover the writer, [restore
+> a backup to a new volume](backups.md#restore-a-backup) and check which writes
+> the backup includes. The steps below describe 0.x.
 
 Each volume has one writer, the server that mounts it. A server you remove or reinstall turns
 every volume it held into a copy, so the volume keeps its data but has no writer. A deploy does

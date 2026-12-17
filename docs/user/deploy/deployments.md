@@ -532,7 +532,9 @@ volume's data began, on the server whose containers use it, so afterwards they w
 
 - Deploys from CI with a key, **Deploy** in the dashboard and `ployz deploy` all work through
   Ployz Cloud.
-- `ployz service move`, `ployz volume mirror` and `ployz volume failover` work on them.
+- You can use `ployz service move` and `ployz volume mirror`. Only 0.x offers
+  `ployz volume failover`. In the private 1.0 preview, [moving a writer](../services/move-a-volume.md)
+  requires the current writer to hand over the volume.
 
 A Mirror made before that deploy keeps the old data and never becomes ready to take over. Once the
 deploy is done, remove it with `ployz volume mirror rm <volume> --on <server>` and mirror the

@@ -66,6 +66,10 @@ recovery code, so you can get the key back without Ployz Cloud. You need the cod
 access key. When the bucket's region isn't `auto`, pass `--bucket-region` to `ployz server add`,
 `ployz recover` and `ployz backup adopt`.
 
+In the private 1.0 preview, starting a cluster for recovery requires a direct,
+full-access connection to the first server. Use SSH as shown below or run the
+command on that server. A connection through Ployz Cloud can't start recovery.
+
 1. Add a new server that waits for the key in the bucket. It asks for the access key ID and the
    secret access key.
 
