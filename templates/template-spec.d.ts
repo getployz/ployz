@@ -124,7 +124,7 @@ export type TemplateIndexEntry = { id: string, version: number,
 /**
  * The spec's `requires`, so a picker hides what it can't install without fetching it.
  */
-requires?: Array<TemplateFeature>, name: string, description: string, category: string, appVersion?: string,
+requires?: Array<TemplateFeature>, name: string, description: string, kind?: TemplateKind, category: string, appVersion?: string,
 /**
  * The icon's path, relative to `index.json`.
  */
@@ -142,6 +142,8 @@ export type TemplateInput = { key: string, label: string, hint?: string, kind: T
 pattern?: string, format?: InputFormat, };
 
 export type TemplateInputKind = "string" | "number" | "boolean" | "select" | "secret";
+
+export type TemplateKind = "template" | "database";
 
 export type TemplateLogin = true | ServiceRouteLogin;
 
@@ -178,7 +180,7 @@ requires?: Array<TemplateFeature>, id?: string, version?: number,
  * Which of the template's variants this spec is; none for a template without variants.
  * Its own Services' stamps name the same variant.
  */
-variant?: string, appVersion?: string, name: string, description: string, category: string, icon: string, inputs?: Array<TemplateInput>, services: Array<TemplateService>, volumes?: Array<TemplateVolume>, configs?: Array<TemplateConfig>, groups?: Array<TemplateGroup>, };
+variant?: string, appVersion?: string, name: string, description: string, kind?: TemplateKind, category: string, icon: string, inputs?: Array<TemplateInput>, services: Array<TemplateService>, volumes?: Array<TemplateVolume>, configs?: Array<TemplateConfig>, groups?: Array<TemplateGroup>, };
 
 export type TemplateVariant = { id: string, name: string,
 /**

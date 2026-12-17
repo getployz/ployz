@@ -25,7 +25,11 @@ pub(super) fn group(command: Command) -> Command {
 }
 
 pub(super) fn list_command(command: Command) -> Command {
-    command.about("List application templates")
+    command.about("List application templates").arg(
+        value("kind", None)
+            .value_parser(["template", "database"])
+            .help("List only templates or only databases"),
+    )
 }
 
 pub(super) fn show_command(command: Command) -> Command {
@@ -80,11 +84,23 @@ pub(super) fn install_command(command: Command) -> Command {
         )
 }
 
-pub(super) fn list(_root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    let kind = leaf_matches(root).get_one::<String>("kind");
     let catalog = Catalog::from_env()?;
-    let view: TemplateIndex = super::runtime()?.block_on(catalog.index())?;
+    let mut view: TemplateIndex = super::runtime()?.block_on(catalog.index())?;
+    if let Some(kind) = kind {
+        view.templates
+            .retain(|entry| entry.kind.as_str() == kind.as_str());
+    }
     let mut table = Table::new(
-        ["TEMPLATE", "CATEGORY", "VERSION", "VARIANTS", "DESCRIPTION"],
+        [
+            "TEMPLATE",
+            "KIND",
+            "CATEGORY",
+            "VERSION",
+            "VARIANTS",
+            "DESCRIPTION",
+        ],
         "No templates available.",
     );
     for entry in &view.templates {
@@ -96,6 +112,7 @@ pub(super) fn list(_root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
             .join(", ");
         table.row([
             Cell::from(entry.id.to_string()),
+            Cell::from(entry.kind.as_str()),
             Cell::from(entry.category.clone()),
             Cell::from(entry.app_version.clone().unwrap_or_default()),
             Cell::from(variants),
@@ -166,6 +183,7 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     let mut fields = Fields::new()
         .field("Template", spec.id.as_deref().unwrap_or(&spec.name))
         .field("Name", &spec.name)
+        .field("Kind", spec.kind.as_str())
         .field("Category", &spec.category);
     if let Some(variant) = &spec.variant {
         fields = fields.field("Variant", variant.as_str());

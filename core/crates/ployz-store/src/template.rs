@@ -471,6 +471,30 @@ pub struct TemplateGroup {
     pub children: Vec<TemplateGroup>,
 }
 
+/// Where a picker lists a template: a database other Services connect to, or anything else.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateKind {
+    #[default]
+    Template,
+    Database,
+}
+
+impl TemplateKind {
+    #[must_use]
+    pub fn is_template(&self) -> bool {
+        *self == Self::Template
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Template => "template",
+            Self::Database => "database",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateSpec {
@@ -494,6 +518,9 @@ pub struct TemplateSpec {
     pub app_version: Option<String>,
     pub name: String,
     pub description: String,
+    #[serde(default, skip_serializing_if = "TemplateKind::is_template")]
+    #[ts(optional, as = "Option<TemplateKind>")]
+    pub kind: TemplateKind,
     pub category: String,
     pub icon: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

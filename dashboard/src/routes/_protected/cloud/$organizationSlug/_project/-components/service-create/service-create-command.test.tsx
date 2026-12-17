@@ -74,6 +74,7 @@ function setup({
   sealingState = "ready",
   templates = [N8N_TEMPLATE, POSTGRES_TEMPLATE, REQUIRED_SECRET_TEMPLATE],
   templateId,
+  panel = "template",
 }: {
   project: Answer;
   database: Answer;
@@ -81,6 +82,7 @@ function setup({
   sealingState?: "ready" | "no_server";
   templates?: TemplateSpec[];
   templateId?: string;
+  panel?: "template" | "database";
 }) {
   const queryClient = new QueryClient();
   const scope = { queryClient, sessionId: "session", userId: "user" };
@@ -97,7 +99,7 @@ function setup({
     ok: true,
     value: templates.map((template) => ({
       id: template.id ?? template.name, version: template.version ?? 1, name: template.name,
-      description: template.description, category: template.category, icon: `icons/${template.icon}.svg`,
+      description: template.description, kind: template.kind, category: template.category, icon: `icons/${template.icon}.svg`,
       appVersion: template.appVersion, iconUrl: null,
     })),
   });
@@ -147,7 +149,7 @@ function setup({
     createRoute({ getParentRoute: () => root, path, component });
   const router = createRouter({
     routeTree: root.addChildren([
-      page("/cloud/$organizationSlug/new", () => <ServiceCreateCommand organizationSlug="acme" initialPanel="template" intent={templateId === undefined ? undefined : { kind: "template", template: templateId }} />),
+      page("/cloud/$organizationSlug/new", () => <ServiceCreateCommand organizationSlug="acme" initialPanel={panel} intent={templateId === undefined ? undefined : { kind: "template", template: templateId }} />),
       page("/cloud/$organizationSlug/~/servers"),
       page("/cloud/$organizationSlug/$projectSlug/$environmentSlug"),
       page("/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId"),
@@ -225,6 +227,16 @@ it("someone who left /new while the template saved stays where they went when it
 
   expect(router.state.location.pathname).toBe("/cloud/acme/~/servers");
   expect(toastError).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["database", /^PostgreSQL/, /^n8n/],
+  ["template", /^n8n/, /^PostgreSQL/],
+] as const)("the %s list leaves out the other kind, and a template without a kind is a template", async (panel, shown, hidden) => {
+  setup({ project: saved, database: saved, panel, templates: [N8N_TEMPLATE, { ...POSTGRES_TEMPLATE, kind: "database" }] });
+
+  expect(await screen.findByRole("option", { name: shown })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: hidden })).toBeNull();
 });
 
 it("a new project with a single-service template opens the service", async () => {

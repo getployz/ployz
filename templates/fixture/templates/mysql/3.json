@@ -1,5 +1,6 @@
 {
   "appVersion": "9",
+  "kind": "database",
   "category": "database",
   "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
   "icon": "mysql",

@@ -13,7 +13,7 @@ export const catalogEntry = (
 export const isDatabaseTemplate = (
   template: { id: string } | null | undefined,
   catalog: readonly TemplateIndexEntry[] | undefined,
-) => catalogEntry(template, catalog)?.category === "database";
+) => catalogEntry(template, catalog)?.kind === "database";
 
 /** A Service Template as people read it: its catalog name, else its id. */
 export const templateLabel = (template: { id: string }, catalog: readonly TemplateIndexEntry[] | undefined) =>

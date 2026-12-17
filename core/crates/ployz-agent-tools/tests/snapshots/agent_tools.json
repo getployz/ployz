@@ -1212,11 +1212,20 @@
         "additionalProperties": false,
         "properties": {
           "category": {
-            "description": "Optional category filter, e.g. `database`.",
+            "description": "Optional category filter, e.g. `productivity`.",
             "examples": [
-              "database"
+              "productivity"
             ],
             "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "description": "Omit for both.",
+            "enum": [
+              "template",
+              "database",
+              null
+            ],
             "type": "string"
           }
         },

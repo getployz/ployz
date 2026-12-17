@@ -56,6 +56,7 @@ fn spec(services: Vec<TemplateService>, volumes: Vec<TemplateVolume>) -> Templat
         app_version: None,
         name: "shop".to_owned(),
         description: String::new(),
+        kind: Default::default(),
         category: String::new(),
         icon: String::new(),
         inputs: Vec::new(),
