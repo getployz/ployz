@@ -1,9 +1,8 @@
-import { Fragment, type ReactNode, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { type ReactNode, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, RefreshCwIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react";
 import type { EnvironmentRef, MachineId, MachineName } from "@ployz/sdk";
 import { ConfirmDialog } from "#/components/confirm-dialog";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "#/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
@@ -13,7 +12,6 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle }
 import { Spinner } from "#/components/ui/spinner";
 import { useMinute } from "#/hooks/use-minute";
 import { cn } from "#/lib/utils";
-import type { RoleGate } from "#/modules/organization/members.queries";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import {
   cardLine, COPY_WORDS, elsewhereLine, HEARD_WORDS, LIVE_WORDS, type LiveState, type MirrorCopy, type OldCopy, STAGED_WORDS, type StagedCopy,
@@ -50,7 +48,6 @@ export function useVolumeStorageHolders(organizationSlug: string, environment: E
 
 export type CopiesPanelProps = {
   organizationSlug: string;
-  forgetGate: RoleGate;
   volume: CopiesVolume;
   members: readonly Member[] | undefined;
   rows: readonly PlacementRow[];
@@ -80,12 +77,12 @@ export type CopiesPanelProps = {
 
 /** A Volume's copies: the live one, and every place it survives if that Server dies. A mirror opens in detail. */
 export function VolumeCopiesPanel(props: CopiesPanelProps) {
-  const { volume, members, rows, copies, accepting, owed, floorless, open, onOpen } = props;
+  const { volume, members, rows, copies, floorless, open, onOpen } = props;
   const now = useMinute() ?? new Date();
   if (members === undefined) return <Empty variant="placeholder"><EmptyDescription>Waiting for your servers.</EmptyDescription></Empty>;
   const row = rows.find((entry) => entry.volumeId === volume.id) ?? null;
-  const recovered = recovery(volume, members, row, accepting, owed, floorless);
-  const alert = recovered === null ? null : <RecoveryAlert {...props} recovery={recovered} now={now} />;
+  const recovered = recovery(members, row);
+  const alert = recovered === null ? null : <RecoveryAlert volume={volume} recovery={recovered} now={now} />;
   const target = targetPlacement(observePlacement(members), row);
   const seed = seedOffer(volume, members, props.restorable, floorless);
   const needs = props.upgrade.length ? <p className="text-sm text-muted-foreground">Upgrade {props.upgrade.join(", ")} to a newer Ployz</p> : null;
@@ -97,7 +94,7 @@ export function VolumeCopiesPanel(props: CopiesPanelProps) {
     </div>;
   }
   if (copies === null || target === null) {
-    if (recovered?.kind !== "restore") return <Empty variant="placeholder"><EmptyDescription>No server reports a copy.</EmptyDescription></Empty>;
+    if (recovered === null) return <Empty variant="placeholder"><EmptyDescription>No server reports a copy.</EmptyDescription></Empty>;
     return <div className="flex flex-col gap-4">
       {alert}
       {needs}
@@ -105,7 +102,7 @@ export function VolumeCopiesPanel(props: CopiesPanelProps) {
         <Item role="listitem" variant="outline" size="sm">
           <ItemContent>
             <ItemTitle>{recovered.mirror.name}</ItemTitle>
-            <ItemDescription>{[COPY_WORDS.mirror, recovered.lostAfter ? lossMoment(recovered.lostAfter, now) : null].filter(Boolean).join(" · ")}</ItemDescription>
+            <ItemDescription>{[COPY_WORDS.mirror, recovered.newest ? lossMoment(recovered.newest, now) : null].filter(Boolean).join(" · ")}</ItemDescription>
           </ItemContent>
         </Item>
       </Group>
@@ -117,15 +114,18 @@ export function VolumeCopiesPanel(props: CopiesPanelProps) {
   return <CopiesView {...resolved} target={target} alert={alert} needs={needs} />;
 }
 
-function RecoveryAlert({ organizationSlug, forgetGate, volume, disabled, deploying, upgrade, stage, recovery: recovered, now }:
-  CopiesPanelProps & { recovery: Recovery; now: Date }) {
-  const lost = recovered.lostAfter ? `Changes after ${lossMoment(recovered.lostAfter, now)} lost` : "Recent changes lost";
-  const { mirror } = recovered;
+/**
+ * Why Copies shows no primary. It offers nothing to stage: only a writer handing the Volume over makes a mirror the
+ * primary, and a Server that is silent or forgotten never says it stopped writing.
+ */
+function RecoveryAlert({ volume, recovery: recovered, now }: { volume: CopiesVolume; recovery: Recovery; now: Date }) {
+  const { mirror, newest } = recovered;
+  const kept = `The mirror on ${mirror.name}${newest ? ` holds ${volume.name} as of ${lossMoment(newest, now)}` : ""} and stays a mirror.`;
   // Not red: a report that hasn't arrived is no outage, and the row may be the primary's own Server, so nothing is promised.
   if (recovered.kind === "wait") {
     return <Alert>
       <AlertTitle>Waiting for every server's report</AlertTitle>
-      <AlertDescription>Copies shows what you can do once every server has reported.</AlertDescription>
+      <AlertDescription>Copies shows where the primary is once every server has reported.</AlertDescription>
     </Alert>;
   }
   if (recovered.kind === "unreported") {
@@ -135,34 +135,21 @@ function RecoveryAlert({ organizationSlug, forgetGate, volume, disabled, deployi
       <AlertDescription>{`Copies can't tell whether ${server.name} still holds ${volume.name}'s primary. ${lack}`}</AlertDescription>
     </Alert>;
   }
-  if (recovered.kind === "forget") {
-    const { down } = recovered;
-    const names = down.map((server) => server.name).join(" and ");
-    const verb = down.length === 1 ? "is" : "are";
+  if (recovered.kind === "silent") {
+    const names = recovered.down.map((server) => server.name).join(" and ");
+    const verb = recovered.down.length === 1 ? "isn't" : "aren't";
     return <Alert variant="destructive">
-      <AlertTitle>{names} {verb} not answering</AlertTitle>
-      <AlertDescription>
-        {`${lost}. The mirror on ${mirror.name} can take over once ${names} ${verb} forgotten.`}
-        {forgetGate.allowed
-          ? down.map((server) => <Fragment key={server.id}>{" "}
-            <Link to="/cloud/$organizationSlug/~/servers/$serverId" params={{ organizationSlug, serverId: server.id }}>Forget {server.name}</Link>
-          </Fragment>)
-          : ` ${forgetGate.reason}`}
-      </AlertDescription>
+      <AlertTitle>{names} {verb} answering</AlertTitle>
+      <AlertDescription>{`Copies can't tell whether ${names} still ${recovered.down.length === 1 ? "writes" : "write"} ${volume.name}. ${kept} When the primary answers, you can move it. ${NEW_DATA}`}</AlertDescription>
     </Alert>;
   }
-  const { stage: staged } = recovered;
   return <Alert variant="destructive">
-    <AlertTitle>{volume.name} has no primary</AlertTitle>
-    <AlertDescription>
-      {"refused" in staged ? `${lost}. ${staged.refused}` : `${lost}. Use mirror makes ${mirror.name} the primary at your next deploy.`}
-    </AlertDescription>
-    {"refused" in staged ? null : <AlertAction>
-      <Button variant="outline" size="sm" disabled={disabled || deploying || upgrade.length > 0}
-        onClick={() => stage(staged.placement, staged.mirrors)}>Use mirror</Button>
-    </AlertAction>}
+    <AlertTitle>No server holds {volume.name}'s primary</AlertTitle>
+    <AlertDescription>{`${kept} ${NEW_DATA}`}</AlertDescription>
   </Alert>;
 }
+
+const NEW_DATA = "To run from other data, restore a backup into a new volume.";
 
 /** `seeds` offers a Restore point; `seedRefused` is the planner's refusal when the Deploy's seed run would refuse it. */
 type Resolved = CopiesPanelProps & {

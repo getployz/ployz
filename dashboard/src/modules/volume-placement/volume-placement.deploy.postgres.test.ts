@@ -265,46 +265,23 @@ describe("deploying a Volume placement", () => {
     } }));
   };
 
-  describe("a staged move whose run took over a Move that had cut the primary", () => {
-    const restoring = async (id = volumeId) => {
+  describe("a staged move to the mirror with no primary answering", () => {
+    const refused = { kind: "failed", message: "data's primary isn't answering, so no copy takes its place. Discard that change and deploy" };
+
+    it("starts no run beside a Move that cut the primary, and leaves that Move's run to hand the Volume over", async () => {
       members = [member("web-1", "old"), member("web-2", "mirror")];
-      const taken = (await land("move", '{"to":"web-2"}', "running", "warm", id)).rows[0].id;
-      await stageMove("web-2", ["web-2"], id);
-      const started = await run(advancePlacement(organizationId, "dep-1", null));
-      if (started.kind !== "wait") throw new Error("expected a run");
-      expect((await harness.pool.query(`select kind, args from volume_run where id = $1`, [started.wait.runId])).rows)
-        .toEqual([{ kind: "restore", args: { from: "web-2" } }]);
-      return { taken, started };
-    };
-
-    it("fails the Deploy when the copies after the fence plan the same restore", async () => {
-      const { started } = await restoring();
-      await endRun(started.wait.runId, "failed", "web-2 did not answer");
-      expect(await run(advancePlacement(organizationId, "dep-1", started.wait))).toEqual({ kind: "failed", message: "data: web-2 did not answer" });
-      expect(await placement()).toMatchObject({ mirrors: [web("web-2")], staged: null, deploymentId: null });
-      expect((await runRows()).map((row) => row.state)).toEqual(["yielded", "failed"]);
+      await land("move", '{"to":"web-2"}');
+      await stageMove("web-2", ["web-2"]);
+      expect(await run(advancePlacement(organizationId, "dep-1", null))).toEqual(refused);
+      expect((await runRows()).map((row) => [row.kind, row.state])).toEqual([["move", "running"]]);
     });
 
-    it("fails the Deploy with the run's message when a restore's run would start first", async () => {
-      const { started } = await restoring();
-      await stageRestore();
-      await run(stampPlacements(organizationId, ["vol2"], "dep-1"));
-      await endRun(started.wait.runId, "failed", "web-1 holds another copy of data");
-      members = [member("web-1", "writer"), member("web-2", "mirror")];
-      const byVolume: Inspect = (_, _environment, id) => Effect.succeed(id === "vol2" ? [] : members);
-      expect(await run(advancePlacement(organizationId, "dep-1", started.wait), { inspect: byVolume }))
-        .toEqual({ kind: "failed", message: "data: web-1 holds another copy of data" });
-      expect((await runRows()).map((row) => row.kind)).toEqual(["move", "restore"]);
-      expect((await run(listPlacements(organizationId))).find((row) => row.volumeId === "vol2"))
-        .toMatchObject({ staged: { seed: { sourceVolumeId: volumeId } }, deploymentId: null });
-    });
-
-    it("fails the Deploy with the run's message when the Volume left the Store before it was planned again", async () => {
-      const { started } = await restoring();
-      await endRun(started.wait.runId, "failed", "web-1 holds another copy of data");
-      discarded.add(volumeId);
-      expect(await run(advancePlacement(organizationId, "dep-1", started.wait)))
-        .toEqual({ kind: "failed", message: "data: web-1 holds another copy of data" });
+    it("starts no run once the primary's Server is forgotten and only the mirror answers", async () => {
+      members = [member("web-2", "mirror")];
+      await stageMove("web-2", ["web-2"]);
+      expect(await run(advancePlacement(organizationId, "dep-1", null))).toEqual(refused);
+      expect(await runRows()).toEqual([]);
+      expect(await placement()).toMatchObject({ staged: { primary: web("web-2") }, unreached: true, deploymentId: null });
     });
   });
 

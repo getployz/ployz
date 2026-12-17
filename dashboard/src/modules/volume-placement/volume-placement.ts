@@ -77,7 +77,7 @@ export type PlacementRow = {
   readonly deploymentId: string | null;
 };
 
-export type MoveHow = "promote" | "copy" | "restore";
+export type MoveHow = "promote" | "copy";
 
 /** One row of the review. A move is one change, whatever it does to Mirrors. */
 export type PlacementChange =
@@ -87,8 +87,6 @@ export type PlacementChange =
     readonly from: MachineRef | null;
     readonly to: MachineRef;
     readonly how: MoveHow;
-    /** Restore only: writes after this time are lost. */
-    readonly lostAfter: Date | null;
     /** When the copy it moves to last refreshed. */
     readonly refreshedAt: Date | null;
     /** Detached copies the move deletes first, since a Volume holds one copy besides its primary for now. */
@@ -240,17 +238,16 @@ export function placementChanges(volume: PlacementVolume, members: readonly Memb
   }
   if (moving) {
     const target = copyOn(staged.primary);
-    const how: MoveHow = target !== undefined && observed.primary === null ? "restore" : handing || applied.includes(staged.primary) ? "promote" : "copy";
+    const how: MoveHow = handing || applied.includes(staged.primary) ? "promote" : "copy";
     const from = handing
       ? observed.copies.find((copy) => copy.kind === "slot" && copy.server.id !== staged.primary)?.server ?? null
-      : observed.primary ?? (how === "restore" ? observed.holder : null);
+      : observed.primary;
     changes.push({
       kind: "move",
       volume,
       from,
       to: machine(staged.primary),
       how,
-      lostAfter: how === "restore" ? target?.newest ?? null : null,
       refreshedAt: target?.newest ?? null,
       clears: how === "copy" ? clearing(staged.primary) : [],
     });
@@ -273,7 +270,7 @@ const STEPS = {
     order: 2,
     runs: (change) => [
       ...change.clears.map(deleteOld),
-      change.how === "restore" ? { kind: "restore", args: { from: change.to.name } } : { kind: "move", args: { to: change.to.name, machine: change.to.id } },
+      { kind: "move", args: { to: change.to.name, machine: change.to.id } },
     ],
   },
   seed: {
@@ -340,64 +337,45 @@ export function mirrorsAfter(mirrors: readonly MachineId[], change: PlacementCha
   }
 }
 
+/**
+ * Why Copies shows no primary while a mirror is applied. Nothing here stages a change: a mirror becomes the primary only
+ * when a writer hands it over, and a Server that is silent or forgotten never says it stopped writing.
+ */
 export type Recovery =
-  | { readonly kind: "forget"; readonly down: readonly MachineRef[]; readonly mirror: MachineRef; readonly lostAfter: Date | null }
-  /** A member's report is incomplete: not silence, so nothing to forget yet and nothing to stage. */
-  | { readonly kind: "wait"; readonly mirror: MachineRef; readonly lostAfter: Date | null }
-  /** The Server whose last report claims the primary answered without reporting its copy: it is up, so neither Forget nor a restore. */
+  /** A member's report is incomplete: not silence. */
+  | { readonly kind: "wait"; readonly mirror: MachineRef; readonly newest: Date | null }
+  /** The Server whose last report claims the primary answered without reporting its copy. */
   | {
     readonly kind: "unreported";
     readonly server: MachineRef;
     readonly heard: "lacks" | "outdated";
     readonly lack: string;
     readonly mirror: MachineRef;
-    readonly lostAfter: Date | null;
+    readonly newest: Date | null;
   }
-  | {
-    readonly kind: "restore";
-    readonly mirror: MachineRef;
-    readonly lostAfter: Date | null;
-    readonly stage: { readonly placement: Placement; readonly mirrors: readonly MachineId[] } | { readonly refused: string };
-  };
+  /** Servers that don't answer, any of which may still write. */
+  | { readonly kind: "silent"; readonly down: readonly MachineRef[]; readonly mirror: MachineRef; readonly newest: Date | null }
+  /** Every member answers and none holds a writer: whatever wrote last is no longer here to hand it over. */
+  | { readonly kind: "unheld"; readonly mirror: MachineRef; readonly newest: Date | null };
 
-export function recovery(
-  volume: PlacementVolume,
-  members: readonly Member[],
-  row: PlacementRow | null,
-  accepting: readonly MachineId[],
-  owed: boolean,
-  floorless: readonly MachineId[],
-): Recovery | null {
+export function recovery(members: readonly Member[], row: PlacementRow | null): Recovery | null {
   const observed = observePlacement(members);
   if (observed.primary !== null) return null;
   const applied = appliedMirrors(observed, row);
   const copy = observed.copies.find((each) => each.kind === "slot" && applied.includes(each.server.id));
   if (copy === undefined) return null;
-  const { server: mirror, newest: lostAfter } = copy;
+  const { server: mirror, newest } = copy;
   // While any report is on its way, it may come from the writer: wait. Then a holder that is up but can't report its
-  // copy says what it lacks. Otherwise any silent Server holds the stage back, the holder or not: Forget, naming each.
-  if (observed.waiting.length > 0) return { kind: "wait", mirror, lostAfter };
+  // copy says what it lacks.
+  if (observed.waiting.length > 0) return { kind: "wait", mirror, newest };
   const holder = members.find((member) => member.machine.id === observed.holder?.id);
   if (holder !== undefined && !holder.answered && holder.lack !== undefined) {
     const heard = heardFrom(holder);
-    if (heard === "lacks" || heard === "outdated") return { kind: "unreported", server: holder.machine, heard, lack: holder.lack, mirror, lostAfter };
+    if (heard === "lacks" || heard === "outdated") return { kind: "unreported", server: holder.machine, heard, lack: holder.lack, mirror, newest };
   }
   const down = members.filter((member) => heardFrom(member) === "silent").map((member) => member.machine);
-  if (down.length > 0) return { kind: "forget", down, mirror, lostAfter };
-  if (row?.staged?.primary === mirror.id) return null;
-  return { kind: "restore", mirror, lostAfter, stage: restoreStage(volume, members, mirror, applied, accepting, owed, floorless) };
-}
-
-function restoreStage(
-  volume: PlacementVolume, members: readonly Member[], mirror: MachineRef, applied: readonly MachineId[], accepting: readonly MachineId[], owed: boolean,
-  floorless: readonly MachineId[],
-): Extract<Recovery, { kind: "restore" }>["stage"] {
-  if (owed) return { refused: `${volume.name}'s last move hasn't finished.` };
-  if (!accepting.includes(mirror.id)) return { refused: `${mirror.name} doesn't run Services.` };
-  if (floorless.includes(mirror.id)) return { refused: `${RUN_FEATURES.restore} needs a newer Ployz on ${mirror.name}.` };
-  const planned = planFromCopies({ kind: "restore", args: { from: mirror.name }, volumeName: volume.name, orphan: false }, members);
-  if (!planned.ok) return { refused: planned.refusal.message };
-  return { placement: { primary: mirror.id, mirrors: [], deletes: [] }, mirrors: applied };
+  if (down.length > 0) return { kind: "silent", down, mirror, newest };
+  return { kind: "unheld", mirror, newest };
 }
 
 export type SeedOffer = { readonly offered: boolean; readonly refused: string | null };
@@ -489,7 +467,7 @@ export function placementForm(volume: PlacementVolume, members: readonly Member[
   const kindOf = (change: PlacementChange | null) => change && CHANGE_KINDS[change.kind];
   const mirrors = [...new Set([...appliedMirrors(observed, row), ...target.mirrors])].filter((id) => id !== target.primary)
     .map((id) => item(machine(id), kindOf(changeOn(["add_mirror", "remove_mirror"], id))));
-  const left = onPrimary?.kind === "move" && onPrimary.how !== "restore" && onPrimary.from !== null ? [item(onPrimary.from, "add")] : [];
+  const left = onPrimary?.kind === "move" && onPrimary.from !== null ? [item(onPrimary.from, "add")] : [];
   const detached = oldCopies(observed, row)
     .map((copy) => item(copy.server, changeOn(["delete_copy"], copy.server.id) || cleared.has(copy.server.id) ? "remove" : null));
   return { primary: item(machine(target.primary), kindOf(onPrimary)), mirrors, detached: [...left, ...detached] };
@@ -573,7 +551,6 @@ export function changeSteps(change: PlacementChange, now: Date): readonly string
   const clears = "clears" in change && change.clears.length > 0 ? ["Delete"] : [];
   switch (change.kind) {
     case "move": {
-      if (change.how === "restore") return ["Stop", "Start"];
       const behind = change.how === "promote" && change.refreshedAt !== null && now.getTime() - change.refreshedAt.getTime() > STALE_AFTER_MS;
       return [...clears, ...change.how === "copy" ? ["Seed"] : [], ...behind ? ["Catch up"] : [], "Stop", "Final sync", "Start"];
     }
@@ -608,7 +585,6 @@ export function placementLosses(changes: readonly PlacementChange[], members: re
     const cleared = "clears" in change ? change.clears.map((server) => copy(change.volume, server)) : [];
     switch (change.kind) {
       case "move":
-        return change.how === "restore" ? [...cleared, { volume: change.volume, server: change.from, writes: true, after: change.lostAfter, copy: null }] : cleared;
       case "add_mirror":
         return cleared;
       case "remove_mirror":

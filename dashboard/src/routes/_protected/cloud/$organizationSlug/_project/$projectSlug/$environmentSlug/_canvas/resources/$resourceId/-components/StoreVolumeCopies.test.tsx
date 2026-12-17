@@ -3,7 +3,6 @@ import { createMemoryHistory, createRootRoute, createRouter, RouterContextProvid
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MachineId } from "@ployz/sdk";
-import type { RoleGate } from "#/modules/organization/members.queries";
 import { copiesFromPlacement } from "#/modules/volume-copies/volume-copies.placement";
 import type { PlacementRow } from "#/modules/volume-placement/volume-placement";
 import { SEED_OFF } from "#/modules/volume-run/plan";
@@ -37,7 +36,7 @@ const server = (name: string, storage: CopyServer["storage"] = "pool"): CopyServ
 
 function panel(members: Member[], placement: PlacementRow | null, options: {
   open?: string; upgrade?: string[]; servers?: CopyServer[]; matchedAt?: string; refreshing?: boolean; deploying?: boolean; owed?: boolean;
-  forgetGate?: RoleGate; floorless?: string[]; restorable?: string[]; rows?: PlacementRow[];
+  floorless?: string[]; restorable?: string[]; rows?: PlacementRow[];
 } = {}) {
   const stage = vi.fn();
   const refresh = vi.fn();
@@ -47,7 +46,7 @@ function panel(members: Member[], placement: PlacementRow | null, options: {
   const copies = copiesFromPlacement({ volume, members, row: placement, active: null,
     statuses: options.matchedAt === undefined ? [] : [{ machine: id("web-2"), okAt: options.matchedAt, matchedAt: options.matchedAt, failedAt: null, failure: null }] });
   const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() });
-  render(<RouterContextProvider router={router}><VolumeCopiesPanel organizationSlug="ada" forgetGate={options.forgetGate ?? { allowed: true, reason: undefined }} volume={volume} members={members} rows={options.rows ?? (placement ? [placement] : [])} running={null} owed={options.owed ?? false} copies={copies}
+  render(<RouterContextProvider router={router}><VolumeCopiesPanel organizationSlug="ada" volume={volume} members={members} rows={options.rows ?? (placement ? [placement] : [])} running={null} owed={options.owed ?? false} copies={copies}
     servers={options.servers ?? members.map((entry) => server(entry.machine.name))} accepting={members.map((entry) => entry.machine.id)}
     floorless={(options.floorless ?? []).map(id)}
     upgrade={options.upgrade ?? []} restorable={(options.restorable ?? members.map((entry) => entry.machine.name)).map(id)} disabled={false} deploying={options.deploying ?? false} stage={stage} restore={restore}
@@ -198,11 +197,12 @@ describe("VolumeCopiesPanel", () => {
   const fiveAgo = () => new Date(NOW.getTime() - 5 * 60_000);
   const useMirror = () => screen.queryByRole("button", { name: "Use mirror" });
 
-  it("sends an admin to forget the silent Primary's Server, with no Use mirror while it is silent", () => {
+  it("says it can't tell whether the silent Primary's Server still writes, with no Forget link, no Use mirror and no loss claimed", () => {
     const { stage } = panel([member("web-1", "lastWriter"), mirrorAsOf("web-2", fiveAgo())], row(["web-2"]));
-    expect(screen.getByText("web-1 is not answering")).toBeTruthy();
-    expect(screen.getByText(`Changes after ${clock.format(fiveAgo())} lost. The mirror on web-2 can take over once web-1 is forgotten.`, { exact: false })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Forget web-1" }).getAttribute("href")).toMatch(new RegExp(`/~/servers/${id("web-1")}$`));
+    expect(screen.getByText("web-1 isn't answering")).toBeTruthy();
+    expect(screen.getByText(`Copies can't tell whether web-1 still writes data. The mirror on web-2 holds data as of ${clock.format(fiveAgo())} and stays a mirror.`, { exact: false })).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.queryByText(/Forget|forgotten|take over|lost|stopped/)).toBeNull();
     expect(useMirror()).toBeNull();
     expect(stage).not.toHaveBeenCalled();
   });
@@ -212,29 +212,23 @@ describe("VolumeCopiesPanel", () => {
     expect(rows("Live")).toEqual(["web-1PrimaryNot answering"]);
   });
 
-  it("tells a member an owner or admin has to forget the silent Server, with no link", () => {
-    panel([member("web-1", "lastWriter"), mirrorAsOf("web-2", fiveAgo())], row(["web-2"]),
-      { forgetGate: { allowed: false, reason: "Only an owner or admin can forget servers." } });
-    expect(screen.getByText(/can take over once web-1 is forgotten\. Only an owner or admin can forget servers\.$/)).toBeTruthy();
+  it("names every silent Server, since any of them may still write", () => {
+    panel([member("web-1", "lastWriter"), mirrorAsOf("web-2", fiveAgo()), member("web-3", "unanswered")], row(["web-2"]));
+    expect(screen.getByText("web-1 and web-3 aren't answering")).toBeTruthy();
+    expect(screen.getByText(/Copies can't tell whether web-1 and web-3 still write data\./)).toBeTruthy();
     expect(screen.queryByRole("link")).toBeNull();
     expect(useMirror()).toBeNull();
   });
 
-  it("names and links every silent Server, since each one holds Use mirror back", () => {
-    panel([member("web-1", "lastWriter"), mirrorAsOf("web-2", fiveAgo()), member("web-3", "unanswered")], row(["web-2"]));
-    expect(screen.getByText("web-1 and web-3 are not answering")).toBeTruthy();
-    expect(screen.getByText(/once web-1 and web-3 are forgotten\./)).toBeTruthy();
-    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Forget web-1", "Forget web-3"]);
-    expect(useMirror()).toBeNull();
-  });
-
-  it("lists the surviving mirror once the silent Server is forgotten, and stages it as primary", () => {
+  it("lists the surviving mirror once the primary's Server is forgotten, and offers nothing that makes it the primary", () => {
     const { stage } = panel([mirrorAsOf("web-2", fiveAgo())], row(["web-2"]));
-    expect(screen.getByText("data has no primary")).toBeTruthy();
+    expect(screen.getByText("No server holds data's primary")).toBeTruthy();
+    expect(screen.getByText(/To run from other data, restore a backup into a new volume\.$/)).toBeTruthy();
     expect(rows("Elsewhere")).toEqual([`web-2Mirror · ${clock.format(fiveAgo())}`]);
-    expect(screen.queryByText("No server reports a copy.")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Use mirror" }));
-    expect(stage).toHaveBeenCalledWith({ primary: id("web-2"), mirrors: [], deletes: [] }, [id("web-2")]);
+    expect(screen.queryByText(/lost|Forget/)).toBeNull();
+    expect(useMirror()).toBeNull();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(stage).not.toHaveBeenCalled();
   });
 
   it("names the Server that can't report its copy, not a silent one, when its last report held the writer", () => {
@@ -246,18 +240,12 @@ describe("VolumeCopiesPanel", () => {
     expect(useMirror()).toBeNull();
   });
 
-  it("keeps the silent Server's alert and its Forget link in the mirror's detail, where an outage lands", () => {
+  it("keeps the silent Server's alert in the mirror's detail, where an outage lands, with no Forget link", () => {
     panel([member("web-1", "lastWriter"), mirrorAsOf("web-2", fiveAgo())], row(["web-2"]), { open: "web-2" });
     expect(screen.getByRole("button", { name: "Copies" })).toBeTruthy();
-    expect(screen.getByText("web-1 is not answering")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Forget web-1" }).getAttribute("href")).toMatch(new RegExp(`/~/servers/${id("web-1")}$`));
+    expect(screen.getByText("web-1 isn't answering")).toBeTruthy();
+    expect(screen.queryByRole("link")).toBeNull();
     expect(useMirror()).toBeNull();
-  });
-
-  it("names the Server to upgrade when that is what holds Use mirror back after the Forget", () => {
-    panel([mirrorAsOf("web-2", fiveAgo())], row(["web-2"]), { upgrade: ["web-3"] });
-    expect(screen.getByText("Upgrade web-3 to a newer Ployz")).toBeTruthy();
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Use mirror" }).disabled).toBe(true);
   });
 
   it("names no Primary while the writer's report is pending beside a silent Server, and waits with no Forget", () => {
@@ -274,7 +262,7 @@ describe("VolumeCopiesPanel", () => {
     panel([lacking, mirrorAsOf("web-2", fiveAgo())], row(["web-2"]));
     expect(screen.getByText("web-1 can't report this copy")).toBeTruthy();
     expect(screen.getByText(/Volume move is not in Ployz 0\.3\.0 on web-1\.$/)).toBeTruthy();
-    expect(screen.queryByText("data has no primary")).toBeNull();
+    expect(screen.queryByText("No server holds data's primary")).toBeNull();
     expect(screen.getByRole("alert").className).not.toContain("text-destructive");
     expect(useMirror()).toBeNull();
     cleanup();
@@ -306,7 +294,7 @@ describe("VolumeCopiesPanel", () => {
     const unlisted: Member = { machine: { id: id("web-1"), name: id("web-1") }, answered: false, incomplete: true };
     panel([unlisted, mirrorAsOf("web-2", fiveAgo())], row(["web-2"]));
     expect(screen.getByText("Waiting for every server's report")).toBeTruthy();
-    expect(screen.getByText("Copies shows what you can do once every server has reported.")).toBeTruthy();
+    expect(screen.getByText("Copies shows where the primary is once every server has reported.")).toBeTruthy();
     expect(screen.getByRole("alert").className).not.toContain("text-destructive");
     expect(screen.queryByText(/not answering|take over/)).toBeNull();
     expect(screen.getByText(/so Copies can't tell which server holds data or change its copies\.$/)).toBeTruthy();
@@ -314,22 +302,9 @@ describe("VolumeCopiesPanel", () => {
     expect(useMirror()).toBeNull();
   });
 
-  it("says the mirror's Server needs a newer Ployz instead of offering a restore the Deploy refuses", () => {
-    panel([mirrorAsOf("web-2", fiveAgo())], row(["web-2"]), { floorless: ["web-2"] });
-    expect(screen.getByText(/Using a mirror needs a newer Ployz on web-2\.$/)).toBeTruthy();
-    expect(useMirror()).toBeNull();
-  });
-
-  it("says why it can't use the mirror while a committed Move is owed", () => {
-    panel([mirrorAsOf("web-2", fiveAgo())], row(["web-2"]), { owed: true });
-    expect(screen.getByText(/data's last move hasn't finished\.$/)).toBeTruthy();
-    expect(useMirror()).toBeNull();
-  });
-
-  it("shows the staged restore without an alert, the mirror as staged primary", () => {
+  it("still warns on a move to the mirror staged before the primary's Server was forgotten, which the Deploy refuses", () => {
     panel([mirrorAsOf("web-2", fiveAgo())], row(["web-2"], { primary: "web-2" }));
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(rows("Live")).toEqual(["No primaryMoving to web-2 · on deploy"]);
+    expect(screen.getByText("No server holds data's primary")).toBeTruthy();
     expect(group("Elsewhere").getByRole("listitem").getAttribute("data-staged")).toBe("primary");
   });
 
@@ -346,7 +321,7 @@ describe("VolumeCopiesPanel", () => {
     expect(within(await screen.findByRole("alertdialog")).getByText(`web-3 · data · ${dated.format(at)}`)).toBeTruthy();
     cleanup();
     panel([member("web-1", "lastWriter"), mirrorAsOf("web-2", at)], row(["web-2"]));
-    expect(screen.getByText(`Changes after ${dated.format(at)} lost`, { exact: false })).toBeTruthy();
+    expect(screen.getByText(`holds data as of ${dated.format(at)}`, { exact: false })).toBeTruthy();
   });
 
   it("dates an old copy's restore point once the day turns, with the Servers' answer unchanged", () => {

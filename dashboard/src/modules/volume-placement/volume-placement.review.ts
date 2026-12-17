@@ -66,11 +66,7 @@ export function detailsRow(volume: PlacementVolume, change: PlacementChange, now
   const clears = "clears" in change && change.clears.length > 0 ? `Deletes ${detachedName(volume)} first` : undefined;
   switch (change.kind) {
     case "move":
-      if (change.how !== "restore") return { name: "Primary", currentValue: change.from?.name ?? "", newValue: change.to.name, detail: clears };
-      return {
-        name: "Primary", currentValue: change.from?.name ?? "", newValue: change.to.name,
-        loss: change.lostAfter === null ? "Recent changes lost" : `Changes after ${lossMoment(change.lostAfter, now)} lost`,
-      };
+      return { name: "Primary", currentValue: change.from?.name ?? "", newValue: change.to.name, detail: clears };
     case "add_mirror":
       return { name: "Mirror", currentValue: "", newValue: change.server.name, detail: clears };
     case "remove_mirror":
