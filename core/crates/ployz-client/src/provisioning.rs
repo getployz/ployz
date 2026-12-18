@@ -20,7 +20,7 @@ mod preflight;
 #[cfg(test)]
 mod setup_tests;
 
-use bootstrap::{Bootstrap, Release};
+use bootstrap::{Bootstrap, Installer, Release};
 pub use preflight::{DockerConsent, Refusal, ShownBlocker};
 
 /// Where the installer puts `ployzd` on a Machine.
@@ -121,11 +121,14 @@ pub enum ProvisionError {
     #[error("bootstrap verification")]
     BootstrapSignature(#[source] ployz_core::ReleaseSignatureError),
     /// A published bootstrap release could not be downloaded.
-    #[error("Could not {stage}.")]
+    #[error(
+        "Could not download Ployz {} from {hosts}. Run the same command again: what downloaded so far is kept.",
+        env!("CARGO_PKG_VERSION")
+    )]
     BootstrapDownload {
-        stage: &'static str,
+        hosts: String,
         #[source]
-        source: reqwest::Error,
+        source: ployz_core::ReleaseDownloadError,
     },
     /// The bootstrap or its local release files could not be copied to the Machine.
     #[error("Could not transfer the bootstrap release to the Machine.")]
@@ -985,7 +988,7 @@ fn fetch_command(release: &Release, directory: &str) -> String {
         "cd {directory} || exit 1; \
          command -v curl >/dev/null || {{ echo \"curl isn't installed\"; exit 1; }}; \
          for url in {urls}; do \
-         curl -fsSL --connect-timeout 10 --speed-time 30 --speed-limit 1 -o {archive} \"$url\" && break; \
+         curl -fsSL --retry 3 --connect-timeout 10 --speed-time 30 --speed-limit 1 -o {archive} \"$url\" && break; \
          rm -f {archive}; done; \
          [ -f {archive} ] || {{ echo \"it couldn't download {name}\"; exit 1; }}; \
          echo {sum} | sha256sum -c --status || {{ echo \"{name} didn't match the signed checksum\"; exit 1; }}; \
@@ -1143,8 +1146,10 @@ async fn provision_local_with(
     if env::consts::OS != "linux" {
         return Err(ProvisionError::UnsupportedOs);
     }
-    let bootstrap = Release::verify(env::consts::ARCH).await?.download().await?;
-    install_local(&bootstrap, version, preparation).await
+    match Installer::for_this_host(Path::new(INSTALLED_DAEMON)).await? {
+        Installer::Installed(daemon) => run_installer(&daemon, None, version, preparation).await,
+        Installer::Downloaded(bootstrap) => install_local(&bootstrap, version, preparation).await,
+    }
 }
 
 async fn install_local(
@@ -1153,12 +1158,14 @@ async fn install_local(
     preparation: Preparation<'_>,
 ) -> Result<(), ProvisionError> {
     bootstrap.verify_local_version().await?;
-    run_installer(bootstrap.daemon(), version, preparation).await
+    let staged = staged(version).then(|| bootstrap.daemon().with_file_name(""));
+    run_installer(bootstrap.daemon(), staged.as_deref(), version, preparation).await
 }
 
-/// Run `daemon`'s installer, on the release staged beside it when that is the one asked for.
+/// Run `daemon`'s installer, on the release staged in `release_dir` when there is one.
 async fn run_installer(
     daemon: &Path,
+    release_dir: Option<&Path>,
     version: &str,
     preparation: Preparation<'_>,
 ) -> Result<(), ProvisionError> {
@@ -1170,8 +1177,8 @@ async fn run_installer(
     )]
     let progress = crate::ui::child_stderr();
     let mut command = tokio::process::Command::new(daemon);
-    if staged(version) {
-        command.env(ployz_core::RELEASE_DIR_ENV, daemon.with_file_name(""));
+    if let Some(directory) = release_dir {
+        command.env(ployz_core::RELEASE_DIR_ENV, directory);
     }
     let mut child = command
         .args(install_arguments(version, preparation))
@@ -1253,7 +1260,7 @@ mod tests {
         super::setup_tests::write_executable(&daemon, b"#!/bin/sh\nprintf '\\377\\n' >&2\nhead -c 131072 /dev/zero >&2\nprintf '\\nStorage refused by this host\\n\\n' >&2\nexit 7\n");
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            run_installer(&daemon, "1.2.3", Preparation::SoftwareOnly),
+            run_installer(&daemon, None, "1.2.3", Preparation::SoftwareOnly),
         )
         .await
         .unwrap();

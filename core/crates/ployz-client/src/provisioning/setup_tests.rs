@@ -155,7 +155,7 @@ async fn a_failed_local_install_reports_the_last_line_the_installer_wrote() {
         "#!/bin/sh\necho 'checking disk' >&2\necho 'prepare ZFS storage: Host root is full' >&2\necho >&2\nexit 1\n",
     );
 
-    let error = run_installer(&daemon, VERSION, Preparation::SoftwareOnly)
+    let error = run_installer(&daemon, None, VERSION, Preparation::SoftwareOnly)
         .await
         .unwrap_err();
 

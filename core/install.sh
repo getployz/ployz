@@ -32,6 +32,16 @@ error() {
     exit 1
 }
 
+# A stalled transfer fails after 30 seconds without a byte, and each request is tried 4 times.
+download() {
+    curl -sSL --retry 3 --connect-timeout 10 --speed-time 30 --speed-limit 1 "$@"
+}
+
+# curl's exit codes for a request that couldn't connect, timed out or was cut off.
+network_failure() {
+    case $1 in 6|7|18|28|35|52|55|56|92) return 0 ;; *) return 1 ;; esac
+}
+
 cli_archive() {
     case "$1:$2" in
         Linux:x86_64) echo ployz_linux_amd64.tar.gz ;;
@@ -142,7 +152,7 @@ resolve_install() {
             ;;
     esac
     dest=$(mktemp)
-    if ! curl -fsSL -o "$dest" "$PLOYZ_CHANNEL_URL/$requested" || ! resolved=$(channel_version_from_file "$dest" "$pattern"); then
+    if ! download -f -o "$dest" "$PLOYZ_CHANNEL_URL/$requested" || ! resolved=$(channel_version_from_file "$dest" "$pattern"); then
         rm -f "$dest"
         error "$requested channel is unavailable"
     fi
@@ -167,6 +177,33 @@ unreachable() {
     error "Can't reach $host, which serves Ployz releases. Check this server's outbound internet access."
 }
 
+# Download release asset $1 into $tmp_dir and set status to its HTTP status. A network failure on
+# the primary mirror moves this and every later download to the fallback.
+fetch_asset() {
+    code=0
+    status=$(download -w '%{http_code}' -o "$tmp_dir/$1" "$base_url/$1") || code=$?
+    primary_code=$code
+    if network_failure "$code" && [ "$base_url" = "$PLOYZ_GITHUB_URL/releases/download/v$version" ]; then
+        if [ "$code" = 6 ] || [ "$code" = 7 ]; then
+            echo "Can't reach $PLOYZ_GITHUB_URL; downloading from $PLOYZ_FALLBACK_URL" >&2
+        else
+            echo "$PLOYZ_GITHUB_URL is slow from here; downloading from $PLOYZ_FALLBACK_URL" >&2
+        fi
+        base_url="$PLOYZ_FALLBACK_URL/releases/download/v$version"
+        code=0
+        status=$(download -w '%{http_code}' -o "$tmp_dir/$1" "$base_url/$1") || code=$?
+    fi
+    case $primary_code:$code in
+        [67]:[67]) unreachable ;;
+        *:0) ;;
+        *)
+            network_failure "$code" &&
+                error "Couldn't download $1 from $PLOYZ_GITHUB_URL or $PLOYZ_FALLBACK_URL. Run the same command again."
+            status=
+            ;;
+    esac
+}
+
 install_cli() {
     [ -d "$INSTALL_BIN_DIR" ] ||
         error "$INSTALL_BIN_DIR is not a directory. Create it first, or set INSTALL_BIN_DIR to a directory that exists."
@@ -178,33 +215,30 @@ install_cli() {
 
     archive=$(cli_archive "$(uname -s)" "$(uname -m)") || \
         error "Unsupported platform: $(uname -s) $(uname -m)"
+    if [ -x "$INSTALL_BIN_DIR/ployz" ] && [ "$("$INSTALL_BIN_DIR/ployz" --version 2>/dev/null)" = "$version" ]; then
+        echo "ployz $version is already installed"
+        return 0
+    fi
     base_url="$PLOYZ_GITHUB_URL/releases/download/v$version"
 
     # Every release has checksums.txt, so a 404 for it means the release doesn't exist.
     # A file:// mirror, as verify-release.sh uses, answers 000 when curl succeeds.
-    # curl exits 6 when the name doesn't resolve and 7 when nothing answers. Then the release comes
-    # through the fallback, and only if that can't connect either does the install stop.
-    status=$(curl -sSL -w '%{http_code}' -o "$tmp_dir/checksums.txt" "$base_url/checksums.txt") || {
-        case $? in
-            6|7)
-                echo "Can't reach $PLOYZ_GITHUB_URL; downloading the release through $PLOYZ_FALLBACK_URL" >&2
-                base_url="$PLOYZ_FALLBACK_URL/releases/download/v$version"
-                status=$(curl -sSL -w '%{http_code}' -o "$tmp_dir/checksums.txt" "$base_url/checksums.txt") || {
-                    case $? in 6|7) unreachable ;; esac
-                    status=
-                }
-                ;;
-            *) status= ;;
-        esac
-    }
+    fetch_asset checksums.txt
     case "$status" in
         2??|000) ;;
         404) error "There's no Ployz release $version. Releases: $PLOYZ_GITHUB_URL/releases" ;;
         *) error "Failed to download checksums.txt${status:+ (HTTP $status)}" ;;
     esac
-    curl -fsSL -o "$tmp_dir/$archive" "$base_url/$archive" || error "Failed to download $archive"
-    curl -fsSL -o "$tmp_dir/checksums.txt.minisig" "$base_url/checksums.txt.minisig" || \
-        error "Failed to download checksums.txt.minisig; ployz $version may predate signed releases"
+    fetch_asset "$archive"
+    case "$status" in
+        2??|000) ;;
+        *) error "Failed to download $archive" ;;
+    esac
+    fetch_asset checksums.txt.minisig
+    case "$status" in
+        2??|000) ;;
+        *) error "Failed to download checksums.txt.minisig; ployz $version may predate signed releases" ;;
+    esac
     status=0
     verify_signature "$tmp_dir/checksums.txt" "$tmp_dir/checksums.txt.minisig" "$version" "$tmp_dir" || status=$?
     case $status in

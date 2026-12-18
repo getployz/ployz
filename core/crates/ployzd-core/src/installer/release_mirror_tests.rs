@@ -1,5 +1,5 @@
-//! Each failure class against real local sockets: only a mirror that was never reached falls
-//! back to the next.
+//! Each failure class against real local sockets: a mirror that was never reached or timed out
+//! hands over to the next; a TLS failure or an HTTP status is the answer.
 
 use std::{
     net::SocketAddr,
@@ -16,7 +16,7 @@ use tokio::{
     net::{TcpListener, TcpSocket},
 };
 
-use super::get_if_present;
+use ployz_core::{ReleaseDownloadError, ReleaseDownloads};
 
 /// A resolver that fails, finds no address, times out, or never answers.
 #[derive(Clone, Copy)]
@@ -133,27 +133,32 @@ async fn self_signed() -> SocketAddr {
     address
 }
 
+type Through = (usize, Result<Option<Vec<u8>>, ReleaseDownloadError>);
+
 /// Fetch through `primary`, then `fallback`; the fallback's request count and the result.
 async fn through(
     client: &reqwest::Client,
     primary: &str,
     (fallback, requests): (String, Arc<AtomicUsize>),
-) -> (usize, Result<Option<Vec<u8>>, reqwest::Error>) {
-    let result = ployz_core::from_release_mirrors([primary, &fallback], "v1.2.3/asset", |url| {
-        get_if_present(client, url)
-    })
-    .await;
+) -> Through {
+    let downloads = ReleaseDownloads::new(client.clone(), [primary.to_owned(), fallback], |_| {})
+        .with_backoff(Duration::from_millis(10));
+    let result = downloads.get("v1.2.3/asset").await;
     (requests.load(Ordering::SeqCst), result)
 }
 
-fn fell_back((requests, result): (usize, Result<Option<Vec<u8>>, reqwest::Error>)) {
+fn fell_back((requests, result): Through) {
     assert_eq!(result.unwrap().as_deref(), Some(b"fallback".as_slice()));
     assert_eq!(requests, 1);
 }
 
-fn stayed((requests, result): (usize, Result<Option<Vec<u8>>, reqwest::Error>)) -> reqwest::Error {
+fn stayed((requests, result): Through) -> reqwest::Error {
     assert_eq!(requests, 0, "the fallback mirror was tried");
-    result.unwrap_err()
+    let error = result.unwrap_err();
+    let ReleaseDownloadError::Network { source, .. } = error else {
+        panic!("{error:?}");
+    };
+    source
 }
 
 #[tokio::test]
@@ -185,14 +190,13 @@ async fn an_untrusted_certificate_never_falls_back() {
     assert!(chain.contains("certificate"), "{chain}");
 }
 
+/// The signed checksums decide what installs, so a slow GitHub hands over to ployz.sh.
 #[tokio::test]
-async fn a_timeout_never_falls_back() {
+async fn a_timeout_falls_back() {
     let primary = "https://github.test";
-    let error = stayed(through(&client(Some(Dns::Hangs)), primary, fallback().await).await);
-    assert!(error.is_timeout(), "{error:?}");
-    // A resolver's own timeout comes through as a DNS error, and still never falls back.
-    let error = stayed(through(&client(Some(Dns::TimesOut)), primary, fallback().await).await);
-    assert!(error.is_timeout(), "{error:?}");
+    fell_back(through(&client(Some(Dns::Hangs)), primary, fallback().await).await);
+    // A resolver's own timeout comes through as a DNS error, and falls back too.
+    fell_back(through(&client(Some(Dns::TimesOut)), primary, fallback().await).await);
 }
 
 #[tokio::test]
