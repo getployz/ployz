@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 from pathlib import Path
 import runpy
 import subprocess
@@ -49,6 +50,43 @@ class VerifyDriftTest(unittest.TestCase):
                 "verify-bare: no covers: list in its header",
                 f"verify-foreign: sync {'0' * 40} is not a commit on this branch",
                 "verify-gone: covers core/gone.rs, which is not in the repository",
+            ])
+
+    def test_lists_screenshots_whose_covered_code_changed_since_taken_and_unlisted_images(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            git = lambda *args: subprocess.run(["git", *args], cwd=root, check=True, capture_output=True,
+                                               text=True).stdout.strip()
+            git("init", "-q")
+            git("config", "user.email", "test@example.test")
+            git("config", "user.name", "test")
+            images = root / "docs/user/images"
+            images.mkdir(parents=True)
+            (root / "dashboard").mkdir()
+            for name in ["moved.tsx", "kept.tsx"]:
+                (root / "dashboard" / name).write_text("export {}\n")
+            for name in ["stale.png", "fresh.png", "unlisted.png", "bare.png", "gone.png"]:
+                (images / name).write_bytes(b"png")
+            (images / "manifest.json").write_text(json.dumps({
+                "stale.png": {"covers": ["dashboard/moved.tsx"]},
+                "fresh.png": {"covers": ["dashboard/kept.tsx"]},
+                "bare.png": {"covers": []},
+                "gone.png": {"covers": ["dashboard/gone.tsx"]},
+                "deleted.png": {"covers": ["dashboard/kept.tsx"]},
+            }))
+            git("add", ".")
+            git("commit", "-qm", "base")
+            taken = git("rev-parse", "HEAD")
+            (root / "dashboard/moved.tsx").write_text("export const a = 1\n")
+            git("commit", "-qam", "change moved.tsx")
+
+            problems, stale = drift["screenshots"](root)
+            self.assertEqual(stale, [(1, "stale.png", taken[:10])])
+            self.assertEqual(problems, [
+                "docs/user/images/unlisted.png: no entry in manifest.json",
+                "docs/user/images/manifest.json: deleted.png is not an image there",
+                "docs/user/images/manifest.json: bare.png has no covers",
+                "gone.png: covers dashboard/gone.tsx, which is not in the repository",
             ])
 
 

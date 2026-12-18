@@ -1,0 +1,204 @@
+{
+  "add-service-menu.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/NodeContextMenu.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/CanvasFinder.tsx"
+    ]
+  },
+  "bottom-bar-changes.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/BottomBar.tsx"
+    ]
+  },
+  "canvas-online.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/StoreServiceNode.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/node-status-view.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/CanvasFlow.tsx"
+    ]
+  },
+  "canvas-with-database.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/StoreServiceNode.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/StoreVolumeNode.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/node-status-view.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/CanvasFlow.tsx"
+    ]
+  },
+  "config-editor.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/ConfigCreatorDialog.tsx"
+    ]
+  },
+  "config-mounts.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/"
+    ]
+  },
+  "config-review.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/EnvironmentChangesReview.tsx"
+    ]
+  },
+  "database-preset-menu.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/"
+    ]
+  },
+  "deployment-page-build.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/deployments/",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/StoreDeploymentPage.tsx"
+    ]
+  },
+  "deployment-run.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/deployments/",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/StoreDeploymentPage.tsx"
+    ]
+  },
+  "environment-settings.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/store-settings.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/store-teardown-section.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/store-region-section.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/store-automatic-deploys.tsx"
+    ]
+  },
+  "environment-switcher.png": {
+    "covers": [
+      "dashboard/src/components/shell/environment-breadcrumbs.tsx"
+    ]
+  },
+  "generate-domain-dialog.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/ManagedDomain.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreNetworkingSection.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/domain-row.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/CustomDomainDialog.tsx"
+    ]
+  },
+  "logs-page.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/logs.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/logs/",
+      "dashboard/src/components/observe/"
+    ]
+  },
+  "new-environment-dialog.png": {
+    "covers": [
+      "dashboard/src/components/shell/create-environment-dialog.tsx"
+    ]
+  },
+  "organization-builds.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/builds.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/builds-settings.tsx"
+    ]
+  },
+  "organization-general.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/settings.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/organization-name-section.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/store-organization-danger.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/ClusterDomainSection.tsx"
+    ]
+  },
+  "review-changes.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/EnvironmentChangesReview.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/BottomBar.tsx"
+    ]
+  },
+  "server-page.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/$serverId.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-settings.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-builds-section.tsx"
+    ]
+  },
+  "server-resources.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/$serverId.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-resources.tsx",
+      "dashboard/src/components/metrics/"
+    ]
+  },
+  "server-running-here.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/$serverId.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/running-here.tsx"
+    ]
+  },
+  "servers-page.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/index.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-row.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/fleet-health.tsx"
+    ]
+  },
+  "service-settings-build.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/service-settings-sections.ts",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreCommandFields.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreServiceDrawer.tsx"
+    ]
+  },
+  "service-settings-deploy.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/service-settings-sections.ts",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreCommandFields.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/HealthcheckField.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreServiceDrawer.tsx"
+    ]
+  },
+  "service-settings-networking.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreNetworkingSection.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/domain-row.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/ManagedDomain.tsx"
+    ]
+  },
+  "service-settings-scale.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreReplicasRows.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StorePlacement.tsx"
+    ]
+  },
+  "service-settings-source.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreGitFields.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreSourceStrip.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreAutoDeploy.tsx"
+    ]
+  },
+  "service-source-github.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-source-selector.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/source-picker-layout.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/github-repository-refresh-notice.tsx"
+    ]
+  },
+  "service-source-image.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-source-selector.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/source-picker-layout.tsx"
+    ]
+  },
+  "variable-reference.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreServiceVariablesTab.tsx",
+      "dashboard/src/modules/variables/"
+    ]
+  },
+  "volume-panel.png": {
+    "covers": [
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreVolumeDrawer.tsx",
+      "dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/VolumeStorageFields.tsx"
+    ]
+  }
+}
