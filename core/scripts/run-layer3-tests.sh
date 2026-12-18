@@ -95,6 +95,10 @@ run_suite cluster cargo test --locked --no-fail-fast \
     --test cluster \
     -- --ignored --test-threads=1
 
+run_suite subnet_conflict cargo test --locked --no-fail-fast --package ployz-testkit --lib \
+    subnet_conflict::forget_restores_only_the_surviving_holder \
+    -- --ignored --exact --test-threads=1
+
 run_suite deploy_execution cargo test --locked --no-fail-fast --package ployz --lib \
     deploy::exec::cluster_tests::deploy_execution_preserves_partial_effects_and_never_repairs_them \
     -- --ignored --exact --test-threads=1

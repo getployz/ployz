@@ -104,9 +104,6 @@ pub use transport::{
     machine_rpc_server::MachineRpcServer,
 };
 
-/// The largest encoded Machine RPC message a daemon sends and a client accepts.
-pub const MACHINE_RPC_MESSAGE_SIZE_LIMIT: usize = 64 * 1024 * 1024;
-
 /// The HTTP/2 window each Machine RPC call advertises, at both ends. A keepalive ping
 /// or its answer waits behind a call's unread bytes on a slow link, so one call survives
 /// a link down to this over the client's keepalive timeout: about 17 KB/s. It also caps
