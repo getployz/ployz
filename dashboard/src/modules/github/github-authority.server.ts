@@ -41,8 +41,6 @@ export function githubWorkflowTemplates(): ReadonlyMap<string, GithubWorkflowTem
 
 /** What each operation's own token may do, for that one repository. */
 const OWN_PERMISSIONS = {
-  workflow: { contents: "read", actions: "read" },
-  runs: { actions: "read" },
   dispatch: { contents: "read", actions: "write" },
   act: { actions: "write" },
   check: { checks: "write" },
@@ -79,30 +77,6 @@ export type GithubBuildRunRef = GithubRepositoryRef & { readonly runId: number }
 
 /** Which repositories and read permissions a read token covers. Left out, every repository and the whole read set. */
 export type GithubReadScope = { readonly repositoryIds?: ReadonlyArray<number>; readonly permissions?: GithubReadPermissions };
-
-/** A build workflow run's metadata. Never its jobs, logs or artifacts. */
-export type GithubBuildRun = {
-  readonly id: number;
-  readonly url: string;
-  readonly headSha: string;
-  readonly event: string;
-  readonly status: string | null;
-  readonly conclusion: string | null;
-  readonly attempt?: number;
-};
-
-/**
- * The build workflow on the repository's default branch: `state` is null when GitHub lists no such workflow.
- * `template` names the file Ployz offers that it is, byte for byte up to line endings, or null. `dispatchable` says whoever
- * holds the authority dispatches it: the minter only a canonical file, and Cloud holding the key any file.
- */
-export type GithubBuildWorkflowFile = {
-  readonly fullName: string;
-  readonly defaultBranch: string;
-  readonly state: string | null;
-  readonly template: GithubWorkflowTemplate | null;
-  readonly dispatchable: boolean;
-};
 
 export type GithubBuildDispatch = GithubRepositoryRef & {
   readonly branch: string;
@@ -159,9 +133,6 @@ export interface GithubAuthorityService {
     scope?: GithubReadScope,
   ) => Effect.Effect<string, Failure>;
   readonly installation: (installationId: number) => Effect.Effect<{ url: string; permissions: Readonly<Record<string, string>> }, Failure>;
-  readonly buildWorkflow: (input: GithubRepositoryRef) => Effect.Effect<GithubBuildWorkflowFile, Failure>;
-  readonly buildRuns: (input: GithubRepositoryRef & { readonly headSha: string; readonly event: "push" }) => Effect.Effect<ReadonlyArray<GithubBuildRun>, Failure>;
-  readonly buildRun: (input: GithubBuildRunRef) => Effect.Effect<GithubBuildRun, Failure>;
   /** Refused unless the branch head's `ployz-build.yml` is one Ployz offers. */
   readonly dispatchBuild: (input: GithubBuildDispatch) => Effect.Effect<GithubDispatchedBuild, Failure>;
   /**
@@ -172,8 +143,6 @@ export interface GithubAuthorityService {
   readonly dispatchApprovedBuild: (input: GithubApprovedDispatch) => Effect.Effect<{ readonly runId: number; readonly runUrl: string }, Failure>;
   /** A run that already finished can't be cancelled; that's fine. */
   readonly cancelBuild: (input: GithubBuildRunRef) => Effect.Effect<void, Failure>;
-  /** Run a completed build run again, as the push that started it. The minter has no such route: it is refused there. */
-  readonly rerunBuild: (input: GithubBuildRunRef) => Effect.Effect<void, Failure>;
   readonly postCheck: (input: GithubCheck) => Effect.Effect<{ checkRunId: number }, Failure>;
   /** Refused, as `githubLacksPermission` reads it, by an installation that hasn't accepted Pull requests: write. */
   readonly postComment: (input: GithubComment) => Effect.Effect<{ commentId: number | null }, Failure>;
@@ -256,7 +225,6 @@ const tokenSchema = Schema.Struct({
 });
 const installationSchema = Schema.Struct({ html_url: Schema.String, permissions: Schema.Record(Schema.String, Schema.String) });
 const repositorySchema = Schema.Struct({ full_name: Schema.String, default_branch: Schema.String });
-const workflowSchema = Schema.Struct({ path: Schema.String, state: Schema.String });
 const branchSchema = Schema.Struct({ object: Schema.Struct({ type: Schema.String, sha: Schema.String }) });
 const runSchema = Schema.Struct({
   id: githubIdSchema,
@@ -268,7 +236,6 @@ const runSchema = Schema.Struct({
   conclusion: Schema.NullOr(Schema.String),
   run_attempt: Schema.optional(Schema.Number),
 });
-const runsSchema = Schema.Struct({ workflow_runs: Schema.Array(runSchema) });
 const dispatchedSchema = Schema.Struct({ workflow_run_id: githubIdSchema, html_url: Schema.String });
 const checkRunsSchema = Schema.Struct({
   check_runs: Schema.Array(Schema.Struct({
@@ -299,9 +266,6 @@ const CHECK_PAGES = 10;
 const COMMENT_PAGES = 10;
 const INSTALLATION_PAGES = 10;
 
-const runOf = (run: typeof runSchema.Type): GithubBuildRun =>
-  ({ id: run.id, url: run.html_url, headSha: run.head_sha, event: run.event, status: run.status, conclusion: run.conclusion, attempt: run.run_attempt });
-
 /**
  * How long one call to GitHub or the minter may take, its body included; past this, Cloud reads it as down. A start
  * that stalls after GitHub took its dispatch ends inside its step, as a call that failed.
@@ -323,8 +287,6 @@ export const makeGithubAuthorityLocal = Effect.fn("GithubAuthority.makeLocal")(f
   const config = yield* AppConfig;
   const { origins, appId, appClientId } = config.github;
   const cloud = config.app.url.origin;
-  const templates = githubWorkflowTemplates();
-
   /** GitHub's answer when it succeeded. */
   const respond = Effect.fn("GithubAuthority.respond")(function* (input: {
     operation: GithubObservationOperation; token: string | null; path: `/${string}`; method?: "POST" | "PATCH" | "DELETE"; body?: unknown; origin?: string; accept?: string;
@@ -353,19 +315,6 @@ export const makeGithubAuthorityLocal = Effect.fn("GithubAuthority.makeLocal")(f
   const send = (input: Parameters<typeof respond>[0]) => abortedPastAnswerTime(input.operation, (abort) => respond({ ...input, abort }).pipe(
     Effect.flatMap((response) => Effect.tryPromise({ try: () => response.text(), catch: () => invalidResponse(input.operation) })),
   ));
-
-  /** A file's bytes on the default branch, or null when it holds no such file. Bytes, not text, so the digest is the minter's. */
-  const defaultBranchFile = (token: string, repositoryId: number, path: string) =>
-    abortedPastAnswerTime("fetch_contents", (abort) => respond({
-      operation: "fetch_contents", token, path: `/repositories/${repositoryId}/contents/${path}`, accept: "application/vnd.github.raw", abort,
-    }).pipe(
-      Effect.flatMap((response) => Effect.tryPromise({
-        try: async () => new Uint8Array(await response.arrayBuffer()),
-        catch: () => failure({ code: "request_failed", operation: "fetch_contents", retriable: true }),
-      })),
-    )).pipe(
-      Effect.catchIf((error) => error.code === "not_found", () => Effect.succeed(null)),
-    );
 
   const call = <S extends Schema.ConstraintDecoder<unknown>>(schema: S, input: Parameters<typeof send>[0]) =>
     send(input).pipe(Effect.flatMap((text) => decodeAs(schema, text, input.operation)));
@@ -435,39 +384,6 @@ export const makeGithubAuthorityLocal = Effect.fn("GithubAuthority.makeLocal")(f
       return minted.token;
     }));
 
-  const buildWorkflow: GithubAuthorityService["buildWorkflow"] = Effect.fn("GithubAuthority.local.buildWorkflow")(function* (input) {
-    const token = yield* own(input, "workflow");
-    // The contents API reads the default branch when given no ref, so the three reads need not wait on each other.
-    const [repository, workflow, file] = yield* Effect.all([
-      call(repositorySchema, { operation: "resolve_repository", token, path: `/repositories/${input.repositoryId}` }),
-      call(workflowSchema, {
-        operation: "fetch_workflow", token, path: `/repositories/${input.repositoryId}/actions/workflows/${GITHUB_BUILD_WORKFLOW_FILE}`,
-      }).pipe(Effect.catchIf((error) => error.code === "not_found", () => Effect.succeed(null))),
-      defaultBranchFile(token, input.repositoryId, GITHUB_BUILD_WORKFLOW_PATH),
-    ], { concurrency: "unbounded" });
-    return {
-      fullName: repository.full_name,
-      defaultBranch: repository.default_branch,
-      state: workflow !== null && workflow.path === GITHUB_BUILD_WORKFLOW_PATH ? workflow.state : null,
-      template: file === null ? null : templates.get(githubBuildWorkflowDigest(file)) ?? null,
-      dispatchable: true,
-    };
-  });
-
-  const buildRuns: GithubAuthorityService["buildRuns"] = Effect.fn("GithubAuthority.local.buildRuns")(function* (input) {
-    const query = new URLSearchParams({ head_sha: input.headSha, event: input.event, per_page: "20" });
-    const runs = yield* call(runsSchema, {
-      operation: "list_push_runs",
-      token: yield* own(input, "runs"),
-      path: `/repositories/${input.repositoryId}/actions/workflows/${GITHUB_BUILD_WORKFLOW_FILE}/runs?${query.toString()}`,
-    });
-    return runs.workflow_runs.filter((run) => run.path === GITHUB_BUILD_WORKFLOW_PATH).map(runOf);
-  });
-
-  const buildRun: GithubAuthorityService["buildRun"] = Effect.fn("GithubAuthority.local.buildRun")(function* (input) {
-    return runOf(yield* buildRunOf(yield* own(input, "runs"), input, "fetch_run"));
-  });
-
   const dispatchBuild: GithubAuthorityService["dispatchBuild"] = Effect.fn("GithubAuthority.local.dispatchBuild")(function* (input) {
     const operation = "dispatch_workflow";
     const token = yield* own(input, "dispatch");
@@ -506,12 +422,6 @@ export const makeGithubAuthorityLocal = Effect.fn("GithubAuthority.makeLocal")(f
         Effect.flatMap((run) => run.status === "completed" ? Effect.void : Effect.fail(error)),
       )),
     );
-  });
-
-  const rerunBuild: GithubAuthorityService["rerunBuild"] = Effect.fn("GithubAuthority.local.rerunBuild")(function* (input) {
-    const token = yield* own(input, "act");
-    yield* buildRunOf(token, input, "rerun_run");
-    yield* send({ operation: "rerun_run", token, method: "POST", path: `/repositories/${input.repositoryId}/actions/runs/${input.runId}/rerun` });
   });
 
   const postCheck: GithubAuthorityService["postCheck"] = Effect.fn("GithubAuthority.local.postCheck")(function* (input) {
@@ -595,7 +505,7 @@ export const makeGithubAuthorityLocal = Effect.fn("GithubAuthority.makeLocal")(f
   });
 
   return {
-    readToken, installation, buildWorkflow, buildRuns, buildRun, dispatchBuild, dispatchApprovedBuild, cancelBuild, rerunBuild, postCheck, postComment,
+    readToken, installation, dispatchBuild, dispatchApprovedBuild, cancelBuild, postCheck, postComment,
     connect,
   } satisfies GithubAuthorityService;
 });
@@ -613,14 +523,6 @@ const minterGithubSchema = Schema.Union([
 ]);
 const minterTokenSchema = Schema.Struct({ token: githubNonEmptyStringSchema, expires_at: Schema.String });
 const minterInstallationSchema = Schema.Struct({ url: Schema.String, permissions: Schema.Record(Schema.String, Schema.String) });
-const minterWorkflowSchema = Schema.Struct({
-  full_name: Schema.String, default_branch: Schema.String, state: Schema.NullOr(Schema.String), digest: Schema.NullOr(Schema.String), canonical: Schema.Boolean,
-});
-const minterListedRunSchema = Schema.Struct({
-  id: githubIdSchema, url: Schema.String, head_sha: Schema.String, event: Schema.String, status: Schema.NullOr(Schema.String), attempt: Schema.Number,
-});
-const minterRunsSchema = Schema.Struct({ runs: Schema.Array(minterListedRunSchema) });
-const minterRunSchema = Schema.Struct({ ...minterListedRunSchema.fields, conclusion: Schema.NullOr(Schema.String) });
 const minterDispatchSchema = Schema.Struct({ run_id: githubIdSchema, run_url: Schema.String, head_sha: Schema.String, workflow_ref: Schema.String });
 const minterCheckSchema = Schema.Struct({ check_run_id: githubIdSchema });
 const minterCommentSchema = Schema.Struct({ comment_id: Schema.NullOr(githubIdSchema) });
@@ -688,7 +590,6 @@ function minterRequest(auth: GithubMinterAuth): (url: string, body: string) => P
 /** The App's authority held by the minter. Cloud holds only the credential that asks it. */
 export function makeGithubAuthorityMinter(minter: { readonly url: URL; readonly auth: GithubMinterAuth }): GithubAuthorityService {
   const request = minterRequest(minter.auth);
-  const templates = githubWorkflowTemplates();
 
   const post = <S extends Schema.ConstraintDecoder<unknown>>(route: `/v1/${string}`, operation: GithubObservationOperation, body: MinterBody, schema: S) =>
     Effect.gen(function* () {
@@ -714,23 +615,6 @@ export function makeGithubAuthorityMinter(minter: { readonly url: URL; readonly 
   return {
     readToken,
     installation,
-    buildWorkflow: (input) => post("/v1/workflow", "fetch_workflow", { installation_id: input.installationId, repository_id: input.repositoryId }, minterWorkflowSchema).pipe(
-      Effect.map((found) => ({
-        fullName: found.full_name,
-        defaultBranch: found.default_branch,
-        state: found.state,
-        template: found.canonical && found.digest !== null ? templates.get(found.digest) ?? null : null,
-        dispatchable: found.canonical,
-      })),
-    ),
-    buildRuns: (input) => post("/v1/runs", "list_push_runs", {
-      installation_id: input.installationId, repository_id: input.repositoryId, head_sha: input.headSha, event: input.event,
-    }, minterRunsSchema).pipe(Effect.map(({ runs }) => runs.map((run) => ({
-      id: run.id, url: run.url, headSha: run.head_sha, event: run.event, status: run.status, conclusion: null, attempt: run.attempt,
-    })))),
-    buildRun: (input) => post("/v1/run", "fetch_run", { installation_id: input.installationId, repository_id: input.repositoryId, run_id: input.runId }, minterRunSchema).pipe(
-      Effect.map((run) => ({ id: run.id, url: run.url, headSha: run.head_sha, event: run.event, status: run.status, conclusion: run.conclusion, attempt: run.attempt })),
-    ),
     dispatchBuild: (input) => post("/v1/dispatch", "dispatch_workflow", {
       installation_id: input.installationId, repository_id: input.repositoryId, branch: input.branch, inputs: input.inputs,
     }, minterDispatchSchema).pipe(Effect.map((run) => ({ runId: run.run_id, runUrl: run.run_url, headSha: run.head_sha, workflowRef: run.workflow_ref }))),
@@ -738,9 +622,6 @@ export function makeGithubAuthorityMinter(minter: { readonly url: URL; readonly 
       installation_id: input.installationId, repository_id: input.repositoryId, branch: input.branch, inputs: { commit: input.commit },
     }, minterDispatchSchema).pipe(Effect.map((run) => ({ runId: run.run_id, runUrl: run.run_url }))),
     cancelBuild: (input) => post("/v1/cancel", "cancel_run", { installation_id: input.installationId, repository_id: input.repositoryId, run_id: input.runId }, Schema.Struct({})).pipe(
-      Effect.asVoid,
-    ),
-    rerunBuild: (input) => post("/v1/rerun", "rerun_run", { installation_id: input.installationId, repository_id: input.repositoryId, run_id: input.runId }, Schema.Struct({})).pipe(
       Effect.asVoid,
     ),
     postCheck: (input) => post("/v1/check", "create_check_run", {

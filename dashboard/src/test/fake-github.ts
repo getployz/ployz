@@ -40,18 +40,6 @@ export function fakeGithubAuthority(answers: Partial<GithubAuthorityService> = {
       calls.push({ operation: "installation", input });
       return answers.installation?.(input) ?? unanswered("installation");
     },
-    buildWorkflow: (input) => {
-      calls.push({ operation: "buildWorkflow", input });
-      return answers.buildWorkflow?.(input) ?? unanswered("buildWorkflow");
-    },
-    buildRuns: (input) => {
-      calls.push({ operation: "buildRuns", input });
-      return answers.buildRuns?.(input) ?? unanswered("buildRuns");
-    },
-    buildRun: (input) => {
-      calls.push({ operation: "buildRun", input });
-      return answers.buildRun?.(input) ?? unanswered("buildRun");
-    },
     dispatchBuild: (input) => {
       calls.push({ operation: "dispatchBuild", input });
       return answers.dispatchBuild?.(input) ?? unanswered("dispatchBuild");
@@ -63,10 +51,6 @@ export function fakeGithubAuthority(answers: Partial<GithubAuthorityService> = {
     cancelBuild: (input) => {
       calls.push({ operation: "cancelBuild", input });
       return answers.cancelBuild?.(input) ?? unanswered("cancelBuild");
-    },
-    rerunBuild: (input) => {
-      calls.push({ operation: "rerunBuild", input });
-      return answers.rerunBuild?.(input) ?? unanswered("rerunBuild");
     },
     postCheck: (input) => {
       calls.push({ operation: "postCheck", input });

@@ -10,7 +10,7 @@ export const READ_SET = { contents: "read", metadata: "read", pull_requests: "re
 export type ReadPermission = keyof typeof READ_SET;
 export type ReadPermissions = Partial<Record<ReadPermission, "read">>;
 
-/** The one workflow the minter reads, dispatches, lists and cancels runs of. */
+/** The one workflow the minter dispatches and cancels runs of. */
 export const BUILD_WORKFLOW_FILE = "ployz-build.yml";
 export const BUILD_WORKFLOW_PATH = `.github/workflows/${BUILD_WORKFLOW_FILE}`;
 

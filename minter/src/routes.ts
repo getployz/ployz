@@ -55,7 +55,6 @@ const route = <S extends Shape>(row: Route<S>) => row as unknown as AnyRoute;
 
 const BUILD_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 const RUNNER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const EVENT = /^[a-z_]+$/;
 const CONNECT_CODE = /^[A-Za-z0-9_-]+$/;
 const CHECK_CONCLUSIONS = ["success", "neutral", "failure", "cancelled", "skipped", "timed_out", "action_required"] as const;
 const CHECK_PAGES = 10;
@@ -92,63 +91,6 @@ export const ROUTES: Readonly<Record<string, AnyRoute>> = {
     async handle(body, { github }) {
       const data = await github.app("fetch_installation", `/app/installations/${body.installation_id}`);
       return { url: field(data, "html_url", "string", "fetch_installation"), permissions: field(data, "permissions", "object", "fetch_installation") };
-    },
-  }),
-
-  "/v1/workflow": route({
-    body: { installation_id: id, repository_id: id },
-    own: { contents: "read", actions: "read" },
-    async handle(body, { github, config, facts, own }) {
-      const token = await own();
-      // The contents API reads the default branch when given no ref, so the three reads need not wait on each other.
-      const [repository, state, file] = await Promise.all([
-        github.json("resolve_repository", token, "GET", `/repositories/${body.repository_id}`),
-        (async () => {
-          const workflow = await github.send("fetch_workflow", token, "GET", `/repositories/${body.repository_id}/actions/workflows/${BUILD_WORKFLOW_FILE}`, { allow: [404] });
-          if (workflow.status === 404) {
-            await workflow.body?.cancel();
-            return null;
-          }
-          const data = await readJson(workflow, "fetch_workflow");
-          return field(data, "path", "string", "fetch_workflow") === BUILD_WORKFLOW_PATH ? field(data, "state", "string", "fetch_workflow") : null;
-        })(),
-        github.file(token, `/repositories/${body.repository_id}/contents/${BUILD_WORKFLOW_PATH}`),
-      ]);
-      const defaultBranch = field(repository, "default_branch", "string", "resolve_repository");
-      const digest = file === null ? null : workflowDigest(file);
-      facts.ref = defaultBranch;
-      if (digest !== null) facts.workflow_digest = digest;
-      return {
-        full_name: field(repository, "full_name", "string", "resolve_repository"),
-        default_branch: defaultBranch,
-        state,
-        digest,
-        canonical: digest !== null && config.canonical.has(digest),
-      };
-    },
-  }),
-
-  "/v1/runs": route({
-    body: { installation_id: id, repository_id: id, head_sha: sha, event: text(32, EVENT) },
-    own: { actions: "read" },
-    async handle(body, { github, facts, own }) {
-      facts.head_sha = body.head_sha;
-      const query = new URLSearchParams({ head_sha: body.head_sha, event: body.event, per_page: "20" });
-      const data = await github.json("list_runs", await own(), "GET", `/repositories/${body.repository_id}/actions/workflows/${BUILD_WORKFLOW_FILE}/runs?${query.toString()}`);
-      const runs = field(data, "workflow_runs", "array", "list_runs").filter(isBuildRun).map((run) => {
-        const { conclusion: _, ...listed } = runFields(run, "list_runs");
-        return listed;
-      });
-      return { runs };
-    },
-  }),
-
-  "/v1/run": route({
-    body: { installation_id: id, repository_id: id, run_id: id },
-    own: { actions: "read" },
-    async handle(body, { github, facts, own }) {
-      facts.run_id = body.run_id;
-      return runFields(await buildRun(github, await own(), body.repository_id, body.run_id), "fetch_run");
     },
   }),
 
@@ -211,31 +153,6 @@ export const ROUTES: Readonly<Record<string, AnyRoute>> = {
         const status = nullable(await buildRun(github, token, body.repository_id, body.run_id), "status", "string", "fetch_run");
         if (status !== "completed") throw new GithubError("cancel_run", { kind: "status", status: 409, retryAfter: null });
       }
-      return {};
-    },
-  }),
-
-  "/v1/rerun": route({
-    body: { installation_id: id, repository_id: id, run_id: id },
-    own: { contents: "read", actions: "write" },
-    async handle(body, { github, config, facts, own }) {
-      facts.run_id = body.run_id;
-      const token = await own();
-      const run = await buildRun(github, token, body.repository_id, body.run_id);
-      // A rerun executes the workflow file at the run's own commit, so that file is the one held to the canonical set.
-      if (field(run, "event", "string", "fetch_run") !== "push") throw new Refusal("only a push run is run again");
-      if (nullable(run, "status", "string", "fetch_run") !== "completed") throw new Refusal("the run has not completed");
-      const headRepository = field(run, "head_repository", "object", "fetch_run");
-      if (field(headRepository, "id", "number", "fetch_run") !== body.repository_id) throw new Refusal("the run's commit is from another repository");
-      const head = field(run, "head_sha", "string", "fetch_run");
-      facts.head_sha = head;
-      const file = await github.file(token, `/repositories/${body.repository_id}/contents/${BUILD_WORKFLOW_PATH}?ref=${head}`);
-      if (file === null) throw new Refusal("the run's commit has no build workflow");
-      const digest = workflowDigest(file);
-      facts.workflow_digest = digest;
-      if (!config.canonical.has(digest)) throw new Refusal("the build workflow is not a canonical template");
-      const rerun = await github.send("rerun_run", token, "POST", `/repositories/${body.repository_id}/actions/runs/${body.run_id}/rerun`);
-      await rerun.body?.cancel();
       return {};
     },
   }),
@@ -383,19 +300,6 @@ async function buildRun(github: Github, token: string, repositoryId: number, run
   const run = await github.json("fetch_run", token, "GET", `/repositories/${repositoryId}/actions/runs/${runId}`);
   if (!isBuildRun(run)) throw new Refusal("the run is not of the build workflow");
   return run;
-}
-
-/** The metadata Cloud may see of a run. Never its jobs, logs, artifacts or the URLs that lead to them. */
-function runFields(run: unknown, operation: string) {
-  return {
-    id: field(run, "id", "number", operation),
-    url: field(run, "html_url", "string", operation),
-    head_sha: field(run, "head_sha", "string", operation),
-    event: field(run, "event", "string", operation),
-    status: nullable(run, "status", "string", operation),
-    conclusion: nullable(run, "conclusion", "string", operation),
-    attempt: field(run, "run_attempt", "number", operation),
-  };
 }
 
 function ownCheckRun(run: unknown, appId: string): boolean {

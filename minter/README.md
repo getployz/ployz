@@ -12,12 +12,8 @@ Every route is `POST` with a JSON body. A body with an unknown field is refused.
 | --- | --- |
 | `/v1/token` | Mints an installation token in the read set, for the whole installation or up to 100 repositories |
 | `/v1/installation` | Returns an installation's URL and permissions |
-| `/v1/workflow` | Says whether `ployz-build.yml` on the default branch is active and canonical |
-| `/v1/runs` | Lists the build workflow's runs for a commit and event, metadata only |
-| `/v1/run` | Reads one build workflow run, metadata only |
 | `/v1/dispatch` | Dispatches `ployz-build.yml` on a branch, only when the file at the branch head is canonical |
 | `/v1/cancel` | Cancels a build workflow run |
-| `/v1/rerun` | Runs a completed push run of the build workflow again, only when the file at the run's commit is canonical |
 | `/v1/check` | Creates or updates the Ployz check on a commit |
 | `/v1/comment` | Writes the App's one comment on a pull request, a single line after a marker the minter adds, or deletes it |
 | `/v1/connect` | Exchanges a connect code and returns the person's login and installations, never their token |

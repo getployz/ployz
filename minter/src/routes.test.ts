@@ -216,39 +216,17 @@ const runRoutes: StubRoutes = {
   [`GET ${repo}/actions/runs/8`]: () => json(OTHER_RUN),
   [`POST ${repo}/actions/runs/7/cancel`]: () => json({}, 202),
   [`POST ${repo}/actions/runs/8/cancel`]: () => json({}, 202),
-  [`GET ${repo}/actions/workflows/ployz-build.yml/runs`]: () => json({ total_count: 2, workflow_runs: [RUN, OTHER_RUN] }),
 };
 
-describe("run routes", () => {
-  it("/v1/run returns only the run's metadata", async () => {
+describe("/v1/cancel", () => {
+  it("refuses a run of another workflow", async () => {
     const minter = harness(runRoutes);
-    const response = await minter.call("/v1/run", { installation_id: INSTALLATION, repository_id: REPOSITORY, run_id: 7 });
-    expect(response.body).toStrictEqual({ id: 7, url: RUN.html_url, head_sha: HEAD, event: "push", status: "completed", conclusion: "success", attempt: 1 });
-    expect(tokenRequests(minter.calls)[0]?.body).toEqual({ permissions: { actions: "read" }, repository_ids: [REPOSITORY] });
-  });
-
-  it("/v1/runs lists only build workflow runs, with only their metadata", async () => {
-    const minter = harness(runRoutes);
-    const response = await minter.call("/v1/runs", { installation_id: INSTALLATION, repository_id: REPOSITORY, head_sha: HEAD, event: "push" });
-    expect(response.body).toStrictEqual({ runs: [{ id: 7, url: RUN.html_url, head_sha: HEAD, event: "push", status: "completed", attempt: 1 }] });
-    const [list] = sent(minter.calls, "GET", `${repo}/actions/workflows/ployz-build.yml/runs`);
-    expect(Object.fromEntries(list?.query ?? [])).toEqual({ head_sha: HEAD, event: "push", per_page: "20" });
-  });
-
-  it.each(["/v1/run", "/v1/cancel"])("%s refuses a run of another workflow", async (path) => {
-    const minter = harness(runRoutes);
-    const response = await minter.call(path, { installation_id: INSTALLATION, repository_id: REPOSITORY, run_id: 8 });
+    const response = await minter.call("/v1/cancel", { installation_id: INSTALLATION, repository_id: REPOSITORY, run_id: 8 });
     expect(response).toMatchObject({ status: 400, body: { reason: "the run is not of the build workflow" } });
     expect(sent(minter.calls, "POST", `${repo}/actions/runs/8/cancel`)).toEqual([]);
   });
 
-  it("/v1/runs refuses a workflow field", async () => {
-    const minter = harness(runRoutes);
-    const response = await minter.call("/v1/runs", { installation_id: INSTALLATION, repository_id: REPOSITORY, head_sha: HEAD, event: "push", workflow: "release.yml" });
-    expect(response.status).toBe(400);
-  });
-
-  it("/v1/cancel cancels a build run, and takes a finished one as done", async () => {
+  it("cancels a build run, and takes a finished one as done", async () => {
     const minter = harness({ ...runRoutes, [`POST ${repo}/actions/runs/7/cancel`]: () => json({ message: "Cannot cancel a workflow run that is completed." }, 409) });
     const response = await minter.call("/v1/cancel", { installation_id: INSTALLATION, repository_id: REPOSITORY, run_id: 7 });
     expect(response).toEqual({ status: 200, body: {} });
@@ -257,7 +235,7 @@ describe("run routes", () => {
     expect(minter.audit[0]).toMatchObject({ outcome: "granted", run_id: 7, github_status: 409 });
   });
 
-  it("/v1/cancel fails when GitHub answers 409 for a run a read shows still in progress, so Cloud keeps owing it", async () => {
+  it("fails when GitHub answers 409 for a run a read shows still in progress, so Cloud keeps owing it", async () => {
     const running = { ...RUN, status: "in_progress", conclusion: null };
     const minter = harness({
       ...runRoutes,
@@ -267,36 +245,6 @@ describe("run routes", () => {
     const response = await minter.call("/v1/cancel", { installation_id: INSTALLATION, repository_id: REPOSITORY, run_id: 7 });
     expect(response.status).not.toBe(200);
     expect(minter.audit[0]).toMatchObject({ outcome: "failed", run_id: 7, github_status: 409 });
-  });
-});
-
-describe("/v1/rerun", () => {
-  const rerun = `${repo}/actions/runs/7/rerun`;
-  const routes = (workflow: string, run: Record<string, unknown> = RUN): StubRoutes => ({
-    ...runRoutes,
-    [`GET ${repo}/actions/runs/7`]: () => json(run),
-    [`GET ${WORKFLOW_FILE}`]: (call) => call.query.get("ref") === HEAD ? raw(workflow) : notFound(),
-    [`POST ${rerun}`]: () => json({}, 201),
-  });
-  const body = { installation_id: INSTALLATION, repository_id: REPOSITORY, run_id: 7 };
-
-  it("runs a completed push run again when its own commit holds a canonical workflow", async () => {
-    const minter = harness(routes(CANONICAL_WORKFLOW));
-    expect(await minter.call("/v1/rerun", body)).toEqual({ status: 200, body: {} });
-    expect(sent(minter.calls, "POST", rerun)).toHaveLength(1);
-    expect(tokenRequests(minter.calls)[0]?.body).toEqual({ permissions: { contents: "read", actions: "write" }, repository_ids: [REPOSITORY] });
-  });
-
-  it.each([
-    ["a workflow at the run's commit that isn't canonical", routes(TODAY_WORKFLOW.replace("Ployz build", "Evil build"))],
-    ["a run of another workflow", { ...routes(CANONICAL_WORKFLOW), [`GET ${repo}/actions/runs/7`]: () => json(OTHER_RUN) }],
-    ["a dispatched run", routes(CANONICAL_WORKFLOW, { ...RUN, event: "workflow_dispatch" })],
-    ["a run still in progress", routes(CANONICAL_WORKFLOW, { ...RUN, status: "in_progress", conclusion: null })],
-    ["a run of a fork's commit", routes(CANONICAL_WORKFLOW, { ...RUN, head_repository: { id: 99 } })],
-  ])("refuses %s", async (_, stub) => {
-    const minter = harness(stub);
-    expect((await minter.call("/v1/rerun", body)).status).toBe(400);
-    expect(sent(minter.calls, "POST", rerun)).toEqual([]);
   });
 });
 
@@ -461,42 +409,7 @@ describe("/v1/connect", () => {
   });
 });
 
-describe("/v1/workflow and /v1/installation", () => {
-  it("reports a canonical file on the default branch", async () => {
-    const minter = harness({
-      [`GET ${repo}`]: () => json({ full_name: "lab/app", default_branch: "trunk" }),
-      [`GET ${repo}/actions/workflows/ployz-build.yml`]: () => json({ path: ".github/workflows/ployz-build.yml", state: "active" }),
-      // Without a ref, GitHub's contents API answers from the default branch.
-      [`GET ${WORKFLOW_FILE}`]: (call) => call.query.has("ref") ? notFound() : raw(CANONICAL_WORKFLOW),
-    });
-    const response = await minter.call("/v1/workflow", { installation_id: INSTALLATION, repository_id: REPOSITORY });
-    expect(response.body).toMatchObject({ full_name: "lab/app", default_branch: "trunk", state: "active", canonical: true });
-  });
-
-  it("sends its three reads before GitHub answers any of them", async () => {
-    let started = 0;
-    let release!: () => void;
-    const answered = new Promise<void>((resolve) => { release = resolve; });
-    const held = (reply: () => Response) => () => {
-      started += 1;
-      if (started === 3) release();
-      return answered.then(reply);
-    };
-    const minter = harness({
-      [`GET ${repo}`]: held(() => Response.json({ full_name: "lab/app", default_branch: "main" })),
-      [`GET ${repo}/actions/workflows/ployz-build.yml`]: held(() => Response.json({ path: ".github/workflows/ployz-build.yml", state: "active" })),
-      [`GET ${WORKFLOW_FILE}`]: held(() => new Response(CANONICAL_WORKFLOW)),
-    });
-    const response = await minter.call("/v1/workflow", { installation_id: INSTALLATION, repository_id: REPOSITORY });
-    expect(response.body).toMatchObject({ state: "active", canonical: true });
-  });
-
-  it("reports a repository with no workflow", async () => {
-    const minter = harness({ [`GET ${repo}`]: () => json({ full_name: "lab/app", default_branch: "main" }) });
-    const response = await minter.call("/v1/workflow", { installation_id: INSTALLATION, repository_id: REPOSITORY });
-    expect(response.body).toEqual({ full_name: "lab/app", default_branch: "main", state: null, digest: null, canonical: false });
-  });
-
+describe("/v1/installation", () => {
   it("returns the installation's URL and permissions", async () => {
     const minter = harness({
       [`GET /app/installations/${INSTALLATION}`]: () => json({ id: INSTALLATION, html_url: "https://github.test/settings/installations/11", permissions: { checks: "write" }, access_tokens_url: "x" }),
@@ -507,11 +420,12 @@ describe("/v1/workflow and /v1/installation", () => {
 });
 
 describe("the request", () => {
-  it("refuses an unknown route and audits it", async () => {
+  it.each(["/v1/logs", "/v1/workflow", "/v1/runs", "/v1/run", "/v1/rerun"])("refuses the unknown route %s and audits it", async (path) => {
     const minter = harness();
-    const response = await minter.call("/v1/logs", { installation_id: INSTALLATION });
+    const response = await minter.call(path, { installation_id: INSTALLATION, repository_id: REPOSITORY, run_id: 7 });
     expect(response.status).toBe(404);
-    expect(minter.audit[0]).toMatchObject({ route: "/v1/logs", outcome: "refused", reason: "unknown route" });
+    expect(minter.calls).toEqual([]);
+    expect(minter.audit[0]).toMatchObject({ route: path, outcome: "refused", reason: "unknown route" });
   });
 
   it("refuses a caller the transport didn't authenticate", async () => {
@@ -562,26 +476,23 @@ describe("the request", () => {
 });
 
 describe("the minter's own tokens", () => {
-  const workflowRoutes: StubRoutes = {
-    [`GET ${repo}`]: () => json({ full_name: "lab/app", default_branch: "main" }),
-  };
-  const ask = (minter: ReturnType<typeof harness>) => minter.call("/v1/workflow", { installation_id: INSTALLATION, repository_id: REPOSITORY });
+  const ask = (minter: ReturnType<typeof harness>) => minter.call("/v1/cancel", { installation_id: INSTALLATION, repository_id: REPOSITORY, run_id: 7 });
 
   it("mints once per repository and route, and reuses it", async () => {
-    const minter = harness(workflowRoutes);
+    const minter = harness({ ...runRoutes, [`GET ${repo}/pulls/3`]: () => json({ number: 3 }), [`GET ${repo}/issues/3/comments`]: () => json([]) });
     await ask(minter);
     await ask(minter);
-    await minter.call("/v1/runs", { installation_id: INSTALLATION, repository_id: REPOSITORY, head_sha: HEAD, event: "push" });
+    await minter.call("/v1/comment", { installation_id: INSTALLATION, repository_id: REPOSITORY, number: 3 });
     const mints = tokenRequests(minter.calls).map((call) => call.body);
     expect(mints).toEqual([
-      { permissions: { contents: "read", actions: "read" }, repository_ids: [REPOSITORY] },
-      { permissions: { actions: "read" }, repository_ids: [REPOSITORY] },
+      { permissions: { actions: "write" }, repository_ids: [REPOSITORY] },
+      { permissions: { pull_requests: "write" }, repository_ids: [REPOSITORY] },
     ]);
   });
 
   it("mints again within ten minutes of the token's expiry", async () => {
     let now = Date.parse("2099-01-01T00:00:00Z") - 11 * 60_000;
-    const minter = harness(workflowRoutes, {}, () => now);
+    const minter = harness(runRoutes, {}, () => now);
     await ask(minter);
     await ask(minter);
     expect(tokenRequests(minter.calls)).toHaveLength(1);
@@ -592,7 +503,7 @@ describe("the minter's own tokens", () => {
 
   it("mints again after GitHub refuses the kept token", async () => {
     let revoked = false;
-    const minter = harness({ [`GET ${repo}`]: () => revoked ? json({ message: "Bad credentials" }, 401) : json({ full_name: "lab/app", default_branch: "main" }) });
+    const minter = harness({ ...runRoutes, [`GET ${repo}/actions/runs/7`]: () => revoked ? json({ message: "Bad credentials" }, 401) : json(RUN) });
     expect((await ask(minter)).status).toBe(200);
     revoked = true;
     expect((await ask(minter)).status).toBe(502);
@@ -605,10 +516,10 @@ describe("the minter's own tokens", () => {
     let failing = true;
     const mint = `POST /app/installations/${INSTALLATION}/access_tokens`;
     const minter = harness({
-      ...workflowRoutes,
+      ...runRoutes,
       [mint]: () => failing
         ? json({ message: "down" }, 503)
-        : json({ token: "ghs_stub", expires_at: "2099-01-01T00:00:00Z", permissions: { contents: "read", actions: "read", metadata: "read" } }, 201),
+        : json({ token: "ghs_stub", expires_at: "2099-01-01T00:00:00Z", permissions: { actions: "write", metadata: "read" } }, 201),
     });
     expect((await ask(minter)).status).toBe(502);
     failing = false;
