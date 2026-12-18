@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import { Data, Effect, Option, Schema } from "effect";
 import type { StoreRefusal } from "#/lib/refusal";
 import type { CatalogTemplate } from "./template-catalog";
-import { type TemplateFeature, type TemplateIndexEntry, type TemplateSpec, type TemplateVariant, TEMPLATE_FEATURES } from "#/modules/config-store/store-view-types";
+import { type TemplateFeature, type TemplateIndexEntry, type TemplateSpec, type TemplateVariant } from "#/modules/config-store/store-view-types";
 
 const DEFAULT_URL = "https://getployz.github.io/templates/index.json";
 const TIMEOUT_MS = 10_000;
@@ -58,6 +58,7 @@ const get = (url: URL) => Effect.tryPromise({
 /** One DNS label, as the Store's ServiceTemplateId. */
 const TemplateId = Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/));
 /** A template's `requires`: every name must be a feature this Cloud implements. */
+const TEMPLATE_FEATURES = ["repository", "domains", "limits", "login", "domain_login", "uuid", "healthcheck_port", "long_healthcheck"] as const satisfies readonly TemplateFeature[];
 const known: readonly string[] = TEMPLATE_FEATURES;
 const isNames = Schema.is(Schema.Array(Schema.String));
 const Requires = Schema.declare<TemplateFeature[]>(

@@ -4042,4 +4042,3 @@ path: SettingPath | null,
  */
 drops_unsaved: boolean, };
 
-export const TEMPLATE_FEATURES = ["repository", "domains", "limits", "login", "domain_login", "uuid", "healthcheck_port", "long_healthcheck"] as const satisfies readonly TemplateFeature[];

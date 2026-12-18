@@ -1,6 +1,5 @@
 import type * as native from "./generated/native";
 import type {
-  BuildStatus,
   DeployEvent,
   DeployIntent,
   DeployOutcome,
