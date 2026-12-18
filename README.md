@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <sub>Apache-2.0 · Free on unlimited servers · 0 MB panel on your VPS · Leave anytime</sub>
+  <sub>Apache-2.0 · Free on unlimited servers · Hosted or self-hosted dashboard · Leave anytime</sub>
 </p>
 
 <p align="center">
@@ -56,7 +56,7 @@ $ ployz deploy
 | **Monthly cost** | Your VPS (~$7 to $15/mo). Ployz is free on unlimited servers | $50 to $250+/mo metered per vCPU, RAM, and database | Bigger VPS for a 2 GB panel, or paid cloud |
 | **Multi-server scaling** | Custom Rust orchestrator (`ployzd`) over WireGuard. Up to 50 replicas, Caddy HTTPS on every public box, zero rented LB | Metered per replica and region | Coolify: no traffic spreading or Compose multi-server. Dokploy: Docker Swarm + external registry |
 | **Heavy stacks & volumes** | Native templates (25-service Sentry, 12-service Supabase). Capped volumes grow live and move across servers | Metered volumes, vendor lock-in | Uncapped host Docker volumes; one runaway disk can take the server down |
-| **Panel on your VPS** | **0 MB** (free hosted Ployz Cloud or self-host the Apache-2.0 dashboard) | Managed | ~2 GB RAM and 30 GB disk living on your server |
+| **Dashboard** | Free hosted Ployz Cloud, or self-host the Apache-2.0 dashboard | Managed | ~2 GB RAM and 30 GB disk living on your server |
 | **Security model** | Client-signed deploys, no standing root SSH, terminal-sealed secrets. Even a hacked dashboard can't push new code | Vendor-controlled | Panel holds SSH access to every managed server |
 | **Included stack** | Git push, PR previews, staging sync, 30d logs & metrics, encrypted S3 backups, login-gated domains | Add-ons or separate tools for logs, metrics, backups | Deploy panel; bring your own mesh, monitoring, and LB |
 
