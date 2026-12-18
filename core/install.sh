@@ -164,25 +164,28 @@ has_default_route() {
     ip "$1" route show 2>/dev/null | grep -q '^default'
 }
 
-# Why the release host didn't answer. github.com has no IPv6 address, so a server with only an
-# IPv6 route can never reach it.
 unreachable() {
+    echo "ERROR: Couldn't reach GitHub or ployz.sh. Run the command again" >&2
+    echo "  $1 from $PLOYZ_GITHUB_URL and $PLOYZ_FALLBACK_URL (curl exit $primary_code, $code)" >&2
+    sed 's/^/  /' "$tmp_dir/curl.err" >&2
     host=${PLOYZ_GITHUB_URL#*://}
     host=${host%%/*}
     if [ "$host" = github.com ] && command -v ip >/dev/null 2>&1 &&
         ! has_default_route -4 && has_default_route -6; then
-        error "Can't reach $host, which serves Ployz releases: this server has no IPv4 route, and github.com has no IPv6 address. Give the server outbound IPv4, or NAT64 and DNS64: https://ployz.dev/docs/servers/add-a-server#ipv6-only-servers"
+        echo "  This server has no IPv4 route, and github.com has no IPv6 address. Give the server outbound IPv4, or NAT64 and DNS64: https://ployz.dev/docs/servers/add-a-server#ipv6-only-servers" >&2
+    else
+        case $primary_code:$code in
+            [67]:[67]) echo "  Check this server's outbound internet access." >&2 ;;
+        esac
     fi
-    error "Can't reach $host, which serves Ployz releases. Check this server's outbound internet access."
+    exit 1
 }
 
 fetch_asset_or_fall_back() {
     code=0
     status=$(download -w '%{http_code}' -o "$tmp_dir/$1" "$base_url/$1" 2> "$tmp_dir/curl.err") || code=$?
     primary_code=$code
-    if ! network_failure "$code" || [ "$base_url" != "$PLOYZ_GITHUB_URL/releases/download/v$version" ]; then
-        cat "$tmp_dir/curl.err" >&2
-    else
+    if network_failure "$code" && [ "$base_url" = "$PLOYZ_GITHUB_URL/releases/download/v$version" ]; then
         if [ "$code" = 6 ] || [ "$code" = 7 ]; then
             echo "Can't reach $PLOYZ_GITHUB_URL; downloading from $PLOYZ_FALLBACK_URL" >&2
         else
@@ -190,17 +193,13 @@ fetch_asset_or_fall_back() {
         fi
         base_url="$PLOYZ_FALLBACK_URL/releases/download/v$version"
         code=0
-        status=$(download -w '%{http_code}' -o "$tmp_dir/$1" "$base_url/$1") || code=$?
+        status=$(download -w '%{http_code}' -o "$tmp_dir/$1" "$base_url/$1" 2> "$tmp_dir/curl.err") || code=$?
     fi
-    case $primary_code:$code in
-        [67]:[67]) unreachable ;;
-        *:0) ;;
+    network_failure "$code" || cat "$tmp_dir/curl.err" >&2
+    case $code in
+        0) ;;
         *)
-            if network_failure "$code"; then
-                echo "ERROR: Couldn't reach GitHub or ployz.sh. Run the command again" >&2
-                echo "  $1 from $PLOYZ_GITHUB_URL and $PLOYZ_FALLBACK_URL (curl exit $primary_code, $code)" >&2
-                exit 1
-            fi
+            network_failure "$code" && unreachable "$1"
             status=
             ;;
     esac
