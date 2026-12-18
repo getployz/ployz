@@ -12,108 +12,157 @@ const PAGE: &str = concat!(
     "/../../../docs/user/reference/service-settings.md"
 );
 
-const SECTIONS: [(&str, &str); 5] = [
-    (
-        "Source",
-        "![Settings → Source for a repository: Repository, Branch, Root directory, Auto-deploy and Wait for CI](../images/service-settings-source.png)",
-    ),
-    (
-        "Networking",
-        "![Settings → Networking: a generated domain, Custom domain, and the Private address](../images/service-settings-networking.png)",
-    ),
-    (
-        "Scale",
-        "![Settings → Scale: Replicas with a region and a count on each row, and Resource limits](../images/service-settings-scale.png)",
-    ),
-    (
-        "Build",
-        "![Settings → Build: Build method, Build command and Preferred Builder](../images/service-settings-build.png)",
-    ),
-    (
-        "Deploy",
-        "![Settings → Deploy: Start command, Pre-deploy command, Healthcheck and Restart policy](../images/service-settings-deploy.png)",
-    ),
-];
+#[derive(Clone, Copy, PartialEq)]
+enum Section {
+    Source,
+    Networking,
+    Scale,
+    Build,
+    Deploy,
+}
 
-/// The dashboard section a Setting shows in, and the page that explains it.
-fn place(one: ServiceSetting) -> (&'static str, &'static str) {
+impl Section {
+    const ALL: [Self; 5] = [
+        Self::Source,
+        Self::Networking,
+        Self::Scale,
+        Self::Build,
+        Self::Deploy,
+    ];
+
+    fn heading(self) -> &'static str {
+        match self {
+            Self::Source => "Source",
+            Self::Networking => "Networking",
+            Self::Scale => "Scale",
+            Self::Build => "Build",
+            Self::Deploy => "Deploy",
+        }
+    }
+
+    fn screenshot(self) -> &'static str {
+        match self {
+            Self::Source => {
+                "![Settings → Source for a repository: Repository, Branch, Root directory, Auto-deploy and Wait for CI](../images/service-settings-source.png)"
+            }
+            Self::Networking => {
+                "![Settings → Networking: a generated domain, Custom domain, and the Private address](../images/service-settings-networking.png)"
+            }
+            Self::Scale => {
+                "![Settings → Scale: Replicas with a region and a count on each row, and Resource limits](../images/service-settings-scale.png)"
+            }
+            Self::Build => {
+                "![Settings → Build: Build method, Build command and Preferred Builder](../images/service-settings-build.png)"
+            }
+            Self::Deploy => {
+                "![Settings → Deploy: Start command, Pre-deploy command, Healthcheck and Restart policy](../images/service-settings-deploy.png)"
+            }
+        }
+    }
+}
+
+struct Place {
+    section: Section,
+    guide: &'static str,
+}
+
+fn place(one: ServiceSetting) -> Place {
     match one {
-        ServiceSetting::Git(GitSetting::Repository) => ("Source", "deploy/github.md"),
-        ServiceSetting::Git(GitSetting::Branch) => {
-            ("Source", "deploy/github.md#choose-the-git-branch")
-        }
-        ServiceSetting::Git(GitSetting::RootDir) => {
-            ("Source", "deploy/github.md#deploy-a-monorepo")
-        }
-        ServiceSetting::Policy(PolicySetting::AutoDeploy) => {
-            ("Source", "deploy/github.md#deploy-on-push")
-        }
-        ServiceSetting::Policy(PolicySetting::WaitForCi) => {
-            ("Source", "deploy/github.md#wait-for-ci")
-        }
-        ServiceSetting::Policy(PolicySetting::WatchPaths) => (
-            "Source",
-            "deploy/github.md#deploy-only-when-certain-files-change",
-        ),
-        ServiceSetting::Image | ServiceSetting::Update => (
-            "Source",
-            "deploy/docker-image.md#ship-a-new-version-of-your-image",
-        ),
-        ServiceSetting::RegistryCredential => {
-            ("Source", "deploy/docker-image.md#use-a-private-image")
-        }
-        ServiceSetting::ImageFrom => (
-            "Source",
-            "builds/overview.md#build-once-for-several-services",
-        ),
-        ServiceSetting::Template => ("Source", "cli/templates.md"),
-        ServiceSetting::PrivateDns => (
-            "Networking",
-            "services/private-networking.md#change-a-services-private-name",
-        ),
-        ServiceSetting::Replicas | ServiceSetting::CpuLimit | ServiceSetting::MemLimit => {
-            ("Scale", "services/scaling.md#run-more-replicas")
-        }
-        ServiceSetting::Placement => ("Scale", "services/scaling.md#steer-where-replicas-go"),
-        ServiceSetting::Git(GitSetting::BuildMethod) => {
-            ("Build", "builds/railpack-and-dockerfiles.md")
-        }
-        ServiceSetting::Git(GitSetting::BuildCommand) => (
-            "Build",
-            "builds/railpack-and-dockerfiles.md#change-the-build-and-start-commands",
-        ),
-        ServiceSetting::Git(GitSetting::DockerfilePath) => (
-            "Build",
-            "builds/railpack-and-dockerfiles.md#build-with-a-dockerfile",
-        ),
-        ServiceSetting::Policy(PolicySetting::PreferredBuilder) => (
-            "Build",
-            "builds/where-builds-run.md#prefer-a-builder-for-one-service",
-        ),
-        ServiceSetting::StartCommand | ServiceSetting::ReplaceEntrypoint => (
-            "Deploy",
-            "deploy/docker-image.md#override-the-start-command",
-        ),
+        ServiceSetting::Git(GitSetting::Repository) => Place {
+            section: Section::Source,
+            guide: "deploy/github.md",
+        },
+        ServiceSetting::Git(GitSetting::Branch) => Place {
+            section: Section::Source,
+            guide: "deploy/github.md#choose-the-git-branch",
+        },
+        ServiceSetting::Git(GitSetting::RootDir) => Place {
+            section: Section::Source,
+            guide: "deploy/github.md#deploy-a-monorepo",
+        },
+        ServiceSetting::Policy(PolicySetting::AutoDeploy) => Place {
+            section: Section::Source,
+            guide: "deploy/github.md#deploy-on-push",
+        },
+        ServiceSetting::Policy(PolicySetting::WaitForCi) => Place {
+            section: Section::Source,
+            guide: "deploy/github.md#wait-for-ci",
+        },
+        ServiceSetting::Policy(PolicySetting::WatchPaths) => Place {
+            section: Section::Source,
+            guide: "deploy/github.md#deploy-only-when-certain-files-change",
+        },
+        ServiceSetting::Image | ServiceSetting::Update => Place {
+            section: Section::Source,
+            guide: "deploy/docker-image.md#ship-a-new-version-of-your-image",
+        },
+        ServiceSetting::RegistryCredential => Place {
+            section: Section::Source,
+            guide: "deploy/docker-image.md#use-a-private-image",
+        },
+        ServiceSetting::ImageFrom => Place {
+            section: Section::Source,
+            guide: "builds/overview.md#build-once-for-several-services",
+        },
+        ServiceSetting::Template => Place {
+            section: Section::Source,
+            guide: "cli/templates.md",
+        },
+        ServiceSetting::PrivateDns => Place {
+            section: Section::Networking,
+            guide: "services/private-networking.md#change-a-services-private-name",
+        },
+        ServiceSetting::Replicas | ServiceSetting::CpuLimit | ServiceSetting::MemLimit => Place {
+            section: Section::Scale,
+            guide: "services/scaling.md#run-more-replicas",
+        },
+        ServiceSetting::Placement => Place {
+            section: Section::Scale,
+            guide: "services/scaling.md#steer-where-replicas-go",
+        },
+        ServiceSetting::Git(GitSetting::BuildMethod) => Place {
+            section: Section::Build,
+            guide: "builds/railpack-and-dockerfiles.md",
+        },
+        ServiceSetting::Git(GitSetting::BuildCommand) => Place {
+            section: Section::Build,
+            guide: "builds/railpack-and-dockerfiles.md#change-the-build-and-start-commands",
+        },
+        ServiceSetting::Git(GitSetting::DockerfilePath) => Place {
+            section: Section::Build,
+            guide: "builds/railpack-and-dockerfiles.md#build-with-a-dockerfile",
+        },
+        ServiceSetting::Policy(PolicySetting::PreferredBuilder) => Place {
+            section: Section::Build,
+            guide: "builds/where-builds-run.md#prefer-a-builder-for-one-service",
+        },
+        ServiceSetting::StartCommand | ServiceSetting::ReplaceEntrypoint => Place {
+            section: Section::Deploy,
+            guide: "deploy/docker-image.md#override-the-start-command",
+        },
         ServiceSetting::PreDeployCommand
         | ServiceSetting::PreDeployTimeout
         | ServiceSetting::Healthcheck
-        | ServiceSetting::After => (
-            "Deploy",
-            "deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy",
-        ),
-        ServiceSetting::RestartPolicy | ServiceSetting::MaxRetries => (
-            "Deploy",
-            "troubleshooting/deployments.md#my-service-shows-crashed-or-stopped",
-        ),
-        ServiceSetting::UpdateOrder => (
-            "Deploy",
-            "deploy/zero-downtime.md#choose-how-a-deploy-replaces-replicas",
-        ),
-        ServiceSetting::StopSignal | ServiceSetting::StopGracePeriod => (
-            "Deploy",
-            "services/services.md#restart-stop-or-open-a-shell",
-        ),
-        ServiceSetting::SnapshotBeforeStart => ("Deploy", "services/volumes.md#snapshots"),
+        | ServiceSetting::After => Place {
+            section: Section::Deploy,
+            guide: "deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy",
+        },
+        ServiceSetting::RestartPolicy | ServiceSetting::MaxRetries => Place {
+            section: Section::Deploy,
+            guide: "troubleshooting/deployments.md#my-service-shows-crashed-or-stopped",
+        },
+        ServiceSetting::UpdateOrder => Place {
+            section: Section::Deploy,
+            guide: "deploy/zero-downtime.md#choose-how-a-deploy-replaces-replicas",
+        },
+        ServiceSetting::StopSignal | ServiceSetting::StopGracePeriod => Place {
+            section: Section::Deploy,
+            guide: "services/services.md#restart-stop-or-open-a-shell",
+        },
+        ServiceSetting::SnapshotBeforeStart => Place {
+            section: Section::Deploy,
+            guide: "services/volumes.md#snapshots",
+        },
     }
 }
 
@@ -125,10 +174,9 @@ fn shown(value: &Value) -> String {
     }
 }
 
-/// The values a plain scalar Setting takes: its choices, or its range.
-fn values(expected: &Value) -> Option<String> {
+fn choices_or_range(expected: &Value) -> Option<String> {
     if let Some(options) = expected.get("anyOf").and_then(Value::as_array) {
-        return options.iter().find_map(values);
+        return options.iter().find_map(choices_or_range);
     }
     if let Some(choices) = expected.get("enum").and_then(Value::as_array) {
         let choices = choices.iter().map(shown).collect::<Vec<_>>();
@@ -159,7 +207,7 @@ fn entry(out: &mut String, one: ServiceSetting, link: &str) {
         (true, Some(unset)) => facts.push(format!("default **{unset}**")),
         (true, None) => facts.push("unset by default".to_owned()),
     }
-    if let Some(values) = values(&(spec.expected)()) {
+    if let Some(values) = choices_or_range(&(spec.expected)()) {
         facts.push(values);
     }
     match spec.needs {
@@ -187,12 +235,18 @@ fn page() -> String {
          settings with their values and defaults, `ployz diff` shows what you staged, and `ployz discard`\n\
          undoes it.\n",
     );
-    for (section, image) in SECTIONS {
-        writeln!(out, "\n## {section}\n\n{image}\n").unwrap();
+    for section in Section::ALL {
+        writeln!(
+            out,
+            "\n## {}\n\n{}\n",
+            section.heading(),
+            section.screenshot()
+        )
+        .unwrap();
         for one in ServiceSetting::ALL {
-            let (shown_in, link) = place(one);
-            if shown_in == section {
-                entry(&mut out, one, &format!("../{link}"));
+            let place = place(one);
+            if place.section == section {
+                entry(&mut out, one, &format!("../{}", place.guide));
             }
         }
     }
