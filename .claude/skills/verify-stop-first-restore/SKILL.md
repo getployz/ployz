@@ -1,6 +1,18 @@
 ---
 name: verify-stop-first-restore
 description: Model-check a stop-first Deploy run's hand-off of an old copy on its owner (the mark written with the Held write, the run's tagged stop, its create and its In) and the owner's Restore of that run (the durable run refusal under the Service's claim, the wait for the create lock, the handoff::next loop that removes the replacement, starts the old copy and routes it, the boot pass's resume) against late steps of a dead run, a resent create, a rollback, a person's stop and start, and a daemon crash, with the Stateright model in core/crates/ployz-verify/src/stop_first_restore.rs. Use when a change touches core/crates/ployz-decide/src/handoff.rs, ployzd's machine/local_machine/restore.rs, the handoffs or refused_runs tables in docker/spec_store.rs, restored_start, Leaving, Departure, stop_copy or hold_stopped in container.rs, the Held or Restore writes in rotation.rs, or the handoff and run fields the client sends from deploy/exec/stop_first.rs and cleanup.rs.
+covers:
+  - core/crates/ployz-client/src/deploy/cleanup.rs
+  - core/crates/ployz-client/src/deploy/exec/start.rs
+  - core/crates/ployz-client/src/deploy/exec/stop_first.rs
+  - core/crates/ployz-decide/src/handoff.rs
+  - core/crates/ployzd-core/src/docker/lifecycle.rs
+  - core/crates/ployzd-core/src/docker/mod.rs
+  - core/crates/ployzd-core/src/docker/spec_store.rs
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs
+  - core/crates/ployzd-core/src/machine/local_machine/restore.rs
+  - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
+sync:
 ---
 
 # Verify stop-first restore

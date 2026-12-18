@@ -1,6 +1,23 @@
 ---
 name: verify-published-acks
 description: Model-check how a Deploy, LastIn and the boot pass learn which copies each Ingress Proxy routes by asking each proxy live (the proxy's RouteEvidence answer, the reader's lanes with one read in flight, the floor and the question a read must cover, the membership sample's Down set, and the fenced-retirement skip's Asked::Every read through fenced_retry_has_nothing_stale), against two proxies and an entry with lagging replicas, a rolling Deploy that keeps, adds, removes or never has an Ingress Hostname, proxy and entry daemon restarts, a proxy reported Down that rejoins, reads that go unanswered, loads in doubt, and a stray copy the plan never saw, with the Stateright model in core/crates/ployz-verify/src/published_acks.rs. Use when a change touches publishes_hostname_anywhere or ResolvedServiceSpec::publishes_hostname in ployz-core, RouteEvidence in ployz-decide's caddy_load.rs, fenced_retry_has_nothing_stale or PlannedCopies in ployz-decide's fenced_skip.rs, ployzd's live_routes.rs (Watch, Lane, Waits::read and read_out), read_live_routes or read_routed_copies in machine_api/local.rs, Ackers::must_ack in route_acks.rs, routed or last_in in machine/local_machine/rotation.rs, the boot pass's route reads in boot_pass.rs, Copy::publishes, Listed or the wait_* functions in ployz's deploy/cleanup.rs, proxy_wait in deploy/exec/mod.rs, the group Outs in deploy/exec/publish.rs, or the dependency wait (Schedule::dependent_servers_of, cleanup::wait_in_on, containers_in_own_store).
+covers:
+  - core/crates/ployz-client/src/deploy/cleanup.rs
+  - core/crates/ployz-client/src/deploy/exec/mod.rs
+  - core/crates/ployz-client/src/deploy/exec/publish.rs
+  - core/crates/ployz-client/src/deploy/machine_calls.rs
+  - core/crates/ployz-client/src/deploy/schedule.rs
+  - core/crates/ployz-core/src/rpc/ingress.rs
+  - core/crates/ployz-core/src/service/serving.rs
+  - core/crates/ployz-decide/src/caddy_load.rs
+  - core/crates/ployz-decide/src/fenced_skip.rs
+  - core/crates/ployz-model/src/domain/spec.rs
+  - core/crates/ployzd-api/src/machine_api/local.rs
+  - core/crates/ployzd-core/src/boot_pass.rs
+  - core/crates/ployzd-core/src/live_routes.rs
+  - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
+  - core/crates/ployzd-core/src/route_acks.rs
+sync:
 ---
 
 # Verify published acks

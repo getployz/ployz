@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SKILL_DIRS = [".claude/skills", ".agents/skills"]
+
+
+def header(text):
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    covers, sync, key = [], None, None
+    for line in m.group(1).splitlines() if m else []:
+        if key == "covers" and line.startswith("  - "):
+            covers.append(line[4:].strip())
+            continue
+        key, _, value = line.partition(":")
+        if key == "sync":
+            sync = value.strip()
+    return covers, sync
+
+
+def git(root, *args):
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+
+
+def skills(root):
+    found = {}
+    for skill_dir in SKILL_DIRS:
+        for skill in sorted((root / skill_dir).glob("verify-*/SKILL.md")):
+            found.setdefault(skill.resolve(), skill.parent.name)
+    return sorted((name, path) for path, name in found.items())
+
+
+def drift(root):
+    problems, stale, unsynced = [], [], []
+    for name, path in skills(root):
+        covers, sync = header(path.read_text())
+        if not covers:
+            problems.append(f"{name}: no covers: list in its header")
+            continue
+        for covered in covers:
+            if not git(root, "ls-files", "--error-unmatch", "--", covered).stdout:
+                problems.append(f"{name}: covers {covered}, which is not in the repository")
+        if not sync:
+            unsynced.append(name)
+        elif git(root, "merge-base", "--is-ancestor", f"{sync}^{{commit}}", "HEAD").returncode != 0:
+            problems.append(f"{name}: sync {sync} is not a commit on this branch")
+        else:
+            commits = git(root, "rev-list", "--count", f"{sync}..HEAD", "--", *covers).stdout.strip()
+            if commits != "0":
+                stale.append((int(commits), name, sync[:10]))
+    return problems, sorted(stale, key=lambda row: (-row[0], row[1])), unsynced
+
+
+def report(problems, stale, unsynced):
+    lines = [f"- {problem}" for problem in problems]
+    if stale:
+        lines += ["", "| Skill | Sync | Commits since on covered code |", "|---|---|---|"]
+        lines += [f"| {name} | {sync} | {commits} |" for commits, name, sync in stale]
+    if unsynced:
+        lines += ["", "No sync commit: " + ", ".join(unsynced)]
+    return "\n".join(lines).strip()
+
+
+if __name__ == "__main__":
+    found = report(*drift(ROOT))
+    print(found)
+    sys.exit(1 if found else 0)
