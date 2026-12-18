@@ -59,12 +59,12 @@ impl AccessMachine {
     }
 }
 
-/// The Machines that run a router: every reachable one that isn't leaving.
+/// The Machines that run a router: every reachable one.
 #[must_use]
 pub fn access_machines(observed: &[MachineObservation]) -> Vec<AccessMachine> {
     observed
         .iter()
-        .filter(|machine| machine.can_be_asked())
+        .filter(|machine| machine.invites_rpc())
         .map(|machine| AccessMachine::of(&machine.machine))
         .collect()
 }

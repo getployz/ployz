@@ -70,10 +70,11 @@ it.each([
   expect(screen.getByText((_, element) => element?.tagName === "CODE" && /\bployz\b/.test(element.textContent ?? ""))).toBeTruthy();
 });
 
-it("says a Server waiting for the cluster's key is used once a key holder is back, not to Forget it", async () => {
+it("says a Server waiting for the cluster's key is used once a key holder is back, or recovered from the computer, not to Forget it", async () => {
   expect(await renderAs("admin", "awaits_key")).toBeNull();
   expect(screen.getByText("Waiting for a server that holds your cluster’s key")).toBeTruthy();
   expect(screen.getByText(/uses it once a server that holds the key is back online/)).toBeTruthy();
+  expect(screen.getByText((_, element) => element?.tagName === "CODE" && /^ployz recover --connect ssh:\/\//.test(element.textContent ?? ""))).toBeTruthy();
 });
 
 it.each([["admin", false], ["member", true]] as const)("offers a %s Cloud's upgrade for an entry without live status, beside SSH", async (role, disabled) => {

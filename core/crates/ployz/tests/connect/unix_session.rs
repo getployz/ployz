@@ -129,12 +129,25 @@ pub(super) struct UnixSession {
     _temp: tempfile::TempDir,
 }
 
+/// A Session entering at `machine_id`'s socket and holding every other socket in
+/// `directory` as the route to the Machine it is named for.
 pub(super) async fn connect(directory: &str, machine_id: &str) -> Result<sdk::Session, RpcError> {
-    sdk::connect_connections(
-        vec![Connection::unix(format!("{directory}/{machine_id}.sock")).unwrap()],
-        Arc::new(SystemConnector::default()),
-    )
-    .await
+    let mut connections = vec![Connection::unix(format!("{directory}/{machine_id}.sock")).unwrap()];
+    let mut routes: Vec<_> = std::fs::read_dir(directory)
+        .unwrap()
+        .filter_map(|entry| {
+            let path = entry.unwrap().path();
+            let id = MachineId::parse(path.file_stem()?.to_str()?).ok()?;
+            (path.extension()? == "sock" && id.as_str() != machine_id).then_some((id, path))
+        })
+        .collect();
+    routes.sort();
+    connections.extend(
+        routes
+            .into_iter()
+            .map(|(id, path)| Connection::unix(path).unwrap().with_machine_id(id)),
+    );
+    sdk::connect_connections(connections, Arc::new(SystemConnector::default())).await
 }
 
 impl UnixSession {
@@ -173,6 +186,25 @@ impl UnixSession {
         }
     }
 
+    /// [`Self::spawn_machine`] for `machine_id` as the entry, and for each Machine
+    /// `service` lists, answering as that Machine on its own socket.
+    pub(super) async fn spawn_fleet(
+        &self,
+        machine_id: MachineId,
+        service: DiscoveryService,
+    ) -> FakeMachine {
+        let mut entry = self.spawn_machine(machine_id, service.clone()).await;
+        for observed in &service.machines {
+            let id = observed.machine.id;
+            if id != machine_id {
+                entry
+                    .peers
+                    .push((id, self.spawn_machine(id, service.answering_as(id)).await));
+            }
+        }
+        entry
+    }
+
     pub(super) async fn spawn_machine(
         &self,
         machine_id: MachineId,
@@ -191,6 +223,7 @@ impl UnixSession {
                 accepted.lock().unwrap().push(socket.try_clone().unwrap());
                 let stream = tokio::net::UnixStream::from_std(socket).unwrap();
                 let service = service.clone();
+                service.held.hold(&stream);
                 connections.spawn(async move {
                     let _ = tonic::transport::Server::builder()
                         .add_service(
@@ -202,13 +235,19 @@ impl UnixSession {
                 });
             }
         });
-        FakeMachine { accept, sockets }
+        FakeMachine {
+            accept,
+            sockets,
+            peers: Vec::new(),
+        }
     }
 }
 
 pub(super) struct FakeMachine {
     accept: tokio::task::JoinHandle<()>,
     sockets: Arc<Mutex<Vec<std::os::unix::net::UnixStream>>>,
+    /// The fleet's other Machines, each on its own socket, gone with this one.
+    peers: Vec<(MachineId, FakeMachine)>,
 }
 impl FakeMachine {
     pub(super) fn disconnect(&self) {
@@ -216,6 +255,16 @@ impl FakeMachine {
         // Tonic owns each accepted connection after the server future is dropped.
         for socket in self.sockets.lock().unwrap().drain(..) {
             let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+        for (_, peer) in &self.peers {
+            peer.disconnect();
+        }
+    }
+
+    /// Stop `machine` listening; its socket stays, so a dial to it is refused.
+    pub(super) fn stop(&self, machine: MachineId) {
+        for (_, peer) in self.peers.iter().filter(|(id, _)| *id == machine) {
+            peer.disconnect();
         }
     }
 }

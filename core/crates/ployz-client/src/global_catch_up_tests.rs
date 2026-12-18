@@ -126,17 +126,6 @@ async fn a_listing_that_lacks_an_answer_is_retried_in_run() {
     assert_eq!(client.door_calls.len(), 1);
 }
 
-// Catches catch-up waiting on a registration that never ran a daemon, which holds nothing.
-#[tokio::test(start_paused = true)]
-async fn an_unarrived_registration_is_not_waited_on() {
-    let joiner = machine('1', "joiner");
-    let mut client = fake(&joiner, Vec::new());
-    client.servers = vec![joiner.clone()];
-    client.omissions = vec![machine('e', "claimed").id];
-
-    catch_up(&mut client, &joiner).await.unwrap();
-}
-
 /// A newer Server's answer this ployz can't decode, as a Sealed `EnvValue` is to
 /// ployz 0.3.3, asks for an update here rather than blaming connectivity.
 #[tokio::test(start_paused = true)]
@@ -632,7 +621,6 @@ struct FakeCatchUpClient {
     doors_result: Result<Option<IngressDoorsSet>, RpcError>,
     private_access_calls: Vec<Ciphertext>,
     private_access_result: Result<PrivateAccessSet, RpcError>,
-    /// The Servers the listing names besides Unarrived ones; none limits nothing.
     servers: Vec<Machine>,
     failures: Vec<MachineFailure<RpcError>>,
     omissions: Vec<MachineId>,

@@ -41,6 +41,8 @@ pub(super) struct VolumePlan<'snapshot> {
     deployed_volumes: BTreeSet<DockerVolumeName>,
     /// The Server an earlier Deployment chose for each Managed Volume's first copy.
     first_copies: &'snapshot BTreeMap<DockerVolumeName, MachineId>,
+    /// Staged moves, by the new Volume each fills.
+    moves: &'snapshot BTreeMap<DockerVolumeName, ployz_core::VolumeMove>,
     /// Volumes a Global Service mounts: each Server makes its own, so none has a first copy.
     global: BTreeSet<DockerVolumeName>,
     /// Every Service of the target that mounts each Volume, by name. A Deploy of some
@@ -106,6 +108,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
                 .filter(|name| intent.deployed_volumes.contains(name))
                 .collect(),
             first_copies: &intent.first_copies,
+            moves: &intent.moves,
             global: managed_volume_uses(target)
                 .into_iter()
                 .filter(|(_, uses)| uses.iter().any(|volume_use| volume_use.global))
@@ -272,6 +275,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
                         copies,
                         operator: self.operator,
                         trashed_on: self.trashed_on(name),
+                        restage: self.restage(name),
                     });
                 }
                 if let Some((machine, unread @ Unread::PoolMissing)) = self.unread_storage() {
@@ -299,20 +303,19 @@ impl<'snapshot> VolumePlan<'snapshot> {
             if let Some(machine) = unheard {
                 return Err(self.holder_unknown(volume, machine));
             }
-        } else if let Some(name) = managed_volume_name(volume)
-            && let Some(away) = self.snapshot.machines.iter().find(|machine| {
-                self.snapshot.silent(machine)
-                    || (self.deployed_volumes.contains(name) && self.unread(machine, name))
-            })
-        {
-            // Absence from a listing a Machine left unanswered would create the Volume
-            // empty beside the copy that Machine may hold. A Machine this Deploy did not
-            // read may hold only a Volume an earlier Deploy applied.
-            return Err(PlanError::VolumeHolderUnknown {
-                name: self.authored(name).to_owned(),
-                machine: away.machine.name.clone(),
-                unheard: self.unheard_on(away),
-            });
+        } else if let Some(name) = managed_volume_name(volume) {
+            let deployed = self.deployed_volumes.contains(name);
+            if let Some(away) = self.snapshot.machines.iter().find(|machine| {
+                self.snapshot.silent(machine) || (deployed && self.unread(machine, name))
+            }) {
+                return Err(self.holder_unknown(volume, away));
+            }
+            // Even when every listed Server answered, the Entry may not know the holder yet.
+            if deployed {
+                return Err(PlanError::DockerVolumeUnseen {
+                    name: self.authored(name).to_owned(),
+                });
+            }
         }
         Ok(VolumeLocality::Absent)
     }
@@ -349,15 +352,14 @@ impl<'snapshot> VolumePlan<'snapshot> {
     }
 
     /// Whether this Deploy cannot tell if `machine` holds Docker Volume `name`: it was
-    /// asked nothing (Down, Unknown, or Unrecognized), or its listing of `name` failed.
-    /// An Unarrived Machine never held a Service, so it holds no copy.
+    /// outside the scope of the read, not answering, or missing a successful listing.
     fn unread(&self, machine: &MachineObservation, name: &DockerVolumeName) -> bool {
         let volumes = &self.snapshot.volume_snapshot;
-        !machine.unarrived()
-            && (machine.membership == ployz_core::MembershipObservation::Down
-                || !machine.invites_rpc()
-                || volumes.machine_gap(machine.machine.id).is_some()
-                || volumes.named_gap(machine.machine.id, name).is_some())
+        self.snapshot.unasked.contains(&machine.machine.id)
+            || machine.membership == ployz_core::MembershipObservation::Down
+            || !machine.invites_rpc()
+            || volumes.machine_gap(machine.machine.id).is_some()
+            || volumes.named_gap(machine.machine.id, name).is_some()
     }
 
     /// The refusal for a Service whose `volume` may sit on `machine`, which this Deploy
@@ -403,6 +405,33 @@ impl<'snapshot> VolumePlan<'snapshot> {
             .and_then(|capacity| capacity.as_ref().ok())
             .and_then(|capacity| capacity.copies.get(name))
             .map_or(CopyRole::Writer, |copy| copy.place().role())
+    }
+
+    /// The staged move a failed hand-over left `name`'s copies from: one the Deploy hasn't
+    /// made yet, whose source a Server reports as its writer again.
+    fn restage(&self, name: &DockerVolumeName) -> Option<Box<crate::volume_recovery::Restage>> {
+        if self.deployed_volumes.contains(name) {
+            return None;
+        }
+        let staged = self.moves.get(name)?;
+        let source_writes = self.snapshot.storage_capacity.values().any(|capacity| {
+            capacity
+                .as_ref()
+                .ok()
+                .and_then(|capacity| capacity.copies.get(&staged.from))
+                .is_some_and(|copy| copy.place().role() == CopyRole::Writer)
+        });
+        let [(service, _)] = self.mounted_by.get(name)?.as_slice() else {
+            return None;
+        };
+        let to = self.snapshot.machine(staged.to)?.machine.name.clone();
+        source_writes.then(|| {
+            Box::new(crate::volume_recovery::Restage {
+                service: service.clone(),
+                from: self.authored(&staged.from).to_owned(),
+                to,
+            })
+        })
     }
 
     fn trashed_on(&self, name: &DockerVolumeName) -> Option<MachineName> {
@@ -641,6 +670,7 @@ impl VolumePlan<'_> {
                     PlanError::NoWriter { .. }
                     | PlanError::CopiesUnknown { .. }
                     | PlanError::VolumeHolderUnknown { .. }
+                    | PlanError::DockerVolumeUnseen { .. }
                     | PlanError::VolumeServerTakesNoServices { .. }
                     | PlanError::FirstCopyUnfit { .. }
                     | PlanError::RegionUnmatched { .. }
@@ -1015,6 +1045,7 @@ fn unmountable(
         PlanError::NoWriter { .. }
             | PlanError::CopiesUnknown { .. }
             | PlanError::VolumeHolderUnknown { .. }
+            | PlanError::DockerVolumeUnseen { .. }
             | PlanError::FirstCopyUnfit { .. }
             | PlanError::RegionUnmatched { .. }
             | PlanError::VolumeOutsideRegion { .. }
@@ -1439,9 +1470,23 @@ fn volume_constraints<'spec>(
                         machines.clear();
                         unread.retain(|machine| held(machine.machine.id));
                         first_located.get_or_insert(volume);
-                    } else if let Some(&id) = plan.first_copies.get(name) {
-                        // An earlier Deploy may still make the first copy there. A Server
-                        // this view doesn't list may only be one it hasn't heard of yet.
+                    } else if let Some(id) = volume
+                        .source
+                        .birth()
+                        .and_then(|b| b.first_on)
+                        .or_else(|| plan.first_copies.get(name).copied())
+                    {
+                        // A late step may still act on the earlier plan. The
+                        // Store cannot redirect the approved first copy.
+                        if let Some(&planned) = plan.first_copies.get(name)
+                            && planned != id
+                        {
+                            return Err(PlanError::FirstCopyUnfit {
+                                volume: plan.authored(name).to_owned(),
+                                machine: planned.to_string(),
+                                unfit: Unfit::DifferentTarget,
+                            });
+                        }
                         let Some(pinned) = snapshot.machine(id) else {
                             return Err(PlanError::FirstCopyUnfit {
                                 volume: plan.authored(name).to_owned(),

@@ -14,7 +14,7 @@ use futures_util::StreamExt as _;
 use futures_util::stream::FuturesUnordered;
 use ployz_agent_tools::{LogText, SealedValues, Withheld};
 use ployz_build::remote::SourceAuthority;
-use ployz_core::authority::SourceBuilt;
+use ployz_core::authority::{ServiceVersion, SessionAdmission, Signed, SourceBuilt};
 use ployz_core::{
     ContainerId, ContainerRuntimeObservation, DeployOperation, DeployOutcome, DeployWarning,
     ExecutionError, FailedOperation, HealthFailure, LastRun, MachineId, MachineName, Operator,
@@ -43,6 +43,8 @@ use ployz_core::UploadDigest;
 
 /// How often a running Deployment renews its lease and checks whether it was cancelled.
 const CANCEL_POLL: Duration = Duration::from_secs(2);
+
+const ADMITTED_WAIT: Duration = Duration::from_secs(10);
 
 /// How often a build's new log output is recorded.
 const LOG_FLUSH: Duration = Duration::from_secs(3);
@@ -446,6 +448,13 @@ fn read_of(read: &Result<DeploymentSummary, RpcError>) -> Read {
     }
 }
 
+/// Builds a future on the heap from a frame of its own. `Box::pin(f())` would first
+/// build `f()` in the awaiting fn's frame, and an unoptimized build keeps a slot there
+/// for every await, so `Run::execute` alone outgrew a 2 MiB thread stack.
+fn boxed<F: Future>(make: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+    Box::pin(make())
+}
+
 fn ingress_failure_message<'a>(
     client: &Client,
     machine_names: &'a BTreeMap<MachineId, MachineName>,
@@ -508,6 +517,43 @@ impl Run {
             .await;
         if let Err(error) = stored {
             tracing::warn!(%error, "could not keep the source builds the Servers made");
+        }
+    }
+
+    /// The current run can present a recovered receipt even if the Store write fails.
+    async fn keep_admitted(&self, session: &Session, versions: &mut [Signed<ServiceVersion>]) {
+        let (sent, asked): (Vec<_>, Vec<_>) = versions
+            .iter_mut()
+            .filter(|version| version.admission.is_none())
+            .filter_map(|version| Some((SessionAdmission::of(version)?, version)))
+            .unzip();
+        let answer = match tokio::time::timeout(ADMITTED_WAIT, session.admissions(sent)).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not ask the Servers for their admission receipts");
+                return;
+            }
+            Err(_) => {
+                tracing::warn!("the Servers didn't answer for their admission receipts in time");
+                return;
+            }
+        };
+        let mut admitted = Vec::new();
+        for (version, held) in asked.into_iter().zip(answer.admitted) {
+            if let Some(held) = held {
+                version.admission = Some(Box::new(held.receipt));
+                admitted.push(version.clone());
+            }
+        }
+        if admitted.is_empty() {
+            return;
+        }
+        let (deployment, runner) = (self.deployment.clone(), self.runner.clone());
+        let stored = self
+            .store_call(move |store| store.keep_admitted(&deployment, &runner, &admitted))
+            .await;
+        if let Err(error) = stored {
+            tracing::warn!(%error, "could not keep the admission receipts the Servers issued");
         }
     }
 
@@ -603,11 +649,12 @@ impl Run {
                 spec.container.image.clone_from(image);
             }
         }
-        let versions = claimed
+        let mut versions: Vec<_> = claimed
             .ran
             .values()
             .flat_map(|pinned| pinned.versions.iter().cloned())
             .collect();
+        boxed(|| self.keep_admitted(session, &mut versions)).await;
         let scrub = Scrub::new(&claimed);
         let earlier = earlier(&targets);
         let mut rules = crate::deploy::RuleProofs::default();
@@ -621,12 +668,14 @@ impl Run {
         let mut rule_built = BTreeMap::new();
         let prepared = if targets.is_empty() && built.is_empty() {
             self.steps().start(StepName::Planning, None, now_ms());
-            self.renewing(session.plan(claimed.intent), || {
-                session.inner.cancel.cancel()
+            boxed(|| {
+                self.renewing(session.plan(claimed.intent), || {
+                    session.inner.cancel.cancel()
+                })
             })
             .await
         } else {
-            match self.build(session, &claimed, &targets, builder_of).await? {
+            match boxed(|| self.build(session, &claimed, &targets, builder_of)).await? {
                 Ok(mut receipts) => {
                     {
                         let mut steps = self.steps();
@@ -647,15 +696,14 @@ impl Run {
                             },
                         ))
                     }));
-                    rules = rule_proofs(session, &claimed, &receipts, self).await;
+                    rules = boxed(|| rule_proofs(session, &claimed, &receipts, self)).await;
                     registry_proofs(&claimed, &mut rules);
                     claimed
                         .intent
                         .options
                         .signed
                         .extend(rules.services().cloned());
-                    self.prepare(session, claimed, targets, (receipts, pins))
-                        .await
+                    boxed(|| self.prepare(session, claimed, targets, (receipts, pins))).await
                 }
                 Err(unbuilt) => return self.unbuilt(unbuilt).await,
             }
@@ -693,25 +741,27 @@ impl Run {
             log_id,
             ImageCleanup::Auto,
             rules,
-            versions,
+            versions.clone(),
             Some(switch_commit),
         ) {
             Ok(running) => running,
             Err(error) => return self.not_executed(Failure::from(&error)).await,
         };
-        let outcome = self
-            .renewing(
+        let outcome = boxed(|| {
+            self.renewing(
                 self.executing(session, &running, &scrub, Some(acknowledge)),
                 || running.abort(),
             )
-            .await;
+        })
+        .await;
         let mut verified = issued.issued();
         verified.extend(rule_built);
         self.keep_verified(verified).await;
         self.keep_source_built(source_built).await;
+        boxed(|| self.keep_admitted(session, &mut versions)).await;
         let (outcome, progress, mut warnings) = match outcome {
             Ok(outcome) => outcome,
-            Err(error) => return self.runtime_failed(error).await,
+            Err(error) => return boxed(|| self.runtime_failed(error)).await,
         };
         let (outcome, progress) = Box::pin(self.fail_on_stopped_replicas(
             session,
@@ -726,9 +776,11 @@ impl Run {
             running.abort();
         }
         let recorded = match standing {
-            Standing::Over(Over::Lost) => self.interrupted(outcome, progress).await,
+            Standing::Over(Over::Lost) => boxed(|| self.interrupted(outcome, progress)).await,
             // The store refuses the outcome, and nothing more is deleted.
-            Standing::Over(Over::Ended) => self.executed(outcome, progress, Vec::new()).await,
+            Standing::Over(Over::Ended) => {
+                boxed(|| self.executed(outcome, progress, Vec::new())).await
+            }
             Standing::Keep | Standing::Cancel | Standing::Unread => {
                 // The last chance: the store takes most warnings only while the
                 // Deployment runs.
@@ -741,18 +793,21 @@ impl Run {
                 {
                     if !deletes.is_empty() || closes.is_some() {
                         // An old copy may still mount a Volume this deletes.
-                        if let Err(error) = self.retired(&running, &mut warnings).await {
-                            return self.retirement_failed(error, warnings).await;
+                        if let Err(error) = boxed(|| self.retired(&running, &mut warnings)).await {
+                            return boxed(|| self.retirement_failed(error, warnings)).await;
                         }
                     }
                     // Deleting is never interrupted: a half-deleted set stays accepted.
-                    let removal = async {
-                        match &closes {
-                            Some(namespace) => session.close_preview(namespace, deletes).await,
-                            None => remove_volumes(session, deletes).await,
-                        }
-                    };
-                    self.renewing(removal, || running.abort()).await
+                    boxed(|| {
+                        let removal = async {
+                            match &closes {
+                                Some(namespace) => session.close_preview(namespace, deletes).await,
+                                None => remove_volumes(session, deletes).await,
+                            }
+                        };
+                        self.renewing(removal, || running.abort())
+                    })
+                    .await
                 } else {
                     Vec::new()
                 };
@@ -761,17 +816,17 @@ impl Run {
                         Standing::Keep | Standing::Unread => {
                             let at = now_ms();
                             self.step(StepName::CheckingIngress, None, at, false);
-                            self.fill_ingress(session, prepared.preview.machine_names())
+                            boxed(|| self.fill_ingress(session, prepared.preview.machine_names()))
                                 .await;
                             self.step(StepName::CheckingIngress, None, now_ms(), true);
                         }
                         Standing::Cancel | Standing::Over(_) => {}
                     }
                 }
-                self.executed(outcome, progress, removed).await
+                boxed(|| self.executed(outcome, progress, removed)).await
             }
         };
-        self.finish_retirement(&running, recorded, warnings).await
+        boxed(|| self.finish_retirement(&running, recorded, warnings)).await
     }
 
     async fn runtime_failed(&self, error: RpcError) -> Result<DeploymentSummary, RpcError> {

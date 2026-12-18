@@ -6,7 +6,6 @@ use std::time::{Duration, SystemTime};
 use clap::ArgMatches;
 use futures_util::future::join_all;
 use ipnet::Ipv4Net;
-use ployz_core::baton::{BatonStatusRequest, Record};
 use ployz_core::{
     Asked, ContainerAddress, ContainerId, ContainerObservation, CopyRotation, DockerVolumeName,
     LiveServices, MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation,
@@ -231,7 +230,7 @@ enum Copies {
 
 type SuccessorByGiver = BTreeMap<(MachineId, QualifiedService), MachineId>;
 
-pub(super) fn start_anyway_volumes(
+pub(super) fn moved_volumes(
     namespace: &Namespace,
     listings: &[ployz_store::VolumeListing],
 ) -> BTreeMap<DockerVolumeName, VolumeName> {
@@ -374,45 +373,11 @@ async fn observe(
 }
 
 async fn handed(
-    client: &crate::connect::Client,
-    live: &LiveServices<RpcError>,
-    namespace: &Namespace,
+    _client: &crate::connect::Client,
+    _live: &LiveServices<RpcError>,
+    _namespace: &Namespace,
 ) -> SuccessorByGiver {
-    let givers: BTreeSet<MachineId> = (live.containers.successes.iter())
-        .flat_map(|answered| &answered.value)
-        .filter(|copy| {
-            copy.namespace == *namespace
-                && copy.handed_off.is_some()
-                && copy
-                    .resolved_spec
-                    .volume_graph()
-                    .has_mounted_provisioned_volume()
-        })
-        .map(|copy| copy.machine_id)
-        .collect();
-    let read = join_all(givers.into_iter().map(|machine| async move {
-        let status = client
-            .call_shared::<op::BatonStatus>(
-                BatonStatusRequest::default(),
-                Call::once()
-                    .to(&MachineTarget::from(&machine))
-                    .within(Deadline::Target(ROUTED_READ_TIMEOUT)),
-            )
-            .await;
-        status.ok().map(|status| (machine, status.batons))
-    }))
-    .await;
-    read.into_iter()
-        .flatten()
-        .flat_map(|(machine, batons)| {
-            batons.into_iter().filter_map(move |kept| {
-                let Record::Passed(passed) = kept.record else {
-                    return None;
-                };
-                Some(((machine, passed.service?), passed.successor?))
-            })
-        })
-        .collect()
+    BTreeMap::new()
 }
 
 struct Check {
@@ -488,10 +453,6 @@ enum Unseen {
         services: Vec<QualifiedService>,
         machines: Option<BTreeSet<MachineId>>,
     },
-    DownToReader {
-        services: Vec<QualifiedService>,
-        machines: BTreeSet<MachineId>,
-    },
 }
 
 struct ServicesByFact<Fact>(Vec<(Fact, Vec<QualifiedService>)>);
@@ -537,9 +498,7 @@ fn judge(
                 away_attention(observed, down_with_full_disk.contains(&observed.machine.id))
             })
             .collect(),
-        away_may_hold_copies: machines
-            .iter()
-            .any(|observed| away.contains(&observed.machine.id) && !observed.unarrived()),
+        away_may_hold_copies: !away.is_empty(),
         unseen: Vec::new(),
         names: machines
             .iter()
@@ -577,12 +536,7 @@ fn judge(
         .chain(live.containers.omissions.iter().copied())
         .filter(|machine| !away.contains(machine))
         .collect();
-    let complete = live.containers.failures.is_empty()
-        && live.containers.omissions.iter().all(|omitted| {
-            machines
-                .iter()
-                .any(|observed| observed.machine.id == *omitted && observed.unarrived())
-        });
+    let complete = live.containers.all_targets_succeeded();
     let services: Vec<ServiceObservation> = live
         .services()
         .into_iter()
@@ -665,23 +619,18 @@ fn judge(
     let mut unreported = BTreeSet::new();
     let mut unread = ServicesByFact(Vec::new());
     let mut unjudged = ServicesByFact(Vec::new());
-    let mut down_to_reader = ServicesByFact(Vec::new());
+    let subnets: Vec<(Ipv4Net, bool)> = machines
+        .iter()
+        .map(|observed| {
+            let id = &observed.machine.id;
+            (
+                observed.machine.subnet.into(),
+                !away.contains(id) && !unanswered.contains(id),
+            )
+        })
+        .collect();
     for (service, read) in reads {
-        let unchecked: BTreeSet<MachineId> = match &read {
-            Ok(read) => away.union(&read.down).copied().collect(),
-            Err(_) => away.clone(),
-        };
-        let subnets: Vec<(Ipv4Net, bool)> = machines
-            .iter()
-            .map(|observed| {
-                let id = &observed.machine.id;
-                (
-                    observed.machine.subnet.into(),
-                    !unchecked.contains(id) && !unanswered.contains(id),
-                )
-            })
-            .collect();
-        for (machine, addresses) in stale_addresses(&service, &routed, &unchecked, &subnets) {
+        for (machine, addresses) in stale_addresses(&service, &routed, &away, &subnets) {
             let attention =
                 stale_address(service.identity.clone(), check.name(&machine), addresses);
             check.attention.push(attention);
@@ -700,10 +649,10 @@ fn judge(
             .filter(|copy| copy.resolved_spec.publishes_hostname())
             .collect();
         let no_public_in = public.is_empty();
-        let up_copies: Vec<(MachineId, ContainerId)> = public
+        let serving: BTreeSet<ContainerId> = public
             .into_iter()
             .filter(|copy| !away.contains(&copy.machine_id))
-            .map(|copy| (copy.machine_id, copy.container_id))
+            .map(|copy| copy.container_id)
             .collect();
         let retired: BTreeSet<ContainerId> = service
             .containers
@@ -713,35 +662,20 @@ fn judge(
                 matches!(copy.rotation(), CopyRotation::Out | CopyRotation::Held(_))
                     && copy.resolved_spec.publishes_hostname()
                     && !away.contains(&copy.machine_id)
-                    && !read.down.contains(&copy.machine_id)
             })
             .map(|copy| copy.container_id)
             .collect();
         let hostname_removed = no_public_in && !retired.is_empty();
-        if up_copies.is_empty() && !hostname_removed {
-            continue;
-        }
-        let (reader_down, missing): (BTreeSet<MachineId>, BTreeSet<MachineId>) = machines
-            .iter()
-            .map(|observed| observed.machine.id)
-            .filter(|machine| {
-                !away.contains(machine)
-                    && (read.down.contains(machine) || !read.routes.contains_key(machine))
-            })
-            .partition(|machine| read.down.contains(machine));
-        if !reader_down.is_empty() {
-            down_to_reader.add(reader_down, service.identity.clone());
-        }
-        if !read.complete || !missing.is_empty() {
-            unjudged.add(read.complete.then_some(missing), service.identity.clone());
-        }
-        let serving: BTreeSet<ContainerId> = up_copies
-            .into_iter()
-            .filter(|(machine, _)| !read.down.contains(machine))
-            .map(|(_, container)| container)
-            .collect();
         if serving.is_empty() && !hostname_removed {
             continue;
+        }
+        let missing: BTreeSet<MachineId> = machines
+            .iter()
+            .map(|observed| observed.machine.id)
+            .filter(|machine| !away.contains(machine) && !read.routes.contains_key(machine))
+            .collect();
+        if !read.complete || !missing.is_empty() {
+            unjudged.add(read.complete.then_some(missing), service.identity.clone());
         }
         let mut waiting = Vec::new();
         for unacked in read
@@ -778,12 +712,6 @@ fn judge(
             .0
             .into_iter()
             .map(|(machines, services)| Unseen::Unjudged { services, machines }),
-    );
-    check.unseen.extend(
-        down_to_reader
-            .0
-            .into_iter()
-            .map(|(machines, services)| Unseen::DownToReader { services, machines }),
     );
     check
 }
@@ -870,18 +798,7 @@ fn stale_address(
 }
 
 fn away_attention(observed: &MachineObservation, full: bool) -> Attention {
-    let (reason, message) = if observed.unarrived() {
-        (
-            "machine_joining",
-            format!(
-                "Hasn't joined and may still be joining. Once that Server is deleted or won't join, \
-                 take it out with `{}`.",
-                crate::ui::pasteable(&crate::enrollment::output::forget_unarrived(
-                    observed.machine.id
-                ))
-            ),
-        )
-    } else if observed.membership == MembershipObservation::Down
+    let (reason, message) = if observed.membership == MembershipObservation::Down
         && let Some(remedy) = full_remedy(observed, full)
     {
         return Attention::new(
@@ -1165,21 +1082,20 @@ impl Check {
         let name = self.services.authored_of(&service.identity.name);
         let silent_successor = stopped.iter().find_map(|copy| {
             let successor = handed.get(&(copy.machine_id, service.identity.clone()))?;
-            let volume = (copy
+            let moved = (copy
                 .resolved_spec
                 .volume_graph()
                 .mounted_provisioned_volumes())
-            .find_map(|volume| volume.source.docker_volume_name())
-            .and_then(|docker| self.volumes.get(docker))?;
-            away.contains(successor)
-                .then_some((copy.machine_id, *successor, volume))
+            .filter_map(|volume| volume.source.docker_volume_name())
+            .any(|docker| self.volumes.contains_key(docker));
+            (moved && away.contains(successor)).then_some(*successor)
         });
         let (hint, message) = match silent_successor {
-            Some((from, to, volume)) => {
-                let (from, to) = (self.name(&from), self.name(&to));
-                let hint = next(&["volume", "start-anyway", volume.as_str(), "--on", &from]);
+            Some(to) => {
+                let to = self.name(&to);
+                let hint = self.services.deploy_hint(name, &next);
                 let message = format!(
-                    "It was handed to {to}, which isn't answering, so Ployz can't tell if it runs there. Deploy again once {to} answers, or run `{}` to start it on {from} now.",
+                    "It was handed to {to}, which isn't answering, so Ployz can't tell if it runs there. Run `{}` once {to} answers.",
                     crate::ui::pasteable(&hint)
                 );
                 (hint, message)
@@ -1354,17 +1270,6 @@ impl Check {
                     ),
                     service_names(services)
                 )),
-                Unseen::DownToReader { services, machines } => {
-                    let (it, routes, its) = match machines.len() {
-                        1 => ("it", "routes", "its"),
-                        _ => ("they", "route", "their"),
-                    };
-                    crate::ui::warn(format!(
-                        "The Server status asked sees {} Down, so status is not checking what {it} {routes} or who routes {its} copies of {}.",
-                        self.names(machines),
-                        service_names(services)
-                    ));
-                }
             }
         }
     }

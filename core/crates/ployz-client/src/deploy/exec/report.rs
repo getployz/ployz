@@ -73,13 +73,9 @@ pub(super) struct Report<'a> {
     /// Copies on unobserved Machines a removal already left to the next full Deploy,
     /// so a Service losing several live copies names each one once.
     unreached: std::sync::Mutex<BTreeSet<ContainerId>>,
-    moved: std::sync::Mutex<BTreeMap<(MachineId, QualifiedService), Moved>>,
-}
-
-#[derive(Clone)]
-struct Moved {
-    to: MachineId,
-    volume: String,
+    /// Where a move handed each Service on a Machine, so a copy that can't go back
+    /// names the Server that has to answer.
+    moved: std::sync::Mutex<BTreeMap<(MachineId, QualifiedService), MachineId>>,
 }
 
 impl<'a> Report<'a> {
@@ -95,16 +91,11 @@ impl<'a> Report<'a> {
         }
     }
 
-    pub(super) fn moved(
-        &self,
-        (from, service): (MachineId, QualifiedService),
-        to: MachineId,
-        volume: String,
-    ) {
+    pub(super) fn moved(&self, (from, service): (MachineId, QualifiedService), to: MachineId) {
         self.moved
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert((from, service), Moved { to, volume });
+            .insert((from, service), to);
     }
 
     /// What a rotation that did not finish leaves its copy as, and the Deploy's error
@@ -315,19 +306,15 @@ impl<'a> Report<'a> {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .get(&(copy.machine_id, copy.service.clone()))
-                    .cloned();
+                    .copied();
                 match moved {
-                    Some(Moved { to, volume }) => {
-                        let (from, to) =
-                            (self.machine_name(&copy.machine_id), self.machine_name(&to));
-                        let service = &copy.service.name;
-                        (
-                            format!(
-                                "{reason}. Deploy again once {to} answers, or start {service} on {from} by running ployz volume start-anyway {volume} --on {from} in this deploy's Project and Environment"
-                            ),
-                            away,
-                        )
-                    }
+                    Some(to) => (
+                        format!(
+                            "{reason}. Deploy again once {} answers",
+                            self.machine_name(&to)
+                        ),
+                        away,
+                    ),
                     None => (reason, away),
                 }
             }

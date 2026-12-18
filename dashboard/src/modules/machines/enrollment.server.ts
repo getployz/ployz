@@ -30,7 +30,6 @@ import {
   recordFirstRecoveryBackup,
   recordReportedSealingPublicKey,
 } from "#/modules/sealing/sealing-key.server";
-import { readSealedValues } from "#/modules/sealing/sealed-values.server";
 import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { requestBillingSync } from "#/modules/billing/billing-sync.server";
@@ -57,6 +56,11 @@ const TOKEN_PREFIX = "pmet_";
 export const CLUSTER_UNREACHABLE = ENROLLMENT_REFUSALS.servers_unreachable;
 
 const unreachable = () => refuse("servers_unreachable");
+
+const admittingServerUnavailable = () => new Unavailable({
+  message: "Cloud can't reach the Server handling this join. When it's back online, rerun the same command without --reset.",
+  userFacing: true,
+});
 
 /** The capability whose refusal says a joiner's Ployz can't keep a Cluster's declared Doors. */
 const DOORS_CAPABILITY = "ployz.cluster.doors.v1";
@@ -152,27 +156,37 @@ export const insertEnrollmentToken = Effect.fn("MachineEnrollment.insertToken")(
   },
 );
 
-/** How long the dashboard's line waits to read which releases the Servers run before it refuses nothing. */
-const NEWEST_RELEASE_WAIT_MS = 3_000;
+const SERVER_RELEASES_TIMEOUT_MS = 3_000;
 
-/** The newest published release a Server runs, or null when Cloud can't read the Cluster in time. */
-const newestServerRelease = Effect.fn("MachineEnrollment.newestServerRelease")(function* (organizationId: string) {
+const serverReleases = Effect.fn("MachineEnrollment.serverReleases")(function* (organizationId: string) {
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
-  if (opened.status !== "connected") return null;
-  // ListMachines, which an entry too old for runtime rows serves too, so its Servers' releases still count.
-  const { machines } = yield* opened.connected.listMachines().pipe(Effect.timeout(NEWEST_RELEASE_WAIT_MS));
-  return machines
-    .map(({ machine }) => machine.runtime.daemon_version)
+  if (opened.status !== "connected") return [];
+  const { machines } = yield* opened.connected.listMachines().pipe(Effect.timeout(SERVER_RELEASES_TIMEOUT_MS));
+  return machines.map(({ machine }) => machine.runtime.daemon_version);
+}, Effect.scoped, Effect.orElseSucceed(() => []));
+
+function requireSameLine(installs: string, releases: readonly string[]) {
+  const line = releaseLine(installs);
+  const other = releases.find((release) => {
+    const server = releaseLine(release);
+    return server !== null && server !== line;
+  });
+  return other === undefined ? Effect.void : Effect.fail(new Conflict({
+    message: `A Server runs Ployz ${other}, which cannot join the same Cluster as Ployz ${installs}. Use a fresh Cluster for this release line.`,
+    userFacing: true,
+  }));
+}
+
+function checkCluster(snapshot: EnrollmentSnapshot) {
+  return requireSameLine(ployzVersion(), snapshot.machines.map((machine) => machine.runtime.daemon_version));
+}
+
+export const checkInstallVersion = Effect.fn("MachineEnrollment.checkInstallVersion")(function* (organizationId: string, installs: string) {
+  const releases = yield* serverReleases(organizationId);
+  yield* requireSameLine(installs, releases);
+  const newest = releases
     .filter((release) => releaseLine(release) !== null)
     .reduce<string | null>((newest, release) => newest === null || (compareVersions(release, newest) ?? 0) > 0 ? release : newest, null);
-}, Effect.scoped, Effect.orElseSucceed(() => null));
-
-/**
- * The dashboard's line installs the release this Cloud's SDK speaks, so a Cloud older than the newest Server would add
- * one behind the rest: refused, as the CLI refuses a CLI older than the Cluster.
- */
-export const refuseBehindCluster = Effect.fn("MachineEnrollment.refuseBehindCluster")(function* (organizationId: string, installs: string) {
-  const newest = yield* newestServerRelease(organizationId);
   const order = newest === null ? null : compareVersions(installs, newest);
   if (newest === null || order === null || order >= 0) return;
   return yield* new Conflict({
@@ -206,7 +220,7 @@ const issueEnrollmentToken = Effect.fn("MachineEnrollment.issue")(
 export const mintMachineEnrollment = Effect.fn("MachineEnrollment.mint")(
   function* (actor: Actor, input: MintMachineEnrollmentInput) {
     const { organization } = yield* authorizeEnrollmentOrganization(actor, input);
-    yield* refuseBehindCluster(organization.id, ployzVersion());
+    yield* checkInstallVersion(organization.id, ployzVersion());
     const { token, expiresAt, ingressClosed } = yield* issueEnrollmentToken(actor, input, "dashboard");
     return { token, expiresAt: expiresAt.toISOString(), ingressClosed };
   },
@@ -311,9 +325,11 @@ const loadEnrollmentToken = Effect.fn("MachineEnrollment.loadToken")(
     const [row] = yield* drizzle
       .select({
         organizationId: schemaMachineEnrollmentToken.organizationId,
+        createdByUserId: schemaMachineEnrollmentToken.createdByUserId,
         claimedMachineId: schemaMachineEnrollmentToken.claimedMachineId,
         claimedPublicKey: schemaMachineEnrollmentToken.claimedPublicKey,
         claimedName: schemaMachineEnrollmentToken.claimedName,
+        joinDrafter: schemaMachineEnrollmentToken.joinDrafter,
         joinedMachineId: schemaMachineEnrollmentToken.joinedMachineId,
       })
       .from(schemaMachineEnrollmentToken)
@@ -340,9 +356,11 @@ const requireTokenClaimedBy = Effect.fn("MachineEnrollment.requireTokenClaim")(
     }
     return {
       organizationId: row.organizationId,
+      createdByUserId: row.createdByUserId,
       claimedPublicKey: row.claimedPublicKey,
       claimedName: row.claimedName,
       spent: row.joinedMachineId !== null,
+      joinDrafter: row.joinDrafter,
     };
   },
 );
@@ -356,20 +374,23 @@ const requireUnspentClaim = Effect.fn("MachineEnrollment.requireUnspentClaim")(
   },
 );
 
+export const enrollmentPublicKeys = (keys: Pick<RegisterRequest, "public_key" | "waypost_key">) =>
+  Buffer.from([...keys.public_key, ...keys.waypost_key]).toString("base64");
+
 /**
  * Binds the token to one Machine identity before it hands out the Pairing secret. The same identity
  * may claim again to resume until enrollment completes; a failed enrollment keeps the token spent.
  * It locks the token first, so the expiry check follows any wait, even behind a release that locked it and changed nothing.
  */
 const claimEnrollmentToken = Effect.fn("MachineEnrollment.claimToken")(
-  function* (token: string, identity: { readonly machineId: MachineId; readonly publicKey: string; readonly name: MachineName }) {
+  function* (token: string, identity: { readonly machineId: MachineId; readonly publicKeys: string; readonly name: MachineName }) {
     const { drizzle } = yield* Database;
     const scope = eq(schemaMachineEnrollmentToken.tokenHash, hashEnrollmentToken(token));
     yield* drizzle.select({ tokenHash: schemaMachineEnrollmentToken.tokenHash }).from(schemaMachineEnrollmentToken).where(scope).for("update");
     const [claimed] = yield* drizzle.update(schemaMachineEnrollmentToken)
       .set({
         claimedMachineId: identity.machineId,
-        claimedPublicKey: identity.publicKey,
+        claimedPublicKey: identity.publicKeys,
         claimedName: identity.name,
         claimedAt: sql`coalesce(${schemaMachineEnrollmentToken.claimedAt}, now())`,
         updatedAt: sql`now()`,
@@ -382,7 +403,7 @@ const claimEnrollmentToken = Effect.fn("MachineEnrollment.claimToken")(
           isNull(schemaMachineEnrollmentToken.claimedMachineId),
           and(
             eq(schemaMachineEnrollmentToken.claimedMachineId, identity.machineId),
-            eq(schemaMachineEnrollmentToken.claimedPublicKey, identity.publicKey),
+            eq(schemaMachineEnrollmentToken.claimedPublicKey, identity.publicKeys),
           ),
         ),
       ))
@@ -442,14 +463,17 @@ export const reserveEnrollmentAssignment = Effect.fn(
     if (!history) return yield* Effect.die("Enrollment allocation history disappeared");
     const id = input.identity.machine_id;
     const saved = history.assignments.find((assignment) => assignment.machine.id === id);
-    const joined = input.snapshot.machines.some((machine) => machine.id === id && machine.runtime.daemon_version !== "");
+    const joined = input.snapshot.machines.some((machine) => machine.id === id);
     const conflict = refuse(joined ? "already_joined" : "allocation_conflict");
-    // A rerun under the same WireGuard key whose Machine never ran its daemon in the Cluster may change its inputs:
-    // the earlier attempt's saved assignment and registered row give way, keeping its subnet. Register overwrites the row.
-    const retry = () => saved !== undefined && !joined && isDeepStrictEqual(saved.request.public_key, input.identity.public_key)
+    const publicKeys = enrollmentPublicKeys(input.identity);
+    if ((saved && enrollmentPublicKeys(saved.request) !== publicKeys)
+      || input.snapshot.machines.some((machine) => machine.id === id && enrollmentPublicKeys(machine) !== publicKeys)) {
+      return yield* conflict;
+    }
+    const retryBeforeJoining = () => saved !== undefined && !joined
       ? allocateEnrollment(
         { ...input.identity, assigned_subnet: saved.machine.subnet },
-        { ...input.snapshot, machines: input.snapshot.machines.filter((machine) => machine.id !== id) },
+        input.snapshot,
         history.assignments.filter((other) => other !== saved),
       )
       : undefined;
@@ -458,7 +482,7 @@ export const reserveEnrollmentAssignment = Effect.fn(
         try {
           return allocateEnrollment(input.identity, input.snapshot, history.assignments);
         } catch (error) {
-          const replaced = retry();
+          const replaced = retryBeforeJoining();
           if (replaced === undefined) throw error;
           return replaced;
         }
@@ -475,29 +499,32 @@ export const reserveEnrollmentAssignment = Effect.fn(
   }));
 });
 
-const forgetBackupThatSealsNothing = Effect.fn("MachineEnrollment.forgetBackupThatSealsNothing")(function* (
-  organizationId: string, publicKey: string,
+/** A founder that gives up the Organization's key, by a token whose maker may still remove Servers, names it exactly. */
+const requireAbandonable = Effect.fn("MachineEnrollment.requireAbandonable")(function* (
+  organizationId: string, abandons: { readonly publicKey: string; readonly by: string },
+  organizationKey: { readonly publicKey: string } | undefined,
 ) {
-  const sealed = yield* readSealedValues(organizationId).pipe(
-    Effect.tapError((cause) => Effect.logWarning("Cloud couldn't list the Organization's Sealed values, so it keeps its Sealing Key.")
-      .pipe(Effect.annotateLogs({ organizationId, cause }))),
-    Effect.orElseSucceed(() => null),
-  );
-  if (sealed === null || sealed.length > 0) return false;
-  yield* forgetOrganizationSealingKey(organizationId, publicKey);
-  yield* forgetRecoveryCopies(organizationId);
-  yield* Effect.logInfo("The Organization's Sealing Key sealed nothing, so its founder makes a new one.")
-    .pipe(Effect.annotateLogs({ organizationId, forgotten: publicKey }));
-  return true;
+  yield* requireAccessById({ userId: abandons.by }, organizationId, "servers:remove");
+  if (organizationKey?.publicKey !== abandons.publicKey) return yield* refuse("sealing_key_not_awaited");
 });
 
-const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string, claimed: "new" | "resumed") {
+/** Whether a Server outside the Cluster can still be given the Organization's key: a backup or a copy holds it. */
+const recoverable = (organizationId: string, organizationKey: { readonly publicKey: string; readonly recoveryBlob: string | null }) =>
+  organizationKey.recoveryBlob !== null ? Effect.succeed(true) : hasRecoveryCopy(organizationId, organizationKey.publicKey);
+
+/**
+ * A founder recovers the Organization's key while a backup or a copy holds it, whatever it seals: older bucket backups
+ * may need it. Only one whose command abandons that exact key makes a new one; Cloud forgets nothing until it commits.
+ */
+const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (
+  organizationId: string, abandons: { readonly publicKey: string; readonly by: string } | undefined,
+) {
   const organizationKey = yield* lockOrganizationSealingKey(organizationId);
-  if (organizationKey === undefined) return { kind: "back_up" as const };
-  if (organizationKey.recoveryBlob === null && !(yield* hasRecoveryCopy(organizationId, organizationKey.publicKey))) {
+  if (abandons !== undefined) {
+    yield* requireAbandonable(organizationId, abandons, organizationKey);
     return { kind: "back_up" as const };
   }
-  if (claimed === "new" && (yield* forgetBackupThatSealsNothing(organizationId, organizationKey.publicKey))) return { kind: "back_up" as const };
+  if (organizationKey === undefined || !(yield* recoverable(organizationId, organizationKey))) return { kind: "back_up" as const };
   return { kind: "seed" as const, expectedPublicKey: organizationKey.publicKey, backup: organizationKey.recoveryBlob };
 });
 
@@ -517,9 +544,10 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
   function* (input: {
     token: string;
     organizationId: string;
-    publicKey: string;
+    publicKeys: string;
     machineId: MachineId;
     name: MachineName;
+    abandons: { readonly publicKey: string; readonly by: string } | undefined;
   }) {
     const database = yield* Database;
     const encryption = yield* SecretEncryption;
@@ -533,7 +561,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
           .values({
             organizationId: input.organizationId,
             encryptedPairingSecret: encryption.encrypt(secret),
-            founderPublicKey: input.publicKey,
+            founderPublicKey: input.publicKeys,
             founderClaimMachineId: input.machineId,
             founderClaimTokenHash: hashEnrollmentToken(input.token),
           })
@@ -547,7 +575,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
             kind: "initialize" as const,
             resumed: false,
             pairing: { secret },
-            recovery: yield* foundingRecovery(input.organizationId, "new"),
+            recovery: yield* foundingRecovery(input.organizationId, input.abandons),
           };
         }
 
@@ -566,17 +594,21 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
           secret: yield* decryptPairingSecret(current.encryptedPairingSecret),
         };
         // A founder that Cloud dropped since it founded was forgotten: it joins again like any other Server.
-        if (current.founderPublicKey === input.publicKey && current.founderClaimMachineId === input.machineId
+        if (current.founderClaimMachineId === input.machineId
           && (current.founderMachineId === null || (yield* enrolledInPairing(input.organizationId, current.founderMachineId, pairing.secret)))) {
+          if (current.founderPublicKey !== input.publicKeys) return yield* refuse("other_server");
           yield* claimEnrollmentToken(input.token, input);
           return {
             kind: "initialize" as const,
             resumed: true,
             pairing,
-            recovery: yield* foundingRecovery(input.organizationId, "resumed"),
+            // A founder that already committed reruns as itself: what its command abandoned is already gone.
+            recovery: yield* foundingRecovery(input.organizationId, current.founderMachineId === null ? input.abandons : undefined),
           };
         }
         if (current.founderMachineId) {
+          // Only a founder gives up the Organization's key: a join that names one would register with no key to give up.
+          if (input.abandons !== undefined) return yield* refuse("founded_elsewhere");
           yield* claimEnrollmentToken(input.token, input);
           return { kind: "ready" as const, pairing };
         }
@@ -587,12 +619,12 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
 );
 
 /**
- * A session to the Organization's Cluster and its enrollment snapshot. Its Cluster time is bounded well inside the CLI's
- * request timeout, so a Cluster that never answers is reported, not waited on. Only a connection that fails or doesn't
- * come in time reads unreachable; anything else fails as itself.
+ * Open a session and read its enrollment snapshot within the CLI's request timeout.
+ * A join in progress must use the named Server even when another Server answers.
  */
-export const observeClusterEnrollment = Effect.fn("MachineEnrollment.observeCluster")(function* (organizationId: string) {
-  const opened = yield* (yield* OrganizationRuntime).open(organizationId, undefined, { shared: true });
+export const observeClusterEnrollment = Effect.fn("MachineEnrollment.observeCluster")(function* (organizationId: string, admittingMachineId?: MachineId) {
+  const entry = admittingMachineId === undefined ? undefined : { only: admittingMachineId };
+  const opened = yield* (yield* OrganizationRuntime).open(organizationId, entry, { shared: true });
   if (opened.status === "unreachable") return { kind: "unreachable" as const };
   if (opened.status === "no_connection") return { kind: "no_connection" as const };
   return { kind: "joined" as const, session: opened.connected, snapshot: yield* opened.connected.observeEnrollment().pipe(clusterRead) };
@@ -602,17 +634,21 @@ withClusterBudget(SERVER_REACH_TIMEOUT_MS));
 export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
   function* (input: { token: string; identity: EnrollmentIdentity }) {
     const request = registerRequestFromEnrollmentIdentity(input.identity);
+    const publicKeys = enrollmentPublicKeys(request);
     const token = yield* loadEnrollmentToken(input.token);
     if (token.joinedMachineId !== null || (token.claimedMachineId !== null
-      && (token.claimedMachineId !== input.identity.machineId || token.claimedPublicKey !== input.identity.publicKey))) {
+      && (token.claimedMachineId !== input.identity.machineId || token.claimedPublicKey !== publicKeys))) {
       return yield* new Unauthorized();
     }
     const claim = {
       token: input.token,
       organizationId: token.organizationId,
-      publicKey: input.identity.publicKey,
+      publicKeys,
       machineId: input.identity.machineId,
       name: input.identity.name,
+      abandons: input.identity.abandonsSealingKey === undefined
+        ? undefined
+        : { publicKey: input.identity.abandonsSealingKey, by: token.createdByUserId },
     };
     const state = yield* claimOrLoadEnrollment(claim);
 
@@ -636,11 +672,20 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
       if (access.generation !== hashEnrollmentToken(pairing.secret)) {
         return yield* refuse("attempt_replaced");
       }
-      const observed = yield* observeClusterEnrollment(token.organizationId);
-      // The pairing went while connecting: Cloud access was removed.
-      if (observed.kind === "no_connection") return yield* refuse("attempt_replaced");
-      if (observed.kind === "unreachable") return yield* unreachable();
+      if (token.joinDrafter && token.joinDrafter.generation !== access.generation) return yield* refuse("attempt_replaced");
+      const admittingMachineId = input.identity.admittingMachineId ?? token.joinDrafter?.machineId;
+      if (admittingMachineId !== undefined && !access.connections.some((connection) => connection.machine_id === admittingMachineId)) {
+        return yield* admittingServerUnavailable();
+      }
+      const observed = yield* observeClusterEnrollment(token.organizationId, admittingMachineId);
+      if (observed.kind !== "joined") {
+        if (admittingMachineId !== undefined) return yield* admittingServerUnavailable();
+        return yield* (observed.kind === "no_connection" ? refuse("attempt_replaced") : unreachable());
+      }
       const { session, snapshot } = observed;
+      yield* checkCluster(snapshot);
+      const drafter = admittingMachineId ?? session.entryMachine();
+      if (!drafter || !access.connections.some((connection) => connection.machine_id === drafter)) return yield* unreachable();
       const database = yield* Database;
       const assignment = yield* database.transaction(Effect.gen(function* () {
         const { drizzle } = yield* Database;
@@ -649,17 +694,29 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
         if (!current || current.removalStartedAt !== null || !credentialsMatch(yield* decryptPairingSecret(current.encryptedPairingSecret), pairing.secret)) {
           return yield* refuse("attempt_replaced");
         }
-        yield* requireUnspentClaim(input.token, input.identity.machineId);
+        const live = yield* requireUnspentClaim(input.token, input.identity.machineId);
+        if (live.organizationId !== token.organizationId || live.claimedPublicKey !== publicKeys) return yield* new Unauthorized();
+        if (live.joinDrafter && live.joinDrafter.generation !== access.generation) return yield* refuse("attempt_replaced");
+        if (!input.identity.admittingMachineId && live.joinDrafter && live.joinDrafter.machineId !== drafter) {
+          return yield* new Unavailable({
+            message: "Another request started this join. Rerun the same command without --reset.",
+            userFacing: true,
+          });
+        }
+        if (!live.joinDrafter) {
+          yield* drizzle.update(schemaMachineEnrollmentToken)
+            .set({ joinDrafter: { generation: access.generation, machineId: drafter } })
+            .where(eq(schemaMachineEnrollmentToken.tokenHash, hashEnrollmentToken(input.token)));
+        }
         return yield* reserveEnrollmentAssignment({
           organizationId: token.organizationId, pairing: pairing.secret,
           identity: request, snapshot,
         });
       }));
-      // A row with a daemon version was published by the Machine itself: it joined, and a Register would blank it.
-      const joined = snapshot.machines.find((machine) => machine.id === assignment.machine.id && machine.runtime.daemon_version !== "");
-      // The assignment commits before dispatch; a lost response is never replayed.
-      const registration = joined
-        ? { assigned_machine: joined, visible_peers: snapshot.machines.filter((machine) => machine !== joined), target_versions: snapshot.target_versions }
+      // A confirmation reply can be lost after admission. Only the admitting Server can return its restrictions.
+      const joined = snapshot.machines.find((machine) => machine.id === assignment.machine.id);
+      const registration = joined && input.identity.joinConfirmation === undefined
+        ? { assigned_machine: joined }
         : yield* session.register(dispatched(assignment, input.identity)).pipe(Effect.catchTag("PloyzProviderError", (error) => {
           const needsApproval = Schema.is(Schema.Struct({
             code: Schema.Literal("forbidden"),
@@ -687,7 +744,7 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
             ? refuse("join_already_admitted")
             : needsApproval
               ? new JoinApprovalRequired({
-                message: approveWith(input.identity.firstKey, joinCode(assignment.machine.id, assignment.machine.public_key)),
+                message: approveWith(input.identity.firstKey, joinCode(assignment.machine.id, assignment.machine.public_key, assignment.machine.waypost_key)),
               })
               : error);
         }));
@@ -709,10 +766,9 @@ const dispatched = (assignment: EnrollmentAssignment, identity: EnrollmentIdenti
   return { ...assignment, request };
 };
 
-/** The Organization's Cluster lists this Machine under the key it registered with, running its daemon: it joined. */
-const joinedOrganizationCluster = (snapshot: EnrollmentSnapshot, machineId: MachineId, claimedPublicKey: string) =>
-  snapshot.machines.some((machine) => machine.id === machineId && machine.runtime.daemon_version !== ""
-    && Buffer.from(machine.public_key).toString("base64") === claimedPublicKey);
+/** The Cluster lists verified assignments even before their Server profiles arrive. */
+const joinedOrganizationCluster = (snapshot: EnrollmentSnapshot, machineId: MachineId, claimedPublicKeys: string) =>
+  snapshot.machines.some((machine) => machine.id === machineId && enrollmentPublicKeys(machine) === claimedPublicKeys);
 
 /** A joiner the Organization's Cluster doesn't list as joined yet, or can't be asked about; the CLI retries a 503. */
 const notJoinedYet = () => new Unavailable({
@@ -739,22 +795,21 @@ const freshnessRead = <A>(read: Effect.Effect<A, PloyzSdkError>) => clusterRead(
 const readCluster = Effect.fn("MachineEnrollment.readCluster")(function* (session: PloyzSession) {
   const details = yield* freshnessRead(session.inspect());
   const snapshot = yield* freshnessRead(session.observeEnrollment());
+  yield* checkCluster(snapshot);
   return { details, snapshot };
 });
 
-/**
- * Whether a founder's Cluster is new: the Server is its only Machine, and only Cloud manages it. Once Cloud holds a
- * connection to the Server, the `cli-` and `device-` slots Cloud fills through it count as Cloud's too.
- */
 const isFreshCluster = (
-  { details, snapshot }: Effect.Success<ReturnType<typeof readCluster>>, machineId: MachineId, connected: boolean,
+  { details, snapshot }: Effect.Success<ReturnType<typeof readCluster>>, machineId: MachineId, claimedPublicKeys: string, connected: boolean,
 ) => {
   // A founder trusts the Device its First Key names as a `device-` slot from its founding, and its own operator can approve
   // another; on a Server that is its Cluster's only Machine, that's theirs to do.
   const cloudFilled = (label: string) => label === "cloud" || label.startsWith("device-") || (connected && label.startsWith("cli-"));
   return details.id === machineId
     && details.management_clients.every(cloudFilled)
-    && snapshot.machines.every((machine) => machine.id === machineId);
+    && snapshot.machines.length === 1
+    && snapshot.machines[0]?.id === machineId
+    && enrollmentPublicKeys(snapshot.machines[0]) === claimedPublicKeys;
 };
 
 /**
@@ -807,13 +862,13 @@ const endPublicationTurn = (organizationId: string, turn: string) => Effect.gen(
 /** A founder publication that found another's turn running; the CLI retries a 503. */
 const publicationBusy = () => new Unavailable({ message: "Another enrollment step is verifying this Server. Retrying.", userFacing: true });
 
-/** `machineId` enrolled in this attempt under the WireGuard key that claimed the token. */
+/** `machineId` enrolled in this attempt under the public keys that claimed the token. */
 const requireEnrollmentMachine = Effect.fn("MachineEnrollment.requireMachine")(function* (
-  organizationId: string, pairing: PairingRow, secret: string, machineId: MachineId, claimedPublicKey: string,
+  organizationId: string, pairing: PairingRow, secret: string, machineId: MachineId, claimedPublicKeys: string,
 ) {
   const notOwned = refuse("other_server");
   if (pairing.founderClaimMachineId === machineId) {
-    if (pairing.founderPublicKey !== claimedPublicKey) return yield* notOwned;
+    if (pairing.founderPublicKey !== claimedPublicKeys) return yield* notOwned;
     return undefined;
   }
   const { drizzle } = yield* Database;
@@ -823,7 +878,7 @@ const requireEnrollmentMachine = Effect.fn("MachineEnrollment.requireMachine")(f
   ));
   const assignment = allocation?.assignments.find((saved) => saved.machine.id === machineId);
   if (!pairing.founderMachineId || !assignment
-    || Buffer.from(assignment.machine.public_key).toString("base64") !== claimedPublicKey) {
+    || enrollmentPublicKeys(assignment.machine) !== claimedPublicKeys) {
     return yield* notOwned;
   }
   return assignment.machine;
@@ -970,6 +1025,7 @@ export const publishMachineEnrollment = Effect.fn("MachineEnrollment.publishCand
           const [, observed] = yield* Effect.all([reach, observeClusterEnrollment(token.organizationId)], { concurrency: "unbounded" });
           if (observed.kind === "no_connection") return yield* refuse("attempt_replaced");
           if (observed.kind === "unreachable") return yield* notJoinedYet();
+          yield* checkCluster(observed.snapshot);
           if (!joinedOrganizationCluster(observed.snapshot, input.machineId, token.claimedPublicKey)) return yield* notJoinedYet();
           yield* publish(saving);
           return false;
@@ -984,7 +1040,7 @@ export const publishMachineEnrollment = Effect.fn("MachineEnrollment.publishCand
             ? publish(saving).pipe(Effect.ignoreCause({ log: true, message: "Founder's credential not saved after a failed read" }))
             : Effect.void),
         );
-        if (isFreshCluster(cluster, input.machineId, connected)) {
+        if (isFreshCluster(cluster, input.machineId, token.claimedPublicKey, connected)) {
           yield* publish(saving);
           return false;
         }
@@ -995,7 +1051,7 @@ export const publishMachineEnrollment = Effect.fn("MachineEnrollment.publishCand
         }
         const release = yield* releaseRefusedClaim(token.organizationId, input.machineId, verify.encryptedPairingSecret, input.token);
         // A racing publication saved Cloud's connection since: the slots Cloud fills through it are Cloud's.
-        if (release === "connected" && isFreshCluster(cluster, input.machineId, true)) {
+        if (release === "connected" && isFreshCluster(cluster, input.machineId, token.claimedPublicKey, true)) {
           yield* publish(saving);
           return false;
         }
@@ -1061,7 +1117,7 @@ export const completeMachineEnrollment = Effect.fn(
       }
       if (opened.status !== "connected") return yield* cantReachServer(opened);
       if (isFounding(row, machineId)
-        && !isFreshCluster(yield* readCluster(opened.connected).pipe(withClusterBudget(FRESHNESS_CLUSTER_MS)), machineId, true)) {
+        && !isFreshCluster(yield* readCluster(opened.connected).pipe(withClusterBudget(FRESHNESS_CLUSTER_MS)), machineId, token.claimedPublicKey, true)) {
         // A racing completion may have committed this founder since `row` was read; its Cluster may grow from then on.
         // Otherwise Cloud keeps its connection, for resetting the attempt to revoke.
         const [current] = yield* loadPairingRow(token.organizationId);
@@ -1091,8 +1147,9 @@ export const completeMachineEnrollment = Effect.fn(
     }
     // Past this, `machineId` is the founder (a retried completion may have founded it already).
     const recoveryBackupDigest = yield* database.transaction(Effect.gen(function* () {
-      yield* commitFounder(token.organizationId, machineId, row.encryptedPairingSecret);
-      yield* requireTokenClaimedBy(input.token, machineId);
+      const founded = yield* commitFounder(token.organizationId, machineId, row.encryptedPairingSecret);
+      const claim = yield* requireTokenClaimedBy(input.token, machineId);
+      if (founded) yield* keepOrAbandonOrganizationKey(token.organizationId, claim.createdByUserId, input);
       yield* recordSealing(token.organizationId, hashEnrollmentToken(pairing.secret), machineId, input.sealing);
       if (recoveryBackup === undefined) return undefined;
       return yield* recordFirstRecoveryBackup(token.organizationId, recoveryBackup.publicKey, recoveryBackup.backup).pipe(
@@ -1132,7 +1189,39 @@ const recordSealing = Effect.fn("MachineEnrollment.recordSealing")(function* (
 });
 
 /**
- * Makes `machineId` the Organization's founder, once, while the founding attempt it confirms is still current.
+ * Before a founder commits with a key other than the Organization's, that key must be one no Server outside the Cluster
+ * can be given, or the one its command abandoned. An abandoned key and its copies go only now, with the new key and its
+ * backup in hand, in the transaction that commits the founder.
+ */
+const keepOrAbandonOrganizationKey = Effect.fn("MachineEnrollment.keepOrAbandonOrganizationKey")(function* (
+  organizationId: string, tokenCreator: string,
+  input: {
+    readonly sealing?: EnrollmentCallbackSealing | undefined;
+    readonly recoveryBackup?: unknown;
+    readonly abandonsSealingKey?: string | undefined;
+  },
+) {
+  const organizationKey = yield* lockOrganizationSealingKey(organizationId);
+  const held = input.sealing?.kind === "held" ? input.sealing.publicKey : undefined;
+  if (input.abandonsSealingKey !== undefined) {
+    yield* requireAbandonable(organizationId, { publicKey: input.abandonsSealingKey, by: tokenCreator }, organizationKey);
+    if (held === undefined || held === input.abandonsSealingKey || input.recoveryBackup === undefined) {
+      return yield* refuse("sealing_key_changed");
+    }
+    yield* forgetOrganizationSealingKey(organizationId, input.abandonsSealingKey);
+    yield* forgetRecoveryCopies(organizationId, input.abandonsSealingKey);
+    return yield* Effect.logInfo("A founder gave up its Organization's Sealing Key for a new one.")
+      .pipe(Effect.annotateLogs({ organizationId, forgotten: input.abandonsSealingKey, founded: held }));
+  }
+  if (held !== undefined && organizationKey !== undefined && held !== organizationKey.publicKey
+    && (yield* recoverable(organizationId, organizationKey))) {
+    return yield* refuse("sealing_key_changed");
+  }
+});
+
+/**
+ * Makes `machineId` the Organization's founder, once, while the founding attempt it confirms is still current. Whether
+ * this call committed it.
  */
 const commitFounder = Effect.fn("MachineEnrollment.commitFounder")(function* (
   organizationId: string, machineId: MachineId, encryptedPairingSecret: EncryptedSecretValue,
@@ -1149,9 +1238,10 @@ const commitFounder = Effect.fn("MachineEnrollment.commitFounder")(function* (
   if (pairing.founderMachineId !== null && pairing.founderMachineId !== machineId) {
     return yield* refuse("founded_elsewhere");
   }
-  if (pairing.founderMachineId !== null) return;
+  if (pairing.founderMachineId !== null) return false;
   yield* drizzle.update(schemaOrganizationPairing).set({ founderMachineId: machineId, updatedAt: sql`now()` })
     .where(eq(schemaOrganizationPairing.organizationId, organizationId));
+  return true;
 });
 
 /** A reset gives up only a founding that never finished; one that finished says how to start over instead. */

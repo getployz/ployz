@@ -71,8 +71,6 @@ import { appliedMessage } from "#/modules/config-store/store-applied";
 import { deployWaits } from "#/modules/config-store/deploy-waits";
 import { type ChangeGroup, nodeApplied, reviewGroups, shownNodeStatus } from "#/modules/config-store/store-deployments";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
-import { mergeRestoreGroups } from "#/modules/volume-placement/volume-placement.review";
-import { useStagedPlacements, useStorageSteps } from "#/modules/volume-placement/volume-placement.hooks";
 import { CanvasContextMenu } from "../../../../-components/service-create/CanvasContextMenu";
 import { useEnvironmentRenaming } from "../StoreRenameLock";
 import { CanvasFinder } from "./CanvasFinder";
@@ -993,12 +991,11 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const ref = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store;
   const { onboarding } = useLoaderData({ from: "/_protected/cloud/$organizationSlug" });
   const { diff } = store;
-  const placements = useStagedPlacements(params.organizationSlug, ref, diff.environment.id, store.volumes);
   const storeGroups = reviewGroups(diff, store.services.map(({ service }) => service), store.region);
   const removed = (diff.effects ?? []).flatMap((effect) => (effect.kind === "removes_service" || effect.kind === "deletes_volume") && effect.name !== undefined ? [effect.name] : []);
   const [admitted, setAdmitted] = useState<string | null>(null);
   const { asks } = useEnvironmentAsks(params.organizationSlug, diff.environment.id);
-  const actions = useStoreChangeActions(params.organizationSlug, ref, diff.version, setAdmitted, placements.loss, removed);
+  const actions = useStoreChangeActions(params.organizationSlug, ref, diff.version, setAdmitted, removed);
   const deployments = useStoreDeployments(params.organizationSlug, ref).data.pages[0];
   const listed = admitted !== null && [...deployments?.in_flight ?? [], ...deployments?.deployments ?? [], ...deployments?.latest ? [deployments.latest] : []].some(({ id }) => id === admitted);
   useEffect(() => {
@@ -1006,7 +1003,6 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   }, [listed]);
   const { noServers } = use(RuntimeLensContext);
   const { machines, volumeCopies } = useRuntimeLens(params.organizationSlug);
-  const storage = useStorageSteps(params.organizationSlug);
   const progress = useServiceProgress(params.organizationSlug, [...deployments?.in_flight ?? []].reverse().find((deployment) => deployment.status === "running")?.id ?? null);
   const waits = deployWaits({
     services: store.services.map(({ service, replicas }) => ({ name: service.name, replicas })),
@@ -1014,20 +1010,18 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   });
   const draftCount = diff.draft_count ?? (diff.holds_staged ? 0 : diff.total_count);
   const hasSomethingToSave = draftCount > 0;
-  const staged = mergeRestoreGroups(storeGroups, placements.groups);
   const { groups, authors } = useStagedAuthors({
     organizationSlug: params.organizationSlug, environmentId: diff.environment.id,
-    groups: staged, staged: diff.staged_by ?? [], asks, discard: (paths) => actions.discardPaths(paths).then(() => undefined),
+    groups: storeGroups, staged: diff.staged_by ?? [], asks, discard: (paths) => actions.discardPaths(paths).then(() => undefined),
   });
   const appliedView = useCachedStoreView(params.organizationSlug, appliedQuery(ref));
   const lastDeployedAt = deployments === undefined ? undefined
     : Math.max(-Infinity, ...[deployments.latest, ...deployments.in_flight].flatMap((deployment) => deployment ? [deployment.admitted_at] : []));
-  const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
-  const stagedCount = placements.groups.reduce((count, group) => count + group.changeCount, draftCount);
+  const discardNode = (group: ChangeGroup) => actions.discard(group.discardPath, group.discardTarget);
   const undeployedSave = draftCount === 0 && diff.total_count > 0 ? diff.saved : null;
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
-  const warmDeployPlan = useDeployPlanAhead(params.organizationSlug, ref, diff.version, stagedCount > 0 || undeployedSave !== null);
+  const warmDeployPlan = useDeployPlanAhead(params.organizationSlug, ref, diff.version, draftCount > 0 || undeployedSave !== null);
   const deploy = actions.deploy;
   if (onboarding) {
     const deployable = changes(groups) > 0 || undeployedSave !== null;
@@ -1055,7 +1049,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
       <BottomBar
         groups={groups}
         totalChanges={changes(groups)}
-        stagedChanges={stagedCount}
+        stagedChanges={draftCount}
         waits={waits}
         undeployedSave={undeployedSave}
         ranNothingSave={diff.saved_ran_nothing ? diff.saved : null}
@@ -1064,15 +1058,11 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         onDeploy={deploy}
         onWarmDeploy={warmDeployPlan}
         onSave={actions.save}
-        // The Store goes first, at the version the user sees: a staged restore's own discard writes the Store too.
-        onDiscardAll={() => placements.discardAll(() =>
-          storeGroups.length > 0 || diff.total_count > 0 ? actions.discard(null, "review") : Promise.resolve(undefined))}
+        onDiscardAll={() => storeGroups.length > 0 || diff.total_count > 0 ? actions.discard(null, "review") : Promise.resolve(undefined)}
         onDiscardNode={discardNode}
-        onDiscardRow={(group, path) => group.owner === "placement" ? placements.undo(group.nodeId, path)
-          : actions.discard(path, group.rows.find((row) => row.path === path)?.discardTarget)}
+        onDiscardRow={(group, path) => actions.discard(path, group.rows.find((row) => row.path === path)?.discardTarget)}
         active={deployments?.in_flight ?? []}
         latest={deployments?.latest}
-        storage={storage}
         progress={progress}
         after={diff.broken?.length ? <BrokenReferences broken={diff.broken} /> : undefined}
         noServers={noServers}

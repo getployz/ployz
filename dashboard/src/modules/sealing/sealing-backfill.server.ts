@@ -4,13 +4,7 @@ import { eq } from "drizzle-orm";
 import { Data, Effect } from "effect";
 import { decryptPairingSecret } from "#/modules/runtime/connections.server";
 import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
-import {
-  chooseSealingKeyGenerator,
-  forgetSealingKeyGenerator,
-  readOrganizationSealingKey,
-  readSealingKeyGenerator,
-  recordReportedSealingPublicKey,
-} from "#/modules/sealing/sealing-key.server";
+import { readOrganizationSealingKey, recordReportedSealingPublicKey } from "#/modules/sealing/sealing-key.server";
 import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import { clusterRead, OrganizationRuntime, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { organizationPairing } from "#/modules/runtime/tables";
@@ -25,15 +19,16 @@ export class SealingBackfillUnreachable extends Data.TaggedError("SealingBackfil
 export type SealingBackfillTarget = {
   readonly clusterKey: string;
   readonly expected: BackfillSealingKeyRequest["expected"];
-  readonly generator: MachineId | null;
   readonly founder: MachineId;
   /** No key is recorded for the pairing yet, so the pass runs through its founder, the only Server whose report records one. */
   readonly throughFounder: boolean;
 };
 
-export type SealingBackfillNext =
-  | { readonly next: "rerun"; readonly generator: MachineId }
-  | { readonly next: "stop"; readonly result: BackfillSealingKeyReport["result"]; readonly awaitsOperator: boolean };
+/** Where one pass left the Cluster's key. `awaitsOperator` when no Server holds it, so only a recovery brings it back. */
+export type SealingBackfillOutcome = {
+  readonly result: BackfillSealingKeyReport["result"];
+  readonly awaitsOperator: boolean;
+};
 
 export const loadSealingBackfillTarget = Effect.fn("SealingBackfill.loadTarget")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
@@ -49,7 +44,6 @@ export const loadSealingBackfillTarget = Effect.fn("SealingBackfill.loadTarget")
   return {
     clusterKey,
     expected: expected ?? null,
-    generator: (yield* readSealingKeyGenerator(organizationId, clusterKey)) ?? null,
     founder: pairing.founderMachineId,
     throughFounder: recorded === undefined,
   } satisfies SealingBackfillTarget;
@@ -73,7 +67,7 @@ export const handleSealingBackfillReport = Effect.fn("SealingBackfill.handleRepo
   report: BackfillSealingKeyReport,
 ) {
   const { clusterKey } = target;
-  const stop = (awaitsOperator = false): SealingBackfillNext => ({ next: "stop", result: report.result, awaitsOperator });
+  const stop = (awaitsOperator = false): SealingBackfillOutcome => ({ result: report.result, awaitsOperator });
   switch (report.result) {
     case "distributed": {
       // Keyless, the pass ran through the founder, so this is its Cluster's key; with a key recorded, it is only compared.
@@ -88,24 +82,13 @@ export const handleSealingBackfillReport = Effect.fn("SealingBackfill.handleRepo
       }
       return stop();
     }
-    case "needs_generator": {
-      const generator = yield* chooseSealingKeyGenerator(organizationId, clusterKey, report.candidate);
-      return { next: "rerun", generator } satisfies SealingBackfillNext;
-    }
-    case "generator_gone":
-      yield* forgetSealingKeyGenerator(organizationId, clusterKey, report.generator);
-      return stop();
     case "conflicting":
-    case "generation_failed":
       yield* Effect.logError("The Cluster's Sealing Key could not be backfilled.").pipe(Effect.annotateLogs({ report }));
       return stop();
     case "awaits_recovery":
     case "no_holder":
-      yield* Effect.logError("The Cluster's Sealing Key awaits recovery.").pipe(Effect.annotateLogs({ report }));
+    case "none_held":
+      yield* Effect.logError("No Server holds the Cluster's Sealing Key, so it awaits recovery.").pipe(Effect.annotateLogs({ report }));
       return stop(true);
-    case "no_candidate":
-    case "waiting":
-      yield* Effect.logInfo("The Cluster's Sealing Key backfill is waiting on its Servers.").pipe(Effect.annotateLogs({ report }));
-      return stop();
   }
 }, (effect, organizationId) => effect.pipe(Effect.annotateLogs({ organizationId })));

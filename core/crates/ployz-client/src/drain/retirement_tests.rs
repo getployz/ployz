@@ -262,7 +262,6 @@ impl CopyLifecycle for Cluster {
         Ok(ployz_testkit::fake_machine::live_routes(
             questions,
             true,
-            self.down.clone(),
             |service| {
                 self.proxies
                     .iter()
@@ -282,13 +281,6 @@ impl CopyLifecycle for Cluster {
                     .collect()
             },
         ))
-    }
-
-    async fn push_route_hints(
-        &self,
-        _proxies: &[MachineId],
-        _observations: &[ContainerObservation],
-    ) {
     }
 }
 

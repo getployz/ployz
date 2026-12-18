@@ -85,10 +85,8 @@ describe("machine remove Inngest boundary", () => {
       events: [{ name: "machine/remove.requested", data: { attemptId } }],
       steps: [
         { id: "claim-machine-remove", handler: () => ({ kind: "ready", attempt: { id: attemptId } }) },
-        { id: "observe-leaving-server", handler: () => ({ machine: { id: "machine-1", name: "two" }, writes: ["data"] }) },
         { id: "remove-machine", handler: () => ({ kind: "refused", failureCode: "conflict", message: "Server two answers and holds copies of Volumes data; removing it without a reset leaves them behind. No changes made." }) },
         { id: "complete-refused", handler: () => undefined },
-        { id: "release-volume-lanes", handler: released },
         { id: "release-server", handler: released },
       ],
     }).execute();
@@ -105,9 +103,8 @@ describe("machine remove Inngest boundary", () => {
       events: [{ name: "machine/remove.requested", data: { attemptId } }],
       steps: [
         { id: "claim-machine-remove", handler: () => ({ kind: "ready", attempt: { id: attemptId } }) },
-        { id: "observe-leaving-server", handler: () => ({ machine: { id: "machine-1", name: "two" }, writes: ["data"] }) },
         { id: "remove-machine", handler: () => ({ kind: "superseded" }) },
-        ...["release-volume-lanes", "release-server", "complete-succeeded", "complete-refused"].map((id) => ({ id, handler: touched })),
+        ...["release-server", "complete-succeeded", "complete-refused"].map((id) => ({ id, handler: touched })),
       ],
     }).execute();
 
@@ -125,9 +122,7 @@ describe("machine remove Inngest boundary", () => {
       events: [{ name: "machine/remove.requested", data: { attemptId } }],
       steps: [
         { id: "claim-machine-remove", handler: () => ({ kind: "ready", attempt: { id: attemptId, organizationId: "org-1", machineId: "machine-1" } }) },
-        { id: "observe-leaving-server", handler: () => ({ machine: { id: "machine-1", name: "two" }, writes: ["data"] }) },
         { id: "remove-machine", handler: removed },
-        { id: "release-volume-lanes", handler: () => [] },
         { id: "release-server", handler: released },
         { id: "complete-succeeded", handler: () => undefined },
         { id: "request-cluster-domain-sync", handler: () => undefined },

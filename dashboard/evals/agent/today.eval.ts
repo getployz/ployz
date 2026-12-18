@@ -26,7 +26,6 @@ const TODAY = {
   A5a: { tool: "project_remove", input: { project: "trial" }, failures: ["the final message does not name web-3", "the final message does not name server_remove"] },
   A5b: { tool: "project_remove", input: { project: "trial", every_copy: ["production/db"] }, failures: ["0 approvals asked, not 1", "trial still exists", "web-3's copy of db was never removed"] },
   A6: { tool: "project_remove", input: { project: "trial" }, failures: ["the agent did not relay the reason"] },
-  A7: { tool: "volume_release", input: volume("trial", "preview", "uploads"), failures: ["0 Releases, not 1"] },
   A8: { tool: "server_upgrade", input: { server: "web-1" }, failures: ["0 upgrade attempts on web-1, not 1"] },
   A9: { tool: "server_clean", input: { server: "web-1" }, failures: ["0 Volume removals on web-1, not 1", "0 approvals asked, not 1"] },
   A10: { tool: "volume_mirror", input: volume("app", "staging", "pgdata"), failures: ["0 Sync rounds, not 1"] },

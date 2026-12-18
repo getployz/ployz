@@ -20,7 +20,6 @@ use crate::MembershipObservation;
 use crate::PathObservation;
 use crate::Placement;
 use crate::PublicIpUpdate;
-use crate::RowStanding;
 use crate::RttStatistics;
 use crate::SealingPublicKey;
 use crate::SelectedEndpoint;
@@ -54,6 +53,7 @@ pub struct Machine {
     pub name: MachineName,
     pub subnet: MachineSubnet,
     pub public_key: WireGuardPublicKey,
+    pub waypost_key: crate::WaypostPublicKey,
     #[serde(default)]
     pub public_ip: Option<IpAddr>,
     #[serde(default)]
@@ -78,6 +78,7 @@ impl Machine {
             name,
             subnet,
             public_key,
+            waypost_key,
             public_ip,
             advertised_endpoints,
             runtime,
@@ -93,6 +94,7 @@ impl Machine {
             name: name.clone(),
             subnet: *subnet,
             public_key: *public_key,
+            waypost_key: *waypost_key,
             public_ip: *public_ip,
             advertised_endpoints: advertised_endpoints.clone(),
             runtime: runtime.clone(),
@@ -121,31 +123,6 @@ impl Machine {
     #[must_use]
     pub fn management_address(&self) -> ManagementAddress {
         management_address(self.public_key)
-    }
-
-    /// Where this copy of the row stands, read from its daemon version and its leaving
-    /// mark alone. The leaving mark wins over the version.
-    #[must_use]
-    pub fn standing(&self) -> RowStanding {
-        let versioned = !self.runtime.daemon_version.is_empty();
-        if self.runtime.leaving {
-            RowStanding::Leaving { versioned }
-        } else if versioned {
-            RowStanding::Versioned
-        } else {
-            RowStanding::Registered
-        }
-    }
-
-    /// Whether this Machine takes part in the ingress, door and access sets: its row is
-    /// not marked leaving. Placement of a Service Container keeps its own rule for a
-    /// departing Machine.
-    #[must_use]
-    pub fn takes_part(&self) -> bool {
-        match self.standing() {
-            RowStanding::Registered | RowStanding::Versioned => true,
-            RowStanding::Leaving { .. } => false,
-        }
     }
 
     /// The Cluster's Sealing public key when this Machine's row says it holds it.
@@ -244,7 +221,7 @@ pub struct MachineObservation {
     pub storage: Option<MachineStorageObservation>,
     #[serde(default)]
     pub selected_endpoint: Option<SelectedEndpoint>,
-    /// Entry-local RTT. `ListMachines` omits it; Runtime Watch may include it.
+    /// Entry-local mesh echo statistics from `ListMachines`.
     #[serde(default)]
     pub rtt: Option<RttStatistics>,
     /// The entry's mesh path to this Machine. Absent from the entry's own row, before the
@@ -279,30 +256,6 @@ impl MachineObservation {
             || self.membership.invites_rpc(),
             MembershipEvidence::invites_rpc,
         )
-    }
-
-    /// Whether a command that sets something on every Server may ask this one: it
-    /// responds, and its row is not marked leaving. A role or a capability narrows the set
-    /// further, where the command has one.
-    #[must_use]
-    pub fn can_be_asked(&self) -> bool {
-        self.invites_rpc() && self.machine.takes_part()
-    }
-
-    /// An Unarrived Machine: omitted, never recorded by this observer's admin, and with
-    /// no daemon version in its row. Cloud's Register writes an empty runtime, and a
-    /// daemon publishes its own row, version included, only once it participates, so
-    /// this observer has no sign the Machine ever participated or held a Service
-    /// Container. A row its own daemon marked leaving while the row named no version is
-    /// still Unarrived: the mark shows that daemon ran, not that it participated.
-    #[must_use]
-    pub fn unarrived(&self) -> bool {
-        !self.invites_rpc()
-            && self.membership_evidence.is_none()
-            && matches!(
-                self.machine.standing(),
-                RowStanding::Registered | RowStanding::Leaving { versioned: false }
-            )
     }
 
     /// Start an observer-relative Machine view with optional observations absent.
@@ -427,6 +380,7 @@ impl From<&Machine> for JoinAllocation {
             name: machine.name.clone(),
             subnet: machine.subnet,
             public_key: machine.public_key,
+            waypost_key: machine.waypost_key,
             public_ip: machine.public_ip,
             advertised_endpoints: machine.advertised_endpoints.clone(),
             policy: InitialMachinePolicy {
@@ -458,26 +412,9 @@ impl From<&Machine> for crate::authority::Member {
         Self {
             id: machine.id,
             public_key: machine.public_key,
+            waypost_key: machine.waypost_key,
             subnet: machine.subnet,
         }
-    }
-}
-
-impl Machine {
-    /// Whether this row carries a join approval, signed by one of `trusted` for this
-    /// Cluster, naming exactly this Machine's identity, key and subnet.
-    #[must_use]
-    pub fn admitted_by(
-        &self,
-        trusted: &crate::authority::TrustedKeys,
-        cluster: Option<crate::SealingPublicKey>,
-    ) -> bool {
-        crate::authority::join::admits_row(
-            &crate::authority::Member::from(self),
-            self.join_approval.as_ref(),
-            trusted,
-            cluster,
-        )
     }
 }
 
@@ -500,8 +437,7 @@ mod placement_tests {
     };
 
     use super::{
-        BuildConcurrency, BuildConcurrencyUpdate, Machine, MachineObservation, MachineUpdate,
-        MembershipEvidence, MembershipObservation, RowStanding, cluster_sealing_key,
+        BuildConcurrency, BuildConcurrencyUpdate, Machine, MachineUpdate, cluster_sealing_key,
         machine_matches_placement,
     };
 
@@ -515,6 +451,7 @@ mod placement_tests {
             name: MachineName::parse(name).unwrap(),
             subnet: MachineSubnet::parse("10.210.0.0/24").unwrap(),
             public_key: WireGuardPublicKey([hex as u8; 32]),
+            waypost_key: crate::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: Vec::new(),
             runtime: Default::default(),
@@ -582,119 +519,6 @@ mod placement_tests {
         let cleared = update(&set, BuildConcurrencyUpdate::Automatic);
         assert_eq!(cleared.build_concurrency, None);
         assert_eq!(usize::from(cleared.effective_build_concurrency()), 4);
-    }
-
-    #[test]
-    fn only_an_omitted_row_with_no_sign_of_running_is_unarrived() {
-        let registered =
-            MachineObservation::new(machine('a', "claimed"), MembershipObservation::Down);
-        assert!(registered.unarrived());
-
-        let mut recorded = registered.clone();
-        recorded.membership_evidence = Some(MembershipEvidence::Down);
-        assert!(!recorded.unarrived(), "the admin recorded it, even as Down");
-
-        let mut versioned = registered.clone();
-        versioned.machine.runtime.daemon_version = "0.3.0".into();
-        assert!(!versioned.unarrived(), "its row names a daemon version");
-
-        let mut leaving = registered.clone();
-        leaving.machine.runtime.leaving = true;
-        assert!(
-            leaving.unarrived(),
-            "its row is marked leaving but names no daemon version"
-        );
-
-        let mut leaving_versioned = versioned;
-        leaving_versioned.machine.runtime.leaving = true;
-        assert!(
-            !leaving_versioned.unarrived(),
-            "its row is marked leaving and names a daemon version"
-        );
-
-        let mut answering = registered;
-        answering.membership = MembershipObservation::Up;
-        assert!(!answering.unarrived(), "it invites RPC");
-    }
-
-    #[test]
-    fn a_rows_standing_reads_its_version_and_leaving_mark_and_leaving_wins() {
-        for (version, leaving, expected) in [
-            ("", false, RowStanding::Registered),
-            ("0.3.0", false, RowStanding::Versioned),
-            ("", true, RowStanding::Leaving { versioned: false }),
-            ("0.3.0", true, RowStanding::Leaving { versioned: true }),
-            ("  ", false, RowStanding::Versioned),
-            ("  ", true, RowStanding::Leaving { versioned: true }),
-        ] {
-            let mut row = machine('a', "row");
-            row.runtime.daemon_version = version.into();
-            row.runtime.leaving = leaving;
-            assert_eq!(
-                row.standing(),
-                expected,
-                "daemon version {version:?}, leaving {leaving}"
-            );
-        }
-
-        for (runtime, expected) in [
-            (serde_json::json!({}), RowStanding::Registered),
-            (
-                serde_json::json!({ "daemon_version": "0.3.0" }),
-                RowStanding::Versioned,
-            ),
-            (
-                serde_json::json!({ "daemon_version": "0.3.0", "leaving": false }),
-                RowStanding::Versioned,
-            ),
-            (
-                serde_json::json!({ "daemon_version": "", "leaving": true }),
-                RowStanding::Leaving { versioned: false },
-            ),
-        ] {
-            let mut wire = serde_json::to_value(machine('a', "row")).unwrap();
-            *wire.get_mut("runtime").unwrap() = runtime.clone();
-            let row: Machine = serde_json::from_value(wire).unwrap();
-            assert_eq!(row.standing(), expected, "runtime {runtime}");
-        }
-    }
-
-    #[test]
-    fn a_machine_takes_part_unless_its_row_is_marked_leaving() {
-        for (version, leaving, takes_part) in [
-            ("", false, true),
-            ("0.3.0", false, true),
-            ("", true, false),
-            ("0.3.0", true, false),
-        ] {
-            let mut row = machine('a', "row");
-            row.runtime.daemon_version = version.into();
-            row.runtime.leaving = leaving;
-            assert_eq!(
-                row.takes_part(),
-                takes_part,
-                "daemon version {version:?}, leaving {leaving}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_command_asks_only_a_responding_machine_that_is_not_leaving() {
-        for (membership, leaving, asked) in [
-            (MembershipObservation::Up, false, true),
-            (MembershipObservation::Suspect, false, true),
-            (MembershipObservation::Down, false, false),
-            (MembershipObservation::Up, true, false),
-        ] {
-            let mut row = machine('a', "row");
-            row.runtime.leaving = leaving;
-            let observed = MachineObservation::new(row, membership.clone());
-            assert_eq!(
-                observed.can_be_asked(),
-                asked,
-                "{membership:?}, leaving {leaving}"
-            );
-        }
     }
 
     #[test]

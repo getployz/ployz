@@ -48,8 +48,7 @@ pub const GEN: &str = "ployz.gen";
 pub const BRIDGE_IPV6: &str = "ployz.network.ipv6";
 /// The sealed record of the environment values a container was created with.
 pub const SEALED_ENV: &str = "ployz.env.sealed";
-/// Marks what the daemon runs for itself, empty: the Corrosion container and the ployz
-/// bridge network.
+/// An empty value marks resources the daemon manages, such as the ployz bridge network.
 pub const SYSTEM_MANAGED: &str = "ployzd.managed";
 /// The digest of the create body and files a daemon-managed container was made from.
 pub const SPEC: &str = "ployzd.spec";
@@ -102,7 +101,7 @@ pub fn system_labels() -> HashMap<String, String> {
 pub enum Class {
     Service,
     PreDeployHook,
-    /// Ingress, the unregistry, Corrosion, and other containers Ployz runs
+    /// Ingress, the unregistry, and other containers Ployz runs
     /// for itself. They share the one cap with apps.
     System,
 }

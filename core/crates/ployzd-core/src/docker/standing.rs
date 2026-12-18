@@ -12,30 +12,19 @@ use std::{
 use ployz_core::ContainerId;
 use tokio::sync::watch;
 
-use super::{inspect::Inspected, list_cache::Invalidator};
+use super::inspect::Inspected;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Standing {
     stopping: watch::Sender<BTreeMap<ContainerId, usize>>,
     leaving: Arc<std::sync::Mutex<BTreeSet<ContainerId>>>,
     changing: Changes,
     seen: Arc<std::sync::Mutex<BTreeMap<ContainerId, Arc<Inspected>>>>,
-    invalidator: Invalidator,
 }
 
 type Changes = Arc<std::sync::Mutex<BTreeMap<ContainerId, usize>>>;
 
 impl Standing {
-    pub(super) fn new(invalidator: Invalidator) -> Self {
-        Self {
-            stopping: watch::Sender::new(BTreeMap::new()),
-            leaving: Arc::default(),
-            changing: Arc::default(),
-            seen: Arc::default(),
-            invalidator,
-        }
-    }
-
     /// Mark `container_id` as changing in Docker until the mark drops. Docker holds its
     /// lock of a Container through a start, stop or remove, which on a slow disk takes
     /// seconds, and an inspect meanwhile waits on it.
@@ -46,11 +35,9 @@ impl Standing {
             .expect("changing marks lock")
             .entry(container_id)
             .or_default() += 1;
-        self.invalidator.bump();
         Changing {
             changing: Arc::clone(&self.changing),
             container_id,
-            invalidator: self.invalidator.clone(),
         }
     }
 
@@ -92,11 +79,9 @@ impl Standing {
             *held += 1;
             *held == 1
         });
-        self.invalidator.bump();
         Withdrawal {
             stopping: self.stopping.clone(),
             container_id,
-            invalidator: self.invalidator.clone(),
         }
     }
 
@@ -105,11 +90,9 @@ impl Standing {
             .lock()
             .expect("leaving marks lock")
             .insert(container_id);
-        self.invalidator.bump();
         Leaving {
             leaving: Arc::clone(&self.leaving),
             container_id,
-            invalidator: self.invalidator.clone(),
         }
     }
 
@@ -139,7 +122,6 @@ impl Standing {
 pub(super) struct Changing {
     changing: Changes,
     container_id: ContainerId,
-    invalidator: Invalidator,
 }
 
 impl Drop for Changing {
@@ -152,7 +134,6 @@ impl Drop for Changing {
                 changing.remove(&self.container_id);
             }
         }
-        self.invalidator.bump();
     }
 }
 
@@ -160,7 +141,6 @@ impl Drop for Changing {
 pub struct Leaving {
     leaving: Arc<std::sync::Mutex<BTreeSet<ContainerId>>>,
     container_id: ContainerId,
-    invalidator: Invalidator,
 }
 
 impl Drop for Leaving {
@@ -168,7 +148,6 @@ impl Drop for Leaving {
         if let Ok(mut leaving) = self.leaving.lock() {
             leaving.remove(&self.container_id);
         }
-        self.invalidator.bump();
     }
 }
 
@@ -177,7 +156,6 @@ impl Drop for Leaving {
 pub struct Withdrawal {
     stopping: watch::Sender<BTreeMap<ContainerId, usize>>,
     container_id: ContainerId,
-    invalidator: Invalidator,
 }
 
 impl Drop for Withdrawal {
@@ -193,6 +171,5 @@ impl Drop for Withdrawal {
             stopping.remove(&self.container_id);
             true
         });
-        self.invalidator.bump();
     }
 }

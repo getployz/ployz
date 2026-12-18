@@ -18,7 +18,6 @@ import {
   type DrainState,
 } from "#/modules/machines/server-drain-states";
 import { drainPlan, drainRefusal, drainSettle, planDrain, unseenDrain } from "#/modules/machines/server-operations.server";
-import { targetedMessage, volumeRunTargeting } from "#/modules/machines/server-drain-volumes.server";
 import { serverDrainAttempt } from "#/modules/machines/tables";
 import { lackingEnsure } from "#/modules/runtime/daemon-compat.server";
 import { requireAccess } from "#/modules/organization/access.server";
@@ -97,15 +96,6 @@ const enqueueDrain = (row: DrainAttemptRow) =>
   enqueueEvent(serverDrainRequested.create({ attemptId: row.id, organizationId: row.organizationId, machineId: row.machineId }));
 
 /**
- * A Volume moving onto the Server would start its Service there, which a Drain would then have to move again, so a
- * Drain is refused while one targets it. Checked at the request and again right before the Engine is asked.
- */
-const refuseWhileTargeted = Effect.fn("ServerDrain.refuseWhileTargeted")(function* (organizationId: string, machineId: MachineId) {
-  const targeted = yield* volumeRunTargeting(organizationId, machineId);
-  if (targeted !== null) return yield* new Conflict({ userFacing: true, message: targetedMessage(targeted) });
-});
-
-/**
  * Drain on a Server page: an owner or admin may, and confirming it is their approval, so a plan that now stops a Service
  * the dialog didn't show as stopping is refused. The admitted Drain's row takes the id
  * the tab minted and is written with its run's event, so the same request again returns it. A click while another
@@ -133,7 +123,6 @@ export const requestServerDrain = Effect.fn("ServerDrain.request")(function* (ca
   });
   const existing = yield* sameOrActive();
   if (existing !== null) return existing;
-  yield* refuseWhileTargeted(organizationId, input.machineId);
   const plan = yield* planDrain(organizationId, input.machineId);
   if (plan === null) return yield* new NotFound({ message: "The server was not found." });
   const refusal = drainRefusal(plan);
@@ -179,8 +168,6 @@ export const requestCliServerDrain = Effect.fn("ServerDrain.requestCli")(functio
   },
 ) {
   const { drizzle } = yield* Database;
-  const [same] = yield* drizzle.select({ id: serverDrainAttempt.id }).from(serverDrainAttempt).where(eq(serverDrainAttempt.id, input.attemptId));
-  if (same === undefined) yield* refuseWhileTargeted(caller.organizationId, input.machineId);
   const [inserted] = yield* drizzle.insert(serverDrainAttempt).values({
     id: input.attemptId,
     organizationId: caller.organizationId,
@@ -413,8 +400,6 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
       // Server taking services, since a move may land on any of them.
       const lacking = lackingEnsure(frame, (machine) => machine.id === request.machineId || moves && machine.accepts_services);
       if (lacking.length > 0) return yield* endPending(refused(`Drains need a newer Ployz on ${lacking.join(", ")}.`));
-      const targeted = yield* volumeRunTargeting(request.organizationId, request.machineId);
-      if (targeted !== null) return yield* endPending(refused(targetedMessage(targeted)));
       const targets = row?.targets ?? null;
       const scope: DrainScope = targets === null
         ? { scope: "owned", namespaces: yield* ownedNamespaces(request.organizationId) }

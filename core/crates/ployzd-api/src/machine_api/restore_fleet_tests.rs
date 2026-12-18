@@ -607,7 +607,7 @@ async fn a_restore_finishes_after_its_caller_stops_waiting() {
 
 #[tokio::test]
 async fn a_restore_finishes_when_its_caller_leaves_before_the_refusal() {
-    let fleet = Fleet::rescanning(Duration::from_secs(3600)).await;
+    let fleet = Fleet::start().await;
     let node = fleet.node(0);
     let old = handed_off_and_stopped(&fleet, "api").await;
     let (claims, api) = (node.service.local.owner().claims(), service("api"));

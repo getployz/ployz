@@ -18,7 +18,8 @@ pub(super) struct PeerSource {
 }
 
 impl PeerSource {
-    /// Open `machine`'s image ingest.
+    /// Open `machine`'s image ingest. The open may start the helper, so it waits the time a
+    /// live Machine's mutation gets: a source that holds the call longer counts as silent.
     ///
     /// # Errors
     /// The call's failure, for the caller to name its Machine and step.
@@ -29,7 +30,9 @@ impl PeerSource {
         let opened = client
             .call::<op::EnsureImageIngest>(
                 EnsureImageIngestRequest {},
-                Call::converging().to(&MachineTarget::from(&machine)),
+                Call::converging()
+                    .to(&MachineTarget::from(&machine))
+                    .budget(crate::cluster::LIVE_MUTATION_REPLY_TIMEOUT),
             )
             .await?;
         Ok(Self {

@@ -1,18 +1,16 @@
 use std::time::Duration;
 
 use ployz_core::{
-    AdvertisedEndpoint, ApproveJoinRequest, Claim, ConfirmJoinRequest, EnrollAs, EnrollRequest,
-    ForgetRequest, Forgotten, InspectRequest, JOIN_TRUST_CAPABILITY, JoinPin, ListMachinesRequest,
-    LocalMachinePhase, MACHINE_START_WAIT, Machine, MachineId, MachineName, MachineToken,
-    MachineUpdate, PendingJoinsRequest, RegisterRequest, Registered, RttObservation, Sealing,
-    SetDeviceRequest, TokenRequest, UpdateMachineRequest,
-    authority::{JoinApproval, Signed, SignerKey, Timestamp, join::JoinConfirmation},
+    AdvertisedEndpoint, ApproveJoinRequest, Claim, ConfirmJoinRequest, ForgetRequest, Forgotten,
+    InspectRequest, JOIN_TRUST_CAPABILITY, ListMachinesRequest, LocalMachinePhase,
+    MACHINE_START_WAIT, Machine, MachineId, MachineName, MachineToken, MachineUpdate,
+    PendingJoinsRequest, RegisterRequest, Registered, RttObservation, SetDeviceRequest,
+    TokenRequest, UpdateMachineRequest,
+    authority::{Signed, SignerKey, join::JoinConfirmation},
     op,
 };
 
-use super::{
-    CLUSTER_NETWORK, Cluster, TestkitError, command_error, docker_output, poll_until, response,
-};
+use super::{Cluster, TestkitError, command_error, docker_output, poll_until, response};
 
 const WIREGUARD_INTERFACE: &str = "ployz-wg";
 
@@ -62,16 +60,7 @@ impl Cluster {
         let confirmation = self
             .join(
                 target,
-                EnrollRequest {
-                    role: EnrollAs::Member {
-                        registration: admission.registration.clone(),
-                        pin: Some(JoinPin {
-                            devices: vec![self.device()],
-                        }),
-                    },
-                    wireguard_mtu: None,
-                    pinned: Default::default(),
-                },
+                super::join_request(&admission.registration, self.device()),
             )
             .await?;
         self.confirm(&admission, target, confirmation).await?;
@@ -85,7 +74,7 @@ impl Cluster {
     }
 
     /// Relay joiner `target`'s `confirmation` to its admitting Machine, which publishes the
-    /// joiner's row and answers with the restrictions the joiner takes before it serves.
+    /// joiner's binding and answers with the restrictions it takes before it serves.
     pub async fn confirm(
         &self,
         admission: &Admission,
@@ -108,7 +97,6 @@ impl Cluster {
         })?;
         let request =
             op::ConfirmJoin::into_request(ConfirmJoinRequest { restrictions }).encode()?;
-        // The joiner's daemon restarts after it enrolls, so this dials it until it answers.
         poll_until(
             MACHINE_START_WAIT,
             "the joiner takes its restrictions",
@@ -130,18 +118,10 @@ impl Cluster {
         name: &str,
         token: MachineToken,
     ) -> Result<Admission, TestkitError> {
-        let mut client = self.client(entry).await?;
-        let snapshot = response(
-            client
-                .list_machines(
-                    op::ListMachines::into_request(ListMachinesRequest::default()).encode()?,
-                )
-                .await?
-                .into_inner(),
-        )?
-        .decode::<op::ListMachines>()?
-        .enrollment
-        .ok_or_else(|| TestkitError::Rpc("missing enrollment snapshot".into()))?;
+        let snapshot = response(self.machine_list_reply(entry).await?)?
+            .decode::<op::ListMachines>()?
+            .enrollment
+            .ok_or_else(|| TestkitError::Rpc("missing enrollment snapshot".into()))?;
         // The joiner takes its restrictions from ConfirmJoin, which `confirm` relays.
         let capabilities = (token.runtime.claim(JOIN_TRUST_CAPABILITY) == Claim::Advertises)
             .then(|| JOIN_TRUST_CAPABILITY.to_owned())
@@ -156,6 +136,7 @@ impl Cluster {
             name: MachineName::parse(name)?,
             storage: ployz_core::StorageChoice::None,
             public_key: token.public_key,
+            waypost_key: token.waypost_key,
             public_ip: token.public_ip,
             advertised_endpoints: token.advertised_endpoints,
             runtime: token.runtime,
@@ -257,21 +238,25 @@ impl Cluster {
         Ok(true)
     }
 
+    pub(super) async fn machine_list_reply(
+        &self,
+        index: usize,
+    ) -> Result<ployz_core::OpaquePayload, TestkitError> {
+        Ok(self
+            .client(index)
+            .await?
+            .list_machines(op::ListMachines::into_request(ListMachinesRequest::default()).encode()?)
+            .await?
+            .into_inner())
+    }
+
     pub async fn machines(
         &self,
         index: usize,
     ) -> Result<Vec<ployz_core::MachineObservation>, TestkitError> {
-        let mut client = self.client(index).await?;
-        Ok(response(
-            client
-                .list_machines(
-                    op::ListMachines::into_request(ListMachinesRequest::default()).encode()?,
-                )
-                .await?
-                .into_inner(),
-        )?
-        .decode::<op::ListMachines>()?
-        .machines)
+        Ok(response(self.machine_list_reply(index).await?)?
+            .decode::<op::ListMachines>()?
+            .machines)
     }
 
     pub async fn update_machine(
@@ -401,85 +386,5 @@ impl Cluster {
             listen_port,
             peers,
         })
-    }
-
-    pub fn seed_container_row(
-        &self,
-        index: usize,
-        container_id: &str,
-        machine_id: &MachineId,
-    ) -> Result<(), TestkitError> {
-        self.corrosion_transaction(
-            index,
-            &format!(
-                r#"[{{"query":"INSERT INTO containers (id, container, machine_id) VALUES (?, '{{}}', ?)","params":["{container_id}","{machine_id}"]}}]"#,
-            ),
-        )
-    }
-
-    /// Seed, on Machine `index` alone, a row copying `source` under `id` and `name`. Its
-    /// approval is signed by the Cluster's Device, as every admitted Member's row carries
-    /// one, so a Machine lists it.
-    pub async fn seed_machine_collision(
-        &self,
-        index: usize,
-        source: &Machine,
-        id: &MachineId,
-        name: &MachineName,
-    ) -> Result<(), TestkitError> {
-        let Some(Sealing::Held {
-            public_key: cluster,
-        }) = self.inspect(index).await?.sealing
-        else {
-            return Err(TestkitError::Rpc("the Machine holds no Sealing Key".into()));
-        };
-        let row = Machine {
-            id: *id,
-            name: name.clone(),
-            ..source.clone()
-        };
-        let issued_at = Timestamp::now();
-        let body = JoinApproval {
-            cluster,
-            machine: (&row).into(),
-            network: CLUSTER_NETWORK.parse().expect("static network is valid"),
-            sealing_recipient: row.public_key,
-            devices: vec![self.device()],
-            passkeys: Vec::new(),
-            grants: Vec::new(),
-            admitting_machines: vec![source.id],
-            bootstrap: Vec::new(),
-            issued_at,
-            expires_at: issued_at.plus(60 * 60 * 1000),
-            signer: SignerKey::Device(self.device()),
-            proposal: None,
-        };
-        let approval = serde_json::to_string(
-            &Signed::sign(&body, &self.device)
-                .map_err(|error| TestkitError::Rpc(error.to_string()))?,
-        )
-        .map_err(|error| TestkitError::Rpc(error.to_string()))?;
-        let query = serde_json::json!([{
-            "query": "INSERT INTO machines (id, info) SELECT ?, json_set(info, '$.id', ?, '$.name', ?, '$.join_approval', json(?)) FROM machines WHERE id = ?",
-            "params": [id, id, name, approval, source.id],
-        }]);
-        self.corrosion_transaction(index, &query.to_string())
-    }
-
-    pub fn replicated_row_exists(
-        &self,
-        index: usize,
-        table: &str,
-        id: &str,
-    ) -> Result<bool, TestkitError> {
-        if !matches!(table, "machines" | "containers") {
-            return Err(TestkitError::Rpc("unsupported replicated table".into()));
-        }
-        let output = self.corrosion_request(
-            index,
-            "v1/queries",
-            &format!(r#"{{"query":"SELECT id FROM {table} WHERE id = ?","params":["{id}"]}}"#),
-        )?;
-        Ok(String::from_utf8_lossy(&output.stdout).contains(id))
     }
 }

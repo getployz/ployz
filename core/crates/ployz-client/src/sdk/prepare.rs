@@ -534,9 +534,8 @@ pub(super) async fn build_images(
     let ruled = source
         .and_then(|source| source.authority.ruled())
         .and_then(|terms| terms.rule.open().ok());
-    let arrived: Vec<_> = machines
+    let candidates: Vec<_> = machines
         .iter()
-        .filter(|machine| !machine.unarrived())
         .filter(|machine| {
             ruled
                 .as_ref()
@@ -558,7 +557,7 @@ pub(super) async fn build_images(
                     None => BuildRoute::Upload,
                 },
             ),
-            &arrived,
+            &candidates,
             preference,
             cancellation,
         )

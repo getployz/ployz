@@ -169,9 +169,6 @@ impl ServiceRuntime for LocalDocker {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ProcessIdentity(pub(crate) String);
-
 #[derive(Clone)]
 pub(crate) struct ManagedService<R> {
     runtime: R,
@@ -280,14 +277,6 @@ impl<R: ServiceRuntime> ManagedService<R> {
                 ),
             )
             .await
-    }
-
-    pub(crate) async fn process(&self) -> Result<Option<ProcessIdentity>, DockerError> {
-        Ok(inspect(self.runtime.client(), &self.name)
-            .await?
-            .filter(Inspected::is_running)
-            .and_then(|container| container.process())
-            .map(ProcessIdentity))
     }
 
     pub(crate) async fn remove(&self) -> Result<(), DockerError> {

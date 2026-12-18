@@ -12,8 +12,6 @@ async fn lost_completion_response_reruns_idempotently_when_cloud_is_ready() {
     let pairing = json!({ "secret": PAIRING });
     let registration = Registered {
         assigned_machine: founder,
-        visible_peers: Vec::new(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),
@@ -92,8 +90,6 @@ async fn new_founding_claim_with_reset_resets_then_initializes() {
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder.clone(),
-        visible_peers: Vec::new(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),
@@ -192,8 +188,6 @@ async fn resumed_founder_converges_before_pairing_and_final_completion() {
     );
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder.clone(),
-        visible_peers: Vec::new(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),
@@ -289,8 +283,6 @@ async fn founder_tail_recovers_lost_replies_without_replaying_mutations() {
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder,
-        visible_peers: Vec::new(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),
@@ -372,8 +364,6 @@ async fn founder_recovery_rejects_replaced_identity() {
         .await;
         let daemon = JoinDaemon::new(Registered {
             assigned_machine: founder_machine(),
-            visible_peers: Vec::new(),
-            target_versions: Default::default(),
             sealing_key: None,
             devices: Vec::new(),
             grants: Vec::new(),
@@ -422,8 +412,6 @@ async fn publication_failure_does_not_complete_and_resumes_the_same_founder() {
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder,
-        visible_peers: Vec::new(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),
@@ -473,8 +461,6 @@ async fn participating_founder(
     .await;
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder,
-        visible_peers: Vec::new(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),

@@ -3,7 +3,6 @@ use crate::MachineObservation;
 use crate::{Machine, MachineSubnet, RegisterRequest};
 use ipnet::Ipv4Net;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use ts_rs::TS;
 
 /// One Entry Machine’s observation used for operator-scoped allocation.
@@ -14,8 +13,6 @@ pub struct EnrollmentSnapshot {
     pub network: Ipv4Net,
     /// Observed Machines; absence does not prove an assignment is free.
     pub machines: Vec<Machine>,
-    /// Entry Machine store versions to carry into publication and Join.
-    pub target_versions: BTreeMap<String, i64>,
     /// The Doors the operator last declared, as this Entry Machine's replica holds them.
     /// `None` when never declared, when the stored value is unreadable or names a Door
     /// this release doesn't know, or from a daemon that predates the declaration.
@@ -159,7 +156,10 @@ pub fn allocate_enrollment(
         .machines
         .iter()
         .chain(saved.iter().map(|a| &a.machine))
-        .any(|m| m.id != id && m.public_key == request.public_key)
+        .any(|m| {
+            m.id != id
+                && (m.public_key == request.public_key || m.waypost_key == request.waypost_key)
+        })
     {
         return Err(EnrollmentError::Conflict);
     }
@@ -205,6 +205,7 @@ pub fn allocate_enrollment(
         name: request.name.clone(),
         subnet,
         public_key: request.public_key,
+        waypost_key: request.waypost_key,
         public_ip: request.public_ip,
         advertised_endpoints: request.advertised_endpoints.clone(),
         runtime: request.runtime.clone(),
@@ -229,7 +230,7 @@ pub fn allocate_enrollment(
             if comparable != machine {
                 return Err(EnrollmentError::Conflict);
             }
-        } else if other.public_key == machine.public_key || other.subnet == subnet {
+        } else if other.subnet == subnet {
             return Err(EnrollmentError::Conflict);
         }
     }
@@ -266,6 +267,7 @@ mod tests {
             name: MachineName::parse("same-name").unwrap(),
             storage: crate::StorageChoice::None,
             public_key: WireGuardPublicKey([seed; 32]),
+            waypost_key: crate::WaypostPublicKey([seed.wrapping_add(10); 32]),
             public_ip: None,
             advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.1:51820".parse().unwrap())],
             runtime: Default::default(),
@@ -280,7 +282,6 @@ mod tests {
         let mut snapshot = EnrollmentSnapshot {
             network: "10.210.0.0/22".parse().unwrap(),
             machines: vec![],
-            target_versions: BTreeMap::new(),
             doors: None,
         };
         let first = allocate_enrollment(&request(1), &snapshot, &[]).unwrap();
@@ -309,17 +310,17 @@ mod tests {
         let snapshot = EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: vec![],
-            target_versions: BTreeMap::new(),
             doors: None,
         };
         let first = allocate_enrollment(&request(1), &snapshot, &[]).unwrap();
-        for change in 0..5 {
+        for change in 0..6 {
             let mut changed = request(1);
             match change {
                 0 => changed.public_key = WireGuardPublicKey([9; 32]),
                 1 => changed.name = MachineName::parse("other").unwrap(),
                 2 => changed.storage = crate::StorageChoice::Zfs,
                 3 => changed.initial_policy.accepts_builds = false,
+                4 => changed.waypost_key = crate::WaypostPublicKey([9; 32]),
                 _ => changed.assigned_subnet = Some("10.210.9.0/24".parse().unwrap()),
             }
             assert_eq!(
@@ -327,6 +328,12 @@ mod tests {
                 Err(EnrollmentError::Conflict)
             );
         }
+        let mut duplicate = request(2);
+        duplicate.waypost_key = first.machine.waypost_key;
+        assert_eq!(
+            allocate_enrollment(&duplicate, &snapshot, std::slice::from_ref(&first)),
+            Err(EnrollmentError::Conflict)
+        );
         let mut other_network = snapshot.clone();
         other_network.network = "10.211.0.0/16".parse().unwrap();
         assert_eq!(
@@ -337,6 +344,7 @@ mod tests {
         let mut collision = first.machine.clone();
         collision.id = request(2).machine_id;
         collision.public_key = request(2).public_key;
+        collision.waypost_key = request(2).waypost_key;
         claimed.machines.push(collision);
         assert_eq!(
             allocate_enrollment(&request(1), &claimed, &[first]),
@@ -349,7 +357,6 @@ mod tests {
         let snapshot = EnrollmentSnapshot {
             network: "10.210.0.0/24".parse().unwrap(),
             machines: vec![],
-            target_versions: BTreeMap::new(),
             doors: None,
         };
         let first = allocate_enrollment(&request(1), &snapshot, &[]).unwrap();
@@ -373,7 +380,6 @@ mod tests {
         let snapshot = EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: vec![],
-            target_versions: BTreeMap::new(),
             doors: None,
         };
         let first = allocate_enrollment(&request(1), &snapshot, &[]).unwrap();
@@ -399,7 +405,6 @@ mod tests {
             let mut wire = serde_json::Map::new();
             wire.insert("network".into(), "10.210.0.0/16".into());
             wire.insert("machines".into(), serde_json::json!([]));
-            wire.insert("target_versions".into(), serde_json::json!({}));
             if let Some(doors) = doors {
                 wire.insert("doors".into(), doors);
             }
@@ -428,7 +433,6 @@ mod tests {
         let closed = EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: vec![],
-            target_versions: BTreeMap::new(),
             doors: Some(crate::IngressDoors::closed()),
         };
         assert_eq!(

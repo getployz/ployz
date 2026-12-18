@@ -85,8 +85,8 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 
 ### OBS-10 Read a Server's daemon logs (`ployz server logs`)
 - **Surface:** CLI
-- **Reach:** `ployz server logs`, `ployz server logs docker corrosion -m machine-1 --tail 20`, `ployz server logs -f`; as Linus
-- **Proof:** prints the ployz daemon's lines by default, `docker` and `corrosion` on request, per server; `-f` streams; a member gets `Server access needs an admin. Ask an owner or admin of ada.`
+- **Reach:** `ployz server logs`, `ployz server logs docker -m machine-1 --tail 20`, `ployz server logs -f`; as Linus
+- **Proof:** prints the ployz daemon's lines by default, `docker` on request, per server; `-f` streams; a member gets `Server access needs an admin. Ask an owner or admin of ada.`
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon

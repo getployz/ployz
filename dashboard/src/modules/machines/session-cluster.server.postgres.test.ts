@@ -57,9 +57,9 @@ describe("a session's Cluster", () => {
           cluster: () => ({ verified: true, foreign: [] }),
           // Cloud reads the Servers' releases before a change; these list none, so none runs Ployz 0.3.
           runtime: { watch: async function* () { yield runtimeViewFixture({ machines: [] }); } },
-          backfillSealingKey: async (request: BackfillSealingKeyRequest) => {
+          backfillSealingKey: async () => {
             asked.push(entry.management);
-            return { result: "waiting", request };
+            return { result: "none_held" };
           },
         });
       },
@@ -70,7 +70,7 @@ describe("a session's Cluster", () => {
     return { asked, dialed, runtime };
   }
 
-  const request: BackfillSealingKeyRequest = { expected: pairingKey, generator: null };
+  const request: BackfillSealingKeyRequest = { expected: pairingKey };
   const pinned = { founder: founder.machineId as MachineId, throughFounder: false };
 
   it("hands the pairing's Sealing Key only through an entry in its own Cluster, past a Server that moved to another", async () => {
@@ -100,7 +100,7 @@ describe("a session's Cluster", () => {
     await saveRow(founder, false);
     const { asked, dialed, runtime } = fixture({ [founder.management]: pairingKey, [moved.management]: otherClusterKey });
     try {
-      await runtime.runPromise(backfillClusterSealingKey(organizationId, { expected: null, generator: null },
+      await runtime.runPromise(backfillClusterSealingKey(organizationId, { expected: null },
         { founder: founder.machineId as MachineId, throughFounder: true }));
       expect(dialed.map((options) => options.connections.map((connection) => connection.machine_id))).toEqual([[founder.machineId]]);
       expect(asked).toEqual([founder.management]);

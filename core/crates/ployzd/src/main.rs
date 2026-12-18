@@ -11,14 +11,14 @@ use std::{
 
 use clap::{Parser, Subcommand};
 use ployz_core::{
-    MachineLayout, MachineRelease, MachineUpgradeAttemptId, NETWORK_CONFLICT_EXIT_STATUS,
-    StoragePreparation, startup_refusal::StartupRefusal,
+    MachineId, MachineLayout, MachineRelease, MachineSubnet, MachineUpgradeAttemptId,
+    NETWORK_CONFLICT_EXIT_STATUS, StoragePreparation, startup_refusal::StartupRefusal,
 };
 use ployzd::{
     daemon::{ContainerMode, Daemon, DaemonConfig, Error},
     diag,
-    dns::{self, DnsExit},
     installer::{InstallMode, InstallRequest, Readiness},
+    machine::LocalMachineStore,
     management::{ManagementConfig, Relay},
     runtime_unit::UnitSupervision,
 };
@@ -39,8 +39,6 @@ struct Args {
     data_dir: PathBuf,
     #[arg(long, default_value_os_t = MachineLayout::production().socket())]
     socket: PathBuf,
-    #[arg(long = "dns-upstream", value_name = "ADDR")]
-    dns_upstreams: Vec<SocketAddr>,
     #[arg(long, hide = true)]
     machine_api_address: Option<SocketAddr>,
     /// UDP port of the management transport; tests pass 0 to avoid the fixed port.
@@ -62,20 +60,27 @@ struct Args {
 enum Command {
     /// Print the daemon version.
     Version,
+    /// Read-only preflight for the bootstrap and local First Key commands.
+    #[command(hide = true)]
+    CheckState,
     /// Bridge standard input/output to the local Machine API socket.
     #[command(hide = true)]
     DialStdio,
-    /// Serve Internal DNS from the spec the daemon publishes under its run directory.
-    #[command(hide = true)]
-    Dns {
-        /// Exit 0 without serving; tells an older daemon this release serves DNS itself.
-        #[arg(long, hide = true)]
-        probe: bool,
-    },
     /// Serve the Docker Volume plugin on its systemd socket.
     VolumePlugin,
     /// Sample metrics, settle container exits and ship crash reports.
     Observe,
+    /// Serve Internal DNS from the daemon's last publication. The daemon writes the unit.
+    #[command(hide = true)]
+    Dns {
+        #[arg(long)]
+        machine: MachineId,
+        #[arg(long)]
+        subnet: MachineSubnet,
+        /// Forward other names here instead of to `/etc/resolv.conf`'s nameservers.
+        #[arg(long)]
+        upstream: Vec<SocketAddr>,
+    },
     /// Execute one accepted Machine upgrade from its transient systemd service.
     #[command(hide = true)]
     UpgradeWorker {
@@ -201,9 +206,6 @@ impl InstallArgs {
 fn main() -> ExitCode {
     ployz_core::ensure_tls_provider();
     let args = Args::parse();
-    if args.command.is_none() {
-        StartupRefusal::beside(&args.socket).clear();
-    }
     let dial_stdio = matches!(args.command, Some(Command::DialStdio));
     let runtime = match runtime() {
         Ok(runtime) => runtime,
@@ -274,15 +276,38 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
         dial_stdio(&args.socket).await?;
         return Ok(ExitCode::SUCCESS);
     }
-    if matches!(args.command, Some(Command::Dns { probe: true })) {
+    let run_dir = MachineLayout::run_dir_of(&args.socket);
+    if let Some(Command::Dns {
+        machine,
+        subnet,
+        upstream,
+    }) = &args.command
+    {
+        let binding = ployzd::dns::Binding {
+            machine: *machine,
+            subnet: *subnet,
+        };
+        ployzd::dns::serve(&run_dir, binding, upstream).await?;
         return Ok(ExitCode::SUCCESS);
     }
-    let run_dir = MachineLayout::run_dir_of(&args.socket);
     if let Some(Command::UpgradeWorker { attempt }) = args.command {
         ployzd::installer::upgrade::run_worker(attempt, &args.data_dir, &run_dir)
             .await
             .map_err(io::Error::other)?;
         return Ok(ExitCode::SUCCESS);
+    }
+    let system_install = matches!(args.command, Some(Command::Install(_)))
+        && args.data_dir == MachineLayout::production().data_dir();
+    if !system_install {
+        let record = LocalMachineStore::check_data_dir(&args.data_dir)?;
+        match args.command {
+            Some(Command::CheckState) => {
+                println!("{}", record.is_some_and(|record| record.enrolled()));
+                return Ok(ExitCode::SUCCESS);
+            }
+            None => StartupRefusal::beside(&args.socket).clear(),
+            _ => {}
+        }
     }
     if let Some(Command::InstallUnits {
         bin_dir,
@@ -290,6 +315,10 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
         systemd_dir,
     }) = &args.command
     {
+        let standard = MachineLayout::production();
+        if args.data_dir != standard.data_dir() {
+            LocalMachineStore::check_data_dir(standard.data_dir())?;
+        }
         ployzd::installer::write_units(bin_dir, run_dir, systemd_dir).map_err(io::Error::other)?;
         if let Err(error) = ployzd::installer::update_cli(bin_dir).await {
             eprintln!(
@@ -361,20 +390,20 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
     }
     if matches!(args.command, Some(Command::VolumePlugin)) {
         let socket = ployzd_volplugin::listener(Path::new(ployzd::VOLUME_PLUGIN_SOCKET))?;
-        ployzd_volplugin::run(socket.listener, &args.data_dir, &run_dir).await?;
+        let data = args.data_dir.clone();
+        ployzd_volplugin::run(socket.listener, &args.data_dir, &run_dir, move |source| {
+            Box::pin(LocalMachineStore::volume_source_disconnect(
+                data.clone(),
+                source,
+            ))
+        })
+        .await?;
         drop(socket.claim);
         return Ok(ExitCode::SUCCESS);
-    }
-    if matches!(args.command, Some(Command::Dns { .. })) {
-        return Ok(match dns::serve(&run_dir).await? {
-            DnsExit::Abdicated => ExitCode::from(dns::ABDICATED),
-            DnsExit::Stopped | DnsExit::SpecChanged => ExitCode::SUCCESS,
-        });
     }
     let daemon = Daemon::start(DaemonConfig {
         data_dir: args.data_dir,
         socket: args.socket,
-        dns_upstreams: args.dns_upstreams,
         units: UnitSupervision::detect(),
         machine_api_address: args.machine_api_address,
         containerd_socket: args.containerd_socket,

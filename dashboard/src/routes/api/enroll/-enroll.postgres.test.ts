@@ -7,7 +7,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { PostHog, type PostHogService } from "#/modules/analytics/posthog.server";
 import { member } from "#/modules/organization/tables";
 import { PloyzLive } from "#/modules/runtime/ployz.server";
-import { hashEnrollmentToken } from "#/modules/machines/enrollment.server";
+import { enrollmentPublicKeys, hashEnrollmentToken } from "#/modules/machines/enrollment.server";
 import { machineEnrollmentToken } from "#/modules/machines/tables";
 import {
   handleMachineEnrollmentCallback,
@@ -21,11 +21,12 @@ const organizationId = "00000000-0000-4000-8000-000000000501";
 const token = "pmet_secret";
 const machineId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const identity = {
-  protocolVersion: 1 as const,
+  protocolVersion: 2 as const,
   machineId: "c".repeat(32),
   initialPolicy: { labels: {}, accepts_builds: true, accepts_services: true, accepts_ingress: true },
   name: "node-1",
-  publicKey: "XQhwYRG/2fpuX4+RlNuIsE5SfhGdsGpMVVvwu1y2Ak0=",
+  publicKey: Array.from({ length: 32 }, () => 1),
+  waypostKey: Array.from({ length: 32 }, () => 3),
   advertisedEndpoints: ["10.0.0.1:51820"],
   publicIp: "203.0.113.10",
   requestedStorage: "zfs" as const,
@@ -56,7 +57,7 @@ const issueToken = Effect.fn(function* (claimed?: { readonly joined: boolean }) 
     tokenHash: hashEnrollmentToken(token),
     expiresAt: new Date(Date.now() + 86_400_000),
     claimedMachineId: claimed ? claimant : null,
-    claimedPublicKey: claimed ? identity.publicKey : null,
+    claimedPublicKey: claimed ? enrollmentPublicKeys({ public_key: identity.publicKey, waypost_key: identity.waypostKey }) : null,
     claimedAt: claimed ? new Date() : null,
     joinedMachineId: claimed?.joined ? claimant : null,
   });
@@ -94,23 +95,28 @@ it.live("answers callback and report without the bearer header with the plain un
     }
   })));
 
-it.live("answers 426 to a join that doesn't speak protocol version 1", () =>
+it.live("answers 426 to a join that doesn't speak protocol version 2", () =>
   inCloud(Effect.gen(function* () {
-    for (const body of [{ name: identity.name, publicKey: identity.publicKey }, { ...identity, protocolVersion: 2 }]) {
+    yield* issueToken();
+    for (const body of [{ name: identity.name, publicKey: identity.publicKey }, { ...identity, protocolVersion: 1, extra: true }]) {
       const response = yield* handleMachineEnrollmentJoin(post("", body));
       expect(response.status).toBe(426);
       expect(yield* bodyOf(response)).toBe(JSON.stringify({
-        error: "Unsupported enrollment protocol version; Cloud accepts version 1.",
+        error: "Unsupported enrollment protocol version; Cloud accepts version 2.",
       }));
       expect(response.headers.get("Ployz-Error-Code")).toBeNull();
     }
+    const { drizzle } = yield* Database;
+    const [row] = yield* drizzle.select().from(machineEnrollmentToken);
+    expect(row?.claimedMachineId).toBeNull();
+    expect((yield* handleMachineEnrollmentJoin(post("", identity))).status).toBe(200);
   })));
 
 it.live("answers 422 to an identity that is incomplete, unselectable or has a malformed key", () =>
   inCloud(Effect.gen(function* () {
     const complete = { labels: { pool: "build" }, accepts_builds: true, accepts_services: false, accepts_ingress: false };
     const invalid: JsonValue[] = [
-      { protocolVersion: 1, name: identity.name, publicKey: identity.publicKey, advertisedEndpoints: identity.advertisedEndpoints },
+      { protocolVersion: 2, name: identity.name, publicKey: identity.publicKey, advertisedEndpoints: identity.advertisedEndpoints },
       { ...identity, initialPolicy: { labels: complete.labels, accepts_services: false, accepts_ingress: false } },
       { ...identity, initialPolicy: { ...complete, labels: { "rack/zone": "west" } } },
       { ...identity, initialPolicy: { ...complete, labels: { pool: "" } } },
@@ -149,7 +155,7 @@ it.live("answers a token claimed by another Machine as an unknown one", () =>
     const response = yield* handleMachineEnrollmentJoin(post("", {
       ...identity,
       machineId: "d".repeat(32),
-      publicKey: "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+      publicKey: Array.from({ length: 32 }, () => 2),
     }));
     expect(response.status).toBe(401);
     expect(response.headers.get("Ployz-Error-Code")).toBeNull();
@@ -230,6 +236,6 @@ it.live("takes a run's start while its token is pending, and refuses it once the
     yield* issueToken();
     expect((yield* handleMachineSetupReport(post("/report", { outcome: "started" }))).status).toBe(204);
     const { drizzle } = yield* Database;
-    yield* drizzle.update(machineEnrollmentToken).set({ joinedMachineId: claimant, claimedMachineId: claimant, claimedPublicKey: identity.publicKey, claimedAt: new Date() });
+    yield* drizzle.update(machineEnrollmentToken).set({ joinedMachineId: claimant, claimedMachineId: claimant, claimedPublicKey: enrollmentPublicKeys({ public_key: identity.publicKey, waypost_key: identity.waypostKey }), claimedAt: new Date() });
     expect((yield* handleMachineSetupReport(post("/report", { outcome: "started" }))).status).toBe(404);
   })));

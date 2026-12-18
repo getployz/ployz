@@ -35,14 +35,25 @@ def mirror_environment():
     return [] if not staged() else [f"PLOYZ_GITHUB_URL={override('PLOYZ_GITHUB_URL', REPOSITORY)}"]
 
 
+def release_line(version):
+    """The release line of a version, as MachineVersion::line() names it: v0, v0.4, v0.5 ... v1."""
+    match = re.match(r"(\d+)\.(\d+)\.", version)
+    if not match:
+        raise RuntimeError(f"Not a release version: {version!r}")
+    major, minor = int(match.group(1)), int(match.group(2))
+    if major == 0:
+        return f"v0.{minor}" if minor >= 4 else "v0"
+    return f"v{major}"
+
+
 def resolve(source, commands, core):
     """The exact release a daemon source names: stable, beta or a version."""
     if source in ["stable", "beta"]:
-        major = re.search(r'^version = "(\d+)\.', (core / "Cargo.toml").read_text(), re.M).group(1)
+        line = release_line(re.search(r'^version = "([^"]+)"', (core / "Cargo.toml").read_text(), re.M).group(1))
         version = commands(["curl", "-fsSL", "--max-time", "30",
-                            f"{override('PLOYZ_CHANNEL_URL', 'https://ployz.sh')}/v{major}/{source}"]).stdout.decode().strip().removeprefix("v")
-        if version.split(".", 1)[0] != major:
-            raise RuntimeError("The release channel returned a version on another major line")
+                            f"{override('PLOYZ_CHANNEL_URL', 'https://ployz.sh')}/{line}/{source}"]).stdout.decode().strip().removeprefix("v")
+        if release_line(version) != line:
+            raise RuntimeError(f"The release channel returned a version off the {line} line")
         if source == "stable" and "-" in version:
             raise RuntimeError("The stable channel returned a prerelease")
     else:
@@ -52,14 +63,11 @@ def resolve(source, commands, core):
     return version
 
 
-# Each published archive and the executables taken from it.
-ARCHIVES = {"ployzd": ["ployzd", "ployz-uninstall"], "ployz": ["ployz"]}
+MANIFEST = Path(__file__).resolve().parents[2] / "crates/ployz-core/release-archives.txt"
 ARCHES = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 
 
-def archive_name(name):
-    """The daemon's archive for the Machines, which run Linux on this host's arch, or x86_64 as Boat does when this
-    host isn't Linux; the CLI's for this host."""
+def release_archive(name, version):
     linux = platform.system() == "Linux"
     if name == "ployzd":
         system, arch = "linux", platform.machine() if linux else "x86_64"
@@ -67,7 +75,15 @@ def archive_name(name):
         system, arch = {"Linux": "linux", "Darwin": "macos"}.get(platform.system()), platform.machine()
     if not system or arch not in ARCHES:
         raise RuntimeError(f"No published {name} archive for {platform.system()} {platform.machine()}")
-    return f"{name}_{system}_{ARCHES[arch]}.tar.gz"
+    for line in MANIFEST.read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        product, os_name, machine, archive, members = line.split()
+        if (product, os_name, machine) == (name, system, ARCHES[arch]):
+            if name == "ployzd" and release_line(version) in ["v0", "v0.4"]:
+                archive = f"ployzd_linux_{machine}.tar.gz"
+            return archive, members.split(",")
+    raise RuntimeError(f"No published {name} archive for {system} {arch}")
 
 
 def acquire(version, commands, artifacts, name="ployzd"):
@@ -84,7 +100,8 @@ def acquire(version, commands, artifacts, name="ployzd"):
             temporary.replace(checksums)
         expected = {line.split()[1]: line.split()[0] for line in checksums.read_text().splitlines()}
         hashes = {}
-        archive = cache / archive_name(name)
+        filename, members = release_archive(name, version)
+        archive = cache / filename
         checksum = expected.get(archive.name)
         if not checksum or not re.fullmatch(r"[0-9a-fA-F]{64}", checksum):
             raise RuntimeError(f"Missing release checksum for {archive.name}")
@@ -95,7 +112,7 @@ def acquire(version, commands, artifacts, name="ployzd"):
                 raise RuntimeError(f"Release checksum mismatch: {archive.name}")
             temporary.replace(archive)
         with tarfile.open(archive) as bundle:
-            for member in ARCHIVES[name]:
+            for member in members:
                 entry = next((entry for entry in bundle.getmembers()
                               if entry.isfile() and Path(entry.name).name == member), None)
                 if entry is None:

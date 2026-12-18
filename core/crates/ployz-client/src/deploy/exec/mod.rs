@@ -5,11 +5,11 @@ use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     AnonymousVolumes, ContainerDetails, ContainerId, ContainerKind, ContainerLocator,
     ContainerUpdateOperation, ContainerWant, CopyRotation, CreationKey, DependencyHealthFailure,
-    DeployEvent, DeployWarning, DeploymentLogId, DockerVolumeName, Drain, ExecutionError,
-    ExposedPort, FailedOperation, HealthFailure, HealthVerdict, ImagePulled, InPlaceChange,
-    MachineAction, MachineId, Namespace, OperationPhase, PortPublication, PullPolicy,
-    QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec, RpcError, RpcErrorCode,
-    SealedLogin, ServiceId, ServiceName, ServiceOutcome, SlotKey, StopOptions, TransportProtocol,
+    DeployEvent, DeployWarning, DeploymentLogId, Drain, ExecutionError, ExposedPort,
+    FailedOperation, HealthFailure, HealthVerdict, ImagePulled, InPlaceChange, MachineAction,
+    MachineId, Namespace, OperationPhase, PortPublication, PullPolicy, QualifiedService,
+    RemoveContainerPurpose, ResolvedServiceSpec, RpcError, RpcErrorCode, SealedLogin, ServiceId,
+    ServiceName, ServiceOutcome, SlotKey, StopOptions, TransportProtocol,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc::UnboundedSender;
@@ -347,16 +347,10 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                 continue;
             };
             let to = shared.report.machine_name(&replacement.machine_id);
-            let old_volumes = shared
-                .plan
-                .facts
-                .copy_volumes
-                .get(&replacement.old_container_id)
-                .map_or(&[][..], Vec::as_slice);
             match Box::pin(hand_over::catch_up(
                 &client,
                 &progress,
-                (replacement, hand_over, old_volumes),
+                (replacement, hand_over),
                 &to,
                 cancellation,
             ))
@@ -1319,13 +1313,6 @@ impl<'a> Shared<'a> {
         }
     }
 
-    fn volume_name<'name>(&'name self, docker: &'name DockerVolumeName) -> &'name str {
-        self.plan.facts.volume_names.get(docker).map_or_else(
-            || Namespace::declared_volume_name(docker).unwrap_or(docker.as_str()),
-            String::as_str,
-        )
-    }
-
     fn caught_up(&self, index: usize) -> Option<hand_over::CaughtUp> {
         self.caught_up
             .lock()
@@ -1438,10 +1425,6 @@ impl<'a> PlanFacts<'a> {
     /// dropping large packets still acks.
     fn gaps(&self) -> &'a BTreeSet<MachineId> {
         &self.facts.acks_unwritten
-    }
-
-    fn ingress_proxies(&self) -> &'a [MachineId] {
-        &self.facts.ingress_proxies
     }
 
     fn service(&self, name: &ServiceName) -> QualifiedService {
@@ -1809,31 +1792,6 @@ async fn stop<C: MachineOperations>(
             .map(|_| ()),
     )
     .map_err(|error| machine_error(MachineAction::StopContainer, error))
-}
-
-async fn stop_slot<C: MachineOperations>(
-    client: &C,
-    machine_id: &MachineId,
-    slot: &SlotKey,
-    run: &DeploymentLogId,
-) -> Result<(), RpcError> {
-    ignore_not_found(
-        client
-            .ensure_container(
-                machine_id,
-                ContainerWant::Stopped {
-                    container: ContainerLocator::Key(slot.clone()),
-                    drain: Drain::NONE,
-                    stop: StopOptions {
-                        signal: None,
-                        grace_period_seconds: None,
-                    },
-                    run: Some(run.clone()),
-                },
-            )
-            .await
-            .map(|_| ()),
-    )
 }
 
 /// Remove a Container by its id, keeping its anonymous Volumes: an old hook, or a new

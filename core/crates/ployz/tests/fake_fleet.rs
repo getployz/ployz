@@ -13,15 +13,17 @@ use std::{
 };
 
 use ployz::{
+    cluster::Routes,
     connect::{Client, SystemConnector, connect_selected_with},
     context::{Connection, ConnectionSource, SelectedConnections},
     sdk::{self, ContainerLogInput, SealedNames},
 };
 use ployz_core::{
     Asked, ContainerLocator, ContainerRefusalReason, ContainerWant, CopyRotation, DeploymentLogId,
-    Drain, EnsureContainerRequest, EnsuredContainer, MachineName, MachineRelease, MachineTarget,
-    MachineUpgradeAttemptId, MachineVersion, QualifiedService, ReadLiveRoutesRequest,
-    RequestMachineUpgradeRequest, RouteQuestion, Routed, RunRotation, RunTarget, StopOptions, op,
+    Drain, EnsureContainerRequest, EnsuredContainer, InspectRequest, MachineName, MachineRelease,
+    MachineTarget, MachineUpgradeAttemptId, MachineVersion, QualifiedService,
+    ReadLiveRoutesRequest, RequestMachineUpgradeRequest, RouteQuestion, Routed, RpcError,
+    RpcErrorCode, RunRotation, RunTarget, StopOptions, op,
 };
 use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, LedgerEntry, Scenario, container_id};
 use serde_json::{Value, json};
@@ -55,7 +57,15 @@ async fn session(fleet: &FakeFleet, machine: &str) -> Result<sdk::Session, sdk::
     .await
 }
 
+/// A client entering at `machine` and holding a route to every Server's own socket by its
+/// exact ID, as a CLI holds one per Server.
 async fn client(fleet: &FakeFleet, machine: &str) -> Client {
+    let routes = fleet
+        .sockets()
+        .unwrap()
+        .into_iter()
+        .map(|(id, socket)| Connection::unix(socket).unwrap().with_machine_id(id))
+        .collect();
     connect_selected_with(
         SelectedConnections {
             source: ConnectionSource::Direct,
@@ -65,6 +75,12 @@ async fn client(fleet: &FakeFleet, machine: &str) -> Client {
     )
     .await
     .unwrap()
+    .with_routes(Routes::chosen(routes, false))
+}
+
+/// The target a call to `machine` goes out with: its exact ID, never its name.
+fn to(machine: &str) -> MachineTarget {
+    MachineTarget::from(&fleet_id(machine))
 }
 
 fn stop(container: &str) -> EnsureContainerRequest {
@@ -111,6 +127,20 @@ async fn online_machines_confirm_their_contract_and_offline_ones_have_no_socket(
         panic!("an offline Machine has no socket to answer on");
     };
     assert!(offline.unanswered, "{offline}");
+    // A client entering at web-1 calls web-3 over web-3's own route, finds no socket, and
+    // does not hand the call to web-1: nothing is recorded anywhere.
+    let mut entry = client(&fleet, "web-1").await;
+    let connected = fleet.ledger().unwrap();
+    let unreached = entry
+        .call::<op::Inspect>(InspectRequest::default(), Call::target_read(&to("web-3")))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        RpcError::from(unreached).code,
+        RpcErrorCode::Unavailable,
+        "an offline Server is unavailable"
+    );
+    assert_eq!(fleet.ledger().unwrap(), connected);
 
     fleet.online(&name("web-3")).unwrap();
     let about = session(&fleet, "web-3")
@@ -133,7 +163,7 @@ async fn a_dropped_stop_reply_is_retried_and_both_attempts_are_in_the_ledger() {
     client
         .call::<op::EnsureContainer>(
             stop("app-production-web-1"),
-            Call::converging().to(&MachineTarget::parse("web-1").unwrap()),
+            Call::converging().to(&to("web-1")),
         )
         .await
         .unwrap();
@@ -173,15 +203,17 @@ async fn a_disconnect_after_a_web_2_stop_leaves_web_2_offline() {
     })));
     let socket = fleet.socket(&name("web-2")).unwrap();
     let mut client = client(&fleet, "web-1").await;
+    let before = fleet.ledger().unwrap().len();
 
-    let result = client
+    let error = client
         .call::<op::EnsureContainer>(
             stop("app-production-web-2"),
-            Call::converging().to(&MachineTarget::parse("web-2").unwrap()),
+            Call::converging().to(&to("web-2")),
         )
-        .await;
+        .await
+        .unwrap_err();
 
-    assert!(result.is_err());
+    assert_eq!(RpcError::from(error).code, RpcErrorCode::Unavailable);
     assert!(!fleet.is_online(&name("web-2")).unwrap());
     assert!(!socket.exists());
     assert!(
@@ -189,13 +221,15 @@ async fn a_disconnect_after_a_web_2_stop_leaves_web_2_offline() {
             .is_running(&name("web-2"), "app-production-web-2")
             .unwrap()
     );
-    let stops = fleet
-        .ledger()
-        .unwrap()
-        .into_iter()
-        .filter(|entry| entry.command == "ensure_container:stopped")
-        .count();
-    assert_eq!(stops, 1, "retries to an offline Machine are not recorded");
+    // web-2's own route is dialled and confirmed, then carries the stop. Its resends find
+    // no socket and are not recorded, and none falls back to the entry web-1.
+    assert_eq!(
+        commands(&fleet.ledger().unwrap()[before..]),
+        [
+            ("web-2".to_owned(), "describe_contract".to_owned()),
+            ("web-2".to_owned(), "ensure_container:stopped".to_owned()),
+        ]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -317,8 +351,8 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
         .unwrap();
     let sockets = tempfile::tempdir().unwrap();
     let fleet = FakeFleet::start(file, Scenario::default(), sockets.path(), None).unwrap();
-    let mut client = client(&fleet, "web-1").await;
-    let on_web_1 = Some(MachineTarget::parse("web-1").unwrap());
+    let mut client = client(&fleet, "web-2").await;
+    let on_web_1 = Some(to("web-1"));
     let copy = container_id("app-production-web-1");
     let sibling = container_id("app-production-web-2");
     let routes = async |client: &mut Client| {
@@ -366,13 +400,14 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
 
     let read = routes(&mut client).await;
     assert!(read.complete);
-    assert_eq!(read.down, BTreeSet::from([fleet_id("web-3")]));
     assert_eq!(
         read.routes,
         BTreeMap::from([
             (fleet_id("web-1"), routed(&[copy, sibling])),
             (fleet_id("web-2"), routed(&[copy, sibling])),
-        ])
+            (fleet_id("web-3"), None),
+        ]),
+        "an offline Machine stays listed, unanswered"
     );
 
     let refused = ensure(&mut client, stop("app-production-web-1").want).await;
@@ -398,11 +433,14 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
     )
     .await;
     let read = routes(&mut client).await;
-    assert!(
-        read.routes
-            .values()
-            .all(|answer| *answer == routed(&[sibling])),
-        "{read:?}"
+    assert_eq!(
+        read.routes,
+        BTreeMap::from([
+            (fleet_id("web-1"), routed(&[sibling])),
+            (fleet_id("web-2"), routed(&[sibling])),
+            (fleet_id("web-3"), None),
+        ]),
+        "every live route dropped the held copy"
     );
     ensure(&mut client, stop("app-production-web-1").want).await;
     assert!(
@@ -449,6 +487,15 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
         read.routes.get(&fleet_id("web-2")),
         Some(&routed(&[copy, sibling]))
     );
+    // The client entered at web-2, yet every change reached web-1, the Copy's owner.
+    let owners = fleet
+        .ledger()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.command.starts_with("ensure_container:"))
+        .map(|entry| entry.machine.to_string())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(owners, BTreeSet::from(["web-1".to_owned()]));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -542,7 +589,7 @@ async fn runtime_changes_send_the_snapshot_then_only_the_rows_a_change_touched()
         .await
         .call::<op::EnsureContainer>(
             stop("app-production-web-1"),
-            Call::converging().to(&MachineTarget::parse("web-1").unwrap()),
+            Call::converging().to(&to("web-1")),
         )
         .await
         .unwrap();
@@ -604,13 +651,13 @@ async fn set_ingress_doors_runs_the_holder_and_caddy_once() {
     use ployz_core::{DoorChange, IngressDoors, ServiceId, SetIngressDoorsRequest};
 
     let (fleet, _sockets) = start(Scenario::default());
-    let mut client = client(&fleet, "web-1").await;
+    let mut client = client(&fleet, "web-2").await;
     let request = || SetIngressDoorsRequest {
         doors: IngressDoors::public(),
         proxy_service: ServiceId::parse("a".repeat(32)).unwrap(),
         sealed_token: None,
     };
-    let target = MachineTarget::parse("web-1").unwrap();
+    let target = to("web-1");
 
     let first = client
         .call::<op::SetIngressDoors>(request(), Call::converging().to(&target))
@@ -638,21 +685,25 @@ async fn set_ingress_doors_runs_the_holder_and_caddy_once() {
             .unwrap()
     );
     assert!(fleet.is_running(&name("web-1"), "web-1-ingress").unwrap());
+    let doors = fleet
+        .ledger()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.command == "set_ingress_doors")
+        .map(|entry| entry.machine.to_string())
+        .collect::<Vec<_>>();
     assert_eq!(
-        fleet
-            .ledger()
-            .unwrap()
-            .iter()
-            .filter(|entry| entry.command == "set_ingress_doors")
-            .count(),
-        2
+        doors,
+        ["web-1", "web-1"],
+        "both went to web-1, not the entry"
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_machine_target_that_does_not_parse_is_an_invalid_argument_before_any_call() {
+async fn a_machine_target_that_does_not_parse_or_route_is_refused_before_any_call() {
     let (fleet, _sockets) = start(Scenario::default());
     let session = session(&fleet, "web-1").await.unwrap();
+    let mut client = client(&fleet, "web-1").await;
     let connected = commands(&fleet.ledger().unwrap());
     let why = MachineTarget::parse("").unwrap_err().to_string();
     let refused = |error: ployz_core::RpcError| {
@@ -675,7 +726,12 @@ async fn a_machine_target_that_does_not_parse_is_an_invalid_argument_before_any_
     );
     refused(session.start_ingress("").await.unwrap_err());
     refused(session.stop_ingress("").await.unwrap_err());
-    refused(session.inspect_container("", "abc").await.unwrap_err());
+    refused(
+        session
+            .inspect_container("", container_id("app-staging-web-1").as_str())
+            .await
+            .unwrap_err(),
+    );
     refused(
         session
             .copy_container_image("", "abc", "web-1")
@@ -688,9 +744,27 @@ async fn a_machine_target_that_does_not_parse_is_an_invalid_argument_before_any_
             .await
             .unwrap_err(),
     );
+    // A name parses but no route is held by it: only an exact ID reaches a Server.
+    let named = client
+        .call::<op::EnsureContainer>(
+            stop("app-production-web-2"),
+            Call::converging().to(&MachineTarget::parse("web-2").unwrap()),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(RpcError::from(named).code, RpcErrorCode::Unavailable);
     assert_eq!(
         commands(&fleet.ledger().unwrap()),
         connected,
         "no Machine was called after connecting"
+    );
+
+    // This session holds no route to web-2. It looks web-2's ID up on its entry, then
+    // refuses rather than ask web-1 to carry the call.
+    let unrouted = session.inspect_machine("web-2").await.unwrap_err();
+    assert_eq!(unrouted.code, RpcErrorCode::Unavailable, "{unrouted:?}");
+    assert_eq!(
+        commands(&fleet.ledger().unwrap()[connected.len()..]),
+        [("web-1".to_owned(), "list_machines".to_owned())]
     );
 }

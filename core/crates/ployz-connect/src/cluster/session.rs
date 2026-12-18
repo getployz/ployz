@@ -25,7 +25,7 @@ use crate::{
     context::{Connection, ConnectionSource},
     transport::{
         CONNECT_CONFIRM_TIMEOUT, ConnectError, Connector, ExpectedCluster, TransportError,
-        apply_timeout, target_request,
+        apply_timeout,
     },
 };
 
@@ -171,6 +171,12 @@ impl Session {
         self.entry.current()
     }
 
+    pub(super) fn last_entry_is(&self, target: &MachineTarget) -> bool {
+        self.entry
+            .last()
+            .is_some_and(|id| id.as_str() == target.as_str())
+    }
+
     /// Record that a dial confirmed the channel reaches `machine`, as a test's connection does.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn confirm_at(&mut self, machine: MachineId) {
@@ -219,6 +225,10 @@ impl Session {
     /// What ends this client, for a stream it opened to check as it reads.
     pub(super) fn refusal(&self) -> Refusal {
         self.refused.clone()
+    }
+
+    pub(super) fn shares_channel(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.channel, &other.channel)
     }
 
     /// The channel the latest dial opened.
@@ -302,7 +312,7 @@ impl Session {
         &self,
         path: &'static str,
         payload: OpaquePayload,
-        target: Option<&MachineTarget>,
+        error_target: Option<&MachineTarget>,
     ) -> Result<RpcResponse, ConnectError> {
         let mut grpc = self.grpc().await?;
         let progress = ployz_core::streams_progress(path);
@@ -311,7 +321,7 @@ impl Session {
         } else {
             payload
         };
-        let request = self.traced(target_request(payload, target));
+        let request = self.traced(tonic::Request::new(payload));
         let codec = ProstCodec::<OpaquePayload, OpaquePayload>::default();
         let response = if progress {
             let opened = grpc.server_streaming(request, PathAndQuery::from_static(path), codec);
@@ -319,13 +329,13 @@ impl Session {
                 opened
                     .await
                     .map(tonic::Response::into_inner)
-                    .map_err(|status| status_error(status, path, target))
+                    .map_err(|status| status_error(status, path, error_target))
             })
             .await?
         } else {
             grpc.unary(request, PathAndQuery::from_static(path), codec)
                 .await
-                .map_err(|status| status_error(status, path, target))?
+                .map_err(|status| status_error(status, path, error_target))?
                 .into_inner()
                 .decode_response()?
         };
@@ -344,6 +354,24 @@ impl Session {
             .await?
             .decode::<T>()
             .map_err(ConnectError::Codec)
+    }
+
+    pub(super) async fn reconnect(
+        &mut self,
+        target: Option<&MachineTarget>,
+    ) -> Result<(), ConnectError> {
+        let Some(target) = target else {
+            return self.redial().await;
+        };
+        let expected = self
+            .entry
+            .last()
+            .filter(|id| id.as_str() == target.as_str())
+            .ok_or(ConnectError::EntryNotReady)?;
+        self.entry.lose();
+        self.redial_shared().await?;
+        self.entry.confirm(Some(expected));
+        Ok(())
     }
 
     /// Replace the channel, and the entry it confirmed, with a freshly confirmed one. An

@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const os = require("node:os");
 const path = require("node:path");
+const fleetConnections = require("./fleet-connections");
 const expectRpcError = require("./expect-rpc-error");
 
 const addon = process.env.PLOYZ_SDK_ADDON;
@@ -52,7 +53,7 @@ async function expectRpc(fn, code) {
 }
 
 (async () => {
-  const client = await sdk.connect({ connections: connectionsFor(machineId) });
+  const client = await sdk.connect({ connections: fleetConnections(socketDirectory, machineId) });
   for (const invalid of ["", "private\ncommand", "private\rcommand", "private capability", "private\0capability", "x".repeat(16 * 1024)]) {
     await assert.rejects(sdk.connect({ connections: [{ management: invalid }] }),
       error => error instanceof sdk.RpcError && error.code === "invalid_argument" && !error.message.includes("private"));

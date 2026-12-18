@@ -11,7 +11,7 @@ use ployz_core::{
     ListTrashRequest, MachineId, MachineLayout, ProvisionedVolumeMaximumBytes, Replace,
     RestoreTrashRequest, RpcErrorCode, SealingPublicKey, ServiceObservation, TrashEmptied,
     TrashEntry, TrashId, TrashList, TrashPlace, TrashRestore, TrashRestored, TrashRestoredInto,
-    UnreadableTrash, op,
+    UnreadableTrash, VolumeBirth, op,
 };
 use ployz_store::{NamespacesQuery, OwnedNamespace};
 use serde::Deserialize;
@@ -310,19 +310,38 @@ fn restore_into(
     )
     .map_err(Error::command)?;
     let entry_name = entry.name.to_string();
+    let (made_at, nonce) = (
+        Timestamp::now(),
+        BirthNonce::from_bytes(*uuid::Uuid::new_v4().as_bytes()),
+    );
     let staged = store.write(&ployz_store::RestoreTrash {
         id: ployz_store::VolumeId::parse(store::mint())?,
         environment,
-        name: into_name,
+        name: into_name.clone(),
         trash_id: id,
         machine: server.id,
         source_name: entry_name.clone(),
         bound,
         at,
-        made_at: Timestamp::now(),
-        nonce: BirthNonce::from_bytes(*uuid::Uuid::new_v4().as_bytes()),
+        made_at,
+        nonce,
     })?;
     let signed_approval = (|| -> Result<String, Error> {
+        if staged.birth
+            != (VolumeBirth {
+                namespace: staged.namespace.clone(),
+                name: into_name.to_string(),
+                made_at,
+                nonce,
+                adopts: None,
+                first_on: Some(server.id),
+                restored: true,
+            })
+        {
+            return Err(Error::conflict(format!(
+                "The Store staged {into_name} as another Volume than this computer asked for, so this CLI won't sign it."
+            )));
+        }
         let approval = TrashIntoApproval::drafted(&TrashIntoTerms {
             cluster,
             machine: server.id,

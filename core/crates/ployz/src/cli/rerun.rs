@@ -17,7 +17,7 @@ use ployz_core::config::FileMode;
 use ployz_core::{
     ClusterName, ConfigFileName, ConfigName, DomainPrefix, Hint, IngressHost, MachineId,
     MachineLabelKey, MachineRelease, Namespace, ProvisionedVolumeMaximumBytes, RetryCommand,
-    ServiceName, StorageChoice, StoragePreparation, TrashId,
+    SealingPublicKey, ServiceName, StorageChoice, StoragePreparation, TrashId,
 };
 use ployz_store::{
     BranchName, EnvironmentName, ProjectName, RegionName, RepositoryName, ReviewVersion,
@@ -586,7 +586,7 @@ fn image(typed: &str) -> Option<Shown> {
 }
 
 /// The parsers clap types a value with, each with the parse that shows one again.
-fn typed_parsers() -> [(TypeId, Parse); 13] {
+fn typed_parsers() -> [(TypeId, Parse); 14] {
     [
         (TypeId::of::<u16>(), parsed::<u16>),
         (TypeId::of::<u32>(), parsed::<u32>),
@@ -596,6 +596,7 @@ fn typed_parsers() -> [(TypeId, Parse); 13] {
         (TypeId::of::<PathBuf>(), path),
         (TypeId::of::<ipnet::Ipv4Net>(), parsed::<ipnet::Ipv4Net>),
         (TypeId::of::<MachineRelease>(), parsed::<MachineRelease>),
+        (TypeId::of::<SealingPublicKey>(), named::<SealingPublicKey>),
         // A Trash entry's ID, as `ployz volume trash ls` lists it.
         (TypeId::of::<TrashId>(), parsed::<TrashId>),
         (TypeId::of::<StorageChoice>(), parsed::<StorageChoice>),

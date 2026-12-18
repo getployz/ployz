@@ -1,86 +1,113 @@
+//! The daemon's side of Internal DNS: the `ployz-dns.service` unit and the
+//! publications it serves.
+
 use std::{
+    collections::BTreeSet,
     io,
-    net::SocketAddr,
-    path::{Path, PathBuf},
-    process::Stdio,
-    sync::Arc,
+    net::{SocketAddr, SocketAddrV4},
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
-use tokio::{process::Command, sync::watch};
+use ployz_core::{ClusterName, ContainerObservation, MachineId, reach::ReachPass};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    ABDICATED,
-    spec::{DnsSpec, SpecFile},
+    forward::served_at,
+    publication::{Binding, Publication, PublicationFile, Sources, Table},
 };
 use crate::{
     machine::LocalMachineRecord,
     runtime_unit::{
-        ConvergeError, ServingUnit, UNIT_DIR, UnitSupervision,
-        process_identity::{InstalledExe, identity_of},
-        restart_needed,
+        ConvergeError, ServingUnit, UNIT_DIR, UnitSupervision, process_identity::InstalledExe,
     },
     units::Unit,
 };
 
-const PROBE_BOUND: Duration = Duration::from_secs(2);
+const EVIDENCE_BOUND: Duration = Duration::from_millis(500);
 const STOP_BOUND: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct DnsService {
     inner: Arc<Inner>,
+    #[cfg(test)]
+    pub(super) loopback: Option<SocketAddrV4>,
+}
+
+pub(crate) enum Publish {
+    Proceed,
+    WaitingForOwner,
 }
 
 struct Inner {
     supervision: UnitSupervision,
-    data_dir: PathBuf,
-    run_dir: PathBuf,
+    socket: std::path::PathBuf,
     upstreams: Vec<SocketAddr>,
-    spec_file: SpecFile,
-    unit: ServingUnit,
+    exe: InstalledExe,
+    file: PublicationFile,
+    /// The helper's own copy of what it last admitted, which it alone writes.
+    kept: PublicationFile,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    binding: Option<Binding>,
+    highest_generation: u64,
+    published: Option<Publication>,
+    previous: Option<Sources>,
 }
 
 impl DnsService {
-    /// Converge the DNS process onto `record` once; idempotent.
+    /// Converge the helper onto `record` once; idempotent. A publication left by
+    /// an earlier daemon for this installation keeps serving until the next
+    /// [`DnsService::publish`]; one for another installation is removed. A
+    /// Machine without assignments, disputed or removed, withdraws every answer.
     ///
     /// # Errors
     ///
     /// Returns an error when the daemon's own binary cannot be identified or the
-    /// spec or unit cannot be written.
+    /// publication or unit cannot be written.
     pub async fn start(
         supervision: UnitSupervision,
-        data_dir: &Path,
         run_dir: &Path,
         socket: &Path,
         upstreams: Vec<SocketAddr>,
         record: &LocalMachineRecord,
     ) -> io::Result<Self> {
-        let own_exe = InstalledExe::current()?;
-        let service = Self {
+        let service = Self::new(supervision, run_dir, socket, upstreams)?;
+        service.follow(record).await?;
+        Ok(service)
+    }
+
+    pub(super) fn new(
+        supervision: UnitSupervision,
+        run_dir: &Path,
+        socket: &Path,
+        upstreams: Vec<SocketAddr>,
+    ) -> io::Result<Self> {
+        Ok(Self {
             inner: Arc::new(Inner {
                 supervision,
-                data_dir: data_dir.to_path_buf(),
-                run_dir: run_dir.to_path_buf(),
+                socket: socket.to_path_buf(),
                 upstreams,
-                spec_file: SpecFile::in_run_dir(run_dir),
-                unit: ServingUnit::new(
-                    Path::new(UNIT_DIR),
-                    Unit::Dns,
-                    unit_text(own_exe.path(), socket),
-                    own_exe,
-                ),
+                exe: InstalledExe::current()?,
+                file: PublicationFile::in_run_dir(run_dir),
+                kept: PublicationFile::kept_in(run_dir),
+                state: Mutex::new(State::default()),
             }),
-        };
-        service.converge(service.spec_of(record).as_ref()).await?;
-        Ok(service)
+            #[cfg(test)]
+            loopback: None,
+        })
     }
 
     /// Follow the record until shutdown.
     ///
     /// # Errors
     ///
-    /// Returns an error when a spec or unit write fails.
+    /// Returns an error when a publication or unit write fails.
     pub async fn run(
         &self,
         mut records: watch::Receiver<Arc<LocalMachineRecord>>,
@@ -96,72 +123,226 @@ impl DnsService {
                 () = shutdown.cancelled() => return Ok(()),
             }
             let record = records.borrow_and_update().clone();
-            self.converge(self.spec_of(&record).as_ref()).await?;
+            self.follow(&record).await?;
         }
     }
 
-    /// Stop-time work, bounded so it fits the daemon's stop budget. A reset
-    /// removes the process; a downgrade onto a binary that cannot serve DNS
-    /// retires it so that binary can bind port 53. Never fails.
+    /// Stop-time work, bounded to fit the daemon's stop budget. A plain stop leaves
+    /// the helper serving its last publication; a reset removes both. Never fails.
     pub async fn stopping(&self, resetting: bool) {
-        let retire = async {
-            if resetting || self.downgrade_pending().await {
-                self.converge(None).await
-            } else {
-                Ok(())
-            }
-        };
-        match tokio::time::timeout(STOP_BOUND, retire).await {
+        if !resetting {
+            return;
+        }
+        match tokio::time::timeout(STOP_BOUND, self.converge(None)).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => eprintln!("Internal DNS did not retire: {error}"),
             Err(error) => eprintln!("Internal DNS did not retire within {STOP_BOUND:?}: {error}"),
         }
     }
 
-    fn spec_of(&self, record: &LocalMachineRecord) -> Option<DnsSpec> {
-        DnsSpec::of(
-            record,
-            &self.inner.upstreams,
-            &self.inner.data_dir,
-            &self.inner.run_dir,
-        )
-    }
-
-    async fn downgrade_pending(&self) -> bool {
-        let own = self.inner.unit.exe();
-        let installed = identity_of(own.path()).ok();
-        restart_needed(installed, own.identity())
-            && Successor::at(own.path()).probe().await == Probe::CannotServe
-    }
-
-    async fn converge(&self, spec: Option<&DnsSpec>) -> io::Result<()> {
-        match spec {
-            Some(spec) => {
-                self.inner.spec_file.publish(Some(spec))?;
-                if self.inner.supervision == UnitSupervision::Systemd {
-                    match self.inner.unit.converge().await {
-                        Ok(()) => {}
-                        Err(ConvergeError::Install(error)) => return Err(error),
-                        // The spec is published, and the next record or daemon start
-                        // tries the unit again; refusing here would stop the daemon.
-                        Err(refused @ ConvergeError::Refused { .. }) => {
-                            tracing::warn!(error = %refused, "Internal DNS did not start");
-                        }
-                    }
-                }
+    /// A known withdrawal or changed binding takes precedence over waiting for an owner.
+    pub(crate) fn publish(
+        &self,
+        record: &LocalMachineRecord,
+        observations: &[ContainerObservation],
+        pass: &ReachPass,
+        cluster: Option<ClusterName>,
+        pending: &BTreeSet<MachineId>,
+    ) -> io::Result<Publish> {
+        let Some(binding) = Binding::of(record) else {
+            return Ok(Publish::Proceed);
+        };
+        let table = if record.assignments().is_empty() {
+            Table::default()
+        } else {
+            let sources = Sources::of(record, pass)?;
+            if self
+                .state()
+                .previous
+                .as_ref()
+                .is_some_and(|prior| prior.waiting(&sources, pending))
+            {
+                return Ok(Publish::WaitingForOwner);
             }
-            None => {
-                if self.inner.supervision == UnitSupervision::Systemd {
-                    self.inner.unit.retire().await?;
+            Table {
+                sources: Some(sources),
+                ..Table::of(observations, pass, cluster)
+            }
+        };
+        self.publish_table(binding, table)?;
+        Ok(Publish::Proceed)
+    }
+
+    pub(super) fn publish_table(&self, binding: Binding, table: Table) -> io::Result<()> {
+        let mut state = self.state();
+        if state.binding != Some(binding) {
+            return Err(io::Error::other(format!(
+                "Internal DNS is not converged onto Machine {} on {}",
+                binding.machine, binding.subnet
+            )));
+        }
+        if let Some(published) = &state.published
+            && published.table == table
+        {
+            return Ok(());
+        }
+        // A failed write may still have landed, so its generation is never reused.
+        let generation = state.highest_generation + 1;
+        state.highest_generation = generation;
+        let publication = Publication {
+            binding,
+            generation,
+            table,
+        };
+        self.inner.file.write(&publication)?;
+        state.previous = None;
+        state.published = Some(publication);
+        Ok(())
+    }
+
+    /// Whether the helper answers from the last publication, read from its own
+    /// listener. False before the first publication and while it is unreachable.
+    pub async fn confirmed(&self) -> bool {
+        let Some((listen, expected)) = ({
+            let state = self.state();
+            state.published.as_ref().map(|published| {
+                (
+                    self.listen(published.binding),
+                    (published.binding, published.generation),
+                )
+            })
+        }) else {
+            return false;
+        };
+        served_at(listen.into(), EVIDENCE_BOUND).await == Some(expected)
+    }
+
+    pub(super) fn listen(&self, binding: Binding) -> SocketAddrV4 {
+        #[cfg(test)]
+        if let Some(address) = self.loopback {
+            return address;
+        }
+        binding.listen()
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Converge onto `record`, withdrawing every answer, a kept generation
+    /// included, once it shows the Machine lost its assignments.
+    pub(super) async fn follow(&self, record: &LocalMachineRecord) -> io::Result<()> {
+        let binding = Binding::of(record);
+        self.converge(binding).await?;
+        match binding {
+            Some(binding) if record.assignments().is_empty() => {
+                self.publish_table(binding, Table::default())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) async fn converge(&self, binding: Option<Binding>) -> io::Result<()> {
+        let Some(binding) = binding else {
+            if self.inner.supervision == UnitSupervision::Systemd {
+                self.unit(None)?.retire().await?;
+            }
+            self.inner.file.remove()?;
+            self.inner.kept.remove()?;
+            *self.state() = State::default();
+            return Ok(());
+        };
+        self.inner.kept.prepare_dir()?;
+        if self.state().binding != Some(binding) {
+            let (highest_generation, previous) = self.floor(binding).await?;
+            *self.state() = State {
+                binding: Some(binding),
+                highest_generation,
+                published: None,
+                previous,
+            };
+        }
+        if self.inner.supervision == UnitSupervision::Systemd {
+            match self.unit(Some(binding))?.converge().await {
+                Ok(()) => {}
+                Err(ConvergeError::Install(error)) => return Err(error),
+                // The next record or daemon start tries the unit again; refusing
+                // here would stop the daemon.
+                Err(refused @ ConvergeError::Refused { .. }) => {
+                    tracing::warn!(error = %refused, "Internal DNS did not start");
                 }
-                self.inner.spec_file.publish(None)?;
             }
         }
         Ok(())
     }
+
+    /// The highest generation already published, kept or served for `binding`, so
+    /// the next one is never refused as older. Another installation's file goes.
+    async fn floor(&self, binding: Binding) -> io::Result<(u64, Option<Sources>)> {
+        let written = match self.inner.file.read() {
+            Ok(Some(publication)) if publication.binding == binding => publication.generation,
+            Ok(Some(_)) => {
+                self.inner.file.remove()?;
+                0
+            }
+            Ok(None) => 0,
+            Err(error) => {
+                eprintln!("Internal DNS replaces an unreadable publication: {error}");
+                0
+            }
+        };
+        let (kept, previous) = match self.inner.kept.read() {
+            Ok(Some(kept)) if kept.binding == binding => (kept.generation, kept.table.sources),
+            Ok(_) => (0, None),
+            Err(error) => {
+                eprintln!("Internal DNS ignores the helper's unreadable answers: {error}");
+                (0, None)
+            }
+        };
+        let served = match served_at(self.listen(binding).into(), EVIDENCE_BOUND).await {
+            Some((served_binding, generation)) if served_binding == binding => generation,
+            _ => 0,
+        };
+        let floor = written.max(kept).max(served);
+        Ok((floor, previous.filter(|_| kept == floor)))
+    }
+
+    fn unit(&self, binding: Option<Binding>) -> io::Result<ServingUnit> {
+        let own = &self.inner.exe;
+        let mut exe = InstalledExe::at(own.path().to_path_buf())?;
+        if let Some(identity) = own.identity() {
+            exe.adopt(identity);
+        }
+        let text = binding.map_or_else(String::new, |binding| {
+            unit_text(
+                own.path(),
+                &self.inner.socket,
+                self.inner.kept.dir(),
+                binding,
+                &self.inner.upstreams,
+            )
+        });
+        Ok(ServingUnit::new(Path::new(UNIT_DIR), Unit::Dns, text, exe))
+    }
 }
 
-fn unit_text(exe: &Path, socket: &Path) -> String {
+/// `FileDescriptorStoreMax` holds the helper's port 53 pair across restarts; a
+/// stop, reset included, flushes it. systemd 255 aborts when a reload lowers it
+/// under a running unit (systemd/systemd#35288).
+fn unit_text(
+    exe: &Path,
+    socket: &Path,
+    kept: &Path,
+    binding: Binding,
+    upstreams: &[SocketAddr],
+) -> String {
+    let upstreams: String = upstreams
+        .iter()
+        .map(|upstream| format!(" --upstream {upstream}"))
+        .collect();
     format!(
         "# Written by ployzd. Removed by reset, uninstall, and reboot.
 [Unit]
@@ -170,16 +351,14 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=notify
-ExecStart={exe} --socket {socket} dns
-EnvironmentFile=-/etc/default/ployz
+ExecStart={exe} --socket {socket} dns --machine {machine} --subnet {subnet}{upstreams}
 Restart=always
 RestartSec=1
-RestartPreventExitStatus={abdicated}
-SuccessExitStatus={abdicated}
 FileDescriptorStoreMax=4
 TimeoutStopSec=10
 NoNewPrivileges=true
 ProtectSystem=strict
+ReadWritePaths={kept}
 ProtectHome=true
 PrivateTmp=true
 ProtectControlGroups=true
@@ -190,217 +369,8 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_DAC_OVERRIDE
 ",
         exe = exe.display(),
         socket = socket.display(),
-        abdicated = ABDICATED,
+        kept = kept.display(),
+        machine = binding.machine,
+        subnet = binding.subnet,
     )
-}
-
-pub(crate) struct Successor {
-    exe: PathBuf,
-}
-
-impl Successor {
-    pub(crate) fn at(exe: &Path) -> Self {
-        Self {
-            exe: exe.to_path_buf(),
-        }
-    }
-
-    pub(crate) async fn probe(&self) -> Probe {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "PROBE_BOUND, and kill_on_drop ends a probe past it"
-        )]
-        let probe = Command::new(&self.exe)
-            .args(["dns", "--probe"])
-            .env_remove("NOTIFY_SOCKET")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .status();
-        match tokio::time::timeout(PROBE_BOUND, probe).await {
-            Ok(Ok(status)) if status.success() => Probe::Serves,
-            Ok(Ok(_)) => Probe::CannotServe,
-            Ok(Err(_)) | Err(_) => Probe::Unknown,
-        }
-    }
-}
-
-/// What `dns --probe` said about the binary now installed. Only `CannotServe`
-/// retires the running process; `Unknown` leaves it in place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Probe {
-    Serves,
-    CannotServe,
-    Unknown,
-}
-
-#[cfg(test)]
-mod tests {
-    #![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
-
-    use std::{env, fs};
-
-    use super::*;
-    use crate::dns::tests::write_script;
-
-    fn script(dir: &Path, body: &str) -> PathBuf {
-        let path = dir.join("ployzd");
-        write_script(&path, body);
-        path
-    }
-
-    /// Pinned from `main`: an installed Machine's unit is rewritten only when this text changes.
-    #[test]
-    fn unit_text_keeps_its_exact_bytes() {
-        assert_eq!(
-            unit_text(
-                Path::new("/usr/local/bin/ployzd"),
-                Path::new("/run/ployz/ployz.sock"),
-            ),
-            "\
-# Written by ployzd. Removed by reset, uninstall, and reboot.
-[Unit]
-Description=Ployz internal DNS
-StartLimitIntervalSec=0
-
-[Service]
-Type=notify
-ExecStart=/usr/local/bin/ployzd --socket /run/ployz/ployz.sock dns
-EnvironmentFile=-/etc/default/ployz
-Restart=always
-RestartSec=1
-RestartPreventExitStatus=78
-SuccessExitStatus=78
-FileDescriptorStoreMax=4
-TimeoutStopSec=10
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-ProtectControlGroups=true
-ProtectKernelTunables=true
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-RestrictNamespaces=true
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_DAC_OVERRIDE
-"
-        );
-    }
-
-    const RETIRE_CASE: &str = "PLOYZ_DNS_RETIRE_CASE";
-    const RETIRE_ROOT: &str = "PLOYZ_DNS_RETIRE_ROOT";
-
-    /// Models the unit's stop as a job: `stop --no-block` returns while the
-    /// unit is still stopping. A blocking `stop` returns once it stopped, or
-    /// fails when `stop-fails` exists, as one that outlives its bound does. A
-    /// `daemon-reload` that finds the unit file gone before the unit stopped
-    /// marks `pid1-aborted`, as systemd 255 does (systemd/systemd#35288).
-    const RETIRE_SYSTEMCTL: &str = r#"root="$PLOYZ_DNS_RETIRE_ROOT"
-echo "$*" >> "$root/systemctl.log"
-case "$1" in
-  stop)
-    if [ "$2" = --no-block ]; then exit 0; fi
-    if [ -f "$root/stop-fails" ]; then exit 1; fi
-    : > "$root/stopped" ;;
-  daemon-reload)
-    if [ ! -f "$root/ployz-dns.service" ] && [ ! -f "$root/stopped" ]; then : > "$root/pid1-aborted"; fi ;;
-esac"#;
-
-    /// Reset and downgrade retire Internal DNS while its process holds
-    /// listeners in the unit's fd store.
-    #[test]
-    fn retire_reloads_systemd_only_after_the_unit_stopped() {
-        if let Ok(case) = env::var(RETIRE_CASE) {
-            let root = PathBuf::from(env::var_os(RETIRE_ROOT).unwrap());
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap()
-                .block_on(
-                    ServingUnit::new(
-                        &root,
-                        Unit::Dns,
-                        String::new(),
-                        InstalledExe::current().unwrap(),
-                    )
-                    .retire(),
-                )
-                .unwrap();
-            fs::write(root.join("child-completed"), case).unwrap();
-            return;
-        }
-
-        for case in ["stops", "stop-fails"] {
-            let root = tempfile::tempdir().unwrap();
-            let root = root.path();
-            fs::create_dir_all(root.join("commands")).unwrap();
-            write_script(&root.join("commands/systemctl"), RETIRE_SYSTEMCTL);
-            fs::write(root.join(Unit::Dns.name()), "[Service]\n").unwrap();
-            if case == "stop-fails" {
-                fs::write(root.join("stop-fails"), "").unwrap();
-            }
-            let output = std::process::Command::new(env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "dns::service::tests::retire_reloads_systemd_only_after_the_unit_stopped",
-                    "--nocapture",
-                ])
-                .env("PATH", root.join("commands"))
-                .env(RETIRE_CASE, case)
-                .env(RETIRE_ROOT, root)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{case}: child failed:\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert_eq!(
-                fs::read_to_string(root.join("child-completed")).unwrap(),
-                case
-            );
-            assert!(
-                !root.join("pid1-aborted").exists(),
-                "{case}: reloaded while the unit was still stopping"
-            );
-            let log = fs::read_to_string(root.join("systemctl.log")).unwrap();
-            let unit_kept = root.join(Unit::Dns.name()).exists();
-            match case {
-                "stops" => {
-                    assert_eq!(log, "stop ployz-dns.service\ndaemon-reload\n");
-                    assert!(!unit_kept, "the stopped unit's file is removed");
-                }
-                _ => {
-                    assert_eq!(log, "stop ployz-dns.service\n");
-                    assert!(
-                        unit_kept,
-                        "a unit that may still be stopping keeps its file"
-                    );
-                }
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn successor_success_serves() {
-        let dir = tempfile::tempdir().unwrap();
-        let exe = script(
-            dir.path(),
-            "[ \"$1\" = dns ] && [ \"$2\" = --probe ] && exit 0; exit 1",
-        );
-        assert_eq!(Successor::at(&exe).probe().await, Probe::Serves);
-    }
-
-    #[tokio::test]
-    async fn successor_missing_or_hung_is_unknown() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(
-            Successor::at(&dir.path().join("missing")).probe().await,
-            Probe::Unknown
-        );
-        let exe = script(dir.path(), "sleep 30");
-        let started = std::time::Instant::now();
-        assert_eq!(Successor::at(&exe).probe().await, Probe::Unknown);
-        assert!(started.elapsed() < PROBE_BOUND + Duration::from_secs(1));
-    }
 }

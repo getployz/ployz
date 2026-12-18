@@ -31,7 +31,10 @@ async fn a_new_endpoint_reaches_every_other_server_when_the_target_is_off_the_me
     std::fs::write(
         &config,
         format!(
-            "contexts:\n  lab:\n    connections:\n      - tcp: {one_address}\n      - tcp: {two_address}\n      - tcp: {three_address}\n"
+            "contexts:\n  lab:\n    connections:\n      - tcp: {one_address}\n        machine_id: {}\n      - tcp: {two_address}\n        machine_id: {}\n      - tcp: {three_address}\n        machine_id: {}\n",
+            machine_id('a'),
+            machine_id('b'),
+            machine_id('c'),
         ),
     )
     .unwrap();
@@ -68,7 +71,7 @@ async fn a_new_endpoint_reaches_every_other_server_when_the_target_is_off_the_me
         "two, three now dial one at 203.0.113.9:51820."
     );
     assert!(
-        stderr.contains("one didn't answer, so its record may or may not have changed."),
+        stderr.contains("Ployz sent nothing to Server one, so its record is unchanged."),
         "{stderr}"
     );
     assert!(
@@ -117,13 +120,9 @@ async fn a_target_that_does_not_answer_is_named_with_an_unknown_outcome() {
     if let Some(one) = two.machines.first_mut() {
         one.machine.public_ip = Some("203.0.113.5".parse().unwrap());
     }
-    let (address, _two) = serve_discovery(two).await;
+    let fleet = serve_fleet(two).await;
     let config = std::env::temp_dir().join(format!("ployz-endpoint-{}.yaml", MachineId::random()));
-    std::fs::write(
-        &config,
-        format!("contexts:\n  lab:\n    connections:\n      - tcp: {address}\n"),
-    )
-    .unwrap();
+    fleet.write_config(&config);
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
         .arg("--why=test")
         .env_remove("PLOYZ_KEY")
@@ -151,7 +150,11 @@ async fn a_target_that_does_not_answer_is_named_with_an_unknown_outcome() {
         )),
         "{result}"
     );
-    assert_eq!(result.pointer("/error/code"), Some(&json!("unavailable")));
+    assert_eq!(
+        result.pointer("/error/code"),
+        Some(&json!("unavailable")),
+        "{result}"
+    );
     assert_eq!(
         result.pointer("/error/details/retry"),
         Some(&json!(format!(
@@ -167,13 +170,9 @@ async fn a_target_that_refuses_says_nothing_changed() {
     let mut refusing = entry('b');
     refusing.update_unavailable = false;
     refusing.update_refusal = Some(RpcError::unavailable("Cluster store is not available"));
-    let (address, _two) = serve_discovery(refusing).await;
+    let fleet = serve_fleet(refusing).await;
     let config = std::env::temp_dir().join(format!("ployz-endpoint-{}.yaml", MachineId::random()));
-    std::fs::write(
-        &config,
-        format!("contexts:\n  lab:\n    connections:\n      - tcp: {address}\n"),
-    )
-    .unwrap();
+    fleet.write_config(&config);
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
         .arg("--why=test")
         .env_remove("PLOYZ_KEY")
@@ -221,22 +220,15 @@ async fn an_older_entry_still_updates_the_target_it_could_not_seed() {
     let mut older = entry('b');
     older.update_unavailable = false;
     older.select_unimplemented = true;
-    let (address, _older) = serve_discovery(older).await;
+    let fleet = serve_fleet(older).await;
     let config = std::env::temp_dir().join(format!("ployz-endpoint-{}.yaml", MachineId::random()));
+    fleet.write_config(&config);
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
         .arg("--why=test")
         .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .args(["--ployz-config", config.to_str().unwrap()])
-        .args([
-            "server",
-            "set",
-            "one",
-            "--wg-endpoint",
-            "203.0.113.9:51820",
-            "--connect",
-            &format!("tcp://{address}"),
-        ])
+        .args(["server", "set", "one", "--wg-endpoint", "203.0.113.9:51820"])
         .output()
         .await
         .unwrap();
@@ -255,26 +247,18 @@ async fn clearing_a_public_ip_says_none_is_looked_up() {
     let mut older = entry('b');
     older.update_unavailable = false;
     older.select_unimplemented = true;
-    let (address, _older) = serve_discovery(older).await;
+    let fleet = serve_fleet(older).await;
     let config = std::env::temp_dir().join(format!("ployz-endpoint-{}.yaml", MachineId::random()));
+    fleet.write_config(&config);
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
         .arg("--why=test")
         .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .args(["--ployz-config", config.to_str().unwrap()])
-        .args([
-            "server",
-            "set",
-            "one",
-            "--public-ip",
-            "",
-            "--connect",
-            &format!("tcp://{address}"),
-        ])
+        .args(["server", "set", "one", "--public-ip", ""])
         .output()
         .await
         .unwrap();
-    let _ = std::fs::remove_file(&config);
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
@@ -286,15 +270,7 @@ async fn clearing_a_public_ip_says_none_is_looked_up() {
         .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .args(["--ployz-config", config.to_str().unwrap(), "--json"])
-        .args([
-            "server",
-            "set",
-            "one",
-            "--public-ip",
-            "none",
-            "--connect",
-            &format!("tcp://{address}"),
-        ])
+        .args(["server", "set", "one", "--public-ip", "none"])
         .output()
         .await
         .unwrap();

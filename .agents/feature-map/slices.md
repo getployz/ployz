@@ -12,7 +12,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 | [S4](#s4) | Deploy pipeline from the CLI | 21 |
 | [S5](#s5) | Builds on Servers | 13 |
 | [S6](#s6) | Ingress, certificates and private networking | 28 |
-| [S7](#s7) | Volumes on one Cluster: storage, Trash, writers, upgrade | 18 |
+| [S7](#s7) | Volumes on one Cluster: storage, Trash, writers, upgrade | 17 |
 | [S8](#s8) | Server lifecycle without Cloud: keys, devices, drain, remove, forget, mesh | 24 |
 | [S9](#s9) | Install paths on bare hosts | 19 |
 | [C1](#c1) | Sign-in, account, Organizations, members and tokens | 28 |
@@ -24,7 +24,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 | [C7](#c7) | Deploys, approvals and history through Cloud | 28 |
 | [C8](#c8) | Enrollment and joins through Cloud | 27 |
 | [C9](#c9) | Server management, upgrades and removal through Cloud | 25 |
-| [C10](#c10) | Volume runs: resize, Move, mirror, restore, leftovers | 22 |
+| [C10](#c10) | Volumes through Cloud: resize, Move, mirror | 15 |
 | [C11](#c11) | Domains, web traffic and Cluster naming through Cloud | 16 |
 | [C12](#c12) | Logs, metrics, analytics and the Collector | 26 |
 | [C13](#c13) | Self-hosted Cloud packaging | 5 |
@@ -193,7 +193,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 
 ## S7
 
-**Volumes on one Cluster: storage, Trash, writers, upgrade.** Setup: `verify-cluster up --daemon checkout --machines 3` (Standalone). Drive: verify-server; verify-volume-marks, verify-pool-ownership.
+**Volumes on one Cluster: storage, Trash, writers, upgrade.** Setup: `verify-cluster up --daemon checkout --machines 3` (Standalone). Drive: verify-server; verify-pool-ownership.
 
 - [VOL-02](volumes.md#vol-02-add-a-volume-from-the-cli) Add a Volume from the CLI
 - [VOL-04](volumes.md#vol-04-list-an-environments-volumes-and-what-the-next-deploy-does) List an Environment's Volumes and what the next deploy does
@@ -207,7 +207,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [VOL-18](volumes.md#vol-18-get-deleted-data-back-from-the-trash) Get deleted data back from the trash
 - [VOL-19](volumes.md#vol-19-empty-a-servers-trash) Empty a Server's trash
 - [VOL-22](volumes.md#vol-22-a-deploy-wont-start-a-service-whose-volume-has-no-writer) A deploy won't start a Service whose Volume has no writer
-- [VOL-23](volumes.md#vol-23-restore-a-volumes-writer-without-ployz-cloud) Restore a Volume's writer without Ployz Cloud
 - [VOL-42](volumes.md#vol-42-a-server-opens-a-volumes-data-only-for-the-service-approved-for-it) A Server opens a Volume's data only for the Service approved for it
 - [VOL-43](volumes.md#vol-43-a-new-volume-stays-on-the-server-its-first-deploy-chose) A new Volume stays on the Server its first deploy chose
 - [VOL-45](volumes.md#vol-45-list-and-prune-the-anonymous-volumes-a-server-kept) List and prune the anonymous volumes a Server kept
@@ -240,7 +239,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [SRV-69](servers.md#srv-69-servers-reach-each-other-over-the-wireguard-mesh-and-commands-name-a-missing-handshake) Servers reach each other over the WireGuard mesh, and commands name a missing handshake
 - [SRV-71](servers.md#srv-71-ployz-puts-its-firewall-rules-back-within-a-minute) Ployz puts its firewall rules back within a minute
 - [SRV-72](servers.md#srv-72-a-joining-server-runs-global-catch-up) A joining server runs Global catch-up
-- [SRV-73](servers.md#srv-73-a-server-whose-cluster-store-was-lost-refills-it) A server whose cluster store was lost refills it
 - [SRV-75](servers.md#srv-75-a-server-restored-from-a-disk-snapshot-picks-its-services-back-up) A server restored from a disk snapshot picks its services back up
 
 ## S9
@@ -523,35 +521,27 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [SRV-64](servers.md#srv-64-get-and-rotate-the-recovery-code) Get and rotate the recovery code
 - [SRV-65](servers.md#srv-65-recover-the-sealing-key-on-a-server-that-needs-recovery) Recover the Sealing Key on a server that needs recovery
 - [SRV-66](servers.md#srv-66-a-stopped-or-powered-off-server-shows-offline) A stopped or powered-off server shows Offline
-- [VOL-44](volumes.md#vol-44-volume-move-refuses-a-volume-its-one-service-writes) Volume move refuses a Volume its one Service writes
 - [VOL-46](volumes.md#vol-46-remove-a-namespace-no-environment-owns) Remove a Namespace no Environment owns
 
 ## C10
 
-**Volume runs: resize, Move, mirror, restore, leftovers.** Setup: `verify-cluster up --cloud --machines 3 --daemon checkout` with `probe` on a Postgres Service. Drive: verify-server; verify-volume-runs, verify-drain-copy, verify-volume-marks.
+**Volumes through Cloud: resize, Move, mirror.** Setup: `verify-cluster up --cloud --machines 3 --daemon checkout` with `probe` on a Postgres Service. Drive: verify-server; verify-drain-copy.
 
 - [VOL-08](volumes.md#vol-08-grow-a-deployed-volume-while-its-service-runs) Grow a deployed Volume while its Service runs
 - [VOL-09](volumes.md#vol-09-shrink-a-deployed-volume) Shrink a deployed Volume
 - [VOL-20](volumes.md#vol-20-when-a-volumes-server-goes-down-its-services-wait-and-the-mirror-can-take-over) When a Volume's Server goes down, its Services wait and the mirror can take over
 - [VOL-21](volumes.md#vol-21-copies-shows-where-a-volumes-data-lives) Copies shows where a Volume's data lives
-- [VOL-24](volumes.md#vol-24-restore-a-volumes-writer-through-ployz-cloud) Restore a Volume's writer through Ployz Cloud
 - [VOL-25](volumes.md#vol-25-restoring-a-point-into-a-new-volume-is-turned-off) Restoring a point into a new Volume is turned off
 - [VOL-26](volumes.md#vol-26-move-a-volume-and-its-service-to-another-server) Move a Volume and its Service to another Server
 - [VOL-27](volumes.md#vol-27-a-move-is-refused-before-anything-stops-when-the-destination-cant-start-the-service) A Move is refused before anything stops when the destination can't start the Service
-- [VOL-28](volumes.md#vol-28-a-failed-or-stuck-run-is-released) A failed or stuck run is released
-- [VOL-29](volumes.md#vol-29-a-volume-takes-one-run-at-a-time-and-a-deploy-takes-a-move-over) A Volume takes one run at a time, and a deploy takes a Move over
-- [VOL-30](volumes.md#vol-30-list-and-read-a-volumes-runs) List and read a Volume's runs
 - [VOL-31](volumes.md#vol-31-add-a-mirror-in-the-dashboard) Add a mirror in the dashboard
 - [VOL-32](volumes.md#vol-32-mirror-a-volume-from-the-cli) Mirror a Volume from the CLI
 - [VOL-33](volumes.md#vol-33-refresh-a-mirror-by-hand-or-every-15-minutes) Refresh a mirror, by hand or every 15 minutes
-- [VOL-34](volumes.md#vol-34-copy-a-mirror-again-in-full) Copy a mirror again in full
 - [VOL-35](volumes.md#vol-35-remove-a-mirror-in-the-dashboard) Remove a mirror in the dashboard
 - [VOL-36](volumes.md#vol-36-delete-a-mirror-or-old-copy-from-the-cli) Delete a mirror or old copy from the CLI
 - [VOL-38](volumes.md#vol-38-delete-an-old-copy-from-the-dashboard) Delete an old copy from the dashboard
 - [VOL-39](volumes.md#vol-39-servers-keep-a-copy-that-may-hold-writes-no-other-server-has) Servers keep a copy that may hold writes no other Server has
-- [VOL-40](volumes.md#vol-40-list-the-copies-deleted-volumes-left-behind) List the copies deleted Volumes left behind
-- [VOL-41](volumes.md#vol-41-delete-a-leftover-copy-in-two-steps) Delete a leftover copy in two steps
-- [VOL-47](volumes.md#vol-47-a-members-volume-runs-dont-wait-for-an-owner) A member's Volume runs don't wait for an owner
+- [VOL-47](volumes.md#vol-47-a-members-volume-changes-dont-wait-for-an-owner) A member's Volume changes don't wait for an owner
 
 ## C11
 

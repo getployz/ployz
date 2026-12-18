@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use ployz_core::{DeviceKey, Hint, authority::SignerKey, op};
+use ployz_core::{DeviceKey, Hint, MachineId, authority::SignerKey, op};
 
 use crate::cluster::Call;
 use crate::connect::Client;
@@ -92,27 +92,44 @@ impl JoinEntry {
     }
 }
 
-/// Sign the join waiting for `expected`, narrowed to what the joiner's pin installs, so the
-/// summary shows what the Server will trust.
+/// Read the approval's route without verifying its signatures.
+///
+/// # Errors
+/// Refuses a malformed body or a route that names anything other than one Server.
+pub fn admitting_machine(
+    approval: &ployz_core::authority::Signed<ployz_core::authority::JoinApproval>,
+) -> Result<MachineId, Error> {
+    let body = approval.open().map_err(Error::command)?;
+    let [admitting] = body.admitting_machines.as_slice() else {
+        return Err(Error::conflict(
+            "The join approval must name one admitting Server.",
+        ));
+    };
+    Ok(*admitting)
+}
+
+/// Sign the join waiting for `expected` and return the Server that took the approval.
+/// The summary covers the trust that the joiner's pin installs.
 pub async fn sign_waiting_join(
     client: &mut Client,
     config: &Path,
     expected: &ployz_core::RegisterRequest,
     entry: JoinEntry,
-) -> Result<bool, Error> {
+) -> Result<Option<MachineId>, Error> {
     let Some(signing) = DeviceSigning::load(&key::path(config))? else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(approval) = signed_waiting_join(client, &signing, expected, &entry).await? else {
-        return Ok(false);
+        return Ok(None);
     };
+    let admitting = admitting_machine(&approval)?;
     client
         .call::<op::ApproveJoin>(
             ployz_core::ApproveJoinRequest { approval },
             Call::converging(),
         )
         .await?;
-    Ok(true)
+    Ok(Some(admitting))
 }
 
 pub async fn signed_waiting_join(

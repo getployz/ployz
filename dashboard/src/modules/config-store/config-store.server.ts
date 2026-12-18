@@ -34,7 +34,6 @@ import { countOrganizationMachines } from "#/modules/runtime/connections.server"
 import { runsPloyz03 } from "#/modules/runtime/daemon-compat";
 import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
-import { writeAdmitted } from "#/modules/volume-placement/volume-placement.server";
 import { type EnvironmentResourceIds, pruneDiscardedCanvasGroups } from "#/modules/canvas/canvas-groups.server";
 import type { StoreAnswer, StoreWriteResult, StoreCall, StoreRead, StoreResult, ViewAnswer } from "./store.contract";
 import { environmentKey } from "./environment-ref";
@@ -290,8 +289,7 @@ const afterWrite = Effect.fn("ConfigStore.afterWrite")(function* (
 
 /**
  * One Store read or write by user `userId` (null: Cloud itself) as `organizationId`: the answer, or the Store's refusal verbatim. It first
- * gathers the trusted evidence the call needs (`gatherTrusted`), and a Deploy meets the Volume copies it takes
- * (`writeAdmitted`) before the Store sees it; `gate` is what a human approved and which Deploys ask, which only a CLI
+ * gathers the trusted evidence the call needs (`gatherTrusted`); `gate` is what a human approved and which Deploys ask, which only a CLI
  * or agent write in an Organization that asks before destructive actions carries. Anything else (the Store failing to open, a broken
  * binding) is a defect.
  */
@@ -349,8 +347,7 @@ export const callStore = <C extends StoreCall>(
           Effect.catchCause(() => Effect.succeed<EnvironmentResourceIds | null>(null)),
         )
       : null;
-    const written = yield* writeAdmitted(organizationId, call.command, (command) =>
-      storeTry(() => store.write(organizationId, command, trusted, principal)));
+    const written = yield* storeTry(() => store.write(organizationId, call.command, trusted, principal));
     // The write committed: nothing after it may answer as its refusal. What failed is logged; sweeps redo it.
     yield* afterWrite(organizationId, call.command, written, beforeDiscard).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Cloud's follow-up to a committed Store write failed.", cause)),
@@ -370,6 +367,11 @@ export const callStore = <C extends StoreCall>(
     })),
   );
 }).pipe(Effect.withSpan("ConfigStore.call"));
+
+/** A Store call by `by` (null: Cloud itself), with the permissions and Environment its access carries. */
+export const callStoreBy = <C extends StoreCall>(organizationId: string, by: Access | null, call: C) => by === null
+  ? callStore(organizationId, null, call)
+  : callStore(organizationId, by.userId, call, { approval: "not_required", permissions: by.permissions, environment: by.environment });
 
 /**
  * The dashboard's way into the Store: one read or write as `actor`, in the Organization named by `organizationSlug`

@@ -16,7 +16,7 @@ export function byAuthor(groups: readonly ChangeGroup[], staged: readonly Staged
   const byPath = new Map(staged.flatMap((row) => row.path === undefined ? [] : [[row.path, row] as const]));
   const authors = new Map<string, { by: StagedBy | null; at: number | null; groups: ChangeGroup[]; discardPaths: string[] }>();
   const add = (row: Staged | undefined, group: ChangeGroup, paths: string[]) => {
-    const by = group.owner === "store" ? row?.by ?? null : null;
+    const by = row?.by ?? null;
     const key = keyOf(by);
     const author = authors.get(key) ?? { by, at: null, groups: [], discardPaths: [] };
     author.at = row === undefined || by === null ? author.at : Math.max(author.at ?? 0, row.at);
@@ -32,7 +32,7 @@ export function byAuthor(groups: readonly ChangeGroup[], staged: readonly Staged
     const split = new Map<string, { row: Staged | undefined; rows: ChangeGroup["rows"] }>();
     for (const line of group.rows) {
       const row = byPath.get(line.path);
-      const key = keyOf(group.owner === "store" ? row?.by ?? null : null);
+      const key = keyOf(row?.by ?? null);
       const part = split.get(key) ?? { row, rows: [] };
       if (row !== undefined && (part.row === undefined || row.at > part.row.at)) part.row = row;
       part.rows.push(line);

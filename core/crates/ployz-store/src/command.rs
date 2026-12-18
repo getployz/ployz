@@ -31,10 +31,9 @@ pub use crate::settings::edit::{
 };
 pub use crate::typed_address::Instead;
 pub use crate::volume::{
-    CreateVolume, DEFAULT_MOVE_DOWNTIME_SECS, FailoverRecorded, Mount, RecordFailover,
-    RecordRestore, RecordStartAnyway, RecordTrashRestore, Remounted, RemoveVolume, RenameVolume,
-    RestoreBackup, RestoreStaged, RestoreTrash, RestoreVolume, SetVolumeSharedWrites,
-    SetVolumeStorage, StageMove, StartAnywayRecorded, VolumeStaged, VolumeSummary,
+    CreateVolume, DEFAULT_MOVE_DOWNTIME_SECS, Mount, RecordRestore, RecordTrashRestore,
+    RemoveVolume, RenameVolume, RestoreBackup, RestoreStaged, RestoreTrash, RestoreVolume,
+    SetVolumeSharedWrites, SetVolumeStorage, StageMove, VolumeStaged, VolumeSummary,
 };
 
 use crate::error;
@@ -155,8 +154,6 @@ in_environment!(
     RestoreTrash,
     RecordRestore,
     RecordTrashRestore,
-    RecordFailover,
-    RecordStartAnyway,
     CreateConfig,
     PutConfigFile,
     RemoveConfigFile,
@@ -436,20 +433,6 @@ commands! {
         converges
         agent none "A restore is recorded by the client that sent its approval."
         => crate::volume::record_trash_restore(tx, who, c);
-    /// Record a failover once its target took the Service and landed its Volumes, so a
-    /// Deploy starts the Service there.
-    RecordFailover(RecordFailover) -> FailedOver(FailoverRecorded)
-        needs ChangesStage
-        converges
-        agent none "A failover is recorded by the client that sent its confirmation."
-        => crate::volume::failover::record_failover(tx, who, c, trusted);
-    /// Record a Start anyway once the Server that handed a Service on took it back on its
-    /// own Volumes, so a Deploy starts the Service there again.
-    RecordStartAnyway(RecordStartAnyway) -> StartedAnyway(StartAnywayRecorded)
-        needs ChangesStage
-        converges
-        agent none "A Start anyway is recorded by the client that sent its confirmation."
-        => crate::volume::failover::record_start_anyway(tx, who, c, trusted);
     /// Change a draft Volume's storage; a deployed Managed Volume resizes through
     /// `ployz volume set --size` instead.
     SetVolumeStorage(SetVolumeStorage) -> Volume(VolumeStaged)
@@ -846,8 +829,6 @@ written! {
     /// A Volume was created or its draft storage changed.
     Volume(VolumeStaged),
     Restored(RestoreStaged),
-    FailedOver(FailoverRecorded),
-    StartedAnyway(StartAnywayRecorded),
     /// A Volume was removed from Working State.
     VolumeRemoved(VolumeStaged),
     VolumeRenamed(VolumeStaged),
@@ -959,8 +940,6 @@ touched! {
     ServiceStaged => |it| [Touched::Config(&it.environment.id)];
     VolumeStaged => |it| [Touched::Config(&it.environment.id)];
     RestoreStaged => |it| [Touched::Config(&it.environment.id)];
-    FailoverRecorded => |it| [Touched::Config(&it.environment.id)];
-    StartAnywayRecorded => |it| [Touched::Config(&it.environment.id)];
     ConfigStaged => |it| [Touched::Config(&it.environment.id)];
     Edited => |it| [Touched::Config(&it.environment.id)];
     Published => |it| [Touched::Config(&it.environment.id)];

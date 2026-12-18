@@ -1,7 +1,7 @@
 //! The hidden slot layout: Docker never sees a slot, the Pool still pays for it.
 
 use super::super::storage::committed_bytes;
-use super::inspect_tests::start;
+use super::harness::start;
 use super::*;
 use crate::dataset_layout::DatasetLayout;
 

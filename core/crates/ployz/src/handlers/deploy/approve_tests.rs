@@ -388,6 +388,7 @@ fn server(seed: u8, enforces: Option<bool>, key: Option<u8>) -> ployz_core::Mach
             "name": format!("machine-{seed}"),
             "subnet": format!("10.210.{seed}.0/24"),
             "public_key": vec![seed; 32],
+            "waypost_key": vec![8; 32],
             "labels": {},
             "accepts_builds": true,
             "accepts_services": true,
@@ -468,6 +469,40 @@ fn an_enforcing_cluster_signs_for_every_server_listed() {
     assert_eq!(cluster, ployz_core::SealingPublicKey::from_bytes([9; 32]));
     assert_eq!(machines.len(), 2);
     assert!(machines.is_sorted());
+}
+
+#[test]
+fn fresh_data_prefers_the_entry_unless_placement_selects_another_eligible_server() {
+    let mut entry = server(2, Some(true), Some(9));
+    let mut other = server(1, Some(true), Some(9));
+    let (a, b) = (entry.machine.id, other.machine.id);
+    entry.storage = None;
+    other.storage = None;
+    let mut inventory = [entry, other];
+    let namespace = Namespace::parse("app").unwrap();
+    let mut spec: RequestedServiceSpec = serde_json::from_value(json!({
+        "name": "db",
+        "mode": {"mode": "replicated", "replicas": 1},
+        "container": {"image": PINNED, "pull_policy": "missing"},
+        "volumes": [{"reference": "data", "source": {"kind": "provisioned", "name": "data", "maximum_bytes": 1024}}],
+        "mounts": [{"volume": "data", "target": "/data"}]
+    })).unwrap();
+    assert_eq!(super::first_server(&inventory, &namespace, &spec), None);
+    inventory[1].storage = Some(ployz_core::MachineStorageObservation::Ready);
+    assert_eq!(super::first_server(&inventory, &namespace, &spec), Some(b));
+    inventory[0].storage = Some(ployz_core::MachineStorageObservation::Ready);
+    assert_eq!(super::first_server(&inventory, &namespace, &spec), Some(a));
+    spec.preferences =
+        Some(serde_json::from_value(json!({"prefer": {"servers": ["machine-1"]}})).unwrap());
+    assert_eq!(super::first_server(&inventory, &namespace, &spec), Some(b));
+    spec.placement
+        .constraints
+        .insert(ployz_core::PlacementConstraint::parse(format!("node.id == {a}")).unwrap());
+    assert_eq!(super::first_server(&inventory, &namespace, &spec), Some(a));
+    spec.placement
+        .constraints
+        .insert(ployz_core::PlacementConstraint::parse(format!("node.id != {a}")).unwrap());
+    assert_eq!(super::first_server(&inventory, &namespace, &spec), None);
 }
 
 /// `observation` reporting `capabilities`.

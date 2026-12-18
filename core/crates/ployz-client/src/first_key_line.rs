@@ -28,8 +28,10 @@ pub fn parse(line: &str) -> Result<LineKey, Failure> {
 /// left alone. Replacing anything else asks at this Server's terminal.
 ///
 /// # Errors
-/// Refuses when the file can't be read or written, or a replacement isn't confirmed.
+/// Refuses if the Server's state can't be checked, the file can't be read or
+/// written, or a replacement isn't confirmed.
 pub fn arm(data_dir: &Path, line: &LineKey) -> Result<(), Failure> {
+    enrolled(data_dir)?;
     let file = FirstKeyFile::beside(data_dir);
     let held = match file
         .lock()
@@ -81,18 +83,39 @@ pub fn will_trust(line: &LineKey) -> String {
 /// Whether the disk at `data_dir` has enrolled in a Cluster.
 ///
 /// # Errors
-/// Refuses when its record can't be read.
+/// A nonempty directory requires an installed daemon that can check its record.
 pub fn enrolled(data_dir: &Path) -> Result<bool, Failure> {
-    ployz_core::first_key::disk_enrolled(data_dir).map_err(|error| {
+    let failed = |error| {
         Failure::caused(
             RpcErrorCode::Internal,
-            format!(
-                "Could not read this Server's record in {}.",
-                data_dir.display()
-            ),
+            "Could not check this Server's Machine record.",
             error,
         )
-    })
+    };
+    match std::fs::read_dir(data_dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !data_dir.is_symlink() => {
+            return Ok(false);
+        }
+        Err(error) => return Err(failed(error)),
+        Ok(mut entries) => {
+            if entries.next().is_none() {
+                return Ok(false);
+            }
+        }
+    }
+    let output = std::process::Command::new(crate::provisioning::INSTALLED_DAEMON)
+        .arg("--data-dir")
+        .arg(data_dir)
+        .arg("check-state")
+        .output()
+        .map_err(failed)?;
+    match (output.status.success(), output.stdout.as_slice()) {
+        (true, b"true\n") => Ok(true),
+        (true, b"false\n") => Ok(false),
+        _ => Err(Failure::conflict(
+            "This Server's daemon could not confirm a Machine record from this Ployz release line. Its First Key is unchanged.",
+        )),
+    }
 }
 
 /// Ask at the terminal, with the lock let go, then replace `held` with `line` only if the

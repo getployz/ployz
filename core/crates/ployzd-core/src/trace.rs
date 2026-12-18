@@ -149,20 +149,6 @@ pub(crate) fn keep_join_trace(data_dir: &Path) {
     }
 }
 
-/// The span of this Machine's join after its enroll, under the trace the enroll kept, and
-/// untraced when it kept none. A finished join forgets the trace.
-pub(crate) fn join(data_dir: &Path) -> Span {
-    let span = tracing::info_span!(target: TARGET, "join");
-    if let Ok(parent) = std::fs::read_to_string(data_dir.join(JOIN_TRACE))
-        && let Ok(parent) = parent.trim().parse()
-    {
-        let mut headers = http::HeaderMap::new();
-        headers.insert("traceparent", parent);
-        let _ = span.set_parent(extract(&headers));
-    }
-    span
-}
-
 /// Forget the trace a finished join kept.
 pub(crate) fn forget_join_trace(data_dir: &Path) {
     let _ = std::fs::remove_file(data_dir.join(JOIN_TRACE));

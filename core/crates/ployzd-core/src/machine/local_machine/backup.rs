@@ -14,7 +14,7 @@ use ployz_core::{
         AuthorityRefusal, BucketApproval, BucketFacts, BucketRecord, InstalledBucket, RecordDigest,
         bucket,
     },
-    backup::{BackupKeys, BucketCredentials, BucketKeyCopy},
+    backup::{BackupKeys, BucketCredentials, BucketKeyCopy, KeyCopyLine},
 };
 use ployz_decide::backup::{self as decide, Accept, Record, Schedule};
 use serde::{Deserialize, Serialize};
@@ -105,7 +105,9 @@ pub enum BackupError {
         "The bucket already holds a newer copy of the Sealing Key, under another recovery code."
     )]
     KeyCopyNewer,
-    #[error("The bucket holds no copy of this Cluster's Sealing Key under a Recovery code.")]
+    #[error(
+        "The bucket holds no copy of this Cluster's Sealing Key under a Recovery code. Ployz 0.5 doesn't read a copy an earlier Ployz wrote."
+    )]
     NoKeyCopyInBucket,
     #[error(
         "The bucket holds no backup bucket record that opens with this Cluster's Sealing Key. Recover the key first: ployz recover --bucket"
@@ -113,6 +115,10 @@ pub enum BackupError {
     NotThisCluster,
     #[error("Bucket credentials are taken only over a direct connection to this Server.")]
     CloudRouted,
+    #[error(
+        "The bucket holds another Cluster's backups or data this Cluster can't open, so nothing was written. Choose an empty bucket."
+    )]
+    OtherCluster,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -231,6 +237,36 @@ fn invalid_data(error: serde_json::Error) -> BackupError {
     BackupError::File(io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
+/// Store `approval` and its key copy in a bucket that is empty or already this Cluster's.
+/// A record or key copy this Cluster can't open is left as it is, and a write that lost a race
+/// is refused rather than repeated.
+async fn store_in_bucket(
+    bucket: &Bucket,
+    key: &SealingKey,
+    approval: &BucketApproval,
+    key_copy: &KeyCopy,
+) -> Result<(), BackupError> {
+    let held = bucket.read(&record_key()).await?;
+    let same = match &held {
+        Some(held) => {
+            open_stored(&held.bytes, key).map_err(|_| BackupError::OtherCluster)? == *approval
+        }
+        None => false,
+    };
+    keep_key_copy_in(bucket, key.public_key(), key_copy).await?;
+    if same {
+        return Ok(());
+    }
+    let stored = key
+        .backup_keys()
+        .seal_record(&serde_json::to_vec(approval).map_err(invalid_data)?);
+    match held {
+        Some(held) => bucket.replace(&record_key(), stored, &held.etag).await?,
+        None => bucket.create(&record_key(), stored).await?,
+    };
+    Ok(())
+}
+
 async fn keep_key_copy_in(
     bucket: &Bucket,
     public_key: SealingPublicKey,
@@ -254,10 +290,13 @@ async fn replace_key_copy(
     generation: Option<u64>,
 ) -> Result<(), BackupError> {
     let held = bucket.read(&key_copy_key()).await?;
-    let current = held
-        .as_ref()
-        .and_then(|held| serde_json::from_slice::<BucketKeyCopy>(&held.bytes).ok())
-        .filter(|current| current.public_key == public_key);
+    let current = match &held {
+        Some(held) => match serde_json::from_slice::<BucketKeyCopy>(&held.bytes) {
+            Ok(current) if current.public_key == public_key => Some(current),
+            _ => return Err(BackupError::OtherCluster),
+        },
+        None => None,
+    };
     if let Some(current) = &current {
         if current.backup == backup {
             return Ok(());
@@ -267,6 +306,7 @@ async fn replace_key_copy(
         }
     }
     let copy = BucketKeyCopy {
+        line: KeyCopyLine::V1,
         public_key,
         backup,
         generation: generation
@@ -298,9 +338,13 @@ async fn stored_record(bucket: &Bucket, key: &SealingKey) -> Result<BucketApprov
         .read(&record_key())
         .await?
         .ok_or(BackupError::NotThisCluster)?;
+    open_stored(&got.bytes, key)
+}
+
+fn open_stored(bytes: &[u8], key: &SealingKey) -> Result<BucketApproval, BackupError> {
     let record = key
         .backup_keys()
-        .open_record(&got.bytes)
+        .open_record(bytes)
         .map_err(|_| BackupError::NotThisCluster)?;
     let approval: BucketApproval =
         serde_json::from_slice(record).map_err(|_| BackupError::NotThisCluster)?;
@@ -326,15 +370,20 @@ fn keep_held(data_dir: &Path, held: &HeldBucket) -> Result<(), BackupError> {
     atomic_write(&data_dir.join(HELD_FILE), &bytes, 0o600).map_err(BackupError::File)
 }
 
-pub(super) async fn bucket_known(local: &LocalMachine) -> Result<bool, Error> {
-    if read_held(local.owner.data_dir())?.is_some() {
-        return Ok(true);
+/// Open `setting`, the Cluster's current signed bucket, with `key` against the floor kept
+/// in `data_dir`, raising the floor when the setting is newer.
+fn raise(
+    setting: Option<&BucketApproval>,
+    key: &SealingKey,
+    data_dir: &Path,
+) -> Result<Opened, BackupError> {
+    let approval = setting.ok_or(BackupError::NoBucket)?;
+    let held = read_held(data_dir)?;
+    let (accept, opened) = take_installed(approval, key, held.as_ref())?;
+    if accept == Accept::Take {
+        keep_held(data_dir, &opened.held)?;
     }
-    Ok(!local
-        .replicated()?
-        .unverified_backup_buckets()
-        .await?
-        .is_empty())
+    Ok(opened)
 }
 
 impl LocalMachine {
@@ -355,13 +404,7 @@ impl LocalMachine {
         };
         let held = read_held(self.owner.data_dir())?;
         let (_, opened) = take_offer(&approval, &facts, &key, held.as_ref())?;
-        keep_key_copy_in(&opened.bucket, key.public_key(), &key_copy).await?;
-        let stored = serde_json::to_vec(&approval).map_err(invalid_data)?;
-        opened
-            .bucket
-            .put(&record_key(), key.backup_keys().seal_record(&stored))
-            .await
-            .map_err(BackupError::from)?;
+        store_in_bucket(&opened.bucket, &key, &approval, &key_copy).await?;
         self.finish_mutation(move |local| async move {
             let record = local.record();
             let key = local.sealing_for_backups()?;
@@ -381,10 +424,7 @@ impl LocalMachine {
                 generation,
                 digest,
             } = opened.held;
-            local
-                .replicated()?
-                .publish_backup_bucket(generation, digest, &approval)
-                .await?;
+            local.publish_bucket(approval).await?;
             tracing::info!(generation, %digest, "took the backup bucket record");
             Ok(BackupBucketSet { generation, digest })
         })
@@ -507,29 +547,21 @@ impl LocalMachine {
         })
     }
 
+    /// The Cluster's current signed bucket, opened with the current Sealing Key, under
+    /// the local turn. A newer record raises this Server's floor. An older or forked
+    /// one, a conflicting setting or a record sealed to another key refuses; the floor
+    /// held here never stands in for the current setting. It only keeps that exact
+    /// setting counting once the Device that approved it is removed.
     pub(super) async fn raise_held_bucket(&self) -> Result<(Opened, SealingKey), Error> {
-        let published = self.replicated()?.unverified_backup_buckets().await?;
+        // A Machine with no Sealing Key has no bucket to open: answer before taking a turn,
+        // so the hourly loop on a Machine in no Cluster touches no lock.
+        self.sealing_for_backups()?;
         self.finish_mutation(move |local| async move {
+            let installed = read_held(local.owner.data_dir())?.map(|held| held.digest);
+            let setting = local.record().bucket_approval(installed)?;
             let key = local.sealing_for_backups()?;
-            let data_dir = local.owner.data_dir();
-            let held = read_held(data_dir)?;
-            for approval in &published {
-                match take_installed(approval, &key, held.as_ref()) {
-                    Ok((Accept::Take, opened)) => {
-                        keep_held(data_dir, &opened.held)?;
-                        return Ok((opened, key));
-                    }
-                    Ok((Accept::Same, opened)) => return Ok((opened, key)),
-                    Err(error) => {
-                        tracing::debug!(%error, "passed over a published backup bucket record");
-                    }
-                }
-            }
-            let held = held.ok_or(BackupError::NoBucket)?;
-            match take_installed(&held.approval, &key, Some(&held))? {
-                (Accept::Same, opened) => Ok((opened, key)),
-                (Accept::Take, _) => Err(BackupError::Forked(held.generation).into()),
-            }
+            let opened = raise(setting.as_ref(), &key, local.owner.data_dir())?;
+            Ok((opened, key))
         })
         .await
     }
@@ -544,7 +576,7 @@ impl LocalMachine {
         let (opened, key) = self.raise_held_bucket().await?;
         let keys = key.backup_keys();
         let name = self
-            .baton_volumes()
+            .writable_volumes()
             .await?
             .into_iter()
             .find_map(|(origin, name)| (origin == volume).then_some(name))
@@ -589,7 +621,7 @@ impl LocalMachine {
             Err(error) => return Err(error),
         };
         let keys = key.backup_keys();
-        let volumes = self.baton_volumes().await?;
+        let volumes = self.writable_volumes().await?;
         let listed = if self.sweep_turn(SystemTime::now()) {
             opened.bucket.volumes().await.map_err(BackupError::Bucket)?
         } else {
@@ -625,7 +657,7 @@ impl LocalMachine {
         let Some(viewed) = self
             .machines
             .as_ref()
-            .and_then(crate::corrosion::MachineView::current)
+            .and_then(crate::owners::MachineView::current)
         else {
             return true;
         };
@@ -677,7 +709,7 @@ impl LocalMachine {
         if self.docker().is_err() {
             return Ok(());
         }
-        let volumes = self.baton_volumes().await?;
+        let volumes = self.writable_volumes().await?;
         let data_dir = self.owner.data_dir();
         if hourly {
             let mut gone = Vec::new();
@@ -740,27 +772,36 @@ impl LocalMachine {
         Ok(())
     }
 
-    async fn baton_volumes(&self) -> Result<Vec<(VolumeOrigin, DockerVolumeName)>, Error> {
+    async fn writable_volumes(&self) -> Result<Vec<(VolumeOrigin, DockerVolumeName)>, Error> {
         let Ok(containers) = self.docker() else {
             return Ok(Vec::new());
         };
-        let lifecycle = containers.lifecycle();
-        let held: Vec<VolumeOrigin> = lifecycle
-            .batons()
-            .await?
-            .iter()
-            .filter_map(|kept| kept.record.held())
-            .flat_map(|held| held.volumes.iter().map(|mount| mount.volume))
-            .collect();
+        let machine_id = self.record().id();
         let mut writing: Vec<(VolumeOrigin, DockerVolumeName)> = Vec::new();
-        for volume in lifecycle
-            .every_governed()
-            .await?
-            .into_iter()
-            .flat_map(|governed| governed.volumes)
-        {
-            if held.contains(&volume.0) && !writing.contains(&volume) {
-                writing.push(volume);
+        for container in containers.lifecycle().list_managed(&machine_id).await? {
+            for volume in container
+                .resolved_spec
+                .volume_graph()
+                .mounted_provisioned_volumes()
+            {
+                let Some(name) = volume.source.docker_volume_name() else {
+                    continue;
+                };
+                let Ok(origin) = VolumeOrigin::expected(volume.source.birth(), name) else {
+                    continue;
+                };
+                if writing.iter().any(|(seen, _)| *seen == origin) {
+                    continue;
+                }
+                if matches!(
+                    self.local_copy(name).await.ok().flatten(),
+                    Some(ployz_core::VolumeCopy::Root {
+                        readonly: false,
+                        ..
+                    })
+                ) {
+                    writing.push((origin, name.clone()));
+                }
             }
         }
         Ok(writing)

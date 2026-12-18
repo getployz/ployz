@@ -1,8 +1,8 @@
-//! The answers Internal DNS gives: a projection of the replicated Containers and
-//! the plan for each query against it.
+//! The answers Internal DNS gives: a projection of one publication and the plan
+//! for each query against it.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     io,
     net::{IpAddr, Ipv4Addr},
     sync::{
@@ -17,18 +17,17 @@ use hickory_server::proto::{
     rr::{Name, RData, Record, RecordType, rdata::A},
 };
 use ipnet::Ipv4Net;
-use ployz_core::{
-    ClusterName, ContainerId, ContainerObservation, KeptNames, MachineId, Namespace, ProxyRoutes,
-    QualifiedService, ServiceId, service_containers,
-};
+use ployz_core::{ClusterName, Namespace, QualifiedService, ServiceId};
 use tokio::sync::watch;
 
-use super::query::{InternalQuery, MachineServiceTarget, Query, parse};
-use crate::reach::Reach;
+use super::{
+    publication::{Binding, Publication, Table},
+    query::{InternalQuery, MachineServiceTarget, Query, parse},
+};
 
 /// How long a caller-relative query from an unknown bridge address waits for a
 /// projection that names its caller. A container asks as soon as it starts, before
-/// its own observation reaches Corrosion (#3379); a resolver retries after 5 s.
+/// its own observation reaches DNS (#3379); a resolver retries after 5 s.
 pub(super) const CALLER_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, PartialEq)]
@@ -50,62 +49,6 @@ pub(super) struct Projection {
     cluster: Option<ClusterName>,
 }
 
-pub(super) struct ProjectionInputs {
-    pub(super) observations: Vec<ContainerObservation>,
-    pub(super) incomplete: BTreeSet<ContainerId>,
-    pub(super) cluster: Option<ClusterName>,
-    pub(super) reach: Reach,
-    /// Every name this process has seen run signed, from the replica's rows and the
-    /// observations it loaded. Never shrinks, so a row or copy missing from one read
-    /// frees no name.
-    kept: KeptNames,
-}
-
-pub(super) struct Snapshot {
-    pub(super) observations: Vec<ContainerObservation>,
-    pub(super) incomplete: BTreeSet<ContainerId>,
-    pub(super) cluster: Option<ClusterName>,
-    pub(super) kept: KeptNames,
-}
-
-impl ProjectionInputs {
-    /// Whether `snapshot` changed what a build reads.
-    pub(super) fn load(&mut self, snapshot: Snapshot) -> bool {
-        let kept = self.kept.clone();
-        self.kept.keep(snapshot.kept);
-        self.kept.keep_signed(&snapshot.observations);
-        let changed = self.kept != kept
-            || self.observations != snapshot.observations
-            || self.incomplete != snapshot.incomplete
-            || self.cluster != snapshot.cluster;
-        if changed {
-            self.observations = snapshot.observations;
-            self.incomplete = snapshot.incomplete;
-            self.cluster = snapshot.cluster;
-        }
-        changed
-    }
-
-    pub(super) fn new(local_id: MachineId) -> Self {
-        Self {
-            observations: Vec::new(),
-            incomplete: BTreeSet::new(),
-            cluster: None,
-            reach: Reach::new(local_id),
-            kept: KeptNames::default(),
-        }
-    }
-
-    pub(super) fn build(&mut self) -> Projection {
-        let containers = service_containers(self.observations.iter().cloned());
-        let pass = self.reach.pass(&containers, &self.incomplete, &self.kept);
-        let mut projection = Projection::from_routes(&self.observations, &pass.reachable);
-        projection.cluster.clone_from(&self.cluster);
-        self.reach.keep(pass.routes);
-        projection
-    }
-}
-
 #[derive(Default)]
 struct ServiceAddresses {
     eligible: Vec<Ipv4Addr>,
@@ -124,40 +67,40 @@ impl ServiceAddresses {
 }
 
 impl Projection {
-    fn from_routes(observations: &[ContainerObservation], routes: &ProxyRoutes) -> Self {
-        let mut service_ids = HashMap::<ServiceId, Vec<Ipv4Addr>>::new();
-        let mut identities = HashMap::<QualifiedService, ServiceAddresses>::new();
-        let mut machine_identities = HashMap::<MachineServiceTarget, Vec<Ipv4Addr>>::new();
-        for serving in routes.values().flatten() {
-            let observation = serving.as_observation();
-            let address = serving.address();
-            let identity = observation.identity();
-            // A Service ID is whatever its creator chose, so only a signed copy answers by it.
-            if observation.signed() {
-                service_ids
-                    .entry(observation.service_id())
-                    .or_default()
-                    .push(address.0);
-            }
-            identities
-                .entry(identity.clone())
-                .or_default()
-                .eligible
-                .push(address.0);
-            machine_identities
-                .entry(MachineServiceTarget {
-                    machine_id: observation.machine_id,
-                    identity,
+    pub(super) fn of(table: &Table) -> Self {
+        let machine_identities = table
+            .machines
+            .iter()
+            .flat_map(|(machine_id, services)| {
+                services.iter().map(|(identity, addresses)| {
+                    (
+                        MachineServiceTarget {
+                            machine_id: *machine_id,
+                            identity: identity.clone(),
+                        },
+                        addresses.clone(),
+                    )
                 })
-                .or_default()
-                .push(address.0);
-        }
+            })
+            .collect();
         Self {
-            service_ids,
-            identities,
+            service_ids: table.service_ids.clone().into_iter().collect(),
+            identities: table
+                .services
+                .iter()
+                .map(|(identity, eligible)| {
+                    (
+                        identity.clone(),
+                        ServiceAddresses {
+                            eligible: eligible.clone(),
+                            next: AtomicUsize::new(0),
+                        },
+                    )
+                })
+                .collect(),
             machine_identities,
-            caller_namespaces: unique_caller_namespaces(observations),
-            cluster: None,
+            caller_namespaces: table.callers.clone().into_iter().collect(),
+            cluster: table.cluster.clone(),
         }
     }
 
@@ -272,53 +215,55 @@ fn may_be_projected(local_subnet: Ipv4Net, source: IpAddr) -> bool {
     local_subnet.contains(&address) && address != gateway
 }
 
-fn unique_caller_namespaces(containers: &[ContainerObservation]) -> HashMap<Ipv4Addr, Namespace> {
-    let mut by_address = HashMap::<Ipv4Addr, Vec<Namespace>>::new();
-    for container in containers {
-        let Some(address) = container.address else {
-            continue;
-        };
-        by_address
-            .entry(address.0)
-            .or_default()
-            .push(container.namespace.clone());
-    }
-    by_address
-        .into_iter()
-        .filter_map(|(address, namespaces)| {
-            <[Namespace; 1]>::try_from(namespaces)
-                .ok()
-                .map(|[namespace]| (address, namespace))
-        })
-        .collect()
-}
-
+/// The answers one helper serves: nothing until it loads a publication, then the
+/// newest one it admitted.
 #[derive(Clone)]
 pub(super) struct Answers(Arc<Shared>);
 
 struct Shared {
-    projection: RwLock<Projection>,
+    loaded: RwLock<Option<Loaded>>,
     replaced: watch::Sender<()>,
     local_subnet: Ipv4Net,
 }
 
+struct Loaded {
+    binding: Binding,
+    generation: u64,
+    projection: Projection,
+}
+
 impl Answers {
-    pub(super) fn loaded(projection: Projection, local_subnet: Ipv4Net) -> Self {
+    pub(super) fn unloaded(local_subnet: Ipv4Net) -> Self {
         Self(Arc::new(Shared {
-            projection: RwLock::new(projection),
+            loaded: RwLock::new(None),
             replaced: watch::Sender::new(()),
             local_subnet,
         }))
     }
 
-    pub(super) fn replace(&self, projection: Projection) -> io::Result<()> {
+    pub(super) fn install(&self, publication: &Publication) -> io::Result<()> {
+        let loaded = Loaded {
+            binding: publication.binding,
+            generation: publication.generation,
+            projection: Projection::of(&publication.table),
+        };
         *self
             .0
-            .projection
+            .loaded
             .write()
-            .map_err(|_| io::Error::other("DNS projection lock poisoned"))? = projection;
+            .map_err(|_| io::Error::other("DNS answers lock poisoned"))? = Some(loaded);
         self.0.replaced.send_replace(());
         Ok(())
+    }
+
+    /// The installation and generation served, `None` before the first load.
+    pub(super) fn served(&self) -> Option<(Binding, u64)> {
+        self.0
+            .loaded
+            .read()
+            .ok()?
+            .as_ref()
+            .map(|loaded| (loaded.binding, loaded.generation))
     }
 
     /// Plans an answer, holding a query from a caller not yet projected until a
@@ -346,13 +291,22 @@ impl Answers {
     }
 
     fn plan(&self, name: &Name, query_type: RecordType, caller: IpAddr) -> ResponsePlan {
-        self.0
-            .projection
-            .read()
-            .map(|projection| projection.plan(name, query_type, self.0.local_subnet, caller))
-            .unwrap_or(ResponsePlan::Internal {
-                code: ResponseCode::ServFail,
-                answers: Vec::new(),
-            })
+        let server_failure = ResponsePlan::Internal {
+            code: ResponseCode::ServFail,
+            answers: Vec::new(),
+        };
+        let Ok(loaded) = self.0.loaded.read() else {
+            return server_failure;
+        };
+        match loaded.as_ref() {
+            Some(loaded) => loaded
+                .projection
+                .plan(name, query_type, self.0.local_subnet, caller),
+            // No trusted input yet: an internal name is unknown, never absent.
+            None => match parse(name, None) {
+                Query::Forward => ResponsePlan::Forward,
+                Query::Internal(_) | Query::NxDomain => server_failure,
+            },
+        }
     }
 }

@@ -25,7 +25,7 @@ let harness: PostgresTestHarness;
 let session: ScopedRuntimeClientSession = { status: "no_connection" };
 const sets: string[][] = [];
 /** What a Server's replica answers the enrollment read with: no declaration unless a test says so. */
-const SNAPSHOT = { network: "10.42.0.0/16", machines: [], target_versions: {} };
+const SNAPSHOT = { network: "10.42.0.0/16", machines: [] };
 let enrollment: Effect.Effect<unknown, Error> = Effect.succeed(SNAPSHOT);
 
 /** A Cluster publishing no hostname, so a switch finds nothing to move and starts nothing. */

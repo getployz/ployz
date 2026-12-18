@@ -51,7 +51,59 @@ pub enum Refused {
     OtherStep,
 }
 
-/// Whether a Create, or Prepare, may make the root of a birth tagged `tag`.
+/// The local data proven before creating a Volume, adopting it or starting its first Writer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InitialRoot {
+    Missing,
+    Unstamped,
+    Matching,
+}
+
+/// Which Server a birth lets begin its first Writer, and from what local data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FirstWriter {
+    /// Fresh data may begin on this Server, from no root or its own.
+    Fresh(ployz_core::MachineId),
+    /// A Restore lands the data on this Server, which begins only from that copy.
+    Restored(ployz_core::MachineId),
+    /// This Server's data from before births becomes the Volume's.
+    Adopts(ployz_core::MachineId),
+    /// No Server begins a Writer.
+    Nowhere,
+}
+
+impl FirstWriter {
+    #[must_use]
+    pub const fn of(birth: &ployz_core::VolumeBirth) -> Self {
+        match (birth.first_on, birth.adopts) {
+            (Some(id), None) if birth.restored => Self::Restored(id),
+            (Some(id), None) => Self::Fresh(id),
+            (None, Some(id)) => Self::Adopts(id),
+            _ => Self::Nowhere,
+        }
+    }
+}
+
+/// Whether this Server may begin the first Writer of a birth that grants `grant`, from the
+/// local data `root`. A fresh birth names where data may begin, a restored one where its
+/// copy lands, and an adoption where it already exists.
+#[must_use]
+pub fn first_writer(
+    grant: FirstWriter,
+    here: ployz_core::MachineId,
+    root: InitialRoot,
+    forgotten: bool,
+) -> bool {
+    !forgotten
+        && match grant {
+            FirstWriter::Fresh(id) => id == here && root != InitialRoot::Unstamped,
+            FirstWriter::Restored(id) => id == here && root == InitialRoot::Matching,
+            FirstWriter::Adopts(id) => id == here && root != InitialRoot::Missing,
+            FirstWriter::Nowhere => false,
+        }
+}
+
+/// Whether a Create may make the root of a birth tagged `tag`.
 ///
 /// # Errors
 /// [`Refused::Ended`] once the ledger says it ended, [`Refused::Restored`] for a birth only

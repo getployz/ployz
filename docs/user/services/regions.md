@@ -158,7 +158,7 @@ service whose volume is outside its region waits. With the environment moved to 
 `pg-data` on a server in `fsn`:
 
 ```
-postgres: not started (its Volume pg-data is in fsn. Move it with ployz volume move pg-data --to <a server in syd>, or run it in fsn)
+postgres: not started (its Volume pg-data is in fsn. Move it with ployz volume mirror pg-data --to <a server in syd> --wait, then ployz service move postgres --to that server, or run it in fsn)
 ```
 
 The rest of the deploy goes ahead. If `postgres` already ran, it keeps running in `fsn`. A new
@@ -169,10 +169,12 @@ deployment's title, and **Details** says it before you deploy.
 
 Where the approval has an approved version to compare with, such as the Deploy sheet in Ployz
 Cloud, it reads "moves pg-data to syd". Once the deploy is approved, move the volume to a server in
-`syd`. The move needs no approval of its own, and starts `postgres` there:
+`syd`, and deploy. The deploy starts `postgres` there:
 
 ```sh
-ployz volume move pg-data --to db-syd-1
+ployz volume mirror pg-data --to db-syd-1 --wait
+ployz service move postgres --to db-syd-1
+ployz deploy
 ```
 
 Or run the service in the volume's region, from **Scale** in Ployz Cloud. The deploy

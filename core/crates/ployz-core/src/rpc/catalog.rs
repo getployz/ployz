@@ -120,18 +120,10 @@ macro_rules! define_capabilities {
 
 crate::rpc_catalog!(define_capabilities);
 
-fn route_at(path: &str) -> Option<&'static RouteRow> {
-    ROUTES.iter().find(|route| route.path == path)
-}
-
-/// Whether this exact RPC path accepts one buffered request for fan-out.
-/// Client-streaming methods (Exec and Build) require one selected Machine, and so does
-/// the question about one Machine's peer pull, which waits on that Machine alone.
+/// The catalog entry for an exact gRPC method path.
 #[must_use]
-pub fn supports_fanout(path: &str) -> bool {
-    use super::{Rpc, op};
-    path != op::AwaitPeerPullSent::PATH
-        && route_at(path).is_some_and(|route| route.shape != RouteShape::BidiStreaming)
+pub fn route_at(path: &str) -> Option<&'static RouteRow> {
+    ROUTES.iter().find(|route| route.path == path)
 }
 
 /// Whether the route at `path` streams progress before its one answer.
