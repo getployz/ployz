@@ -75,61 +75,17 @@ use iroh::{
 };
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-/// Minimum delay between membership refresh passes, kept whenever any peer
-/// fails, times out, or supplies new facts.
 const REFRESH_MIN: Duration = Duration::from_secs(1);
-/// Maximum steady-state delay between membership refresh passes once every
-/// peer answers cleanly with no new facts.
 const REFRESH_MAX: Duration = Duration::from_secs(30);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum RefreshPass {
-    /// Every peer answered cleanly and supplied no new facts.
-    Steady,
-    /// At least one peer supplied new facts.
-    Changed,
-    /// At least one peer visit failed, timed out, or had no valid binding.
-    Incomplete,
-}
-
-impl RefreshPass {
-    fn combine(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Incomplete, _) | (_, Self::Incomplete) => Self::Incomplete,
-            (Self::Changed, _) | (_, Self::Changed) => Self::Changed,
-            (Self::Steady, Self::Steady) => Self::Steady,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct RefreshBackoff(crate::backoff::Doubling);
-
-impl RefreshBackoff {
-    fn new() -> Self {
-        Self(crate::backoff::Doubling::between(REFRESH_MIN, REFRESH_MAX))
-    }
-
-    fn delay_after(&mut self, pass: RefreshPass) -> Duration {
-        match pass {
-            RefreshPass::Steady => self.0.take(),
-            RefreshPass::Changed | RefreshPass::Incomplete => {
-                self.reset();
-                REFRESH_MIN
-            }
-        }
-    }
-
-    fn reset(&mut self) {
-        self.0.reset();
-    }
-}
 
 /// Wakes [`Embedded::run`] when an authenticated active peer visits with a
 /// history digest we have not seen from it yet, deduplicated per peer so
@@ -284,15 +240,15 @@ impl Embedded {
         &self,
         record: &LocalMachineRecord,
         reviewed: &mut [Option<directory::Id>],
-    ) -> RefreshPass {
+    ) -> bool {
         let active = !record.assignments().is_empty();
         let mut targets: Vec<_> = record.rivals().map(Some).collect();
         if targets.is_empty() {
             targets.push(None);
         }
         let targets = &targets;
-        let pass = Mutex::new(RefreshPass::Steady);
-        let pass_ref = &pass;
+        let steady = AtomicBool::new(true);
+        let steady_ref = &steady;
         stream::iter(record.journal_active.iter().zip(reviewed))
             .for_each_concurrent(8, |(row, hint)| async move {
                 if row.id == record.id() {
@@ -300,10 +256,7 @@ impl Embedded {
                 }
                 let source = Member::from(row);
                 let Some(pin) = binding(&source) else {
-                    let mut guard = pass_ref
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    *guard = guard.combine(RefreshPass::Incomplete);
+                    steady_ref.store(false, Ordering::Relaxed);
                     return;
                 };
                 let mut address = EndpointAddr::new(pin);
@@ -316,7 +269,6 @@ impl Embedded {
                 for addr in contact_addresses(row.public_ip, &row.advertised_endpoints) {
                     address = address.with_ip_addr(addr);
                 }
-                let mut outcome = RefreshPass::Steady;
                 for &target in targets {
                     let pull = visit::pull(
                         &self.local,
@@ -327,28 +279,22 @@ impl Embedded {
                         target,
                         hint,
                     );
-                    let step = match tokio::time::timeout(Duration::from_secs(90), pull).await {
-                        Ok(Ok(true)) => RefreshPass::Changed,
-                        Ok(Ok(false)) => RefreshPass::Steady,
+                    match tokio::time::timeout(Duration::from_secs(90), pull).await {
+                        Ok(Ok(false)) => {}
+                        Ok(Ok(true)) => steady_ref.store(false, Ordering::Relaxed),
                         Ok(Err(error)) => {
                             tracing::debug!(%error, peer=%row.id,"could not refresh membership");
-                            RefreshPass::Incomplete
+                            steady_ref.store(false, Ordering::Relaxed);
                         }
                         Err(_) => {
                             tracing::debug!(peer=%row.id,"membership visit timed out");
-                            RefreshPass::Incomplete
+                            steady_ref.store(false, Ordering::Relaxed);
                         }
-                    };
-                    outcome = outcome.combine(step);
+                    }
                 }
-                let mut guard = pass_ref
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                *guard = guard.combine(outcome);
             })
             .await;
-        pass.into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        steady.into_inner()
     }
 
     /// # Errors
@@ -377,11 +323,15 @@ impl Embedded {
                     break Ok(());
                 }
                 ()=async {
-                    let mut backoff = RefreshBackoff::new();
+                    let mut backoff = crate::backoff::Doubling::between(REFRESH_MIN, REFRESH_MAX);
                     let mut live_peers = self.node.peers(None).await;
                     loop {
-                        let pass = self.refresh(&record, &mut reviewed).await;
-                        let delay = backoff.delay_after(pass);
+                        let delay = if self.refresh(&record, &mut reviewed).await {
+                            backoff.take()
+                        } else {
+                            backoff.reset();
+                            REFRESH_MIN
+                        };
                         tokio::select! {
                             () = tokio::time::sleep(delay) => {}
                             () = self.peer_updates.notified() => {

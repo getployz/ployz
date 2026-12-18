@@ -689,65 +689,6 @@ async fn resume_membership_succeeds_while_an_installation_or_upgrade_is_active()
         .expect("daemon startup must succeed while the installer or upgrade worker holds the lock");
 }
 
-#[test]
-fn refresh_backoff_backs_off_only_on_steady_passes_and_resets_immediately() {
-    assert_eq!(
-        RefreshPass::Steady.combine(RefreshPass::Steady),
-        RefreshPass::Steady
-    );
-    assert_eq!(
-        RefreshPass::Steady.combine(RefreshPass::Changed),
-        RefreshPass::Changed
-    );
-    assert_eq!(
-        RefreshPass::Changed.combine(RefreshPass::Incomplete),
-        RefreshPass::Incomplete
-    );
-    assert_eq!(
-        RefreshPass::Steady.combine(RefreshPass::Incomplete),
-        RefreshPass::Incomplete
-    );
-
-    let mut backoff = RefreshBackoff::new();
-    let steady: Vec<_> = (0..7)
-        .map(|_| backoff.delay_after(RefreshPass::Steady))
-        .collect();
-    assert_eq!(
-        steady,
-        [
-            Duration::from_secs(1),
-            Duration::from_secs(2),
-            Duration::from_secs(4),
-            Duration::from_secs(8),
-            Duration::from_secs(16),
-            REFRESH_MAX,
-            REFRESH_MAX,
-        ]
-    );
-
-    // Any visit error or timeout drops immediately back to 1 s and stays there
-    // while failures continue, keeping partition-heal withdrawal fast.
-    assert_eq!(backoff.delay_after(RefreshPass::Incomplete), REFRESH_MIN);
-    assert_eq!(backoff.delay_after(RefreshPass::Incomplete), REFRESH_MIN);
-    assert_eq!(backoff.delay_after(RefreshPass::Steady), REFRESH_MIN);
-    assert_eq!(
-        backoff.delay_after(RefreshPass::Steady),
-        Duration::from_secs(2)
-    );
-
-    // Any peer returning new facts also resets immediately to 1 s.
-    assert_eq!(backoff.delay_after(RefreshPass::Changed), REFRESH_MIN);
-    assert_eq!(backoff.delay_after(RefreshPass::Steady), REFRESH_MIN);
-    assert_eq!(
-        backoff.delay_after(RefreshPass::Steady),
-        Duration::from_secs(2)
-    );
-
-    // Explicit wake resets back to 1 s as well.
-    backoff.reset();
-    assert_eq!(backoff.delay_after(RefreshPass::Steady), REFRESH_MIN);
-}
-
 #[tokio::test]
 async fn peer_updates_wakes_once_per_new_digest_and_prunes_departed_peers() {
     let dir = tempfile::tempdir().unwrap();
@@ -764,17 +705,13 @@ async fn peer_updates_wakes_once_per_new_digest_and_prunes_departed_peers() {
     let mut wake = std::pin::pin!(updates.notified());
     assert!(futures_util::poll!(&mut wake).is_ready());
 
-    // Repeating the same digest must not wake again, preventing ping-pong when
-    // two healthy peers keep unequal histories after declining an old proof.
     updates.notice(b_id, first, &active);
     let mut quiet = std::pin::pin!(updates.notified());
     assert!(futures_util::poll!(&mut quiet).is_pending());
 
-    // A newer digest from the same peer wakes immediately.
     updates.notice(b_id, second, &active);
     assert!(futures_util::poll!(&mut quiet).is_ready());
 
-    // Departed peers are pruned when another active peer visits so the map stays bounded.
     let remaining = vec![a.record().machine().unwrap().clone()];
     updates.notice(a.record().id(), first, &remaining);
     let seen = updates.seen.lock().unwrap();
@@ -796,7 +733,6 @@ async fn a_peer_visiting_with_a_newer_directory_wakes_the_idle_refresh_loop() {
         b.local.record().history.digest()
     );
 
-    // A steady visit with matching digests returns promptly without waking the peer.
     {
         let started = std::time::Instant::now();
         assert!(!pull(&b, &a, None).await.unwrap());
@@ -808,14 +744,11 @@ async fn a_peer_visiting_with_a_newer_directory_wakes_the_idle_refresh_loop() {
         let mut wake = std::pin::pin!(a.peer_updates.notified());
         assert!(futures_util::poll!(&mut wake).is_pending());
 
-        // A setting committed on B wakes A on B's immediate visit, so A does
-        // not wait out its steady-state backoff sleep.
         let name = ployz_core::ClusterName::parse("fast-wake").unwrap();
         assert!(b.local.set_cluster_name(name.clone()).await.unwrap());
         assert!(!pull(&b, &a, None).await.unwrap());
         assert!(futures_util::poll!(&mut wake).is_ready());
 
-        // A repeated visit with the same digest does not re-wake A.
         assert!(!pull(&b, &a, None).await.unwrap());
         let mut quiet = std::pin::pin!(a.peer_updates.notified());
         assert!(futures_util::poll!(&mut quiet).is_pending());
@@ -823,7 +756,6 @@ async fn a_peer_visiting_with_a_newer_directory_wakes_the_idle_refresh_loop() {
         assert!(pull(&a, &b, None).await.unwrap());
         assert_eq!(a.local.record().cluster_name(), Some(name));
 
-        // A Forget committed on B also wakes A immediately.
         let c_id = c.local.record().id();
         forget(&b.local, c_id).await;
         assert!(!pull(&b, &a, None).await.unwrap());
