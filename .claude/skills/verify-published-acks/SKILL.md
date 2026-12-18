@@ -1,6 +1,23 @@
 ---
 name: verify-published-acks
 description: Check the proxy answers that let a rolling Deploy, LastIn, a dependency or boot cleanup advance. Use for changes to Ackers, RouteEvidence, live_routes, the proxy reads, fenced retirement, copy rotation, the publish and cleanup waits, or the choice of which copies publish a hostname.
+covers:
+  - core/crates/ployz-client/src/deploy/cleanup.rs
+  - core/crates/ployz-client/src/deploy/exec/mod.rs
+  - core/crates/ployz-client/src/deploy/exec/publish.rs
+  - core/crates/ployz-client/src/deploy/machine_calls.rs
+  - core/crates/ployz-client/src/deploy/schedule.rs
+  - core/crates/ployz-core/src/rpc/ingress.rs
+  - core/crates/ployz-core/src/service/serving.rs
+  - core/crates/ployz-decide/src/caddy_load.rs
+  - core/crates/ployz-decide/src/fenced_skip.rs
+  - core/crates/ployz-model/src/domain/spec.rs
+  - core/crates/ployzd-api/src/machine_api/local.rs
+  - core/crates/ployzd-core/src/boot_pass.rs
+  - core/crates/ployzd-core/src/live_routes.rs
+  - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
+  - core/crates/ployzd-core/src/route_acks.rs
+sync:
 ---
 
 # Verify published acknowledgements

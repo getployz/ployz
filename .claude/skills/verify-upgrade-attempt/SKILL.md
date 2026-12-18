@@ -1,6 +1,17 @@
 ---
 name: verify-upgrade-attempt
 description: Model-check one Machine upgrade attempt (request_locked's Accepted receipt, .upgrade-active marker, worker launch and work, settling readers settle/reconcile_locked/reconcile_for_install) and MutationGate::try_mutation for daemon RPCs and volume plugin, against daemon/worker/ployzd install kills, lock holds while daemon start settles, and clear_active Io before/after removing the marker, via core/crates/ployz-verify. Use when a change touches core/crates/ployzd-core/src/installer/upgrade.rs (request, request_locked, replay, latest, settle, work, reconcile, reconcile_for_install, reconcile_locked, launch_worker, worker_state), core/crates/ployzd-volplugin/src/mutation.rs (MutationGate, try_mutation, try_installation, lock_installation, active, mark_active, clear_active), core/crates/ployzd-core/src/machine/local_machine.rs (inspect, admit_installation, finish_mutation, finish_installed, update's fast path, depart), core/crates/ployzd-core/src/machine/local_machine/upgrade.rs (request_machine_upgrade), core/crates/ployzd-api/src/daemon.rs (start-up reconcile), core/crates/ployzd-core/src/installer/mod.rs (install_at), core/crates/ployzd-core/src/installer/host.rs (daemon and volume plugin units), core/crates/ployzd-volplugin/src/volume_plugin/storage.rs (creation_gate), or MachineUpgradeOutcome::is_terminal (MachineUpgradeAttempt::is_terminal) in core/crates/ployz-core/src/rpc/upgrade.rs.
+covers:
+  - core/crates/ployz-core/src/rpc/upgrade.rs
+  - core/crates/ployzd-api/src/daemon.rs
+  - core/crates/ployzd-core/src/installer/host.rs
+  - core/crates/ployzd-core/src/installer/mod.rs
+  - core/crates/ployzd-core/src/installer/upgrade.rs
+  - core/crates/ployzd-core/src/machine/local_machine.rs
+  - core/crates/ployzd-core/src/machine/local_machine/upgrade.rs
+  - core/crates/ployzd-volplugin/src/mutation.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/storage.rs
+sync: 48582970f957293b4e37d63c7620a5d620b4a24b
 ---
 
 # Verify the Machine upgrade attempt
@@ -348,7 +359,7 @@ Examples:
 2. If the change adds a guard, add a `Broken` flag that removes it, and a test naming the property it keeps.
 3. If the change ships the fix, model it as the code writes it and make it the default. Then turn the finding tests into a `Broken` flag that restores the old admission, and keep the tests, since their printed paths are the record of what the fix keeps out.
 4. If the change adds a branch, add a `COVERAGE` row whose predicate requires the branch it names (`took`), and, for a clear, the caller that removed the marker (`cleared`). Add the pair to `each_clearing_row_is_its_callers`.
-5. Move the sync commit below forward only after you confirmed each covered function still reads as the model says.
+5. Move the header's `sync:` forward only after you confirmed each covered function still reads as the model says.
 
 ## Bounds and blind spots
 
@@ -411,4 +422,4 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployzd-volplugin/src/volume_plugin/storage.rs`: `creation_gate`.
 - `core/crates/ployz-core/src/rpc/upgrade.rs`: `MachineUpgradeOutcome::is_terminal`, which the model calls on one outcome per variant.
 
-Sync commit: `48582970f957293b4e37d63c7620a5d620b4a24b`. Every function in the list above was reread at it, and every line cited in `ployzd`, `ployz-core` and `ployz-verify` points at it. The CLI-side citations (`core/crates/ployz/...`) and the dashboard ones were not rechecked. Code in the list above that changed after it has not been rechecked.
+Every function in the list above was reread at the header's `sync:` commit, and every line cited in `ployzd`, `ployz-core` and `ployz-verify` points at it. The CLI-side citations (`core/crates/ployz/...`) and the dashboard ones were not rechecked. Code in the list above that changed after it has not been rechecked.

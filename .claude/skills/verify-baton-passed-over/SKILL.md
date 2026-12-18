@@ -1,6 +1,14 @@
 ---
 name: verify-baton-passed-over
 description: Model-check how a Server a failover went past learns so and deploys again (the supervisor's ask and the passed-over mark it writes, a deploy's gate asking the marked holder, the mark reread under the records lock at admit) and the way back from a failover that never started (a person's read of it, retiring it, and Start anyway on a retired old writer past it), against Servers away, reboots, crashes and hand-overs, with the Stateright model in core/crates/ployz-verify/src/baton_passed_over.rs. Use when a change touches PassedOverMark, mark_answer, listing_line, the never_started fact (fresh, end_pass, admit_start) in core/crates/ployz-decide/src/baton.rs, passed_over_gate, mark_verdict, recheck_marks or the mark write in ployzd's baton.rs, first_skip in baton/held_back.rs, start_anyway_past or failover_retired in baton/confirm.rs, or old_copies_in and start_anyway_terms in ployz's failover.rs.
+covers:
+  - core/crates/ployz-client/src/failover.rs
+  - core/crates/ployz-decide/src/baton.rs
+  - core/crates/ployz-model/src/baton.rs
+  - core/crates/ployzd-core/src/machine/local_machine/baton.rs
+  - core/crates/ployzd-core/src/machine/local_machine/baton/confirm.rs
+  - core/crates/ployzd-core/src/machine/local_machine/baton/held_back.rs
+sync:
 ---
 
 # Verify a Server gone past deploying again

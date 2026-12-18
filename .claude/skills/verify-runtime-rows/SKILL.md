@@ -1,6 +1,12 @@
 ---
 name: verify-runtime-rows
 description: Model-check `ployz.runtime.changes.v1` end to end (the owner publishing complete snapshots through writes, unreadable keys and a roster change; the entry's feed calling RuntimeRows::publish per subscriber, paging, refusing a snapshot over RuntimeLimits, failing on a roster change and being cut; a reader that keeps one fold across reconnects, with the same limits, and the mirror of the ops it returns) with the Stateright model in core/crates/ployz-verify/src/runtime_rows.rs, which calls the real fold. Use when a change touches core/crates/ployz-core/src/runtime_rows.rs (RuntimeRows::apply, publish, with_limits, ready, view; RuntimeLimits, RUNTIME_LIMITS; rows_pages; RuntimeView::snapshot_ops, diff, keys, incomplete), ployzd's feed in core/crates/ployzd-core/src/runtime_changes.rs (the delivery deadline, the roster check, the refusal status), or a reader's fold of the changes stream.
+covers:
+  - core/crates/ployz-core/src/runtime_rows.rs
+  - core/crates/ployzd-api/src/machine_api/local.rs
+  - core/crates/ployzd-core/src/runtime_changes.rs
+  - dashboard/src/modules/runtime/runtime-hub.server.ts
+sync:
 ---
 
 # Verify runtime rows

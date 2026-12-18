@@ -222,6 +222,51 @@ class CiTest(unittest.TestCase):
         self.assertIn("!github.event.pull_request.draft", condition)
         self.assertNotIn("exit 1", job)
 
+    def test_a_red_nightly_opens_bumps_and_closes_one_issue(self):
+        run = "https://example.test/run/1"
+        red = {"models": {"result": "failure"}, "commit": {"result": "skipped"}, "macos-cli": {"result": "cancelled"}}
+        green = {"models": {"result": "success"}, "commit": {"result": "skipped"}}
+        self.assertEqual(ci["failed_jobs"](green), [])
+        failed = ci["failed_jobs"](red)
+        self.assertEqual(failed, ["macos-cli", "models"])
+        self.assertEqual(ci["nightly_body"](red, failed, run), f"[Nightly run]({run}) failed: macos-cli (cancelled), models (failure)")
+
+        def gh_with(open_issues):
+            calls = []
+
+            def gh(args):
+                calls.append(args[1:4] if args[2] in {"comment", "close", "edit"} else args[1:3])
+                return json.dumps(open_issues) if args[1:3] == ["issue", "list"] else ""
+            return gh, calls
+
+        other = {"number": 4, "title": f"Not the {ci['NIGHTLY_ISSUE']}"}
+        mine = {"number": 7, "title": ci["NIGHTLY_ISSUE"]}
+        report = lambda gh: ci["report_issue"](ci["NIGHTLY_ISSUE"], "red", gh)
+        replace = lambda gh: ci["report_issue"](ci["NIGHTLY_ISSUE"], "red", gh, replace=True)
+        close = lambda gh: ci["close_issue"](ci["NIGHTLY_ISSUE"], gh)
+        for open_issues, action, last in [
+            ([other], report, ["issue", "create"]),
+            ([other, mine], report, ["issue", "comment", "7"]),
+            ([other, mine], replace, ["issue", "edit", "7"]),
+            ([other], replace, ["issue", "create"]),
+            ([other, mine], close, ["issue", "close", "7"]),
+            ([other], close, ["issue", "list"]),
+        ]:
+            with self.subTest(open_issues=open_issues, last=last):
+                gh, calls = gh_with(open_issues)
+                action(gh)
+                self.assertEqual(calls[-1], last)
+
+    def test_the_nightly_issue_waits_on_every_main_job(self):
+        workflow = (SCRIPT.parent.parent / ".github/workflows/main.yml").read_text()
+        jobs_section = workflow.split("\njobs:\n", 1)[1]
+        jobs = {line[2:-1] for line in jobs_section.splitlines() if line.startswith("  ") and not line.startswith("   ")
+                and line.endswith(":")}
+        job = jobs_section.split("\n  nightly-issue:\n", 1)[1].split("\n\n  ", 1)[0]
+        needs = next(line for line in job.splitlines() if line.startswith("    needs:"))
+        listed = {name.strip() for name in needs.split("[", 1)[1].rstrip("]").split(",")}
+        self.assertEqual(listed, jobs - {"nightly-issue"}, "nightly-issue must need every job in main.yml")
+
     def test_cloud_stage_runs_alone_and_preserves_failure(self):
         script = SCRIPT.parent.parent / "dashboard/scripts/pr-check.sh"
         with tempfile.TemporaryDirectory() as directory:
