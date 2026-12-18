@@ -704,7 +704,7 @@ describe("callCloud", () => {
       for (const opened of [{ status: "unreachable", error: null }, { status: "no_connection" }] as const) {
         expect(yield* callCloud(member, { ask: { query: "servers", only: null } }).pipe(runtime(opened, []), Effect.provide(services))).toEqual({
           ok: true,
-          value: { servers: [], seen: expect.objectContaining({ from: "cloud_cache", unanswered: [] }) },
+          value: { servers: [], seen: expect.objectContaining({ from: "cloud_cache", unanswered: [] }), adding: [] },
         });
         expect(yield* callCloud(member, { ask: LOGS }).pipe(runtime(opened, []), Effect.provide(services))).toEqual(noServers);
         expect(yield* callCloud(member, { act: REMOVE }).pipe(runtime(opened, []), Effect.provide(services))).toEqual(noServers);

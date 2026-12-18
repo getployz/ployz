@@ -106,7 +106,7 @@ impl Tool for ServerAdd {
     const NAME: &'static str = "server_add";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Add a Server";
-    const DESCRIPTION: &'static str = "The command a person runs to add a Server to a region. With no region it joins the default one. Nothing changes until they run it. server_show lists Servers still being added, with how a failed run ended. When it names --replace-docker, the person may rerun the same command with that flag to replace the Server's distro Docker, only if they agree; never run it yourself.";
+    const DESCRIPTION: &'static str = "The command a person runs to add a Server to a region. With no region it joins the default one. Nothing changes until they run it. server_show tracks it.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::Anywhere;
 
@@ -145,7 +145,7 @@ impl Tool for ServerShow {
     const NAME: &'static str = "server_show";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Show Servers";
-    const DESCRIPTION: &'static str = "Show your Servers, or one: state, release and any newer one, settings, host facts, the Environments running there, leftovers no Environment owns and the latest operation, and a failed, lost or interrupted Drain a later operation hides. One named Server also shows each Service's use and its disk. Also Servers still being added and how a failed run ended. Also the Organization's upgrade policy: its Release Channel and whether Servers upgrade on their own.";
+    const DESCRIPTION: &'static str = "Show your Servers, or one: state, release and any newer one, settings, host facts, the Environments running there, leftovers no Environment owns and the latest operation, and a failed, lost or interrupted Drain a later operation hides. One named Server also shows each Service's use and its disk. Also the Organization's upgrade policy: its Release Channel and whether Servers upgrade on their own.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::CloudOnly { local_next: None };
 
