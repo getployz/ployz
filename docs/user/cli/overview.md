@@ -756,7 +756,7 @@ A command that deletes something, such as `ployz project rm shop`, shows what go
 `Remove Project shop? [y/N]`. Anything but y, or Ctrl-C, cancels. `--yes` answers ahead. Without a
 terminal, in CI, with `--json`, or when nobody is there to answer it never asks: without `--yes` it exits 4 and
 prints the command to run again with `--yes`. Commands that would otherwise ask you to choose, such as `ployz ctx use` without
-a name or the storage choice in `ployz server add`, exit 4 with `choice_required` and name the flag or argument that chooses. A `deploy`, with or without
+a name or the storage choice in `ployz server add`, exit 4 with `choice_required` and name the flag or argument that chooses. `ployz server add` on a server whose Docker it can't use asks before replacing it; `--replace-docker` answers ahead, and without a terminal it exits 4 and prints the command again with `--replace-docker`. Its `--json` error lists every problem in `details.blockers` and sets `details.fix` to `replace_docker` when that flag fixes them all. A `deploy`, with or without
 `--skip-deploy`, that deletes a volume's data asks yes or no in a terminal. Without one it changes
 nothing, exits with `confirmation_required` and names the command to run again with `--yes`. See
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first).

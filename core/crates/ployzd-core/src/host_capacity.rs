@@ -24,13 +24,7 @@ fn observe_at(meminfo: &Path, disk: &Path) -> HostCapacity {
     }
 }
 
-pub fn filesystem_space(path: impl AsRef<Path>) -> io::Result<(u64, u64)> {
-    let stat = nix::sys::statvfs::statvfs(path.as_ref()).map_err(io::Error::other)?;
-    Ok((
-        stat.blocks().saturating_mul(stat.fragment_size()),
-        stat.blocks_available().saturating_mul(stat.fragment_size()),
-    ))
-}
+pub use ployz_host::filesystem_space;
 
 pub(crate) fn memory_capacity() -> io::Result<(u64, u64)> {
     memory_capacity_at(Path::new("/proc/meminfo"))

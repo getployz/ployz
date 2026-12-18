@@ -1,9 +1,7 @@
 use ployz_core::probe_document::{Blocker, BlockerCode, OsRelease, Virtualization};
 
-use super::packages::PackageManager;
-
 /// What ended the choice of a ZFS route: a reason the Machine has none, or a read that failed.
-pub(super) enum RouteStop<E> {
+pub enum RouteStop<E> {
     Blocked(Blocker),
     Unread(E),
 }
@@ -12,7 +10,7 @@ pub(super) enum RouteStop<E> {
 /// Secure Boot, then virtualization. The assessment answers from the probe document and the
 /// installer from the host, so each passes its own reads. They are lazy: a Machine refused by
 /// its OS, or by Secure Boot, never has its virtualization read.
-pub(super) fn choose<E>(
+pub fn choose<E>(
     os: &OsRelease,
     secure_boot: impl FnOnce() -> Result<Option<bool>, E>,
     virtualization: impl FnOnce() -> Result<Virtualization, E>,
@@ -42,7 +40,7 @@ fn unsupported_os(os: &OsRelease) -> Blocker {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum ZfsRoute {
+pub enum ZfsRoute {
     /// Canonical's prebuilt module package for the running kernel.
     Ubuntu,
     /// Debian's `zfs-dkms` from `contrib`, built on the Machine and rebuilt by DKMS for new
@@ -57,7 +55,8 @@ pub(super) enum ZfsRoute {
 }
 
 impl ZfsRoute {
-    pub(super) fn for_os(os: &OsRelease) -> Option<Self> {
+    #[must_use]
+    pub fn for_os(os: &OsRelease) -> Option<Self> {
         match (os.id.as_str(), os.version_id.as_deref()) {
             ("ubuntu", _) => Some(Self::Ubuntu),
             ("debian", Some("12")) => Some(Self::Debian {
@@ -74,22 +73,17 @@ impl ZfsRoute {
     }
 
     /// Whether the Machine builds the module itself, unsigned, rather than installing Ubuntu's.
-    pub(super) fn builds_module(self) -> bool {
+    #[must_use]
+    pub fn builds_module(self) -> bool {
         !matches!(self, Self::Ubuntu)
     }
 
-    pub(super) fn prepare_minutes(self) -> u32 {
+    #[must_use]
+    pub fn prepare_minutes(self) -> u32 {
         match self {
             Self::Ubuntu => 1,
             Self::Debian { .. } => 10,
             Self::AmazonLinux => 20,
-        }
-    }
-
-    pub(super) fn package_manager(self) -> PackageManager {
-        match self {
-            Self::Ubuntu | Self::Debian { .. } => PackageManager::Apt,
-            Self::AmazonLinux => PackageManager::Dnf,
         }
     }
 }
@@ -158,10 +152,7 @@ mod tests {
         let ubuntu = ZfsRoute::for_os(&os("ubuntu", "Ubuntu", Some("24.04"))).unwrap();
         assert!(matches!(ubuntu, ZfsRoute::Ubuntu));
         assert!(!ubuntu.builds_module());
-        assert_eq!(
-            (ubuntu.prepare_minutes(), ubuntu.package_manager().command()),
-            (1, "apt-get")
-        );
+        assert_eq!(ubuntu.prepare_minutes(), 1);
         let bookworm = ZfsRoute::for_os(&os("debian", "Debian", Some("12"))).unwrap();
         assert!(matches!(
             bookworm,
@@ -179,16 +170,10 @@ mod tests {
             }
         ));
         assert!(trixie.builds_module());
-        assert_eq!(
-            (trixie.prepare_minutes(), trixie.package_manager().command()),
-            (10, "apt-get")
-        );
+        assert_eq!(trixie.prepare_minutes(), 10);
         let amazon = ZfsRoute::for_os(&os("amzn", "Amazon Linux", Some("2023"))).unwrap();
         assert!(matches!(amazon, ZfsRoute::AmazonLinux));
-        assert_eq!(
-            (amazon.prepare_minutes(), amazon.package_manager().command()),
-            (20, "dnf")
-        );
+        assert_eq!(amazon.prepare_minutes(), 20);
         assert!(ZfsRoute::for_os(&os("debian", "Debian", Some("11"))).is_none());
     }
 

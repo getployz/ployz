@@ -1015,6 +1015,9 @@ pub(super) fn provisioning_flags(command: Command) -> Command {
                 .value_hint(ValueHint::FilePath)
                 .help("SSH private key for DESTINATION"),
         )
+        .arg(switch("replace-docker", None).help(
+            "Replace a Docker Ployz can't use with Docker's own packages; Docker restarts",
+        ))
         .arg(switch("accept-new-host-key", None).help(
             "Trust DESTINATION's SSH host key if this computer has none for it; a changed key is still refused",
         ))

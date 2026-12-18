@@ -106,38 +106,68 @@ only**; see [Start without ZFS](../servers/add-a-server.md#start-without-zfs) fo
 
 ## The install stops while checking Docker
 
-The server already has a Docker that Ployz can't use. Setup stops before it changes anything, so
-fix Docker and run the command again. Or uninstall Docker, and Ployz installs a current one.
+The server already has a Docker that Ployz can't use. Setup checks before it installs or
+changes anything, and lists every problem it found, with the full detail below:
+
+```text
+error: Docker on this server is too old
+  Docker 26.1 (needs 29.2+)
+  Buildx 0.13 (needs 0.18+)
+  containerd image store off
+Fix: sudo ployz server add --code ... --replace-docker
+  Replaces Debian's Docker packages with Docker's own
+
+1. Docker 26.1.5+dfsg1 from Debian's docker.io package is too old: ...
+2. Docker Buildx 0.13.1+ds1 from the docker-buildx package is too old: ...
+3. Docker isn't using the containerd image store, ...
+next: sudo ployz server add --code ... --replace-docker
+```
+
+When Docker came from a package manager, run the `Fix:` line: `--replace-docker` fixes every
+problem listed in one run. In a terminal, Ployz asks first instead. It names the packages it
+removes, any other package that needs them and would go too (such as `podman`), and how many
+running containers restart. Images and containers made before the
+containerd image store was on stay on disk, hidden until you turn the store off. Volumes stay.
+
+To fix Docker yourself instead:
 
 - `Docker is installed but not running. Start it (systemctl start docker) and run this again.`
 
   Run `sudo systemctl start docker`, then run the command again.
 
-- `Docker ... is too old: Ployz needs Docker 29.2 or newer. Upgrade Docker, or uninstall it and run this again so Ployz installs a current one.`
+- `Docker ... from Debian's docker.io package is too old: Ployz needs Docker 29.2 or newer.`
 
-  Upgrade Docker from the source you installed it from. A distribution's own Docker package, like
-  Amazon Linux's `docker`, is often older: remove it with `sudo dnf remove docker` or
-  `sudo apt-get remove docker.io`, then run the command again.
+  Remove every package of the distribution's Docker, not just `docker.io`. On Debian 13,
+  `docker-cli` and `docker-buildx` are packages of their own, and Docker's installer fails on the
+  files they leave:
 
-  Ployz 0.3.2 and earlier then fail to start the Docker they install: `restart Docker: Job for
-  docker.service failed`. Run `sudo systemctl reset-failed docker.socket docker.service` and
-  `sudo systemctl restart docker.socket docker.service`, then run the command again.
+  ```sh
+  sudo apt-get remove docker.io docker-doc docker-compose docker-cli docker-buildx podman-docker containerd runc
+  ```
 
-- `Docker Buildx ... is too old: Ployz needs Buildx 0.18 or newer. Upgrade Docker, or uninstall it and run this again so Ployz installs a current one.`
+  On Amazon Linux, run `sudo dnf remove docker`. Then run the command again, and Ployz installs
+  Docker. If you already removed only `docker.io`, Ployz removes what's left before it installs.
 
-  Upgrade the buildx plugin along with Docker, or uninstall Docker.
+- `Docker's packages can't install beside ..., left from an earlier Docker. Removing them would also remove ...`
 
-- `Docker isn't using the containerd image store, which Ployz needs to build and move images between Servers. Enable it in /etc/docker/daemon.json ("features": {"containerd-snapshotter": true}) and restart Docker, or uninstall Docker and run this again.`
+  Another package, such as `podman`, needs what the earlier Docker left behind. Run the command
+  again with `--replace-docker` to remove them all, or remove them yourself first.
 
-  Add `"features": {"containerd-snapshotter": true}` to `/etc/docker/daemon.json` and run
-  `sudo systemctl restart docker`. Images you pulled before switching don't carry over, so pull
-  them again.
+- `Docker Buildx ... from the docker-buildx package is too old: Ployz needs Buildx 0.18 or newer.`
 
-- `Docker's live-restore is off, and Ployz can't turn it on because /etc/docker/daemon.json isn't a JSON object (...)`
+  Docker's own Engine is installed, but Debian's Buildx still holds the plugin. Swap it:
+  `sudo apt-get remove docker-buildx && sudo apt-get install docker-buildx-plugin`.
 
-  Ployz adds `"live-restore": true` to `/etc/docker/daemon.json` itself, but only to a file it
-  can read. Fix the file, or add the setting yourself and run `sudo systemctl reload docker`,
-  then run the command again.
+- `Docker isn't using the containerd image store, which Ployz needs to build and move images between Servers.`
+
+  Upgrading Docker over an old `/var/lib/docker` keeps the old store. Add
+  `"features": {"containerd-snapshotter": true}` to `/etc/docker/daemon.json` and run
+  `sudo systemctl restart docker`. Images you pulled before don't carry over, so pull them again.
+
+- `Ployz can't change Docker's settings because /etc/docker/daemon.json isn't a JSON object (...)`
+
+  Ployz adds its settings to `/etc/docker/daemon.json` itself, but only to a file it can read.
+  Fix the file, then run the command again.
 
 - `Ployz turned on live-restore in /etc/docker/daemon.json, but Docker still reports it off after a reload...`
 
