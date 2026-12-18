@@ -6,7 +6,7 @@ const failure = (more: Partial<SetupFailure>): SetupFailure => ({
 });
 
 describe("shownFailure", () => {
-  it("shortens an older CLI's report: a count for its blockers, each cut to its first clause, the rest under Details", () => {
+  it("shortens an older CLI's report: a count for its blockers, each cut to its first clause, only their full messages under Details", () => {
     const shown = shownFailure(failure({
       error: "Ployz can't install on this Server until 2 problems are fixed:; 1. Docker 26.1.5+dfsg1 …",
       blockers: [
@@ -21,7 +21,6 @@ describe("shownFailure", () => {
       details: [
         "Docker 26.1.5+dfsg1 from Debian's docker.io package is too old: Ployz needs Docker 29.2 or newer. Remove it.",
         "Docker isn't using the containerd image store, which Ployz needs. Turn it on.",
-        "Ployz can't install on this Server until 2 problems are fixed:; 1. Docker 26.1.5+dfsg1 …",
       ],
       runAgain: false,
     });
