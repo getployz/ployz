@@ -25,8 +25,9 @@ type Carries<O extends string> = { readonly [K in O]: Carried };
 type Struct = Schema.Struct<Schema.Struct.Fields>;
 type Surfaces<O extends string> = {
   /** `ployz` through `/api/cli`: `:id` is the route's id segment, the rest are body fields. */
-  readonly cli: { readonly route: string; readonly body: Struct | null; readonly options: Carries<O> } | Absent;
-  readonly agent: { readonly tool: string; readonly selects?: string; readonly options: Carries<O> } | Absent;
+  readonly cli: { readonly route: string; readonly body: Struct | null; readonly unkeyed?: Readonly<Record<string, string>>; readonly options: Carries<O> } | Absent;
+  readonly agent: { readonly tool: string; readonly selects?: string; readonly unkeyed?: string; readonly options: Carries<O> } | Absent;
+  /** The dashboard's server fn and the input it validates. `ungated` says why it skips the approval gate. */
   readonly ui: { readonly fn: string; readonly input: Struct; readonly ungated?: string; readonly unkeyed?: string; readonly options: Carries<O> } | Absent;
 };
 
@@ -49,6 +50,7 @@ const AGENT_ENVIRONMENT = { via: ["project", "environment"] } as const;
 const AGENT_LOSS = { via: ["accept_volume_loss", "version"] } as const;
 const STAGED = { absent: "The dashboard stages it in the Volume's placement, and the deploy runs it." } as const;
 const VOLUME_RUNS = "POST volumes/:id/runs";
+const SYNC_NOW = "Sync now hands each mirror its next pull while the caller waits and queues nothing, one sync of a Volume at a time; a resend hands the same or a newer one.";
 
 const SERVICE_ACT_SURFACES = {
   cli: { absent: "`ployz service` reaches the Servers through Server Access, not a Cloud run." },
@@ -124,6 +126,7 @@ export const OPERATION_PARITY = {
       cli: {
         route: "POST servers/:id/forget",
         body: ForgetServer,
+        unkeyed: { "POST servers/:id/departed": "It records the Servers the Cluster no longer lists and answers whether Cloud still keeps this one, so a resend comes to the same answer." },
         options: { server: { via: ":id" } },
       },
       agent: { tool: "server_remove", selects: "forget", options: { server: { via: "server" } } },
@@ -266,16 +269,18 @@ export const OPERATION_PARITY = {
       cli: {
         route: VOLUME_RUNS,
         body: VOLUME_RUN_BODIES.sync,
+        unkeyed: { "POST volumes/:id/sync": SYNC_NOW },
         options: { volume: { via: ":id" }, environment: { via: "environment" }, full: { via: "full" }, wait: CLI_FOLLOWS },
       },
       agent: {
         tool: "volume_mirror",
+        unkeyed: SYNC_NOW,
         options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT, full: { via: "full" }, wait: { via: "wait_seconds" } },
       },
       ui: {
         fn: "refreshMirrorServerFn",
         input: VolumeInput,
-        unkeyed: "Sync now hands each mirror its next pull while the page waits and queues nothing, one sync of a Volume at a time; a resend hands the same or a newer one.",
+        unkeyed: SYNC_NOW,
         options: {
           volume: { via: "volumeId" },
           environment: { via: "environment" },
@@ -321,6 +326,7 @@ export const OPERATION_PARITY = {
       cli: {
         route: VOLUME_RUNS,
         body: VOLUME_RUN_BODIES.delete_mirror,
+        unkeyed: { "POST volume-leftovers/:id/rm": "It deletes only the copy its confirm names, so a resend finds that copy gone or its delete holding the Volume, and is refused." },
         options: { volume: { via: ":id" }, environment: { via: "environment" }, slot: { via: "slot" }, confirmName: { via: "confirm" }, ifOldCopy: { via: "kind" }, acceptLoss: CLI_APPROVAL },
       },
       agent: {

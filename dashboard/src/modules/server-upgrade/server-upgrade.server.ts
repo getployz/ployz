@@ -741,21 +741,26 @@ export const startRollout = (caller: { readonly organizationId: string; readonly
     return { ok: true, id: rollout } as const;
   });
 
-/** The Servers Rollout `rollout` queued, each with its attempt; for one that joined another or queued none, the Rollout under way. */
+/**
+ * Rollout `rollout`'s channel and the Servers it queued, each with its attempt; for one that joined another or queued
+ * none, the Rollout under way, else the Organization's channel and no Server.
+ */
 export const rolloutServers = Effect.fn("ServerUpgrade.rolloutServers")(function* (organizationId: string, rollout: string) {
   const { drizzle } = yield* Database;
   const machines = yield* drizzle.selectDistinct({ id: serverUpgradeAttempt.machineId }).from(serverUpgradeAttempt)
     .where(eq(serverUpgradeAttempt.organizationId, organizationId));
   const attempts = machines.map(({ id }) => rolloutAttemptId(rollout, id));
-  const rows = attempts.length === 0 ? [] : yield* drizzle.select({
+  const queued = attempts.length === 0 ? [] : yield* drizzle.select({
     id: serverUpgradeAttempt.machineId,
     name: serverUpgradeAttempt.serverName,
     attempt: serverUpgradeAttempt.attemptId,
+    channel: serverUpgradeAttempt.channel,
   }).from(serverUpgradeAttempt)
     .where(and(eq(serverUpgradeAttempt.organizationId, organizationId), inArray(serverUpgradeAttempt.attemptId, attempts)))
     .orderBy(serverUpgradeAttempt.serverName, serverUpgradeAttempt.machineId);
-  if (rows.length > 0) return rows.map(({ id, name, attempt }) => ({ id, name: name ?? id.slice(0, 12), attempt }));
-  return yield* liveRollout(organizationId);
+  const held = queued.length > 0 ? queued : yield* liveRollout(organizationId);
+  const channel = held[0]?.channel ?? (yield* organizationReleaseChannel(organizationId));
+  return { channel, servers: held.map(({ id, name, attempt }) => ({ id, name: name ?? id.slice(0, 12), attempt })) };
 });
 
 const liveRollout = Effect.fn("ServerUpgrade.liveRollout")(function* (organizationId: string) {
@@ -764,14 +769,14 @@ const liveRollout = Effect.fn("ServerUpgrade.liveRollout")(function* (organizati
     id: serverUpgradeAttempt.machineId,
     name: serverUpgradeAttempt.serverName,
     attempt: serverUpgradeAttempt.attemptId,
+    channel: serverUpgradeAttempt.channel,
     outcome: serverUpgradeAttempt.outcome,
     startedAt: serverUpgradeAttempt.startedAt,
     now: postgresNow,
   }).from(serverUpgradeAttempt)
     .where(and(eq(serverUpgradeAttempt.organizationId, organizationId), inArray(serverUpgradeAttempt.outcome, ["queued", "running"])))
     .orderBy(serverUpgradeAttempt.serverName, serverUpgradeAttempt.machineId);
-  return rows.filter((row) => attemptState(row, row.now.getTime()) !== "unknown")
-    .map(({ id, name, attempt }) => ({ id, name: name ?? id.slice(0, 12), attempt }));
+  return rows.filter((row) => attemptState(row, row.now.getTime()) !== "unknown");
 });
 
 export const readCliServerUpgrade = Effect.fn("ServerUpgrade.readCli")(function* (organizationId: string, attemptId: string) {

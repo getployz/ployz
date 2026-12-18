@@ -140,12 +140,16 @@ export const upgradeServer = (
 /** Upgrades every Server behind along the Organization's Release Channel: the channel and the Servers the Rollout takes, with their attempts. */
 export const upgradeBehind = (caller: Caller, channel: string | undefined, call: OperationCall) =>
   holding(caller, "server.upgrade", undefined, Effect.gen(function* () {
-    const plan = yield* planRollout(caller.organization.id, channel);
-    if (!plan.ok) return refused(plan.refusal);
+    const organizationId = caller.organization.id;
     const request = { tool: OPERATIONS["server.upgrade"].idempotency, key: call.key, body: { behind: true, channel: channel ?? null } };
-    const admission = yield* admitOperation(caller.organization.id, request, Effect.succeed(startRollout(actor(caller), plan.value)));
+    const answered = yield* replayed(organizationId, request);
+    const admission = answered ?? (yield* Effect.gen(function* () {
+      const plan = yield* planRollout(organizationId, channel);
+      if (!plan.ok) return refused(plan.refusal);
+      return yield* admitOperation(organizationId, request, Effect.succeed(startRollout(actor(caller), plan.value)));
+    }));
     if (!admission.ok) return admission;
-    return { ...admission, value: { channel: plan.value.channel, servers: yield* rolloutServers(caller.organization.id, admission.id) } };
+    return { ...admission, value: yield* rolloutServers(organizationId, admission.id) };
   }));
 
 export const requestServerUpgrade = (caller: Caller, input: { readonly machineId: MachineId | null; readonly requestId: string }) =>

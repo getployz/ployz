@@ -1049,16 +1049,18 @@ describe("roll-out-server-upgrade", () => {
   });
 
   describe("Upgrade every Server behind, by request key", () => {
-    const behind = (key: string) => runEffect(upgradeBehind(admin(), undefined, { key, approved: null }));
+    const behind = (key: string) => runEffect(upgradeBehind(admin(), "stable", { key, approved: null }));
 
-    it("answers a resent key with the Rollout it queued, even after it ended, and queues another only for a new key", async () => {
+    it("answers a resent key with the Rollout it queued, even after it ended or the channel moved, and queues another only for a new key", async () => {
       const first = await behind("rollout-1");
       expect(first).toMatchObject({ ok: true, value: { channel: "stable", servers: [{ id: machineId, name: "web-1" }] } });
       const [event] = send.mock.lastCall ?? [];
       await rollOutRequested((event as { data: ServerUpgradeRequestedEventData }).data);
+      await harness.pool.query(`insert into organization_server_upgrades (organization_id, channel) values ('${organizationId}', 'beta')`);
 
       expect(await behind("rollout-1")).toEqual(first);
       expect(send).toHaveBeenCalledTimes(1);
+      await harness.pool.query(`delete from organization_server_upgrades where organization_id = '${organizationId}'`);
 
       const other = await behind("rollout-2");
       expect(other).toMatchObject({ ok: true, value: { servers: [{ id: machineId }] } });

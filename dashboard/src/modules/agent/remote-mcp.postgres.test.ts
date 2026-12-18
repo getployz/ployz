@@ -716,7 +716,10 @@ it.live("a keyed tool's call without a request key is refused naming request_key
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const writes = vi.spyOn(shop.store, "write");
     const resend = () => Effect.promise(() => agent.client.callTool({ name: "deploy", arguments: { intent: "Test the tool.", ...SHOP } }));
-    const unkeyed = { isError: true, structuredContent: { ok: false, refusal: { code: "invalid_argument", field: "request_key", writes: "none" } } };
+    const unkeyed = { isError: true, structuredContent: { ok: false, refusal: {
+      code: "invalid_argument", field: "request_key", writes: "none",
+      retry: { tool: "deploy", input: { ...SHOP, request_key: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/) } },
+    } } };
     expect([yield* resend(), yield* resend()]).toMatchObject([unkeyed, unkeyed]);
     expect(writes).not.toHaveBeenCalled();
     expect(yield* proposalCount(shop)).toBe(0);
