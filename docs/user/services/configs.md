@@ -97,7 +97,7 @@ reads at most 32 MiB of it, so a wrong path such as a disk image or `/dev/zero` 
 
 ## From the CLI
 
-Each command stages a change, like the dashboard, so run `ployz deploy` to apply it:
+Commands that change a config stage the change, like the dashboard, so run `ployz deploy` to apply it:
 
 ```sh
 ployz config add app-settings --mount web:/etc/app
