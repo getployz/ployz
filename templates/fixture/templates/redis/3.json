@@ -1,5 +1,6 @@
 {
   "appVersion": "8",
+  "kind": "database",
   "category": "database",
   "description": "An in-memory data store for caching, queues and sessions.",
   "icon": "redis",

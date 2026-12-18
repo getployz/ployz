@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 pub enum Generator {
     Characters(Characters),
     Keypair(Keypair),
+    Uuid(Uuid),
 }
 
 /// `length` characters drawn uniformly from `charset`, written as `secret` takes it,
@@ -72,6 +73,31 @@ impl TryFrom<StoredKeypair> for Keypair {
     }
 }
 
+/// A random version 4 UUID, lowercase and hyphenated.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Uuid {
+    uuid: UuidVersion,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum UuidVersion {
+    #[default]
+    V4,
+}
+
+impl Uuid {
+    #[must_use]
+    pub fn made_from(self, bytes: [u8; 16]) -> String {
+        let UuidVersion::V4 = self.uuid;
+        uuid::Builder::from_random_bytes(bytes)
+            .into_uuid()
+            .hyphenated()
+            .to_string()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum KeyAlgorithm {
@@ -90,10 +116,11 @@ pub enum KeyEncoding {
     Hex,
 }
 
-/// Why text that calls `secret` or `keypair` is not a generated value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum GeneratorError {
-    #[error("`${{{{ secret(…) }}}}` and `${{{{ keypair(…) }}}}` must be the whole value")]
+    #[error(
+        "`${{{{ secret(…) }}}}`, `${{{{ keypair(…) }}}}` and `${{{{ uuid() }}}}` must be the whole value"
+    )]
     NotWhole,
     #[error("secret takes a length, then a quoted charset: secret(32, \"a-zA-Z0-9\")")]
     Malformed,
@@ -115,6 +142,8 @@ pub enum GeneratorError {
     KeypairPublic,
     #[error("keypair's encoding is \"base64url\", \"base64\" or \"hex\"")]
     KeypairEncoding,
+    #[error("uuid takes no arguments: uuid()")]
+    UuidMalformed,
 }
 
 /// The fingerprint an [arriving](super::VariableValue::Arriving) generated variable is
@@ -127,8 +156,8 @@ pub const MIN_LENGTH: u16 = 8;
 pub const MAX_LENGTH: u16 = 256;
 
 impl Generator {
-    /// The generator `text` asks for: `None` when it calls neither `secret` nor
-    /// `keypair`, so it is ordinary text. `$${{ secret() }}` is the literal text, as
+    /// The generator `text` asks for: `None` when it calls none of `secret`, `keypair`
+    /// and `uuid`, so it is ordinary text. `$${{ secret() }}` is the literal text, as
     /// for references.
     ///
     /// # Errors
@@ -145,6 +174,8 @@ impl Generator {
         match function {
             Function::Secret => Characters::parse_args(call.trim()).map(Self::Characters),
             Function::Keypair => Keypair::parse_args(call.trim()).map(Self::Keypair),
+            Function::Uuid if call.trim().is_empty() => Ok(Self::Uuid(Uuid::default())),
+            Function::Uuid => Err(GeneratorError::UuidMalformed),
         }
         .map(Some)
     }
@@ -334,6 +365,9 @@ impl fmt::Display for Generator {
                 "${{{{ keypair(\"ed25519\", \"{public}\", \"{}\") }}}}",
                 encoding.name()
             ),
+            Self::Uuid(Uuid {
+                uuid: UuidVersion::V4,
+            }) => formatter.write_str("${{ uuid() }}"),
         }
     }
 }
@@ -342,6 +376,7 @@ impl fmt::Display for Generator {
 enum Function {
     Secret,
     Keypair,
+    Uuid,
 }
 
 fn whole_call(text: &str) -> Option<(Function, &str)> {
@@ -354,12 +389,16 @@ fn whole_call(text: &str) -> Option<(Function, &str)> {
 }
 
 fn generator_call(text: &str) -> Option<(Function, &str)> {
-    [("secret", Function::Secret), ("keypair", Function::Keypair)]
-        .into_iter()
-        .find_map(|(name, function)| {
-            let rest = text.strip_prefix(name)?.trim_start().strip_prefix('(')?;
-            Some((function, rest))
-        })
+    [
+        ("secret", Function::Secret),
+        ("keypair", Function::Keypair),
+        ("uuid", Function::Uuid),
+    ]
+    .into_iter()
+    .find_map(|(name, function)| {
+        let rest = text.strip_prefix(name)?.trim_start().strip_prefix('(')?;
+        Some((function, rest))
+    })
 }
 
 fn calls_generator(text: &str) -> bool {
@@ -424,14 +463,14 @@ mod tests {
     fn characters(text: &str) -> Characters {
         match parsed(text) {
             Generator::Characters(characters) => characters,
-            Generator::Keypair(_) => panic!("{text} is a keypair"),
+            other @ (Generator::Keypair(_) | Generator::Uuid(_)) => panic!("{text} is {other}"),
         }
     }
 
     fn keypair(text: &str) -> Keypair {
         match parsed(text) {
             Generator::Keypair(keypair) => keypair,
-            Generator::Characters(_) => panic!("{text} is a secret"),
+            other @ (Generator::Characters(_) | Generator::Uuid(_)) => panic!("{text} is {other}"),
         }
     }
 
@@ -743,11 +782,52 @@ mod tests {
     }
 
     #[test]
+    fn uuid_takes_no_arguments_and_stores_as_it_reads() {
+        let generator = parsed("${{uuid( )}}");
+        assert_eq!(generator, Generator::Uuid(Uuid::default()));
+        assert_eq!(generator.to_string(), "${{ uuid() }}");
+        let stored = serde_json::to_string(&generator).unwrap();
+        assert_eq!(stored, r#"{"uuid":"v4"}"#);
+        assert_eq!(
+            serde_json::from_str::<Generator>(&stored).unwrap(),
+            generator
+        );
+        for text in ["${{ uuid(4) }}", "${{ uuid(\"v4\") }}"] {
+            assert_eq!(
+                Generator::parse(text),
+                Err(GeneratorError::UuidMalformed),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            Generator::parse("relay-${{ uuid() }}"),
+            Err(GeneratorError::NotWhole)
+        );
+    }
+
+    #[test]
+    fn a_uuid_is_version_4_whatever_its_bytes() {
+        for bytes in [[0_u8; 16], [0xff; 16]] {
+            let made = Uuid::default().made_from(bytes);
+            let read = uuid::Uuid::parse_str(&made).unwrap();
+            assert_eq!(read.get_version_num(), 4);
+            assert_eq!(read.get_variant(), uuid::Variant::RFC4122);
+            assert_eq!(made, read.hyphenated().to_string());
+        }
+        assert_eq!(
+            Uuid::default().made_from([0; 16]),
+            "00000000-0000-4000-8000-000000000000"
+        );
+    }
+
+    #[test]
     fn text_without_a_secret_call_is_ordinary() {
         for text in [
             "plain",
             "${{ PASSWORD }}",
             "${{ db.secret }}",
+            "${{ uuid }}",
+            "${{ uuid.KEY }}",
             "$${{ secret() }}",
             "secret(32)",
         ] {

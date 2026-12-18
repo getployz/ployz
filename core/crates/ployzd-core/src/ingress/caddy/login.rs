@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use super::subroute;
 use crate::ingress::login::{
-    APP_COOKIES_WITHOUT_LOGIN_HEADER, CHECK_PATH, HOST_HEADER, LOGIN_HEADER, REQUEST_HEADER,
-    SOCKET, URI_HEADER, USER_HEADER,
+    APP_COOKIES_WITHOUT_LOGIN_HEADER, CHECK_PATH, HOST_HEADER, LOGIN_HEADER, METHOD_HEADER,
+    REQUEST_HEADER, SOCKET, URI_HEADER, USER_HEADER,
 };
 use crate::ingress::projection::IngressSite;
 
@@ -104,6 +104,7 @@ impl LoginSite<'_> {
             HOST_HEADER: [self.host.as_str()],
             LOGIN_HEADER: [base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(login)],
             URI_HEADER: ["{http.request.orig_uri}"],
+            METHOD_HEADER: ["{http.request.orig_method}"],
             REQUEST_HEADER: ["{http.request.uuid}"],
         })
     }

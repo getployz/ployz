@@ -15,7 +15,7 @@ use ts_rs::TS;
 
 use crate::error;
 use crate::template::{
-    TemplateFeature, TemplateSpec, unsupported_features, validate_template_spec,
+    TemplateFeature, TemplateKind, TemplateSpec, unsupported_features, validate_template_spec,
 };
 
 /// The catalog's `index.json`.
@@ -39,6 +39,9 @@ pub struct TemplateIndexEntry {
     pub requires: Vec<String>,
     pub name: String,
     pub description: String,
+    #[serde(default, skip_serializing_if = "TemplateKind::is_template")]
+    #[ts(optional, as = "Option<TemplateKind>")]
+    pub kind: TemplateKind,
     pub category: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

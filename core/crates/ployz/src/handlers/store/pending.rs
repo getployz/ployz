@@ -1,4 +1,5 @@
 use ployz_core::RpcErrorCode;
+use ployz_core::config::InputRules;
 use ployz_store::{Change, Edit, EnvironmentRef, SettingPath};
 use serde_json::{Value, json};
 
@@ -66,10 +67,14 @@ fn pending(refused: &ployz_core::RpcError) -> Result<Option<Vec<Change>>, Error>
                 let Some(input) = field("input") else {
                     return Ok(None);
                 };
+                let rules = item
+                    .get("rules")
+                    .and_then(|rules| serde_json::from_value::<InputRules>(rules.clone()).ok())
+                    .unwrap_or_default();
                 let answer = match answers.get(input) {
                     Some(answer) => answer.clone(),
                     None => {
-                        let answer = typed(service, key)?;
+                        let answer = typed(service, key, &rules)?;
                         answers.insert(input.to_owned(), answer.clone());
                         answer
                     }
@@ -82,8 +87,8 @@ fn pending(refused: &ployz_core::RpcError) -> Result<Option<Vec<Change>>, Error>
     Ok((!changes.is_empty()).then_some(changes))
 }
 
-fn typed(service: &str, key: &str) -> Result<String, Error> {
-    ui::secret(
+fn typed(service: &str, key: &str, rules: &InputRules) -> Result<String, Error> {
+    let answer = ui::secret(
         &format!("{service}.{key}"),
         |why| {
             Error::secret_required(format!(
@@ -94,5 +99,9 @@ fn typed(service: &str, key: &str) -> Result<String, Error> {
             )))
         },
         "Cancelled. Nothing deployed.",
-    )
+    )?;
+    rules
+        .check(&answer)
+        .map_err(|broken| Error::usage(format!("{service}.{key} {broken}. Nothing deployed.")))?;
+    Ok(answer)
 }

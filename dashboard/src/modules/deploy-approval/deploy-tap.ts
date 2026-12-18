@@ -21,7 +21,18 @@ export const Pending = Schema.Struct({
   environment: Schema.String,
   pending: Schema.NonEmptyArray(Schema.Union([
     Schema.Struct({ service: Schema.String, id: Schema.String, key: Schema.String, generated: Schema.String }),
-    Schema.Struct({ service: Schema.String, id: Schema.String, key: Schema.String, input: Schema.String }),
+    Schema.Struct({
+      service: Schema.String,
+      id: Schema.String,
+      key: Schema.String,
+      input: Schema.String,
+      rules: Schema.optional(Schema.Struct({
+        minLength: Schema.optional(Schema.Number),
+        maxLength: Schema.optional(Schema.Number),
+        pattern: Schema.optional(Schema.String),
+        format: Schema.optional(Schema.Literal("email")),
+      })),
+    }),
   ])),
 });
 export const isPending = Schema.is(Pending);

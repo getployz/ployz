@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ployz_store::{TemplateDomainChoice, TemplateInputKind, TemplatePlanQuery};
+use ployz_store::{TemplateDomainChoice, TemplateInputKind, TemplateKind, TemplatePlanQuery};
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::ToolId;
@@ -10,11 +12,30 @@ use super::input::tool_input;
 use super::machine::{Cx, Effect, Stop, Tool};
 use super::refusal::Refusal;
 
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Template,
+    Database,
+}
+
+impl From<Kind> for TemplateKind {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Template => Self::Template,
+            Kind::Database => Self::Database,
+        }
+    }
+}
+
 tool_input! {
     pub(crate) struct TemplateList {
-        /// Optional category filter, e.g. `database`.
+        /// Omit for both.
         #[serde(default)]
-        #[schemars(length(min = 1), example = &"database")]
+        kind: Option<Kind>,
+        /// Optional category filter, e.g. `productivity`.
+        #[serde(default)]
+        #[schemars(length(min = 1), example = &"productivity")]
         category: Option<String>,
     }
 }
@@ -37,14 +58,18 @@ impl Tool for TemplateList {
             .templates
             .iter()
             .filter(|spec| {
-                self.category
-                    .as_deref()
-                    .is_none_or(|cat| spec.category.eq_ignore_ascii_case(cat))
+                self.kind
+                    .is_none_or(|kind| spec.kind == TemplateKind::from(kind))
+                    && self
+                        .category
+                        .as_deref()
+                        .is_none_or(|cat| spec.category.eq_ignore_ascii_case(cat))
             })
             .map(|spec| {
                 let mut listed = json!({
                     "id": spec.id,
                     "name": spec.name,
+                    "kind": spec.kind,
                     "category": spec.category,
                     "app_version": spec.app_version,
                     "description": spec.description,

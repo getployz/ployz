@@ -108,6 +108,7 @@ it("words a source change readably, repeating only the tag when that is all that
 });
 
 it("quotes a value whose difference would otherwise be invisible", () => {
+  expect(shownValue({ path: "/up", port: 9000, timeoutSeconds: 300 })).toBe("/up on port 9000 within 300s");
   expect(shownValue("hello")).toBe("hello");
   expect(shownValue("two words")).toBe("two words");
   expect(shownValue("hello ")).toBe("\"hello \"");

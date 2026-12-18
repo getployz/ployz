@@ -10,6 +10,8 @@ export type FileMode = string;
 
 export type Hostname = string;
 
+export type InputFormat = "email";
+
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
 export type Pool = string;
@@ -95,22 +97,26 @@ export type TemplateEnvEntry = {
 /**
  * Text with `${{ service.KEY }}` references, `${{ inputs.KEY }}`, or a generated
  * secret as the whole value: `${{ secret(32, "a-zA-Z0-9") }}` for random
- * characters, or `${{ keypair("ed25519", "PUBLIC_KEY") }}` for an Ed25519 private
- * key whose public key goes in the plain variable `PUBLIC_KEY` of this Service,
- * which other Services can reference. A keypair's optional third argument is the
- * encoding of both halves: `"base64url"` (the default, unpadded), `"base64"` or
- * `"hex"`. Both are made and the private key sealed where the template is
- * installed, never in Ployz Cloud.
+ * characters, `${{ uuid() }}` for a random version 4 UUID, or
+ * `${{ keypair("ed25519", "PUBLIC_KEY") }}` for an Ed25519 private key whose
+ * public key goes in the plain variable `PUBLIC_KEY` of this Service, which other
+ * Services can reference. A keypair's optional third argument is the encoding of
+ * both halves: `"base64url"` (the default, unpadded), `"base64"` or `"hex"`. Each
+ * is made, and sealed, where the template is installed, never in Ployz Cloud.
  */
 value: string, exported?: boolean, secret?: boolean, };
 
-export type TemplateFeature = "repository" | "domains" | "limits" | "login" | "domain_login";
+export type TemplateFeature = "repository" | "domains" | "limits" | "login" | "domain_login" | "uuid" | "healthcheck_port" | "long_healthcheck";
 
 export type TemplateGroup = { name: string, members: Array<string>, children?: Array<TemplateGroup>, };
 
 export type TemplateHealthcheck = TemplateHttpHealthcheck | TemplateCommandHealthcheck;
 
-export type TemplateHttpHealthcheck = { path: string, timeoutSeconds?: number, };
+export type TemplateHttpHealthcheck = { path: string,
+/**
+ * None probes `public.port`, else the port the domains share, else PORT.
+ */
+port?: number, timeoutSeconds?: number, };
 
 export type TemplateIndex = { templates: Array<TemplateIndexEntry>, };
 
@@ -118,7 +124,7 @@ export type TemplateIndexEntry = { id: string, version: number,
 /**
  * The spec's `requires`, so a picker hides what it can't install without fetching it.
  */
-requires?: Array<TemplateFeature>, name: string, description: string, category: string, appVersion?: string,
+requires?: Array<TemplateFeature>, name: string, description: string, kind?: TemplateKind, category: string, appVersion?: string,
 /**
  * The icon's path, relative to `index.json`.
  */
@@ -128,9 +134,16 @@ icon: string,
  */
 variants?: Array<TemplateVariant>, };
 
-export type TemplateInput = { key: string, label: string, hint?: string, kind: TemplateInputKind, required: boolean, default?: JsonValue, min?: number, max?: number, options?: Array<string>, };
+export type TemplateInput = { key: string, label: string, hint?: string, kind: TemplateInputKind, required: boolean, default?: JsonValue, min?: number, max?: number, options?: Array<string>, minLength?: number, maxLength?: number,
+/**
+ * A regular expression the whole value must match, in the syntax Rust's `regex` and
+ * JavaScript share.
+ */
+pattern?: string, format?: InputFormat, };
 
 export type TemplateInputKind = "string" | "number" | "boolean" | "select" | "secret";
+
+export type TemplateKind = "template" | "database";
 
 export type TemplateLogin = true | ServiceRouteLogin;
 
@@ -167,7 +180,7 @@ requires?: Array<TemplateFeature>, id?: string, version?: number,
  * Which of the template's variants this spec is; none for a template without variants.
  * Its own Services' stamps name the same variant.
  */
-variant?: string, appVersion?: string, name: string, description: string, category: string, icon: string, inputs?: Array<TemplateInput>, services: Array<TemplateService>, volumes?: Array<TemplateVolume>, configs?: Array<TemplateConfig>, groups?: Array<TemplateGroup>, };
+variant?: string, appVersion?: string, name: string, description: string, kind?: TemplateKind, category: string, icon: string, inputs?: Array<TemplateInput>, services: Array<TemplateService>, volumes?: Array<TemplateVolume>, configs?: Array<TemplateConfig>, groups?: Array<TemplateGroup>, };
 
 export type TemplateVariant = { id: string, name: string,
 /**

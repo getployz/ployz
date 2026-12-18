@@ -326,6 +326,45 @@ fn a_copy_makes_its_own_value() {
 }
 
 #[test]
+fn a_uuid_is_made_once_per_environment() {
+    let (store, who) = shop();
+    let is_v4 = |value: &Value| {
+        value
+            .as_str()
+            .and_then(|text| uuid::Uuid::parse_str(text).ok())
+            .is_some_and(|read| {
+                read.get_version_num() == 4
+                    && value.as_str() == Some(read.hyphenated().to_string().as_str())
+            })
+    };
+    set(
+        &store,
+        &who,
+        "production",
+        &[("db.env.RELAY_ID", json!("${{ uuid() }}"))],
+    )
+    .unwrap();
+    let first = env(&store, &who, "production", "db", "RELAY_ID");
+    assert!(is_v4(&first), "not a lowercase v4 UUID");
+    set(
+        &store,
+        &who,
+        "production",
+        &[("db.env.RELAY_ID", json!("${{ uuid() }}"))],
+    )
+    .unwrap();
+    assert!(
+        env(&store, &who, "production", "db", "RELAY_ID") == first,
+        "rotated"
+    );
+
+    copy(&store, &who, 9, "copy");
+    let copied = env(&store, &who, "copy", "db", "RELAY_ID");
+    assert!(is_v4(&copied), "the copy's is not a v4 UUID");
+    assert!(copied != first, "the copy carried production's value");
+}
+
+#[test]
 fn sync_moves_a_generator_and_never_a_value() {
     let (store, who) = shop();
     deploy(&store, &who, "production", 1);

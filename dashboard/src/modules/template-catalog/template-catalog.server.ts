@@ -76,6 +76,7 @@ const Entry = Schema.Struct({
   requires: Schema.optional(Requires),
   name: Schema.String,
   description: Schema.String,
+  kind: Schema.optional(Schema.Literals(["template", "database"])),
   category: Schema.String,
   appVersion: Schema.optional(Schema.String),
   icon: Schema.String,

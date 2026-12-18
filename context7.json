@@ -1,0 +1,15 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Ployz",
+  "description": "Ployz turns Linux servers you rent into your own deployment platform: git-push deploys, a preview environment for every pull request, databases and https, run from the CLI, the dashboard or your coding agent over MCP.",
+  "branch": "main",
+  "folders": ["docs/user"],
+  "excludeFolders": ["docs/user/images"],
+  "excludeFiles": ["STYLE.md"],
+  "rules": [
+    "After installing the `ployz` CLI and signing in with `ployz login`, add a server with `ployz server add root@your-server`. Ployz installs itself on it, and `ployz deploy` ships staged changes.",
+    "Agents connect through `ployz mcp` on the user's computer or the remote MCP server at https://ployz.dev/mcp. An agent's deploys and destructive changes wait for a person unless the organization or environment sets them to Allow, and Remote MCP always asks. Stopping or restarting a service never asks.",
+    "Pass `--json` to any `ployz` command when a script or agent reads its output.",
+    "Reference another service's variables with `${{ service.VARIABLE }}`, for example `${{ postgres.DATABASE_URL }}`."
+  ]
+}
