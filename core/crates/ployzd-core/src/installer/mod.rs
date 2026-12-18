@@ -674,7 +674,7 @@ mod tests {
     async fn system_install_rejects_nonstandard_machine_paths_before_mutation() {
         let fixture = fixture("nonstandard-paths");
         let request = InstallRequest {
-            release: MachineRelease::Exact(MachineVersion::parse("1.2.3").unwrap()),
+            release: MachineRelease::Exact(MachineVersion::parse("0.5.3").unwrap()),
             mode: InstallMode::InstallationOnly,
         };
         let standard = MachineLayout::production();
@@ -812,12 +812,12 @@ mod tests {
         fs::create_dir_all(&paths.bin_dir).unwrap();
         let existing = match case {
             "success" | "install-only" | "installed-units" | "failed-units" => None,
-            "same-target" => Some(write_existing_daemon(&paths, "1.2.3")),
+            "same-target" => Some(write_existing_daemon(&paths, "0.5.3")),
             "later-line-over-record" => Some(write_existing_daemon(&paths, "2.0.0")),
             case if case.starts_with("earlier-line") => {
                 Some(write_existing_daemon(&paths, "0.4.0"))
             }
-            _ => Some(write_existing_daemon(&paths, "1.2.2")),
+            _ => Some(write_existing_daemon(&paths, "0.5.2")),
         };
         // An earlier line's installer replaced the daemon and left this line's record alone.
         let record_file = paths.layout.data_dir().join("machine.json");
@@ -844,7 +844,7 @@ mod tests {
         let requested = if case == "earlier-line-request" {
             "0.4.1"
         } else {
-            "1.2.3"
+            "0.5.3"
         };
         let request = InstallRequest {
             release: MachineRelease::Exact(MachineVersion::parse(requested).unwrap()),
@@ -863,7 +863,7 @@ mod tests {
         match case {
             "success" | "install-only" => {
                 let outcome = result.unwrap();
-                assert_eq!(outcome.target, "1.2.3");
+                assert_eq!(outcome.target, "0.5.3");
                 assert_eq!(outcome.readiness, Readiness::InstallationOnly);
                 assert!(paths.bin_dir.join("ployzd").is_file());
                 assert!(paths.systemd_dir.join("ployz.service").is_file());
@@ -881,7 +881,7 @@ mod tests {
             "installed-units" => {
                 result.unwrap();
                 let written = format!(
-                    "written by installed 1.2.3 for {} {}\n",
+                    "written by installed 0.5.3 for {} {}\n",
                     paths.bin_dir.display(),
                     paths.layout.run_dir().display()
                 );
@@ -906,12 +906,12 @@ mod tests {
             }
             "same-target" => {
                 let outcome = result.unwrap();
-                assert_eq!(outcome.target, "1.2.3");
+                assert_eq!(outcome.target, "0.5.3");
                 assert!(!paths.bin_dir.join("ployzd.previous").exists());
             }
             "busy" => assert!(matches!(result, Err(Error::Busy))),
             "earlier-line-over-record" => {
-                assert_eq!(result.unwrap().target, "1.2.3");
+                assert_eq!(result.unwrap().target, "0.5.3");
                 assert_eq!(
                     fs::read(paths.daemon()).unwrap(),
                     fs::read(root.join("payload/ployzd")).unwrap()
@@ -955,7 +955,7 @@ mod tests {
                         && message.contains("expected")
             )),
             "unsigned" => assert!(
-                matches!(result, Err(Error::Unsigned(ref version)) if version.to_string() == "1.2.3"),
+                matches!(result, Err(Error::Unsigned(ref version)) if version.to_string() == "0.5.3"),
                 "an unsigned release was accepted: {result:?}"
             ),
             "tampered-checksums" => assert!(
@@ -996,12 +996,12 @@ mod tests {
 
         let daemon = match case {
             "rejected-executable" => "case \"$1\" in version) echo 9.9.9 ;; esac",
-            "hung-executable" => "case \"$1\" in version) sleep 1; echo 1.2.3 ;; esac",
+            "hung-executable" => "case \"$1\" in version) sleep 1; echo 0.5.3 ;; esac",
             "installed-units" => INSTALLED_UNITS_DAEMON,
             "failed-units" => {
-                "case \"$1\" in version) echo 1.2.3 ;; install-units) echo 'units: permission denied' >&2; exit 1 ;; *) exit 2 ;; esac"
+                "case \"$1\" in version) echo 0.5.3 ;; install-units) echo 'units: permission denied' >&2; exit 1 ;; *) exit 2 ;; esac"
             }
-            _ => "case \"$1\" in version) echo 1.2.3 ;; *) exit 2 ;; esac",
+            _ => "case \"$1\" in version) echo 0.5.3 ;; *) exit 2 ;; esac",
         };
         write_script(&payload.join("ployzd"), daemon);
         write_script(&payload.join("ployz-uninstall"), "exit 0");
@@ -1078,7 +1078,7 @@ mod tests {
                 release.join("checksums.txt.minisig"),
                 ployz_testkit::release_key::sign_release(
                     &checksums,
-                    &MachineVersion::parse("1.2.3").unwrap(),
+                    &MachineVersion::parse("0.5.3").unwrap(),
                 ),
             )
             .unwrap();
@@ -1092,14 +1092,14 @@ mod tests {
     }
 
     const INSTALLED_UNITS_DAEMON: &str = r#"case "$1" in
-  version) echo 1.2.3 ;;
+  version) echo 0.5.3 ;;
   install-units)
     while [ $# -gt 1 ]; do
       case "$1" in --bin-dir) bin=$2 ;; --run-dir) run=$2 ;; --systemd-dir) dir=$2 ;; esac
       shift
     done
     for unit in ployz.service ployz.socket ployz-volume-plugin.socket ployz-volume-plugin.service; do
-      echo "written by installed 1.2.3 for $bin $run" > "$dir/$unit"
+      echo "written by installed 0.5.3 for $bin $run" > "$dir/$unit"
     done ;;
   *) exit 2 ;;
 esac"#;

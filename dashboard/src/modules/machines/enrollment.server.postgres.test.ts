@@ -77,7 +77,7 @@ const snapshot: EnrollmentSnapshot = { network: "10.42.0.0/16", machines: [] };
 /** The Organization's Cluster once `assignment`'s Machine joined: it lists it running its daemon. */
 const joinedSnapshot = (assignment: EnrollmentAssignment | undefined): EnrollmentSnapshot => {
   if (!assignment) throw new Error("Assignment missing");
-  return { ...snapshot, machines: [{ ...assignment.machine, runtime: { ...assignment.machine.runtime, daemon_version: "1.0.0" } }] };
+  return { ...snapshot, machines: [{ ...assignment.machine, runtime: { ...assignment.machine.runtime, daemon_version: "0.5.0" } }] };
 };
 /** An assignment as Cloud saves it: without the claims it adds only to the Register it dispatches. */
 const asSaved = (assignment: EnrollmentAssignment | undefined): EnrollmentAssignment => {
@@ -144,7 +144,7 @@ function fakeSession(database: PostgresTestHarness["database"]) {
     beforeRegister: async (_assignment: EnrollmentAssignment, _entry?: MachineId) => {},
     beforeObserve: async () => {},
   };
-  const initial: EnrollmentSnapshot = { ...snapshot, machines: [serverAt(0, "1.0.0")] };
+  const initial: EnrollmentSnapshot = { ...snapshot, machines: [serverAt(0, "0.5.0")] };
   /** The Machines each Runtime Watch frame reports, as `[id, name]`. */
   /** With `joins`, every Machine registered through the fake is then listed running in the Cluster it joined. */
   const cluster = { frames: [] as Array<Array<[string, string]>>, snapshot: initial, joins: false, managementClients: ["cloud"], revocable: false, inspectedId: undefined as string | undefined, accepted: undefined as string | undefined };
@@ -693,11 +693,11 @@ describe("organization enrollment coordinator", () => {
     await fake.coordinator.publish({ ...founder, capability });
     await fake.coordinator.completeFounding(founder);
     const join = { token: await issueToken(), identity: identity(1) };
-    fake.cluster.snapshot = { ...snapshot, machines: [serverAt(0, "1.0.0"), serverAt(2, "0.4.0")] };
+    fake.cluster.snapshot = { ...snapshot, machines: [serverAt(0, "0.5.0"), serverAt(2, "0.4.0")] };
     expect(await fake.coordinator.enroll(join)).toMatchObject({ failure: { _tag: "Conflict", userFacing: true } });
     expect((await harness.pool.query("select assignments from enrollment_allocation")).rows).toEqual([]);
     expect(fake.published).toEqual([]);
-    fake.cluster.snapshot = { ...snapshot, machines: [serverAt(0, "1.0.0"), serverAt(2, "")] };
+    fake.cluster.snapshot = { ...snapshot, machines: [serverAt(0, "0.5.0"), serverAt(2, "")] };
     expect(await fake.coordinator.enroll(join)).toMatchObject({ success: { kind: "join" } });
   });
 
@@ -1084,7 +1084,7 @@ describe("organization enrollment coordinator", () => {
       const swapped = changedWaypostKey(0);
       expect(await fake.coordinator.enroll({ token: attempt.token, identity: swapped })).toMatchObject({ failure: { _tag: "Unauthorized" } });
       expect(await fake.coordinator.enroll({ token: await issueToken(), identity: swapped })).toMatchObject({ failure: { _tag: "Conflict" } });
-      fake.cluster.snapshot = { ...snapshot, machines: [{ ...serverAt(0, "1.0.0"), waypost_key: swapped.waypostKey }] };
+      fake.cluster.snapshot = { ...snapshot, machines: [{ ...serverAt(0, "0.5.0"), waypost_key: swapped.waypostKey }] };
       expect(await fake.coordinator.publish({ ...attempt, capability })).toMatchObject({ failure: { _tag: "Conflict" } });
       await expectReleased(fake, attempt);
     });
@@ -1146,7 +1146,7 @@ describe("organization enrollment coordinator", () => {
         const attempt = await pendingFounder(fake);
         await fake.coordinator.publish({ ...attempt, capability });
         const machine = change === "the Cluster grew" ? await otherMachine(attempt)
-          : { ...serverAt(0, "1.0.0"), waypost_key: changedWaypostKey(0).waypostKey };
+          : { ...serverAt(0, "0.5.0"), waypost_key: changedWaypostKey(0).waypostKey };
         fake.cluster.snapshot = { ...snapshot, machines: [machine] };
         expect(await fake.coordinator.publish({ ...attempt, capability: "ployz1:rotated" }))
           .toMatchObject({ failure: { _tag: "Conflict" } });
@@ -1246,10 +1246,10 @@ describe("organization enrollment coordinator", () => {
       const hold = holdNextConnection(fake);
       const held = fake.coordinator.publish({ ...attempt, capability });
       await hold.waiting();
-      fake.cluster.snapshot = { ...snapshot, machines: [serverAt(1, "1.0.0")] };
+      fake.cluster.snapshot = { ...snapshot, machines: [serverAt(1, "0.5.0")] };
       expect(await fake.coordinator.publish({ token: otherToken, machineId: identity(1).machineId, pairingCredential: other.success.pairing.secret, capability }))
         .toMatchObject({ success: { machineId: identity(1).machineId } });
-      fake.cluster.snapshot = { ...snapshot, machines: [serverAt(0, "1.0.0")] };
+      fake.cluster.snapshot = { ...snapshot, machines: [serverAt(0, "0.5.0")] };
       hold.release();
       expect(await held).toMatchObject({ success: { machineId: attempt.machineId } });
     });
@@ -2201,7 +2201,7 @@ describe("organization enrollment coordinator", () => {
     expect(new Set(fake.published.map((assignment) => JSON.stringify(assignment))).size).toBe(1);
   });
 
-  it.each(["", "1.0.0"])("resumes a confirmed join after a lost callback with daemon version %j", async (version) => {
+  it.each(["", "0.5.0"])("resumes a confirmed join after a lost callback with daemon version %j", async (version) => {
     const fake = fakeSession(harness.database);
     const founder = await pendingFounder(fake);
     await fake.coordinator.publish({ ...founder, capability });

@@ -35,14 +35,25 @@ def mirror_environment():
     return [] if not staged() else [f"PLOYZ_GITHUB_URL={override('PLOYZ_GITHUB_URL', REPOSITORY)}"]
 
 
+def release_line(version):
+    """The release line of a version, as MachineVersion::line() names it: v0, v0.4, v0.5 ... v1."""
+    match = re.match(r"(\d+)\.(\d+)\.", version)
+    if not match:
+        raise RuntimeError(f"Not a release version: {version!r}")
+    major, minor = int(match.group(1)), int(match.group(2))
+    if major == 0:
+        return f"v0.{minor}" if minor >= 4 else "v0"
+    return f"v{major}"
+
+
 def resolve(source, commands, core):
     """The exact release a daemon source names: stable, beta or a version."""
     if source in ["stable", "beta"]:
-        major = re.search(r'^version = "(\d+)\.', (core / "Cargo.toml").read_text(), re.M).group(1)
+        line = release_line(re.search(r'^version = "([^"]+)"', (core / "Cargo.toml").read_text(), re.M).group(1))
         version = commands(["curl", "-fsSL", "--max-time", "30",
-                            f"{override('PLOYZ_CHANNEL_URL', 'https://ployz.sh')}/v{major}/{source}"]).stdout.decode().strip().removeprefix("v")
-        if version.split(".", 1)[0] != major:
-            raise RuntimeError("The release channel returned a version on another major line")
+                            f"{override('PLOYZ_CHANNEL_URL', 'https://ployz.sh')}/{line}/{source}"]).stdout.decode().strip().removeprefix("v")
+        if release_line(version) != line:
+            raise RuntimeError(f"The release channel returned a version off the {line} line")
         if source == "stable" and "-" in version:
             raise RuntimeError("The stable channel returned a prerelease")
     else:
@@ -69,7 +80,7 @@ def release_archive(name, version):
             continue
         product, os_name, machine, archive, members = line.split()
         if (product, os_name, machine) == (name, system, ARCHES[arch]):
-            if name == "ployzd" and version.startswith("0."):
+            if name == "ployzd" and release_line(version) in ["v0", "v0.4"]:
                 archive = f"ployzd_linux_{machine}.tar.gz"
             return archive, members.split(",")
     raise RuntimeError(f"No published {name} archive for {system} {arch}")

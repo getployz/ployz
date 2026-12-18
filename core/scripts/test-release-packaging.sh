@@ -73,12 +73,12 @@ done
 cp "$TMP/dist/$(release_archive ployzd linux amd64)" "$TMP/dist/ployzd_linux_amd64.tar.gz"
 (cd "$TMP/dist" && sha256sum ployzd_linux_amd64.tar.gz >> checksums.txt)
 if DIST="$TMP/dist" bash "$ROOT/scripts/verify-release.sh" artifacts > "$TMP/error" 2>&1; then
-    echo 'accepted a 0.x daemon alias in a 1.x release' >&2
+    echo 'accepted a legacy ployzd_linux alias in a 0.5 or later release' >&2
     exit 1
 fi
 grep -Fq 'archive set differs' "$TMP/error"
 if PATH="$TMP/bin:$PATH" DIST="$TMP/dist" bash "$ROOT/scripts/publish-github-release.sh" v1.2.3 > "$TMP/error" 2>&1; then
-    echo 'published a 0.x daemon alias in a 1.x release' >&2
+    echo 'published a legacy ployzd_linux alias in a 0.5 or later release' >&2
     exit 1
 fi
 grep -Fq 'release asset set differs' "$TMP/error"

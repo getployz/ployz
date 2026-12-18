@@ -113,7 +113,7 @@ pub fn enrolled(data_dir: &Path) -> Result<bool, Failure> {
         (true, b"true\n") => Ok(true),
         (true, b"false\n") => Ok(false),
         _ => Err(Failure::conflict(
-            "This Server's daemon could not confirm a Ployz 1.x Machine record. Its First Key is unchanged.",
+            "This Server's daemon could not confirm a Machine record from this Ployz release line. Its First Key is unchanged.",
         )),
     }
 }

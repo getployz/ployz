@@ -132,7 +132,7 @@ pub const DEVICE_BACKED_POOL_NAME: &str = "ployz-device";
 
 /// The `comment` this release line writes on every Pool it creates. The comment lives in the
 /// Pool's label, so a label scan shows it before import and it moves with a detached disk.
-/// Ployz 0.x set no comment, so a Pool without this one may hold another line's data, and
+/// Ployz 0.4 or earlier set no comment, so a Pool without this one may hold another line's data, and
 /// this line never imports, writes or reads it.
 pub const LINE_COMMENT: &str = "ployz-v1";
 
@@ -638,7 +638,7 @@ pub fn choose(inventory: &Inventory) -> Choice {
     }
     match imported.iter().find(|imported| imported.pool.name == name) {
         Some(imported) if !imported.this_line => Choice::Unproven(format!(
-            "its Pool {name} wasn't created by Ployz 1.x and may hold an earlier Ployz's data, which it leaves as it is"
+            "its Pool {name} wasn't created by Ployz 0.5 and may hold an earlier Ployz's data, which it leaves as it is"
         )),
         Some(imported) => Choice::Pool {
             imported: imported.clone(),
@@ -1138,7 +1138,7 @@ mod tests {
         .unwrap()
     }
 
-    /// A Pool Ployz 0.x left, which carries no comment: each of the Pools this line owns
+    /// A Pool Ployz 0.4 or earlier left, which carries no comment: each of the Pools this line owns
     /// by its records or as the sole Pool is neither written nor read, so its data and its
     /// Trash stay as they are.
     #[test]
@@ -1151,7 +1151,7 @@ mod tests {
             let earlier = parse_ids(&format!("{name}\t1\t100\t1\t99\tONLINE\toff\t-")).unwrap();
             let inventory = inventory(records, &[earlier], Some(name), &[]);
             let refusal = writable(&inventory).unwrap_err().to_string();
-            assert!(refusal.contains("wasn't created by Ployz 1.x"), "{refusal}");
+            assert!(refusal.contains("wasn't created by Ployz 0.5"), "{refusal}");
             assert!(matches!(read(&inventory, Need::Seal), Read::Unproven(_)));
             let stamped = self::inventory(records, &[pool(name, "ONLINE", "off")], Some(name), &[]);
             assert_eq!(writable(&stamped).unwrap().unwrap().name(), name);

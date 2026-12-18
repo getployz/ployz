@@ -743,7 +743,7 @@ async fn valid_unimported_backing_pool_is_imported_and_reused() {
     );
 }
 
-/// A Pool file Ployz 0.x left behind, after its uninstall, holds Volumes and Trash this
+/// A Pool file Ployz 0.4 or earlier left behind, after its uninstall, holds Volumes and Trash this
 /// line never takes: whether ZFS still has it imported or not, creating a Volume refuses
 /// before it imports, writes or creates anything, and the file stays as it was.
 #[tokio::test]
@@ -764,7 +764,7 @@ async fn a_pool_file_an_earlier_ployz_left_is_kept_and_never_written() {
         let response = create_first_volume(&test, 4096, "1g").await;
 
         assert!(
-            error(&response).contains("wasn't created by Ployz 1.x"),
+            error(&response).contains("wasn't created by Ployz 0.5"),
             "imported {imported}: {response}"
         );
         let log = fs::read_to_string(test.0.join("commands")).unwrap();
@@ -1005,7 +1005,7 @@ pub(super) fn fake_first_pool(directory: &Path, physical_block_size: u64) -> Vol
     let pool_visible = directory.join("pool-visible");
     let continue_failure = directory.join("continue-failure");
     let foreign = directory.join("foreign");
-    // The backing file holds a Pool Ployz 0.x made, whose label carries no comment.
+    // The backing file holds a Pool Ployz 0.4 or earlier made, whose label carries no comment.
     let earlier = directory.join("earlier");
     let destroyed = directory.join("destroyed");
     let concurrent = directory.join("concurrent");

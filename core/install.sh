@@ -259,7 +259,7 @@ install_cli() {
     # On a Server the CLI can be part of the installed release. Ask the signed
     # daemon from this release before replacing it, even for a join line.
     case "$version:$archive" in
-        1.*:ployz_linux_*)
+        0.[5-9].*:ployz_linux_*|0.[1-9][0-9].*:ployz_linux_*|[1-9]*:ployz_linux_*)
             if [ -e /var/lib/ployz ] || [ -L /var/lib/ployz ]; then
                 daemon=ployzd_v1_${archive#ployz_}
                 curl -fsSL -o "$tmp_dir/$daemon" "$base_url/$daemon" || error "Failed to download $daemon"

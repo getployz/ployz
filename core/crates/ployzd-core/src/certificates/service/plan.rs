@@ -31,7 +31,7 @@ pub(crate) struct Target {
 }
 
 /// The exact name's own manual setting wins. Otherwise a manual wildcard one label up
-/// covers it, as published material did in 0.x. Otherwise ACME orders the exact name at the
+/// covers it, as published material did in 0.4 and earlier. Otherwise ACME orders the exact name at the
 /// exact name's revision, so a clear starts a new round that no older offer satisfies.
 pub(crate) fn target<E>(
     host: &IngressHost,

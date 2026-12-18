@@ -93,7 +93,7 @@ if [ "$name" = zpool ]; then
   fi
   pools() {{ if [ -e '{props}/pools' ]; then cat '{props}/pools'; else printf '{pools}'; fi; }}
   # A listing with guids gives each Pool the guid its name's checksum makes, and this line's
-  # comment unless props/earlier names it as a Pool Ployz 0.x made.
+  # comment unless props/earlier names it as a Pool Ployz 0.4 or earlier made.
   case "$*" in
     'list -Hp -o name,guid,'*) pools | while IFS="$(printf '\t')" read -r pool rest || [ -n "$pool" ]; do
         comment=ployz-v1

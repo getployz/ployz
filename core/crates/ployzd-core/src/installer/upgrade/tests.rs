@@ -196,7 +196,7 @@ async fn run_contract_case(case: &str) {
     let attempt_id = MachineUpgradeAttemptId::parse("a".repeat(32)).unwrap();
     let request = RequestMachineUpgradeRequest {
         attempt_id,
-        release: MachineRelease::parse("1.2.3").unwrap(),
+        release: MachineRelease::parse("0.5.3").unwrap(),
     };
     let guard = admission.try_installation().unwrap();
     if case.starts_with("cancelled-launch") {
@@ -278,7 +278,7 @@ async fn run_contract_case(case: &str) {
             ));
             let conflict = RequestMachineUpgradeRequest {
                 attempt_id,
-                release: MachineRelease::parse("1.2.4").unwrap(),
+                release: MachineRelease::parse("0.5.4").unwrap(),
             };
             assert!(matches!(
                 replay(&conflict, &data, &run).await,
@@ -302,7 +302,7 @@ async fn run_contract_case(case: &str) {
             let guard = admission.try_installation().unwrap();
             let other = RequestMachineUpgradeRequest {
                 attempt_id: MachineUpgradeAttemptId::parse("b".repeat(32)).unwrap(),
-                release: MachineRelease::parse("1.2.3").unwrap(),
+                release: MachineRelease::parse("0.5.3").unwrap(),
             };
             assert!(matches!(
                 super::request(
@@ -388,7 +388,7 @@ async fn run_contract_case(case: &str) {
     }
 }
 
-/// The worker upgrades an installed daemon to a local release of 1.2.3; markers tell the fake
+/// The worker upgrades an installed daemon to a local release of 0.5.3; markers tell the fake
 /// systemd which release misbehaves.
 #[tokio::test]
 async fn upgrade_worker_contract() {
@@ -440,37 +440,37 @@ async fn run_worker_case(root: &Path, case: &str) {
         &paths,
         match case {
             "other-line" => "0.9.9",
-            "downgrade-before-fence" | "downgrade-fence-aware" => "1.2.4",
-            _ => "1.2.2",
+            "downgrade-before-fence" | "downgrade-fence-aware" => "0.5.4",
+            _ => "0.5.2",
         },
     );
     match case {
         "readiness-restored" => {
-            mark("broken-1.2.3");
+            mark("broken-0.5.3");
             mark("active-ployz-volume-plugin.socket");
             mark("active-ployz-volume-plugin.service");
         }
         "activation-restored" => fs::write(&paths.systemd_dir, "blocked").unwrap(),
         "downgrade-before-fence" | "downgrade-fence-aware" => {
             if case == "downgrade-fence-aware" {
-                mark("fence-aware-1.2.3");
+                mark("fence-aware-0.5.3");
             }
             write_script(&root.join("commands/iptables"), RESET_FENCE_IPTABLES);
         }
-        "soak-restored" => mark("crashing-1.2.3"),
+        "soak-restored" => mark("crashing-0.5.3"),
         "restore-failed" => {
-            mark("broken-1.2.3");
-            mark("broken-1.2.2");
+            mark("broken-0.5.3");
+            mark("broken-0.5.2");
         }
         "already-installed" => {
-            // An earlier Upgrade retained 1.2.2; this one replaces nothing.
+            // An earlier Upgrade retained 0.5.2; this one replaces nothing.
             fs::rename(paths.daemon(), paths.bin_dir.join("ployzd.previous")).unwrap();
-            write_existing_daemon(&paths, "1.2.3");
-            mark("broken-1.2.3");
+            write_existing_daemon(&paths, "0.5.3");
+            mark("broken-0.5.3");
         }
         _ => {}
     }
-    // 1.2.2 wrote ployz.service and ployz.socket, and the plugin units only where it had them.
+    // 0.5.2 wrote ployz.service and ployz.socket, and the plugin units only where it had them.
     let seeded: &[&str] = match case {
         "readiness-restored" => &[
             "ployz.service",
@@ -485,7 +485,7 @@ async fn run_worker_case(root: &Path, case: &str) {
         fs::create_dir_all(&paths.systemd_dir).unwrap();
     }
     for unit in seeded {
-        fs::write(paths.systemd_dir.join(unit), format!("1.2.2 {unit}\n")).unwrap();
+        fs::write(paths.systemd_dir.join(unit), format!("0.5.2 {unit}\n")).unwrap();
     }
     drop(crate::machine::LocalMachineStore::open(paths.layout.data_dir()).unwrap());
     let units_before = unit_files(&paths);
@@ -494,7 +494,7 @@ async fn run_worker_case(root: &Path, case: &str) {
     let target = MachineVersion::parse(if case == "foreign-target" {
         "0.4.0"
     } else {
-        "1.2.3"
+        "0.5.3"
     })
     .unwrap();
     write(
@@ -629,7 +629,7 @@ async fn run_worker_case(root: &Path, case: &str) {
             assert_eq!(transitions(root), started);
         }
         "readiness-restored" => {
-            assert_eq!(outcome, failed(&format!("{unready}; restored 1.2.2")));
+            assert_eq!(outcome, failed(&format!("{unready}; restored 0.5.2")));
             assert_eq!(installed, before);
             assert_eq!(unit_files(&paths), units_before);
             assert_eq!(reloads(root), 2, "the release's activation and the restore");
@@ -661,7 +661,7 @@ async fn run_worker_case(root: &Path, case: &str) {
                     stage: MachineUpgradeStage::Readiness,
                     ref error,
                 } if error.starts_with("soak daemon: ployz.service restarted (main PID ")
-                    && error.ends_with("; restored 1.2.2")
+                    && error.ends_with("; restored 0.5.2")
             ));
             assert_eq!(installed, before);
             assert_eq!(transitions(root), restored);
@@ -676,7 +676,7 @@ async fn run_worker_case(root: &Path, case: &str) {
                     stage: MachineUpgradeStage::Activating,
                     ref error,
                 } if error.starts_with("create systemd unit directory:")
-                    && error.ends_with("; restored 1.2.2")
+                    && error.ends_with("; restored 0.5.2")
             ));
             assert_eq!(installed, before);
             assert_eq!(
@@ -848,9 +848,9 @@ impl tonic::server::UnaryService<OpaquePayload> for Contract {
 
 #[test]
 fn only_a_direct_connection_downgrades() {
-    let installed = MachineVersion::parse("1.2.3").unwrap();
-    let older = MachineVersion::parse("1.2.2").unwrap();
-    let newer = MachineVersion::parse("1.2.4").unwrap();
+    let installed = MachineVersion::parse("0.5.3").unwrap();
+    let older = MachineVersion::parse("0.5.2").unwrap();
+    let newer = MachineVersion::parse("0.5.4").unwrap();
 
     let refused = super::Downgrade::Refused.admit(Some(&installed), &older);
     assert!(

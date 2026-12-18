@@ -1235,7 +1235,7 @@ impl Model for UpgradeAttempt {
                 marker: true,
                 ..start
             },
-            // A 0.x daemon died after launch. Its worker, a direct install and
+            // A 0.4 daemon died after launch. Its worker, a direct install and
             // a daemon restart can all be the next process to run.
             State {
                 incompatible: true,
@@ -1427,7 +1427,7 @@ fn story(model: &UpgradeAttempt, path: &[(State, Option<Action>)]) -> String {
         let what = led_by.map_or_else(
             || {
                 if state.incompatible {
-                    "A 0.x daemon left an Accepted receipt, its marker and a waiting worker.".to_owned()
+                    "A 0.4 daemon left an Accepted receipt, its marker and a waiting worker.".to_owned()
                 } else if state.marker {
                     "start: .upgrade-active and no receipt, as ployzd-api's `ployzd_api::machine_api::local_tests::upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary` writes it; the daemon serves".to_owned()
                 } else {
