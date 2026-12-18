@@ -235,10 +235,10 @@ To bring services back:
    answers beside it. See
    [Old and new versions answer at once](../troubleshooting/deployments.md#old-and-new-versions-answer-at-once).
 3. If it's gone for good, [forget it](../servers/manage-servers.md#forget-a-server-that-is-gone)
-   with **Forget server** on its page or `ployz server forget web-2`. Then bring
-   each of its volumes back from its mirror with `ployz volume failover`, see
-   [When its server goes down](volumes.md#when-its-server-goes-down), and the others from your
-   backups.
+   with **Forget server** on its page or `ployz server forget web-2`. In the private
+   0.5 preview, [restore a backup into a new volume](backups.md#restore-a-backup)
+   and check for writes after the backup. On 0.4, `ployz volume failover` can recover a
+   mirror. See [When its server goes down](volumes.md#when-its-server-goes-down).
 
 ## Good to know
 

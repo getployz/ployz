@@ -146,8 +146,7 @@ async fn pulls(docker: &Docker, image: &str, policy: PullPolicy) -> Result<bool,
 /// ployz.sh reference, and the repository and the tag only this pin uses that it's kept under.
 /// A workload naming the same pin still pulls direct: only the daemon's own starts route here.
 fn over_ipv6(image: &str, ipv4_route: impl FnOnce() -> bool) -> Option<(String, &str, String)> {
-    const PINNED: [&str; 3] = [
-        crate::corrosion::IMAGE,
+    const PINNED: [&str; 2] = [
         crate::images::COLLECTOR.as_str(),
         crate::docker::UNREGISTRY_IMAGE.as_str(),
     ];
@@ -731,22 +730,21 @@ mod tests {
 
     #[test]
     fn only_ployz_images_on_a_server_with_no_ipv4_route_come_through_ployz_sh() {
-        let corrosion = crate::corrosion::IMAGE;
-        let (through, repo, tag) = over_ipv6(corrosion, || false).unwrap();
+        let collector = crate::images::COLLECTOR.as_str();
+        let (through, repo, tag) = over_ipv6(collector, || false).unwrap();
         assert_eq!(
             through,
-            format!("ployz.sh/{}", corrosion.strip_prefix("ghcr.io/").unwrap())
+            format!("ployz.sh/{}", collector.strip_prefix("ghcr.io/").unwrap())
         );
-        assert_eq!(repo, "ghcr.io/getployz/corrosion");
+        assert_eq!(repo, "ghcr.io/getployz/ployz-collector");
         assert!(
-            corrosion.ends_with(tag.strip_prefix("ployz-pin-").unwrap()),
+            collector.ends_with(tag.strip_prefix("ployz-pin-").unwrap()),
             "{tag}"
         );
         assert_eq!(ployz_core::retained_digest(&format!("{repo}:{tag}")), None);
         assert!(over_ipv6(crate::docker::UNREGISTRY_IMAGE.as_str(), || false).is_some());
-        assert!(over_ipv6(crate::images::COLLECTOR.as_str(), || false).is_some());
 
-        assert_eq!(over_ipv6(corrosion, || true), None);
+        assert_eq!(over_ipv6(collector, || true), None);
         let theirs = format!("ghcr.io/acme/api:1@sha256:{}", "a".repeat(64));
         assert_eq!(
             over_ipv6(&theirs, || panic!("no route check for their image")),

@@ -304,64 +304,6 @@ fn choice() -> FailoverChoice {
     }
 }
 
-#[test]
-fn a_failover_names_the_server_a_move_in_flight_hands_its_service_to() {
-    let db = ServiceName::parse("db").unwrap();
-    let moving = |service: &str, from: char, to: char| CopyMove {
-        service: ServiceName::parse(service).unwrap(),
-        from: machine(from),
-        to: machine(to),
-    };
-    assert_eq!(
-        handing_to(
-            &choice(),
-            &db,
-            &[moving("web", 'a', 'd'), moving("db", 'a', 'c')]
-        ),
-        Some(SkippedHolder {
-            machine: machine('c'),
-            number: 8,
-        })
-    );
-    assert_eq!(handing_to(&choice(), &db, &[moving("db", 'a', 'b')]), None);
-    assert_eq!(handing_to(&choice(), &db, &[moving("db", 'd', 'c')]), None);
-    assert_eq!(handing_to(&choice(), &db, &[moving("web", 'a', 'c')]), None);
-}
-
-#[test]
-fn start_anyway_names_each_volume_by_the_point_it_was_handed_at() {
-    let data = DockerVolumeName::parse("app_data").unwrap();
-    let logs = DockerVolumeName::parse("app_logs").unwrap();
-    let origin = VolumeOrigin::legacy(&data);
-    let Record::Passed(mut passed) = passed_to(7, Some('c')) else {
-        unreachable!()
-    };
-    passed.gave = vec![origin];
-    passed.volumes = vec![ployz_core::baton::Mount {
-        volume: origin,
-        point: Some(SnapshotGuid::new(9)),
-    }];
-    let listed = |guid: u64| (SnapshotGuid::new(guid), 100);
-    assert_eq!(
-        given_on(&passed, &[(&data, vec![listed(8), listed(9)])]),
-        Some(vec![ConfirmedVolume {
-            name: data.clone(),
-            origin,
-            point: SnapshotGuid::new(9),
-            taken_at: Timestamp::from_millis(100_000).unwrap(),
-            mirror: None,
-        }])
-    );
-    assert_eq!(given_on(&passed, &[(&data, vec![listed(8)])]), None);
-    assert_eq!(
-        given_on(
-            &passed,
-            &[(&data, vec![listed(9)]), (&logs, vec![listed(9)])]
-        ),
-        None
-    );
-}
-
 fn listing(
     name: &str,
     storage: ployz_core::config::VolumeKind,
@@ -409,7 +351,7 @@ fn restoring(from: &str) -> ployz_store::RestoreListing {
 }
 
 #[test]
-fn a_failover_retried_after_its_restore_was_staged_still_finds_its_service() {
+fn a_volume_a_restore_staged_from_still_names_the_service_that_mounts_the_restore() {
     let managed = ployz_core::config::VolumeKind::provisioned_default;
     let listed = [
         listing("data", managed(), &[], None),
@@ -419,53 +361,6 @@ fn a_failover_retried_after_its_restore_was_staged_still_finds_its_service() {
     let services: Vec<&ServiceName> = mounting(&data, &listed).collect();
     let db = ServiceName::parse("db").unwrap();
     assert_eq!(services, vec![&db]);
-    assert_eq!(staged_elsewhere(&listed, &data, &db, 1), None);
-    assert_eq!(
-        staged_elsewhere(&listed, &data, &db, 2).map(|name| name.as_str()),
-        Some("data-restored")
-    );
-    let web = ServiceName::parse("web").unwrap();
-    assert_eq!(staged_elsewhere(&listed, &data, &web, 2), None);
-}
-
-#[test]
-fn a_resent_failover_names_the_volume_it_landed_in_once_the_store_recorded_it() {
-    let managed = ployz_core::config::VolumeKind::provisioned_default;
-    let into = DockerVolumeName::parse("shop-production_vol-dc8231bd").unwrap();
-    let recorded = ployz_store::RestoreListing {
-        state: ployz_store::RestoreState::Ready,
-        into: Some(into.clone()),
-        ..restoring("data")
-    };
-    let listed = [
-        listing("data", managed(), &[], None),
-        listing("data-3", managed(), &["db"], Some(recorded)),
-    ];
-    assert_eq!(
-        restored_as(&listed, &into).map(|name| name.as_str()),
-        Some("data-3")
-    );
-}
-
-#[test]
-fn a_service_on_two_managed_volumes_is_refused_before_anything_is_signed() {
-    let managed = ployz_core::config::VolumeKind::provisioned_default;
-    let db = ServiceName::parse("db").unwrap();
-    let one = [
-        listing("data", managed(), &["db"], None),
-        listing(
-            "cache",
-            ployz_core::config::VolumeKind::Docker {},
-            &["db"],
-            None,
-        ),
-    ];
-    assert!(one_governed_volume(&one, &db).is_ok());
-    let two = [
-        listing("data", managed(), &["db"], None),
-        listing("logs", managed(), &["db"], None),
-    ];
-    assert!(one_governed_volume(&two, &db).is_err());
 }
 
 #[test]

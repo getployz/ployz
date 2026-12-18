@@ -1,6 +1,9 @@
 //! Departure over fake ZFS: every root becomes a slot, and the roles Storage.Inspect and
 //! Mount derive from the markers.
 
+use std::os::unix::fs::PermissionsExt as _;
+
+use super::copy_tests::{eventually, let_requests_act};
 use super::inspect_tests::{set_property, start};
 use super::*;
 
@@ -797,4 +800,202 @@ async fn mount_admits_a_writable_root_and_refuses_an_absent_or_readonly_one() {
         }
         server.abort();
     }
+}
+
+/// `(case, markers, root marks, whether the departure claims its point)`.
+type Claim<'a> = (&'a str, &'a [&'a str], &'a [(&'a str, &'a str)], bool);
+
+/// A departure claims its snapshot as this Server's own only for a writable root. A Baton
+/// pass leaves a root read-only, and a cut, promote or seed mark beside that can't say the
+/// point stayed here: a cut mark outlives the `make_writable` a stop cut short, and a
+/// landing's promote mark stands until Docker registers the root. So a read-only root
+/// claims nothing, through a retry too, loses whatever stale claim it carried, and keeps
+/// its bytes.
+#[tokio::test]
+async fn departure_claims_its_point_only_for_a_root_this_server_still_wrote() {
+    let cases: &[Claim] = &[
+        ("writable", &[], &[], true),
+        ("passed", &["readonly-volume"], &[], false),
+        (
+            "writable, unregistered, with a stale cut",
+            &[],
+            &[("ployz:cut", "901"), ("ployz:promote", "on")],
+            true,
+        ),
+        (
+            "cut before its snapshot",
+            &["readonly-volume"],
+            &[("ployz:cut", "on")],
+            false,
+        ),
+        ("cut", &["readonly-volume"], &[("ployz:cut", "901")], false),
+        (
+            "cut, retried",
+            &["readonly-volume", "rename-fails"],
+            &[("ployz:cut", "901")],
+            false,
+        ),
+        (
+            "landed, unregistered",
+            &["readonly-volume"],
+            &[
+                ("ployz:promote", "on"),
+                ("ployz:seed", "901"),
+                ("ployz:restored", "on"),
+            ],
+            false,
+        ),
+        (
+            "landed, unregistered, retried",
+            &["readonly-volume", "rename-fails"],
+            &[("ployz:promote", "on"), ("ployz:seed", "901")],
+            false,
+        ),
+        (
+            "passed with stale claims",
+            &["readonly-volume"],
+            &[("ployz:frozen", "7"), ("ployz:departed", "7")],
+            false,
+        ),
+        (
+            "passed, retried",
+            &["readonly-volume", "rename-fails"],
+            &[],
+            false,
+        ),
+    ];
+    for (case, markers, marks, owns) in cases {
+        let test = test_dir();
+        set_property(
+            &test,
+            "tank/ployz/data",
+            "snapshots",
+            "tank/ployz/data@w-3-1\t901\t1690000001",
+        );
+        let markers: Vec<&str> = ["root", "volume"].iter().chain(*markers).copied().collect();
+        let (socket, server) = start(&test, USABLE_POOL, &markers);
+        if markers.contains(&"readonly-volume") {
+            set_property(&test, "tank/ployz/data", "readonly", "on");
+        }
+        for (mark, value) in *marks {
+            set_property(&test, "tank/ployz/data", mark, value);
+        }
+        if markers.contains(&"rename-fails") {
+            let interrupted = post(&socket, "/Storage.Demote", json!(null)).await;
+            assert!(
+                failure_reason(&interrupted).contains("rename interrupted"),
+                "{case}: {interrupted}"
+            );
+            fs::remove_file(test.0.join("rename-fails")).unwrap();
+        }
+        let response = post(&socket, "/Storage.Demote", json!(null)).await;
+        assert_eq!(
+            response,
+            json!({"Ok": {"demoted": ["data"], "stuck": [], "failed": []}}),
+            "{case}"
+        );
+        assert_departed_into_a_slot(&test, &socket).await;
+        let copy = post(&socket, "/Volume.Copy.Inspect", json!({"name": "data"})).await;
+        let newest = copy.pointer("/Ok/newest/guid").cloned().unwrap_or_default();
+        let reply = post(
+            &socket,
+            "/Volume.Copy.Writer",
+            json!({"name": "data", "at": newest, "epoch": 1}),
+        )
+        .await;
+        if *owns {
+            assert_eq!(
+                reply.pointer("/Ok/kind"),
+                Some(&json!("root")),
+                "{case}: {reply}"
+            );
+        } else {
+            assert_eq!(
+                reply.pointer("/Err/details/reason"),
+                Some(&json!("no_transition")),
+                "{case}: {reply}"
+            );
+            for mark in ["ployz:frozen", "ployz:departed"] {
+                assert_eq!(
+                    property(&test, "tank/ployz-mirror/data/fs", mark),
+                    None,
+                    "{case}: {mark}"
+                );
+            }
+            assert!(test.0.join("mirror-fs").exists(), "{case}: the bytes stay");
+        }
+        server.abort();
+    }
+}
+
+/// A Baton pass fences the root through the readonly route. The route runs under the
+/// plugin's lock, so a departure that read the root writable snapshots and claims it before
+/// the fence runs, and the fence then finds no root to fence. A fence that went through
+/// while the departure ran would leave the pass believing it fenced a root whose point the
+/// departure claims.
+#[tokio::test]
+async fn a_fence_waits_for_a_departure_that_read_its_root_writable() {
+    let test = test_dir();
+    for marker in ["root", "volume", "mounted"] {
+        fs::write(test.0.join(marker), "").unwrap();
+    }
+    let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
+    let (gate, reached) = (test.0.join("gate"), test.0.join("gate-reached"));
+    let wrapper = test.0.join("gated-zfs");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$*\" = 'unmount tank/ployz/data' ] && [ -e '{gate}' ]; then\n\
+             \ttouch '{reached}'\n\
+             \twhile [ -e '{gate}' ]; do sleep 0.01; done\n\
+             fi\n\
+             exec '{zfs}' \"$@\"\n",
+            gate = gate.display(),
+            reached = reached.display(),
+            zfs = zfs.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let socket = test.0.join("plugin.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = tokio::spawn(serve(
+        listener,
+        VolumeStorage::with_programs(zpool, wrapper),
+    ));
+    fs::write(&gate, "").unwrap();
+
+    let departing = tokio::spawn({
+        let socket = socket.clone();
+        async move { post(&socket, "/Storage.Demote", json!(null)).await }
+    });
+    eventually("the departure reached its unmount", || reached.exists()).await;
+    let fencing = tokio::spawn({
+        let socket = socket.clone();
+        async move {
+            post(
+                &socket,
+                "/Ployz.Volume.Readonly",
+                json!({"name": "data", "readonly": true}),
+            )
+            .await
+        }
+    });
+    let_requests_act(Duration::from_millis(300)).await;
+    fs::remove_file(&gate).unwrap();
+
+    let departed = departing.await.unwrap();
+    let fenced = fencing.await.unwrap();
+    assert_eq!(
+        departed,
+        json!({"Ok": {"demoted": ["data"], "stuck": [], "failed": []}})
+    );
+    assert!(
+        property(&test, "tank/ployz-mirror/data/fs", "ployz:frozen").is_some(),
+        "{}",
+        commands(&test)
+    );
+    assert!(fenced.get("Err").is_some(), "{fenced}");
+    server.abort();
 }

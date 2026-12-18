@@ -1334,6 +1334,10 @@ pub struct SelectedEndpoint(pub SocketAddr);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, TS)]
 #[serde(transparent)]
+pub struct WaypostPublicKey(pub [u8; 32]);
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, TS)]
+#[serde(transparent)]
 pub struct WireGuardPublicKey(pub [u8; 32]);
 
 impl fmt::Display for WireGuardPublicKey {

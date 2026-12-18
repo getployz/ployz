@@ -2,14 +2,13 @@
 //! plain Deploy mounts a Volume only on its writer.
 
 use ployz_core::{
-    AdvertisedEndpoint, DockerVolume, EnrollAs, EnrollRequest, Enrolled, LeaveRequest,
-    LocalMachinePhase, MachineId, MachineName, RpcErrorCode, VolumeGen,
+    AdvertisedEndpoint, EnrollAs, EnrollRequest, Enrolled, LeaveRequest, LocalMachinePhase,
+    MachineId, MachineName, RemovedMember, RpcErrorCode, VolumeGen,
 };
 use serde_json::json;
 
 use super::{Error, LocalMachine};
 use crate::{
-    corrosion::{AdminClient, MachineView, ViewedMachines, fake_cluster},
     docker::test_support::{FakeDocker, fake_runtime_with, provisioned_source, spec_with_sources},
     machine::{LocalMachineStore, RecordOwner},
     storage::test_support::FakePlugin,
@@ -43,14 +42,7 @@ fn initialize_request() -> EnrollRequest {
     }
 }
 
-/// A Machine over a fake plugin that demotes `data`, a fake Docker, a fake Cluster, and
-/// ZFS ready.
 async fn harness(initialized: bool) -> Harness {
-    let (replicated, _cluster) = fake_cluster::store().await;
-    harness_over(initialized, replicated).await
-}
-
-async fn harness_over(initialized: bool, replicated: crate::corrosion::ReplicatedStore) -> Harness {
     let data_dir = std::env::temp_dir().join(format!("ployzd-departure-{}", MachineId::random()));
     std::fs::create_dir_all(&data_dir).unwrap();
     let mut store = LocalMachineStore::open(&data_dir).unwrap();
@@ -65,11 +57,14 @@ async fn harness_over(initialized: bool, replicated: crate::corrosion::Replicate
         );
     }
     let (client, _server) = plugin.serve(&data_dir);
-    let (runtime, docker) = fake_runtime_with(FakeDocker::default()).await;
+    let (runtime, docker) = fake_runtime_with(FakeDocker {
+        named_containers: Some(Default::default()),
+        ..Default::default()
+    })
+    .await;
     let owner = RecordOwner::spawn(store).unwrap();
     let local = LocalMachine::new(owner)
         .with_containers(Some(runtime))
-        .with_cluster(Some((replicated, AdminClient::new("/no/such/admin.sock"))))
         .with_plugin(client)
         // `true` lists no pools, which reads as ZFS ready whatever the host has.
         .with_zpool("true");
@@ -101,6 +96,49 @@ async fn leave_departs_storage_before_the_phase_commits() {
     assert_eq!(test.plugin.routes_called(), ["Storage.Demote"]);
     assert!(forgot_data(&test.docker));
     assert_eq!(test.local.record().phase(), LocalMachinePhase::Resetting);
+}
+
+/// A Leave warns only while its own record lists other Servers: no withdrawal of it
+/// arrived, so its old Cluster may still list it. Alone, or once withdrawn, it is quiet.
+#[tokio::test]
+async fn leave_warns_while_other_servers_still_list_this_one() {
+    for (case, peer_listed, withdrawn, warned) in [
+        ("alone", false, false, false),
+        ("beside a peer", true, false, true),
+        ("withdrawn", true, true, false),
+    ] {
+        let test = harness(true).await;
+        let remote = LocalMachineStore::open(test.data_dir.join("peer")).unwrap();
+        let peer = crate::machine::test_support::ApprovingCluster::new(1).assigned(remote.record());
+        test.local
+            .owner()
+            .mutate(move |store| {
+                let own = store.record().machine().unwrap().clone();
+                let mut rows = vec![own.clone()];
+                rows.extend(peer_listed.then_some(peer));
+                store.set_assignments_for_test(rows);
+                if withdrawn {
+                    store
+                        .remove_members(&[RemovedMember {
+                            id: own.id,
+                            public_key: Some(own.public_key),
+                        }])
+                        .unwrap();
+                }
+            })
+            .await
+            .unwrap();
+
+        let left = test.local.leave(LeaveRequest::default()).await.unwrap();
+        let ployz_core::Left::Left { reset_warning, .. } = left else {
+            panic!("{case}: Leave refused: {left:?}");
+        };
+        assert_eq!(reset_warning.is_some(), warned, "{case}: {reset_warning:?}");
+        if let Some(warning) = reset_warning {
+            assert!(warning.contains("joining"), "{case}: {warning}");
+        }
+        assert_eq!(test.local.record().phase(), LocalMachinePhase::Resetting);
+    }
 }
 
 #[tokio::test]
@@ -151,6 +189,7 @@ async fn join_departs_storage_a_prior_identity_left_behind_keeping_every_mirror(
 #[tokio::test]
 async fn a_failed_departure_keeps_the_machine_in_place() {
     let test = harness(true).await;
+    let before = test.local.record();
     test.plugin.reply(
         "Storage.Demote",
         json!({"Err": {"code": "internal", "message": "zfs rename failed", "details": null}}),
@@ -165,6 +204,8 @@ async fn a_failed_departure_keeps_the_machine_in_place() {
         LocalMachinePhase::Participating
     );
     assert!(!forgot_data(&test.docker));
+    assert_eq!(test.local.record().assignments(), before.assignments());
+    test.local.unless_departing().await.unwrap();
 }
 
 #[tokio::test]
@@ -264,115 +305,79 @@ async fn a_departure_with_a_failed_volume_forgets_the_demoted_and_fails_with_its
     );
 }
 
-fn held(machine_id: MachineId, role: &str) -> DockerVolume {
-    serde_json::from_value(json!({
-        "id": {"machine_id": machine_id, "name": "app_data"},
-        "storage": {
-            "kind": "provisioned",
-            "mountpoint": "/var/lib/ployz-mirror/app_data/fs",
-            "bound_bytes": 1_073_741_824_u64,
-            "used_bytes": 0,
-            "role": role,
-        },
-    }))
+fn fresh_data(first_on: Option<MachineId>) -> ployz_core::VolumeSource {
+    born_data(first_on, false)
+}
+
+/// Data only a Restore lands, on `on`.
+fn restored_data(on: MachineId) -> ployz_core::VolumeSource {
+    born_data(Some(on), true)
+}
+
+fn born_data(first_on: Option<MachineId>, restored: bool) -> ployz_core::VolumeSource {
+    ployz_core::RawVolumeSource::Provisioned {
+        name: "data".parse().unwrap(),
+        maximum_bytes: ployz_core::ProvisionedVolumeMaximumBytes::new(
+            std::num::NonZeroU64::new(1_073_741_824).unwrap(),
+        ),
+        labels: Default::default(),
+        birth: Some(ployz_core::VolumeBirth {
+            namespace: ployz_core::Namespace::parse("app").unwrap(),
+            name: "data".into(),
+            made_at: ployz_core::authority::Timestamp::now(),
+            nonce: ployz_core::BirthNonce::from_bytes([1; 16]),
+            adopts: None,
+            first_on,
+            restored,
+        }),
+    }
+    .admit()
     .unwrap()
 }
 
-/// A participating Machine whose Cluster knows `other` as a peer named `fsn-2`.
-async fn participating() -> (Harness, MachineId) {
-    let mut test = harness(true).await;
-    let replicated = test.local.replicated().unwrap().clone();
-    let me = test.local.record().machine().unwrap().clone();
-    replicated.publish_local_machine(&me).await.unwrap();
-    let other = MachineId::random();
-    let mut peer = me.clone();
-    peer.id = other;
-    peer.name = MachineName::parse("fsn-2").unwrap();
-    peer.subnet = "10.210.2.0/24".parse().unwrap();
-    peer.public_key = ployz_core::WireGuardPublicKey([2; 32]);
-    replicated.publish_local_machine(&peer).await.unwrap();
-    let member = (&peer).into();
-    test.local
-        .owner()
-        .mutate(move |store| store.trust_members(vec![member]).unwrap())
-        .await
-        .unwrap();
-    test.local = test
-        .local
-        .clone()
-        .with_machine_view(Some(MachineView::fixed(Some(std::sync::Arc::new(
-            ViewedMachines::new(replicated.machines().await.unwrap()),
-        )))));
-    test.plugin
-        .reply("Storage.Prepare", json!({"Ok": ["app_data"]}));
-    (test, other)
+fn inspection(copy: serde_json::Value) -> serde_json::Value {
+    json!({"Ok": {
+        "copy": copy,
+        "read": {"kind": "pool", "name": "ployz", "health": "ONLINE", "by": "file"},
+        "pinned": [],
+    }})
 }
 
 #[tokio::test]
 async fn a_plain_deploy_mounts_only_on_the_writer() {
-    let root = |readonly: bool| {
-        json!({"Ok": {
-            "copy": {"kind": "root", "readonly": readonly, "newest": null},
-        }})
-    };
-    let slot = json!({"Ok": {
-        "copy": {"kind": "slot", "slot": "1", "readonly": true, "newest": null, "resume_token": null},
-    }});
-    let nothing = json!({"Ok": {"copy": null}});
-    /// Case name, the plugin's inspection, a copy elsewhere (role, Machine still listed),
-    /// and the refusal text when the mount is refused.
-    type Case = (
-        &'static str,
-        serde_json::Value,
-        Option<(&'static str, bool)>,
-        Option<&'static str>,
-    );
-    let cases: [Case; 7] = [
-        ("fresh name", nothing.clone(), None, None),
-        ("writable root", root(false), None, None),
-        (
-            "slot elsewhere",
-            nothing.clone(),
-            Some(("slot", true)),
-            Some("Volume data has no writer; fsn-2 holds its only copy"),
-        ),
-        (
-            "slot on a Machine the Cluster no longer lists",
-            nothing.clone(),
-            Some(("slot", false)),
-            Some("no writer"),
-        ),
-        (
-            "writer elsewhere",
-            nothing,
-            Some(("writer", true)),
-            Some("Volume data's writer is on fsn-2, so this Server cannot mount it"),
-        ),
+    let root = |readonly: bool| json!({"kind": "root", "readonly": readonly, "newest": null});
+    let slot = json!({"kind": "slot", "slot": "1", "readonly": true, "newest": null});
+    let legacy = || provisioned_source("data", 1_073_741_824);
+    for (case, source, copy, refusal) in [
+        ("fresh name", fresh_data(None), json!(null), None),
+        ("writable root", legacy(), root(false), None),
         (
             "slot held",
+            legacy(),
             slot,
-            None,
             Some("Volume data has no writer; local holds its only copy"),
         ),
-        ("read-only root", root(true), None, Some("mid-run")),
-    ];
-    for (case, inspect, elsewhere, refusal) in cases {
-        let (test, other) = participating().await;
-        test.plugin.reply("Volume.Inspect", inspect);
-        if let Some((role, listed)) = elsewhere {
-            let holder = if listed { other } else { MachineId::random() };
-            test.local
-                .replicated()
-                .unwrap()
-                .publish_volume(&held(holder, role))
-                .await
-                .unwrap();
-        }
-        let spec = spec_with_sources(vec![provisioned_source("data", 1_073_741_824)]);
+        ("read-only root", legacy(), root(true), Some("mid-run")),
+    ] {
+        let test = harness(true).await;
+        test.plugin
+            .reply("Storage.Prepare", json!({"Ok": ["app_data"]}));
+        test.plugin.reply("Volume.Inspect", inspection(copy));
+        let spec = spec_with_sources(vec![source]);
         let result = test
             .local
             .prepare_volumes(vec![ployz_core::ServiceStorageSpec::from(&spec)])
             .await;
+        assert!(
+            !test
+                .docker
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(method, path)| method == "POST" && path.ends_with("/volumes/create")),
+            "{case}: checking capacity created a writable root without an authorized Create"
+        );
         let prepared = test
             .plugin
             .routes_called()
@@ -388,7 +393,6 @@ async fn a_plain_deploy_mounts_only_on_the_writer() {
                 };
                 assert_eq!(error.code, RpcErrorCode::Conflict, "{case}: {error:?}");
                 assert!(error.message.contains(text), "{case}: {}", error.message);
-                // Only the operator knows whether `ployz volume restore` can run here.
                 assert!(
                     !error.message.contains("restore"),
                     "{case}: {}",
@@ -400,63 +404,369 @@ async fn a_plain_deploy_mounts_only_on_the_writer() {
     }
 }
 
-fn held_logs(machine_id: MachineId, role: &str) -> DockerVolume {
-    let mut volume = held(machine_id, role);
-    volume.id.name = ployz_core::DockerVolumeName::parse("app_logs").unwrap();
-    volume
+#[tokio::test]
+async fn only_the_first_server_can_make_the_exclusive_root() {
+    let namespace = ployz_core::Namespace::parse("app").unwrap();
+    let test = harness(true).await;
+    let here = test.local.record().id();
+    test.plugin.reply("Volume.Inspect", inspection(json!(null)));
+    for target in [None, Some(MachineId::random()), Some(here)] {
+        let spec = spec_with_sources(vec![fresh_data(target)]);
+        let result = test
+            .local
+            .create_container(
+                ployz_core::ContainerKind::ServiceContainer,
+                &namespace,
+                &spec,
+                None,
+                None,
+                None,
+            )
+            .await;
+        let created = test
+            .docker
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(method, path)| method == "POST" && path.ends_with("/volumes/create"));
+        assert_eq!(
+            created,
+            target == Some(here),
+            "target {target:?}: {result:?}"
+        );
+        if target != Some(here) {
+            assert!(matches!(result, Err(Error::Unavailable(_))), "{result:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_the_first_server_can_begin_the_baton() {
+    #[derive(Debug, Clone, Copy)]
+    enum Case {
+        Missing,
+        Elsewhere,
+        Forgotten,
+        OtherOrigin,
+        AfterRemoval,
+        Shared,
+    }
+    use Case::{AfterRemoval, Elsewhere, Forgotten, Missing, OtherOrigin, Shared};
+    let namespace = ployz_core::Namespace::parse("app").unwrap();
+    for case in [
+        Missing,
+        Elsewhere,
+        Forgotten,
+        OtherOrigin,
+        AfterRemoval,
+        Shared,
+    ] {
+        let test = harness(true).await;
+        let here = test.local.record().id();
+        let target = match case {
+            Missing | Shared => None,
+            Elsewhere => Some(MachineId::random()),
+            Forgotten | OtherOrigin | AfterRemoval => Some(here),
+        };
+        let source = fresh_data(target);
+        let origin = ployz_core::VolumeOrigin::of(source.birth().unwrap()).unwrap();
+        let root =
+            |origin| json!({"kind": "root", "readonly": false, "newest": null, "origin": origin});
+        let mut spec = spec_with_sources(vec![source]);
+        if matches!(case, Shared) {
+            spec.container
+                .shared_writes
+                .insert(ployz_core::ServiceVolumeReference::parse("v0").unwrap());
+        }
+        if matches!(case, AfterRemoval) {
+            test.local
+                .owner()
+                .mutate(|store| {
+                    store.remove_members(&[RemovedMember {
+                        id: MachineId::random(),
+                        public_key: None,
+                    }])
+                })
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let copy = match case {
+            AfterRemoval | Shared => json!(null),
+            Missing | Elsewhere | Forgotten | OtherOrigin => root(origin),
+        };
+        test.plugin.reply("Volume.Inspect", inspection(copy));
+        test.plugin
+            .reply("Volume.Copy.Inspect", json!({"Ok": root(origin)}));
+        let created = test
+            .local
+            .create_container(
+                ployz_core::ContainerKind::ServiceContainer,
+                &namespace,
+                &spec,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let containers = test.local.containers().unwrap();
+        if matches!(case, Forgotten) {
+            containers
+                .lifecycle()
+                .forgot(&"app_data".parse().unwrap(), &origin)
+                .await
+                .unwrap();
+        }
+        let mounted = if matches!(case, OtherOrigin) {
+            // Docker and the root agree with one another, but not with the kept spec.
+            let other = ployz_core::VolumeOrigin::of(
+                fresh_data(Some(MachineId::random())).birth().unwrap(),
+            )
+            .unwrap();
+            let mut named = test
+                .docker
+                .named_containers
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap();
+            let container = named.values_mut().next().unwrap();
+            let label = container
+                .pointer_mut("/Config/Labels")
+                .unwrap()
+                .get_mut(ployz_core::labels::VOLUME_ORIGINS)
+                .unwrap();
+            *label = json!(json!({"app_data": other}).to_string());
+            other
+        } else {
+            origin
+        };
+        test.plugin
+            .reply("Volume.Inspect", inspection(root(mounted)));
+        let result = test
+            .local
+            .admit_baton(containers, &created.container_id, None)
+            .await;
+        let batons = containers.lifecycle().batons().await.unwrap();
+        match case {
+            AfterRemoval => {
+                result.unwrap();
+                assert_eq!(batons.len(), 1);
+            }
+            Shared => {
+                result.unwrap();
+                assert!(batons.is_empty());
+            }
+            Missing | Elsewhere | Forgotten | OtherOrigin => {
+                assert!(
+                    matches!(result, Err(Error::Unavailable(_))),
+                    "{case:?}: {result:?}"
+                );
+                assert!(batons.is_empty());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_restored_volume_begins_only_from_the_copy_its_restore_landed() {
+    #[derive(Debug, Clone, Copy)]
+    enum Case {
+        Landed,
+        Missing,
+        MissingShared,
+        Elsewhere,
+        Forgotten,
+    }
+    use Case::{Elsewhere, Forgotten, Landed, Missing, MissingShared};
+    let namespace = ployz_core::Namespace::parse("app").unwrap();
+    let root =
+        |origin| json!({"kind": "root", "readonly": false, "newest": null, "origin": origin});
+    for case in [Landed, Missing, MissingShared, Elsewhere, Forgotten] {
+        let test = harness(true).await;
+        let here = test.local.record().id();
+        let source = restored_data(match case {
+            Elsewhere => MachineId::random(),
+            Landed | Missing | MissingShared | Forgotten => here,
+        });
+        let origin = ployz_core::VolumeOrigin::of(source.birth().unwrap()).unwrap();
+        let mut spec = spec_with_sources(vec![source]);
+        if matches!(case, MissingShared) {
+            spec.container
+                .shared_writes
+                .insert(ployz_core::ServiceVolumeReference::parse("v0").unwrap());
+        }
+        let landed = match case {
+            Missing | MissingShared => json!(null),
+            Landed | Elsewhere | Forgotten => root(origin),
+        };
+        test.plugin
+            .reply("Volume.Inspect", inspection(landed.clone()));
+        test.plugin
+            .reply("Storage.Prepare", json!({"Ok": ["app_data"]}));
+        test.plugin
+            .reply("Volume.Copy.Inspect", json!({"Ok": landed}));
+        let prepared = test
+            .local
+            .prepare_volumes(vec![ployz_core::ServiceStorageSpec::from(&spec)])
+            .await;
+        let created = test
+            .local
+            .create_container(
+                ployz_core::ContainerKind::ServiceContainer,
+                &namespace,
+                &spec,
+                None,
+                None,
+                None,
+            )
+            .await;
+        let made_root = test
+            .docker
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(method, path)| method == "POST" && path.ends_with("/volumes/create"));
+        if matches!(case, Missing | MissingShared) {
+            assert!(prepared.is_err(), "{case:?}: {prepared:?}");
+            assert!(
+                !test
+                    .plugin
+                    .routes_called()
+                    .contains(&"Storage.Prepare".to_owned()),
+                "{case:?}: a Prepare made the root its Restore never landed"
+            );
+            assert!(
+                matches!(created, Err(Error::Unavailable(_))),
+                "{case:?}: {created:?}"
+            );
+            assert!(!made_root, "{case:?}: a Create began an empty root");
+            continue;
+        }
+        let created = created.unwrap();
+        let containers = test.local.containers().unwrap();
+        if matches!(case, Forgotten) {
+            containers
+                .lifecycle()
+                .forgot(&"app_data".parse().unwrap(), &origin)
+                .await
+                .unwrap();
+        }
+        let result = test
+            .local
+            .admit_baton(containers, &created.container_id, None)
+            .await;
+        let batons = containers.lifecycle().batons().await.unwrap();
+        if matches!(case, Landed) {
+            result.unwrap();
+            assert_eq!(batons.len(), 1, "the landed copy begins the Baton");
+        } else {
+            assert!(
+                matches!(result, Err(Error::Unavailable(_))),
+                "{case:?}: {result:?}"
+            );
+            assert!(batons.is_empty(), "{case:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_unobserved_peer_cannot_be_assumed_to_hold_no_copy() {
+    let test = harness(true).await;
+    let remote = LocalMachineStore::open(test.data_dir.join("peer")).unwrap();
+    let peer = crate::machine::test_support::ApprovingCluster::new(1).assigned(remote.record());
+    test.local
+        .owner()
+        .mutate(move |store| {
+            let own = store.record().machine().unwrap().clone();
+            store.set_assignments_for_test(vec![own, peer]);
+        })
+        .await
+        .unwrap();
+    test.plugin.reply("Volume.Inspect", inspection(json!(null)));
+    test.plugin
+        .reply("Storage.Prepare", json!({"Ok": ["app_data"]}));
+    let spec = spec_with_sources(vec![fresh_data(None)]);
+    let result = test
+        .local
+        .prepare_volumes(vec![ployz_core::ServiceStorageSpec::from(&spec)])
+        .await;
+    assert!(matches!(result, Err(Error::Unavailable(_))), "{result:?}");
+    assert!(
+        !test
+            .plugin
+            .routes_called()
+            .contains(&"Storage.Prepare".to_owned())
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn every_mount_is_inspected_before_the_copies_elsewhere_are_read() {
-    let spec = spec_with_sources(vec![
-        provisioned_source("data", 1_073_741_824),
-        provisioned_source("logs", 1_073_741_824),
-    ]);
-    let nothing = json!({"Ok": {"copy": null}});
-    let inspect_failed =
-        json!({"Err": {"code": "internal", "message": "zpool unreadable", "details": null}});
-    for (case, data_elsewhere, second_inspect, refusal) in [
+async fn every_mount_is_inspected_before_admitting_a_fresh_volume() {
+    let slot = json!({"kind": "slot", "slot": "1", "readonly": true, "newest": null});
+    let root = json!({"kind": "root", "readonly": false, "newest": null});
+    for (source, first, second, refusal) in [
         (
-            "late copy of the last mount",
-            None,
-            None,
-            "Volume logs has no writer; fsn-2 holds its only copy",
+            fresh_data(None),
+            json!(null),
+            Some(root.clone()),
+            "membership changed during peer inspection",
         ),
         (
-            "earlier refusal before a later inspect error",
-            Some("writer"),
-            Some(inspect_failed.clone()),
-            "Volume data's writer is on fsn-2, so this Server cannot mount it",
+            provisioned_source("data", 1_073_741_824),
+            slot,
+            None,
+            "Volume data has no writer; local holds its only copy",
         ),
         (
-            "later inspect error",
+            provisioned_source("data", 1_073_741_824),
+            root,
             None,
-            Some(inspect_failed.clone()),
             "zpool unreadable",
         ),
     ] {
-        let (test, other) = participating().await;
-        test.plugin.reply("Volume.Inspect", nothing.clone());
-        let replicated = test.local.replicated().unwrap().clone();
-        if let Some(role) = data_elsewhere {
-            replicated.publish_volume(&held(other, role)).await.unwrap();
-        }
-        let inspected = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        test.plugin.on("Volume.Inspect", {
-            let (inspected, plugin) = (std::sync::Arc::clone(&inspected), test.plugin.clone());
-            move || {
-                if inspected.fetch_add(1, std::sync::atomic::Ordering::SeqCst) != 1 {
-                    return;
-                }
-                match &second_inspect {
-                    Some(reply) => plugin.reply("Volume.Inspect", reply.clone()),
-                    None => tokio::task::block_in_place(|| {
-                        tokio::runtime::Handle::current()
-                            .block_on(replicated.publish_volume(&held_logs(other, "slot")))
-                    })
-                    .unwrap(),
-                }
+        let test = harness(true).await;
+        let spec = spec_with_sources(vec![source, provisioned_source("logs", 1_073_741_824)]);
+        test.plugin.reply("Volume.Inspect", inspection(first));
+        let owner = test.local.owner().clone();
+        let calls = test.plugin.calls.clone();
+        let replies = test.plugin.replies.clone();
+        test.plugin.on("Volume.Inspect", move || {
+            if calls
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .1
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                != Some("app_logs")
+            {
+                return;
             }
+            let reply = if let Some(copy) = &second {
+                // A withdrawal during the last inspection invalidates apparent absence
+                // on the first mount. Its former peer may still hold the data.
+                tokio::task::block_in_place(|| {
+                    owner.mutate_blocking(|store| {
+                        store.remove_members(&[RemovedMember {
+                            id: MachineId::random(),
+                            public_key: None,
+                        }])
+                    })
+                })
+                .unwrap()
+                .unwrap();
+                inspection(copy.clone())
+            } else {
+                json!({"Err": {"code": "internal", "message": "zpool unreadable", "details": null}})
+            };
+            replies
+                .lock()
+                .unwrap()
+                .insert("Volume.Inspect".into(), reply);
         });
         let result = test
             .local
@@ -465,20 +775,22 @@ async fn every_mount_is_inspected_before_the_copies_elsewhere_are_read() {
         let message = match result {
             Err(Error::StoragePreparation(error)) => error.message,
             Err(error) => ployz_core::error_chain::inline(&error).to_string(),
-            Ok(prepared) => panic!("{case}: {prepared:?}"),
+            Ok(prepared) => panic!("{prepared:?}"),
         };
-        assert!(message.contains(refusal), "{case}: {message}");
-        assert_eq!(
-            inspected.load(std::sync::atomic::Ordering::SeqCst),
-            2,
-            "{case}"
+        assert!(message.contains(refusal), "{message}");
+        assert!(
+            test.plugin
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(route, request)| route == "Volume.Inspect" && request["name"] == "app_logs")
         );
         assert!(
             !test
                 .plugin
                 .routes_called()
-                .contains(&"Storage.Prepare".to_owned()),
-            "{case}: a refused preparation prepares nothing"
+                .contains(&"Storage.Prepare".to_owned())
         );
     }
 }
@@ -566,103 +878,50 @@ async fn a_join_whose_departure_fails_stays_uninitialized_and_retries() {
     assert_eq!(test.local.record().phase(), LocalMachinePhase::Joining);
 }
 
-/// While a Leave runs, this Machine's row says so, so a deploy plans no Ingress Proxy
-/// here and the ingress check doesn't call it unchecked (#3277). The row goes with the
-/// Leave.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_leave_marks_its_row_leaving_until_the_row_goes() {
-    let (test, _) = participating().await;
-    let replicated = test.local.replicated().unwrap().clone();
-    let me = test.local.record().machine().unwrap().clone();
-    let seen_leaving = std::sync::Arc::new(std::sync::Mutex::new(None));
-    test.plugin.on("Storage.Demote", {
-        let (replicated, seen_leaving) = (replicated.clone(), seen_leaving.clone());
-        move || {
-            let row = tokio::task::block_in_place(|| {
-                tokio::runtime::Handle::current().block_on(replicated.machine(me.id.as_str()))
-            });
-            *seen_leaving.lock().unwrap() = Some(row.unwrap().map(|row| row.runtime.leaving));
-        }
+#[tokio::test(flavor = "multi_thread")]
+async fn leave_cannot_overwrite_a_withdrawal_during_storage_departure() {
+    let test = harness(true).await;
+    let owner = test.local.owner().clone();
+    let restart = owner.restart_requested();
+    let id = MachineId::random();
+    test.plugin.on("Storage.Demote", move || {
+        tokio::task::block_in_place(|| {
+            owner.mutate_blocking(move |store| {
+                store.remove_members(&[RemovedMember {
+                    id,
+                    public_key: None,
+                }])
+            })
+        })
+        .unwrap()
+        .unwrap();
     });
-
-    test.local.leave(LeaveRequest::default()).await.unwrap();
-
-    assert_eq!(
-        *seen_leaving.lock().unwrap(),
-        Some(Some(true)),
-        "the row says leaving while storage departs"
+    let error = test.local.leave(LeaveRequest::default()).await.unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::Store(crate::machine::StoreError::ResetPreparationLost(_))
+        ),
+        "{error}"
     );
-    assert_eq!(replicated.machine(me.id.as_str()).await.unwrap(), None);
-}
-
-/// A Leave that fails leaves the Machine in place, and its row says so again.
-#[tokio::test]
-async fn a_failed_leave_unmarks_its_row() {
-    let (test, _) = participating().await;
-    let replicated = test.local.replicated().unwrap().clone();
-    let me = test.local.record().machine().unwrap().clone();
-    test.plugin.reply(
-        "Storage.Demote",
-        json!({"Err": {"code": "internal", "message": "zfs rename failed", "details": null}}),
-    );
-
-    test.local.leave(LeaveRequest::default()).await.unwrap_err();
-
+    assert!(test.local.record().removes_member(id, None));
     assert_eq!(
         test.local.record().phase(),
         LocalMachinePhase::Participating
     );
-    assert_eq!(
-        replicated.machine(me.id.as_str()).await.unwrap(),
-        Some(me),
-        "the row is as published, with no leaving mark"
-    );
-}
-
-/// The mark updates a row in place: one the Cluster already forgot, as when this Machine
-/// fences itself after a Forget, stays gone rather than coming back marked.
-#[tokio::test]
-async fn a_leaving_mark_never_brings_back_a_forgotten_row() {
-    let (test, _) = participating().await;
-    let replicated = test.local.replicated().unwrap().clone();
-    let forgotten = MachineId::random();
-
-    replicated
-        .machine_publication()
-        .await
-        .mark_leaving(&forgotten, true)
-        .await
-        .unwrap();
-
-    assert_eq!(replicated.machine(forgotten.as_str()).await.unwrap(), None);
-}
-
-/// The FakeCluster stops during `Storage.Demote`, after the leaving mark and before the
-/// reset commits and the row removal runs. Leave still answers Left with the removal's
-/// error as `reset_warning`, the record is Resetting, and once the FakeCluster restarts
-/// the row still reads leaving.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_leave_whose_row_removal_fails_says_so_and_leaves_its_row_leaving() {
-    let cluster = std::sync::Arc::new(std::sync::Mutex::new(fake_cluster::FakeCluster::start()));
-    let replicated = cluster.lock().unwrap().store();
-    let test = harness_over(true, replicated.clone()).await;
-    let me = test.local.record().machine().unwrap().clone();
-    replicated.publish_local_machine(&me).await.unwrap();
-    test.plugin.on("Storage.Demote", {
-        let cluster = cluster.clone();
-        move || tokio::task::block_in_place(|| cluster.lock().unwrap().stop())
-    });
+    assert!(!*restart.borrow());
+    test.local.unless_departing().await.unwrap();
 
     let left = test.local.leave(LeaveRequest::default()).await.unwrap();
-
-    let ployz_core::Left::Left { reset_warning, .. } = left else {
-        panic!("the reset committed, so the Leave answers Left: {left:?}");
-    };
-    assert!(reset_warning.is_some(), "the failed removal is reported");
+    assert!(matches!(
+        left,
+        ployz_core::Left::Left {
+            phase: ployz_core::LeftPhase::Resetting,
+            reset_warning: None
+        }
+    ));
     assert_eq!(test.local.record().phase(), LocalMachinePhase::Resetting);
-    cluster.lock().unwrap().restart();
-    let row = replicated.machine(me.id.as_str()).await.unwrap();
-    assert_eq!(row.map(|row| row.runtime.leaving), Some(true));
+    assert!(*restart.borrow());
 }
 
 #[tokio::test]

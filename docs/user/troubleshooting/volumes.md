@@ -7,6 +7,35 @@ Fixes for [moving](../services/move-a-volume.md), [mirroring](../services/mirror
 restoring a volume. The examples move the volume `data` from `web-1` to `web-2`.
 `ployz volume runs data` shows what ran on a volume and how it ended.
 
+## The original server is writing again
+
+In the private 0.5 preview, a failed `ployz service move` can leave a copy on
+the target after the original server resumes writing. Follow these steps only
+when the deploy says the original volume has its writer again. If the target
+stopped answering during the handoff, [reconnect it first](../services/volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
+
+Suppose `db` is writing to `data` on `web-1` again, and the failed move left
+`data-2` on `web-2`. Run `ployz diff` and save any other edits to `db`.
+The first discard below drops every staged edit to that service. The second
+drops the staged creation of `data-2`. Use the names in your deploy message.
+
+```sh
+ployz discard db
+ployz discard volumes.data-2
+ployz diff
+```
+
+Keep the original `data` volume. Both copies stay on disk. Check that the
+failed move has gone from the diff, then stage a new move.
+
+```sh
+ployz volume mirror data --to web-2 --wait
+ployz service move db --to web-2
+```
+
+Reapply any other edits you saved and run `ployz deploy`. The new move
+uses a separate volume beside the copy left on `web-2`.
+
 ## A move failed partway
 
 `ployz volume runs data` shows the move as failed, with what went wrong. A move can stop when a

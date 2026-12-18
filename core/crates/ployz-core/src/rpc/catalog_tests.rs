@@ -35,7 +35,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "enroll_for_recovery",
         "ployz.machine.enroll-for-recovery.v1",
         "Always",
-        "Operator",
+        "Full",
         "Unary",
     ),
     (
@@ -178,14 +178,6 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "RequestMachineUpgrade",
         "request_machine_upgrade",
         "ployz.machine.upgrade.request.v1",
-        "Always",
-        "Operator",
-        "Unary",
-    ),
-    (
-        "GenerateSealingKey",
-        "generate_sealing_key",
-        "ployz.sealing.generate.v1",
         "Always",
         "Operator",
         "Unary",
@@ -519,14 +511,6 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
-        "PushRouteHint",
-        "push_route_hint",
-        "ployz.serving.routes.hint.v1",
-        "Cluster",
-        "Operator",
-        "Unary",
-    ),
-    (
         "SetIngressDoors",
         "set_ingress_doors",
         "ployz.ingress.doors.v1",
@@ -740,7 +724,6 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
 const EXTRAS: &[(&str, &str)] = &[
     ("ployz.machine.join.device-approval.v1", "Always"),
     ("ployz.machine.join-trust.v1", "Always"),
-    ("ployz.machine.join.peers.v1", "Always"),
     ("ployz.volume.copy.floor.v1", "Container"),
     ("ployz.volume.size.shrink.v1", "Container"),
     ("ployz.volume.origin.v1", "Container"),
@@ -809,7 +792,7 @@ fn the_table_holds_every_pinned_route_once_in_catalog_order() {
         .collect();
     assert_eq!(table, pinned);
     for route in ROUTES {
-        assert!(route.path.starts_with("/ployz.rpc.v1.MachineRpc/"));
+        assert!(route.path.starts_with("/ployz.rpc.v2.MachineRpc/"));
         assert_eq!(
             ROUTES
                 .iter()
@@ -842,29 +825,23 @@ fn a_command_is_the_wire_tag_of_its_request_except_a_bidi_stream() {
 }
 
 #[test]
-fn the_path_scope_capability_and_fanout_of_every_route_read_from_its_row() {
-    for (route, _, capability, _, scope, shape) in ROWS {
-        let path = format!("/ployz.rpc.v1.MachineRpc/{route}");
+fn the_path_scope_and_capability_of_every_route_read_from_its_row() {
+    for (route, _, capability, _, scope, _) in ROWS {
+        let path = format!("/ployz.rpc.v2.MachineRpc/{route}");
         assert_eq!(capability_of(&path), Some(*capability), "{route}");
         assert_eq!(
             scope_of(&path).map(|scope| format!("{scope:?}")),
             Some((*scope).to_owned()),
             "{route}"
         );
-        assert_eq!(
-            supports_fanout(&path),
-            *shape != "BidiStreaming" && *route != "AwaitPeerPullSent",
-            "{route}"
-        );
     }
     for path in [
-        "/ployz.rpc.v1.MachineRpc/Nope",
+        "/ployz.rpc.v2.MachineRpc/Nope",
         "/other.Service/Inspect",
         "",
     ] {
         assert_eq!(capability_of(path), None);
         assert_eq!(scope_of(path), None);
-        assert!(!supports_fanout(path));
     }
 }
 

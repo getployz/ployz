@@ -17,7 +17,6 @@ pub mod docker_image;
 
 pub mod backoff;
 pub mod certificates;
-pub mod corrosion;
 pub mod diag;
 pub mod dns;
 pub mod docker;
@@ -36,15 +35,16 @@ pub mod management;
 pub mod mesh_peer;
 pub mod network;
 pub mod observe;
+pub mod owners;
 mod proc_net;
 pub mod progress;
-pub mod reach;
 pub mod route_acks;
 pub mod runtime_changes;
 pub mod runtime_probe;
 pub mod runtime_unit;
 pub mod sealed_env;
 pub mod sealing_key;
+pub mod serving;
 pub mod storage;
 pub mod systemd_timeout;
 #[cfg(any(test, feature = "test-support"))]

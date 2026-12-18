@@ -26,7 +26,7 @@ use ployz_core::{
     UpdateOrder, VolumeInventory, WireGuardPublicKey,
 };
 use ployz_testkit::{
-    fake_machine::{Fake, FakeMachine, FakeStream, Proxies, reply, target, unused},
+    fake_machine::{Fake, FakeMachine, FakeStream, Proxies, reply, unused},
     rotation,
 };
 use tokio::net::TcpListener;
@@ -44,6 +44,8 @@ pub(super) use build_fixture::BuildFixture;
 pub(super) struct DeployService {
     pub(super) builds: Option<Arc<BuildFixture>>,
     machines: Vec<MachineObservation>,
+    /// The listed Machine this copy answers as on its own socket; `None` for the entry.
+    this: Option<MachineId>,
     runtime_incomplete: Option<Vec<MachineId>>,
     create_volume_error: Option<RpcError>,
     create_volume_verification_error: Option<RpcError>,
@@ -134,6 +136,12 @@ pub(super) struct DeployService {
     /// build back, and the token has expired by the next, so only the verified build
     /// admits a creation after it.
     rule_checks: Option<RuleChecks>,
+    /// The receipt it answers for each session-signed version it admitted, by body.
+    admissions:
+        BTreeMap<ployz_core::authority::VersionBodyDigest, ployz_core::authority::ReceiptProof>,
+    /// The signed versions each new creation carried.
+    presented:
+        Arc<Mutex<Vec<Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>>>>,
 }
 
 #[derive(Clone)]
@@ -158,6 +166,11 @@ pub(super) struct ImagePullCall {
     pub(super) mutations_before: usize,
 }
 
+/// The refusal of a call to a fake that lists no Machine.
+fn lists_no_machine() -> Status {
+    Status::unavailable("this fake lists no Machine")
+}
+
 impl DeployService {
     pub(super) fn new(machine: MachineObservation) -> Self {
         Self {
@@ -170,6 +183,7 @@ impl DeployService {
         Self {
             builds: None,
             machines: Vec::new(),
+            this: None,
             runtime_incomplete: None,
             create_volume_error: None,
             create_volume_verification_error: None,
@@ -226,7 +240,24 @@ impl DeployService {
             grants: false,
             mint_refusal: None,
             rule_checks: None,
+            admissions: BTreeMap::new(),
+            presented: Arc::default(),
         }
+    }
+
+    /// This fake answering as `machine` on that Machine's own socket. Every copy shares
+    /// what the fake records, as one Cluster's Servers share their store.
+    pub(super) fn answering_as(&self, machine: MachineId) -> Self {
+        Self {
+            this: Some(machine),
+            ..self.clone()
+        }
+    }
+
+    /// The Machine whose socket a request arrived on: the entry is the first listed.
+    fn here(&self) -> Option<MachineId> {
+        self.this
+            .or_else(|| self.machines.first().map(|observed| observed.machine.id))
     }
 
     pub(super) fn fail_create_volume(mut self, message: &str) -> Self {
@@ -654,6 +685,24 @@ impl DeployService {
         self.created_specs.clone()
     }
 
+    /// It admitted `version` while its session was live, and answers `receipt` for it.
+    pub(super) fn admitted(
+        mut self,
+        version: &ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>,
+        receipt: ployz_core::authority::ReceiptProof,
+    ) -> Self {
+        let asked = ployz_core::authority::SessionAdmission::of(version).unwrap();
+        self.admissions.insert(asked.version, receipt);
+        self
+    }
+
+    pub(super) fn presented(
+        &self,
+    ) -> Arc<Mutex<Vec<Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>>>>
+    {
+        self.presented.clone()
+    }
+
     fn record_mutation(&self) {
         self.mutating_rpcs.fetch_add(1, Ordering::SeqCst);
     }
@@ -912,13 +961,13 @@ impl FakeMachine for DeployService {
             .builds
             .clone()
             .ok_or_else(|| Status::unimplemented("Build is not used by this fixture"))?
-            .stream(request)?;
+            .stream(self.here().ok_or_else(lists_no_machine)?, request)?;
         Ok(frames.map(|frames| Box::pin(frames) as FakeStream))
     }
 
     async fn describe_contract(
         &self,
-        request: Request<OpaquePayload>,
+        _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         if let Some(described) = &self.describe_once
             && described.fetch_add(1, Ordering::SeqCst) > 0
@@ -955,10 +1004,7 @@ impl FakeMachine for DeployService {
         }
         reply(ContractDescription {
             attest: None,
-            machine_id: target(&request)
-                .ok()
-                .or_else(|| self.machines.first().map(|machine| machine.machine.id))
-                .unwrap_or_else(MachineId::random),
+            machine_id: self.here().unwrap_or_else(MachineId::random),
             protocol_major: PROTOCOL_MAJOR,
             daemon_version: "test".into(),
             capabilities,
@@ -1042,13 +1088,13 @@ impl FakeMachine for DeployService {
 
     async fn list_containers(
         &self,
-        request: Request<OpaquePayload>,
+        _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         if let Some(blocked) = &self.listing_blocked {
             blocked.notify_one();
             std::future::pending::<()>().await;
         }
-        let machine_id = target(&request)?;
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         if self.listing_failures.contains(&machine_id) {
             return reply(RpcError::unavailable("listing failed"));
         }
@@ -1089,14 +1135,7 @@ impl FakeMachine for DeployService {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine_id = if request.metadata().contains_key("machine") {
-            target(&request)?
-        } else {
-            self.machines
-                .first()
-                .map(|machine| machine.machine.id)
-                .ok_or_else(|| Status::unavailable("no entry Machine"))?
-        };
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         let request = request
             .into_inner()
             .decode_request()
@@ -1120,7 +1159,6 @@ impl FakeMachine for DeployService {
             machine: record,
             public_key: WireGuardPublicKey([0; 32]),
             advertised_endpoints: Vec::new(),
-            store_version: BTreeMap::new(),
             rtts: Vec::new(),
             passkeys: Vec::new(),
             management_clients: Vec::new(),
@@ -1158,7 +1196,6 @@ impl FakeMachine for DeployService {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let target = target(&request).ok();
         let RpcRequestBody::InspectContainer(inspect) =
             request.into_inner().decode_request().unwrap().body
         else {
@@ -1208,9 +1245,7 @@ impl FakeMachine for DeployService {
                     container_id: inspect.container_id,
                     display_name: "web-1".into(),
                     created_at_unix_nanos: 0,
-                    machine_id: target
-                        .or_else(|| self.machines.first().map(|machine| machine.machine.id))
-                        .unwrap_or_else(MachineId::random),
+                    machine_id: self.here().unwrap_or_else(MachineId::random),
                     namespace: service.namespace,
                     kind: ContainerKind::ServiceContainer,
                     runtime: if self.exits_after_start
@@ -1248,7 +1283,7 @@ impl FakeMachine for DeployService {
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         self.record_mutation();
-        let machine_id = target(&request)?;
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         let RpcRequestBody::RemoveVolume(remove) =
             request.into_inner().decode_request().unwrap().body
         else {
@@ -1267,12 +1302,36 @@ impl FakeMachine for DeployService {
         reply(ployz_core::ContainerAdmitted {})
     }
 
+    async fn admitted_versions(
+        &self,
+        request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        let RpcRequestBody::AdmittedVersions(asked) =
+            request.into_inner().decode_request().unwrap().body
+        else {
+            return Err(Status::invalid_argument("expected admitted_versions"));
+        };
+        let admitted = (asked.versions.iter())
+            .map(|asked| {
+                let receipt = *self.admissions.get(&asked.version)?;
+                Some(ployz_core::SessionAdmitted {
+                    at: ployz_core::authority::Timestamp::now(),
+                    receipt,
+                })
+            })
+            .collect();
+        reply(ployz_core::VersionsAdmitted {
+            admitted,
+            trust: None,
+        })
+    }
+
     async fn ensure_container(
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         self.record_mutation();
-        let machine_id = target(&request)?;
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         let RpcRequestBody::EnsureContainer(ensure) =
             request.into_inner().decode_request().unwrap().body
         else {
@@ -1285,6 +1344,7 @@ impl FakeMachine for DeployService {
             ..
         } = &want
         {
+            self.presented.lock().unwrap().push(ensure.versions.clone());
             match self.check_rule(ensure.rule.as_deref(), new.registry_login.as_ref()) {
                 Ok(issued) => verified = issued,
                 Err(refusal) => return reply(refusal),
@@ -1476,7 +1536,7 @@ impl FakeMachine for DeployService {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<FakeStream>, Status> {
-        let machine_id = target(&request)?;
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         let RpcRequestBody::TailLogs(tail) = request.into_inner().decode_request().unwrap().body
         else {
             return Err(Status::invalid_argument("expected tail_logs"));
@@ -1526,9 +1586,9 @@ impl FakeMachine for DeployService {
     }
     async fn list_images(
         &self,
-        request: Request<OpaquePayload>,
+        _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine = target(&request)?;
+        let machine = self.here().ok_or_else(lists_no_machine)?;
         let images = self
             .builds
             .as_ref()
@@ -1545,10 +1605,10 @@ impl FakeMachine for DeployService {
     }
     async fn ensure_image_ingest(
         &self,
-        request: Request<OpaquePayload>,
+        _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         if let Some(builds) = &self.builds {
-            let machine = target(&request)?;
+            let machine = self.here().ok_or_else(lists_no_machine)?;
             let machine = self
                 .machines
                 .iter()
@@ -1599,7 +1659,7 @@ impl FakeMachine for DeployService {
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         self.record_mutation();
-        let machine_id = target(&request)?;
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         let RpcRequestBody::SetIngressDoors(doors) =
             request.into_inner().decode_request().unwrap().body
         else {
@@ -1671,7 +1731,6 @@ impl FakeMachine for DeployService {
         reply(ployz_testkit::fake_machine::live_routes(
             &read.questions,
             true,
-            BTreeSet::new(),
             |service| self.routes(service),
         ))
     }
@@ -1687,12 +1746,6 @@ impl FakeMachine for DeployService {
     ) -> Result<Response<OpaquePayload>, Status> {
         unused()
     }
-    async fn push_route_hint(
-        &self,
-        _request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
-        reply(ployz_core::PushRouteHintResponse {})
-    }
     async fn prune_images(
         &self,
         _request: Request<OpaquePayload>,
@@ -1706,7 +1759,7 @@ impl FakeMachine for DeployService {
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine = target(&request)?;
+        let machine = self.here().ok_or_else(lists_no_machine)?;
         let RpcRequestBody::PullImage(pull) = request.into_inner().decode_request().unwrap().body
         else {
             return Err(Status::invalid_argument("expected pull_image"));
@@ -1733,9 +1786,9 @@ impl FakeMachine for DeployService {
     }
     async fn await_peer_pull_sent(
         &self,
-        request: Request<OpaquePayload>,
+        _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let machine = target(&request)?;
+        let machine = self.here().ok_or_else(lists_no_machine)?;
         let reports = self
             .builds
             .as_ref()
@@ -1752,7 +1805,7 @@ impl FakeMachine for DeployService {
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         if let Some(builds) = &self.builds {
-            let machine = target(&request)?;
+            let machine = self.here().ok_or_else(lists_no_machine)?;
             let RpcRequestBody::PullImageFromMachine(pull) =
                 request.into_inner().decode_request().unwrap().body
             else {
@@ -1783,7 +1836,7 @@ impl FakeMachine for DeployService {
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         self.record_mutation();
-        let machine_id = target(&request)?;
+        let machine_id = self.here().ok_or_else(lists_no_machine)?;
         if self.silent_updates.contains(&machine_id) {
             std::future::pending::<()>().await;
         }
@@ -1828,32 +1881,128 @@ pub(super) async fn connected(
     Client,
     tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
 ) {
-    let (address, server) = listening(service).await;
+    let (fleet, server) = serve_fleet(service).await;
     let client = connect_selected_with(
         SelectedConnections {
             source: ConnectionSource::Direct,
-            connections: vec![Connection::tcp(address)],
+            connections: vec![Connection::tcp(fleet.entry)],
         },
         Arc::new(SystemConnector::default()),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .with_routes(ployz::cluster::Routes::chosen(fleet.routes(), false));
     (client, server)
 }
 
+/// The entry's address. Every other listed Machine also listens on a socket of its own,
+/// stopped with the entry's handle.
 pub(super) async fn listening(
     service: DeployService,
 ) -> (
     std::net::SocketAddr,
     tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
 ) {
+    let (fleet, server) = serve_fleet(service).await;
+    (fleet.entry, server)
+}
+
+/// The entry, the first listed Machine, and each other listed Machine on a socket of its
+/// own, answering only as itself, so a call to a Server goes over that Server's connection.
+pub(super) struct Fleet {
+    pub(super) entry: std::net::SocketAddr,
+    entry_id: Option<MachineId>,
+    /// Each listed Machine's own socket, in listed order, the entry's left out.
+    pub(super) servers: Vec<(MachineId, std::net::SocketAddr)>,
+}
+
+impl Fleet {
+    /// A route to each Server's own socket, named by the Machine that answers there.
+    pub(super) fn routes(&self) -> Vec<Connection> {
+        self.servers
+            .iter()
+            .map(|(machine, address)| Connection::tcp(*address).with_machine_id(*machine))
+            .collect()
+    }
+
+    /// The entry's connection, then each Server's own route, as Cloud hands them over.
+    pub(super) fn connections(&self) -> Vec<Connection> {
+        let entry = Connection::tcp(self.entry);
+        let entry = match self.entry_id {
+            Some(machine) => entry.with_machine_id(machine),
+            None => entry,
+        };
+        std::iter::once(entry).chain(self.routes()).collect()
+    }
+
+    /// Write a Ployz config to `path` whose current context, `lab`, holds the entry's
+    /// connection, then each Server's own, every one naming the Machine that answers there.
+    pub(super) fn write_config(&self, path: &std::path::Path) {
+        let mut text = format!(
+            "current_context: lab\ncontexts:\n  lab:\n    connections:\n      - tcp: {}\n",
+            self.entry
+        );
+        if let Some(entry_id) = self.entry_id {
+            text.push_str(&format!("        machine_id: {entry_id}\n"));
+        }
+        for (machine, address) in &self.servers {
+            text.push_str(&format!(
+                "      - tcp: {address}\n        machine_id: {machine}\n"
+            ));
+        }
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+/// Serve `service` as its entry and as each other Machine it lists. Aborting the handle
+/// stops every socket.
+pub(super) async fn serve_fleet(
+    service: DeployService,
+) -> (
+    Fleet,
+    tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
+) {
+    let entry_id = service.here();
+    let mut served = tokio::task::JoinSet::new();
+    let (entry, entry_served) = bound(service.clone()).await;
+    served.spawn(entry_served);
+    let mut servers = Vec::new();
+    for observed in &service.machines {
+        let id = observed.machine.id;
+        if Some(id) == entry_id {
+            continue;
+        }
+        let (address, server) = bound(service.answering_as(id)).await;
+        served.spawn(server);
+        servers.push((id, address));
+    }
+    let server = tokio::spawn(async move {
+        while let Some(ended) = served.join_next().await {
+            ended.expect("a fake Machine's server task panicked")?;
+        }
+        Ok(())
+    });
+    (
+        Fleet {
+            entry,
+            entry_id,
+            servers,
+        },
+        server,
+    )
+}
+
+async fn bound(
+    service: DeployService,
+) -> (
+    std::net::SocketAddr,
+    impl Future<Output = Result<(), tonic::transport::Error>> + Send + 'static,
+) {
     let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = tcp.local_addr().unwrap();
-    let server = tokio::spawn(
-        Server::builder()
-            .add_service(MachineRpcServer::new(Fake(service)))
-            .serve_with_incoming(TcpListenerStream::new(tcp)),
-    );
+    let server = Server::builder()
+        .add_service(MachineRpcServer::new(Fake(service)))
+        .serve_with_incoming(TcpListenerStream::new(tcp));
     (address, server)
 }
 
@@ -2002,6 +2151,7 @@ pub(super) fn machine(hex: char, name: &str) -> MachineObservation {
                 .parse()
                 .unwrap(),
             public_key: WireGuardPublicKey([hex as u8; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: Vec::<AdvertisedEndpoint>::new(),
             runtime: Default::default(),

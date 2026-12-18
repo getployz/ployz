@@ -15,6 +15,15 @@ async fn run(
     address: &str,
     args: &[&str],
 ) -> std::process::Output {
+    run_on(store, &["--connect", &format!("tcp://{address}")], args).await
+}
+
+/// [`run`] reaching the Cluster through `reach`, the arguments that name its connections.
+async fn run_on(
+    store: Option<&std::path::Path>,
+    reach: &[&str],
+    args: &[&str],
+) -> std::process::Output {
     let home = tempfile::tempdir().unwrap();
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"));
     command.arg("--why=test");
@@ -31,17 +40,17 @@ async fn run(
     if let Some(store) = store {
         command.env("PLOYZ_STORE", format!("sqlite:{}", store.display()));
     }
-    command
-        .args(["--connect", &format!("tcp://{address}")])
-        .args(args)
-        .output()
-        .await
-        .unwrap()
+    command.args(reach).args(args).output().await.unwrap()
 }
 
 /// `ployz --json ARGS`, as [`run`].
 async fn ployz(store: Option<&std::path::Path>, address: &str, args: &[&str]) -> (i32, Value) {
-    let output = run(store, address, &[&["--json"], args].concat()).await;
+    ployz_on(store, &["--connect", &format!("tcp://{address}")], args).await
+}
+
+/// [`ployz`] through [`run_on`].
+async fn ployz_on(store: Option<&std::path::Path>, reach: &[&str], args: &[&str]) -> (i32, Value) {
+    let output = run_on(store, reach, &[&["--json"], args].concat()).await;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let json = serde_json::Deserializer::from_str(&stdout)
         .into_iter::<Value>()
@@ -211,9 +220,18 @@ async fn restart_stops_at_the_first_copy_that_does_not_come_back() {
                 .unwrap();
             copy
         }));
-    let (address, server) = listening(service).await;
+    let (fleet, server) = serve_fleet(service).await;
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("config.yaml");
+    fleet.write_config(&config);
+    let config = config.display().to_string();
 
-    let (code, result) = ployz(None, &address.to_string(), &["service", "restart", "web"]).await;
+    let (code, result) = ployz_on(
+        None,
+        &["--ployz-config", &config],
+        &["service", "restart", "web"],
+    )
+    .await;
     let name = |row: &Value| {
         servers
             .iter()

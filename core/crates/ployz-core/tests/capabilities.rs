@@ -88,10 +88,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: a Server seals the keys and removals it holds only for a recipient whose row claims it, and a joiner that claims it refuses to serve without them, naming the admitting Server to upgrade",
     ),
     (
-        "ployz.machine.join.peers.v1",
-        "falls back: a Member that predates it ignores the joiner's claim and replays only the approval's bootstrap, so the joiner peers with that bootstrap as before",
-    ),
-    (
         "ployz.machine.join.confirm.v1",
         "gated: the join driver sends it only with restrictions the admitting Server sealed for a joiner that claims join-trust.v1, which is installed with it; without them it refuses and names the admitting Server to upgrade",
     ),
@@ -276,10 +272,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "claims nothing: a proxy whose daemon refuses it is unanswered, a gap that confirms no copy routed or unrouted",
     ),
     (
-        "ployz.serving.routes.hint.v1",
-        "falls back: deploy publish ignores Unsupported and transient errors and waits on Corrosion gossip as before",
-    ),
-    (
         "ployz.ingress.doors.v1",
         "gated: the CLI calls SetIngressDoors only on Machines advertising it, falls back: an older daemon keeps its running Ingress Proxy and the CLI names the Server as needing a newer Ployz, claims nothing: no proxy change on that Machine",
     ),
@@ -322,10 +314,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.build.grant.rule.v1",
         "gated: a rule build's grant request carries `rule` only to a Machine advertising it. An older daemon ignores `rule`, and under Device enforcement it refuses the Operator's mint, so a rule build there fails closed",
-    ),
-    (
-        "ployz.sealing.generate.v1",
-        "gated: the Sealing Key backfill reads each Machine's contract first and never picks a generator that lacks it",
     ),
     (
         "ployz.sealing.share.v1",
@@ -544,14 +532,6 @@ mod coverage {
             ],
         ),
         ("ployz.private-access.v1", &["on", "off"]),
-        (
-            "ployz.sealing.generate.v1",
-            &[
-                "the Cluster publishes no key",
-                "the Cluster awaits recovery of the key it replaces",
-                "the Cluster already publishes one",
-            ],
-        ),
         (
             "ployz.sealing.install.v1",
             &[

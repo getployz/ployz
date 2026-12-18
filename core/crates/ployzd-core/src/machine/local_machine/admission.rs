@@ -5,22 +5,18 @@ use ployz_core::{
     ContainerWant, DeviceCode, DockerVolumeName, Namespace, NewContainer, QualifiedService,
     ResolvedServiceSpec, RunTarget, Sealing, SlotKey, Start,
     authority::{
-        Approver, AuthorityRefusal, Budget, GrantDigest, MismatchField, Reach, RuleId, RuleProof,
-        ServiceVersion, SessionClock, SessionWitness, Signed, SigningPublicKey, SourceBuilt,
-        Timestamp, TrustedKeys, ValueReach, VerifiedBuild, VersionFacts, Witnessed,
-        deploy::Creation, version,
+        Approver, AuthorityRefusal, Budget, MismatchField, Reach, RuleId, RuleProof,
+        ServiceVersion, Signed, SigningPublicKey, SourceBuilt, Timestamp, TrustedKeys, ValueReach,
+        VerifiedBuild, VersionBodyDigest, VersionFacts, deploy::Creation, version,
     },
 };
-use ployz_decide::{
-    service_floor::{self, Refused, Signature},
-    session_version::{self, Window},
-};
+use ployz_decide::service_floor::{self, Refused, Signature};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::{
     Caller, Checked, ConsumptionLog, Error, FullCaller, LocalMachine, LogUnavailable, RecordOwner,
-    Scope,
+    Scope, consumption::SessionAdmit, session_end::Issuer,
 };
 use crate::docker::ContainerRuntime;
 
@@ -60,6 +56,14 @@ pub enum AdmittedBy {
 }
 
 impl AdmittedBy {
+    fn allows_creation(&self, namespace: &Namespace) -> bool {
+        match self {
+            Self::Keys { .. } | Self::Rule { .. } => true,
+            Self::Local { .. } => *namespace == Namespace::system(),
+            Self::Legacy => false,
+        }
+    }
+
     pub(crate) fn admission(&self) -> ployz_core::Admission {
         match self {
             Self::Keys { .. } | Self::Rule { .. } | Self::Local { .. } => {
@@ -418,13 +422,17 @@ impl AdmittedSpec {
 
     /// Whether this is the admission of `spec` in `namespace`.
     pub(crate) fn covers(&self, namespace: &Namespace, spec: &ResolvedServiceSpec) -> bool {
-        Self::hash(namespace, spec) == Ok(self.spec)
+        self.by.allows_creation(namespace) && Self::hash(namespace, spec) == Ok(self.spec)
     }
 
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn test_signed(namespace: &Namespace, spec: &ResolvedServiceSpec) -> Self {
-        Self::own(namespace, spec).unwrap()
+        if *namespace == Namespace::system() {
+            Self::own(namespace, spec).unwrap()
+        } else {
+            Self::test_keyed(namespace, spec)
+        }
     }
 
     /// `spec` admitted with the image a registry rule's pull placed.
@@ -449,7 +457,8 @@ impl AdmittedSpec {
             by: AdmittedBy::Keys {
                 service: QualifiedService::new(namespace.clone(), spec.name.clone()),
                 keys: Vec::new(),
-                reach: None,
+                // The fixture can create either kind, so include the hook environment too.
+                reach: Some(Reach::of(ContainerKind::PreDeployHook, spec).unwrap()),
             },
             ..Self::own(namespace, spec).unwrap()
         }
@@ -507,8 +516,8 @@ impl LocalMachine {
     /// [`Checked::start_kept`].
     ///
     /// A version that admits the spec records its signers, so removing them stops a later
-    /// start. Short of one, a Full caller's creation is kept under who asked, and `rule`
-    /// is read only for an Operator. The scope is the caller's as the keys stand now, and
+    /// start. A rule can also admit the creation. Otherwise only a Full Device or a
+    /// local system creation qualifies. The scope is the caller's as the keys stand now, and
     /// what this keeps is checked again under the turn right before Docker creates, so a
     /// key removed in between makes nothing.
     ///
@@ -610,45 +619,13 @@ impl LocalMachine {
                 field: MismatchField::Payload,
             })
         })?;
-        let by = self.full_access(full, service.clone(), reach).await?;
-        if self.name_refuses(&by, new.slot.kind, &service).await? {
+        let by = self.full_access(full, service, reach).await?;
+        if !by.allows_creation(&new.slot.namespace) {
             return Err(refused(
-                unapproved.unwrap_or(AuthorityRefusal::SignedName { service }),
+                unapproved.unwrap_or(AuthorityRefusal::NeedsSignature),
             ));
         }
         admitted(by, None, None, None)
-    }
-
-    /// Whether `service`'s name refuses a `kind` Container admitted `by`. A name that ran
-    /// signed answers only for a signed Container, so one no Device or rule signed never
-    /// takes it. A free one fails closed with no replica to read. One from this Server's
-    /// own socket is root's, so the refusal only saves a copy that would answer for
-    /// nothing, and it is skipped with no replica, as it is in the system Namespace.
-    ///
-    /// # Errors
-    /// Returns [`Error::ClusterStoreUnavailable`] for a free create with no replica, and the
-    /// replica's error when the name can't be read.
-    pub(super) async fn name_refuses(
-        &self,
-        by: &AdmittedBy,
-        kind: ContainerKind,
-        service: &QualifiedService,
-    ) -> Result<bool, Error> {
-        if kind != ContainerKind::ServiceContainer {
-            return Ok(false);
-        }
-        let replicated = match by {
-            AdmittedBy::Keys { .. } | AdmittedBy::Rule { .. } => return Ok(false),
-            AdmittedBy::Legacy => self.replicated()?,
-            AdmittedBy::Local { .. } if service.namespace == Namespace::system() => {
-                return Ok(false);
-            }
-            AdmittedBy::Local { .. } => match self.replicated() {
-                Ok(replicated) => replicated,
-                Err(_) => return Ok(false),
-            },
-        };
-        Ok(replicated.signed_service_kept(service).await?)
     }
 
     /// The admission of `new`'s spec under `versions`: every key that signed one of them,
@@ -728,85 +705,22 @@ impl LocalMachine {
         }
         let clock = match cluster {
             Some(cluster) if versions.iter().any(Signed::carries_session) => {
-                let mut clock = self
-                    .approvals
-                    .floor_and_read_session_clock(cluster, Timestamp::now)
-                    .await?;
-                for witness in versions.iter().filter_map(SessionWitness::of) {
-                    if clock.witnessed.iter().any(|seen| seen.witness == witness) {
-                        continue;
-                    }
-                    if let Some(seen_at) = self.witnessed_at(&witness).await {
-                        clock.witnessed.push(Witnessed { witness, seen_at });
-                    }
-                }
-                Some(clock)
+                Some(self.session_clock(&record, cluster, Timestamp::now).await?)
             }
             _ => None,
         };
-        let check = |versions: &[Signed<ServiceVersion>],
-                     clock: Option<SessionClock>,
-                     budget: &mut Budget| {
-            let trusted = match clock {
-                Some(clock) => record.trusted_keys().with_session_clock(clock),
-                None => record.trusted_keys(),
-            };
-            let facts = VersionFacts {
-                cluster,
-                trusted: &trusted,
-                namespace,
-                creation,
-                built,
-            };
-            version::verify(versions, &facts, budget)
+        let trusted = match &clock {
+            Some(clock) => record.trusted_keys().with_session_clock(clock.clone()),
+            None => record.trusted_keys(),
         };
-        let (clock, window, approved) = match clock {
-            None => (None, Window::Live, check(versions, None, budget)),
-            Some(live) => match session_over(versions, &live) {
-                None => (
-                    Some(live.clone()),
-                    Window::Live,
-                    check(versions, Some(live), budget),
-                ),
-                Some(over) => {
-                    let fresh: Vec<_> = versions
-                        .iter()
-                        .filter(|version| lapsed(version, &live).is_none())
-                        .cloned()
-                        .collect();
-                    let mut refused = over;
-                    let mut admitted = None;
-                    if !fresh.is_empty() {
-                        match check(&fresh, Some(live.clone()), budget) {
-                            Ok(approved) => {
-                                admitted = Some((Some(live.clone()), Window::Live, Ok(approved)))
-                            }
-                            Err(refusal) => refused = refusal,
-                        }
-                    }
-                    match admitted {
-                        Some(admitted) => admitted,
-                        None => match self.admitted_while_live(versions, &live).await {
-                            Some((kept, at)) => {
-                                let then = SessionClock {
-                                    now: at,
-                                    ended: Vec::new(),
-                                    cluster: live.cluster,
-                                    witnessed: Vec::new(),
-                                };
-                                (
-                                    Some(then.clone()),
-                                    Window::Over,
-                                    check(&kept, Some(then), budget),
-                                )
-                            }
-                            None => return Ok(Err(refused)),
-                        },
-                    }
-                }
-            },
+        let facts = VersionFacts {
+            cluster,
+            trusted: &trusted,
+            namespace,
+            creation,
+            built,
         };
-        let approved = match approved {
+        let approved = match version::verify(versions, &facts, budget) {
             Ok(approved) => approved,
             Err(refusal) => return Ok(Err(refusal)),
         };
@@ -816,53 +730,58 @@ impl LocalMachine {
         let signatures: Vec<_> = approved
             .by
             .iter()
-            .enumerate()
-            .map(|(index, approved)| Signature {
-                key: (KeptKey::from(approved.by.clone()), index),
+            .map(|approved| Signature {
+                key: KeptKey::from(approved.by.clone()),
                 at: approved.floor_at,
                 signed: approved.signed_at,
                 forget: approved.forget_older,
             })
             .collect();
-        let passed = match self
+        let sessions = (approved.by.iter().enumerate())
+            .filter_map(|(index, approved)| match &approved.by {
+                Approver::Session(held) => Some(SessionAdmit {
+                    index,
+                    issued_at: held.grant.issued_at,
+                    expires_at: held.grant.expires_at,
+                    witness: held.witness(),
+                    version: VersionBodyDigest::from_bytes(approved.body_digest),
+                    receipted: clock
+                        .as_ref()
+                        .is_some_and(|clock| held.receipt_holds(clock)),
+                }),
+                Approver::Signing(_) | Approver::Passkey(_) => None,
+            })
+            .collect();
+        let issuer = Issuer::of(&record, cluster);
+        let records = self.owner().watch();
+        let now = move || {
+            let current = records.borrow();
+            if !Arc::ptr_eq(&record, &current)
+                && (current.passkeys != record.passkeys
+                    || current.grants != record.grants
+                    || !current.devices().eq(record.devices())
+                    || clock.as_ref().is_some_and(|clock| {
+                        super::session_end::receipt_trust(&current, cluster) != clock.receipts
+                    }))
+            {
+                return Err(Error::DirectoryUnavailable);
+            }
+            Ok(Timestamp::now())
+        };
+        let keys = match self
             .approvals
-            .admit_versions(cluster, service, signatures, Timestamp::now(), admit)
+            .admit_versions(
+                cluster,
+                service,
+                (signatures, sessions),
+                now,
+                (admit, issuer),
+            )
             .await?
         {
-            Ok(passed) => passed,
-            Err(refused) => return Ok(Err(floor_refusal(refused))),
+            Ok(keys) => keys,
+            Err(refused) => return Ok(Err(refused)),
         };
-        let mut keys: Vec<(KeptKey, Timestamp)> = Vec::new();
-        for ((key, _), at) in &passed {
-            match keys.iter_mut().find(|(kept, _)| kept == key) {
-                Some((_, newest)) => *newest = (*at).max(*newest),
-                None => keys.push((*key, *at)),
-            }
-        }
-        if let Some(clock) = &clock
-            && session_version::leaves_evidence(window, admit == Admit::Record)
-        {
-            let admitted = passed
-                .iter()
-                .filter_map(|((_, index), _)| match &approved.by.get(*index)?.by {
-                    Approver::Session(held) => Some((
-                        held.digest,
-                        hex::encode(approved.by.get(*index)?.body_digest),
-                    )),
-                    Approver::Signing(_) | Approver::Passkey(_) => None,
-                })
-                .collect();
-            self.keep_session_admissions(admitted, clock.now).await;
-            let witnessed: Vec<_> = approved
-                .by
-                .iter()
-                .filter_map(|approved| match &approved.by {
-                    Approver::Session(held) => Some(held.witness()),
-                    Approver::Signing(_) | Approver::Passkey(_) => None,
-                })
-                .collect();
-            self.keep_witnesses(&witnessed, clock.now).await;
-        }
         tracing::info!(
             kind = %creation.kind,
             "{} admitted by signed version from {:?} digest={}",
@@ -875,74 +794,6 @@ impl LocalMachine {
             keys,
             reach: Some(approved.reach),
         }))
-    }
-
-    async fn admitted_while_live(
-        &self,
-        versions: &[Signed<ServiceVersion>],
-        live: &SessionClock,
-    ) -> Option<(Vec<Signed<ServiceVersion>>, Timestamp)> {
-        let mut kept = Vec::new();
-        let mut lapsed_grant: Option<(GrantDigest, Timestamp)> = None;
-        for version in versions {
-            let grants: Vec<GrantDigest> = grants_of(version).map(GrantDigest::of).collect();
-            let Some(grant) = grants.first() else {
-                kept.push(version.clone());
-                continue;
-            };
-            if lapsed(version, live).is_none()
-                || grants.iter().any(|other| other != grant)
-                || lapsed_grant
-                    .as_ref()
-                    .is_some_and(|(chosen, _)| chosen != grant)
-            {
-                continue;
-            }
-            if let Some(at) = self.admitted_at(grant, version).await {
-                let earliest = lapsed_grant.map_or(at, |(_, earliest)| earliest.min(at));
-                lapsed_grant = Some((*grant, earliest));
-                kept.push(version.clone());
-            }
-        }
-        lapsed_grant.map(|(_, at)| (kept, at))
-    }
-
-    async fn admitted_at(
-        &self,
-        grant: &GrantDigest,
-        version: &Signed<ServiceVersion>,
-    ) -> Option<Timestamp> {
-        let digest = hex::encode(Sha256::digest(version.body.as_bytes()));
-        match self
-            .replicated()
-            .ok()?
-            .session_admitted_at(grant, &digest)
-            .await
-        {
-            Ok(at) => at,
-            Err(error) => {
-                tracing::warn!(%error, "couldn't read the session admissions on this replica");
-                None
-            }
-        }
-    }
-
-    async fn keep_session_admissions(&self, admitted: Vec<(GrantDigest, String)>, at: Timestamp) {
-        let replicated = match self.replicated() {
-            Ok(replicated) => replicated,
-            Err(error) => {
-                tracing::warn!(%error, "couldn't keep a session's admission: no replica here");
-                return;
-            }
-        };
-        for (grant, version) in admitted {
-            if let Err(error) = replicated
-                .keep_session_admission(&grant, &version, at)
-                .await
-            {
-                tracing::warn!(%error, %grant, "couldn't keep a session's admission on the replica");
-            }
-        }
     }
 
     /// What a kept admission is checked against when it is used.
@@ -1349,38 +1200,6 @@ fn creation(new: &NewContainer) -> Creation<'_> {
     }
 }
 
-fn session_over(
-    versions: &[Signed<ServiceVersion>],
-    clock: &SessionClock,
-) -> Option<AuthorityRefusal> {
-    versions.iter().find_map(|version| lapsed(version, clock))
-}
-
-fn lapsed(version: &Signed<ServiceVersion>, clock: &SessionClock) -> Option<AuthorityRefusal> {
-    if SessionWitness::of(version)
-        .is_some_and(|witness| clock.witnessed.iter().any(|seen| seen.witness == witness))
-    {
-        return None;
-    }
-    grants_of(version).find_map(|grant| {
-        if clock.ended.contains(&GrantDigest::of(grant)) {
-            return Some(AuthorityRefusal::SessionEnded);
-        }
-        (grant.open().ok()?.expires_at < clock.now).then_some(AuthorityRefusal::Expired)
-    })
-}
-
-fn grants_of(
-    version: &Signed<ServiceVersion>,
-) -> impl Iterator<Item = &Signed<ployz_core::authority::SessionGrant>> {
-    version.session.as_deref().into_iter().chain(
-        version
-            .proposal
-            .as_deref()
-            .and_then(|bundle| bundle.session.as_deref()),
-    )
-}
-
 pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
     let text = match refusal {
         AuthorityRefusal::Mismatch { field } => match field.deploy_refusal() {
@@ -1388,13 +1207,7 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
             None => return format!("This server can't check the deploy's approval: {refusal}."),
         },
         AuthorityRefusal::NeedsSignature => {
-            "Nothing signed this deploy, so this server won't run it."
-        }
-        AuthorityRefusal::SignedName { service } => {
-            return format!(
-                "{} ran from a signed deploy before, so this server runs it only from a deploy an approved device signed.",
-                service.name
-            );
+            "Nothing signed this deploy, so this server won't run it. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule."
         }
         AuthorityRefusal::Unsigned { .. } => {
             "This server runs only deploys an approved device signed."

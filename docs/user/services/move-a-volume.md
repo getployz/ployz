@@ -24,6 +24,10 @@ answering once `web-1` has handed the service on, the deploy can't tell whether 
 see
 [When a deploy handed it to a server that stopped answering](volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
 
+In the private 0.5 preview, a failed move can leave a copy on `web-2` after
+`db` resumes on `web-1`. If the deploy says the original volume has its writer
+again, [stage a fresh move](../troubleshooting/volumes.md#the-original-server-is-writing-again).
+
 For such a service, `ployz volume move` is refused before anything changes:
 
 ```text
@@ -40,6 +44,15 @@ ployz volume move data --to web-2
 Ployz Cloud copies the volume to `web-2` while your service keeps running, then stops it on
 `web-1` for a final sync and starts it on `web-2`. The service is down only for that last step.
 The command prints the run's id. Add `--wait` to wait for it to finish.
+
+In the private 0.5 preview, `web-2` needs confirmation from `web-1` that
+it can write to the final copy. If the connection drops at that point, the
+service can stay down until both servers answer. Reconnect them and run
+`ployz volume release data` to finish an interrupted move. Once `web-1` has
+handed that copy to `web-2`, only `web-2` can accept it, even if the reply
+was lost. If `web-2` is lost for good, keep `web-1`'s copy and
+[restore a backup into a new volume](backups.md#restore-a-backup).
+Check the backup time before switching traffic. Later writes may be missing.
 
 ## What a move needs
 

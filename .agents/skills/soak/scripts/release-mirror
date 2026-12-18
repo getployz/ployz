@@ -4,8 +4,7 @@
 #
 # Lays out <mirror-dir> the way install.sh and ployzd read releases, so PLOYZ_GITHUB_URL, PLOYZ_FALLBACK_URL and
 # PLOYZ_CHANNEL_URL can all point at one server: the assets under releases/download/v<version>/ and
-# getployz/ployz/releases/download/v<version>/, install.sh at the root, and the channel files stable, beta,
-# v0/stable and v0/beta each holding v<version>.
+# getployz/ployz/releases/download/v<version>/, install.sh at the root, and local channel files for the release line.
 #
 # --draft fetches a release's assets from GitHub, draft or published, verifies them with the real release key and
 # takes install.sh from the release's tag. That is Phase A. --assets takes a release-build directory and this
@@ -18,27 +17,51 @@ if [ $# -ne 3 ] || { [ "$2" != --draft ] && [ "$2" != --assets ]; }; then
   exit 2
 fi
 root=$(cd "$(dirname "$0")/../../../.." && pwd)
+source "$root/core/scripts/release-archives.sh"
+source "$root/core/scripts/promote-release.sh"
 mkdir -p "$1"
 mirror=$(cd "$1" && pwd)
 assets=$(mktemp -d)
 trap 'rm -rf "$assets"' EXIT
 
+linux_archives() {
+  if [[ $1 == 0.* ]]; then
+    release_archives ployz linux
+    printf 'ployzd_linux_%s.tar.gz\n' amd64 arm64
+  else
+    release_archives "" linux
+  fi
+}
+
+copy_signed_archives() {
+  local archive
+  for archive in $(linux_archives "$version"); do
+    if awk -v name="$archive" '$2 == name { found=1 } END { exit !found }' "$assets/checksums.txt"; then
+      cp "$1/$archive" "$assets/"
+    fi
+  done
+}
+
 if [ "$2" = --draft ]; then
   version=${3#v}
+  patterns=()
+  for archive in $(linux_archives "$version"); do patterns+=(-p "$archive"); done
   gh release download "v$version" -R getployz/ployz -D "$assets" \
-    -p 'checksums.txt*' -p 'ployz_linux_*.tar.gz' -p 'ployzd_linux_*.tar.gz' -p 'ployz-cloud-compose.yml' -p 'ployz-cloud.env.example'
+    -p 'checksums.txt*' "${patterns[@]}" -p 'ployz-cloud-compose.yml' -p 'ployz-cloud.env.example'
   minisign -V -q -p "$root/core/crates/ployz-core/release.pub" -m "$assets/checksums.txt" -x "$assets/checksums.txt.minisig"
   key=$(tail -n 1 "$root/core/crates/ployz-core/release.pub")
   git -C "$root" fetch -q origin "refs/tags/v$version:refs/tags/v$version"
   git -C "$root" show "v$version:core/install.sh" > "$assets/install.sh"
 else
-  cp "$3"/*.tar.gz "$3"/checksums.txt "$3"/checksums.txt.minisig "$assets/"
+  cp "$3"/checksums.txt "$3"/checksums.txt.minisig "$assets/"
   minisign -V -q -p "$3/release.pub" -m "$assets/checksums.txt" -x "$assets/checksums.txt.minisig"
   version=$(sed -n 's/^trusted comment: ployz v//p' "$assets/checksums.txt.minisig")
+  copy_signed_archives "$3"
   cp "$root/core/install.sh" "$assets/install.sh"
   key=$(tail -n 1 "$3/release.pub")
 fi
 grep -qxF "trusted comment: ployz v$version" "$assets/checksums.txt.minisig"
+release_tag "v$version"
 (cd "$assets" && sha256sum --ignore-missing --quiet -c checksums.txt)
 
 for prefix in releases/download getployz/ployz/releases/download; do
@@ -47,6 +70,6 @@ for prefix in releases/download getployz/ployz/releases/download; do
   find "$assets" -maxdepth 1 -type f ! -name install.sh -exec cp {} "$mirror/$prefix/v$version/" \;
 done
 install -m 644 "$assets/install.sh" "$mirror/install.sh"
-mkdir -p "$mirror/v0"
-for channel in stable beta v0/stable v0/beta; do printf 'v%s\n' "$version" > "$mirror/$channel"; done
+rm -f "$mirror/stable" "$mirror/beta"
+write_channel_files "$mirror" "v$version"
 echo "mirror of v$version in $mirror; installs verify with PLOYZ_RELEASE_PUBLIC_KEYS=$key"

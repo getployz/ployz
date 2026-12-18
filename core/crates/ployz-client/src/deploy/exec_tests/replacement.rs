@@ -1402,10 +1402,10 @@ async fn a_failed_removal_does_not_name_the_copy_on_an_unobserved_server() {
     client.assert_done();
 }
 
-/// Proxies drop a Service's route once no copy is In or Pending, so a copy already
-/// Out on an unobserved Server doesn't hold up the removal.
+/// A Down Server is still listed, so its proxy acknowledges the removal for itself
+/// even when its own copy is already Out.
 #[tokio::test(start_paused = true)]
-async fn a_removal_finishes_when_the_copy_on_an_unobserved_server_is_out() {
+async fn a_removal_waits_on_the_proxy_of_a_down_server() {
     let (live, away) = (machine('1'), machine('3'));
     let (here, there) = (container('a'), container('b'));
     let plan = crate::deploy::DeployPlan::for_execution_test(
@@ -1423,10 +1423,7 @@ async fn a_removal_finishes_when_the_copy_on_an_unobserved_server_is_out() {
     let client = Scripted {
         down: BTreeSet::from([away]),
         store: Store::Copies,
-        ..Scripted::new(vec![
-            observed(Call::Inspect(live, here), running()),
-            ok(Call::Remove(live, here)),
-        ])
+        ..Scripted::new(vec![observed(Call::Inspect(live, here), running())])
     }
     .with_copy(&live, &here, CopyRotation::In)
     .with_copy(&away, &there, CopyRotation::Out)
@@ -1441,14 +1438,14 @@ async fn a_removal_finishes_when_the_copy_on_an_unobserved_server_is_out() {
     )
     .await;
 
+    let DeployOutcome::Failed { failed, .. } = &outcome else {
+        panic!("{outcome:?}");
+    };
     assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
+        format!("{failed:?}").contains("proxy on machine-3 did not confirm"),
+        "{failed:?}"
     );
-    assert_eq!(
-        client.moves(),
-        [Move::To(here, CopyRotation::Out), Move::Gone(here)]
-    );
+    assert_eq!(client.moves(), [Move::To(here, CopyRotation::Out)]);
     client.assert_done();
 }
 

@@ -16,12 +16,30 @@ that owns it, and user-visible behavior in [docs/user/](../docs/user/).
 ## Stable promise
 
 **Bet.** From 0.3.0, a daemon keeps working and upgrades across every later
-0.x release without re-enrolling. Only a new major line may break that, and it
-says so. The promise covers what a daemon carries or speaks: replicated rows
+release through 0.4 without re-enrolling. Only a new release line may break
+that, and it says so. The promise covers what a daemon carries or speaks: replicated rows
 and bodies, the local Machine record, Machine RPC within `PROTOCOL_MAJOR`,
 enrollment, the release source, and the Internal DNS spec and probe. The CLI
 is a client courtesy with ordinary deprecation. The Observe Store is
 disposable and outside the promise.
+
+**The unpublished 0.5 trial.** Only fresh Clusters participate. The 0.3 promise
+stays on 0.4 and earlier. Machine RPC uses `ployz.rpc.v2.MachineRpc` and protocol
+major 2. Each line serves only its own service, including bidirectional streams.
+Requests and responses with an envelope must also carry that line's major.
+Cloud enrollment uses identity protocol 2. Cloud rejects other protocol
+versions with HTTP 426 before claiming a token.
+The trial runs against a separate Cloud deployment. A shared origin is unsafe
+to assume because ordinary Cloud operations have no enrollment handshake.
+Give each line its own bucket credentials. The preview checks the key copy's
+line and derives separate keys for records, manifests and chunks. It also checks
+the Machine Pool's line before import or use. A 0.4 installer predates these
+checks. A verified 0.5 Machine record lets an operator repair an older daemon
+installed over that record without opening a migration path for 0.4 data.
+A staged management key can first activate on a method the entry knows.
+Bidirectional streams have no envelope. The service path identifies their
+protocol. Capability names, the management proof, port forwarding and Build
+Grants keep their wire formats. The rules below apply within a line.
 
 **Before 0.3.0.** 0.3.0 is the first release the promise covers. A Machine on
 a 0.2 release or a 0.3.0 beta is outside it, yet still upgrades to 0.3.0 in
@@ -114,7 +132,7 @@ semantics stated honestly beat strong semantics enforced badly.
 **Red flags.** A fencing token, lease, leader election or quorum read, and any
 API claiming a complete Cluster view. The one allowed shape: a request names
 the copy it expects on one Machine, and carries the run number that Machine's
-own floor checks. Neither number goes in Corrosion.
+own floor checks.
 
 **Test.** Does the answer say whose observation it is and when?
 
@@ -278,8 +296,8 @@ component already does.
 
 **Bet.** Behavior lands in the client. The daemon owns only what must continue
 without a client, enforce a Machine-local safety boundary, or manage a
-Machine-local resource. Serving infrastructure (Corrosion, Internal DNS, the
-Observe Store) is daemon-owned but outlives every daemon stop, crash, restart
+Machine-local resource. Serving infrastructure (Internal DNS, the Observe
+Store) is daemon-owned but outlives every daemon stop, crash, restart
 and upgrade. The Ingress Proxy, its holder and Caddy, is the only Service
 Container the daemon starts unasked, besides one whose start its Volume's
 storage refused during an upgrade or while the Machine Pool was missing: Docker
@@ -300,10 +318,6 @@ before its first load.
 Current behavior kept on purpose until a product decision changes it. Decide
 here before changing the code.
 
-- **Corrosion bootstrap.** A joiner bootstraps from every peer visible at
-  join, a founder from none.
-- **Corrosion configuration.** The daemon writes `config.toml`; whether Ployz
-  owns that format is undecided.
 - **Internal DNS record types.** A only; everything else gets an empty
   NOERROR.
 - **Internal DNS caching.** TTL zero, no cache, until stale answers are judged

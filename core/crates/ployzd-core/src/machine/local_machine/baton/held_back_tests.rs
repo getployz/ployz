@@ -196,7 +196,17 @@ async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_firs
     assert!(!again);
     let other = birth(22);
     assert!(
-        gate.clear_to_restart(&other, &old_copy(), || async { PeersSay::NoAnswer })
+        !gate
+            .clear_to_restart(&other, &old_copy(), || async { PeersSay::NoAnswer })
+            .await
+    );
+    assert!(
+        gate.clear_to_restart(&other, &old_copy(), || async { PeersSay::NotListed })
+            .await
+    );
+    assert!(
+        !gate
+            .clear_to_restart(&other, &old_copy(), || async { PeersSay::NoAnswer })
             .await
     );
 }
@@ -246,7 +256,159 @@ async fn a_peer_that_lists_this_server_holds_it_back_while_another_never_answers
     ];
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     assert_eq!(
-        first_skip(quiet, &birth(4), (me, &old_copy()), deadline).await,
+        first_skip(quiet, &birth(5), (me, &old_copy()), deadline).await,
+        PeersSay::NoAnswer
+    );
+    let newer: Vec<Ask> = vec![Box::pin(async { (machine('b'), Some(holding(None, 'a'))) })];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    assert_eq!(
+        first_skip(newer, &birth(4), (me, &old_copy()), deadline).await,
+        PeersSay::NoAnswer
+    );
+    let answered: Vec<Ask> = vec![Box::pin(async { (machine('b'), Some(holding(None, 'a'))) })];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    assert_eq!(
+        first_skip(answered, &birth(5), (me, &old_copy()), deadline).await,
         PeersSay::NotListed
     );
+}
+
+#[tokio::test]
+async fn withdrawing_an_unrelated_server_does_not_permanently_stop_a_held_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = crate::machine::test_support::founder(dir.path(), "survivor");
+    store
+        .remove_members(&[ployz_core::RemovedMember {
+            id: MachineId::random(),
+            public_key: None,
+        }])
+        .unwrap();
+    let local = LocalMachine::new(crate::machine::RecordOwner::spawn(store).unwrap());
+    let (passed, boot) = boot_pass_signal();
+    passed.pass();
+    let held = old_copy();
+    let id = birth(42);
+    let gate = BootGate::new(boot);
+    assert!(
+        gate.clear_to_restart(&id, &held, || local.peers_on(&id, &held))
+            .await
+    );
+    // A concrete record of being passed over still wins over an empty census.
+    LocalMachine::hold_back(&id, &held);
+    assert!(
+        !gate
+            .clear_to_restart(&id, &held, || local.peers_on(&id, &held))
+            .await
+    );
+}
+
+#[tokio::test]
+async fn a_saved_mark_survives_removal_of_the_holder_and_restart() {
+    use crate::docker::{ContainerRuntime, LocalDocker, MachineSpecStore, baton_gate::Governed};
+    use ployz_core::{
+        ContainerId, DockerVolumeName, QualifiedService, VolumeOrigin,
+        baton::{Kind, Mount, Started},
+    };
+    use ployz_decide::baton::PassedOverMark;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = crate::machine::test_support::founder(dir.path(), "survivor");
+    let path = dir.path().join("specs.db");
+    let id = birth(43);
+    let holder = MachineId::random();
+    let line = StepDigest::of("confirmation");
+    let db = MachineSpecStore::open(&path).await.unwrap();
+    db.mark_passed_over(
+        &id,
+        &PassedOverMark {
+            holder,
+            branch: None,
+            line,
+        },
+    )
+    .await
+    .unwrap();
+    drop(db);
+    store
+        .remove_members(&[ployz_core::RemovedMember {
+            id: holder,
+            public_key: None,
+        }])
+        .unwrap();
+    let db = MachineSpecStore::open(&path).await.unwrap();
+    let client =
+        bollard::Docker::connect_with_http("http://127.0.0.1:1", 1, bollard::API_DEFAULT_VERSION)
+            .unwrap();
+    let runtime =
+        ContainerRuntime::new(LocalDocker::from_client(client, String::new()), db.clone());
+    let local = LocalMachine::new(crate::machine::RecordOwner::spawn(store).unwrap())
+        .with_containers(Some(runtime.clone()));
+    let old = ContainerId::parse("a".repeat(64)).unwrap();
+    let new = ContainerId::parse("b".repeat(64)).unwrap();
+    let origin = VolumeOrigin::parse(&"d".repeat(64)).unwrap();
+    let governed = Governed {
+        container: new,
+        service: QualifiedService::new(
+            id.namespace.clone(),
+            ployz_core::ServiceName::parse("db").unwrap(),
+        ),
+        kind: Kind::Service,
+        volumes: vec![(origin, DockerVolumeName::parse("data").unwrap())],
+        running: true,
+        exit: None,
+        restart: None,
+        may_begin: false,
+    };
+    for (named, branch, keep) in [
+        (old, None, false),
+        (new, None, false),
+        (old, Some(line), true),
+    ] {
+        let Record::Held(mut copy) = held(8, branch, Vec::new()) else {
+            unreachable!()
+        };
+        copy.started.push(Started {
+            container: named,
+            kind: Kind::Service,
+        });
+        copy.volumes.push(Mount {
+            volume: origin,
+            point: None,
+        });
+        let record = Record::Held(copy);
+        db.keep_baton(&id, &record).await.unwrap();
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute(
+                "INSERT INTO restored_copies (id, old) VALUES (?1, ?2)",
+                [new.as_str(), old.as_str()],
+            )
+            .unwrap();
+        let stopped = Governed {
+            container: named,
+            running: false,
+            ..governed.clone()
+        };
+        let restart = {
+            let _records = super::super::RECORDS.lock().await;
+            LocalMachine::restart_candidate(runtime.lifecycle(), &stopped)
+                .await
+                .unwrap()
+                .is_some()
+        };
+        let restored = local.judge_restored(&runtime, &governed).await.unwrap();
+        assert_eq!((restart, restored), (keep, Some(keep)));
+        assert_eq!(
+            db.batons()
+                .await
+                .unwrap()
+                .first()
+                .unwrap()
+                .record
+                .held()
+                .unwrap()
+                .names(&new),
+            named == new || keep
+        );
+    }
 }

@@ -181,7 +181,7 @@ async fn destroy_namespace_refuses_the_reserved_namespace() {
 async fn node_destroy_namespace_covers_volumes_and_unconfirmed_missing_names() {
     let (description, volumes, service) = namespace_cluster();
     let session = UnixSession::start().await;
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     session
         .assert_sdk_script(
             "node_destroy_namespace.js",
@@ -204,7 +204,7 @@ async fn namespace_session() -> (
     let (description, volumes, service) = namespace_cluster();
     let session = UnixSession::start().await;
     let spawned = session
-        .spawn_machine(description.machine_id, service.clone())
+        .spawn_fleet(description.machine_id, service.clone())
         .await;
     let client = timeout(
         Duration::from_secs(5),

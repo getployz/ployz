@@ -334,11 +334,8 @@ async fn joining_admits_direct_create() {
 }
 
 #[tokio::test]
-async fn removal_warning_restarts_and_keeps_recovery_available_without_container_admission() {
-    use crate::{
-        corrosion::{AdminClient, fake_cluster},
-        docker::test_support::{FakeDocker, fake_runtime_with},
-    };
+async fn reset_restarts_and_keeps_recovery_available_without_container_admission() {
+    use crate::docker::test_support::{FakeDocker, fake_runtime_with};
     use ployz_core::{
         AdvertisedEndpoint, ContainerKind, LeaveRequest, Left, LocalMachinePhase, MachineName,
     };
@@ -359,9 +356,7 @@ async fn removal_warning_restarts_and_keeps_recovery_available_without_container
             pinned: Default::default(),
         })
         .unwrap();
-    let (replicated, server) = fake_cluster::store().await;
-    server.abort();
-    let _ = server.await;
+    store.trust_members(Vec::new()).unwrap();
     let (runtime, _) = fake_runtime_with(FakeDocker::default()).await;
     let owner = RecordOwner::spawn(store).unwrap();
     let restarting = owner.restart_requested();
@@ -373,14 +368,18 @@ async fn removal_warning_restarts_and_keeps_recovery_available_without_container
     let (plugin, _plugin_server) = plugin.serve(&data_dir);
     let local = LocalMachine::new(owner)
         .with_containers(Some(runtime))
-        .with_cluster(Some((replicated, AdminClient::new("/no/such/admin.sock"))))
         .with_plugin(plugin);
+    assert!(local.peer_containers(None).await.unwrap().is_empty());
     let left = local.leave(LeaveRequest {}).await.unwrap();
+    assert!(matches!(
+        local.peer_containers(None).await,
+        Err(LocalMachineError::Unavailable(_))
+    ));
     assert!(
         matches!(
             left,
             Left::Left {
-                reset_warning: Some(_),
+                reset_warning: None,
                 ..
             }
         ),
@@ -921,6 +920,13 @@ async fn a_racing_create_that_adopts_an_exited_hook_does_not_start_it() {
     std::fs::remove_dir_all(data_dir).unwrap();
 }
 
+fn as_device(mut store: LocalMachineStore) -> LocalMachine {
+    let signer = ployz_core::authority::Signer::from_seed(&[21; 32]);
+    let key = ployz_core::DeviceKey::from(signer.public());
+    store.approve_device(key).unwrap();
+    LocalMachine::new(RecordOwner::spawn(store).unwrap()).with_management_client(key.into())
+}
+
 mod settled {
     use std::{
         collections::BTreeMap,
@@ -975,13 +981,13 @@ mod settled {
                 pinned: Default::default(),
             })
             .unwrap();
-        let owner = RecordOwner::spawn(store).unwrap();
+
         let (runtime, fake) = fake_runtime_with(fake).await;
         let runtime = match sealing {
             Some(dir) => runtime.with_sealing_key(dir),
             None => runtime,
         };
-        let local = LocalMachine::new(owner)
+        let local = as_device(store)
             .with_containers(Some(runtime))
             .with_zpool("true");
         Settling {
@@ -989,14 +995,6 @@ mod settled {
             fake,
             data_dir,
         }
-    }
-
-    /// `local` with a replica of its own, where an Operator's unsigned create looks up
-    /// the names kept signed.
-    async fn with_replica(local: LocalMachine) -> (LocalMachine, tokio::task::JoinHandle<()>) {
-        let (replicated, server) = crate::corrosion::fake_cluster::store().await;
-        let admin = crate::corrosion::AdminClient::new("/no/such/admin.sock");
-        (local.with_cluster(Some((replicated, admin))), server)
     }
 
     fn new_container(answer: &str) -> NewContainer {
@@ -1789,37 +1787,24 @@ esac
             .count()
     }
 
-    /// Ployz Cloud never learns of a create this Server's own socket admitted, so it keeps
-    /// no name a later Cloud deploy of the Service would be refused under, and reports
-    /// free like one.
     #[tokio::test]
-    async fn a_create_this_servers_socket_admits_keeps_no_name() {
+    async fn the_copy_a_trusted_device_creates_reports_its_signed_admission() {
         let Settling {
             local, data_dir, ..
         } = settling().await;
-        let (local, _replica) = with_replica(local).await;
-        let new = new_container("settled");
-        let admitted =
-            super::super::AdmittedSpec::test_signed(&new.slot.namespace, &new.resolved_spec);
-        assert_eq!(admitted.admission(), ployz_core::Admission::Free);
-
         let reply = local
-            .ensure_container(run(new), Some(admitted))
+            .ensure_full_access(run(new_container("settled")))
             .await
             .unwrap();
 
-        assert!(
-            matches!(reply, EnsuredContainer::Ensured { .. }),
-            "{reply:?}"
-        );
-        assert!(
-            !local
-                .replicated()
-                .unwrap()
-                .signed_service_kept(&ployz_core::QualifiedService::parse("app/api").unwrap())
-                .await
-                .unwrap()
-        );
+        let EnsuredContainer::Ensured {
+            now: ContainerNow::Present(copy),
+            ..
+        } = reply
+        else {
+            panic!("expected a created Container, got {reply:?}");
+        };
+        assert_eq!(copy.admission, Some(ployz_core::Admission::Signed));
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
@@ -2278,7 +2263,7 @@ mod stopped_on_request {
                     pinned: Default::default(),
                 })
                 .unwrap();
-            let owner = RecordOwner::spawn(store).unwrap();
+
             let (runtime, fake) = fake_runtime_with(FakeDocker {
                 named_containers: Some(Arc::new(Mutex::new(BTreeMap::new()))),
                 stamp_starts: true,
@@ -2286,7 +2271,7 @@ mod stopped_on_request {
                 ..Default::default()
             })
             .await;
-            let local = LocalMachine::new(owner)
+            let local = as_device(store)
                 .with_containers(Some(runtime.clone()))
                 .with_zpool("true")
                 .with_proc_root(data_dir.join("proc"));
@@ -3421,14 +3406,14 @@ mod anonymous_volumes {
                     pinned: Default::default(),
                 })
                 .unwrap();
-            let owner = RecordOwner::spawn(store).unwrap();
+
             let (runtime, fake) = fake_runtime_with(FakeDocker {
                 named_containers: Some(Arc::new(Mutex::new(BTreeMap::new()))),
                 list_named: true,
                 ..Default::default()
             })
             .await;
-            let local = LocalMachine::new(owner)
+            let local = as_device(store)
                 .with_containers(Some(runtime))
                 .with_zpool("true");
             Self {
@@ -3500,8 +3485,7 @@ mod anonymous_volumes {
             }
         }
 
-        /// Record `id` at `rotation`, the write an In, Held or Out want ends with. An In
-        /// want also reads the Cluster's replicated copies, which this Machine has none of.
+        /// Record `id` at `rotation`, the write an In, Held or Out want ends with.
         async fn rotate(&self, id: ContainerId, rotation: CopyRotation) {
             let lifecycle = self.local.docker().unwrap().lifecycle();
             let turn = lifecycle.rotation_turn(&id).await.unwrap();

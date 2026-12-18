@@ -34,6 +34,7 @@ pub(super) struct VolumeStorage {
     pub(super) receives: super::transfer::Receives,
     /// Where a writer Machine serves send streams; tests point it at a local server.
     pub(super) send_port: u16,
+    pub(super) disconnected: Disconnected,
     pub(super) receive_stall: Duration,
     /// How long a departure waits for every receive to stop. Demote answers within its
     /// 120 s timeout even when ZFS hangs one of them.
@@ -46,6 +47,9 @@ pub(super) struct VolumeStorage {
     /// The wall clock a Copy step's window is read against.
     pub(super) now: Clock,
 }
+
+type Disconnected =
+    Arc<dyn Fn(ployz_core::ManagementAddress) -> crate::volume_send::Removal + Send + Sync>;
 
 /// A wall clock; tests set the time it reads.
 pub(super) type Clock = Arc<dyn Fn() -> ployz_core::authority::Timestamp + Send + Sync>;
@@ -137,9 +141,14 @@ pub(super) enum CapacityAdmission {
 }
 
 impl VolumeStorage {
-    pub(super) fn new(data_dir: impl Into<PathBuf>, run_dir: impl Into<PathBuf>) -> Self {
+    pub(super) fn new(
+        data_dir: impl Into<PathBuf>,
+        run_dir: impl Into<PathBuf>,
+        disconnected: Disconnected,
+    ) -> Self {
         let data_dir = data_dir.into();
         Self {
+            disconnected,
             copies: data_dir.join(COPIES_DIR),
             now: Arc::new(ployz_core::authority::Timestamp::now),
             pool: PoolStorage::new("zpool"),
@@ -175,6 +184,7 @@ impl VolumeStorage {
             receive_stall: RECEIVE_STALL,
             stop_deadline: STOP_DEADLINE,
             holders: super::holders::Holders::none(),
+            disconnected: Arc::new(|_| Box::pin(std::future::pending())),
             copies: fixture.join("admission-data").join(COPIES_DIR),
             now: Arc::new(ployz_core::authority::Timestamp::now),
         }

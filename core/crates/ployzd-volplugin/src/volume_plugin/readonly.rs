@@ -12,8 +12,11 @@ pub(super) async fn readonly(
 }
 
 impl VolumeStorage {
+    /// Runs under the plugin's lock, so a departure reads the root as it will stay until
+    /// its snapshot: never writable there and then passed before the snapshot is claimed.
     async fn set_readonly(&self, request: &ReadonlyRequest) -> Result<()> {
         let name = VolumeName::try_from(&request.name).map_err(PluginError::from)?;
+        let _held = self.admit_mutation().await?;
         let pool = self
             .pool
             .one_usable()

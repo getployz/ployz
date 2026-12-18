@@ -8,6 +8,8 @@ mod machine_admin;
 mod poll;
 pub mod release_key;
 pub mod rotation;
+#[cfg(test)]
+mod subnet_conflict;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,11 +22,10 @@ use std::{
 };
 
 use ployz_core::{
-    AdvertisedEndpoint, CORROSION_API_PORT, CORROSION_GOSSIP_PORT, ContainerId,
-    DescribeContractRequest, DeviceKey, DockerVolumeName, EnrollAs, EnrollRequest, Enrolled,
-    InspectRequest, JoinPin, LeaveRequest, Left, ListImagesRequest, LocalMachinePhase,
-    MACHINE_API_PORT, Machine, MachineName, MachineRpcClient, MembershipObservation, OpaquePayload,
-    Registered, RpcResponse, RpcResponseBody,
+    AdvertisedEndpoint, ContainerId, DescribeContractRequest, DeviceKey, DockerVolumeName,
+    EnrollAs, EnrollRequest, Enrolled, InspectRequest, JoinPin, LeaveRequest, Left,
+    ListImagesRequest, LocalMachinePhase, MACHINE_API_PORT, Machine, MachineName, MachineRpcClient,
+    MembershipObservation, OpaquePayload, Registered, RpcResponse, RpcResponseBody,
     authority::{Signer, join::JoinConfirmation},
     op, shell,
 };
@@ -132,24 +133,13 @@ impl ClusterPlan {
 /// The Enroll a joiner takes `registration` with, pinned to `device` as `ployz server add`
 /// pins the person's own Device: the joiner takes only an approval that Device signed.
 #[must_use]
-pub fn join_request(
-    first: &Machine,
-    registration: &Registered,
-    device: DeviceKey,
-) -> EnrollRequest {
-    let mut visible_peers = registration.visible_peers.clone();
-    if !visible_peers.iter().any(|machine| machine.id == first.id) {
-        visible_peers.push(first.clone());
-    }
+pub fn join_request(registration: &Registered, device: DeviceKey) -> EnrollRequest {
     EnrollRequest {
         role: EnrollAs::Member {
             pin: Some(JoinPin {
                 devices: vec![device],
             }),
-            registration: Registered {
-                visible_peers,
-                ..registration.clone()
-            },
+            registration: registration.clone(),
         },
         wireguard_mtu: None,
         pinned: Default::default(),
@@ -334,13 +324,7 @@ impl Cluster {
         Ok(machines)
     }
 
-    /// Initialize two Machines and prove a joining Machine does not serve
-    /// store-dependent data below its frontier.
-    ///
-    /// # Errors
-    ///
-    /// Returns if the Cluster is not two Machines, a join RPC fails, or the
-    /// frontier barrier is violated.
+    /// Restart a pending joiner and retry enrollment before delivering its confirmation.
     pub async fn initialize_two_with_join_barrier(&self) -> Result<[Machine; 2], TestkitError> {
         if self.plan.machines.len() != 2 {
             return Err(TestkitError::MachineCount {
@@ -349,63 +333,36 @@ impl Cluster {
             });
         }
         let first = self.initialize_entry().await?;
-        self.seed_observation(0)?;
         let admission = self.register_second().await?;
-        let registered = admission.registration.clone();
-        self.gossip_rule(1, "--insert")?;
-        let confirmation = self
-            .join(1, join_request(&first, &registered, self.device()))
+        let request = join_request(&admission.registration, self.device());
+        let confirmation = self.join(1, request.clone()).await?;
+        self.restart(1)?;
+        self.wait_phase(1, LocalMachinePhase::Joining, Duration::from_secs(60))
             .await?;
+        let reply = self.machine_list_reply(1).await?.decode_response()?;
+        if !matches!(reply.body, RpcResponseBody::Error(error) if error.code == ployz_core::RpcErrorCode::Unavailable)
+        {
+            return Err(TestkitError::Rpc(
+                "pending joiner did not refuse the Machine list as unavailable".into(),
+            ));
+        }
+        if self.join(1, request).await? != confirmation {
+            return Err(TestkitError::Rpc(
+                "pending join confirmation changed after restart".into(),
+            ));
+        }
         self.confirm(&admission, 1, confirmation).await?;
-        self.wait_for_join_barrier(1, &registered).await?;
-        self.wait_machine_count(0, 2, Duration::from_secs(60))
-            .await?;
-        self.wait_machine_count(1, 2, Duration::from_secs(60))
-            .await?;
-        Ok([first, registered.assigned_machine])
-    }
-
-    async fn wait_for_join_barrier(
-        &self,
-        index: usize,
-        registered: &Registered,
-    ) -> Result<(), TestkitError> {
-        self.wait_phase(index, LocalMachinePhase::Joining, Duration::from_secs(60))
-            .await?;
-        if self.inspect(index).await.is_ok_and(|details| {
-            version_reached(&details.store_version, &registered.target_versions)
-        }) {
-            return Err(TestkitError::Rpc(
-                "joining Machine reached its frontier while gossip was blocked".into(),
-            ));
-        }
-        if self.machines(index).await.is_ok() {
-            return Err(TestkitError::Rpc(
-                "joining Machine served store-dependent data below its frontier".into(),
-            ));
-        }
-        self.insert_known_gap(
-            index,
-            registered.target_versions.keys().next().ok_or_else(|| {
-                TestkitError::Rpc("registration returned an empty join frontier".into())
-            })?,
-        )?;
-        self.gossip_rule(index, "--delete")?;
-        self.wait_store_version(index, &registered.target_versions, Duration::from_secs(120))
-            .await?;
-        if self.machines(index).await.is_ok() {
-            return Err(TestkitError::Rpc(
-                "joining Machine served store-dependent data while a known gap remained".into(),
-            ));
-        }
-        self.clear_known_gaps(index)?;
         self.wait_phase(
-            index,
+            1,
             LocalMachinePhase::Participating,
             Duration::from_secs(120),
         )
         .await?;
-        self.read_seeded_observation(index)
+        self.wait_machine_count(0, 2, Duration::from_secs(60))
+            .await?;
+        self.wait_machine_count(1, 2, Duration::from_secs(60))
+            .await?;
+        Ok([first, admission.registration.assigned_machine])
     }
 
     /// Initialize the first Machine.
@@ -444,116 +401,6 @@ impl Cluster {
         enroll(&mut self.client(index).await?, request)
             .await
             .map(|(_, confirmation)| confirmation)
-    }
-
-    fn seed_observation(&self, index: usize) -> Result<(), TestkitError> {
-        self.corrosion_transaction(
-            index,
-            r#"[{"query":"INSERT INTO cluster (key, value) VALUES ('l3_seed', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value","params":["seeded"]}]"#,
-        )
-    }
-
-    fn read_seeded_observation(&self, index: usize) -> Result<(), TestkitError> {
-        let output = self.corrosion_request(
-            index,
-            "v1/queries",
-            r#"{"query":"SELECT value FROM cluster WHERE key = 'l3_seed'","params":[]}"#,
-        )?;
-        if String::from_utf8_lossy(&output.stdout).contains("seeded") {
-            Ok(())
-        } else {
-            Err(TestkitError::Rpc(
-                "joining Machine did not replicate the seeded observation".into(),
-            ))
-        }
-    }
-
-    fn insert_known_gap(&self, index: usize, actor: &str) -> Result<(), TestkitError> {
-        if !actor.len().is_multiple_of(2) {
-            return Err(TestkitError::Rpc(
-                "invalid actor ID in join frontier".into(),
-            ));
-        }
-        let bytes = actor
-            .as_bytes()
-            .chunks_exact(2)
-            .map(|pair| {
-                std::str::from_utf8(pair)
-                    .ok()
-                    .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-                    .map(|byte| byte.to_string())
-                    .ok_or_else(|| TestkitError::Rpc("invalid actor ID in join frontier".into()))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .join(",");
-        self.corrosion_transaction(
-            index,
-            &format!(
-                r#"[{{"query":"INSERT INTO __corro_bookkeeping_gaps (actor_id, start, end) VALUES (?, 1, 1)","params":[[{bytes}]]}}]"#,
-            ),
-        )
-    }
-
-    fn clear_known_gaps(&self, index: usize) -> Result<(), TestkitError> {
-        self.corrosion_transaction(
-            index,
-            r#"[{"query":"DELETE FROM __corro_bookkeeping_gaps","params":[]}]"#,
-        )
-    }
-
-    fn corrosion_transaction(&self, index: usize, payload: &str) -> Result<(), TestkitError> {
-        let output = self.corrosion_request(index, "v1/transactions", payload)?;
-        if String::from_utf8_lossy(&output.stdout).contains("\"error\"") {
-            Err(TestkitError::Rpc(format!(
-                "Corrosion transaction failed: {}",
-                String::from_utf8_lossy(&output.stdout).trim()
-            )))
-        } else {
-            Ok(())
-        }
-    }
-
-    fn corrosion_request(
-        &self,
-        index: usize,
-        path: &str,
-        payload: &str,
-    ) -> Result<Output, TestkitError> {
-        let script = format!(
-            "token=$(cat /var/lib/ployz/corrosion/.api-token); curl --fail --silent --show-error --http2-prior-knowledge -H \"Authorization: Bearer $token\" -H 'Content-Type: application/json' --data-binary {} http://127.0.0.1:{CORROSION_API_PORT}/{path}",
-            shell::quote(payload)
-        );
-        let output = docker_output(["exec", &self.container_name(index)?, "sh", "-c", &script])?;
-        if output.status.success() {
-            Ok(output)
-        } else {
-            Err(command_error(output))
-        }
-    }
-
-    fn gossip_rule(&self, index: usize, action: &str) -> Result<(), TestkitError> {
-        let gossip_port = CORROSION_GOSSIP_PORT.to_string();
-        docker([
-            "exec",
-            &self.container_name(index)?,
-            "ip6tables",
-            action,
-            "OUTPUT",
-            "--protocol",
-            "udp",
-            "--destination-port",
-            &gossip_port,
-            "--jump",
-            "DROP",
-        ])
-    }
-
-    pub fn block_gossip(&self, index: usize) -> Result<(), TestkitError> {
-        self.gossip_rule(index, "--insert")
-    }
-
-    pub fn unblock_gossip(&self, index: usize) -> Result<(), TestkitError> {
-        self.gossip_rule(index, "--delete")
     }
 
     pub fn write_volume_data(
@@ -899,46 +746,6 @@ touch /tmp/probe.done",
         .map_err(|_| self.readiness_timeout(index))
     }
 
-    /// Waits on each actor's raw head: `inspect` stops an actor below its first gap, so
-    /// it cannot show replication past the known gap this barrier holds open.
-    async fn wait_store_version(
-        &self,
-        index: usize,
-        target: &BTreeMap<String, i64>,
-        timeout: Duration,
-    ) -> Result<(), TestkitError> {
-        poll_until(timeout, "store version reaches the target", async || {
-            self.raw_store_version(index)
-                .is_ok_and(|current| version_reached(&current, target))
-        })
-        .await
-        .map_err(|_| self.readiness_timeout(index))
-    }
-
-    fn raw_store_version(&self, index: usize) -> Result<BTreeMap<String, i64>, TestkitError> {
-        let output = self.corrosion_request(
-            index,
-            "v1/queries",
-            r#"{"query":"SELECT lower(hex(site_id)), db_version FROM crsql_db_versions","params":[]}"#,
-        )?;
-        let mut versions = BTreeMap::new();
-        for line in String::from_utf8_lossy(&output.stdout).lines() {
-            let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
-                continue;
-            };
-            if let Some([actor, version]) = event
-                .get("row")
-                .and_then(|row| row.get(1))
-                .and_then(serde_json::Value::as_array)
-                .map(Vec::as_slice)
-                && let (Some(actor), Some(version)) = (actor.as_str(), version.as_i64())
-            {
-                versions.insert(actor.to_owned(), version);
-            }
-        }
-        Ok(versions)
-    }
-
     pub async fn inspect(&self, index: usize) -> Result<ployz_core::MachineDetails, TestkitError> {
         let mut client = self.client(index).await?;
         Ok(response(
@@ -1078,12 +885,6 @@ fn fixed_width_time(time: &str) -> String {
 
 fn command_error(output: Output) -> TestkitError {
     TestkitError::DockerCommand(String::from_utf8_lossy(&output.stderr).trim().to_owned())
-}
-
-fn version_reached(current: &BTreeMap<String, i64>, target: &BTreeMap<String, i64>) -> bool {
-    target
-        .iter()
-        .all(|(actor, version)| current.get(actor).is_some_and(|current| current >= version))
 }
 
 #[derive(Debug, Error)]

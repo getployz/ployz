@@ -1,6 +1,6 @@
 //! Path MTU of each mesh peer (#3406). A path that carries small packets but loses large
-//! ones looks healthy to every check that only uses small ones: ping, a TCP connect,
-//! WireGuard handshakes and Corrosion gossip all pass, while any RPC with a large reply
+//! ones looks healthy to every check that only uses small ones: ping, a TCP connect
+//! and WireGuard handshakes all pass, while any RPC with a large reply
 //! stalls until its caller gives up. This plane sends each peer's management address an
 //! ICMPv6 echo the size of the full WireGuard MTU. When it is lost and a small one
 //! crosses, it finds the largest size that crosses and the network plane sets that as
@@ -15,12 +15,9 @@
 //! No verdict is drawn from silence alone: a peer whose small echo is lost too keeps
 //! the MTU it had (bet 8).
 //!
-//! A round that hears the peer then times one more small echo, the round trip to the peer
-//! over the mesh. A short window of those times is the RTT `server show` prints (#3502):
-//! Corrosion's own samples are whole milliseconds of each connection's minimum, so they
-//! read 0 on a fast path and never rise when it slows. The round's first echo is not timed:
-//! after a round's wait idle it pays to wake the path and can take ten times its steady
-//! round trip (#3528).
+//! ListMachines reports a short window of round trips over the mesh (#3502). The
+//! first echo after an idle period can take ten times the steady round trip (#3528),
+//! so a round that hears the peer times one more small echo.
 //!
 //! Bound (bet 3): a Machine-local loop acting only on its own routes. Each round, every
 //! [`PROBE_EVERY`], sends each peer one echo of its current MTU and one small timed echo,
@@ -28,12 +25,16 @@
 //! soon as it joins. Only a lost echo adds more: [`ATTEMPTS`] tries per size, one small echo
 //! and a binary search of about five sizes between [`MIN_MTU`] and the MTU. A lowered peer
 //! is probed at full size every [`RAISE_EVERY`].
+//!
+//! [`service_paths`] asks each peer's IPv4 gateway on the mesh interface for a kernel echo.
+//! Service traffic is IPv4 while the MTU probes above use the IPv6 management
+//! address, so a path that carries IPv6 but drops IPv4 one way passes every check above.
 
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     future::Future,
     io,
-    net::{Ipv6Addr, SocketAddrV6},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU16, Ordering},
@@ -76,6 +77,11 @@ const IPV6_HEADER: u32 = 40;
 const ICMP_HEADER: u32 = 8;
 const ECHO_REQUEST: u8 = 128;
 const ECHO_REPLY: u8 = 129;
+const IPV4_HEADER: u32 = 20;
+const ECHO_REQUEST_V4: u8 = 8;
+const ECHO_REPLY_V4: u8 = 0;
+/// Peers asked at once by a one-shot reachability round.
+const ONE_SHOT_IN_FLIGHT: usize = 254;
 /// Round trips kept per peer: one per round.
 const RTT_SAMPLES: usize = 3;
 /// How long a round trip counts. A peer whose echoes stop coming back reads as unmeasured
@@ -444,8 +450,13 @@ pub(super) async fn probe_paths(
             .into_iter()
             .map(|(peer, current, try_full)| async move {
                 let address = peer.address;
-                let (finding, rtt) =
-                    probe(|size| prober.passes(address, size), full, current, try_full).await;
+                let (finding, rtt) = probe(
+                    |size| prober.passes(address.into(), size),
+                    full,
+                    current,
+                    try_full,
+                )
+                .await;
                 (peer, finding, rtt)
             });
         let found = prober
@@ -481,14 +492,105 @@ pub(super) async fn probe_paths(
     }
 }
 
-/// One raw ICMPv6 socket on the mesh interface shared across a round's echoes.
+/// One raw ICMP socket on the mesh interface shared across a round's echoes.
 /// Reopened each round so a recreated WireGuard device is probed.
 struct Prober {
     socket: AsyncFd<Socket>,
+    family: Family,
     identifier: u16,
     sequence: AtomicU16,
     /// Each echo awaiting its reply, by sequence, with the peer it was sent to.
-    waiting: Mutex<HashMap<u16, (Ipv6Addr, oneshot::Sender<std::time::Instant>)>>,
+    waiting: Mutex<Waiting>,
+}
+
+type Waiting = HashMap<u16, (IpAddr, oneshot::Sender<std::time::Instant>)>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Family {
+    V6,
+    V4,
+}
+
+impl Family {
+    fn request(self, identifier: u16, sequence: u16, size: u32) -> Vec<u8> {
+        match self {
+            Self::V6 => echo_request(identifier, sequence, size),
+            Self::V4 => echo_request_v4(identifier, sequence, size),
+        }
+    }
+
+    /// A raw IPv4 socket hands over the IP header too; a raw ICMPv6 one doesn't.
+    fn reply_sequence(self, packet: &[u8], identifier: u16) -> Option<u16> {
+        match self {
+            Self::V6 => reply_sequence(packet, identifier),
+            Self::V4 => reply_sequence_v4(packet, identifier),
+        }
+    }
+}
+
+/// Whether one fresh round of kernel echoes to each peer's IPv4 gateway came back over the
+/// mesh interface: true once a reply came, false once all [`ATTEMPTS`] were sent and timed
+/// out. A peer this Machine could not send to has no row, nor does any peer when the probe
+/// socket can't open or stops hearing: a local failure says nothing about the path.
+pub(crate) async fn service_paths(peers: Vec<(MachineId, Ipv4Addr)>) -> Vec<(MachineId, bool)> {
+    if peers.is_empty() {
+        return Vec::new();
+    }
+    let prober = match Prober::open_v4() {
+        Ok(prober) => prober,
+        Err(error) => {
+            eprintln!(
+                "service path probes could not open their socket: {error}",
+                error = ployz_core::error_chain::inline(&error),
+            );
+            return Vec::new();
+        }
+    };
+    let prober = &prober;
+    // A socket that stops hearing would time every echo out: that is unknown, not false.
+    tokio::select! {
+        found = answered(peers, |gateway| prober.echo(gateway.into(), SMALL)) => found,
+        error = prober.receive() => {
+            eprintln!(
+                "service path probes stopped hearing replies: {error}",
+                error = ployz_core::error_chain::inline(&error),
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// One round over `peers`, [`ONE_SHOT_IN_FLIGHT`] at a time: each gets echoes until one
+/// comes back or [`ATTEMPTS`] went unanswered. A peer whose echo could not be sent is left
+/// out.
+async fn answered<A, E, F>(peers: Vec<(MachineId, A)>, echo: E) -> Vec<(MachineId, bool)>
+where
+    A: Copy + std::fmt::Display,
+    E: Fn(A) -> F,
+    F: Future<Output = io::Result<Option<Duration>>>,
+{
+    let echo = &echo;
+    futures_util::stream::iter(peers)
+        .map(|(id, address)| async move {
+            for _ in 0..ATTEMPTS {
+                match echo(address).await {
+                    Ok(Some(_)) => return Some((id, true)),
+                    Ok(None) => {}
+                    Err(error) => {
+                        eprintln!(
+                            "service path probe to {address} could not send: {error}",
+                            error = ployz_core::error_chain::inline(&error),
+                        );
+                        return None;
+                    }
+                }
+            }
+            Some((id, false))
+        })
+        .buffer_unordered(ONE_SHOT_IN_FLIGHT)
+        .filter_map(std::future::ready)
+        .collect()
+        .await
 }
 
 impl Prober {
@@ -498,9 +600,22 @@ impl Prober {
         let socket = Socket::new(Domain::IPV6, Type::RAW, Some(Protocol::ICMPV6))?;
         socket.bind_device(Some(WIREGUARD_INTERFACE_NAME.as_bytes()))?;
         rustix::net::sockopt::set_ipv6_mtu_discover(&socket, Ipv6PathMtuDiscovery::PROBE)?;
+        Self::new(socket, Family::V6)
+    }
+
+    /// Small echoes only, so no MTU option: the gateway the mesh interface routes to
+    /// answers even though the interface holds no IPv4 address of its own.
+    fn open_v4() -> io::Result<Self> {
+        let socket = Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::ICMPV4))?;
+        socket.bind_device(Some(WIREGUARD_INTERFACE_NAME.as_bytes()))?;
+        Self::new(socket, Family::V4)
+    }
+
+    fn new(socket: Socket, family: Family) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
         Ok(Self {
             socket: AsyncFd::new(socket)?,
+            family,
             identifier: fastrand::u16(..),
             sequence: AtomicU16::new(fastrand::u16(..)),
             waiting: Mutex::default(),
@@ -544,14 +659,14 @@ impl Prober {
                 .map(|from| from.ip());
             let Some(sequence) = packet
                 .get(..length)
-                .and_then(|packet| reply_sequence(packet, self.identifier))
+                .and_then(|packet| self.family.reply_sequence(packet, self.identifier))
             else {
                 continue;
             };
             let mut waiting = self.waiting();
             if waiting
                 .get(&sequence)
-                .is_some_and(|(address, _)| from == Some((*address).into()))
+                .is_some_and(|(address, _)| from == Some(*address))
                 && let Some((_, replied)) = waiting.remove(&sequence)
             {
                 let _ = replied.send(at);
@@ -561,7 +676,7 @@ impl Prober {
 
     /// The round trip of the first of [`ATTEMPTS`] echoes of `size` bytes to `address` to
     /// come back, or none if none did.
-    async fn passes(&self, address: Ipv6Addr, size: u32) -> Option<Duration> {
+    async fn passes(&self, address: IpAddr, size: u32) -> Option<Duration> {
         for _ in 0..ATTEMPTS {
             match self.echo(address, size).await {
                 Ok(Some(rtt)) => return Some(rtt),
@@ -578,11 +693,11 @@ impl Prober {
         None
     }
 
-    async fn echo(&self, address: Ipv6Addr, size: u32) -> io::Result<Option<Duration>> {
+    async fn echo(&self, address: IpAddr, size: u32) -> io::Result<Option<Duration>> {
         let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
         let (replied, reply) = oneshot::channel();
         self.waiting().insert(sequence, (address, replied));
-        let request = echo_request(self.identifier, sequence, size);
+        let request = self.family.request(self.identifier, sequence, size);
         // Before the send: a task descheduled after it would start the clock after the reply.
         let sent = std::time::Instant::now();
         let outcome = match self.send(&request, address).await {
@@ -597,8 +712,8 @@ impl Prober {
         outcome
     }
 
-    async fn send(&self, request: &[u8], address: Ipv6Addr) -> io::Result<()> {
-        let to = SocketAddrV6::new(address, 0, 0, 0);
+    async fn send(&self, request: &[u8], address: IpAddr) -> io::Result<()> {
+        let to = SocketAddr::new(address, 0);
         loop {
             let mut ready = self.socket.writable().await?;
             if let Ok(sent) = ready.try_io(|socket| {
@@ -610,10 +725,7 @@ impl Prober {
         }
     }
 
-    fn waiting(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<u16, (Ipv6Addr, oneshot::Sender<std::time::Instant>)>>
-    {
+    fn waiting(&self) -> std::sync::MutexGuard<'_, Waiting> {
         self.waiting
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -637,6 +749,54 @@ fn reply_sequence(packet: &[u8], identifier: u16) -> Option<u16> {
     };
     (*kind == ECHO_REPLY && [*i0, *i1] == identifier.to_be_bytes())
         .then_some(u16::from_be_bytes([*s0, *s1]))
+}
+
+/// An ICMPv4 echo request whose IPv4 packet is `size` bytes. Unlike ICMPv6, the kernel
+/// leaves the checksum to the sender, and a peer drops an echo whose checksum is wrong.
+fn echo_request_v4(identifier: u16, sequence: u16, size: u32) -> Vec<u8> {
+    let payload = size.saturating_sub(IPV4_HEADER + ICMP_HEADER) as usize;
+    let mut packet = Vec::with_capacity(ICMP_HEADER as usize + payload);
+    packet.extend_from_slice(&[ECHO_REQUEST_V4, 0, 0, 0]);
+    packet.extend_from_slice(&identifier.to_be_bytes());
+    packet.extend_from_slice(&sequence.to_be_bytes());
+    packet.resize(ICMP_HEADER as usize + payload, 0xa5);
+    let checksum = internet_checksum(&packet);
+    packet.splice(2..4, checksum.to_be_bytes());
+    packet
+}
+
+/// The sequence of an ICMPv4 echo reply to `identifier`, past the IPv4 header a raw
+/// socket delivers with it.
+fn reply_sequence_v4(packet: &[u8], identifier: u16) -> Option<u16> {
+    let first = *packet.first()?;
+    if first >> 4 != 4 {
+        return None;
+    }
+    let header = usize::from(first & 0x0f) * 4;
+    if header < IPV4_HEADER as usize {
+        return None;
+    }
+    let [kind, _code, _checksum @ .., i0, i1, s0, s1] = packet.get(header..header + 8)? else {
+        return None;
+    };
+    (*kind == ECHO_REPLY_V4 && [*i0, *i1] == identifier.to_be_bytes())
+        .then_some(u16::from_be_bytes([*s0, *s1]))
+}
+
+/// RFC 1071: the one's complement of the one's complement sum of 16-bit words.
+fn internet_checksum(bytes: &[u8]) -> u16 {
+    let mut sum = bytes
+        .chunks(2)
+        .map(|word| match word {
+            [high, low] => u32::from(u16::from_be_bytes([*high, *low])),
+            [high] => u32::from(*high) << 8,
+            _ => 0,
+        })
+        .sum::<u32>();
+    while sum > 0xffff {
+        sum = (sum & 0xffff) + (sum >> 16);
+    }
+    !u16::try_from(sum).unwrap_or(u16::MAX)
 }
 
 #[cfg(test)]
@@ -879,5 +1039,91 @@ mod tests {
         assert_eq!(reply_sequence(&reply, 7), Some(9));
         assert_eq!(reply_sequence(&reply, 8), None);
         assert_eq!(reply_sequence(&request, 7), None);
+    }
+
+    /// A reply is true, silence after every attempt is false, and a peer this Machine could
+    /// not send to is left out rather than called unreachable.
+    #[test]
+    fn a_service_round_tells_silence_from_a_reply_and_omits_local_errors() {
+        let id = |c: char| MachineId::parse(c.to_string().repeat(32)).unwrap();
+        let replies = Ipv4Addr::new(10, 0, 0, 1);
+        let silent = Ipv4Addr::new(10, 0, 0, 2);
+        let wakes = Ipv4Addr::new(10, 0, 0, 3);
+        let unsendable = Ipv4Addr::new(10, 0, 0, 4);
+        let sent = RefCell::new(Vec::new());
+        let mut found = futures_util::FutureExt::now_or_never(answered(
+            vec![
+                (id('a'), replies),
+                (id('b'), silent),
+                (id('c'), wakes),
+                (id('d'), unsendable),
+            ],
+            |address| {
+                let earlier = sent.borrow().iter().filter(|to| **to == address).count();
+                sent.borrow_mut().push(address);
+                std::future::ready(match address {
+                    _ if address == unsendable => Err(io::Error::other("no route")),
+                    _ if address == replies || (address == wakes && earlier > 0) => {
+                        Ok(Some(Duration::from_millis(1)))
+                    }
+                    _ => Ok(None),
+                })
+            },
+        ))
+        .expect("the scripted echoes are ready at once");
+        found.sort();
+        assert_eq!(
+            found,
+            vec![(id('a'), true), (id('b'), false), (id('c'), true)]
+        );
+        let sent = sent.into_inner();
+        let count = |address| sent.iter().filter(|to| **to == address).count();
+        assert_eq!(
+            [replies, silent, wakes, unsendable].map(count),
+            [1, ATTEMPTS, 2, 1],
+            "each peer stops at its first reply or error, and silence is bounded"
+        );
+    }
+
+    #[test]
+    fn an_ipv4_echo_carries_a_valid_checksum_and_its_reply_is_matched_past_the_header() {
+        assert_eq!(
+            echo_request_v4(1, 1, IPV4_HEADER + ICMP_HEADER),
+            vec![8, 0, 0xf7, 0xfd, 0, 1, 0, 1],
+            "the checksum of a known echo"
+        );
+        let request = echo_request_v4(7, 9, SMALL);
+        assert_eq!(request.len() as u32 + IPV4_HEADER, SMALL);
+        assert_eq!(internet_checksum(&request), 0, "the checksum verifies");
+        assert_eq!(
+            internet_checksum(&[0x08, 0x00, 0x01]),
+            !0x0900,
+            "an odd byte is padded with zero"
+        );
+
+        let mut echo = request.clone();
+        echo.splice(..1, [ECHO_REPLY_V4]);
+        let header = |words: u8| {
+            let mut header = vec![0x40 | words, 0, 0, 0];
+            header.resize(usize::from(words) * 4, 0);
+            header
+        };
+        let reply = [header(5), echo.clone()].concat();
+        assert_eq!(reply_sequence_v4(&reply, 7), Some(9));
+        assert_eq!(reply_sequence_v4(&reply, 8), None, "another prober's reply");
+        let with_options = [header(6), echo.clone()].concat();
+        assert_eq!(reply_sequence_v4(&with_options, 7), Some(9));
+        assert_eq!(
+            reply_sequence_v4(&[header(5), request].concat(), 7),
+            None,
+            "a request is no reply"
+        );
+        assert_eq!(reply_sequence_v4(&echo, 7), None, "no IPv4 header");
+        assert_eq!(reply_sequence_v4(&[header(4), echo].concat(), 7), None);
+        assert_eq!(
+            reply_sequence_v4(reply.get(..24).unwrap(), 7),
+            None,
+            "truncated"
+        );
     }
 }

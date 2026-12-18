@@ -25,10 +25,10 @@ use crate::cli::{base, positional, switch, value};
 use crate::ui::{Cell, Fields, Table, Tone};
 
 pub(super) mod backup;
-pub(super) mod failover;
 pub(super) mod leftovers;
 pub(crate) mod mirror;
 pub(crate) mod restore;
+pub(super) mod retire;
 pub(super) mod run;
 pub(super) mod snapshot;
 pub(crate) mod trash;
@@ -661,6 +661,7 @@ mod tests {
                 name: format!("node-{seed}").parse().unwrap(),
                 subnet: format!("10.210.{seed}.0/24").parse().unwrap(),
                 public_key: WireGuardPublicKey([seed; 32]),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: None,
                 advertised_endpoints: Vec::new(),
                 runtime: Default::default(),

@@ -261,10 +261,13 @@ export const advancePlacement = Effect.fn("VolumePlacement.advance")(function* (
     const members = yield* inspect(organizationId, environment, row.volumeId);
     const changes = placementChanges(volume, members, placement);
     // Only a Volume Move takes a primary elsewhere, with its Service. A staged edit that would is from before one moved
-    // the Volume, so the edit is made again on where the Volume is now.
-    if (changes.some((change) => change.kind === "move" && change.how !== "restore")) {
+    // the Volume, so the edit is made again on where the Volume is now. With no primary answering, no writer hands the
+    // Volume over, so no copy becomes the primary in its place.
+    if (changes.some((change) => change.kind === "move")) {
       yield* release(organizationId, deploymentId, true);
-      const message = `${volume.name} moved to another server after its mirrors were edited. Discard that change, edit its mirrors again and deploy`;
+      const message = observePlacement(members).primary === null
+        ? `${volume.name}'s primary isn't answering, so no copy takes its place. Discard that change and deploy`
+        : `${volume.name} moved to another server after its mirrors were edited. Discard that change, edit its mirrors again and deploy`;
       return { kind: "failed", message } satisfies PlacementAdvance;
     }
     const step = nextPlacementStep(changes, appliedMirrors(observePlacement(members), placement));

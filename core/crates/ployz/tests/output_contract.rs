@@ -212,7 +212,6 @@ const CALLS: &[Call] = &[
     call("unset", &["unset", "web.replicas"]),
     call("update", &["update", "web"]),
     call("volume add", &["volume", "add", "data"]),
-    call("volume failover", &["volume", "failover", "data"]),
     call("volume inspect", &["volume", "inspect", "data"]),
     call("volume leftovers", &["volume", "leftovers"]),
     call(
@@ -249,10 +248,6 @@ const CALLS: &[Call] = &[
     call("volume set", &["volume", "set", "data", "--size", "10GB"]),
     call("volume snapshot", &["volume", "snapshot", "data"]),
     call("volume snapshots", &["volume", "snapshots", "data"]),
-    call(
-        "volume start-anyway",
-        &["volume", "start-anyway", "data", "--on", "web-2"],
-    ),
     call("volume sync", &["volume", "sync", "data"]),
     call("volume trash empty", &["volume", "trash", "empty"]),
     call("volume trash ls", &["volume", "trash", "ls"]),

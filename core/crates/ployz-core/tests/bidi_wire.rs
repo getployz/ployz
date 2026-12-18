@@ -75,8 +75,6 @@ fn sent(path: &str) -> Sent {
     }
 }
 
-/// Exec and Build are bidirectional streams of `OpaquePayload`. A daemon
-/// from 0.3.0 on must keep reading these exact bytes on these exact paths.
 #[tokio::test]
 async fn exec_and_build_keep_their_bidi_wire_bytes() {
     let recorder = Recorder::default();
@@ -87,7 +85,7 @@ async fn exec_and_build_keep_their_bidi_wire_bytes() {
     assert_eq!(reply.json, b"{\"r\":2}");
     assert_eq!(
         std::mem::take(&mut *recorder.0.lock().unwrap()),
-        sent("/ployz.rpc.v1.MachineRpc/Exec")
+        sent("/ployz.rpc.v2.MachineRpc/Exec")
     );
 
     let mut replies = client.build(frames()).await.unwrap().into_inner();
@@ -95,6 +93,13 @@ async fn exec_and_build_keep_their_bidi_wire_bytes() {
     assert_eq!(reply.json, b"{\"r\":2}");
     assert_eq!(
         std::mem::take(&mut *recorder.0.lock().unwrap()),
-        sent("/ployz.rpc.v1.MachineRpc/Build")
+        sent("/ployz.rpc.v2.MachineRpc/Build")
+    );
+
+    let mut replies = client.build_source(frames()).await.unwrap().into_inner();
+    assert_eq!(replies.message().await.unwrap().unwrap().json, b"{\"r\":2}");
+    assert_eq!(
+        std::mem::take(&mut *recorder.0.lock().unwrap()),
+        sent("/ployz.rpc.v2.MachineRpc/BuildSource")
     );
 }

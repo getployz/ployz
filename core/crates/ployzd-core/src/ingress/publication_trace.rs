@@ -17,12 +17,6 @@ pub(crate) struct PublicationTrace {
     pub(super) placement: BTreeMap<MachineId, NonZeroUsize>,
 }
 
-/// What the page reports about a Service no Container is observed for.
-pub(super) static NO_TRACE: PublicationTrace = PublicationTrace {
-    deploy: None,
-    placement: BTreeMap::new(),
-};
-
 impl PublicationTrace {
     /// Trace facts for every Service, from one pass over its observed Service Containers.
     pub(super) fn by_service<'a>(

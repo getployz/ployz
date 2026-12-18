@@ -100,11 +100,11 @@ async function signAndRun(queryClient: QueryClient, run: ReturnType<typeof useBa
 
 function useCommandPerRestore() {
   const minted = useRef(new Map<string, ConfigCommand>());
-  const choice = (restore: BackupRestore) => JSON.stringify([restore.environment, restore.name, restore.origin, restore.backup.manifest]);
+  const choice = (restore: BackupRestore) => JSON.stringify([restore.environment, restore.name, restore.origin, restore.backup.manifest, restore.server]);
   return {
     reuseOrMint: (restore: BackupRestore) => {
       const command = minted.current.get(choice(restore))
-        ?? restoreBackupCommand(restore.environment, restore.name, { origin: restore.origin, manifest: restore.backup.manifest, sizeLimit: restore.backup.sizeLimit, snappedAt: restore.backup.snappedAt },
+        ?? restoreBackupCommand(restore.environment, restore.name, restore.server, { origin: restore.origin, manifest: restore.backup.manifest, sizeLimit: restore.backup.sizeLimit, snappedAt: restore.backup.snappedAt },
           restore.replaces === null ? undefined : { replaces: restore.replaces.volume, reviewed: restore.replaces.reviewed });
       minted.current.set(choice(restore), command);
       return command;
@@ -154,9 +154,10 @@ export function useBackupRestoreRetry(organizationSlug: string, environment: Env
   return (volumeId: string, restore: RestoreListing, namespace: string | null) => {
     const read = overview.data;
     const { backup, source, into, birth } = restore;
-    if (read?.state !== "ready" || backup === undefined || source === undefined || into === undefined || birth === undefined || namespace === null) return null;
+    if (read?.state !== "ready" || backup === undefined || source === undefined || into === undefined || birth?.first_on === undefined || namespace === null) return null;
     const listed = read.volumes.find((volume) => volume.origin === backup.origin)?.backups.find((candidate) => candidate.manifest === backup.manifest);
     if (listed === undefined) return null;
-    return (server: MachineId) => signAndRun(queryClient, run, organizationSlug, environment, volumeId, { namespace, source, into, birth }, server, backup.origin, read.bucket.record, listed);
+    const server = birth.first_on;
+    return () => signAndRun(queryClient, run, organizationSlug, environment, volumeId, { namespace, source, into, birth }, server, backup.origin, read.bucket.record, listed);
   };
 }

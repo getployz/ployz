@@ -1,18 +1,9 @@
 //! Local Machine daemon lifecycle.
 
-use std::{
-    fs::File,
-    io,
-    net::{IpAddr, SocketAddr},
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{fs::File, io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
-use futures_util::FutureExt as _;
 use ployz_core::{
-    CORROSION_API_ADDRESS, LocalMachinePhase, MachineLayout, VOLUME_SEND_PORT,
-    startup_refusal::StartupRefusal,
+    LocalMachinePhase, MachineLayout, VOLUME_SEND_PORT, startup_refusal::StartupRefusal,
 };
 use sd_notify::NotifyState;
 use thiserror::Error;
@@ -22,30 +13,24 @@ use tokio::{
     sync::watch,
     task::JoinHandle,
 };
-use tokio_stream::wrappers::UnixListenerStream;
+use tokio_stream::{StreamExt as _, wrappers::UnixListenerStream};
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Server;
 
 use crate::{
-    machine_api::{EndsOnShutdown, Listener, MachineApi},
+    machine_api::{EndsOnShutdown, MachineApi, mesh::MeshIo},
     machine_api_socket::MachineApiSocket,
 };
 use ployzd_core::{
-    certificates,
-    corrosion::{
-        ClusterLink, CorrosionConfig, CorrosionPaths, DEFAULT_CONTAINER_NAME,
-        Error as CorrosionError, LiveRuntime, RunningCorrosion, remove_retained,
-        run_machine_publisher,
-    },
-    dns::DnsService,
     docker::{ContainerRuntime, ImageIngest, LocalDocker, MachineSpecStore, SpecStoreError},
-    ingress::{self, caddy::CaddyHost},
+    ingress,
+    machine::waypost::Embedded,
     machine::{
-        InterruptedReset, LocalMachineBody, LocalMachineStore, Opened, RecordOwner,
-        RecordOwnerStopped, StoreError,
+        InterruptedReset, LocalMachineStore, Opened, RecordOwner, RecordOwnerStopped, StoreError,
     },
     management::{self, ManagementConfig},
-    network::{CORROSION_GOSSIP_PORT, NetworkError, NetworkPlane},
+    network::{NetworkError, NetworkPlane},
+    owners::{LiveRuntime, MachineView},
     runtime_unit::UnitSupervision,
     units::Unit,
 };
@@ -67,7 +52,6 @@ pub enum ContainerMode {
 pub struct DaemonConfig {
     pub data_dir: PathBuf,
     pub socket: PathBuf,
-    pub dns_upstreams: Vec<SocketAddr>,
     pub units: UnitSupervision,
     pub machine_api_address: Option<SocketAddr>,
     pub containerd_socket: Option<PathBuf>,
@@ -83,8 +67,8 @@ pub struct Daemon {
     stop: CancellationToken,
     shutdown: CancellationToken,
     local: RecordOwner,
-    corrosion: Option<RunningCorrosion>,
-    dns: DnsService,
+    waiting_for_membership: bool,
+    dns: ployzd_core::dns::DnsService,
     ingest: Arc<ImageIngest>,
     restart_requested: watch::Receiver<bool>,
     servers: JoinHandle<io::Result<()>>,
@@ -110,8 +94,6 @@ pub enum Error {
     Network(#[from] NetworkError),
     #[error(transparent)]
     SpecStore(#[from] SpecStoreError),
-    #[error(transparent)]
-    Corrosion(#[from] CorrosionError),
     #[error(transparent)]
     Transport(#[from] tonic::transport::Error),
     #[error(transparent)]
@@ -157,6 +139,7 @@ impl Daemon {
     ///
     /// If construction, binding, or required planes fail.
     pub async fn start(config: DaemonConfig) -> Result<Self, Error> {
+        LocalMachineStore::check_data_dir(&config.data_dir)?;
         // The Observe Store outlives the daemon, so it starts before anything
         // here can fail, and the daemon does not exit before it has started.
         let observe = (config.units == UnitSupervision::Systemd).then(|| {
@@ -223,17 +206,13 @@ impl Daemon {
             Opened::Ready(store) => store,
             Opened::Resetting(interrupted) => {
                 let record = interrupted.record().clone();
-                // Removing the network and Corrosion waits on Docker, which IO load slows
+                // Removing the network waits on Docker, which IO load slows
                 // past TimeoutStartSec, and each timed-out start begins it again.
                 let _extend = ployzd_core::systemd_timeout::extend_systemd_start_timeout(
                     "finishing the interrupted reset",
                 );
-                finish_interrupted_reset(
-                    interrupted,
-                    NetworkPlane::cleanup_retained(&record),
-                    remove_retained(&CorrosionPaths::under(&config.data_dir, &run_dir).run_dir),
-                )
-                .await?
+                finish_interrupted_reset(interrupted, NetworkPlane::cleanup_retained(&record))
+                    .await?
             }
         };
         let local = RecordOwner::spawn(store)?;
@@ -241,20 +220,7 @@ impl Daemon {
         let local_id = local_record.id();
         let local_phase = local_record.phase();
         let local_machine = local_record.machine().cloned();
-        let dns = DnsService::start(
-            config.units,
-            &config.data_dir,
-            &run_dir,
-            &config.socket,
-            config.dns_upstreams.clone(),
-            &local_record,
-        )
-        .await?;
         let mut network = NetworkPlane::start(&local_record, &config.data_dir).await?;
-        let listener = match config.machine_api_address {
-            None => Listener::Mesh,
-            Some(_) => Listener::Open,
-        };
         let machine_api_listener = match config
             .machine_api_address
             .or_else(|| network.as_ref().map(NetworkPlane::machine_api_address))
@@ -296,31 +262,80 @@ impl Daemon {
                 }
             }
         };
-        let corrosion = start_corrosion(&config.data_dir, &run_dir, &local).await?;
         let shutdown = CancellationToken::new();
-        let link = corrosion
-            .as_ref()
-            .map(|running| ClusterLink::start(running, local.clone(), shutdown.clone()));
+        let membership =
+            Embedded::start(ployzd_core::machine::LocalMachine::new(local.clone())).await?;
+        let waiting_for_membership = membership.is_none();
+        let exchange = membership.as_ref().map(Embedded::exchange);
         let plugin_socket = config
             .volume_plugin_socket
             .clone()
             .unwrap_or_else(|| PathBuf::from(ployzd_core::VOLUME_PLUGIN_SOCKET));
         let plugin = ployzd_core::storage::Plugin::at(plugin_socket.clone());
-        let containers = match (containers, link.as_ref()) {
-            (Some(runtime), Some(link)) => Some(
-                runtime
-                    .replicating(
-                        link.context.replicated.clone(),
-                        local.clone(),
-                        plugin.clone(),
-                    )
-                    .with_build_policy(build_policy.clone()),
-            ),
-            (runtime, _) => runtime,
-        };
-        let (route_publishes, published_routes) =
-            tokio::sync::watch::channel(ployzd_core::ingress::PublishedRoutes::default());
-        let route_hints = ployzd_core::ingress::RouteHints::default();
+        let containers = containers.map(|runtime| {
+            runtime
+                .observing(local.clone(), plugin.clone())
+                .with_build_policy(build_policy.clone())
+        });
+        let builds = ployzd_core::build::Runner::new(build_policy, shutdown.clone())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        let building = builds.building();
+        // Stopping workers can outlast systemd's start timeout, so it never
+        // holds back READY; Builds wait for it instead.
+        builds.clean_up_abandoned();
+        #[cfg(test)]
+        let builds_cleaned = builds.cleaned();
+        builds.follow(local.watch());
+        let link = membership.as_ref().map(|embedded| {
+            MachineView::start(
+                embedded.node(),
+                local.clone(),
+                LiveRuntime::new(
+                    containers.as_ref().map_or_else(
+                        || tokio::sync::watch::channel(Default::default()).1,
+                        ContainerRuntime::scans,
+                    ),
+                    building,
+                    containers.as_ref().map_or_else(
+                        || tokio::sync::watch::channel(None).1,
+                        ContainerRuntime::storage_reading,
+                    ),
+                    containers.as_ref().map_or_else(
+                        || tokio::sync::watch::channel(None).1,
+                        ContainerRuntime::docker_disk_flags,
+                    ),
+                    containers.as_ref().map_or_else(
+                        || tokio::sync::watch::channel(None).1,
+                        ContainerRuntime::health,
+                    ),
+                    ployzd_core::host_posture::watch(shutdown.clone()),
+                )
+                .with_certificates(exchange.as_ref()),
+                shutdown.clone(),
+            )
+        });
+        let dns = ployzd_core::dns::DnsService::start(
+            config.units,
+            &run_dir,
+            &config.socket,
+            Vec::new(),
+            &local.record(),
+        )
+        .await?;
+        let publisher = ingress::Publisher::new(
+            &config.data_dir,
+            &run_dir,
+            containers.as_ref().map(ContainerRuntime::local_docker),
+        )?;
+        // What Caddy confirmed serving, read before route acks gate it, so a pass whose
+        // routes are still incomplete keeps certificate offers current.
+        let served = publisher.subscribe();
+        let (certificate_service, certificates) = ployzd_core::certificates::service::Service::new(
+            ployzd_core::certificates::service::Config::from_env(config.data_dir.clone())?,
+        )?;
+        let (serving, published_routes) =
+            ployzd_core::serving::Serving::new(dns.clone(), publisher);
+        let serving = serving.with_certificates(certificates.clone());
         let serving_local = planes::serving_local(
             local.clone(),
             containers.clone(),
@@ -341,23 +356,9 @@ impl Daemon {
         }
         let records = local.watch();
         let participation = Participation::new(records.clone(), shutdown.clone());
-        let dns_service = dns.clone();
         let restart_requested = local.restart_requested();
-        let certificate_data_dir = config.data_dir.clone();
-        let acme_directory = certificates::directory_url();
-        let ingress_data_dir = config.data_dir.clone();
-        let ingress_runtime_dir = run_dir.join("ingress");
-        let login_gate_socket = ingress_runtime_dir.join(ingress::login::SOCKET);
+        let login_gate_socket = run_dir.join("ingress").join(ingress::login::SOCKET);
         let grants = Arc::new(management::BuildGrants::default());
-        let builds = ployzd_core::build::Runner::new(build_policy, shutdown.clone())
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        let building = builds.building();
-        // Stopping workers can outlast systemd's start timeout, so it never
-        // holds back READY; Builds wait for it instead.
-        builds.clean_up_abandoned();
-        #[cfg(test)]
-        let builds_cleaned = builds.cleaned();
-        builds.follow(local.watch());
         let (endpoint_chooser, endpoint_choices) = tokio::sync::mpsc::channel(8);
         let paths = network
             .as_ref()
@@ -371,13 +372,12 @@ impl Daemon {
             .with_local(serving_local.clone())
             .with_image_ingest(Arc::clone(&ingest))
             .with_published_routes(published_routes.clone())
-            .with_route_hints(route_hints.clone());
+            .with_certificates(certificates);
         if let Some(link) = &link {
-            machine_api = machine_api.with_machines(link.view.clone());
+            machine_api = machine_api.with_machines(link.clone());
         }
         let machine_api = machine_api.build();
-        let tcp_machine_api =
-            EndsOnShutdown::new(machine_api.clone().on_listener(listener), shutdown.clone());
+        let tcp_machine_api = EndsOnShutdown::new(machine_api.clone(), shutdown.clone());
         let machine_api = EndsOnShutdown::new(machine_api, shutdown.clone());
 
         let rpc = rpc_server().serve_with_incoming_shutdown(
@@ -385,38 +385,9 @@ impl Daemon {
             UnixListenerStream::new(UnixListener::from_std(socket.listener)?),
             shutdown.clone().cancelled_owned(),
         );
-        let publisher = run_machine_publisher(
-            link.as_ref().map(ClusterLink::observed),
-            local.clone(),
-            LiveRuntime::new(
-                building,
-                containers.as_ref().map_or_else(
-                    || tokio::sync::watch::channel(None).1,
-                    ContainerRuntime::storage_reading,
-                ),
-                containers.as_ref().map_or_else(
-                    || tokio::sync::watch::channel(None).1,
-                    ContainerRuntime::docker_disk_flags,
-                ),
-                containers.as_ref().map_or_else(
-                    || tokio::sync::watch::channel(None).1,
-                    ContainerRuntime::health,
-                ),
-                ployzd_core::host_posture::watch(shutdown.clone()),
-            ),
-            shutdown.clone(),
-        );
         let rediscovery = ployzd_core::machine::LocalMachine::new(local.clone());
         let rediscovery_shutdown = shutdown.clone();
         tokio::spawn(async move { rediscovery.rediscover_addresses(rediscovery_shutdown).await });
-        if let Some(link) = &link {
-            tokio::spawn(ployzd_core::corrosion::rejoin_unknown_peers(
-                local_id,
-                link.view.clone(),
-                link.context.admin.clone(),
-                shutdown.clone(),
-            ));
-        }
         let closes = serving_local.clone();
         tokio::spawn(async move { closes.resume_preview_closes().await });
         tokio::spawn(serving_local.clone().sweep_images_hourly(shutdown.clone()));
@@ -450,23 +421,7 @@ impl Daemon {
         let prepulled_ingest = Arc::clone(&ingest);
         let local_for_servers = local.clone();
         let shutdown_for_servers = shutdown.clone();
-        // Spawned once the planes are, so a start that fails pulls nothing.
-        let prefetched = ployzd_core::images::prefetched(
-            &local_phase,
-            local_machine
-                .as_ref()
-                .is_some_and(|machine| machine.accepts_ingress),
-        );
-        let prefetch = containers
-            .as_ref()
-            .filter(|_| !prefetched.is_empty())
-            .map(|runtime| {
-                ployzd_core::images::prefetch(runtime.local_docker(), prefetched, shutdown.clone())
-                    .shared()
-            });
-        // The Collector and the Image Ingest helper pull only after the prefetch, so on a
-        // slow disk they don't hold up the images a join waits on.
-        let before_other_pulls = prefetch.clone();
+        let serving_dns = dns.clone();
         let servers = tokio::spawn(async move {
             let local = local_for_servers;
             let shutdown = shutdown_for_servers;
@@ -477,13 +432,22 @@ impl Daemon {
                             .serve_with_incoming_shutdown(
                                 tcp_machine_api.clone(),
                                 tonic::transport::server::TcpIncoming::from(listener)
-                                    .with_nodelay(Some(true)),
+                                    .with_nodelay(Some(true))
+                                    .map(|stream| {
+                                        let stream = stream?;
+                                        let peer = stream.peer_addr()?.ip();
+                                        Ok::<_, io::Error>(MeshIo::incoming(
+                                            stream,
+                                            peer,
+                                            local.watch(),
+                                        ))
+                                    }),
                                 shutdown.clone().cancelled_owned(),
                             )
                             .await
                             .map_err(io::Error::other)
                     }),
-                    // The send stream asks this Machine's own record and accepted rows
+                    // The send stream asks this Machine's own signed assignments
                     // whom it may serve.
                     optional_plane(volume_send_listener, &shutdown, |listener| {
                         ployzd_core::volume_send::serve(
@@ -497,8 +461,6 @@ impl Daemon {
                     async {
                         management::serve(
                             management_endpoint,
-                            // The tunnel reads a joined Machine's Cluster network from the
-                            // replicated store.
                             serving_local.clone(),
                             machine_api.clone(),
                             grants,
@@ -512,7 +474,7 @@ impl Daemon {
             };
             let network_runner = optional_plane(network.as_mut(), &shutdown, |network| {
                 network.run(
-                    link.as_ref().map(ClusterLink::observed),
+                    link.clone(),
                     local.clone(),
                     endpoint_choices,
                     shutdown.clone(),
@@ -528,9 +490,6 @@ impl Daemon {
                 }
             });
             let collector = async {
-                if let Some(prefetch) = before_other_pulls.clone() {
-                    prefetch.await;
-                }
                 if shutdown.is_cancelled() {
                     return Ok(());
                 }
@@ -540,59 +499,44 @@ impl Daemon {
                 })
                 .await
             };
-            let dns = dns_service.run(records.clone(), shutdown.clone());
-            let ingress = async {
-                if !participation.wait().await? {
-                    return Ok(());
-                }
-                optional_plane(
-                    local_machine.clone().zip(link.clone()),
-                    &shutdown,
-                    |(machine, link)| {
-                        ingress::run(
-                            machine,
-                            link,
-                            ingress_data_dir,
-                            ingress_runtime_dir,
-                            match (config.containers, containers.as_ref()) {
-                                (ContainerMode::Absent, _) => CaddyHost::NoContainers,
-                                (ContainerMode::Auto, Some(runtime)) => {
-                                    CaddyHost::Docker(runtime.local_docker())
-                                }
-                                (ContainerMode::Auto, None) => CaddyHost::DockerUnavailable,
-                            },
-                            route_publishes,
-                            route_hints,
-                            shutdown.clone(),
-                        )
-                    },
-                )
-                .await
-            };
+            let owners = optional_plane(membership, &shutdown, |embedded| {
+                embedded.run(shutdown.clone())
+            });
+            let publishing = optional_plane(
+                link.as_ref().zip(containers.as_ref()),
+                &shutdown,
+                |(machines, runtime)| {
+                    serving.run(
+                        records.clone(),
+                        machines.watch(),
+                        runtime.scans(),
+                        shutdown.clone(),
+                    )
+                },
+            );
+            let certifying = optional_plane(
+                link.as_ref().zip(containers.as_ref()).zip(exchange),
+                &shutdown,
+                |((machines, _), exchange)| {
+                    let inputs = ployzd_core::certificates::service::Inputs {
+                        records: records.clone(),
+                        views: machines.watch(),
+                        served,
+                        exchange,
+                    };
+                    let run = certificate_service.run(inputs, shutdown.clone());
+                    async move {
+                        run.await;
+                        Ok(())
+                    }
+                },
+            );
             let login_gate = async {
                 if !participation.wait().await? {
                     return Ok(());
                 }
                 optional_plane(local_machine.as_ref().and(link.as_ref()), &shutdown, |_| {
                     ingress::login::run(login_gate_socket, serving_local.clone(), shutdown.clone())
-                })
-                .await
-            };
-            let certificates = async {
-                if !participation.wait().await? {
-                    return Ok(());
-                }
-                optional_plane(link.clone(), &shutdown, |link| async {
-                    certificates::run(
-                        link.context.replicated,
-                        link.view,
-                        certificate_data_dir,
-                        acme_directory,
-                        local_id,
-                        shutdown.clone(),
-                    )
-                    .await;
-                    Ok(())
                 })
                 .await
             };
@@ -611,9 +555,7 @@ impl Daemon {
                     let boot = ployzd_core::boot_pass::DaemonHost {
                         machine_id: local_id,
                         machine,
-                        replicated: link.context.replicated,
-                        machines: link.view,
-                        admin: link.context.admin,
+                        machines: link,
                     };
                     let restores = serving_local.resume_restores();
                     tokio::select! {
@@ -621,7 +563,7 @@ impl Daemon {
                         ((), ()) = async {
                             tokio::join!(
                                 async {
-                                    ployzd_core::boot_pass::run(boot, first_synced, published_routes)
+                                    ployzd_core::boot_pass::run(boot, first_synced)
                                         .await;
                                     passed.pass();
                                 },
@@ -636,9 +578,6 @@ impl Daemon {
             // One pull, bounded by Docker's answer, that nothing waits on: a failure leaves
             // the first ingest open to pull the helper as it always could.
             let helper_image = async {
-                if let Some(prefetch) = before_other_pulls.clone() {
-                    prefetch.await;
-                }
                 if !participation.wait().await? {
                     return Ok(());
                 }
@@ -657,23 +596,20 @@ impl Daemon {
             };
             tokio::try_join!(
                 async { rpc.await.map_err(io::Error::other) },
-                publisher,
+                owners,
                 network_rpc,
                 network_runner,
                 observer,
                 collector,
-                dns,
-                ingress,
                 login_gate,
-                certificates,
+                publishing,
+                certifying,
+                serving_dns.run(records.clone(), shutdown.clone()),
                 boot_pass,
                 helper_image,
             )
             .map(|_| ())
         });
-        if let Some(prefetch) = prefetch {
-            tokio::spawn(prefetch);
-        }
         tracing::info!(
             phase = local_phase.as_str(),
             version = env!("CARGO_PKG_VERSION"),
@@ -684,7 +620,7 @@ impl Daemon {
             stop: CancellationToken::new(),
             shutdown,
             local,
-            corrosion,
+            waiting_for_membership,
             dns,
             ingest,
             restart_requested,
@@ -723,7 +659,18 @@ impl Daemon {
         let mut records = self.local.watch();
         // The record watch closes only when the owner thread stopped, which before
         // shutdown means a mutation panicked: crash out and let systemd restart us.
-        let owner_stopped = async move { while records.changed().await.is_ok() {} };
+        let waiting = self.waiting_for_membership;
+        let owner_change = async move {
+            if records
+                .wait_for(|record| waiting && Embedded::eligible(record))
+                .await
+                .is_ok()
+            {
+                StopKind::Restart
+            } else {
+                StopKind::RecordOwner
+            }
+        };
         let stop = tokio::select! {
             result = &mut servers => {
                 completed_servers = Some(join_servers(result));
@@ -732,7 +679,7 @@ impl Daemon {
             _ = interrupt.recv() => StopKind::Signal("SIGINT"),
             _ = terminate.recv() => StopKind::Signal("SIGTERM"),
             () = self.stop.cancelled() => StopKind::Stop,
-            () = owner_stopped => StopKind::RecordOwner,
+            change = owner_change => change,
             changed = self.restart_requested.changed() => match changed {
                 Ok(()) => StopKind::Restart,
                 Err(error) => {
@@ -757,10 +704,8 @@ impl Daemon {
         // A reset drains too: the Leave that asked for it is still sending its reply, the
         // caller's only proof of the reset. The bound keeps a held connection from holding
         // the reset; CLI wait_phase has 60s to see Uninitialized after systemd restarts us.
-        let (server_result, ()) = tokio::join!(
-            stop_servers(completed_servers, &mut servers, SERVER_DRAIN),
-            self.dns.stopping(resetting),
-        );
+        let server_result = stop_servers(completed_servers, &mut servers, SERVER_DRAIN).await;
+        self.dns.stopping(resetting).await;
         if let Err(error) = server_result {
             errors.push(ployz_core::error_chain::inline(&error));
         }
@@ -775,20 +720,9 @@ impl Daemon {
             errors.push(ployz_core::error_chain::inline(&error));
         }
         if resetting {
-            let corrosion = self.corrosion.as_mut();
-            let removal = async {
-                match corrosion {
-                    Some(running) => running.cleanup().await,
-                    None => Ok(()),
-                }
-            };
             let record = self.local.record();
-            if let Err(error) = finish_reset(
-                &self.local,
-                NetworkPlane::cleanup_retained(&record),
-                removal,
-            )
-            .await
+            if let Err(error) =
+                finish_reset(&self.local, NetworkPlane::cleanup_retained(&record)).await
             {
                 errors.push(ployz_core::error_chain::inline(&error));
             }
@@ -885,60 +819,17 @@ fn rpc_server() -> Server {
 async fn finish_interrupted_reset(
     interrupted: InterruptedReset,
     remove_network: impl Future<Output = Result<(), NetworkError>>,
-    remove_corrosion: impl Future<Output = Result<(), CorrosionError>>,
 ) -> Result<LocalMachineStore, Error> {
     remove_network.await?;
-    remove_corrosion.await?;
     Ok(interrupted.complete()?)
 }
 
 async fn finish_reset(
     local: &RecordOwner,
     remove_network: impl Future<Output = Result<(), NetworkError>>,
-    remove_corrosion: impl Future<Output = Result<(), CorrosionError>>,
 ) -> Result<(), Error> {
     remove_network.await?;
-    remove_corrosion.await?;
     Ok(local.complete_reset().await??)
-}
-
-async fn start_corrosion(
-    data_dir: &Path,
-    run_dir: &Path,
-    local: &RecordOwner,
-) -> Result<Option<RunningCorrosion>, Error> {
-    let record = local.record();
-    let machine = match record.body() {
-        LocalMachineBody::Joining { machine, .. }
-        | LocalMachineBody::Participating { machine, .. } => machine,
-        LocalMachineBody::Uninitialized { .. } | LocalMachineBody::Resetting { .. } => {
-            return Ok(None);
-        }
-    };
-    let paths = CorrosionPaths::under(data_dir, run_dir);
-    let bootstrap = record.bootstrap().into_iter().map(|machine| {
-        SocketAddr::new(
-            IpAddr::V6(machine.management_address().0),
-            CORROSION_GOSSIP_PORT,
-        )
-    });
-    // MACHINE_START_WAIT covers Corrosion image pull and wait_ready via EXTEND_TIMEOUT.
-    let _extend = ployzd_core::systemd_timeout::extend_systemd_start_timeout("starting Corrosion");
-    Ok(Some(
-        CorrosionConfig::new(
-            paths.data_dir,
-            paths.run_dir,
-            CORROSION_API_ADDRESS,
-            SocketAddr::new(
-                IpAddr::V6(machine.management_address().0),
-                CORROSION_GOSSIP_PORT,
-            ),
-            DEFAULT_CONTAINER_NAME,
-        )
-        .with_bootstrap(bootstrap)
-        .start()
-        .await?,
-    ))
 }
 
 enum StopKind {
@@ -975,8 +866,8 @@ mod tests {
     use tonic::transport::Endpoint;
 
     use super::{
-        ContainerMode, CorrosionError, Daemon, DaemonConfig, Error, InterruptedReset,
-        LocalMachineStore, MachineApiSocket, ManagementConfig, NetworkError, Opened, StoreError,
+        ContainerMode, Daemon, DaemonConfig, Error, InterruptedReset, LocalMachineStore,
+        MachineApiSocket, ManagementConfig, NetworkError, Opened, StoreError,
         close_queued_if_refused, finish_interrupted_reset, finish_reset, record_refusal,
     };
     use crate::test_dir::TestDir;
@@ -988,7 +879,6 @@ mod tests {
             DaemonConfig {
                 data_dir: root.join("data"),
                 socket: socket.clone(),
-                dns_upstreams: Vec::new(),
                 units: UnitSupervision::External,
                 machine_api_address: None,
                 containerd_socket: None,
@@ -1323,7 +1213,6 @@ exit 0
         let first = Daemon::start(DaemonConfig {
             data_dir: root.0.join("data-a"),
             socket: socket.clone(),
-            dns_upstreams: Vec::new(),
             units: UnitSupervision::External,
             machine_api_address: None,
             containerd_socket: None,
@@ -1336,7 +1225,6 @@ exit 0
         let second = Daemon::start(DaemonConfig {
             data_dir: root.0.join("data-b"),
             socket,
-            dns_upstreams: Vec::new(),
             units: UnitSupervision::External,
             machine_api_address: None,
             containerd_socket: None,
@@ -1348,6 +1236,20 @@ exit 0
         assert!(second.is_err());
         first.request_stop();
         first.wait().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn incompatible_state_refuses_start_before_claiming_the_socket() {
+        let root = TestDir::new("ployzd-incompatible");
+        let (config, socket) = test_config(&root.0, ContainerMode::Absent);
+        fs::create_dir(&config.data_dir).unwrap();
+        fs::write(config.data_dir.join("machine.json"), b"{}").unwrap();
+        fs::write(config.data_dir.join("upgrade-attempt.json"), b"unreadable").unwrap();
+        assert!(matches!(
+            Daemon::start(config).await,
+            Err(Error::Store(StoreError::IncompatibleRecord))
+        ));
+        assert!(!socket.parent().unwrap().exists());
     }
 
     #[tokio::test]
@@ -1501,29 +1403,19 @@ exit 0
     }
 
     #[tokio::test]
-    async fn interrupted_reset_removes_corrosion_before_clearing_the_data_dir() {
+    async fn interrupted_reset_removes_network_before_clearing_the_data_dir() {
         let root = TestDir::new("ployzd-interrupted-reset");
         let data_dir = root.0.join("data");
         let (old_id, interrupted) = interrupted_reset(&data_dir);
         let machine_json = data_dir.join("machine.json");
 
-        let store = finish_interrupted_reset(
-            interrupted,
-            async {
-                assert!(
-                    machine_json.exists(),
-                    "networking is removed before the record"
-                );
-                Ok(())
-            },
-            async {
-                assert!(
-                    machine_json.exists(),
-                    "Corrosion is removed before the record"
-                );
-                Ok(())
-            },
-        )
+        let store = finish_interrupted_reset(interrupted, async {
+            assert!(
+                machine_json.exists(),
+                "networking is removed before the record"
+            );
+            Ok(())
+        })
         .await
         .unwrap();
 
@@ -1581,8 +1473,7 @@ exit 0
             return;
         }
 
-        let result =
-            finish_interrupted_reset(interrupted, async { Ok(()) }, async { Ok(()) }).await;
+        let result = finish_interrupted_reset(interrupted, async { Ok(()) }).await;
 
         assert!(
             result.is_err(),
@@ -1596,7 +1487,7 @@ exit 0
         };
         assert_eq!(interrupted.record().id(), old_id);
         fs::set_permissions(&stuck, fs::Permissions::from_mode(0o700)).unwrap();
-        let store = finish_interrupted_reset(interrupted, async { Ok(()) }, async { Ok(()) })
+        let store = finish_interrupted_reset(interrupted, async { Ok(()) })
             .await
             .unwrap();
         assert_ne!(store.record().id(), old_id);
@@ -1611,16 +1502,12 @@ exit 0
         let root = TestDir::new("ployzd-interrupted-network-reset-retry");
         let data_dir = root.0.join("data");
         let (old_id, interrupted) = interrupted_reset(&data_dir);
-        let result = finish_interrupted_reset(
-            interrupted,
-            async {
-                Err(NetworkError::WireGuardConflict {
-                    reason: "unrelated identity",
-                    recovery: "recovery",
-                })
-            },
-            async { Ok(()) },
-        )
+        let result = finish_interrupted_reset(interrupted, async {
+            Err(NetworkError::WireGuardConflict {
+                reason: "unrelated identity",
+                recovery: "recovery",
+            })
+        })
         .await;
         assert!(matches!(result, Err(Error::Network(_))));
         let record: ployzd_core::machine::LocalMachineRecord =
@@ -1632,14 +1519,10 @@ exit 0
         else {
             panic!("network cleanup failure must remain retryable");
         };
-        let store = finish_interrupted_reset(
-            interrupted,
-            async {
-                assert!(data_dir.join("machine.json").exists());
-                Ok(())
-            },
-            async { Ok(()) },
-        )
+        let store = finish_interrupted_reset(interrupted, async {
+            assert!(data_dir.join("machine.json").exists());
+            Ok(())
+        })
         .await
         .unwrap();
         assert_ne!(store.record().id(), old_id);
@@ -1657,63 +1540,16 @@ exit 0
         let old_id = store.record().id();
         store.begin_reset().unwrap();
         let owner = ployzd_core::machine::RecordOwner::spawn(store).unwrap();
-        let result = finish_reset(
-            &owner,
-            async {
-                Err(NetworkError::Io(io::Error::other(
-                    "Docker network still attached",
-                )))
-            },
-            async { Ok(()) },
-        )
+        let result = finish_reset(&owner, async {
+            Err(NetworkError::Io(io::Error::other(
+                "Docker network still attached",
+            )))
+        })
         .await;
         assert!(matches!(result, Err(Error::Network(_))));
         let record: ployzd_core::machine::LocalMachineRecord =
             serde_json::from_slice(&fs::read(data_dir.join("machine.json")).unwrap()).unwrap();
         assert_eq!(record.id(), old_id);
         assert_eq!(record.phase(), ployz_core::LocalMachinePhase::Resetting);
-    }
-
-    #[tokio::test]
-    async fn failed_corrosion_removal_keeps_the_reset_for_retry() {
-        let root = TestDir::new("ployzd-interrupted-reset-retry");
-        let data_dir = root.0.join("data");
-        let (old_id, interrupted) = interrupted_reset(&data_dir);
-
-        let result = finish_interrupted_reset(interrupted, async { Ok(()) }, async {
-            Err(CorrosionError::Api("docker unavailable".into()))
-        })
-        .await;
-
-        assert!(matches!(result, Err(Error::Corrosion(_))));
-        assert!(matches!(
-            LocalMachineStore::open(&data_dir),
-            Err(StoreError::ResetInterrupted(_))
-        ));
-        let persisted: ployzd_core::machine::LocalMachineRecord =
-            serde_json::from_slice(&fs::read(data_dir.join("machine.json")).unwrap()).unwrap();
-        assert_eq!(persisted.id(), old_id);
-        assert_eq!(persisted.phase(), ployz_core::LocalMachinePhase::Resetting);
-    }
-
-    #[tokio::test]
-    async fn failed_corrosion_removal_keeps_a_live_reset_for_retry() {
-        let root = TestDir::new("ployzd-live-reset-retry");
-        let data_dir = root.0.join("data");
-        let mut store = LocalMachineStore::open(&data_dir).unwrap();
-        let old_id = store.record().id();
-        store.begin_reset().unwrap();
-        let owner = ployzd_core::machine::RecordOwner::spawn(store).unwrap();
-
-        let result = finish_reset(&owner, async { Ok(()) }, async {
-            Err(CorrosionError::Api("docker unavailable".into()))
-        })
-        .await;
-
-        assert!(matches!(result, Err(Error::Corrosion(_))));
-        let persisted: ployzd_core::machine::LocalMachineRecord =
-            serde_json::from_slice(&fs::read(data_dir.join("machine.json")).unwrap()).unwrap();
-        assert_eq!(persisted.id(), old_id);
-        assert_eq!(persisted.phase(), ployz_core::LocalMachinePhase::Resetting);
     }
 }

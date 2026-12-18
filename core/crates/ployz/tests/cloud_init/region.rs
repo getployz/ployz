@@ -30,15 +30,14 @@ async fn region(store: &str, args: &[&str]) -> (String, String) {
 
 #[tokio::test]
 async fn region_ls_shows_each_region_by_name_with_its_servers() {
-    let mut registration = registration();
     let machine = founder_machine();
-    registration.visible_peers = vec![
+    let peers = vec![
         in_region(machine.clone(), 'c', "fsn-1", Some("default")),
         in_region(machine.clone(), 'd', "syd-1", Some("SYD")),
         in_region(machine.clone(), 'e', "syd-2", Some("syd")),
         in_region(machine, 'f', "old-1", None),
     ];
-    let address = serve_machine(JoinDaemon::new(registration)).await;
+    let address = serve_machine(JoinDaemon::new(registration()).with_peers(peers)).await;
     let directory = tempfile::tempdir().unwrap();
     let store = format!("sqlite:{}", directory.path().join("store.db").display());
     let connect = format!("ssh://root@{address}");

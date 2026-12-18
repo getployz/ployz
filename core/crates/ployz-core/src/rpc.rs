@@ -57,7 +57,7 @@ use serde_json::Value;
 
 /// The Machine RPC major. Every `RpcRequest` and `RpcResponse` envelope
 /// carries it, and decoding an envelope refuses another major.
-pub const PROTOCOL_MAJOR: u32 = 1;
+pub const PROTOCOL_MAJOR: u32 = 2;
 
 /// When a Machine includes a catalogued capability in `describe_contract`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -95,7 +95,7 @@ pub struct OpaquePayload {
     reason = "tonic writes its own allows"
 )]
 pub mod transport {
-    include!(concat!(env!("OUT_DIR"), "/ployz.rpc.v1.MachineRpc.rs"));
+    include!(concat!(env!("OUT_DIR"), "/ployz.rpc.v2.MachineRpc.rs"));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -103,26 +103,6 @@ pub use transport::{
     machine_rpc_client::MachineRpcClient, machine_rpc_server::MachineRpc,
     machine_rpc_server::MachineRpcServer,
 };
-
-/// Routes a 0.x release withdrew under a named Stable promise exception: each path, and the
-/// capability an older client calls it by. A daemon refuses them naming that capability.
-pub const WITHDRAWN_ROUTES: &[(&str, &str)] = &[
-    (
-        "/ployz.rpc.v1.MachineRpc/RuntimeWatch",
-        "ployz.runtime.watch.v1",
-    ),
-    (
-        "/ployz.rpc.v1.MachineRpc/ReadRoutes",
-        "ployz.serving.routes.v1",
-    ),
-    (
-        "/ployz.rpc.v1.MachineRpc/ReadRoutesBatch",
-        "ployz.serving.routes.batch.v1",
-    ),
-];
-
-/// The largest encoded Machine RPC message a daemon sends and a client accepts.
-pub const MACHINE_RPC_MESSAGE_SIZE_LIMIT: usize = 64 * 1024 * 1024;
 
 /// The HTTP/2 window each Machine RPC call advertises, at both ends. A keepalive ping
 /// or its answer waits behind a call's unread bytes on a slow link, so one call survives
@@ -172,11 +152,17 @@ impl OpaquePayload {
             .is_ok_and(|asked| asked.progress)
     }
 
-    pub fn decode_request(&self) -> Result<RpcRequest, CodecError> {
+    /// Return the command after checking the protocol major, even for an unknown command.
+    pub fn checked_command(&self) -> Result<String, CodecError> {
         let header: RequestHeader = self.decode_json()?;
         validate_protocol_major(header.protocol_major)?;
-        if !is_request_command(&header.command) {
-            return Err(CodecError::UnsupportedCommand(header.command));
+        Ok(header.command)
+    }
+
+    pub fn decode_request(&self) -> Result<RpcRequest, CodecError> {
+        let command = self.checked_command()?;
+        if !is_request_command(&command) {
+            return Err(CodecError::UnsupportedCommand(command));
         }
         self.decode_json()
     }
@@ -208,6 +194,9 @@ macro_rules! define_request_body {
         bidi_streaming { $($bidi_variant:ident: ($bidi_method:ident, $bidi_capability:ident, $bidi_capability_name:literal, $bidi_advertisement:ident, $bidi_scope:ident $(, $($bidi_more:tt)*)?),)+ }
         capabilities { $($(#[$extra_meta:meta])* $extra_capability:ident: ($extra_capability_name:literal, $extra_advertisement:ident),)+ }
     ) => {
+        /// Prefix shared by all methods on this service, including newer ones.
+        pub const MACHINE_RPC_PREFIX: &str = concat!("/", $package, ".MachineRpc/");
+
         /// Commands are closed and own their typed payloads.
         ///
         /// The catalog stores caller-facing request types unboxed so
@@ -531,7 +520,6 @@ define_responses! {
     LiveRoutesRead(LiveRoutesRead) => "live_routes_read";
     RoutedAddresses(RoutedAddresses) => "routed_addresses";
     RoutedCopies(RoutedCopies) => "routed_copies";
-    PushRouteHintResponse(PushRouteHintResponse) => "route_hint_pushed";
     IngressDoorsSet(IngressDoorsSet) => "ingress_doors_set";
     PrivateAccessSet(PrivateAccessSet) => "private_access_set";
     BackupBucketSet(BackupBucketSet) => "backup_bucket_set";
@@ -632,8 +620,6 @@ impl<'de> Deserialize<'de> for RpcResponse {
 
 #[cfg(test)]
 mod set_management_client_wire {
-    use std::collections::BTreeMap;
-
     use super::*;
     use crate::{
         AdvertisedEndpoint, Machine, MachineId, MachineName, ManagementCapability,
@@ -651,6 +637,7 @@ mod set_management_client_wire {
             name: MachineName::parse("first").unwrap(),
             subnet: crate::MachineSubnet::parse("10.210.0.0/24").unwrap(),
             public_key: WireGuardPublicKey([1; 32]),
+            waypost_key: crate::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.1:51820".parse().unwrap())],
             runtime: Default::default(),
@@ -741,8 +728,6 @@ mod set_management_client_wire {
                 pin: None,
                 registration: Registered {
                     assigned_machine: machine(),
-                    visible_peers: vec![machine()],
-                    target_versions: BTreeMap::new(),
                     sealing_key: None,
                     devices: Vec::new(),
                     grants: Vec::new(),
@@ -756,6 +741,10 @@ mod set_management_client_wire {
         assert_eq!(founder.pointer("/as/kind"), Some(&json!("founder")));
         assert_eq!(member.pointer("/as/kind"), Some(&json!("member")));
         assert_eq!(member.get("wireguard_mtu"), Some(&json!(1380)));
+        assert_eq!(
+            member.pointer("/as/registration"),
+            Some(&json!({"assigned_machine": machine()}))
+        );
         for request in [founder, member] {
             assert!(request.get("cloud_pairing").is_none(), "{request}");
             assert!(!request.to_string().contains("secret"), "{request}");

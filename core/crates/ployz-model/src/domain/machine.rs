@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
-    net::{IpAddr, SocketAddr},
+    net::IpAddr,
     num::{NonZeroU8, NonZeroU64},
     str::FromStr,
 };
@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AdvertisedEndpoint, DeviceKey, MachineId, MachineLabelKey, MachineLabelValue, MachineName,
-    MachineTarget, ManagementAddress, ManagementIdentity, Sealing, ValueError, WireGuardPublicKey,
+    MachineTarget, ManagementAddress, ManagementIdentity, Sealing, ValueError, WaypostPublicKey,
+    WireGuardPublicKey,
 };
 
 /// Complete admission policy committed with a Machine's initial assignment.
@@ -37,24 +38,6 @@ impl Default for InitialMachinePolicy {
             accepts_ingress: true,
         }
     }
-}
-
-/// Where a Machine's row stands in this observer's copy of it. It is neither the
-/// Machine's Local Machine Phase nor a Membership Observation: it reads only what the
-/// row holds. A row without the leaving mark claims nothing about whether its Machine
-/// is leaving: see [`MachineRuntime::leaving`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RowStanding {
-    /// The row names no daemon version, as Cloud's Register writes it.
-    Registered,
-    /// The row names a daemon version. A daemon's own publish writes one, and so does
-    /// the CLI's own Register, which `ployz server add --standalone` sends.
-    Versioned,
-    /// The row is marked leaving, as its own daemon marks it once a Leave is admitted.
-    Leaving {
-        /// Whether the row also names a daemon version.
-        versioned: bool,
-    },
 }
 
 /// A Management Client's public key, as a Machine's local record stores it in a slot and
@@ -171,12 +154,6 @@ pub struct MachineRuntime {
     #[serde(default, with = "crate::management_identity_hex")]
     #[ts(skip)]
     pub management_identity: Option<ManagementIdentity>,
-    /// Whether this Machine is leaving the Cluster: its own daemon sets it once a Leave
-    /// is admitted, and its row goes when the Leave completes. False claims nothing: a
-    /// daemon from before the field never sets it, and an older entry Machine drops it
-    /// when it relays the row.
-    #[ts(as = "Option<bool>", optional)]
-    pub leaving: bool,
     /// This Machine's own storage reading, republished only when it changes past
     /// [`StorageReading::republishes`]. Live, never persisted. Absent before the
     /// Machine's first reading, from older daemons, and when an older entry relays the
@@ -657,6 +634,7 @@ impl PinnedAddresses {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct MachineToken {
     pub id: MachineId,
+    pub waypost_key: WaypostPublicKey,
     pub public_key: WireGuardPublicKey,
     #[serde(default)]
     pub public_ip: Option<IpAddr>,
@@ -681,9 +659,10 @@ mod machine_token_tests {
     use super::*;
 
     #[test]
-    fn capacity_is_nullable_and_missing_fields_decode_for_older_daemons() {
+    fn token_capacity_can_be_null_or_absent() {
         let token = MachineToken {
             id: MachineId::random(),
+            waypost_key: WaypostPublicKey([8; 32]),
             public_key: WireGuardPublicKey([0; 32]),
             public_ip: None,
             advertised_endpoints: Vec::new(),
@@ -710,12 +689,6 @@ mod machine_token_tests {
         object.remove("disk_available_bytes");
         assert_eq!(serde_json::from_value::<MachineToken>(wire).unwrap(), token);
     }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct MachineIdentity {
-    pub id: MachineId,
-    pub name: MachineName,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -856,21 +829,14 @@ pub struct RttStatistics {
     pub population_stddev_ns: u64,
 }
 
-/// One directed Corrosion RTT observation, retaining the peer's native identity.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct RttObservation {
-    pub peer_id: String,
-    pub address: SocketAddr,
-    #[serde(default)]
-    pub machine: Option<MachineIdentity>,
-    pub statistics: RttStatistics,
-    /// The observing Machine's mesh path to this peer. Absent before it has probed the
-    /// path, for a peer it can't name, and from daemons before 0.3.7.
+    pub machine_id: MachineId,
+    pub name: Option<MachineName>,
+    pub waypost_rtt_ns: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub path: Option<PathObservation>,
-    /// The observing Machine's WireGuard view of this peer. Absent while it can't yet
-    /// tell, for a peer it can't name, and from daemons before 0.4.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub wireguard: Option<WireGuardObservation>,
@@ -944,6 +910,7 @@ crate::value::open_string_enum!(LocalMachinePhase, Unrecognized {
 
 crate::value::open_string_enum!(MembershipObservation, Unrecognized {
     Unknown => "unknown",
+    Conflict => "conflict",
     Up => "up",
     Suspect => "suspect",
     Down => "down",
@@ -980,7 +947,7 @@ impl MembershipEvidence {
 }
 
 impl MembershipObservation {
-    /// Up and Suspect invite one peer RPC. Down, Unknown, and Unrecognized do not.
+    /// Up and Suspect invite one peer RPC. Other states do not.
     #[must_use]
     pub fn invites_rpc(&self) -> bool {
         matches!(self, Self::Up | Self::Suspect)

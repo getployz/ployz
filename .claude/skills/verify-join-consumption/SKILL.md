@@ -1,9 +1,10 @@
 ---
 name: verify-join-consumption
-description: Model-check the one answer each join approval gives on the entry Machine (approve_join, give_way_to_a_fresh_approval and release_join, enter_join, admit_join and draft_join, consume_join, Share with an approval, the confirmation and settle_join, the clock floor and pass_or_keep_refusal) against a crash, a clock turned back, and a Register and a Share for the same joiner, with the Stateright model in core/crates/ployz-verify/src/join_consumption.rs. Use when a change touches ConsumptionLog's join or draft verbs, observed_now or pass_or_keep_refusal in core/crates/ployzd-core/src/machine/local_machine/consumption.rs, join_approval.rs, publish_assignment or replay_join in register.rs, or share_sealing_key in sealing.rs.
+description: Model-check the one answer each join approval gives on the entry Machine (approve_join, give_way_to_a_fresh_approval and release_join, enter_join, redraft_refused_join, admit_join and draft_join, consume_join, the confirmation through settle_join, publish_member and the MAC'd restrictions, resume_membership, the clock floor and pass_or_keep_refusal) against a crash, a clock turned back, and X's row arriving from another entry, with the Stateright model in core/crates/ployz-verify/src/join_consumption.rs. Use when a change touches ConsumptionLog's join or draft verbs, observed_now or pass_or_keep_refusal in core/crates/ployzd-core/src/machine/local_machine/consumption.rs, join_approval.rs, publish_assignment, replay_join or confirm_registration in register.rs, publish_member or resume_membership in directory.rs, or the join-approval refusal in share_sealing_key in sealing.rs.
 covers:
   - core/crates/ployz-authority/src/authority/validity.rs
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs
+  - core/crates/ployzd-core/src/machine/local_machine/directory.rs
   - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs
   - core/crates/ployzd-core/src/machine/local_machine/register.rs
   - core/crates/ployzd-core/src/machine/local_machine/sealing.rs
@@ -12,30 +13,34 @@ sync:
 
 # Verify join consumption
 
-The model in `core/crates/ployz-verify/src/join_consumption.rs` follows one joiner X and the entry Machine that admits it. The entry's `consumption.db` holds the clock floor, the stored answer and X's draft, and each step is one transaction that a crash keeps whole or loses whole. X waits for one key, so it refuses an answer under `OtherKey` and can be approved again with `WaitedKey`, whose window closes later. Window decisions call `ployz_core::authority::validity::verify`.
+The model in `core/crates/ployz-verify/src/join_consumption.rs` follows one joiner X and the entry Machine that admits it. The entry's `consumption.db` holds the clock floor, the stored answer and X's draft. Each step is one transaction, and a crash keeps it whole or loses it whole. X waits for one key, so it refuses an answer under `OtherKey`, and a person can approve it again with `WaitedKey`, whose window closes later. Window decisions call `ployz_core::authority::validity::verify`.
+
+Only Register answers a join. `share_sealing_key` refuses any request that carries a join approval, so the joiner gets the Sealing Key only in its Register capsule, and the model has no Share.
+
+Approve, Register and the confirmation each run inside one members turn (`finish_members`), so none starts while another holds it (`Turn`). A crash ends the turn. Ticks, the clock rollback and X's row arriving from another entry don't wait for the turn.
 
 Each action copies this code in `core/crates/ployzd-core/src/machine/local_machine/`:
 
-- `Approve`: `approve_join` in join_approval.rs (`verify_join`, `require_replaceable`, then `ConsumptionLog::approve_join`).
-- `RegisterAdmit`: `publish_assignment` in register.rs up to the consume: `give_way_to_a_fresh_approval` and `release_join`, `enter_join` (a replay runs `redraft_refused_join`), then `admit_join`, which verifies the draft's approval or drafts the join.
-- `RegisterConsume` and `ShareConsume`: `ConsumptionLog::consume_join`, then the reply.
-- `ShareAdmit`: `share_sealing_key` in sealing.rs with an approval. It needs X's row, so it runs only once the row is out.
-- `Confirm`: `replay_join` with a confirmation, which settles the join (`settle_join`) before the row goes out.
-- `RowArrives`: X's row comes from another entry that admitted it without a Sealing Key.
-- `Tick`, `RollBack` and `Crash`: the clock moving on, turned back once, and a crash that loses requests in flight.
+- `Approve`: `approve_join` in join_approval.rs: `verify_registration`, then `require_replaceable` and `active_member` when an answer is stored, then `ConsumptionLog::approve_join`.
+- `Register`: `publish_assignment` in register.rs up to the consume. While X's row is absent, `give_way_to_a_fresh_approval` runs first and calls `release_join`. Then `enter_join`. A stored answer is replayed (`redraft_refused_join` runs first while the row is absent). A fresh join with X's row already out is refused (`require_unused`). Otherwise `admit_join` verifies the draft's approval or drafts the join.
+- `Consume`: `ConsumptionLog::consume_join` (keep the floor, check the window, write the answer, unapprove the keyed draft), then the reply.
+- `Confirm`: `replay_join` with a confirmation, through `confirm_registration`: `Settle` verifies the window and runs `settle_join`, and `Replay` of a settled join checks no window.
+- `Publish`: `publish_member` in directory.rs, then the restrictions the Sealing Key MACs (`restrict_join`) go to X.
+- `Resume`: `resume_membership` after a restart publishes a settled join that never went out.
+- `RowArrives`: another entry publishes X's row under its own approval for the same allocation.
+- `Tick`, `RollBack` and `Crash`: the clock moves on, is turned back once, and the entry crashes, losing its turn.
 
-A Share takes the whole Machine (`Work::Whole`) and a Register takes membership work (`Work::Members`), so the two never run at once.
-
-A check that refuses keeps the floor (`pass_or_keep_refusal`). A check that passes leaves the floor to the step that uses the approval.
+When a check refuses, it keeps the floor (`pass_or_keep_refusal`). When a check passes, the step that uses the approval keeps the floor.
 
 The properties:
 
 - An approval answers once, and again only after a fresh approval released its answer.
 - No answer is minted while another one stands unreleased.
-- Every answer handed out is on record, or was released.
-- A confirmed answer is never released.
-- No approval passes after the floored clock saw its window close.
-- The record never holds an answer beside a draft still approved with it.
+- Every answer handed out is on record or was released.
+- A confirmed answer survives a crash and is never released.
+- No approval passes once the floored clock has seen its window close.
+- The record never holds an answer beside a draft that is still approved with it.
+- X takes its restrictions only for a settled join whose row is out.
 
 ## Run it
 
@@ -43,12 +48,20 @@ The properties:
 cd core && cargo test -p ployz-verify join_consumption -- --nocapture
 ```
 
-It takes about a second. Green means the shipped model passes every property and reaches every `sometimes`, and each mutation breaks its property:
+The check takes well under a second (4,228 states, depth 23). Green means the shipped model passes every property and reaches every coverage row, and each row becomes unreachable once its omission is applied:
 
+- the give-way row without `NoGiveWay`.
+- the late confirmation row without `ReplayRechecksWindow`.
+- the restart row without `NoResume`.
+
+Each mutation breaks its property:
+
+- `settlement_survives_a_crash_before_publication`: a crash before publication forgets the settlement.
 - `the_answer_and_the_draft_are_one_write`: the answer and the draft live in two files.
 - `two_files_still_answer_once`: that split is still safe, because `enter_join` replays.
 - `the_answer_is_recorded_before_it_goes_out`: the reply goes out before the record.
 - `a_refusal_keeps_the_floor`: a refused check doesn't keep the floor.
+- `restrictions_follow_settlement_and_publication`: the restrictions go out before `publish_member`.
 
 ## Real bug or model error
 
@@ -56,4 +69,12 @@ Treat a counterexample as a lead. Check each step of the printed story against t
 
 ## Bounds and blind spots
 
-The model covers one entry, one joiner, two approvals, three clock minutes, one rollback and one crash. Out of scope: a second entry Machine, the signature and bootstrap checks, and Members removed. A resend of an approval whose answer a fresh approval released may answer X again. That gives X nothing it didn't already hold, so the first property allows it.
+The model covers one entry, one keyed joiner, two approvals, three clock minutes, one rollback and one crash. It leaves out:
+
+- a second entry's own consumption. Only its published row is modeled, and only for the same allocation.
+- an approval carried in the Register request instead of the draft. That one leaves no draft, so nothing can replace its answer.
+- unkeyed joiners, whose drafts `consume_join` deletes.
+- the signature, bootstrap and Grant preflight checks, and Members removed.
+- `JoinReply::Share` rows an older release stored. Register refuses them as consumed.
+
+The model allows one exception to the first property. A resend of an approval whose answer a fresh approval released may answer X again. That gives X nothing it didn't already hold.

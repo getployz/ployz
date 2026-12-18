@@ -16,20 +16,20 @@ use crate::{
     DESCRIBE_CONTRACT_CAPABILITY, EMPTY_TRASH_CAPABILITY, END_SESSION_CAPABILITY,
     ENROLL_FOR_RECOVERY_CAPABILITY, ENROLL_MACHINE_CAPABILITY, ENSURE_CONTAINER_CAPABILITY,
     ENSURE_IMAGE_INGEST_CAPABILITY, ENSURE_PINNED_CONTAINER_CAPABILITY, EXEC_CONTAINER_CAPABILITY,
-    FORGET_MACHINE_CAPABILITY, FORGET_VERSIONS_CAPABILITY, GENERATE_SEALING_KEY_CAPABILITY,
-    INSPECT_BUILD_GRANT_CAPABILITY, INSPECT_CONTAINER_CAPABILITY, INSPECT_MACHINE_CAPABILITY,
-    INSPECT_STORAGE_CAPABILITY, INSPECT_VOLUME_COPY_CAPABILITY, INSTALL_SEALING_KEY_CAPABILITY,
-    JOIN_APPROVAL_CAPABILITY, KEEP_KEY_COPY_CAPABILITY, KEY_STEP_CAPABILITY,
-    LEAVE_MACHINE_CAPABILITY, LIST_BUCKET_BACKUPS_CAPABILITY, LIST_CONTAINERS_CAPABILITY,
-    LIST_IMAGES_CAPABILITY, LIST_KEPT_VOLUMES_CAPABILITY, LIST_MACHINES_CAPABILITY,
-    LIST_PREVIEWS_CAPABILITY, LIST_SNAPSHOTS_CAPABILITY, LIST_TRASH_CAPABILITY,
-    LIST_VOLUMES_CAPABILITY, METRICS_LIVE_CAPABILITY, MINT_BUILD_GRANT_CAPABILITY,
-    MIRROR_VOLUME_CAPABILITY, PENDING_JOINS_CAPABILITY, PREPARE_VOLUMES_CAPABILITY,
-    PREVIEW_HOME_CAPABILITY, PRIVATE_ACCESS_APPROVAL_CAPABILITY, PRUNE_IMAGES_CAPABILITY,
+    FORGET_MACHINE_CAPABILITY, FORGET_VERSIONS_CAPABILITY, INSPECT_BUILD_GRANT_CAPABILITY,
+    INSPECT_CONTAINER_CAPABILITY, INSPECT_MACHINE_CAPABILITY, INSPECT_STORAGE_CAPABILITY,
+    INSPECT_VOLUME_COPY_CAPABILITY, INSTALL_SEALING_KEY_CAPABILITY, JOIN_APPROVAL_CAPABILITY,
+    KEEP_KEY_COPY_CAPABILITY, KEY_STEP_CAPABILITY, LEAVE_MACHINE_CAPABILITY,
+    LIST_BUCKET_BACKUPS_CAPABILITY, LIST_CONTAINERS_CAPABILITY, LIST_IMAGES_CAPABILITY,
+    LIST_KEPT_VOLUMES_CAPABILITY, LIST_MACHINES_CAPABILITY, LIST_PREVIEWS_CAPABILITY,
+    LIST_SNAPSHOTS_CAPABILITY, LIST_TRASH_CAPABILITY, LIST_VOLUMES_CAPABILITY,
+    METRICS_LIVE_CAPABILITY, MINT_BUILD_GRANT_CAPABILITY, MIRROR_VOLUME_CAPABILITY,
+    PENDING_JOINS_CAPABILITY, PREPARE_VOLUMES_CAPABILITY, PREVIEW_HOME_CAPABILITY,
+    PRIVATE_ACCESS_APPROVAL_CAPABILITY, PRUNE_IMAGES_CAPABILITY,
     PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY, PULL_IMAGE_CAPABILITY,
-    PULL_IMAGE_FROM_MACHINE_CAPABILITY, PUSH_ROUTE_HINT_CAPABILITY,
-    READ_BUCKET_KEY_COPY_CAPABILITY, READ_BUCKET_RECORD_CAPABILITY, READ_CLUSTER_NAME_CAPABILITY,
-    READ_LIVE_ROUTES_CAPABILITY, READ_ROUTED_ADDRESSES_CAPABILITY, READ_ROUTED_COPIES_CAPABILITY,
+    PULL_IMAGE_FROM_MACHINE_CAPABILITY, READ_BUCKET_KEY_COPY_CAPABILITY,
+    READ_BUCKET_RECORD_CAPABILITY, READ_CLUSTER_NAME_CAPABILITY, READ_LIVE_ROUTES_CAPABILITY,
+    READ_ROUTED_ADDRESSES_CAPABILITY, READ_ROUTED_COPIES_CAPABILITY,
     RECOVER_SEALING_KEY_CAPABILITY, RECOVER_WITH_COPY_CAPABILITY, REGISTER_MACHINE_CAPABILITY,
     REMOVE_KEPT_VOLUMES_CAPABILITY, REMOVE_VOLUME_CAPABILITY, REMOVE_VOLUME_EXACT_CAPABILITY,
     REQUEST_MACHINE_UPGRADE_CAPABILITY, RESTORE_HANDOFF_CAPABILITY, RESTORE_TRASH_CAPABILITY,
@@ -112,12 +112,7 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (DESCRIBE_CONTRACT_CAPABILITY, Read),
     (INSPECT_MACHINE_CAPABILITY, Read),
     (ENROLL_MACHINE_CAPABILITY, Signed(&[Join])),
-    (
-        ENROLL_FOR_RECOVERY_CAPABILITY,
-        Bound(
-            "founds a Cluster on an Uninitialized Machine, which trusts no key until a person installs one over local administration; its Sealing Key comes only through RecoverSealingKey, a Full route",
-        ),
-    ),
+    (ENROLL_FOR_RECOVERY_CAPABILITY, Full),
     (WRAP_SEALING_KEY_CAPABILITY, Full),
     (RECOVER_SEALING_KEY_CAPABILITY, Full),
     (
@@ -155,10 +150,6 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (
         REQUEST_MACHINE_UPGRADE_CAPABILITY,
         Bound("installs only a release Ployz signed, and never one older than the installed"),
-    ),
-    (
-        GENERATE_SEALING_KEY_CAPABILITY,
-        Bound("the key never leaves the Machine"),
     ),
     (SHARE_SEALING_KEY_CAPABILITY, Signed(&[Join])),
     (
@@ -275,12 +266,6 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (READ_LIVE_ROUTES_CAPABILITY, Read),
     (READ_ROUTED_ADDRESSES_CAPABILITY, Read),
     (READ_ROUTED_COPIES_CAPABILITY, Read),
-    (
-        PUSH_ROUTE_HINT_CAPABILITY,
-        Bound(
-            "residual: ephemeral 30s routing hint overlay; cannot create containers, open secrets or volumes, or expand KeptNames",
-        ),
-    ),
     (
         SET_INGRESS_DOORS_CAPABILITY,
         Bound(
@@ -404,9 +389,9 @@ pub const CASES: &[Case] = &[
     ),
     case(
         ENROLL_FOR_RECOVERY_CAPABILITY,
-        "founder",
-        "an EnrollForRecovery founding a Cluster that awaits recovery, which a Participating Machine refuses as a conflict",
-        Expected::Served,
+        "from the mesh",
+        "an EnrollForRecovery from Cloud founding a Cluster that awaits recovery",
+        Expected::Refused(&[ENROLL_FOR_RECOVERY_CAPABILITY]),
     ),
     case(
         WRAP_SEALING_KEY_CAPABILITY,
@@ -521,24 +506,6 @@ pub const CASES: &[Case] = &[
         "a downgrade",
         "a RequestMachineUpgrade to a release older than the installed one, which no channel resolves to",
         Expected::Refused(&[REQUEST_MACHINE_UPGRADE_CAPABILITY, UPGRADE_EXACT_CAPABILITY]),
-    ),
-    case(
-        GENERATE_SEALING_KEY_CAPABILITY,
-        "the Cluster publishes no key",
-        "a GenerateSealingKey on a Machine whose Cluster publishes no Sealing Key",
-        Expected::Bounded("the key stays on the Machine"),
-    ),
-    case(
-        GENERATE_SEALING_KEY_CAPABILITY,
-        "the Cluster awaits recovery of the key it replaces",
-        "a GenerateSealingKey replacing the key a Machine holding none awaits, so values sealed to that key stop opening",
-        Expected::Bounded("the key stays on the Machine"),
-    ),
-    case(
-        GENERATE_SEALING_KEY_CAPABILITY,
-        "the Cluster already publishes one",
-        "a GenerateSealingKey on a Machine holding no key whose Cluster publishes one",
-        Expected::Refused(&[GENERATE_SEALING_KEY_CAPABILITY]),
     ),
     case(
         SHARE_SEALING_KEY_CAPABILITY,
@@ -918,12 +885,6 @@ pub const CASES: &[Case] = &[
         SET_CLUSTER_DOORS_CAPABILITY,
         "any doors",
         "a SetClusterDoors declaring the Cluster's Doors",
-        Expected::Served,
-    ),
-    case(
-        PUSH_ROUTE_HINT_CAPABILITY,
-        "any hint",
-        "a PushRouteHint carrying Container observations",
         Expected::Served,
     ),
     case(

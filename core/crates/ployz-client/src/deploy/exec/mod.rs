@@ -5,11 +5,11 @@ use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     AnonymousVolumes, ContainerDetails, ContainerId, ContainerKind, ContainerLocator,
     ContainerUpdateOperation, ContainerWant, CopyRotation, CreationKey, DependencyHealthFailure,
-    DeployEvent, DeployWarning, DeploymentLogId, DockerVolumeName, Drain, ExecutionError,
-    ExposedPort, FailedOperation, HealthFailure, HealthVerdict, ImagePulled, InPlaceChange,
-    MachineAction, MachineId, Namespace, OperationPhase, PortPublication, PullPolicy,
-    QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec, RpcError, RpcErrorCode,
-    SealedLogin, ServiceId, ServiceName, ServiceOutcome, SlotKey, StopOptions, TransportProtocol,
+    DeployEvent, DeployWarning, DeploymentLogId, Drain, ExecutionError, ExposedPort,
+    FailedOperation, HealthFailure, HealthVerdict, ImagePulled, InPlaceChange, MachineAction,
+    MachineId, Namespace, OperationPhase, PortPublication, PullPolicy, QualifiedService,
+    RemoveContainerPurpose, ResolvedServiceSpec, RpcError, RpcErrorCode, SealedLogin, ServiceId,
+    ServiceName, ServiceOutcome, SlotKey, StopOptions, TransportProtocol,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc::UnboundedSender;
@@ -1319,13 +1319,6 @@ impl<'a> Shared<'a> {
         }
     }
 
-    fn volume_name<'name>(&'name self, docker: &'name DockerVolumeName) -> &'name str {
-        self.plan.facts.volume_names.get(docker).map_or_else(
-            || Namespace::declared_volume_name(docker).unwrap_or(docker.as_str()),
-            String::as_str,
-        )
-    }
-
     fn caught_up(&self, index: usize) -> Option<hand_over::CaughtUp> {
         self.caught_up
             .lock()
@@ -1438,10 +1431,6 @@ impl<'a> PlanFacts<'a> {
     /// dropping large packets still acks.
     fn gaps(&self) -> &'a BTreeSet<MachineId> {
         &self.facts.acks_unwritten
-    }
-
-    fn ingress_proxies(&self) -> &'a [MachineId] {
-        &self.facts.ingress_proxies
     }
 
     fn service(&self, name: &ServiceName) -> QualifiedService {

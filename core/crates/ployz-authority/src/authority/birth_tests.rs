@@ -84,6 +84,8 @@ fn previews() -> VolumeBirth {
         made_at: at(MADE),
         nonce: BirthNonce::from_bytes([9; 16]),
         adopts: None,
+        first_on: None,
+        restored: false,
     }
 }
 
@@ -116,6 +118,7 @@ fn the_approval_that_first_mounts_a_volume_mints_it_and_says_it_is_new() {
         (&namespace(), &volumes, None),
         at(MADE),
         |_| BirthNonce::from_bytes([7; 16]),
+        |_, _| Some(MachineId::parse("1".repeat(32)).unwrap()),
     )
     .unwrap();
     let birth = minted
@@ -130,6 +133,10 @@ fn the_approval_that_first_mounts_a_volume_mints_it_and_says_it_is_new() {
     };
     assert_eq!(spec.volume_graph().volumes()[0].source.birth(), Some(birth));
     assert_eq!(carried(spec, &minted), minted);
+    assert_eq!(
+        birth.first_on,
+        Some(MachineId::parse("1".repeat(32)).unwrap())
+    );
     let lines = lines(spec, &volumes, &minted);
     assert!(
         lines.contains(
@@ -146,20 +153,61 @@ fn the_approval_that_first_mounts_a_volume_mints_it_and_says_it_is_new() {
     );
 }
 
+#[test]
+fn shared_writes_need_no_exclusive_first_server() {
+    let mut shared = files(None);
+    shared
+        .container
+        .shared_writes
+        .insert(shared.volume_graph().mounts()[0].volume.clone());
+    let minted = mint(
+        [&mut shared],
+        (&namespace(), &planned("previews", true), None),
+        at(MADE),
+        |_| BirthNonce::from_bytes([7; 16]),
+        |_, _| None,
+    )
+    .unwrap();
+    assert_eq!(minted[&declared()].first_on, None);
+}
+
 /// Cloud lists a Volume as new but relays a spec that already carries an old birth: the
 /// signer keeps that birth and says whose data it is, so declining starts nothing new.
 #[test]
 fn a_birth_cloud_relays_as_new_reads_as_the_data_it_names() {
     let volumes = planned("thumbs", true);
-    let mut target = vec![files(Some(&previews()))];
+    let saved = VolumeBirth {
+        first_on: Some(MachineId::parse("2".repeat(32)).unwrap()),
+        ..previews()
+    };
+    let mut target = vec![files(Some(&saved))];
     let minted = mint(
         &mut target,
         (&namespace(), &volumes, None),
         at(MADE + 16 * DAY),
         |_| BirthNonce::from_bytes([7; 16]),
+        |_, _| Some(MachineId::parse("1".repeat(32)).unwrap()),
     )
     .unwrap();
     assert!(minted.is_empty(), "nothing minted over a relayed birth");
+    assert_eq!(
+        target[0].volume_graph().volumes()[0].source.birth(),
+        Some(&saved)
+    );
+    let mut retargeted = saved.clone();
+    retargeted.first_on = Some(MachineId::parse("1".repeat(32)).unwrap());
+    let mut unrestored = VolumeBirth {
+        restored: true,
+        ..saved
+    };
+    let restored = [files(Some(&unrestored))];
+    unrestored.restored = false;
+    for (changed, base) in [(&retargeted, &target[0]), (&unrestored, &restored[0])] {
+        assert!(matches!(
+            reviewed(&files(Some(changed)), approved(base), &[], &[], &minted),
+            Err(BirthError::Retargeted(_))
+        ));
+    }
     let lines = lines(&target[0], &volumes, &minted);
     assert!(
         lines.contains(
@@ -180,6 +228,7 @@ fn a_volume_from_before_births_reads_as_legacy() {
         (&namespace(), &volumes, None),
         at(MADE),
         |_| BirthNonce::from_bytes([7; 16]),
+        |_, _| Some(MachineId::parse("1".repeat(32)).unwrap()),
     )
     .unwrap();
     assert!(minted.is_empty());
@@ -206,6 +255,7 @@ fn a_birth_from_another_environment_is_refused_before_signing() {
         (&namespace(), &planned("previews", false), None),
         at(MADE),
         |_| BirthNonce::from_bytes([7; 16]),
+        |_, _| Some(MachineId::parse("1".repeat(32)).unwrap()),
     );
     assert!(matches!(refused, Err(BirthError::OtherEnvironment(_))));
 }
@@ -282,6 +332,7 @@ fn a_mount_with_more_settings_keeps_its_line_and_shows_them() {
         (&namespace(), &volumes, None),
         at(MADE),
         |_| BirthNonce::from_bytes([7; 16]),
+        |_, _| Some(MachineId::parse("1".repeat(32)).unwrap()),
     )
     .unwrap();
     let lines = lines(&target[0], &volumes, &minted);
@@ -348,6 +399,10 @@ fn a_rule_that_adds_a_mount_mints_it_and_prints_the_line() {
         .minted
         .get(&declared())
         .expect("the rule minted a birth");
+    assert_eq!(
+        birth.first_on,
+        Some(MachineId::parse("1".repeat(32)).unwrap())
+    );
     let draft = rule.drafted(&basis).unwrap();
     assert_eq!(draft.births, basis.minted);
     let web = &draft.summary.services[0];
@@ -809,6 +864,7 @@ fn a_deploy_into_a_preview_mints_the_preview_birth_whose_origin_is_tagged() {
         (&preview, &planned("previews", true), None),
         at(MADE),
         |_| BirthNonce::from_bytes([7; 16]),
+        |_, _| Some(MachineId::parse("1".repeat(32)).unwrap()),
     )
     .unwrap();
     let birth = &minted[&declared()];
@@ -831,6 +887,8 @@ fn a_move_mints_the_birth_that_continues_the_data_its_approved_version_mounted_t
         made_at: at(MADE),
         nonce: BirthNonce::from_bytes([1; 16]),
         adopts: None,
+        first_on: None,
+        restored: false,
     };
     let base = mounting(
         json!({"kind": "provisioned", "name": "vol-0", "maximum_bytes": 1024, "birth": old}),
@@ -855,6 +913,7 @@ fn a_move_mints_the_birth_that_continues_the_data_its_approved_version_mounted_t
             (&namespace(), volumes, Some(&before)),
             at(MADE + DAY),
             |_| BirthNonce::from_bytes([7; 16]),
+            |_, _| Some(MachineId::parse("1".repeat(32)).unwrap()),
         )
         .unwrap();
         (minted.remove(&declared()).unwrap(), target)
@@ -864,6 +923,8 @@ fn a_move_mints_the_birth_that_continues_the_data_its_approved_version_mounted_t
     let (fresh, unmoved) = signed(&planned("previews", true));
 
     assert!(birth.continues(&origin));
+    assert_eq!(birth.first_on, None);
+    assert!(fresh.first_on.is_some());
     assert!(!fresh.continues(&origin));
     let moves = super::moves(&target, &namespace(), &before);
     assert_eq!(moves.len(), 1, "{moves:?}");
@@ -893,6 +954,7 @@ fn a_move_with_no_approved_version_to_carry_from_is_refused_before_anything_is_s
             (&namespace(), &moved, before),
             at(MADE),
             |_| BirthNonce::from_bytes([7; 16]),
+            |_, _| Some(MachineId::parse("1".repeat(32)).unwrap()),
         );
         assert!(
             matches!(refused, Err(BirthError::Unmoved { ref path, .. }) if path == "/srv/previews"),
@@ -1072,18 +1134,58 @@ mod session_parent {
         Signed::in_session(&version, &browser, grant.answered(assertion)).unwrap()
     }
 
+    fn roster() -> (
+        crate::authority::Member,
+        Signer,
+        crate::authority::ReceiptTrust,
+    ) {
+        let key = Signer::from_seed(&[1; 32]);
+        let issuer = crate::authority::Member {
+            id: crate::MachineId::parse("1".repeat(32)).unwrap(),
+            public_key: crate::WireGuardPublicKey([1; 32]),
+            waypost_key: crate::WaypostPublicKey(*key.public().as_bytes()),
+            subnet: crate::MachineSubnet::parse("10.210.1.0/24").unwrap(),
+        };
+        let trust = crate::authority::ReceiptTrust {
+            installation: crate::authority::Installation {
+                root: issuer.id,
+                network: "10.210.0.0/16".parse().unwrap(),
+                cluster: cluster(),
+            },
+            issuers: vec![issuer.clone()],
+        };
+        (issuer, key, trust)
+    }
+
+    /// `statement` carrying a Server's admission receipt made at `admitted`.
+    fn admitted(statement: &Signed<ServiceVersion>, admitted: u64) -> Signed<ServiceVersion> {
+        let (issuer, key, trust) = roster();
+        let mut carried = statement.clone();
+        carried.admission = crate::authority::receipt::issue(
+            crate::authority::Receipted::Admission {
+                witness: crate::authority::SessionWitness::of(statement).unwrap(),
+                version: crate::authority::VersionBodyDigest::of_body(&statement.body),
+            },
+            trust.installation,
+            &issuer,
+            &key,
+            at(admitted),
+        )
+        .map(Box::new);
+        carried
+    }
+
     fn verified(
         passkey: &Authenticator,
         statement: &Signed<ServiceVersion>,
         spec: &RequestedServiceSpec,
-        admitted: Option<u64>,
     ) -> bool {
         Approved::verify(
             statement,
             spec.clone(),
             (&trusting(passkey), cluster()),
             (&namespace(), &spec.name),
-            admitted.map(at),
+            Some(&roster().2),
         )
         .is_some()
     }
@@ -1096,9 +1198,8 @@ mod session_parent {
         let parent = in_session(&passkey, &spec, ISSUED + MINUTE);
         assert!(verified(
             &passkey,
-            &parent,
-            &spec,
-            Some(ISSUED + 2 * MINUTE)
+            &admitted(&parent, ISSUED + 2 * MINUTE),
+            &spec
         ));
     }
 
@@ -1107,7 +1208,18 @@ mod session_parent {
         let passkey = Authenticator::es256(4);
         let spec = files(None);
         let parent = in_session(&passkey, &spec, ISSUED + MINUTE);
-        assert!(!verified(&passkey, &parent, &spec, None));
+        assert!(!verified(&passkey, &parent, &spec));
+        assert!(
+            Approved::verify(
+                &admitted(&parent, ISSUED + 2 * MINUTE),
+                spec.clone(),
+                (&trusting(&passkey), cluster()),
+                (&namespace(), &spec.name),
+                None,
+            )
+            .is_none(),
+            "a receipt with no trusted roster proves nothing"
+        );
     }
 
     #[test]
@@ -1117,17 +1229,19 @@ mod session_parent {
         let parent = in_session(&passkey, &spec, ISSUED + MINUTE);
         assert!(!verified(
             &passkey,
-            &parent,
-            &spec,
-            Some(ISSUED + 16 * MINUTE)
+            &admitted(&parent, ISSUED + 16 * MINUTE),
+            &spec
         ));
         let late = in_session(&passkey, &spec, ISSUED + 16 * MINUTE);
-        assert!(!verified(&passkey, &late, &spec, Some(ISSUED + 2 * MINUTE)));
+        assert!(!verified(
+            &passkey,
+            &admitted(&late, ISSUED + 2 * MINUTE),
+            &spec
+        ));
         assert!(!verified(
             &Authenticator::es256(5),
-            &parent,
-            &spec,
-            Some(ISSUED + 2 * MINUTE)
+            &admitted(&parent, ISSUED + 2 * MINUTE),
+            &spec
         ));
     }
 }

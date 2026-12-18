@@ -59,6 +59,29 @@ With a token or device sign-in, it still suggests `ployz link`. When signed out,
 `ployz login` only when it has no Server route. A selected context, `PLOYZ_CONTEXT`, or `--connect`
 still provides a Server route without Cloud sign-in.
 
+The CLI connects to each server it needs. With `--connect ssh://USER@HOST` or a local socket,
+you can see the other servers in `ployz server ls`, but you can run commands only on the server
+you connected to. To act on several servers, use a context with a connection for each server
+or sign in and use the connections from Ployz Cloud.
+
+Without Ployz Cloud, list each server's SSH connection in `~/.config/ployz/config.yaml` (mode `0600`
+in a `0700` directory) and select it with `ployz ctx use`:
+
+```yaml
+current_context: prod
+contexts:
+  prod:
+    connections:
+      - ssh: root@web-1.example.com
+      - ssh: root@web-2.example.com
+        ssh_key_file: ~/.ssh/id_ed25519
+```
+
+If two servers have the same name, use the ID from `ployz server ls --json`. When a command returns
+partial results, check the named servers before retrying. If the CLI had no connection for a
+server, it sent no request there. If a connection closed before the reply, the change may
+already have taken effect.
+
 Signed out, without `--connect` or `--context`, and with a config file that sets no current
 context, commands reach no server, so it shows
 `servers = (none: no current context)` and `next: ployz ctx use '<CONTEXT>'`. With no contexts in the
@@ -407,7 +430,8 @@ CI or when a coding agent runs it, it returns the link at once and exits 4, and 
 `proposal_id`. A denied deploy, or one nobody approved in time, exits 4. When you have no passkey to approve it with,
 `deploy` doesn't wait, even with `--approve link`: it exits 4 at once, keeps the link for someone
 who has one, and names `ployz device approve --this-device --connect ssh://root@HOST`, which
-approves this computer on every server through the one you connect to. See [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
+approves this computer on that server. Run it for each server that needs to trust the device.
+See [Deploy with no key](../deploy/deployments.md#deploy-with-no-key).
 
 ### Wait for a person's yes
 

@@ -33,7 +33,7 @@ async fn an_empty_owned_scope_turns_the_role_off_and_touches_nothing() {
             },
         ));
     let inspected = service.inspect_calls.clone();
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = timeout(
         Duration::from_secs(5),
         unix_session::connect(&session.directory, description.machine_id.as_str()),
@@ -125,7 +125,7 @@ async fn a_services_scope_leaves_an_unlisted_service_in_place() {
                 },
             )
         }));
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = timeout(
         Duration::from_secs(5),
         unix_session::connect(&session.directory, description.machine_id.as_str()),

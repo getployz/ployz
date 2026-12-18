@@ -24,14 +24,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Error, LocalMachine};
 
-mod confirm;
 mod hand;
 mod held_back;
+mod retire;
 use crate::docker::{
-    ContainerRuntime,
+    ContainerRuntime, Lifecycle,
     baton_gate::{BatonEvent, Governed, named_volumes, naming},
 };
-use held_back::PEER_ASK;
 
 static RECORDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -109,9 +108,16 @@ impl LocalMachine {
         {
             return Ok(());
         }
-        let cleared = self.passed_over_gate(containers, &governed).await?;
+        let membership = self.inventory_record()?;
+        let (checked, cleared) = self.passed_over_gate(containers, &governed).await?;
         let _records = RECORDS.lock().await;
         let batons = lifecycle.batons().await?;
+        self.check_inventory_record(&membership)?;
+        if naming(&batons, &governed.origins()) != checked.as_ref() {
+            return Err(Error::Unavailable(
+                "the Baton changed during start admission",
+            ));
+        }
         let run = run.cloned().unwrap_or_else(person_run);
         let (birth, mut record) = match naming(&batons, &governed.origins()) {
             Some(KeptBaton { birth, record }) => {
@@ -229,22 +235,76 @@ impl LocalMachine {
         &self,
         containers: &ContainerRuntime,
         governed: &Governed,
-    ) -> Result<Vec<PassedOverMark<MachineIds>>, Error> {
+    ) -> Result<(Option<KeptBaton>, Vec<PassedOverMark<MachineIds>>), Error> {
         let lifecycle = containers.lifecycle();
         let named = {
             let _records = RECORDS.lock().await;
             naming(&lifecycle.batons().await?, &governed.origins()).cloned()
         };
-        let Some(KeptBaton { birth, record }) = named else {
-            return Ok(Vec::new());
+        let Some(KeptBaton { birth, record }) = named.as_ref() else {
+            if governed.may_begin {
+                let membership = self.inventory_record()?;
+                if lifecycle
+                    .admitted_by(&governed.container)
+                    .await?
+                    .is_none_or(|by| by.admission() != ployz_core::Admission::Signed)
+                {
+                    return Err(Error::Unavailable("Baton genesis requires signed creation"));
+                }
+                let spec = lifecycle
+                    .kept_spec(&governed.container)
+                    .await?
+                    .ok_or(Error::Unavailable("missing spec for Baton genesis"))?;
+                for (origin, name) in &governed.volumes {
+                    let volume = spec
+                        .volume_graph()
+                        .mounted_provisioned_volumes()
+                        .find(|volume| {
+                            volume.source.docker_volume_name() == Some(name)
+                                && !spec.container.shared_writes.contains(&volume.reference)
+                        })
+                        .ok_or(Error::Unavailable(
+                            "missing exclusive mount for Baton genesis",
+                        ))?;
+                    let birth = volume
+                        .source
+                        .birth()
+                        .ok_or(Error::Unavailable("missing Volume birth for Baton genesis"))?;
+                    if VolumeOrigin::of(birth).ok().as_ref() != Some(origin)
+                        || !matches!(self.local_copy(name).await?, Some(ployz_core::VolumeCopy::Root {
+                            origin: Some(held), readonly: false, ..
+                        }) if held == *origin)
+                    {
+                        return Err(Error::Unavailable(
+                            "cannot prove a first writer for this Volume",
+                        ));
+                    }
+                    if !ployz_decide::volume_admit::first_writer(
+                        ployz_decide::volume_admit::FirstWriter::of(birth),
+                        membership.id(),
+                        ployz_decide::volume_admit::InitialRoot::Matching,
+                        lifecycle.forgot_here(volume).await?,
+                    ) {
+                        return Err(Error::Unavailable(
+                            "this Server is not the Volume's first writer",
+                        ));
+                    }
+                    if !self.peer_copies(name).await?.is_empty() {
+                        return Err(Error::Unavailable(
+                            "cannot prove a first writer for this Volume",
+                        ));
+                    }
+                }
+            }
+            return Ok((None, Vec::new()));
         };
         let service = &governed.service;
         let mut cleared = Vec::new();
-        for mark in lifecycle.passed_over(&birth).await? {
-            if !mark_holds(Some(&mark), Some(&record)) {
+        for mark in lifecycle.passed_over(birth).await? {
+            if !mark_holds(Some(&mark), Some(record)) {
                 continue;
             }
-            match self.mark_verdict(lifecycle, &birth, &record, mark).await? {
+            match self.mark_verdict(lifecycle, birth, record, mark).await? {
                 MarkVerdict::Clear(mark) => cleared.push(mark),
                 MarkVerdict::Refuse(why) => return Err(refused(why.refusal(service))),
             }
@@ -252,7 +312,14 @@ impl LocalMachine {
         if !cleared.is_empty() {
             tracing::info!(%service, ?birth, "the failovers that went past this Server no longer list it; it starts again");
         }
-        Ok(cleared)
+        if record.held().is_some()
+            && !matches!(self.peers_marking(birth, record).await, PeersSay::NotListed)
+        {
+            return Err(Error::Unavailable(
+                "could not rule out a newer Baton holder",
+            ));
+        }
+        Ok((named, cleared))
     }
 
     async fn mark_verdict(
@@ -270,7 +337,7 @@ impl LocalMachine {
             MarkAnswer::Moved(to) => to,
             MarkAnswer::Unknown => {
                 return Ok(MarkVerdict::Refuse(Why::Silent(
-                    self.name_of(mark.holder).await,
+                    self.name_of(mark.holder),
                     mark.holder,
                 )));
             }
@@ -292,17 +359,12 @@ impl LocalMachine {
         Ok(MarkVerdict::Refuse(Why::Moved))
     }
 
-    async fn name_of(&self, machine: MachineId) -> String {
-        if let Ok(replicated) = self.replicated()
-            && let Ok(Ok(machines)) = tokio::time::timeout(PEER_ASK, replicated.machines()).await
-            && let Some(found) = machines
-                .observations
-                .iter()
-                .find(|found| found.id == machine)
-        {
-            return found.name.to_string();
-        }
-        machine.to_string()
+    fn name_of(&self, machine: MachineId) -> String {
+        self.record()
+            .assignments()
+            .iter()
+            .find(|found| found.id == machine)
+            .map_or_else(|| machine.to_string(), |found| found.name.to_string())
     }
 
     pub(crate) async fn recheck_marks(&self, birth: &ServiceBirth) -> Result<usize, Error> {
@@ -391,7 +453,7 @@ impl LocalMachine {
             .await?;
         if arrived {
             return Err(refused(format!(
-                "{service} doesn't start on {name}: its data was copied to this Server outside a move. To start it from a mirror, run ployz volume failover.",
+                "{service} can't start on {name}. This Server has a copy of the data but no proof that the writer handed it over. Bring the writer back, then run ployz service move {service} --to <server> and deploy.",
                 service = governed.service.name
             )));
         }
@@ -709,6 +771,57 @@ impl LocalMachine {
         }
     }
 
+    /// Every root on this Server of `namespace` that holds one of `origins`, mounted by a
+    /// Container or not. A root a Mirror landed stays hidden from Docker until a Create
+    /// takes it up, so only the plugin names it. A root whose origin can't be read fails
+    /// the whole answer rather than reading as someone else's.
+    ///
+    /// # Errors
+    /// The error of a read that failed.
+    pub(super) async fn roots_of(
+        &self,
+        governed: &[Governed],
+        namespace: &ployz_core::Namespace,
+        origins: &[VolumeOrigin],
+    ) -> Result<Vec<(VolumeOrigin, ployz_core::DockerVolumeName)>, Error> {
+        let mut roots: Vec<(VolumeOrigin, ployz_core::DockerVolumeName)> = Vec::new();
+        for root in governed.iter().flat_map(|governed| &governed.volumes) {
+            if origins.contains(&root.0) && !roots.contains(root) {
+                roots.push(root.clone());
+            }
+        }
+        let capacity: ployz_core::StorageCapacity = self
+            .plugin
+            .call(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
+            .await?;
+        let prefix = format!("{namespace}_");
+        for name in capacity.volumes.into_keys() {
+            if !name.as_str().starts_with(&prefix) || roots.iter().any(|(_, known)| *known == name)
+            {
+                continue;
+            }
+            let view: ployz_core::VolumeCopyView = self
+                .plugin
+                .call(
+                    crate::volume_copy::VOLUME_INSPECT_ROUTE,
+                    &ployz_core::InspectVolumeCopyRequest {
+                        name: name.clone(),
+                        prove: false,
+                    },
+                )
+                .await?;
+            if let Some(ployz_core::VolumeCopy::Root {
+                origin: Some(origin),
+                ..
+            }) = view.copy
+                && origins.contains(&origin)
+            {
+                roots.push((origin, name));
+            }
+        }
+        Ok(roots)
+    }
+
     /// After a delete of the Volume born as `origin`, the Baton record here that holds it
     /// passes to nobody: a Retire. Docker refused the delete while any Container used it.
     pub(super) async fn retire_deleted(&self, origin: VolumeOrigin) {
@@ -826,6 +939,44 @@ impl LocalMachine {
                 "{name} is the writer here, and a stateful Service's data changes Server only with ployz service move SERVICE --to SERVER. Nothing changed."
             ))),
             None => Ok(()),
+        }
+    }
+
+    /// Holds the Baton records still for a Writer want's promote of `name` from `copy`. A
+    /// pass or a Retire left that copy read-only when a record here names it and doesn't
+    /// hold it, and only a take of the Baton makes it writable again.
+    ///
+    /// # Errors
+    /// A `SetVolumeCopy` refusal `NoTransition` carrying `copy` when a record here names
+    /// the copy and isn't Held, and the error of the read.
+    pub(super) async fn baton_promote_turn(
+        &self,
+        name: &ployz_core::DockerVolumeName,
+        copy: &Option<ployz_core::VolumeCopy>,
+    ) -> Result<tokio::sync::MutexGuard<'static, ()>, Error> {
+        let origin = match copy {
+            Some(
+                ployz_core::VolumeCopy::Root { origin, .. }
+                | ployz_core::VolumeCopy::Slot { origin, .. },
+            ) => *origin,
+            None => None,
+        }
+        .unwrap_or_else(|| VolumeOrigin::legacy(name));
+        let records = RECORDS.lock().await;
+        let batons = self.docker()?.lifecycle().batons().await?;
+        match naming(&batons, &[origin]) {
+            Some(kept) if kept.record.held().is_none() => Err(Error::StoragePreparation(
+                ployz_core::SetVolumeCopyRefused {
+                    reason: ployz_core::CopyRefusal::NoTransition,
+                    copy: copy.clone(),
+                    floor: None,
+                    holder: None,
+                }
+                .rpc_error(format!(
+                    "{name} stays read-only: this Server handed its data on with its Service, so only a deploy that moves the Service back here makes it writable. Nothing changed."
+                )),
+            )),
+            Some(_) | None => Ok(records),
         }
     }
 
@@ -1096,9 +1247,10 @@ impl LocalMachine {
         let kept = {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
-            if batons.iter().any(|kept| names(kept, new)) {
+            if let Some(current) = batons.iter().find(|kept| names(kept, new)) {
+                let keeps = !Self::restart_blocked(lifecycle, current).await;
                 Self::judged(observation, new).await;
-                return Ok(Some(true));
+                return Ok(Some(keeps));
             }
             batons.into_iter().find(|kept| names(kept, &old))
         };
@@ -1109,7 +1261,8 @@ impl LocalMachine {
         let mut keeps = ployz_decide::baton::keeps_restored(&record, &old, &governed.origins())
             && !Self::held_back(&birth, &record)
             && match self.peers_marking(&birth, &record).await {
-                PeersSay::NotListed | PeersSay::NoAnswer => true,
+                PeersSay::NotListed => true,
+                PeersSay::NoAnswer => false,
                 PeersSay::Skipped(_) => {
                     Self::hold_back(&birth, &record);
                     false
@@ -1119,7 +1272,7 @@ impl LocalMachine {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
             match batons.iter().find(|kept| kept.birth == birth) {
-                _ if Self::held_back(&birth, &record) => keeps = false,
+                Some(now) if Self::restart_blocked(lifecycle, now).await => keeps = false,
                 Some(now) if now.record == record => {
                     match ployz_decide::baton::restored(&now.record, &old, new) {
                         Some(renamed) => lifecycle.keep_baton(&birth, &renamed).await?,
@@ -1153,8 +1306,14 @@ impl LocalMachine {
             let Some(governed) = lifecycle.governed(&id).await? else {
                 return Ok(Restart::Skipped);
             };
-            if !self.names_service_container(containers, &governed).await? {
-                return Ok(Restart::Skipped);
+            {
+                let _records = RECORDS.lock().await;
+                if Self::restart_candidate(lifecycle, &governed)
+                    .await?
+                    .is_none()
+                {
+                    return Ok(Restart::Skipped);
+                }
             }
             let count = {
                 let mut restarts = restarts
@@ -1267,16 +1426,35 @@ impl LocalMachine {
         }
     }
 
-    async fn names_service_container(
-        &self,
-        containers: &ContainerRuntime,
+    async fn restart_blocked(lifecycle: &Lifecycle, kept: &KeptBaton) -> bool {
+        let KeptBaton { birth, record } = kept;
+        let marks = match lifecycle.passed_over(birth).await {
+            Ok(marks) => marks,
+            Err(error) => {
+                tracing::warn!(?birth, error = %inline(&error), "couldn't check whether this Server was passed over");
+                return true;
+            }
+        };
+        Self::held_back(birth, record)
+            || marks
+                .iter()
+                .any(|mark| mark_holds(Some(mark), Some(record)))
+    }
+
+    async fn restart_candidate(
+        lifecycle: &Lifecycle,
         governed: &Governed,
-    ) -> Result<bool, Error> {
-        let _records = RECORDS.lock().await;
-        let batons = containers.lifecycle().batons().await?;
-        Ok(naming(&batons, &governed.origins())
-            .and_then(|kept| kept.record.held())
-            .is_some_and(|held| held.service_container() == Some(&governed.container)))
+    ) -> Result<Option<KeptBaton>, Error> {
+        let batons = lifecycle.batons().await?;
+        let Some(kept) = naming(&batons, &governed.origins()) else {
+            return Ok(None);
+        };
+        if kept.record.held().and_then(Held::service_container) != Some(&governed.container)
+            || Self::restart_blocked(lifecycle, kept).await
+        {
+            return Ok(None);
+        }
+        Ok(Some(kept.clone()))
     }
 
     async fn peers_marking(
@@ -1308,17 +1486,17 @@ impl LocalMachine {
         let named = {
             let lifecycle = self.docker()?.lifecycle();
             let _records = RECORDS.lock().await;
-            let batons = lifecycle.batons().await?;
-            naming(&batons, &governed.origins()).cloned()
+            Self::restart_candidate(lifecycle, governed).await?
         };
         let Some(KeptBaton { birth, record }) = named else {
             return Ok(Restart::Skipped);
         };
+        let membership = self.inventory_record()?;
         if !gate
             .clear_to_restart(&birth, &record, || self.peers_marking(&birth, &record))
             .await
         {
-            tracing::warn!(container = %governed.container, ?birth, "kept a Service Container stopped: a newer branch went past this Server");
+            tracing::warn!(container = %governed.container, ?birth, "could not clear a Service Container to restart");
             return Ok(Restart::Skipped);
         }
         let governed = governed.clone();
@@ -1331,18 +1509,7 @@ impl LocalMachine {
             let Some(now) = lifecycle.governed(&governed.container).await? else {
                 return Ok(Restart::Skipped);
             };
-            if now.running || !local.names_service_container(containers, &now).await? {
-                return Ok(Restart::Skipped);
-            }
-            let held = {
-                let _records = RECORDS.lock().await;
-                let batons = lifecycle.batons().await?;
-                naming(&batons, &now.origins()).cloned()
-            };
-            let Some(KeptBaton { record, birth }) = held else {
-                return Ok(Restart::Skipped);
-            };
-            if Self::held_back(&birth, &record) {
+            if now.running {
                 return Ok(Restart::Skipped);
             }
             let beside = lifecycle
@@ -1351,6 +1518,14 @@ impl LocalMachine {
                 .into_iter()
                 .next()
                 .map(|(id, _)| id);
+            let _records = RECORDS.lock().await;
+            let Some(current) = Self::restart_candidate(lifecycle, &now).await? else {
+                return Ok(Restart::Skipped);
+            };
+            local.check_inventory_record(&membership)?;
+            if current.birth != birth || current.record != record {
+                return Ok(Restart::Skipped);
+            }
             let start = Start {
                 by: Starter::Supervisor,
                 service: now.service.clone(),

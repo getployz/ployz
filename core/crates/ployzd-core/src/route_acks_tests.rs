@@ -1,41 +1,42 @@
-use std::{io, sync::Arc, time::Duration};
+use ployz_core::{MachineId, MachineObservation, MembershipObservation};
 
-use ployz_core::MachineId;
-use tokio::net::UnixListener;
+use super::required_ackers;
+use crate::{machine::test_support::ApprovingCluster, owners::ViewedMachines};
 
-use super::load_down;
-use crate::corrosion::{
-    AdminClient, Error as CorrosionError, MachineView, ReplicatedObservations, ViewedMachines,
-};
+#[test]
+fn an_unknown_or_disabled_proxy_must_answer_for_itself() {
+    let mut machine = ApprovingCluster::new(1).admitting;
+    machine.accepts_ingress = false;
+    let missing = MachineId::random();
+    let membership = required_ackers(&ViewedMachines::new(vec![machine.clone()], vec![missing]));
 
-#[tokio::test(start_paused = true)]
-async fn membership_sample_times_out() {
-    let root = std::env::temp_dir().join(format!("ployzd-membership-{}", MachineId::random()));
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("admin.sock");
-    let listener = UnixListener::bind(&path).unwrap();
-    let admin_server = tokio::spawn(async move {
-        let (_stream, _) = listener.accept().await.unwrap();
-        std::future::pending::<()>().await;
-    });
-    let machines = MachineView::fixed(Some(Arc::new(ViewedMachines::new(
-        ReplicatedObservations {
-            observations: Vec::new(),
-            incomplete_ids: Vec::new(),
-        },
-    ))));
-
-    let started = tokio::time::Instant::now();
-    let error = load_down(&machines, &AdminClient::new(path), &MachineId::random())
-        .await
-        .unwrap_err();
-
-    assert!(matches!(error, CorrosionError::Io(error) if error.kind() == io::ErrorKind::TimedOut));
+    assert!(!membership.ackers.complete());
     assert_eq!(
-        started.elapsed(),
-        Duration::from_secs(1),
-        "a route decision waits the production bound on a sample, then fails open"
+        membership.ackers.unacked(|id| *id == machine.id),
+        vec![missing.as_str().to_owned()]
     );
-    admin_server.abort();
-    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(
+        membership.ackers.unacked(|id| *id == missing),
+        vec![machine.name.to_string()]
+    );
+}
+
+#[test]
+fn empty_or_disputed_membership_cannot_authorize_cleanup() {
+    let mut view = ViewedMachines::new(Vec::new(), Vec::new());
+    let absent = required_ackers(&view);
+    assert!(!absent.ackers.complete());
+    assert!(!absent.ackers.unacked(|_| true).is_empty());
+
+    let machine = ApprovingCluster::new(1).admitting;
+    view = ViewedMachines::new(vec![machine.clone()], Vec::new());
+    assert!(required_ackers(&view).ackers.complete());
+    view.conflicts.push(MachineObservation::new(
+        machine,
+        MembershipObservation::Unknown,
+    ));
+    let disputed = required_ackers(&view);
+    assert!(!disputed.ackers.complete());
+    assert!(disputed.proxies().is_empty());
+    assert!(!disputed.ackers.unacked(|_| true).is_empty());
 }

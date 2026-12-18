@@ -128,7 +128,7 @@ impl Scope {
         VolumeStorage::slot(&self.datasets, &self.pool, &self.name)
     }
 
-    fn fs(&self) -> Option<&Dataset> {
+    pub(super) fn fs(&self) -> Option<&Dataset> {
         VolumeStorage::slot_fs(&self.datasets, &self.pool, &self.name)
     }
 }
@@ -319,6 +319,20 @@ impl VolumeStorage {
             self.z(&["snapshot", &format!("{root_name}@{}", request.target)])
                 .await?;
         }
+        let cut_at = self
+            .snapshots(&root_name)
+            .await?
+            .into_iter()
+            .find(|snapshot| snapshot.name == request.target)
+            .ok_or_else(|| {
+                RpcError::internal(format!(
+                    "{root_name}@{} is missing after its snapshot",
+                    request.target
+                ))
+            })?;
+        self.marks(&root_name).bind_cut(cut_at.guid).await?;
+        // A root carries no handoff: the one it had ended when it became the writer.
+        self.marks(&root_name).drop_local(Mark::Handed).await?;
         crate::faults::kill_inside(
             Point::Copy(CopyTransition::WriterToMirror),
             Some(Identity {
@@ -532,6 +546,13 @@ impl VolumeStorage {
                     .await);
             }
         }
+        let Some(newest) = newest else {
+            return Err(RpcError::internal(format!(
+                "{fs_name} has no snapshot after its check"
+            )));
+        };
+        self.admit_promote_slot(&scope, &request.name, (&parent, &fs_name), &newest)
+            .await?;
         let departed_here = self.departed_here(&fs_name).await?;
         marks
             .promote_slot(request.epoch, request.image.as_ref(), departed_here)
@@ -584,6 +605,9 @@ impl VolumeStorage {
         }
         if readonly {
             self.z(&["set", "readonly=off", root]).await?;
+        }
+        for mark in [Mark::Handed, Mark::Frozen] {
+            marks.drop_local(mark).await?;
         }
         self.marks(root).clear_cut().await?;
         Ok(())
@@ -774,11 +798,10 @@ impl VolumeStorage {
         let spawned = self
             .receives
             .spawn(&scope.held, name, &request.target, |stop| async move {
-                let result = match storage
-                    .pull_stream(from, stream, (&parent, &fs, &pulled), bound, r#gen, &stop)
-                    .await
-                {
-                    Ok(()) => match storage.mark_pulled(&parent, &fs).await {
+                let pull =
+                    storage.pull_stream(from, stream, (&parent, &fs, &pulled), bound, r#gen, &stop);
+                let result = match stop.watch_source((storage.disconnected)(from), pull).await {
+                    Ok(()) => match storage.mark_pulled(&parent, &fs, from).await {
                         Ok(()) => storage
                             .complete(&parent, &fs)
                             .await
@@ -855,6 +878,7 @@ impl VolumeStorage {
         self.admit_origin(parent, fs, &opened)
             .await
             .map_err(|failure| failure.to_string())?;
+        stop.check()?;
         if resumed {
             self.zfs(&["receive", "-A", fs])
                 .await
@@ -862,6 +886,7 @@ impl VolumeStorage {
         }
         // The old copy moves to the Trash; an interrupted first receive goes outright.
         if self.exists(fs).await.map_err(|error| error.to_string())? {
+            stop.check()?;
             self.discard_copy(parent, fs, name, Some(stop))
                 .await
                 .map_err(|error| error.to_string())?;
@@ -889,9 +914,16 @@ impl VolumeStorage {
                 target: request.target.clone(),
             },
         };
-        match self.sends_as(request.from, &stream, guid).await {
+        let proof = tokio::select! {
+            biased;
+            reason = (self.disconnected)(request.from) => Err(ReceiveFailure::Failed(format!(
+                "the request to {} was stopped ({reason})", request.from.0
+            ))),
+            proof = self.sends_as(request.from, &stream, guid) => proof,
+        };
+        match proof {
             Ok(Proof::Sent) => {
-                self.mark_pulled(parent, fs)
+                self.mark_pulled(parent, fs, request.from)
                     .await
                     .map_err(RpcError::internal)?;
                 Ok(None)
@@ -914,13 +946,18 @@ impl VolumeStorage {
     /// writer has since built on, so each goes first: a crash between leaves a slot with
     /// neither, which the departure keeps. The role goes last, so an old copy a refused
     /// pull leaves stays an old copy.
-    async fn mark_pulled(&self, parent: &str, fs: &str) -> Result<(), String> {
+    async fn mark_pulled(
+        &self,
+        parent: &str,
+        fs: &str,
+        from: ployz_core::ManagementAddress,
+    ) -> Result<(), String> {
         let failed = |error: super::PluginError| error.to_string();
         let Some(newest) = self.newest_guid(fs).await.map_err(failed)? else {
             return Ok(());
         };
         self.marks(fs)
-            .apply(&Marks::received(newest))
+            .apply(&Marks::received(newest, from))
             .await
             .map_err(failed)?;
         if self.marks(parent).role().await.map_err(failed)? != SlotRole::Mirror {
@@ -967,6 +1004,20 @@ impl VolumeStorage {
 
     /// The writer's bound for the Volume, from its send port.
     pub(super) async fn fetch_bound(
+        &self,
+        name: &WireName,
+        from: ployz_core::ManagementAddress,
+    ) -> Result<u64, RpcError> {
+        tokio::select! {
+            biased;
+            reason = (self.disconnected)(from) => Err(RpcError::unavailable(format!(
+                "the request to {} was stopped ({reason})", from.0
+            ))),
+            bound = self.request_bound(name, from) => bound,
+        }
+    }
+
+    async fn request_bound(
         &self,
         name: &WireName,
         from: ployz_core::ManagementAddress,

@@ -226,6 +226,31 @@ impl Stop {
         self.heeded.store(true, Ordering::Relaxed);
     }
 
+    /// Signal the receive and let it reap its child and finish any local writes.
+    pub(super) async fn watch_source(
+        &self,
+        disconnected: crate::volume_send::Removal,
+        pull: impl Future<Output = Result<(), String>>,
+    ) -> Result<(), String> {
+        tokio::pin!(pull);
+        tokio::select! {
+            biased;
+            _ = disconnected => {
+                self.token.cancel();
+                pull.await
+            }
+            result = &mut pull => result,
+        }
+    }
+
+    pub(super) fn check(&self) -> Result<(), String> {
+        if self.token.is_cancelled() {
+            self.heeded.store(true, Ordering::Relaxed);
+            return Err("the pull was stopped".into());
+        }
+        Ok(())
+    }
+
     fn heeded(&self) -> bool {
         self.heeded.load(Ordering::Relaxed)
     }
@@ -742,6 +767,7 @@ impl VolumeStorage {
         identity: Identity<'_>,
         stop: &Stop,
     ) -> Result<(), ReceiveFailure> {
+        stop.check().map_err(ReceiveFailure::Failed)?;
         let mut child = self
             .spawn_receive(fs, bound, Stdio::piped(), stop)
             .map_err(|error| {

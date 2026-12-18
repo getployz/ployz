@@ -118,11 +118,13 @@ impl BuildFixture {
         clippy::result_large_err,
         reason = "tonic::Status is the RPC error type"
     )]
+    /// Answer a Build stream as `machine_id`, the Machine whose socket it arrived on.
     pub fn stream(
         self: Arc<Self>,
+        machine_id: MachineId,
         request: Request<tonic::Streaming<OpaquePayload>>,
     ) -> Result<Response<ReceiverStream<Result<OpaquePayload, Status>>>, Status> {
-        self.serve(request)
+        self.serve(machine_id, request)
     }
 
     #[expect(
@@ -131,12 +133,10 @@ impl BuildFixture {
     )]
     fn serve(
         self: Arc<Self>,
+        machine_id: MachineId,
         request: Request<tonic::Streaming<OpaquePayload>>,
     ) -> Result<Response<ReceiverStream<Result<OpaquePayload, Status>>>, Status> {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let machine_id =
-            MachineId::parse(request.metadata().get("machine").unwrap().to_str().unwrap())
-                .map_err(|error| Status::invalid_argument(error.to_string()))?;
         let (sender, receiver) = mpsc::channel(2);
         tokio::spawn(async move {
             let mut request = request.into_inner();

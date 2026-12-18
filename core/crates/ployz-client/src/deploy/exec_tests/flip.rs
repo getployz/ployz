@@ -2205,7 +2205,7 @@ pub(super) fn left_running(copy: &ContainerId, machine: &str, reason: &str) -> S
 }
 
 #[test]
-fn an_old_copy_a_move_handed_on_that_cant_come_back_names_start_anyway() {
+fn an_old_copy_a_move_handed_on_that_cant_come_back_names_the_server_to_wait_for() {
     use super::super::report::{Left, Report};
     let (from, to) = (machine('1'), machine('2'));
     let names = BTreeMap::from([
@@ -2234,7 +2234,7 @@ fn an_old_copy_a_move_handed_on_that_cant_come_back_names_start_anyway() {
     };
 
     leave();
-    report.moved((from, api()), to, "db-data".to_owned());
+    report.moved((from, api()), to);
     leave();
 
     let mut warnings = Vec::new();
@@ -2255,7 +2255,7 @@ fn an_old_copy_a_move_handed_on_that_cant_come_back_names_start_anyway() {
                 &old,
                 "machine-1",
                 &format!(
-                    "the Deploy failed, and it could not go back In: {refused}. Deploy again once machine-2 answers, or start api on machine-1 by running ployz volume start-anyway db-data --on machine-1 in this deploy's Project and Environment"
+                    "the Deploy failed, and it could not go back In: {refused}. Deploy again once machine-2 answers"
                 ),
             ),
         ]
@@ -3882,6 +3882,50 @@ async fn a_deploy_names_the_server_where_it_could_not_bring_back_what_a_stopped_
     client.assert_done();
 }
 
+/// A Server that answers but refuses to hand a moved copy's data back is named with its
+/// refusal, not as a Server that did not answer, so a retry shows why it stopped.
+#[tokio::test]
+async fn a_deploy_gives_the_refusal_that_kept_a_moved_copys_data_away() {
+    let dead = DeploymentLogId::parse("dead-run").unwrap();
+    let client = stopped_partway(&dead, Vec::new());
+    let born = provisioned_spec_born(Some(ployz_core::VolumeBirth {
+        namespace: test_namespace(),
+        name: "data".into(),
+        made_at: ployz_core::authority::Timestamp::now(),
+        nonce: ployz_core::BirthNonce::from_bytes([1; 16]),
+        adopts: None,
+        first_on: Some(machine('1')),
+        restored: false,
+    }));
+    let mut snapshot = client.snapshot();
+    for copy in &mut snapshot.containers {
+        copy.try_update(|parts| parts.resolved_spec.clone_from(&born))
+            .unwrap();
+    }
+    let mut requested = spec(None, None, None);
+    requested.container.image = "alpine:new".into();
+    let intent = crate::deploy::DeployIntent::apply_one(
+        test_namespace(),
+        serde_json::from_value(serde_json::to_value(&requested).unwrap()).unwrap(),
+        crate::deploy::PlanOptions::default(),
+    );
+    let plan = crate::deploy::plan_deploy(&intent, &snapshot).unwrap();
+
+    let outcome = super::super::execute_operation_sequence(
+        &plan,
+        &run_id(),
+        &client,
+        &CancellationToken::new(),
+        None,
+    )
+    .await;
+
+    let stopped = stopped_with(&outcome);
+    assert!(!stopped.contains("did not answer"), "{stopped}");
+    assert!(stopped.contains("no Baton in this script"), "{stopped}");
+    client.assert_done();
+}
+
 #[tokio::test]
 async fn removing_a_service_first_brings_back_what_its_stopped_deploy_left() {
     let dead = DeploymentLogId::parse("dead-run").unwrap();
@@ -4507,7 +4551,7 @@ async fn a_cut_off_owner_leaves_only_its_own_old_copy_of_the_group_running() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_copy_whose_proxy_went_down_before_the_unlisting_is_left_as_maybe_serving() {
+async fn a_proxy_that_went_down_mid_replacement_still_has_to_confirm() {
     let (first, second) = (machine('1'), machine('2'));
     let (one, two) = (container('a'), container('b'));
     let (new_one, new_two) = (container('c'), container('d'));
@@ -4522,32 +4566,34 @@ async fn a_copy_whose_proxy_went_down_before_the_unlisting_is_left_as_maybe_serv
             created(Call::Run(second, ContainerKind::ServiceContainer), &new_two),
             observed(Call::Inspect(first, one), running()),
             observed(Call::Inspect(second, two), running()),
-            Step(
-                Call::Remove(first, one),
-                Reply::Error(RpcError::unanswered_target(
-                    RpcErrorCode::Internal,
-                    "target Machine RPC timed out".into(),
-                )),
-            ),
-            ok(Call::Remove(second, two)),
         ])
     }
     .with_copy(&first, &one, CopyRotation::In)
     .with_copy(&second, &two, CopyRotation::In);
 
-    let (outcome, warnings) =
+    let (outcome, _) =
         execute_reported(&plan, &[first, second], &client, &CancellationToken::new()).await;
 
+    let DeployOutcome::Failed {
+        failed, unexecuted, ..
+    } = &outcome
+    else {
+        panic!("{outcome:?}");
+    };
     assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
+        format!("{failed:?}").contains("proxy on machine-1 did not confirm"),
+        "{failed:?}"
     );
+    assert_eq!(unexecuted.len(), 1, "{unexecuted:?}");
     assert_eq!(
-        warnings,
+        client.moves(),
         [
-            left_running(&one, "machine-1", "machine-1 did not answer"),
-            mixed_after_return("machine-1"),
-        ]
+            Move::To(new_one, CopyRotation::In),
+            Move::To(new_two, CopyRotation::In),
+            Move::To(one, CopyRotation::Out),
+            Move::To(two, CopyRotation::Out),
+        ],
+        "no old copy goes while machine-1's proxy has not confirmed"
     );
     client.assert_done();
 }
@@ -6215,8 +6261,8 @@ fn a_proxy_that_may_still_route_a_copy_keeps_the_proxy_wait() {
 }
 
 #[test]
-fn a_down_proxy_does_not_keep_the_proxy_wait() {
-    let (machine, down, copy) = (machine('1'), machine('2'), container('a'));
+fn a_listed_proxy_that_did_not_answer_keeps_the_proxy_wait() {
+    let (machine, silent, copy) = (machine('1'), machine('2'), container('a'));
     let planned = cleanup::PlannedCopies {
         planned_in: BTreeSet::from([copy]),
         retiring: BTreeSet::new(),
@@ -6228,18 +6274,16 @@ fn a_down_proxy_does_not_keep_the_proxy_wait() {
                 machine,
                 Some(BTreeMap::from([(copy, ployz_core::Routed::In)])),
             ),
-            (down, None),
+            (silent, None),
         ]),
         complete: true,
-        down: BTreeSet::from([down]),
         token: None,
     };
 
-    assert!(cleanup::fenced_retry_has_nothing_stale(
-        &read,
-        &planned,
-        &BTreeSet::new()
-    ));
+    assert!(
+        !cleanup::fenced_retry_has_nothing_stale(&read, &planned, &BTreeSet::new()),
+        "a listed proxy acknowledges for itself, Down or not"
+    );
 }
 
 #[tokio::test(start_paused = true)]

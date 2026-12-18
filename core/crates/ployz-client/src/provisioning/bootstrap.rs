@@ -263,10 +263,7 @@ impl Installer {
     pub(super) async fn for_this_host(installed: &Path) -> Result<Self, ProvisionError> {
         let mut command = Command::new(installed);
         command.arg("version");
-        if verify_command_version("check installed daemon", command, VERSION_TIMEOUT)
-            .await
-            .is_ok()
-        {
+        if installed_is_current(command, VERSION_TIMEOUT).await? {
             return Ok(Self::Installed(installed.to_owned()));
         }
         Ok(Self::Downloaded(
@@ -351,11 +348,35 @@ impl Bootstrap {
     }
 }
 
-pub(super) async fn verify_command_version(
+pub(super) async fn installed_is_current(
+    command: Command,
+    budget: Duration,
+) -> Result<bool, ProvisionError> {
+    let observed = match command_version("check installed daemon", command, budget).await {
+        Ok(observed) => observed,
+        // A missing executable is NotFound locally and exit 127 over SSH.
+        Err(ProvisionError::BootstrapIo { source, .. })
+            if source.kind() == io::ErrorKind::NotFound =>
+        {
+            return Ok(false);
+        }
+        Err(ProvisionError::BootstrapCommand { status, .. }) if status.code() == Some(127) => {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
+    let version = MachineVersion::parse(&observed)?;
+    if !version.on_current_line() {
+        return Err(ProvisionError::IncompatibleDaemon(version));
+    }
+    Ok(observed == env!("CARGO_PKG_VERSION"))
+}
+
+async fn command_version(
     stage: &'static str,
     command: Command,
     budget: Duration,
-) -> Result<(), ProvisionError> {
+) -> Result<String, ProvisionError> {
     let output = command_output(command, budget)
         .await
         .map_err(|source| ProvisionError::BootstrapIo { stage, source })?;
@@ -365,7 +386,15 @@ pub(super) async fn verify_command_version(
             status: output.status,
         });
     }
-    let observed = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+pub(super) async fn verify_command_version(
+    stage: &'static str,
+    command: Command,
+    budget: Duration,
+) -> Result<(), ProvisionError> {
+    let observed = command_version(stage, command, budget).await?;
     if observed == env!("CARGO_PKG_VERSION") {
         Ok(())
     } else {
@@ -487,5 +516,13 @@ mod tests {
         let installed = daemon_reporting(directory.path(), env!("CARGO_PKG_VERSION"));
         let installer = Installer::for_this_host(&installed).await.unwrap();
         assert!(matches!(installer, Installer::Installed(path) if path == installed));
+    }
+
+    #[tokio::test]
+    async fn an_installed_daemon_on_another_line_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let installed = daemon_reporting(directory.path(), "0.15.0");
+        let error = Installer::for_this_host(&installed).await;
+        assert!(matches!(error, Err(ProvisionError::IncompatibleDaemon(_))));
     }
 }

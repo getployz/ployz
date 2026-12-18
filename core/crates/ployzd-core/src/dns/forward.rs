@@ -1,22 +1,22 @@
 //! Internal DNS on the wire: the request handler, forwarding of every other name to
-//! the upstream resolvers, and the bounded drain at shutdown.
+//! the upstream resolvers, and the loaded-generation evidence ployzd reads back.
 
 use std::{
     fs, io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use async_trait::async_trait;
 use hickory_server::proto::{
-    op::{Edns, Header, HeaderCounts, Message, Metadata, ResponseCode},
-    rr::Record,
+    op::{Edns, Header, HeaderCounts, Message, Metadata, Query, ResponseCode},
+    rr::{DNSClass, Name, RData, Record, RecordType, rdata::TXT},
     serialize::binary::BinEncoder,
 };
 use hickory_server::{
-    Server,
     net::{runtime::Time, xfer::Protocol},
     server::{Request, RequestHandler, ResponseHandler, ResponseInfo},
     zone_handler::MessageResponseBuilder,
@@ -24,18 +24,41 @@ use hickory_server::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpStream, UdpSocket},
-    sync::watch,
 };
-use tokio_util::sync::CancellationToken;
+
+use ployz_core::MachineId;
 
 use super::{
     PORT,
     projection::{Answers, ResponsePlan},
-    spec::FileStamp,
+    publication::Binding,
 };
 
 const FORWARD_TIMEOUT: Duration = Duration::from_secs(3);
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A CHAOS-class TXT name whose answer is the installation and generation the
+/// helper serves, read from the listener containers use, so ployzd sees what is
+/// actually loaded rather than what it wrote.
+const EVIDENCE: &str = "loaded.ployz-dns.";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct FileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    inode: u64,
+}
+
+impl FileStamp {
+    /// `None` when the file can't be stat'ed, such as when it is absent.
+    pub(super) fn of(path: &Path) -> Option<Self> {
+        let metadata = fs::metadata(path).ok()?;
+        Some(Self {
+            modified: metadata.modified().ok(),
+            len: metadata.len(),
+            inode: metadata.ino(),
+        })
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Upstreams(Arc<UpstreamSource>);
@@ -129,49 +152,14 @@ impl Upstreams {
     }
 }
 
-#[derive(Clone)]
-pub(super) struct InFlight(watch::Sender<usize>);
-
-impl InFlight {
-    fn new() -> Self {
-        Self(watch::Sender::new(0))
-    }
-
-    fn enter(&self) -> InFlightGuard {
-        self.0.send_modify(|count| *count += 1);
-        InFlightGuard(self.0.clone())
-    }
-
-    async fn drained(&self) {
-        let _ = self.0.subscribe().wait_for(|count| *count == 0).await;
-    }
-}
-
-struct InFlightGuard(watch::Sender<usize>);
-
-impl Drop for InFlightGuard {
-    fn drop(&mut self) {
-        self.0.send_modify(|count| *count -= 1);
-    }
-}
-
 pub(super) struct Handler {
     answers: Answers,
     upstreams: Upstreams,
-    in_flight: InFlight,
 }
 
 impl Handler {
     pub(super) fn new(answers: Answers, upstreams: Upstreams) -> Self {
-        Self {
-            answers,
-            upstreams,
-            in_flight: InFlight::new(),
-        }
-    }
-
-    pub(super) fn in_flight(&self) -> InFlight {
-        self.in_flight.clone()
+        Self { answers, upstreams }
     }
 }
 
@@ -182,23 +170,22 @@ impl RequestHandler for Handler {
         request: &Request,
         mut response_handle: R,
     ) -> ResponseInfo {
-        let _guard = self.in_flight.enter();
         let Ok(info) = request.request_info() else {
             return send_error(request, response_handle, ResponseCode::FormErr).await;
         };
-        let plan = self
-            .answers
-            .settled_plan(
-                info.query.original().name(),
-                info.query.query_type(),
-                info.src.ip(),
-            )
-            .await;
-        let (code, answers) = match plan {
-            ResponsePlan::Internal { code, answers } => (code, answers),
-            // No projection named the caller within CALLER_WAIT.
-            ResponsePlan::UnknownCaller => (ResponseCode::NXDomain, Vec::new()),
-            ResponsePlan::Forward => return self.forwarded(request, response_handle).await,
+        let query = info.query.original();
+        let (code, answers) = if query.query_class() == DNSClass::CH {
+            evidence(query, self.answers.served())
+        } else {
+            match self
+                .answers
+                .settled_plan(query.name(), query.query_type(), info.src.ip())
+                .await
+            {
+                ResponsePlan::Internal { code, answers } => (code, answers),
+                ResponsePlan::UnknownCaller => (ResponseCode::NXDomain, Vec::new()),
+                ResponsePlan::Forward => return self.forwarded(request, response_handle).await,
+            }
         };
         let mut metadata = Metadata::response_from_request(&request.metadata);
         metadata.authoritative = true;
@@ -280,42 +267,49 @@ impl Handler {
     }
 }
 
-/// Hickory aborts request tasks when its loops stop, so the loops keep
-/// accepting during the bounded drain; arrivals in that window are answered too.
-pub(super) async fn run_server(
-    mut server: Server<Handler>,
-    in_flight: InFlight,
-    listen: SocketAddr,
-    shutdown: CancellationToken,
-) -> io::Result<()> {
-    tokio::select! {
-        result = server.block_until_done() => result.map_err(io::Error::other),
-        () = shutdown.cancelled() => {
-            let drained = async {
-                in_flight.drained().await;
-                flush_udp(listen).await
-            };
-            match tokio::time::timeout(DRAIN_TIMEOUT, drained).await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => eprintln!("failed to flush Internal DNS UDP responses: {error}"),
-                Err(_) => eprintln!("stopping Internal DNS with responses still undelivered after {DRAIN_TIMEOUT:?}"),
-            }
-            server.shutdown_gracefully().await.map_err(io::Error::other)
+fn evidence(query: &Query, served: Option<(Binding, u64)>) -> (ResponseCode, Vec<Record>) {
+    let asks = Name::from_ascii(EVIDENCE)
+        .is_ok_and(|name| query.query_type() == RecordType::TXT && name == *query.name());
+    match (asks, served) {
+        (false, _) => (ResponseCode::Refused, Vec::new()),
+        (true, None) => (ResponseCode::NXDomain, Vec::new()),
+        (true, Some((binding, generation))) => {
+            let text = format!("{} {} {generation}", binding.machine, binding.subnet);
+            let mut record =
+                Record::from_rdata(query.name().clone(), 0, RData::TXT(TXT::new(vec![text])));
+            record.dns_class = DNSClass::CH;
+            (ResponseCode::NoError, vec![record])
         }
     }
 }
 
-/// A finished handler has only queued its UDP response; Hickory's receive loop
-/// sends it later, and shutdown can stop that loop first. The loop sends its
-/// queue in order before reading the next datagram, and Hickory answers a
-/// header-only query itself, so that answer arriving proves the queue sent.
-async fn flush_udp(listen: SocketAddr) -> io::Result<()> {
-    const HEADER_ONLY_QUERY: [u8; 12] = [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
-    let socket = UdpSocket::bind(SocketAddr::new(listen.ip(), 0)).await?;
-    socket.connect(listen).await?;
-    socket.send(&HEADER_ONLY_QUERY).await?;
-    socket.recv(&mut [0; 512]).await?;
-    Ok(())
+/// The installation and generation the helper listening on `listen` serves.
+/// `None` when it is unreachable, silent past `bound`, or has loaded nothing.
+pub(super) async fn served_at(listen: SocketAddr, bound: Duration) -> Option<(Binding, u64)> {
+    let mut query = Query::query(Name::from_ascii(EVIDENCE).ok()?, RecordType::TXT);
+    query.set_query_class(DNSClass::CH);
+    let mut message = Message::query();
+    message.metadata.id = fastrand::u16(..);
+    message.add_query(query);
+    let request = message.to_vec().ok()?;
+    let response = tokio::time::timeout(bound, forward_udp(&request, listen))
+        .await
+        .ok()?
+        .ok()?;
+    if response.metadata.id != message.metadata.id {
+        return None;
+    }
+    let RData::TXT(txt) = &response.answers.first()?.data else {
+        return None;
+    };
+    let text = String::from_utf8(txt.txt_data.first()?.to_vec()).ok()?;
+    let mut words = text.split_whitespace();
+    let binding = Binding {
+        machine: MachineId::parse(words.next()?).ok()?,
+        subnet: words.next()?.parse().ok()?,
+    };
+    let generation = words.next()?.parse().ok()?;
+    words.next().is_none().then_some((binding, generation))
 }
 
 pub(super) fn nameservers_from_resolv_conf(text: &str, listen: Ipv4Addr) -> Vec<SocketAddr> {

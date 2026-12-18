@@ -27,6 +27,12 @@ it, or move the service there first with `ployz service move`.
 
 ## Restore a volume in place
 
+> [!WARNING]
+> The steps below for replacing a missing writer apply to 0.4. In the private
+> 0.5 preview, keep the old copies intact. Reconnect the writer to finish a
+> [move](move-a-volume.md) or [restore a backup to a new volume](backups.md#restore-a-backup).
+> Removing the writer from the cluster can't stop it from writing while isolated.
+
 When the server that wrote a volume is gone, make a copy on another server the volume again. For a
 mirror of a service's volume, fail over with `ployz volume failover`, see
 [When its server goes down](volumes.md#when-its-server-goes-down). For any copy, run:

@@ -25,11 +25,6 @@ use ployz_core::{
     release_channel_url, verify_release_checksums,
 };
 
-fn release_line() -> String {
-    MachineVersion::parse(env!("CARGO_PKG_VERSION"))
-        .expect("the workspace version is a release version")
-        .line()
-}
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Where releases come from.
@@ -46,7 +41,7 @@ pub(super) enum ReleaseSource {
 
 impl ReleaseSource {
     async fn channel(&self, name: &str) -> Result<String, Error> {
-        let pointer = format!("{}/{name}", release_line());
+        let pointer = format!("{}/{name}", MachineVersion::current_line());
         let bytes = match self {
             Self::Published => {
                 fetch(
@@ -135,38 +130,49 @@ impl ReleaseSource {
     }
 }
 
-/// Resolve `request` to one exact target. A channel stays on this daemon's release line, both for
-/// its pointer and for the `installed` daemon, and never selects a release older than `installed`;
-/// only an exact version crosses a line or moves a Machine backwards.
+pub(super) fn check_version(version: &MachineVersion) -> Result<(), Error> {
+    if !version.on_current_line() {
+        return Err(Error::ReleaseSelection(format!(
+            "Ployz {version} belongs to another release line. Choose a version on {} or use a fresh Server.",
+            MachineVersion::current_line()
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn check_request(request: &MachineRelease) -> Result<(), Error> {
+    if let MachineRelease::Exact(version) = request {
+        check_version(version)?;
+    }
+    Ok(())
+}
+
 pub(super) async fn resolve_release(
     request: &MachineRelease,
     source: &ReleaseSource,
     installed: Option<&MachineVersion>,
 ) -> Result<MachineVersion, Error> {
+    if let Some(installed) = installed {
+        check_version(installed)?;
+    }
     let (channel, allows_prerelease) = match request {
-        MachineRelease::Exact(version) => return Ok(version.clone()),
+        MachineRelease::Exact(version) => {
+            check_version(version)?;
+            return Ok(version.clone());
+        }
         MachineRelease::Stable => ("stable", false),
         MachineRelease::Beta => ("beta", true),
     };
-    if let Some(installed) = installed
-        && !on_release_line(installed)
-    {
-        return Err(Error::ReleaseSelection(format!(
-            "installed daemon {installed} is not on release line {}; \
-             install an exact version to cross release lines",
-            release_line()
-        )));
-    }
     let Ok(pointer) = parse_channel_version(&source.channel(channel).await?) else {
         return Err(Error::ReleaseSelection(format!(
             "release line {} has no {channel} release yet",
-            release_line()
+            MachineVersion::current_line()
         )));
     };
-    if !on_release_line(&pointer) {
+    if !pointer.on_current_line() {
         return Err(Error::ReleaseSelection(format!(
             "{} {channel} channel points at {pointer} on another release line",
-            release_line()
+            MachineVersion::current_line()
         )));
     }
     if pointer.is_prerelease() && !allows_prerelease {
@@ -187,10 +193,6 @@ pub(super) fn on_this_line(patch: &str) -> String {
         env!("CARGO_PKG_VERSION_MAJOR"),
         env!("CARGO_PKG_VERSION_MINOR")
     )
-}
-
-fn on_release_line(version: &MachineVersion) -> bool {
-    version.line() == release_line()
 }
 
 fn parse_channel_version(value: &str) -> Result<MachineVersion, Error> {
@@ -314,6 +316,37 @@ pub(super) async fn install_binaries(
 pub(super) async fn installed_release(
     paths: &InstallPaths,
 ) -> Result<Option<MachineVersion>, Error> {
+    let version = reported_release(paths).await?;
+    if let Some(version) = &version {
+        check_version(version)?;
+    }
+    Ok(version)
+}
+
+/// The installed release `ployzd install` builds on. An earlier line's installer can replace
+/// this line's daemon, and that daemon can't read this line's record. A record that `check_data_dir`
+/// read proves the Server is on this line, so the install replaces such a daemon as if none were
+/// installed.
+pub(super) async fn release_to_replace(
+    paths: &InstallPaths,
+    record_on_this_line: bool,
+) -> Result<Option<MachineVersion>, Error> {
+    let Some(version) = reported_release(paths).await? else {
+        return Ok(None);
+    };
+    let current = MachineVersion::parse(env!("CARGO_PKG_VERSION"))
+        .expect("the workspace version is a release version");
+    if record_on_this_line && !version.on_current_line() && version < current {
+        println!(
+            "Replacing ployzd {version}, which an earlier release line installed over this Server"
+        );
+        return Ok(None);
+    }
+    check_version(&version)?;
+    Ok(Some(version))
+}
+
+async fn reported_release(paths: &InstallPaths) -> Result<Option<MachineVersion>, Error> {
     let path = paths.daemon();
     if !path.is_file() {
         return Ok(None);
@@ -718,7 +751,7 @@ mod tests {
         let version = on_this_line;
         let root = tempfile::tempdir().unwrap();
         let source = ReleaseSource::Local(root.path().to_owned());
-        let line = root.path().join(release_line());
+        let line = root.path().join(MachineVersion::current_line());
         fs::create_dir_all(&line).unwrap();
         // The unscoped pointer belongs to the live installer and may name a newer line.
         fs::write(root.path().join("stable"), "v99.0.0\n").unwrap();
@@ -764,15 +797,15 @@ mod tests {
             Err(Error::ReleaseSelection(message)) if message.contains("prerelease")
         ));
 
-        // A daemon installed on another line is never crossed through a channel.
-        let other_line = format!(
-            "{}.{}.0",
-            env!("CARGO_PKG_VERSION_MAJOR"),
-            env!("CARGO_PKG_VERSION_MINOR").parse::<u64>().unwrap() + 1
-        );
+        for request in [MachineRelease::Stable, older] {
+            assert!(matches!(
+                resolve(&request, Some("0.4.0")).await,
+                Err(Error::ReleaseSelection(_))
+            ));
+        }
         assert!(matches!(
-            resolve(&MachineRelease::Stable, Some(&other_line)).await,
-            Err(Error::ReleaseSelection(message)) if message.contains("not on release line")
+            resolve(&MachineRelease::parse("2.0.0").unwrap(), None).await,
+            Err(Error::ReleaseSelection(_))
         ));
 
         fs::write(line.join("stable"), "#!/bin/sh\nset -eu\n").unwrap();

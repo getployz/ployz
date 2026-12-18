@@ -6,22 +6,15 @@ use ployz_core::{
     authority::{AuthorityRefusal, Purpose, RemovalFacts, removal},
 };
 
-use crate::machine::{RecordOwner, store::PreparedReset};
+use crate::machine::{LocalMachineRecord, RecordOwner, store::PreparedReset};
 
 use super::{Error, LocalMachine, Scope};
 
 impl LocalMachine {
-    /// Forget another Machine: record it here as removed, then delete its replicated row. The
-    /// local record comes first, so once a Forget answers, this Machine refuses the
-    /// Machine's join and its row even before the delete reaches its store. A missing row
-    /// is success.
+    /// Commit a signed, permanent withdrawal under the membership turn.
     ///
     /// # Errors
-    ///
-    /// Returns [`Error::RemovalRefused`] for an Operator's Forget its approval doesn't
-    /// admit, [`Error::ClusterStoreUnavailable`] when the Cluster store is
-    /// missing, [`Error::RecordOwner`] or [`Error::Store`] when the removal can't be
-    /// recorded, and [`Error::Cluster`] when the replicated delete fails.
+    /// Refuses unapproved removals, an unavailable directory or a failed local commit.
     pub async fn forget(&self, request: ForgetRequest) -> Result<Forgotten, Error> {
         self.admit_removal(self.scope_now()?, &request).await?;
         self.finish_members(move |local| async move {
@@ -36,20 +29,23 @@ impl LocalMachine {
                     now,
                 });
             }
-            let replicated = local.replicated()?;
-            let public_key = match replicated.machine(request.machine_id.as_str()).await? {
-                Some(row) => Some(row.public_key),
-                None => local.joining_key(request.machine_id).await?,
-            };
-            let removed = crate::machine::RemovedMember {
-                id: request.machine_id,
-                public_key,
-            };
-            local
-                .owner
-                .mutate(move |store| store.remove_members(&[removed]))
-                .await??;
-            replicated.forget_machine(&request.machine_id).await?;
+            let record = local.record();
+            record.require_participating()?;
+            if !record.removes_member(request.machine_id, None) {
+                let bound = record
+                    .assignments()
+                    .iter()
+                    .chain(record.conflicts())
+                    .find(|row| row.id == request.machine_id);
+                let target = crate::machine::RemovedMember {
+                    id: request.machine_id,
+                    public_key: match bound {
+                        Some(row) => Some(row.public_key),
+                        None => local.joining_key(request.machine_id).await?,
+                    },
+                };
+                local.withdraw(target).await?;
+            }
             Ok(Forgotten::Forgotten)
         })
         .await
@@ -74,13 +70,12 @@ impl LocalMachine {
         };
         let approver =
             removal::verify(approval, request.machine_id, &facts).map_err(Error::RemovalRefused)?;
-        self.keep_unseen(&clock).await;
         tracing::info!(%approver, machine = %request.machine_id, "Server removal approved");
         Ok(())
     }
 
     /// Leave the Cluster: clean managed containers, depart storage, persist the
-    /// reset, best-effort delete this Machine's replicated row, and restart the
+    /// reset, and restart the
     /// daemon into the reset. Once admitted, the leave continues if the caller
     /// disconnects. A resend on a Machine already resetting repeats the cleanup.
     ///
@@ -120,36 +115,10 @@ impl LocalMachine {
     }
 
     async fn leave_admitted(&self, exit: StorageExit) -> Result<Left, Error> {
-        let machine_id = self.record().id();
-        let publication = match &self.cluster {
-            Some(cluster) => Some(cluster.replicated.machine_publication().await),
-            None => None,
-        };
-        // From here until the row goes, a deploy plans no Ingress Proxy here and the
-        // ingress check doesn't call this Machine unchecked. Best effort: a Machine
-        // whose Cluster can't take the mark still leaves.
-        if let Some(publication) = &publication
-            && let Err(error) = publication.mark_leaving(&machine_id, true).await
-        {
-            tracing::warn!(%error, "could not mark this Machine's row as leaving");
-        }
-        if let Err(error) = self.depart_admitted(exit).await {
-            if let Some(publication) = &publication
-                && let Err(error) = publication.mark_leaving(&machine_id, false).await
-            {
-                tracing::warn!(%error, "could not unmark this Machine's row after a failed Leave");
-            }
-            return Err(error);
-        }
-        let reset_warning = match publication {
-            Some(publication) => publication
-                .remove(&machine_id)
-                .await
-                .err()
-                .map(|error| ployz_core::error_chain::inline(&error)),
-            None => None,
-        };
-        Ok(leave_response(&self.owner, reset_warning))
+        // Read before the reset empties the journal.
+        let still_listed = still_listed(&self.record());
+        self.depart_admitted(exit).await?;
+        Ok(leave_response(&self.owner, still_listed))
     }
 
     /// Reset this Machine: its Containers, its storage, then its phase. Any failure
@@ -273,6 +242,25 @@ impl StorageExit {
             Self::KeepEveryCopy => "Storage.Seal",
         }
     }
+}
+
+/// Why the old Cluster may still list this Machine: no withdrawal of it arrived and its
+/// record names other Servers. A withdrawal empties its assignments, and a Server alone
+/// names no one else, so both reset without a warning.
+fn still_listed(record: &LocalMachineRecord) -> Option<String> {
+    let own = record.id();
+    let others: Vec<&str> = record
+        .assignments()
+        .iter()
+        .filter(|row| row.id != own)
+        .map(|row| row.name.as_str())
+        .collect();
+    (!others.is_empty()).then(|| {
+        format!(
+            "no removal of it had arrived, and it still listed {}",
+            others.join(", ")
+        )
+    })
 }
 
 fn leave_response(owner: &RecordOwner, reset_warning: Option<String>) -> Left {

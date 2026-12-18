@@ -168,7 +168,7 @@ pub(crate) use crate::device::own_key;
 async fn approve_this_device(leaf: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let mut client = route::connect_full(leaf, context(leaf)).await?;
     if client
-        .full_routes()
+        .routes()
         .connections()
         .iter()
         .any(|route| matches!(route.transport(), crate::context::Transport::Unix(_)))
@@ -463,7 +463,7 @@ where
     Fut: Future<Output = Result<Option<O>, RpcError>> + Send + 'static,
     O: Into<Outcome> + Send + 'static,
 {
-    let mut reach = Reach::full(client).await?;
+    let mut reach = Reach::every_member(client).await?;
     let client: &Client = client;
     let (answers, gaps) = reach
         .fan_out_through_joins(client, |machine_id| set(client.clone(), machine_id))
@@ -510,7 +510,7 @@ async fn full_key(
     code: DeviceCode,
     own: Option<KeyRef>,
 ) -> Result<Option<KeyRef>, Error> {
-    let reach = Reach::full(client).await?;
+    let reach = Reach::every_member(client).await?;
     let (answers, _) = reach
         .fan_out(|machine_id| keys_on(client.clone(), machine_id, code))
         .await;
@@ -714,42 +714,24 @@ pub(super) struct Reach {
 }
 
 impl Reach {
-    fn entry_relays_to_every_member(client: &Client) -> bool {
-        client.full_routes().single() || client.full_machines().is_empty()
+    /// The Members this client reaches over a connection of its own: the entry and each
+    /// Server a route names. No Server carries a call to another.
+    fn routed(client: &Client) -> std::collections::BTreeSet<MachineId> {
+        let mut routed = client.full_machines();
+        routed.extend(client.entry_machine());
+        routed
     }
 
-    async fn full(client: &mut Client) -> Result<Self, Error> {
-        let mut reach = Self::of(client).await?;
-        if !Self::entry_relays_to_every_member(client) {
-            let direct = client.full_machines();
-            reach.silent.extend(
-                reach
-                    .asked
-                    .iter()
-                    .filter(|machine| !direct.contains(machine))
-                    .copied(),
-            );
-            reach.asked.retain(|machine| direct.contains(machine));
-        }
-        Ok(reach)
-    }
-
-    /// Like [`Self::full`], but a Member this CLI has no Full route to stays in the
-    /// result as omitted, so a change it misses is never reported complete.
+    /// The Members [`Self::of`] lists, a Member this CLI has no route to kept in the result
+    /// as omitted, so a change it misses is never reported complete.
     pub(super) async fn every_member(client: &mut Client) -> Result<Self, Error> {
         let mut reach = Self::of(client).await?;
-        let direct = client.full_machines();
-        let single = client.full_routes().single();
-        let entry = reach.entry;
-        let (asked, unrouted): (Vec<_>, Vec<_>) =
-            reach
-                .asked
-                .iter()
-                .copied()
-                .partition(|machine| match single {
-                    true => Some(*machine) == entry,
-                    false => direct.is_empty() || direct.contains(machine),
-                });
+        let routed = Self::routed(client);
+        let (asked, unrouted): (Vec<_>, Vec<_>) = reach
+            .asked
+            .iter()
+            .copied()
+            .partition(|machine| routed.contains(machine));
         reach.asked = asked;
         reach.silent.extend(unrouted);
         Ok(reach)
@@ -829,8 +811,7 @@ impl Reach {
             }
         })
         .await;
-        let direct = client.full_machines();
-        let routed = Self::entry_relays_to_every_member(client);
+        let routed = Self::routed(client);
         let mut joined = Self {
             asked: Vec::new(),
             silent: Vec::new(),
@@ -847,7 +828,7 @@ impl Reach {
                 continue;
             }
             joined.names.insert(id, observed.machine.name.clone());
-            if routed || direct.contains(&id) {
+            if routed.contains(&id) {
                 joined.asked.push(id);
             } else {
                 joined.silent.push(id);

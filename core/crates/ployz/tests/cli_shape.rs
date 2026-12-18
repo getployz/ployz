@@ -126,7 +126,7 @@ fn server_upgrade_requires_explicit_targets_in_order() {
             "ployz",
             "server",
             "upgrade",
-            "1.2.3-beta.4",
+            "0.5.3-beta.4",
             "edge-a",
             "0123456789abcdef0123456789abcdef",
         ])
@@ -141,7 +141,7 @@ fn server_upgrade_requires_explicit_targets_in_order() {
             .get_one::<ployz_core::MachineRelease>("version")
             .map(ToString::to_string)
             .as_deref(),
-        Some("1.2.3-beta.4")
+        Some("0.5.3-beta.4")
     );
     assert_eq!(
         upgrade
@@ -687,6 +687,30 @@ fn json_with_a_missing_subcommand_is_a_usage_error_not_help() {
 }
 
 #[test]
+fn an_offline_volume_takeover_is_no_longer_a_command() {
+    for words in [
+        &["volume", "failover", "data", "--yes", "--json"][..],
+        &[
+            "volume",
+            "start-anyway",
+            "data",
+            "--on",
+            "web-1",
+            "--yes",
+            "--json",
+        ],
+    ] {
+        let (code, json, _) = run_json(words);
+        assert_eq!(code, Some(2), "{words:?}");
+        assert_eq!(
+            json.pointer("/error/code").unwrap(),
+            "invalid_argument",
+            "{words:?}: {json}"
+        );
+    }
+}
+
+#[test]
 fn a_group_without_its_subcommand_prints_its_help_like_bare_ployz() {
     for group in ["org", "server", "cloud", "deployment"] {
         let home = tempfile::tempdir().unwrap();
@@ -1168,9 +1192,10 @@ fn a_daemon_that_hangs_up_is_one_json_error_on_piped_stdout() {
     let [value] = values.as_slice() else {
         panic!("stdout is not one JSON value: {values:?}");
     };
+    // No status crossed the wire: a dropped connection is unavailable, never a daemon bug.
     assert_eq!(
         value.pointer("/error/code"),
-        Some(&serde_json::json!("internal")),
+        Some(&serde_json::json!("unavailable")),
         "{value}"
     );
 }
@@ -1681,6 +1706,10 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
     ),
     (
         "PlanError::FailoverNeverStarted.volume",
+        "a name from the Store or the authored config, parsed as its kind",
+    ),
+    (
+        "PlanError::DockerVolumeUnseen.name",
         "a name from the Store or the authored config, parsed as its kind",
     ),
     (

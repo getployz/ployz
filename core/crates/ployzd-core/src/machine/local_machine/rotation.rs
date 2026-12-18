@@ -3,16 +3,15 @@
 //! the Service's claim right before the write, against the rotation this Machine
 //! recorded. Every rotation write, start, stop and removal of the Service's copies on
 //! this Machine takes that claim, so a write waits only on its own Service's work.
-//! Replicated rows from other Machines are read before the claim and only narrow what
-//! it does, but they lag: an Out written on another Machine is invisible here until it
-//! replicates. So `LastIn` marks its copy leaving under the claim, just before the
-//! turn, then asks each remote sibling's owner, and counts a sibling only if its owner
+//! Reads before the claim can race an Out on another Machine. So `LastIn`
+//! marks its copy leaving under the claim before the turn. It then asks each
+//! remote sibling's owner, and counts a sibling only if its owner
 //! answers that it is In and not leaving. Of two Outs racing on the last two copies,
 //! each marks before it asks, so at least one sees the other's mark and refuses.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use futures_util::{TryFutureExt, future::join_all};
+use futures_util::future::{join_all, try_join_all};
 
 use ployz_core::{
     Asked, ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerObservation,
@@ -72,12 +71,7 @@ struct RouteReads {
 /// read again under it.
 enum GuardReads {
     None,
-    /// Every copy's row, for the OlderThanIn guard, and the full spec each remote newer
-    /// sibling's owner answered with.
-    NewerIn(
-        Vec<ContainerObservation>,
-        BTreeMap<ContainerId, ResolvedServiceSpec>,
-    ),
+    NewerIn(Vec<(ContainerId, Gen)>),
     LastIn(RouteReads),
     /// The LastIn guard as decided before the turn, with the copy marked.
     Decided(LastInDecision),
@@ -379,7 +373,9 @@ impl LocalMachine {
             .id
             .expect("only an existing copy reaches the rotation write");
         let locator = ContainerLocator::Id(id);
+        let membership = self.record();
         let reads = self.guard_reads(&copy, &want).await?;
+        let guarded = !matches!(reads, GuardReads::None);
         let written = self
             .finish_service(&copy.service.clone(), {
                 let locator = locator.clone();
@@ -490,6 +486,9 @@ impl LocalMachine {
                         }
                         local.mark_served(containers, &id).await?;
                     }
+                    if guarded {
+                        local.check_inventory_record(&membership)?;
+                    }
                     turn.write(&to, mark.as_ref()).await?;
                     Ok(Written::Wrote)
                 }
@@ -527,13 +526,8 @@ impl LocalMachine {
     ) -> Result<GuardReads, Error> {
         Ok(match want {
             RotationWant::In { run } => {
-                let observed = self
-                    .replicated()?
-                    .service_containers(&copy.service)
-                    .await?
-                    .observations;
-                let confirmed = self.confirm_newer(copy, run.as_ref(), &observed).await;
-                GuardReads::NewerIn(observed, confirmed)
+                let observed = self.peer_containers(Some(&copy.service)).await?;
+                GuardReads::NewerIn(self.confirm_newer(copy, run.as_ref(), &observed).await?)
             }
             RotationWant::Out { allow_empty: false } => {
                 GuardReads::LastIn(self.routed(copy).await?)
@@ -554,12 +548,12 @@ impl LocalMachine {
             decided @ (Checked::Met | Checked::Refused(_)) => return Ok(decided),
         };
         let guard = match (reads, &copy.rotation) {
-            (GuardReads::NewerIn(observed, confirmed), _) => {
+            (GuardReads::NewerIn(newer), _) => {
                 let run = match want {
                     RotationWant::In { run } => run.as_ref(),
                     RotationWant::Held(_) | RotationWant::Out { .. } => None,
                 };
-                self.newer_in(copy, run, observed, &confirmed).await?
+                self.newer_in(copy, run, newer).await?
             }
             (GuardReads::Decided(LastInDecision::WhileIn(refusal)), CopyRotation::In) => refusal,
             // `write` decides every LastIn read before the turn, with the copy marked. One
@@ -579,40 +573,19 @@ impl LocalMachine {
 
     /// Refuse In while a newer copy of the Service that supersedes this one is already
     /// In. This Machine's copies are listed afresh from their labels and record, so one
-    /// created since `observed` was read still counts and no health check runs under
+    /// created since the owner reads still counts and no health check runs under
     /// the turn.
     ///
     /// A copy that `run` created replaced this one whatever the specs show, as when a
     /// Deploy restores the copy it held after starting a replacement it forced or that
-    /// a limits change needed. A replicated row carries no environment or Config
-    /// content, so for a newer copy on another Machine the full spec its owner
-    /// `confirmed` decides. An owner that didn't answer shows nothing, so its copy
-    /// counts only by its row, as before.
+    /// a limits change needed. Only an inspection can confirm changes to private values.
     async fn newer_in(
         &self,
         copy: &CopyState,
         run: Option<&DeploymentLogId>,
-        observed: Vec<ContainerObservation>,
-        confirmed: &BTreeMap<ContainerId, ResolvedServiceSpec>,
+        mut newer: Vec<(ContainerId, Gen)>,
     ) -> Result<Option<ContainerRefusal>, Error> {
-        let machine_id = self.record().id();
         let containers = self.docker()?;
-        let published = published_spec(copy.spec.clone());
-        let mut newer = observed
-            .into_iter()
-            .filter(|observed| {
-                observed.machine_id != machine_id
-                    && is_sibling(copy, observed)
-                    && *observed.rotation() == CopyRotation::In
-                    && observed.copy_gen() > copy.r#gen
-                    && (created_by(observed.deploy_label().as_ref(), run)
-                        || supersedes(&observed.resolved_spec, &published)
-                        || confirmed
-                            .get(&observed.container_id)
-                            .is_some_and(|spec| supersedes(spec, &copy.spec)))
-            })
-            .map(|observed| (observed.container_id, observed.copy_gen()))
-            .collect::<Vec<_>>();
         for local in containers
             .observation()
             .service_copies(&copy.service)
@@ -645,50 +618,56 @@ impl LocalMachine {
         }))
     }
 
-    /// Asks the owner of each remote newer In sibling that neither `run` nor its row
-    /// shows replaced `copy` for its full spec. A row carries no environment or Config
-    /// content, so only the owner's answer shows a change to those alone. An owner that
-    /// doesn't answer, or no longer reports the copy In at the row's gen, shows nothing,
-    /// so it leaves the copy to the rest of the guard, as before.
+    /// Inspect only newer siblings whose public fields don't already prove replacement.
     async fn confirm_newer(
         &self,
         copy: &CopyState,
         run: Option<&DeploymentLogId>,
         observed: &[ContainerObservation],
-    ) -> BTreeMap<ContainerId, ResolvedServiceSpec> {
-        let machine_id = self.record().id();
+    ) -> Result<Vec<(ContainerId, Gen)>, Error> {
         let published = published_spec(copy.spec.clone());
-        let unseen = observed.iter().filter(|observed| {
-            observed.machine_id != machine_id
-                && is_sibling(copy, observed)
-                && *observed.rotation() == CopyRotation::In
-                && observed.copy_gen() > copy.r#gen
-                && !created_by(observed.deploy_label().as_ref(), run)
-                && !supersedes(&observed.resolved_spec, &published)
+        let newer = observed.iter().filter(|row| {
+            is_sibling(copy, row)
+                && *row.rotation() == CopyRotation::In
+                && row.copy_gen() > copy.r#gen
         });
-        join_all(unseen.map(|row| async {
-            let answer = self
-                .inspect_peer(row.machine_id, row.container_id)
-                .await?
-                .container;
-            confirmed_row(row, answer).map(|spec| (row.container_id, spec))
+        let answers = try_join_all(newer.map(|row| {
+            let published = &published;
+            async move {
+                let replaced = created_by(row.deploy_label().as_ref(), run)
+                    || supersedes(&published_spec(row.resolved_spec.clone()), published)
+                    || {
+                        let answer = self
+                            .inspect_peer(row.machine_id, row.container_id)
+                            .await
+                            .ok_or(Error::Unavailable("could not inspect a newer copy"))?;
+                        let spec = confirmed_row(row, answer.container).ok_or(
+                            Error::Unavailable("the newer copy changed during inspection"),
+                        )?;
+                        supersedes(&spec, &copy.spec)
+                    };
+                Ok::<_, Error>(replaced.then_some((row.container_id, row.copy_gen())))
+            }
         }))
-        .await
-        .into_iter()
-        .flatten()
-        .collect()
+        .await?;
+        Ok(answers.into_iter().flatten().collect())
     }
 
     async fn routed(&self, copy: &CopyState) -> Result<RouteReads, Error> {
-        let replicated = self.replicated()?;
-        let (observed, membership) = tokio::try_join!(
-            replicated
-                .service_containers(&copy.service)
-                .map_err(Error::from),
+        let local = self
+            .docker()?
+            .lifecycle()
+            .list_managed(&self.record().id())
+            .await?;
+        let (remote, membership) = tokio::try_join!(
+            self.peer_containers(Some(&copy.service)),
             self.route_membership()
         )?;
-        let observed = observed.observations.into_iter();
-        if !membership.ackers.must_ack(&copy.spec) {
+        let observed = local
+            .into_iter()
+            .filter(|row| row.identity() == copy.service)
+            .chain(remote);
+        if !copy.spec.publishes_hostname() {
             let named = observed
                 .filter(|candidate| {
                     Some(candidate.container_id) != copy.id
@@ -706,7 +685,6 @@ impl LocalMachine {
         let named = observed
             .filter(|candidate| {
                 is_sibling(copy, candidate)
-                    && !membership.down.contains(&candidate.machine_id)
                     && (candidate.machine_id == machine_id
                         || *candidate.rotation() == CopyRotation::In)
             })
@@ -761,16 +739,12 @@ impl LocalMachine {
         }: RouteReads,
     ) -> Result<Option<ContainerRefusal>, Error> {
         let machine_id = self.record().id();
-        let none_must_ack = !membership.ackers.must_ack(&copy.spec);
-        let live = self
-            .in_siblings(copy, named)
-            .await?
-            .into_iter()
-            .filter(|sibling| !membership.down.contains(&sibling.machine_id));
-        let asked = join_all(live.map(|sibling| async move {
+        let unpublished = !copy.spec.publishes_hostname();
+        let live = self.in_siblings(copy, named).await?;
+        let asked = join_all(live.into_iter().map(|sibling| async move {
             let id = sibling.container_id;
             if sibling.machine_id == machine_id {
-                if none_must_ack && !self.serves_here(id).await {
+                if unpublished && !self.serves_here(id).await {
                     return Err(format!("copy {id} can't serve here"));
                 }
                 return Ok(id);
@@ -779,11 +753,14 @@ impl LocalMachine {
                 return Err(format!("couldn't confirm copy {id} with its owner"));
             };
             if answer.container.machine_id != sibling.machine_id
+                || answer.container.container_id != id
+                || answer.container.copy_gen() != sibling.copy_gen()
+                || !is_sibling(copy, &answer.container)
                 || *answer.container.rotation() != CopyRotation::In
             {
                 return Err(format!("copy {id} is no longer In on its owner"));
             }
-            if none_must_ack
+            if unpublished
                 && !(answer.container.runtime.may_serve() && answer.container.address.is_some())
             {
                 return Err(format!("copy {id} can't serve on its owner"));
@@ -816,7 +793,7 @@ impl LocalMachine {
             refusal.last_in = Some(LastInRefused::SiblingOwners);
             return Ok(Some(refusal));
         }
-        if none_must_ack {
+        if unpublished {
             return Ok(None);
         }
         let unacked = siblings
@@ -865,7 +842,7 @@ impl LocalMachine {
             })
     }
 
-    /// A local copy reads this Machine's own record, since its replicated row may lag.
+    /// Re-read local rotation under the claim.
     async fn in_siblings(
         &self,
         copy: &CopyState,

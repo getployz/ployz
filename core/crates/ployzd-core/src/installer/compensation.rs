@@ -41,14 +41,12 @@ pub(super) async fn install_or_compensate(
     source: &ReleaseSource,
     paths: &InstallPaths,
     guard: &mutation::InstallationGuard,
+    previous: Option<MachineVersion>,
     target: &MachineVersion,
     progress: impl FnMut(MachineUpgradeStage) -> Result<(), InstallError>,
 ) -> Result<(), UpgradeFailure> {
     let daemon = paths.daemon();
     let before = file_identity(&daemon);
-    let previous = super::release::installed_release(paths)
-        .await
-        .map_err(UpgradeFailure::NotRestored)?;
     // A unit that crashes on the new release is no longer running, so `try-restart` would leave
     // it stopped after the restore.
     let active_plugins: Vec<&str> = Unit::HELPERS
@@ -62,7 +60,7 @@ pub(super) async fn install_or_compensate(
         mode: InstallMode::SoftwareOnly,
     };
     let Err(error) = async {
-        super::install_locked(source, request, paths, guard, progress).await?;
+        super::install_locked(source, request, paths, guard, previous.as_ref(), progress).await?;
         soak(paths, target).await
     }
     .await

@@ -60,12 +60,12 @@
 macro_rules! rpc_catalog {
     ($consumer:ident) => {
         $consumer! {
-            package "ployz.rpc.v1"
+            package "ployz.rpc.v2"
             unary {
                 DescribeContract: (describe_contract, DescribeContractRequest, ContractDescription, DESCRIBE_CONTRACT_CAPABILITY, "ployz.rpc.describe-contract.v1", Always, Operator),
                 Inspect: (inspect, InspectRequest, MachineDetails, INSPECT_MACHINE_CAPABILITY, "ployz.machine.inspect.v1", Always, Operator),
                 Enroll: (enroll, EnrollRequest, Enrolled, ENROLL_MACHINE_CAPABILITY, "ployz.machine.enroll.v1", Always, Operator),
-                EnrollForRecovery: (enroll_for_recovery, EnrollForRecoveryRequest, Enrolled, ENROLL_FOR_RECOVERY_CAPABILITY, "ployz.machine.enroll-for-recovery.v1", Always, Operator),
+                EnrollForRecovery: (enroll_for_recovery, EnrollForRecoveryRequest, Enrolled, ENROLL_FOR_RECOVERY_CAPABILITY, "ployz.machine.enroll-for-recovery.v1", Always, Full),
                 WrapSealingKey: (wrap_sealing_key, WrapSealingKeyRequest, SealingKeyWrapped, WRAP_SEALING_KEY_CAPABILITY, "ployz.sealing.wrap.v1", Always, Full),
                 RecoverSealingKey: (recover_sealing_key, RecoverSealingKeyRequest, SealingKeyRecovered, RECOVER_SEALING_KEY_CAPABILITY, "ployz.sealing.recover.v1", Always, Full),
                 WrapRecoveryCopy: (wrap_recovery_copy, WrapRecoveryCopyRequest, WrapRecoveryCopyResponse, WRAP_RECOVERY_COPY_CAPABILITY, "ployz.sealing.passkey-wrap.v1", Always, Operator),
@@ -84,7 +84,6 @@ macro_rules! rpc_catalog {
                 ListMachines: (list_machines, ListMachinesRequest, MachineList, LIST_MACHINES_CAPABILITY, "ployz.machine.list.v1", Always, Operator),
                 UpdateMachine: (update_machine, UpdateMachineRequest, MachineUpdated, UPDATE_MACHINE_CAPABILITY, "ployz.machine.update.v1", Always, Operator),
                 RequestMachineUpgrade: (request_machine_upgrade, RequestMachineUpgradeRequest, MachineUpgradeAttempt, REQUEST_MACHINE_UPGRADE_CAPABILITY, "ployz.machine.upgrade.request.v1", Always, Operator),
-                GenerateSealingKey: (generate_sealing_key, GenerateSealingKeyRequest, SealingKeyHeld, GENERATE_SEALING_KEY_CAPABILITY, "ployz.sealing.generate.v1", Always, Operator),
                 ShareSealingKey: (share_sealing_key, ShareSealingKeyRequest, SealingKeyShared, SHARE_SEALING_KEY_CAPABILITY, "ployz.sealing.share.v1", Always, Operator),
                 InstallSealingKey: (install_sealing_key, InstallSealingKeyRequest, SealingKeyHeld, INSTALL_SEALING_KEY_CAPABILITY, "ployz.sealing.install.v1", Always, Operator),
                 Leave: (leave, LeaveRequest, Left, LEAVE_MACHINE_CAPABILITY, "ployz.machine.leave.v1", Always, Full),
@@ -126,7 +125,6 @@ macro_rules! rpc_catalog {
                 ReadLiveRoutes: (read_live_routes, ReadLiveRoutesRequest, LiveRoutesRead, READ_LIVE_ROUTES_CAPABILITY, "ployz.serving.routes.live.v1", Cluster, Operator),
                 ReadRoutedAddresses: (read_routed_addresses, ReadRoutedAddressesRequest, RoutedAddresses, READ_ROUTED_ADDRESSES_CAPABILITY, "ployz.serving.routed-addresses.v1", Cluster, Operator),
                 ReadRoutedCopies: (read_routed_copies, ReadRoutedCopiesRequest, RoutedCopies, READ_ROUTED_COPIES_CAPABILITY, "ployz.serving.routed.v1", Cluster, Operator),
-                PushRouteHint: (push_route_hint, PushRouteHintRequest, PushRouteHintResponse, PUSH_ROUTE_HINT_CAPABILITY, "ployz.serving.routes.hint.v1", Cluster, Operator),
                 SetIngressDoors: (set_ingress_doors, SetIngressDoorsRequest, IngressDoorsSet, SET_INGRESS_DOORS_CAPABILITY, "ployz.ingress.doors.v1", Cluster, Operator),
                 SetPrivateAccess: (set_private_access, SetPrivateAccessRequest, PrivateAccessSet, SET_PRIVATE_ACCESS_CAPABILITY, "ployz.private-access.v1", Cluster, Operator),
                 SetBackupBucket: (set_backup_bucket, SetBackupBucketRequest, BackupBucketSet, SET_BACKUP_BUCKET_CAPABILITY, "ployz.backup.bucket.v1", Cluster, Operator),
@@ -166,10 +164,6 @@ macro_rules! rpc_catalog {
                 /// capsule, and takes that Machine's restrictions with `ConfirmJoin` before it
                 /// participates. An admitting Machine that advertises it seals them.
                 JOIN_TRUST_CAPABILITY: ("ployz.machine.join-trust.v1", Always),
-                /// A joiner that claims it peers with the Members a Register answer lists beside
-                /// its approval's, so it replays an Enroll whose answer lists others. An admitting
-                /// Machine answers a resent Register for it with the Members it sees then.
-                JOIN_PEERS_CAPABILITY: ("ployz.machine.join.peers.v1", Always),
                 /// `SetVolumeCopy` honours `gen`, takes the `floor` want and refuses `stale`.
                 VOLUME_FLOOR_CAPABILITY: ("ployz.volume.copy.floor.v1", Container),
                 /// `SetVolumeSize` takes `allow_shrink` and lowers a bound down to its floor.

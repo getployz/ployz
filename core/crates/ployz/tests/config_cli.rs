@@ -481,10 +481,9 @@ fn serve(
                 } }),
             )
         }
-        (Some(_), "/api/cli/server-access") => (
-            200,
-            json!({ "connections": [{ "tcp": engine() }], "unreachable": [] }),
-        ),
+        (Some(_), "/api/cli/server-access") => {
+            (200, json!({ "connections": engine(), "unreachable": [] }))
+        }
         (Some(who), "/api/cli/agent/ask")
             if let Some(refused) = runtime_refusal(who.organization.as_str()) =>
         {
@@ -985,31 +984,51 @@ const OFFLINE_SERVER: &str = "cccccccccccccccccccccccccccccccc";
 const BUSY_SERVER: &str = "dddddddddddddddddddddddddddddddd";
 const OLD_CLOUD_SERVER: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 
-/// The Engine Cloud's Server access dials: it names every Server above.
-fn engine() -> std::net::SocketAddr {
-    static ENGINE: std::sync::OnceLock<std::net::SocketAddr> = std::sync::OnceLock::new();
-    *ENGINE.get_or_init(|| {
-        let (sent, address) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let runtime = tokio::runtime::Runtime::new().unwrap();
-            runtime.block_on(async {
-                let mut service = engine::DiscoveryService::new(engine::test_description());
-                service.machines = [
-                    ('a', "web-1"),
-                    ('c', "web-2"),
-                    ('d', "web-3"),
-                    ('e', "web-4"),
-                ]
-                .into_iter()
-                .map(|(hex, name)| engine::machine(hex, name))
-                .collect();
-                let (address, server) = engine::serve_discovery(service).await;
-                sent.send(address).unwrap();
-                server.await
-            })
+/// The connections Cloud's Server access hands out for `fleet`: its entry, then each
+/// Server's own, naming the Machine that answers there.
+fn fleet_connections(fleet: &engine::Fleet) -> Value {
+    std::iter::once(json!({ "tcp": fleet.entry }))
+        .chain(
+            fleet
+                .servers
+                .iter()
+                .map(|(machine, address)| json!({ "tcp": address, "machine_id": machine })),
+        )
+        .collect()
+}
+
+/// Serve `service` as a fleet for the life of the test process; returns its connections.
+fn serve_fleet_forever(service: engine::DiscoveryService) -> Value {
+    let (sent, connections) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let fleet = engine::serve_fleet(service).await;
+            sent.send(fleet_connections(&fleet)).unwrap();
+            std::future::pending::<()>().await;
         });
-        address.recv().unwrap()
-    })
+    });
+    connections.recv().unwrap()
+}
+
+/// The Engine Cloud's Server access dials: it names every Server above.
+fn engine() -> Value {
+    static ENGINE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    ENGINE
+        .get_or_init(|| {
+            let mut service = engine::DiscoveryService::new(engine::test_description());
+            service.machines = [
+                ('a', "web-1"),
+                ('c', "web-2"),
+                ('d', "web-3"),
+                ('e', "web-4"),
+            ]
+            .into_iter()
+            .map(|(hex, name)| engine::machine(hex, name))
+            .collect();
+            serve_fleet_forever(service)
+        })
+        .clone()
 }
 
 fn cloud_server() -> ployz_core::Machine {
@@ -1022,6 +1041,7 @@ fn cloud_server() -> ployz_core::Machine {
         name: ployz_core::MachineName::parse("web-1").unwrap(),
         subnet: "10.210.1.0/24".parse().unwrap(),
         public_key: ployz_core::WireGuardPublicKey([1; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         advertised_endpoints: Vec::new(),
         runtime: Default::default(),
@@ -2158,53 +2178,47 @@ fn status_keeps_a_down_server_past_a_slow_first_use_and_routes_read() {
     std::fs::remove_file(home.path().join("config.yaml")).unwrap();
     // web-2 is Down with no daemon version, and web-1 serves one In copy of web, so status
     // reads its routes.
-    let (sent, engine) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async {
-            let mut service = engine::DiscoveryService::new(engine::test_description());
-            let mut down = engine::machine('c', "web-2");
-            down.membership = ployz_core::MembershipObservation::Down;
-            service.machines = vec![engine::machine('a', "web-1"), down];
-            service.routes_delay = std::time::Duration::from_secs(9);
-            let copy =
-                ployz_core::ContainerObservation::try_from(ployz_core::ContainerObservationParts {
-                    rotation: Some(ployz_core::CopyRotation::In),
-                    r#gen: None,
-                    container_id: ployz_core::ContainerId::parse("1".repeat(64)).unwrap(),
-                    display_name: "web-1".into(),
-                    created_at_unix_nanos: 1,
-                    machine_id: engine::machine_id('a'),
-                    namespace: ployz_core::Namespace::parse("shop-production").unwrap(),
-                    kind: ployz_core::ContainerKind::ServiceContainer,
-                    runtime: ployz_core::ContainerRuntimeObservation::Running {
-                        health: ployz_core::HealthObservation::Healthy,
-                    },
-                    effective_healthcheck: None,
-                    resolved_spec: serde_json::from_value(json!({
-                        "service_id": "b".repeat(32),
-                        "name": "web",
-                        "mode": { "mode": "replicated", "replicas": 1 },
-                        "container": { "image": "nginx:alpine", "pull_policy": "missing" }
-                    }))
-                    .unwrap(),
-                    address: Some(ployz_core::ContainerAddress("10.210.10.2".parse().unwrap())),
-                    labels: Default::default(),
-                    stopped: false,
-                    run: None,
-                    log_driver: None,
-                    admission: None,
-                    replaced_by: None,
-                    handed_off: None,
-                })
-                .unwrap();
-            service.listed_containers.lock().unwrap().push(copy);
-            let (address, server) = engine::serve_discovery(service).await;
-            sent.send(address).unwrap();
-            server.await
-        })
-    });
-    let access = json!({ "connections": [{ "tcp": engine.recv().unwrap() }], "unreachable": [] });
+    let connections = {
+        let mut service = engine::DiscoveryService::new(engine::test_description());
+        let mut down = engine::machine('c', "web-2");
+        down.membership = ployz_core::MembershipObservation::Down;
+        service.machines = vec![engine::machine('a', "web-1"), down];
+        service.routes_delay = std::time::Duration::from_secs(9);
+        let copy =
+            ployz_core::ContainerObservation::try_from(ployz_core::ContainerObservationParts {
+                rotation: Some(ployz_core::CopyRotation::In),
+                r#gen: None,
+                container_id: ployz_core::ContainerId::parse("1".repeat(64)).unwrap(),
+                display_name: "web-1".into(),
+                created_at_unix_nanos: 1,
+                machine_id: engine::machine_id('a'),
+                namespace: ployz_core::Namespace::parse("shop-production").unwrap(),
+                kind: ployz_core::ContainerKind::ServiceContainer,
+                runtime: ployz_core::ContainerRuntimeObservation::Running {
+                    health: ployz_core::HealthObservation::Healthy,
+                },
+                effective_healthcheck: None,
+                resolved_spec: serde_json::from_value(json!({
+                    "service_id": "b".repeat(32),
+                    "name": "web",
+                    "mode": { "mode": "replicated", "replicas": 1 },
+                    "container": { "image": "nginx:alpine", "pull_policy": "missing" }
+                }))
+                .unwrap(),
+                address: Some(ployz_core::ContainerAddress("10.210.10.2".parse().unwrap())),
+                labels: Default::default(),
+                stopped: false,
+                run: None,
+                log_driver: None,
+                admission: None,
+                replaced_by: None,
+                handed_off: None,
+            })
+            .unwrap();
+        service.listed_containers.lock().unwrap().push(copy);
+        serve_fleet_forever(service)
+    };
+    let access = json!({ "connections": connections, "unreachable": [] });
     // A first use that waits on Cloud's holder setup; together over 15s, each stage
     // inside its own timeout.
     let (cloud, asked) = server_access(access, std::time::Duration::from_secs(7));
@@ -2215,16 +2229,13 @@ fn status_keeps_a_down_server_past_a_slow_first_use_and_routes_read() {
         .args(["--json", "status"])
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
     let status: Value = result_of(&output.stdout);
-    // web-2 lists no daemon version, so it hasn't joined and holds no copies.
     assert_eq!(
         status["attention"],
         json!([{
-            "reason": "machine_joining",
-            "message": "Hasn't joined and may still be joining. Once that Server is deleted or \
-                        won't join, take it out with \
-                        `ployz server forget cccccccccccccccccccccccccccccccc`.",
+            "reason": "machine_down",
+            "message": "Down. Its copies serve again once it's back.",
             "machine": "web-2",
         }]),
         "{status}"
@@ -7503,7 +7514,7 @@ fn signed_in_an_upgrade_runs_in_cloud_along_the_release_channel() {
         "{mismatch}"
     );
 
-    let exact = error(&target, &["server", "upgrade", "0.3.1", CLOUD_SERVER]);
+    let exact = error(&target, &["server", "upgrade", "0.5.1", CLOUD_SERVER]);
     assert_eq!(exact["code"], json!("invalid_argument"), "{exact}");
     assert_eq!(seen.runs().len(), 3, "an exact version never reaches Cloud");
 }

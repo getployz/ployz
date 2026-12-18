@@ -10,7 +10,6 @@ use ployz_core::{
 use thiserror::Error;
 use zeroize::{Zeroize as _, Zeroizing};
 
-use crate::corrosion::ClusterSealing;
 use crate::network::WireGuardPrivateKey;
 
 const FILE_NAME: &str = "sealing.key";
@@ -20,13 +19,14 @@ const FILE_NAME: &str = "sealing.key";
 pub(crate) type Floors =
     std::collections::BTreeMap<ployz_core::QualifiedService, ployz_core::authority::Timestamp>;
 
-/// The trust an admitting Machine seals for a joiner after the floors: exactly the keys it
+/// The trust an admitting Machine seals for a joiner after the floors: the founder, the keys it
 /// trusts and the ones it removed. A joiner that claims `join-trust.v1` installs this and
 /// nothing a relayed body lists. Only the Sealing Key's holders can seal it, and the joiner
 /// opens it only from a capsule whose key matches the approval its anchor signed. Readers
 /// ignore unknown fields, so a later field rides along to a newer joiner.
-#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct JoinTrust {
+    pub roster_root: ployz_core::MachineId,
     pub devices: Vec<ployz_core::DeviceKey>,
     pub passkeys: Vec<ployz_core::authority::Passkey>,
     pub grants: Vec<ployz_core::authority::Grant>,
@@ -89,32 +89,16 @@ impl KeyFile<SealingPublicKey> {
         }
     }
 
-    /// This Machine's Sealing: the key its file holds, or, when the file holds
-    /// none, what `cluster` reads of the Cluster's Sealing. `cluster` is
-    /// awaited only then, so a held key never waits on or fails with a
-    /// Cluster read.
-    ///
-    /// # Errors
-    /// Returns `cluster`'s error.
-    pub(crate) async fn sealing<E>(
-        self,
-        cluster: impl Future<Output = Result<Option<ClusterSealing>, E>>,
-    ) -> Result<Sealing, E> {
-        match self {
-            Self::Held(public_key) => Ok(Sealing::Held { public_key }),
-            Self::Absent | Self::Unusable => cluster.await.map(lacking_key),
-        }
-    }
-}
-
-/// What a Machine whose key file holds no key reports, given the Cluster's
-/// Sealing as it reads it (`None` with no Cluster store): the key a recovery
-/// awaits, and otherwise that it needs access.
-pub(crate) fn lacking_key(cluster: Option<ClusterSealing>) -> Sealing {
-    match cluster {
-        Some(ClusterSealing::AwaitsRecovery(public_key)) => Sealing::AwaitsRecovery { public_key },
-        Some(ClusterSealing::Published { .. } | ClusterSealing::Unsealed) | None => {
-            Sealing::NeedsAccess
+    /// What this Machine reports of its Sealing: the key its file holds, and otherwise the
+    /// key its recovery seed awaits, which only a founder that founded without a key has.
+    /// Any other Machine without a key needs one handed over.
+    pub(crate) fn sealing(self, seed: Option<&ployz_core::RecoverySeed>) -> Sealing {
+        match (self, seed) {
+            (Self::Held(public_key), _) => Sealing::Held { public_key },
+            (Self::Absent | Self::Unusable, Some(seed)) => Sealing::AwaitsRecovery {
+                public_key: seed.expected_public_key,
+            },
+            (Self::Absent | Self::Unusable, None) => Sealing::NeedsAccess,
         }
     }
 }
@@ -892,54 +876,6 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_lacking_the_key_reports_only_an_awaited_key() {
-        let published = SealingKey::generate().public_key();
-        let awaited = SealingKey::generate().public_key();
-
-        assert_eq!(lacking_key(None), Sealing::NeedsAccess);
-        assert_eq!(
-            lacking_key(Some(ClusterSealing::Unsealed)),
-            Sealing::NeedsAccess
-        );
-        assert_eq!(
-            lacking_key(Some(ClusterSealing::Published {
-                key: published,
-                superseded: Some(awaited),
-            })),
-            Sealing::NeedsAccess
-        );
-        assert_eq!(
-            lacking_key(Some(ClusterSealing::AwaitsRecovery(awaited))),
-            Sealing::AwaitsRecovery {
-                public_key: awaited
-            }
-        );
-    }
-
-    #[tokio::test]
-    async fn a_held_key_reads_no_cluster_and_a_missing_one_reads_it() {
-        let held = SealingKey::generate().public_key();
-        let awaited = SealingKey::generate().public_key();
-        let unread = async { unreachable!("a held key reads no Cluster") };
-        let awaits = || async { Ok::<_, ()>(Some(ClusterSealing::AwaitsRecovery(awaited))) };
-
-        assert_eq!(
-            KeyFile::Held(held).sealing::<()>(unread).await,
-            Ok(Sealing::Held { public_key: held })
-        );
-        for file in [KeyFile::Absent, KeyFile::Unusable] {
-            assert_eq!(
-                file.sealing(awaits()).await,
-                Ok(Sealing::AwaitsRecovery {
-                    public_key: awaited
-                }),
-                "{file:?}"
-            );
-            assert_eq!(file.sealing(async { Err("unread") }).await, Err("unread"));
-        }
-    }
-
-    #[test]
     fn sealing_key_generates_a_new_key_each_time() {
         assert_ne!(SealingKey::generate(), SealingKey::generate());
     }
@@ -1374,6 +1310,7 @@ mod tests {
                     name: ployz_core::MachineName::parse("joiner").unwrap(),
                     subnet: "10.210.6.0/24".parse().unwrap(),
                     public_key: WireGuardPublicKey([6; 32]),
+                    waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                     public_ip: None,
                     advertised_endpoints: vec![],
                     policy: ployz_core::InitialMachinePolicy {

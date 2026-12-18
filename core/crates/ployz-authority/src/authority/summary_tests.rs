@@ -66,6 +66,7 @@ fn asked_for(service: Value) -> VersionsAsked {
         "cluster": (crate::SealingPublicKey::from_bytes([9; 32])),
         "namespace": "little-finch-production",
         "volumes": {"postgres-data": {"name": "postgres-data", "unborn": true}},
+        "first_on": "1".repeat(32),
         "services": [service],
         "pins": {"ghcr.io/railwayapp-templates/postgres-ssl:18": PIN},
         "operation": "0f8fad5bd9cb469fa16570867728950e",

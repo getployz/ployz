@@ -123,6 +123,18 @@ pub(super) trait StepBody: Statement {
     fn ask(&self) -> Ask<'_>;
 }
 
+/// A bundle witnesses its non-version steps. Each version needs its own admission.
+#[must_use]
+pub fn step_evidence<T: Statement>(
+    bundle: &Signed<ProposalApproval>,
+    step: &Signed<T>,
+) -> Option<super::Evidence> {
+    match T::RECEIPT {
+        super::ReceiptPurpose::Admission => step.evidence(),
+        super::ReceiptPurpose::Witness => bundle.evidence(),
+    }
+}
+
 /// Open `step`, an unsigned step body, as the step of `bundle` it names, signed by one of
 /// a key this Machine trusts. Returns the body, its approver, and this Machine's Cluster
 /// key. The caller checks the body against its request.
@@ -154,7 +166,10 @@ pub(super) fn open_step<T: StepBody>(
         .find(|approver| approver.signs_as(plan.signer));
     first_mismatch([(MismatchField::Signer, by.is_some())])?;
     placed(&plan, step, &body)?;
-    let by = by.expect("the signer check passed");
+    let mut by = by.expect("the signer check passed");
+    if let Approver::Session(held) = &mut by {
+        held.receipt = step_evidence(bundle, step);
+    }
     Ok((body, by, cluster))
 }
 

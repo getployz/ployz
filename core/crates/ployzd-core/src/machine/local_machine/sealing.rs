@@ -1,28 +1,22 @@
-//! Backfilling the Cluster's Sealing Key onto this Machine, one route at a time.
+//! Sharing the Cluster's Sealing Key between Members, so one that lost its key file gets
+//! it back from another that holds it.
 //!
-//! An operator drives these: Generate on one Machine of a Cluster founded before
-//! Sealing Keys existed, then Share from a holder and Install on each Machine that
-//! still needs access. No route elects anything; each only checks that what it is
-//! asked to do agrees with its key file and with the Cluster's Sealing as this
-//! Machine reads it: the key its replica publishes or awaits, or the key its own
-//! RecoverySeed awaits.
-//!
-//! A key file that is not 32 bytes ([`KeyFile::Unusable`]) holds no key to keep,
-//! so Generate and Install read it as a missing file and may replace it. Share
-//! needs a key and refuses it. A file that cannot be read is never replaced.
+//! Both sides are exact current assignments of this Machine's membership, and the key is
+//! the Cluster's own: Install keeps it only as [`keep`] decides. A joiner gets the key in
+//! its approved Register answer, the one use of its join, so Share never takes a join
+//! approval.
 
-use ployz_core::authority::MismatchField;
 use std::io;
 
 use ployz_core::{
-    GenerateSealingKeyRequest, InstallSealingKeyRequest, MachineId, SealingKeyHeld,
-    SealingKeyShared, SealingPublicKey, ShareSealingKeyRequest,
+    InstallSealingKeyRequest, Machine, MachineId, SealingKeyHeld, SealingKeyShared,
+    SealingPublicKey, ShareSealingKeyRequest,
 };
 use thiserror::Error as ThisError;
 
-use super::join_approval::Entered;
+use super::sealing_recovery::{Conflict, Keep, keep};
 use super::{KeyChangeHeld, LocalMachine};
-use crate::corrosion::ClusterSealing;
+use crate::machine::LocalMachineRecord;
 use crate::sealing_key::{Floors, KeyFile, OpenError, Removals, SealingKey};
 
 #[derive(Debug, ThisError)]
@@ -33,8 +27,6 @@ pub enum Error {
     Unwritable(#[source] io::Error),
     #[error("the Cluster's Sealing public key is {0}")]
     Published(SealingPublicKey),
-    #[error("the Cluster awaits recovery of Sealing public key {0}")]
-    AwaitsRecovery(SealingPublicKey),
     #[error("this Machine holds no Sealing Key")]
     NotHeld,
     #[error("this Machine holds Sealing public key {held}, not {requested}")]
@@ -52,10 +44,6 @@ pub enum Error {
         #[source]
         source: OpenError,
     },
-    #[error(
-        "this Cluster's backups open only with the Sealing Key it lost, so recover that key instead of replacing it"
-    )]
-    BackupsHeld,
     #[error("the sealed Sealing Key is {opened}, not {requested}")]
     SealedAnother {
         opened: SealingPublicKey,
@@ -64,86 +52,6 @@ pub enum Error {
 }
 
 impl LocalMachine {
-    /// Write `key` as this Machine's Sealing Key, over `replaced`, the file read before: none,
-    /// or one that was not 32 bytes.
-    async fn store_sealing_key(
-        &self,
-        key: SealingKey,
-        replaced: &KeyFile,
-    ) -> Result<(), super::Error> {
-        let public_key = key.public_key();
-        self.owner
-            .mutate(move |store| store.set_sealing_key(Some(&key)))
-            .await?
-            .map_err(Error::Unwritable)?;
-        if *replaced == KeyFile::Unusable {
-            tracing::warn!(
-                machine = %self.record().id(),
-                %public_key,
-                "replaced a Sealing Key file that was not 32 bytes"
-            );
-        }
-        Ok(())
-    }
-
-    pub async fn generate_sealing_key(
-        &self,
-        GenerateSealingKeyRequest { replaces }: GenerateSealingKeyRequest,
-    ) -> Result<SealingKeyHeld, super::Error> {
-        self.finish_mutation(move |local| async move { local.generate_admitted(replaces).await })
-            .await
-    }
-
-    async fn generate_admitted(
-        &self,
-        replaces: Option<SealingPublicKey>,
-    ) -> Result<SealingKeyHeld, super::Error> {
-        let record = self.record();
-        record.require_participating()?;
-        let data_dir = self.owner.data_dir();
-        let file = SealingKey::read(data_dir).map_err(Error::Unreadable)?;
-        match &file {
-            KeyFile::Held(held) => {
-                let public_key = held.public_key();
-                if replaces.is_some_and(|awaited| awaited != public_key) {
-                    let replicated = self.replicated()?;
-                    let cluster = replicated.cluster_sealing(record.recovery_seed()).await?;
-                    if cluster.blocking_recovery(None) == replaces {
-                        replicated.publish_sealing_public_key(public_key).await?;
-                    }
-                }
-                tracing::info!(
-                    machine = %record.id(),
-                    %public_key,
-                    "this Machine already holds the Cluster's Sealing Key"
-                );
-                return Ok(SealingKeyHeld { public_key });
-            }
-            KeyFile::Absent | KeyFile::Unusable => {}
-        }
-        let replicated = self.replicated()?;
-        let cluster = replicated.cluster_sealing(record.recovery_seed()).await?;
-        if let ClusterSealing::Published { key: published, .. } = cluster {
-            return Err(Error::Published(published).into());
-        }
-        if let Some(awaited) = cluster.blocking_recovery(replaces) {
-            return Err(Error::AwaitsRecovery(awaited).into());
-        }
-        if replaces.is_some() && super::backup::bucket_known(self).await? {
-            return Err(Error::BackupsHeld.into());
-        }
-        let key = SealingKey::generate();
-        let public_key = key.public_key();
-        self.store_sealing_key(key, &file).await?;
-        replicated.publish_sealing_public_key(public_key).await?;
-        tracing::info!(
-            machine = %record.id(),
-            %public_key,
-            "generated the Cluster's Sealing Key"
-        );
-        Ok(SealingKeyHeld { public_key })
-    }
-
     /// The floors to seal beside `key` for a recipient that `opens_floors`. `None` for one
     /// that doesn't, since an older ployzd refuses a payload that carries them; it then
     /// misses them, as it would miss a forget sent before it joined.
@@ -158,133 +66,78 @@ impl LocalMachine {
         self.approvals.floors_in(key.public_key()).await.map(Some)
     }
 
+    /// Seal the Cluster's Sealing Key to a Member that lost its own, with this Machine's
+    /// floors and removals beside it.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a join approval, a recipient that is not an exact current assignment with
+    /// that WireGuard key, a removed one, and a key file that is not the Cluster's.
     pub async fn share_sealing_key(
         &self,
         request: ShareSealingKeyRequest,
     ) -> Result<SealingKeyShared, super::Error> {
-        self.finish_mutation(
-            move |local| async move { local.share_sealing_key_admitted(request).await },
-        )
-        .await
+        self.finish_mutation(move |local| async move { local.share_admitted(request).await })
+            .await
     }
 
-    async fn share_sealing_key_admitted(
+    async fn share_admitted(
         &self,
         request: ShareSealingKeyRequest,
     ) -> Result<SealingKeyShared, super::Error> {
-        self.refuse_removed(request.machine, Some(request.public_key))
-            .await?;
-        let record = self.record();
-        let key = SealingKey::load(self.owner.data_dir())
-            .map_err(Error::Unreadable)?
-            .ok_or(Error::NotHeld)?;
-        let recipient = self
-            .replicated()?
-            .machine(&request.machine.to_string())
-            .await?;
-        if let Some(row) = &recipient
-            && row.public_key != request.public_key
-        {
-            return Err(Error::WireGuardKeyMismatch(request.machine).into());
+        if request.join_approval.is_some() {
+            return Err(super::Error::Unavailable(
+                "A joining Server gets the Sealing Key in its approved registration.",
+            ));
         }
-        let Some(approval) = request.join_approval.as_ref() else {
-            // A Member's signed join already named its WireGuard key as a recipient of this
-            // key, so sealing to it again gives it nothing new. Anyone else needs a person's
-            // approval, which a caller can't stand in for.
-            let recipient = recipient.filter(|row| record.trusts_member(row)).ok_or(
-                super::Error::JoinRefused(ployz_core::authority::AuthorityRefusal::Unsigned {
-                    purpose: ployz_core::authority::Purpose::Join,
-                }),
-            )?;
-            let sealed = self.seal_to(&key, &recipient).await?;
-            tracing::info!(
-                machine = %record.id(),
-                recipient = %request.machine,
-                public_key = %key.public_key(),
-                "shared the Cluster's Sealing Key with a Member"
-            );
-            return Ok(SealingKeyShared { sealed });
-        };
-        let recipient = recipient.ok_or(Error::UnknownMachine(request.machine))?;
-        let body = approval.open().map_err(super::Error::JoinRefused)?;
-        if body.machine.id != request.machine || body.sealing_recipient != request.public_key {
+        self.record().require_participating()?;
+        // Sharing to anyone but a Member would need a person's approval, which a caller
+        // can't stand in for.
+        let found = self.assigned(request.machine, Some(request.public_key));
+        if let Err(super::Error::Sealing(Error::UnknownMachine(_))) = &found {
             return Err(super::Error::JoinRefused(
-                ployz_core::authority::AuthorityRefusal::Mismatch {
-                    field: MismatchField::SealingRecipient,
+                ployz_core::authority::AuthorityRefusal::Unsigned {
+                    purpose: ployz_core::authority::Purpose::Join,
                 },
             ));
         }
-        let fresh = match self
-            .enter_join(request.machine, |stored| Ok(stored.approval == *approval))
-            .await?
-        {
-            Entered::Fresh(fresh) => fresh,
-            Entered::Replayed(stored) => {
-                return match stored.reply {
-                    super::consumption::JoinReply::Share(sealed) => Ok(SealingKeyShared { sealed }),
-                    super::consumption::JoinReply::Register(_) => {
-                        Err(super::Error::JoinConsumed(request.machine))
-                    }
-                };
-            }
-        };
-        let network = super::published_network(&record, self.replicated()?).await?;
-        self.verify_join(
-            approval,
-            &ployz_core::authority::join::JoinAllocation::from(&recipient),
-            network,
-        )
-        .await?;
-        let sealed = self.seal_to(&key, &recipient).await?;
-        self.consume_join(
-            fresh,
-            super::consumption::JoinResult {
-                approval: approval.clone(),
-                reply: super::consumption::JoinReply::Share(sealed.clone()),
-                sealed_trust: false,
-            },
-        )
-        .await?;
+        let recipient = found?;
+        let key = self.held_cluster_key()?;
+        let floors = self.floors_for(&key, true).await?;
+        // Read again after the floors, so a Member removed meanwhile gets nothing.
+        let record = self.record();
+        let recipient = assigned_in(&record, recipient.id, Some(recipient.public_key))?;
+        let sealed = key.seal_from(
+            record.private_key(),
+            &recipient.public_key,
+            floors.as_ref(),
+            Some(&removals(&record)),
+        )?;
         tracing::info!(
             machine = %record.id(),
-            recipient = %request.machine,
+            recipient = %recipient.id,
             public_key = %key.public_key(),
-            "shared the Cluster's Sealing Key"
+            "shared the Cluster's Sealing Key with a Member"
         );
         Ok(SealingKeyShared { sealed })
     }
 
-    /// Seal `key` to `recipient`'s WireGuard key, with the floors its daemon opens.
-    async fn seal_to(
+    /// `machine` as an exact current assignment, with `public_key` when given.
+    fn assigned(
         &self,
-        key: &SealingKey,
-        recipient: &ployz_core::Machine,
-    ) -> Result<ployz_core::SealedSealingKey, super::Error> {
-        // The recipient's own row says what its daemon opens: it publishes that row itself.
-        let opens_floors = recipient
-            .runtime
-            .claim(ployz_core::FORGET_VERSIONS_CAPABILITY)
-            == ployz_core::Claim::Advertises;
-        let floors = self.floors_for(key, opens_floors).await?;
-        // A recovery founder may already participate, so it takes the removals this Machine
-        // holds, as a joiner takes them with its restrictions. An older ployzd refuses them.
-        let record = self.record();
-        let removals = (opens_floors
-            && recipient.runtime.claim(ployz_core::JOIN_TRUST_CAPABILITY)
-                == ployz_core::Claim::Advertises)
-            .then(|| Removals {
-                removed_keys: record.removed_keys().to_vec(),
-                removed_grants: record.removed_grants().to_vec(),
-                removed_members: record.removed_members().to_vec(),
-            });
-        Ok(key.seal_from(
-            record.private_key(),
-            &recipient.public_key,
-            floors.as_ref(),
-            removals.as_ref(),
-        )?)
+        machine: MachineId,
+        public_key: Option<ployz_core::WireGuardPublicKey>,
+    ) -> Result<Machine, super::Error> {
+        assigned_in(&self.record(), machine, public_key)
     }
 
+    /// Keep the Cluster's Sealing Key another Member sealed to this Machine, and take the
+    /// floors and removals sealed beside it.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a replacement key, a sender that is not an exact current assignment, a blob
+    /// that does not open from it as the requested key, and anything [`keep`] refuses.
     pub async fn install_sealing_key(
         &self,
         request: InstallSealingKeyRequest,
@@ -304,11 +157,16 @@ impl LocalMachine {
     ) -> Result<SealingKeyHeld, super::Error> {
         let record = self.record();
         record.require_participating()?;
-        let replicated = self.replicated()?;
-        let sender = replicated
-            .machine(&request.from.to_string())
-            .await?
-            .ok_or(Error::UnknownMachine(request.from))?;
+        let cluster = record
+            .membership_cluster()
+            .ok_or(super::Error::Unavailable(
+                "This Server enrolled under no Cluster Sealing key to install.",
+            ))?;
+        // The Cluster's key is the one this Machine enrolled under; nothing replaces it.
+        if request.replaces.is_some() {
+            return Err(Error::Published(cluster).into());
+        }
+        let sender = self.assigned(request.from, None)?;
         let (key, floors, removals) =
             SealingKey::open_from(&request.sealed, record.private_key(), &sender.public_key)
                 .map_err(|source| Error::Unopenable {
@@ -323,63 +181,36 @@ impl LocalMachine {
             }
             .into());
         }
-        self.approvals.install_floors(public_key, floors).await?;
-        let data_dir = self.owner.data_dir();
-        let file = SealingKey::read(data_dir).map_err(Error::Unreadable)?;
-        match &file {
-            KeyFile::Held(held) if *held == key => {
-                match replicated.cluster_sealing(record.recovery_seed()).await {
-                    Ok(cluster) => {
-                        if let Some(awaited) = cluster
-                            .blocking_recovery(request.replaces)
-                            .filter(|awaited| *awaited != public_key)
-                        {
-                            return Err(Error::AwaitsRecovery(awaited).into());
-                        }
-                    }
-                    Err(error) => tracing::warn!(
-                        machine = %record.id(),
-                        %public_key,
-                        error = %ployz_core::error_chain::inline(&error),
-                        "could not read whether the Cluster awaits recovery of another Sealing Key; publishing the held key"
-                    ),
-                }
-                self.take_removals(key_change, removals).await?;
-                replicated.publish_sealing_public_key(public_key).await?;
-                tracing::info!(
-                    machine = %record.id(),
-                    from = %request.from,
-                    %public_key,
-                    "this Machine already holds this Sealing Key"
-                );
-                return Ok(SealingKeyHeld { public_key });
-            }
-            KeyFile::Held(held) => {
-                return Err(Error::HeldAnother {
-                    held: held.public_key(),
-                    requested: public_key,
-                }
-                .into());
-            }
-            KeyFile::Absent | KeyFile::Unusable => {}
-        }
-        let cluster = replicated.cluster_sealing(record.recovery_seed()).await?;
-        if let ClusterSealing::Published { key: published, .. } = cluster
-            && published != public_key
-        {
-            return Err(Error::Published(published).into());
-        }
-        if let Some(awaited) = cluster
-            .blocking_recovery(request.replaces)
-            .filter(|awaited| *awaited != public_key)
-        {
-            return Err(Error::AwaitsRecovery(awaited).into());
-        }
-        // Removals land before the key, so an Install cut off after either write leaves a
-        // Machine that already enforces them, and a retry finds it holding the key.
+        let file = SealingKey::read(self.owner.data_dir()).map_err(Error::Unreadable)?;
+        let kept =
+            keep(Some(cluster), file.public().into(), public_key).map_err(
+                |conflict| match conflict {
+                    Conflict::NoCluster | Conflict::NotCluster(_) => Error::Published(cluster),
+                    Conflict::HeldAnother(held) => Error::HeldAnother {
+                        held,
+                        requested: public_key,
+                    },
+                },
+            )?;
+        // Restrictions land before the key, so an Install cut off after either write leaves
+        // a Machine that already enforces them, and a retry finds it holding the key.
+        self.approvals.install_floors(cluster, floors).await?;
         self.take_removals(key_change, removals).await?;
-        self.store_sealing_key(key, &file).await?;
-        replicated.publish_sealing_public_key(public_key).await?;
+        if kept == Keep::Write {
+            // The sender may have been removed while this ran: keep nothing it sent then.
+            self.assigned(sender.id, Some(sender.public_key))?;
+            self.owner
+                .mutate(move |store| store.set_sealing_key(Some(&key)))
+                .await?
+                .map_err(Error::Unwritable)?;
+            if file == KeyFile::Unusable {
+                tracing::warn!(
+                    machine = %record.id(),
+                    %public_key,
+                    "replaced a Sealing Key file that was not 32 bytes"
+                );
+            }
+        }
         tracing::info!(
             machine = %record.id(),
             from = %request.from,
@@ -414,3 +245,40 @@ impl LocalMachine {
         Ok(())
     }
 }
+
+/// `machine` as an exact current assignment of `record`, not disputed and not removed, with
+/// `public_key` when given.
+fn assigned_in(
+    record: &LocalMachineRecord,
+    machine: MachineId,
+    public_key: Option<ployz_core::WireGuardPublicKey>,
+) -> Result<Machine, super::Error> {
+    if record.removes_member(machine, public_key) {
+        return Err(super::Error::MemberRemoved(machine));
+    }
+    let row = record
+        .assignments()
+        .iter()
+        .find(|row| row.id == machine)
+        .filter(|row| {
+            record.conflicts().all(|rival| rival.id != machine) && record.accepts_machine(row)
+        })
+        .ok_or(Error::UnknownMachine(machine))?;
+    if public_key.is_some_and(|key| key != row.public_key) {
+        return Err(Error::WireGuardKeyMismatch(machine).into());
+    }
+    Ok(row.clone())
+}
+
+/// The removals this Machine holds, for a Member to take beside the key.
+fn removals(record: &LocalMachineRecord) -> Removals {
+    Removals {
+        removed_keys: record.removed_keys().to_vec(),
+        removed_grants: record.removed_grants().to_vec(),
+        removed_members: record.removed_members().to_vec(),
+    }
+}
+
+#[cfg(test)]
+#[path = "sealing_tests.rs"]
+mod tests;

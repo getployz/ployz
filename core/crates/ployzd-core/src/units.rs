@@ -53,10 +53,9 @@ mod tests {
         ];
     }
 
-    /// Units other code writes and the script removes: the check-in loop that releases before
-    /// Fleet Tokens were removed left on waiting hosts, and the per-attempt Upgrade workers
+    /// Units other code writes and the script removes: the per-attempt Upgrade workers
     /// (`installer/upgrade.rs`, `unit_name`).
-    const OTHER_WRITERS: [&str; 2] = ["ployz-checkin.service", "ployz-upgrade-*.service"];
+    const OTHER_WRITERS: [&str; 1] = ["ployz-upgrade-*.service"];
 
     fn uninstall_script() -> String {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/uninstall.sh");
@@ -84,8 +83,6 @@ mod tests {
         for (what, path) in [
             ("the data directory", layout.data_dir().to_path_buf()),
             ("the run directory", layout.run_dir().to_path_buf()),
-            ("the check-in directory", layout.checkin_dir()),
-            ("the Fleet Token file", layout.fleet_token()),
         ] {
             missing(what, &format!(":-{}}}", path.display()));
         }

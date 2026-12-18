@@ -472,6 +472,25 @@ impl RuleBasis {
     }
 }
 
+pub(super) fn first_server(
+    spec: &RequestedServiceSpec,
+    machines: &[MachineId],
+) -> Option<MachineId> {
+    machines
+        .iter()
+        .copied()
+        .filter(|id| {
+            spec.placement.constraints.iter().all(|constraint| {
+                let selector = constraint.as_str();
+                selector
+                    .strip_prefix("node.id==")
+                    .is_none_or(|value| value == id.as_str())
+                    && selector.strip_prefix("node.id!=") != Some(id.as_str())
+            })
+        })
+        .min()
+}
+
 impl AutoDeployRule {
     /// The rule that deploys every push of `names`' one branch with their Saved settings
     /// in `basis`: the next generation of the rule kept for the same repository, branch
@@ -504,6 +523,7 @@ impl AutoDeployRule {
             (&basis.namespace, &basis.volumes, None),
             terms.issued_at,
             |name| birth::nonce(terms.new_rule.as_bytes(), name),
+            |spec, _| first_server(spec, &terms.machines),
         )?;
         let mut services = names
             .iter()
@@ -598,6 +618,7 @@ impl AutoDeployRule {
             (&basis.namespace, &basis.volumes, None),
             terms.issued_at,
             |name| birth::nonce(terms.new_rule.as_bytes(), name),
+            |spec, _| first_server(spec, &terms.machines),
         )?;
         let mut services = names
             .iter()

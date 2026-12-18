@@ -227,7 +227,7 @@ impl LocalMachine {
                 .sealing()
                 .open_platform(ployz_core::PlatformPurpose::PrivateAccess, &sealed)
                 .map_err(Error::PrivateAccessKey)?;
-            Some((sealed, key, self.cluster_network().await?))
+            Some((sealed, key, self.cluster_network()?))
         } else {
             None
         };
@@ -328,7 +328,7 @@ impl LocalMachine {
             let state = containers
                 .machine_files().keep_private_access_state()
                 .map_err(Error::PrivateAccessState)?;
-            let pinned = private_access_router(local.cluster_network().await?, &sealed, state);
+            let pinned = private_access_router(local.cluster_network()?, &sealed, state);
             if spec != pinned {
                 tracing::warn!(
                     "the Private Access router here was created from a spec this daemon doesn't build; it is replaced with the pinned one, not started"

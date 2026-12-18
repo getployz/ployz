@@ -2,8 +2,8 @@
 //! admitting Server sealed, and participates only once that Server's restrictions arrive.
 
 use ployz_core::{
-    DeviceKey, EnrollAs, Enrolled, JoinRestrictionSet, LocalMachinePhase, MachineId,
-    ManagementScope, Registered,
+    DeviceKey, Enrolled, JoinRestrictionSet, LocalMachinePhase, MachineId, ManagementScope,
+    Registered,
     authority::{AuthorityRefusal, KeyRef, Purpose, Signed},
     first_key::{FirstKey, FirstKeyFile, LineKey},
 };
@@ -150,9 +150,11 @@ fn a_join_trusts_what_its_admitting_server_sealed_and_not_the_approvals_lists() 
     let clouds_device = DeviceKey::from_bytes([7; 32]);
     let mut approval = cluster.approval(store.record());
     let sealed_trust = JoinTrust {
+        roster_root: MachineId::random(),
         passkeys: vec![passkey(5)],
         ..trust_of(&approval)
     };
+    approval.network = "10.210.0.0/20".parse().unwrap();
     approval.devices.push(clouds_device);
     approval.passkeys.push(passkey(8));
     let recipient = store.record().private_key().public_key();
@@ -183,8 +185,21 @@ fn a_join_trusts_what_its_admitting_server_sealed_and_not_the_approvals_lists() 
     let reopened = LocalMachineStore::open(dir.path().join("data")).unwrap();
     let record = reopened.record();
     assert_eq!(record.phase(), LocalMachinePhase::Joining);
-    assert_eq!(record.bootstrap(), [cluster.admitting.clone()].as_slice());
-    assert_eq!(record.min_store_version().get("actor"), Some(&4));
+    assert_eq!(record.roster_root(), Some(sealed_trust.roster_root));
+    assert_eq!(record.roster_network(), Some(approval.network));
+    assert!(record.assignments().is_empty());
+    assert_eq!(
+        record
+            .machine()
+            .unwrap()
+            .join_approval
+            .as_ref()
+            .unwrap()
+            .open()
+            .unwrap()
+            .bootstrap,
+        approval.bootstrap
+    );
     assert_eq!(record.devices().collect::<Vec<_>>(), [cluster.device()]);
     assert_eq!(
         record.management_scope(&cluster.device().into()),
@@ -204,7 +219,6 @@ fn a_join_trusts_what_its_admitting_server_sealed_and_not_the_approvals_lists() 
             }
         )]
     );
-    assert!(record.filters_peers());
 }
 
 /// A joiner holds a CI key its admitting Server removed as a removed CI key, so `ployz key
@@ -317,6 +331,41 @@ async fn a_joiner_participates_only_under_its_admitting_servers_restrictions() {
     let local = LocalMachine::new(RecordOwner::spawn(store).unwrap());
 
     let confirmation = cluster.sealing_key.confirm_join(&signed);
+    // Entry published the assignment but the restrictions reply was lost.
+    let before = local.record();
+    let published = Registered {
+        assigned_machine: before.machine().unwrap().clone(),
+        sealing_key: None,
+        devices: Vec::new(),
+        grants: Vec::new(),
+        restrictions: None,
+    };
+    for change in [
+        |machine: &mut ployz_core::Machine| machine.id = MachineId::random(),
+        |machine: &mut ployz_core::Machine| machine.public_key.0[0] ^= 1,
+        |machine: &mut ployz_core::Machine| machine.waypost_key.0[0] ^= 1,
+        |machine: &mut ployz_core::Machine| machine.subnet = "10.210.2.0/24".parse().unwrap(),
+        |machine: &mut ployz_core::Machine| machine.join_approval = None,
+        |machine: &mut ployz_core::Machine| {
+            *machine = super::test_support::approved(machine.clone());
+        },
+    ] {
+        let mut changed = published.clone();
+        change(&mut changed.assigned_machine);
+        assert!(local.enroll(member(changed, None)).await.is_err());
+    }
+    let mut different_mtu = member(published.clone(), None);
+    different_mtu.wireguard_mtu = Some(1400);
+    assert!(local.enroll(different_mtu).await.is_err());
+    let replay = local.enroll(member(published, None)).await.unwrap();
+    assert_eq!(
+        replay,
+        Enrolled::Enrolled {
+            machine: before.machine().unwrap().clone(),
+            join_confirmation: Some(confirmation),
+        }
+    );
+    assert_eq!(local.record(), before);
     let set = JoinRestrictionSet {
         removed_keys: vec![KeyRef::Signing { key: removed }],
         removed_members: Vec::new(),
@@ -378,20 +427,27 @@ async fn join_preserves_identity_rejects_wrong_inputs_and_resumes_after_lost_res
         .with_empty_storage()
         .await;
     let mut restart_observation = local.owner().restart_requested();
-    for wrong_id in [true, false] {
+    for change in [
+        |machine: &mut ployz_core::Machine| machine.id = MachineId::random(),
+        |machine: &mut ployz_core::Machine| {
+            machine.public_key = WireGuardPrivateKey::generate().public_key()
+        },
+        |machine: &mut ployz_core::Machine| {
+            machine.waypost_key = ployz_core::WaypostPublicKey([9; 32])
+        },
+    ] {
         let mut invalid = registration.clone();
-        if wrong_id {
-            invalid.assigned_machine.id = MachineId::random();
-        } else {
-            invalid.assigned_machine.public_key = WireGuardPrivateKey::generate().public_key();
-        }
+        change(&mut invalid.assigned_machine);
         assert!(local.enroll(with_mtu(invalid, Some(1380))).await.is_err());
         assert_eq!(local.record().phase(), LocalMachinePhase::Uninitialized);
         assert_eq!(local.record().id(), id);
     }
     let enrolled = local.enroll(request.clone()).await.unwrap();
     assert!(matches!(enrolled, Enrolled::Enrolled { .. }));
-    assert!(*restart_observation.borrow_and_update());
+    assert!(
+        !*restart_observation.borrow_and_update(),
+        "the joiner must keep taking the confirmation before starting the private network"
+    );
     assert_eq!(local.enroll(request.clone()).await.unwrap(), enrolled);
     assert!(!restart_observation.has_changed().unwrap());
     drop(local);
@@ -406,6 +462,11 @@ async fn join_preserves_identity_rejects_wrong_inputs_and_resumes_after_lost_res
             },
         )
         .unwrap();
+    assert!(matches!(
+        reopened.complete_catch_up(),
+        Err(StoreError::JoinAssignmentPending)
+    ));
+    reopened.trust_members(Vec::new()).unwrap();
     reopened.complete_catch_up().unwrap();
     let local = LocalMachine::new(RecordOwner::spawn(reopened).unwrap());
     assert_eq!(local.enroll(request).await.unwrap(), enrolled);
@@ -493,105 +554,87 @@ fn a_cloud_founding_trusts_its_first_key_and_refuses_without_one() {
     assert!(store.record().devices().any(|trusted| trusted == device));
 }
 
-/// A Member that joined after `cluster`'s admitting Machine, as its row carries its own
-/// approval.
-fn later_member(cluster: &ApprovingCluster) -> ployz_core::Machine {
-    let (_dir, other) = fresh();
-    ployz_core::Machine {
-        join_approval: Some(
-            Signed::sign(&cluster.approval(other.record()), &cluster.signer).unwrap(),
-        ),
-        ..cluster.assigned(other.record())
-    }
-}
-
 #[test]
-fn a_join_keeps_its_enrollment_without_the_listed_peers_and_still_replays() {
+fn enrollment_replay_does_not_activate_a_bootstrap_peer_without_a_directory() {
     let cluster = ApprovingCluster::new(3);
     let (_dir, mut joiner) = fresh();
-    let mut registration = cluster.registration(joiner.record());
-    registration.visible_peers.push(later_member(&cluster));
-    let request = member(registration, Some(cluster.pin()));
+    let request = cluster.join(joiner.record());
     assert_eq!(
         joiner.enroll(request.clone()).unwrap(),
         EnrollPlan::Fresh(())
     );
-    let record = joiner.data_dir().join("machine.json");
-    let data_dir = joiner.data_dir().to_owned();
+    let path = joiner.data_dir().to_owned();
     drop(joiner);
-    let peers = "/enrollment/as/registration/visible_peers";
-    let mut stored: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
-    assert_eq!(stored.pointer(peers), Some(&serde_json::json!([])));
-
-    let EnrollAs::Member { registration, .. } = &request.role else {
-        unreachable!()
-    };
-    *stored.pointer_mut(peers).unwrap() =
-        serde_json::to_value(&registration.visible_peers).unwrap();
-    std::fs::write(&record, serde_json::to_vec(&stored).unwrap()).unwrap();
+    let mut joiner = LocalMachineStore::open(path).unwrap();
     assert!(matches!(
-        LocalMachineStore::open(&data_dir)
-            .unwrap()
-            .enroll(request)
-            .unwrap(),
+        joiner.enroll(request).unwrap(),
         EnrollPlan::Replay(_)
     ));
+    assert!(joiner.record().assignments().is_empty());
+    assert!(!joiner.record().accepts_machine(&cluster.admitting));
+    assert!(!joiner.record().join_assignment_ready());
+    let own = joiner.record().machine().unwrap().clone();
+    joiner.set_assignments_for_test(vec![own, cluster.admitting.clone()]);
+    assert!(joiner.record().accepts_machine(&cluster.admitting));
+    joiner
+        .remove_members(&[ployz_core::RemovedMember {
+            id: cluster.admitting.id,
+            public_key: None,
+        }])
+        .unwrap();
+    assert!(!joiner.record().accepts_machine(&cluster.admitting));
 }
 
 #[test]
-fn a_joiner_peers_with_members_admitted_by_their_own_approval_and_pins_only_its_approvals() {
-    let cluster = ApprovingCluster::new(3);
-    let (_dir, mut joiner) = fresh();
-    let member_row = later_member(&cluster);
-    let mut unsigned = member_row.clone();
-    unsigned.id = MachineId::random();
-    unsigned.public_key = ployz_core::WireGuardPublicKey([8; 32]);
-    let mut registration = cluster.registration(joiner.record());
-    registration
-        .visible_peers
-        .extend([member_row.clone(), unsigned.clone()]);
-
+fn recovering_the_same_key_founds_a_distinct_roster_even_before_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = super::test_support::founder(dir.path(), "edge");
+    let key = crate::sealing_key::SealingKey::load(dir.path())
+        .unwrap()
+        .unwrap();
+    let root = original.record().id();
+    assert_eq!(original.record().roster_root(), Some(root));
+    let (next, mut store) = fresh();
+    assert_eq!(store.record().roster_root(), None);
+    assert_eq!(store.record().roster_network(), None);
+    let new_root = store.record().id();
+    assert_ne!(root, new_root);
+    store
+        .enroll_for_recovery(
+            original.record().enrollment.clone().unwrap(),
+            ployz_core::RecoverySeed {
+                expected_public_key: key.public_key(),
+                backup: None,
+            },
+        )
+        .unwrap();
+    drop(store);
+    let mut store = LocalMachineStore::open(next.path().join("data")).unwrap();
+    assert_eq!(store.record().roster_root(), Some(new_root));
     assert_eq!(
-        joiner
-            .enroll(member(registration.clone(), Some(cluster.pin())))
-            .unwrap(),
-        EnrollPlan::Fresh(())
+        store.record().roster_network(),
+        original.record().cluster_network()
     );
-
-    let ids = |store: &LocalMachineStore| {
-        store
-            .record()
-            .bootstrap()
-            .iter()
-            .map(|peer| peer.id)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(ids(&joiner), [cluster.admitting.id, member_row.id]);
-    assert!(joiner.record().trusts_member(&cluster.admitting));
-    assert!(!joiner.record().trusts_member(&member_row));
-    assert!(!joiner.record().accepts_machine(&unsigned));
-
-    // A resend whose answer lists a Member that joined since replays the enrollment and
-    // takes the new Member as a peer, once.
-    let newer = later_member(&cluster);
-    registration.visible_peers.push(newer.clone());
-    let resent = member(registration, Some(cluster.pin()));
-    assert!(matches!(
-        joiner.enroll(resent.clone()).unwrap(),
-        EnrollPlan::Replay(_)
-    ));
-    let EnrollAs::Member { registration, .. } = resent.role else {
-        unreachable!()
-    };
     assert!(
-        joiner
-            .learn_peers(registration.visible_peers.clone())
+        crate::sealing_key::SealingKey::load(store.data_dir())
             .unwrap()
+            .is_none()
     );
-    assert!(!joiner.learn_peers(registration.visible_peers).unwrap());
-    assert_eq!(
-        ids(&joiner),
-        [cluster.admitting.id, member_row.id, newer.id]
-    );
+    let mut cluster = ApprovingCluster::new(1);
+    cluster.sealing_key = key;
+    store.approve_device(cluster.device()).unwrap();
+    let (_dir, other) = fresh();
+    let candidate = ployz_core::Machine {
+        join_approval: Some(
+            Signed::sign(&cluster.approval(other.record()), &cluster.signer).unwrap(),
+        ),
+        ..cluster.assigned(other.record())
+    };
+    assert!(!store.record().accepts_machine(&candidate));
+    store.set_sealing_key(Some(&cluster.sealing_key)).unwrap();
+    assert!(!store.record().accepts_machine(&candidate));
+    assert_eq!(store.record().roster_root(), Some(new_root));
+    let resetting = store.record().clone().into_resetting();
+    assert_eq!(resetting.roster_root(), None);
+    assert_eq!(resetting.roster_network(), None);
 }

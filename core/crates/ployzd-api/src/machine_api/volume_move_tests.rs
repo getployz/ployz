@@ -1,3 +1,4 @@
+use super::super::tests::{copy_plugin, inspection};
 use super::*;
 use ployz_core::{DockerVolumeName, Gen, Namespace, SetVolumeCopyReply};
 use ployzd_core::storage::test_support::FakePlugin;
@@ -22,7 +23,7 @@ fn snapshot() -> Value {
 }
 
 fn plugin(before: Value, route: &str, after: Value) -> FakePlugin {
-    let plugin = FakePlugin::default();
+    let plugin = copy_plugin();
     plugin.reply(INSPECT_ROUTE, before);
     plugin.reply(route, after.clone());
     let replies = plugin.replies.clone();
@@ -132,8 +133,8 @@ async fn moved_service_stays_routed() {
 
     let moved = only_container(fleet.node(1));
     assert!(fleet.node(1).running(moved));
-    fleet.published(moved, Some(CopyRotation::In)).await;
-    let row = fleet.store.container(&moved).await.unwrap().unwrap();
+    fleet.check_rotation(moved, Some(CopyRotation::In)).await;
+    let row = fleet.observed(moved).await.unwrap();
     assert_eq!(row.copy_gen(), Gen::new(2));
 
     // The Move's removal of the old holder, as a user remove of an In copy.
@@ -194,7 +195,7 @@ async fn unhealthy_destination_keeps_source_and_fails_run() {
         json!({"Status": "running", "Health": {"Status": "healthy"}}),
     );
     set_copy(&destination, create).await;
-    fleet.published(moved, Some(CopyRotation::In)).await;
+    fleet.check_rotation(moved, Some(CopyRotation::In)).await;
 }
 
 /// A destination that exits right after Docker starts it is not In, so the Move keeps
@@ -775,40 +776,35 @@ fn promotes(plugin: &FakePlugin) -> usize {
         .count()
 }
 
-/// A preview's Writer start pulls its image once, before the promote: a registry that
-/// refuses every pull after that one never leaves a promoted copy with no holder.
 #[tokio::test]
-async fn a_preview_start_pulls_once_so_no_refused_pull_follows_its_promote() {
-    let fleet = Fleet::start().await;
-    let node = fleet.node(0);
-    let (namespace, spec, volume) = preview_on(node);
-    *node.fake.pulls_left.lock().unwrap() = Some(1);
-    let plugin = plugin(
-        preview_root(&spec, &volume, 0),
-        WRITER_ROUTE,
-        preview_root(&spec, &volume, 1),
-    );
-    let service = fleet.with_plugin(0, &plugin);
+async fn a_preview_start_needs_complete_copy_evidence_before_promoting() {
+    for servers in [3, 1] {
+        let fleet = Fleet::with_servers(servers).await;
+        let node = fleet.node(0);
+        let (namespace, spec, volume) = preview_on(node);
+        *node.fake.pulls_left.lock().unwrap() = Some(1);
+        let plugin = preview_plugin(&spec, &volume);
+        let service = fleet.with_plugin(0, &plugin);
+        let reply = try_set_copy(&service, preview_writer(&namespace, &spec, &volume)).await;
 
-    let reply = try_set_copy(&service, preview_writer(&namespace, &spec, &volume)).await;
-
-    assert!(
-        !reply
-            .as_ref()
-            .is_err_and(|error| error.contains("toomanyrequests")),
-        "the start pulled again: {reply:?}"
-    );
-    assert!(
-        promotes(&plugin) == 0 || holds_a_container(node),
-        "the copy was promoted with no holder made: {reply:?}"
-    );
+        if servers == 1 {
+            reply.expect("a registry allowing just one pull still starts the writer");
+            assert_eq!(promotes(&plugin), 1);
+            assert!(holds_a_container(node));
+        } else {
+            let refusal = reply.expect_err("the other owners have no reachable storage plugin");
+            assert!(refusal.contains("peer inventory"), "{refusal}");
+            assert_eq!(promotes(&plugin), 0);
+            assert!(!holds_a_container(node));
+        }
+    }
 }
 
 /// A preview start never runs a Container its slot kept from an image its tag no longer
 /// names, and refuses it before the promote: its checks read the image the tag names now.
 #[tokio::test]
 async fn a_preview_start_refuses_a_kept_container_of_the_image_its_tag_left() {
-    let fleet = Fleet::start().await;
+    let fleet = Fleet::with_servers(1).await;
     let node = fleet.node(0);
     let (namespace, spec, volume) = preview_on(node);
     let (first, moved) = (
@@ -821,11 +817,7 @@ async fn a_preview_start_refuses_a_kept_container_of_the_image_its_tag_left() {
         .lock()
         .unwrap()
         .insert(tag.clone(), first.clone());
-    let plugin = plugin(
-        preview_root(&spec, &volume, 0),
-        WRITER_ROUTE,
-        preview_root(&spec, &volume, 1),
-    );
+    let plugin = preview_plugin(&spec, &volume);
     let service = fleet.with_plugin(0, &plugin);
     // The first start makes its Container from the first image, which exits at once.
     node.fake.exit_on_start.store(true, Ordering::SeqCst);
@@ -926,7 +918,7 @@ async fn created_preview(
 
 #[tokio::test]
 async fn a_preview_runs_an_image_whose_volume_sits_above_its_own_with_a_tmpfs_there() {
-    let fleet = Fleet::start().await;
+    let fleet = Fleet::with_servers(1).await;
     let node = fleet.node(0);
     node.fake
         .image_volumes
@@ -994,7 +986,7 @@ fn preview_plugin(spec: &ResolvedServiceSpec, volume: &DockerVolumeName) -> Fake
 /// or Seed reaches its data, and a repeat Close sweeps again.
 #[tokio::test]
 async fn a_closed_preview_runs_and_receives_nothing_more() {
-    let fleet = Fleet::start().await;
+    let fleet = Fleet::with_servers(1).await;
     let node = fleet.node(0);
     let (_, spec, volume) = preview_on(node);
     let plugin = preview_plugin(&spec, &volume);
@@ -1041,7 +1033,7 @@ async fn a_closed_preview_runs_and_receives_nothing_more() {
         "a start after the Close promoted"
     );
     let pull = json!({"name":volume, "expect":{"kind":"writer", "epoch":0},
-        "want":{"kind":"mirror", "from":fleet.node(1).row.management_address(), "target":"f-2", "drain":0}});
+        "want":{"kind":"mirror", "from":machine_row(2).management_address(), "target":"f-2", "drain":0}});
     let pull = try_set_copy(&service, pull).await;
     assert!(
         pull.as_ref()
@@ -1100,7 +1092,7 @@ async fn a_close_of_a_preview_this_server_never_opened_touches_nothing() {
 /// so its Close sweeps that data rather than answering that the preview never ran here.
 #[tokio::test]
 async fn data_landing_before_any_create_opens_the_preview_for_its_close() {
-    let fleet = Fleet::start().await;
+    let fleet = Fleet::with_servers(1).await;
     let (namespace, spec, volume) = preview_on(fleet.node(0));
     let plugin = FakePlugin::default();
     let root = preview_root(&spec, &volume, 0)["Ok"].clone();
@@ -1130,10 +1122,13 @@ async fn data_landing_before_any_create_opens_the_preview_for_its_close() {
     assert!(closed.is_ok(), "{closed:?}");
     assert_eq!(calls_to(&plugin, PREVIEW_CLOSE_ROUTE), 1);
 
-    let fleet = Fleet::start().await;
+    let fleet = Fleet::with_servers(1).await;
     let (namespace, spec, volume) = preview_on(fleet.node(0));
     let plugin = FakePlugin::default();
-    plugin.reply("Volume.Inspect", json!({"Ok": {"copy": null}}));
+    plugin.reply(
+        ployzd_core::volume_copy::VOLUME_INSPECT_ROUTE,
+        json!({"Ok":inspection(&Value::Null)}),
+    );
     plugin.reply("Storage.Prepare", json!({"Ok": [volume]}));
     plugin.reply(PREVIEW_CLOSE_ROUTE, json!({"Ok": {}}));
     let service = fleet.with_plugin(0, &plugin);
@@ -1238,7 +1233,7 @@ async fn a_refused_seed_or_seed_copy_opens_no_preview() {
 /// switch behind a Close, lands nothing: it reads the record again under the switch.
 #[tokio::test]
 async fn a_seed_queued_behind_a_close_lands_nothing() {
-    let fleet = Fleet::start().await;
+    let fleet = Fleet::with_servers(1).await;
     let (_, spec, volume) = preview_on(fleet.node(0));
     let plugin = preview_plugin(&spec, &volume);
     let (service, namespace, _, volume) = created_preview(&fleet, &plugin).await;
@@ -1283,7 +1278,7 @@ async fn a_seed_queued_behind_a_close_lands_nothing() {
 /// makes another. Its resume, which a daemon start runs, sweeps again and marks it Closed.
 #[tokio::test]
 async fn a_close_stopped_mid_sweep_is_finished_by_its_resume() {
-    let fleet = Fleet::start().await;
+    let fleet = Fleet::with_servers(1).await;
     let node = fleet.node(0);
     let (_, spec, volume) = preview_on(node);
     let plugin = preview_plugin(&spec, &volume);
@@ -1330,7 +1325,7 @@ async fn a_close_stopped_mid_sweep_is_finished_by_its_resume() {
 /// it left starts no more.
 #[tokio::test]
 async fn a_container_a_close_left_behind_starts_no_more() {
-    let fleet = Fleet::start().await;
+    let fleet = Fleet::with_servers(1).await;
     let node = fleet.node(0);
     let (_, spec, volume) = preview_on(node);
     let plugin = preview_plugin(&spec, &volume);

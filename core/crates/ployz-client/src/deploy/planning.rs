@@ -133,8 +133,6 @@ pub struct DeployPlan {
 pub(super) struct Facts {
     /// Every snapshot Machine's name, so a report names a Machine the plan places nothing on.
     pub(super) machine_names: BTreeMap<MachineId, ployz_core::MachineName>,
-    /// Live Ingress Proxy Machines from the snapshot to receive best-effort route hints.
-    pub(super) ingress_proxies: Vec<MachineId>,
     /// The Services this Deploy takes out wherever they run: each named removal the
     /// snapshot observed, and each Service it prunes.
     pub(super) retiring: BTreeSet<QualifiedService>,
@@ -902,10 +900,9 @@ pub fn plan_ingress_repairs(snapshot: &DeploySnapshot) -> Vec<SlotRepair> {
 }
 
 /// `repairs` without the unchecked Servers that left since the plan read membership,
-/// by `reread`, a later read of it: one now marked leaving, or no longer listed,
-/// went with its ingress role. A plan can read membership just before a Leave marks
-/// the Server and then time out on it as it goes (#3288). Without a re-read, the
-/// repairs stand.
+/// by `reread`, a later read of it: one no longer listed went with its ingress role.
+/// A plan can read membership just before a Leave and then time out on the Server as
+/// it goes (#3288). Without a re-read, the repairs stand.
 #[must_use]
 pub fn without_departed(
     repairs: Vec<SlotRepair>,
@@ -918,9 +915,9 @@ pub fn without_departed(
         .into_iter()
         .filter(|repair| {
             !matches!(repair.action, SlotAction::Unchecked(_))
-                || reread.iter().any(|machine| {
-                    machine.machine.id == repair.machine_id && machine.machine.takes_part()
-                })
+                || reread
+                    .iter()
+                    .any(|machine| machine.machine.id == repair.machine_id)
         })
         .collect()
 }
@@ -1095,16 +1092,6 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
         registry_logins: std::collections::BTreeMap::new(),
         facts: Facts {
             machine_names: super::progress::machine_names(snapshot),
-            ingress_proxies: snapshot
-                .machines
-                .iter()
-                .filter(|machine| {
-                    machine.machine.accepts_ingress
-                        && machine.membership == MembershipObservation::Up
-                        && machine.invites_rpc()
-                })
-                .map(|machine| machine.machine.id)
-                .collect(),
             retiring: planned.retiring.into_iter().collect(),
             unobserved_containers: snapshot.listing_gaps().map(|gap| gap.machine).collect(),
             serving: snapshot
@@ -2229,6 +2216,7 @@ fn assemble_plan(
                 error @ (PlanError::NoWriter { .. }
                 | PlanError::CopiesUnknown { .. }
                 | PlanError::VolumeHolderUnknown { .. }
+                | PlanError::DockerVolumeUnseen { .. }
                 | PlanError::VolumeServerTakesNoServices { .. }
                 | PlanError::StatefulVolumeCount { .. }
                 | PlanError::CannotMove { .. }

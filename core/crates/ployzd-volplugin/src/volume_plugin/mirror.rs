@@ -322,6 +322,19 @@ impl VolumeStorage {
                 scope.name
             )));
         }
+        // The receipt binds only the origin and the point, so the slot must be one a Mirror
+        // start made here: never an old copy a cut or departure parked, or one it handed.
+        if self
+            .marks(&parent)
+            .local(Mark::MirrorRequest)
+            .await?
+            .is_none()
+        {
+            return Err(refused(format!(
+                "Volume {}'s copy on this Server isn't a Mirror, so it can't land as {into}",
+                scope.name
+            )));
+        }
         if self.receives.status(&scope.name).busy() {
             return Err(self
                 .refuse_found(

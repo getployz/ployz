@@ -24,7 +24,9 @@
 
 use std::fmt;
 
-use ployz_core::{PlacedImage, SlotRole, SnapshotName, WriterEpoch};
+use ployz_core::{
+    ManagementAddress, PlacedImage, SlotRole, SnapshotGuid, SnapshotName, WriterEpoch,
+};
 
 use super::{PluginError, Result, VolumeStorage};
 
@@ -108,7 +110,8 @@ pub(super) enum Mark {
     /// On a root a Writer promote made of a copy: its data arrived outside a hand-over and
     /// a Copy step, so a Baton's first start refuses it.
     Arrived,
-    /// On a root a departure froze: the guid of the departure snapshot it took. A slot
+    /// On a root a departure froze as this Machine's own: the guid of the departure snapshot
+    /// it took. A slot
     /// whose newest snapshot has that guid holds this Machine's own data, so promoting it
     /// back marks no arrival.
     Departed,
@@ -125,6 +128,19 @@ pub(super) enum Mark {
     MirrorLag,
     MirrorBaton,
     LandedBaton,
+    /// On a slot's `fs`: `<guid>:<Machine ID>`, the point this Machine handed to the
+    /// Server named, set before the answer that lets that Server promote it
+    /// ([`super::handoff`]). While the slot's newest is that point, nothing here makes it a
+    /// writer and no other Server gets it.
+    Handed,
+    /// On a root a departure froze as this Machine's own, whatever else it carries: the guid
+    /// of the departure snapshot it took. A slot whose newest is that guid holds a point this Server made
+    /// ([`super::handoff`]). Unlike `ployz:departed`, it says nothing about arrival.
+    Frozen,
+    /// On a slot's `fs`: the management address of the writer whose stream a mirror pull
+    /// received, set just before `ployz:pulled`. The promote asks it for the point
+    /// ([`super::handoff`]).
+    PulledFrom,
 }
 
 impl Mark {
@@ -162,6 +178,9 @@ impl Mark {
             Self::MirrorLag => "ployz:mirror-lag",
             Self::MirrorBaton => "ployz:mirror-baton",
             Self::LandedBaton => "ployz:landed-baton",
+            Self::Handed => "ployz:handed",
+            Self::PulledFrom => "ployz:pulled-from",
+            Self::Frozen => "ployz:frozen",
         }
     }
 }
@@ -333,6 +352,24 @@ impl Marks<'_> {
         self.apply(&[Write::on(Mark::Cut)]).await
     }
 
+    /// Binds the cut to the snapshot it parks at, once that snapshot exists, so the slot's
+    /// own claim names the point ([`super::handoff`]). Writes nothing when it already does.
+    pub(super) async fn bind_cut(&self, guid: SnapshotGuid) -> Result<()> {
+        let guid = guid.to_string();
+        if self.local(Mark::Cut).await?.as_deref() == Some(guid.as_str()) {
+            return Ok(());
+        }
+        self.apply(&[Write::Set(Mark::Cut, guid)]).await
+    }
+
+    /// Drops `mark` when the dataset carries it itself.
+    pub(super) async fn drop_local(&self, mark: Mark) -> Result<()> {
+        if self.local(mark).await?.is_some() {
+            self.apply(&[Write::Inherit(mark)]).await?;
+        }
+        Ok(())
+    }
+
     /// The image a promote recorded, or `None` when it recorded none.
     /// The image the root's epoch's start placed, when its mark reads as one. A mark that
     /// doesn't parse answers none, so the start places afresh and its promote rewrites it.
@@ -377,22 +414,31 @@ impl Marks<'_> {
         Ok(())
     }
 
-    /// The marks of a slot's `fs` a mirror pull received `newest` into: each mark that
-    /// describes a point the writer has since built on goes, then `newest` is recorded.
-    pub(super) fn received(newest: impl fmt::Display) -> Vec<Write> {
+    /// The marks of a slot's `fs` a mirror pull received `newest` into from `from`: each
+    /// mark that describes a point the writer has since built on goes, then the writer,
+    /// then `newest`.
+    pub(super) fn received(newest: impl fmt::Display, from: ManagementAddress) -> Vec<Write> {
         let mut writes = Self::clear_provenance();
+        writes.push(Write::Set(Mark::PulledFrom, from.0.to_string()));
         writes.push(Write::Set(Mark::Pulled, newest.to_string()));
         writes
     }
 
     /// Any cut, epoch, promote or seed mark describes a point another writer has since
-    /// built on. A restore mark stays through a pull: only the Create that takes up the
+    /// built on, and a handoff of the point this copy held ends once a pull proves another
+    /// Server sent it back. A restore mark stays through a pull: only the Create that takes up the
     /// restored root clears it, so Mount and Path keep refusing the root until then.
     pub(super) fn clear_provenance() -> Vec<Write> {
-        [Mark::Cut, Mark::Epoch, Mark::Promote, Mark::Seed]
-            .into_iter()
-            .map(Write::Inherit)
-            .collect()
+        [
+            Mark::Cut,
+            Mark::Epoch,
+            Mark::Promote,
+            Mark::Seed,
+            Mark::Handed,
+        ]
+        .into_iter()
+        .map(Write::Inherit)
+        .collect()
     }
 
     pub(super) async fn generation(&self) -> Result<u64> {

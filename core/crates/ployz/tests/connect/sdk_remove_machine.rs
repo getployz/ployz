@@ -6,14 +6,14 @@ use ployz_core::{
     ContractDescription, DockerVolumeName, MachineObservation, MembershipObservation, RpcErrorCode,
 };
 
-use super::support::{DiscoveryService, connected_client, machine};
+use super::support::{DiscoveryService, connected_client, connected_fleet, machine};
 use super::support::{empty_storage, machine_named};
 
 #[tokio::test]
 async fn a_membership_removal_sent_again_after_a_failed_storage_read_reads_it_again() {
     let (_description, peer, mut service) = cluster_with_a_held_peer(MembershipObservation::Up);
     service.storage_capacity = None;
-    let (mut client, server, _) = connected_client(service.clone()).await;
+    let (mut client, servers) = connected_fleet(service.clone()).await;
     let target = ployz_core::MachineTarget::from(&peer.machine.id);
 
     for _ in 0..2 {
@@ -24,7 +24,7 @@ async fn a_membership_removal_sent_again_after_a_failed_storage_read_reads_it_ag
         assert_eq!(error.code, RpcErrorCode::Unavailable, "{}", error.message);
     }
     assert!(service.removed_machines.lock().unwrap().is_empty());
-    server.abort();
+    servers.iter().for_each(tokio::task::JoinHandle::abort);
 }
 
 #[tokio::test]
@@ -153,7 +153,7 @@ async fn remove_machine_membership_removes_the_final_unpaired_machine() {
 #[tokio::test]
 async fn remove_machine_membership_forgets_a_server_that_answers_holding_copies() {
     let (_description, peer, service) = cluster_with_a_held_peer(MembershipObservation::Up);
-    let (mut client, server, _) = connected_client(service.clone()).await;
+    let (mut client, servers) = connected_fleet(service.clone()).await;
 
     client
         .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id), None)
@@ -164,7 +164,7 @@ async fn remove_machine_membership_forgets_a_server_that_answers_holding_copies(
         service.removed_machines.lock().unwrap().as_slice(),
         &[peer.machine.id]
     );
-    server.abort();
+    servers.iter().for_each(tokio::task::JoinHandle::abort);
 }
 
 #[tokio::test(start_paused = true)]
@@ -172,7 +172,7 @@ async fn remove_machine_membership_refuses_a_server_that_answered_before_going_q
     let (_description, peer, mut service) = cluster_with_a_held_peer(MembershipObservation::Up);
     service.storage_unavailable_for = 1;
     service.storage_hangs_after = Some(1);
-    let (mut client, server, _) = connected_client(service.clone()).await;
+    let (mut client, servers) = connected_fleet(service.clone()).await;
 
     let error = client
         .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id), None)
@@ -180,13 +180,13 @@ async fn remove_machine_membership_refuses_a_server_that_answered_before_going_q
         .unwrap_err();
     assert_eq!(error.code, RpcErrorCode::Unavailable);
     assert!(service.removed_machines.lock().unwrap().is_empty());
-    server.abort();
+    servers.iter().for_each(tokio::task::JoinHandle::abort);
 }
 
 #[tokio::test]
 async fn remove_machine_membership_removes_a_server_that_does_not_answer() {
     let (_description, peer, service) = cluster_with_a_held_peer(MembershipObservation::Down);
-    let (mut client, server, _) = connected_client(service.clone()).await;
+    let (mut client, servers) = connected_fleet(service.clone()).await;
 
     client
         .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id), None)
@@ -197,14 +197,14 @@ async fn remove_machine_membership_removes_a_server_that_does_not_answer() {
         service.removed_machines.lock().unwrap().as_slice(),
         &[peer.machine.id]
     );
-    server.abort();
+    servers.iter().for_each(tokio::task::JoinHandle::abort);
 }
 
 #[tokio::test(start_paused = true)]
 async fn remove_machine_membership_forgets_an_up_server_that_never_replies() {
     let (_description, peer, mut service) = cluster_with_a_held_peer(MembershipObservation::Up);
     service.storage_hangs_after = Some(0);
-    let (mut client, server, _) = connected_client(service.clone()).await;
+    let (mut client, servers) = connected_fleet(service.clone()).await;
 
     client
         .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id), None)
@@ -215,7 +215,7 @@ async fn remove_machine_membership_forgets_an_up_server_that_never_replies() {
         service.removed_machines.lock().unwrap().as_slice(),
         &[peer.machine.id]
     );
-    server.abort();
+    servers.iter().for_each(tokio::task::JoinHandle::abort);
 }
 
 /// An entry Machine and a peer `membership` reports, whose storage holds Volume `data`'s

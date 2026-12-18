@@ -3,7 +3,6 @@ use ployz_core::{ServiceId, ServiceName};
 use std::{
     collections::BTreeMap,
     fs,
-    future::Future,
     net::{Ipv6Addr, TcpListener},
     os::unix::fs::{MetadataExt, PermissionsExt},
     time::Duration,
@@ -22,11 +21,9 @@ use bollard::{
 };
 use futures_util::TryStreamExt;
 use ployz_core::{
-    AdvertisedEndpoint, ByteQuantity, CpuNanos, CreateVolumeRequest, DockerVolumeId, ImageRemoval,
-    ImageRemovalOutcome, MachineGateway, MachineName, ManagementAddress, Namespace, PullPolicy,
-    ResolvedServiceSpec,
+    ByteQuantity, CpuNanos, CreateVolumeRequest, DockerVolumeId, ImageRemoval, ImageRemovalOutcome,
+    MachineGateway, ManagementAddress, Namespace, PullPolicy, ResolvedServiceSpec,
 };
-use tokio_util::sync::CancellationToken;
 
 use super::*;
 
@@ -1084,63 +1081,20 @@ async fn container_creation_uses_bind_named_and_tmpfs_mounts() {
 }
 
 #[tokio::test]
-#[ignore = "requires Docker, alpine:3.23.3, and the pinned Corrosion image"]
+#[ignore = "requires Docker and alpine:3.23.3"]
 #[expect(
     clippy::disallowed_methods,
     reason = "a test Container Ployz never starts"
 )]
-async fn docker_events_and_rescans_publish_redacted_local_observations() {
+async fn direct_inventory_refuses_missing_specs_and_reads_current_redacted_observations() {
     let root = TestDir::new("ployzd-docker-observer");
-    let mut corrosion = crate::corrosion::CorrosionConfig::new(
-        root.0.join("corrosion"),
-        root.0.join("run"),
-        unused_address(),
-        unused_address(),
-        format!("ployz-corrosion-{}", MachineId::random()),
-    )
-    .start()
-    .await
-    .unwrap();
-    let replicated = corrosion.store().clone();
     let specs = MachineSpecStore::open(root.0.join("machine.db"))
         .await
         .unwrap();
     let docker = LocalDocker::connect().unwrap();
-    let mut local = crate::machine::LocalMachineStore::open(root.0.join("machine")).unwrap();
-    local
-        .enroll(ployz_core::EnrollRequest {
-            role: ployz_core::EnrollAs::Founder {
-                initial_policy: Default::default(),
-                name: MachineName::parse("observer").unwrap(),
-                cluster_network: "10.210.0.0/16".parse().unwrap(),
-                public_ip: None,
-                advertised_endpoints: vec![AdvertisedEndpoint("127.0.0.1:51820".parse().unwrap())],
-                grant: None,
-            },
-            wireguard_mtu: None,
-            pinned: Default::default(),
-        })
-        .unwrap();
-    let machine_id = local.record().id();
-    let local = crate::machine::RecordOwner::spawn(local).unwrap();
-    let foreign_machine_id = MachineId::random();
+    let machine_id = MachineId::random();
     let service_id = ServiceId::parse("a".repeat(32)).unwrap();
     let service_name = ServiceName::parse("api").unwrap();
-
-    let stale_local = fixture_observation(
-        ContainerId::parse("c".repeat(64)).unwrap(),
-        machine_id,
-        service_id,
-        service_name.clone(),
-    );
-    let stale_foreign = fixture_observation(
-        ContainerId::parse("d".repeat(64)).unwrap(),
-        foreign_machine_id,
-        service_id,
-        service_name.clone(),
-    );
-    replicated.publish_container(&stale_local).await.unwrap();
-    replicated.publish_container(&stale_foreign).await.unwrap();
 
     let service = create_managed_container(
         &docker.client,
@@ -1169,27 +1123,18 @@ async fn docker_events_and_rescans_publish_redacted_local_observations() {
         specs.put(&hook, None, &spec, None).await.unwrap();
     }
 
-    let runtime = ContainerRuntime::new(docker.clone(), specs.clone())
-        .replicating(
-            replicated.clone(),
-            local.clone(),
-            crate::storage::Plugin::default(),
-        )
-        .with_rescan_interval(Duration::from_secs(3));
-    let shutdown = CancellationToken::new();
-    let task = tokio::spawn({
-        let shutdown = shutdown.clone();
-        let runtime = runtime.clone();
-        async move { runtime.publish_observations(shutdown).await }
-    });
-
-    wait_for(Duration::from_secs(5), || async {
-        let observations = replicated.containers().await.unwrap().observations;
-        observations.iter().any(|item| item.container_id == service)
-            && observations.iter().any(|item| item.container_id == hook)
-    })
-    .await;
-    let observations = replicated.containers().await.unwrap().observations;
+    let runtime = ContainerRuntime::new(docker.clone(), specs.clone());
+    assert!(
+        matches!(runtime.list_containers(&machine_id).await, Err(Error::ContainerUnread { id, .. }) if id == fallback)
+    );
+    specs.put(&fallback, None, &spec, None).await.unwrap();
+    let observations = runtime
+        .list_containers(&machine_id)
+        .await
+        .unwrap()
+        .iter()
+        .map(redacted_container)
+        .collect::<Vec<_>>();
     let service_observation = observations
         .iter()
         .find(|item| item.container_id == service)
@@ -1212,7 +1157,11 @@ async fn docker_events_and_rescans_publish_redacted_local_observations() {
         hook_observation.runtime,
         ContainerRuntimeObservation::Created
     );
-    assert!(replicated.container(&fallback).await.unwrap().is_none());
+    assert!(
+        observations
+            .iter()
+            .any(|item| item.container_id == fallback)
+    );
     assert!(
         service_observation
             .resolved_spec
@@ -1230,16 +1179,6 @@ async fn docker_events_and_rescans_publish_redacted_local_observations() {
             .is_empty()
     );
     assert!(
-        !observations
-            .iter()
-            .any(|item| item.container_id == stale_local.container_id)
-    );
-    assert!(
-        observations
-            .iter()
-            .any(|item| item.container_id == stale_foreign.container_id)
-    );
-    assert!(
         !serde_json::to_string(&observations)
             .unwrap()
             .contains("DOCKER_SECRET")
@@ -1250,25 +1189,13 @@ async fn docker_events_and_rescans_publish_redacted_local_observations() {
         .start_container(service.as_str(), None)
         .await
         .unwrap();
-    wait_for(Duration::from_secs(2), || async {
-        replicated
-            .container(&service)
-            .await
-            .unwrap()
-            .is_some_and(|item| {
-                item.runtime
-                    == ContainerRuntimeObservation::Running {
-                        health: HealthObservation::NotConfigured,
-                    }
-            })
-    })
-    .await;
+    let running = runtime.list_containers(&machine_id).await.unwrap();
+    assert!(running.iter().any(|item| item.container_id == service
+        && item.runtime
+            == ContainerRuntimeObservation::Running {
+                health: HealthObservation::NotConfigured
+            }));
 
-    specs.put(&fallback, None, &spec, None).await.unwrap();
-    wait_for(Duration::from_secs(5), || async {
-        replicated.container(&fallback).await.unwrap().is_some()
-    })
-    .await;
     let renamed = format!("ployz-fallback-{}", MachineId::random());
     docker
         .client
@@ -1280,65 +1207,23 @@ async fn docker_events_and_rescans_publish_redacted_local_observations() {
         )
         .await
         .unwrap();
-    wall_clock(Duration::from_millis(500)).await;
-    assert_ne!(
-        replicated
-            .container(&fallback)
-            .await
-            .unwrap()
-            .unwrap()
-            .display_name,
-        renamed
-    );
-    wait_for(Duration::from_secs(5), || async {
-        replicated
-            .container(&fallback)
-            .await
-            .unwrap()
-            .is_some_and(|item| item.display_name == renamed)
-    })
-    .await;
-
     remove_container(&docker.client, &hook).await;
-    wait_for(Duration::from_secs(2), || async {
-        replicated.container(&hook).await.unwrap().is_none()
-    })
-    .await;
-    assert!(replicated.container(&service).await.unwrap().is_some());
+    let current = runtime.list_containers(&machine_id).await.unwrap();
+    assert!(
+        current
+            .iter()
+            .any(|item| item.container_id == fallback && item.display_name == renamed)
+    );
+    assert!(!current.iter().any(|item| item.container_id == hook));
+    assert!(current.iter().any(|item| item.container_id == service));
 
-    shutdown.cancel();
-    task.await.unwrap().unwrap();
-    let before_failure = replicated.raw_container(&service).await.unwrap();
     let invalid_socket = root.0.join("not-docker.sock");
     fs::write(&invalid_socket, []).unwrap();
     let failed_docker = LocalDocker::connect_socket(invalid_socket.to_str().unwrap()).unwrap();
-    let failed_runtime = ContainerRuntime::new(failed_docker, specs).replicating(
-        replicated.clone(),
-        local.clone(),
-        crate::storage::Plugin::default(),
-    );
-    let fail_shutdown = CancellationToken::new();
-    let fail_task = tokio::spawn({
-        let shutdown = fail_shutdown.clone();
-        async move { failed_runtime.publish_observations(shutdown).await }
-    });
-    wall_clock(Duration::from_secs(2)).await;
-    fail_shutdown.cancel();
-    fail_task.await.unwrap().unwrap();
-    assert_eq!(
-        replicated.raw_container(&service).await.unwrap(),
-        before_failure
-    );
-    assert!(
-        !serde_json::from_str::<serde_json::Value>(&before_failure.unwrap())
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .contains_key("sync_status")
-    );
+    let failed_runtime = ContainerRuntime::new(failed_docker, specs);
+    assert!(failed_runtime.list_containers(&machine_id).await.is_err());
     remove_container(&docker.client, &service).await;
     remove_container(&docker.client, &fallback).await;
-    corrosion.cleanup().await.unwrap();
 }
 
 async fn create_managed_container(
@@ -1399,55 +1284,6 @@ fn fixture_spec(service_id: &ServiceId, service_name: &ServiceName) -> ResolvedS
         }
     }))
     .unwrap()
-}
-
-fn fixture_observation(
-    container_id: ContainerId,
-    machine_id: MachineId,
-    service_id: ServiceId,
-    service_name: ServiceName,
-) -> ContainerObservation {
-    ContainerObservation::try_from(ployz_core::ContainerObservationParts {
-        rotation: None,
-        r#gen: None,
-        display_name: format!("{service_name}-stale"),
-        created_at_unix_nanos: 0,
-        machine_id,
-        namespace: Namespace::parse("app").unwrap(),
-        kind: ContainerKind::ServiceContainer,
-        runtime: ContainerRuntimeObservation::Created,
-        effective_healthcheck: None,
-        resolved_spec: fixture_spec(&service_id, &service_name),
-        address: None,
-        labels: BTreeMap::new(),
-        container_id,
-        stopped: false,
-        run: None,
-        log_driver: None,
-        admission: None,
-        replaced_by: None,
-        handed_off: None,
-    })
-    .unwrap()
-}
-
-async fn wait_for<F, Fut>(timeout: Duration, mut condition: F)
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = bool>,
-{
-    tokio::time::timeout(timeout, async {
-        while !condition().await {
-            wall_clock(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-}
-
-async fn wall_clock(duration: Duration) {
-    // real-wait: Docker and Corrosion are real processes behind sockets; nothing in-process signals their progress.
-    tokio::time::sleep(duration).await;
 }
 
 fn unused_address() -> std::net::SocketAddr {

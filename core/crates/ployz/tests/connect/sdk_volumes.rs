@@ -169,7 +169,7 @@ async fn remove_volumes_omits_machines_that_do_not_invite_rpc() {
     let mut down = machine('c', "down");
     down.membership = MembershipObservation::Down;
     service.machines = vec![machine('a', "one"), machine('b', "two"), down];
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = unix_session::connect(&session.directory, description.machine_id.as_str())
         .await
         .unwrap();
@@ -210,7 +210,7 @@ async fn timed_out_removal_retains_identity_and_unknown_completion() {
     // The Client owns this deadline; other tests cover the Session adapter.
     let mut service = DiscoveryService::new(advertised_description());
     service.machines = vec![machine('a', "one"), machine('b', "two")];
-    let (mut client, server, _) = super::support::connected_client(service).await;
+    let (mut client, servers) = super::support::connected_fleet(service).await;
     let outcomes = timeout(
         Duration::from_secs(15),
         client.remove_volumes(remove([volume('a', "slow"), volume('a', "data")], false)),
@@ -234,7 +234,7 @@ async fn timed_out_removal_retains_identity_and_unknown_completion() {
             outcome: VolumeRemovalOutcome::Removed
         }
     );
-    server.abort();
+    servers.iter().for_each(tokio::task::JoinHandle::abort);
 }
 
 #[tokio::test]
@@ -261,8 +261,8 @@ async fn a_volume_switch_the_target_never_answered_may_have_reached_it() {
 
 #[tokio::test]
 async fn a_volume_switch_whose_dial_to_the_target_failed_never_reached_it() {
-    let (client, _session, _machine) =
-        switch_session(machine_id('b'), SwitchFailure::Undialed).await;
+    let (client, _session, machine) = volume_session().await;
+    machine.stop(machine_id('b'));
     let failure = client
         .volume_switch(machine_id('b').as_str(), set_volume_copy())
         .await
@@ -337,7 +337,7 @@ async fn machine_supports_answers_what_the_target_describes_not_the_entry() {
         described_with(&[DESCRIBE_CONTRACT_CAPABILITY]),
     );
     let describes = service.describe_outcomes.clone();
-    let _machine = session.spawn_machine(keeps.machine_id, service).await;
+    let _machine = session.spawn_fleet(keeps.machine_id, service).await;
     let client = unix_session::connect(&session.directory, keeps.machine_id.as_str())
         .await
         .unwrap();
@@ -376,10 +376,9 @@ async fn node_smoke_covers_successful_and_partial_volume_removal() {
     service
         .set_volume_copy_failures
         .insert(machine_id('a'), SwitchFailure::Unanswered);
-    service
-        .set_volume_copy_failures
-        .insert(machine_id('c'), SwitchFailure::Undialed);
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let machine = session.spawn_fleet(description.machine_id, service).await;
+    // Machine c's socket refuses, so a dial to it never reaches it.
+    machine.stop(machine_id('c'));
     session
         .assert_sdk_script(
             "node_volumes.js",
@@ -398,7 +397,7 @@ async fn volume_session() -> (sdk::Session, UnixSession, super::unix_session::Fa
     let session = UnixSession::start().await;
     let mut service = DiscoveryService::new(description.clone());
     service.machines = vec![machine('a', "one"), machine('b', "two")];
-    let machine = session.spawn_machine(description.machine_id, service).await;
+    let machine = session.spawn_fleet(description.machine_id, service).await;
     let client = unix_session::connect(&session.directory, description.machine_id.as_str())
         .await
         .unwrap();
@@ -414,7 +413,7 @@ async fn switch_session(
     let mut service = DiscoveryService::new(description.clone());
     service.machines = vec![machine('a', "one"), machine('b', "two")];
     service.set_volume_copy_failures.insert(target, failure);
-    let machine = session.spawn_machine(description.machine_id, service).await;
+    let machine = session.spawn_fleet(description.machine_id, service).await;
     let client = unix_session::connect(&session.directory, description.machine_id.as_str())
         .await
         .unwrap();

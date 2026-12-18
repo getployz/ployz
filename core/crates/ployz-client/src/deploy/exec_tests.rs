@@ -522,24 +522,19 @@ impl Scripted {
                 .filter(|(applied, _)| self.moves().contains(applied))
                 .map(|(_, machine)| *machine),
         );
-        Ok(live_routes(
-            questions,
-            !self.incomplete,
-            down.clone(),
-            |service| {
-                let mut routes = if lags {
-                    self.before(service)
-                } else {
-                    self.routes(service, true)
-                };
-                for (machine, routed) in &mut routes {
-                    if down.contains(machine) {
-                        *routed = None;
-                    }
+        Ok(live_routes(questions, !self.incomplete, |service| {
+            let mut routes = if lags {
+                self.before(service)
+            } else {
+                self.routes(service, true)
+            };
+            for (machine, routed) in &mut routes {
+                if down.contains(machine) {
+                    *routed = None;
                 }
-                routes
-            },
-        ))
+            }
+            routes
+        }))
     }
 
     /// Every proxy already routes the In copies of `service`, as it would
@@ -1756,13 +1751,6 @@ impl CopyLifecycle for Scripted {
         }
         self.read_at(observer.machine().as_ref(), questions).await
     }
-
-    async fn push_route_hints(
-        &self,
-        _proxies: &[MachineId],
-        _observations: &[ContainerObservation],
-    ) {
-    }
 }
 
 impl DeployOperations for Scripted {
@@ -2124,6 +2112,7 @@ fn machine_record(id: MachineId) -> ployz_core::Machine {
             .parse()
             .unwrap(),
         public_key: ployz_core::WireGuardPublicKey([hex as u8; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         labels: Default::default(),
         accepts_builds: true,
@@ -2334,6 +2323,10 @@ async fn storage_preparation_failure_leaves_all_application_operations_unexecute
 }
 
 fn provisioned_spec() -> ResolvedServiceSpec {
+    provisioned_spec_born(None)
+}
+
+fn provisioned_spec_born(birth: Option<ployz_core::VolumeBirth>) -> ResolvedServiceSpec {
     let mut service = spec(None, None, None);
     let mut source = ployz_core::RawVolumeSource::Provisioned {
         name: DockerVolumeName::parse("data").unwrap(),
@@ -2341,7 +2334,7 @@ fn provisioned_spec() -> ResolvedServiceSpec {
             std::num::NonZeroU64::new(ployz_core::STORAGE_GIB).unwrap(),
         ),
         labels: Default::default(),
-        birth: None,
+        birth,
     }
     .admit()
     .unwrap();
@@ -2610,12 +2603,6 @@ fn an_earlier_lost_answer_never_hides_a_silent_target() {
     assert!(crate::connect::keep_lost_call(Some(lost), silent).target_unanswered());
 }
 
-/// What a restart wait reports after a run of attempts, the last of which repeats until the
-/// wait runs out. Every row is what `Client::repeat` reports for the same attempts through
-/// `keep_target_reply` and `keep_lost_call`. The two stay separate folds because one case
-/// differs: a redial the entry refuses ends this wait still saying an earlier send may have
-/// been done (`restart.rs`, `still_lost`), while `keep_lost_call` hands a refusal no retry
-/// fixes back as it is.
 #[tokio::test(start_paused = true)]
 async fn a_restart_wait_reports_what_its_attempts_showed_of_the_machine() {
     let machine = machine('1');

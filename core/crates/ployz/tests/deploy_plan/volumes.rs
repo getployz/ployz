@@ -1065,48 +1065,135 @@ fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
         automatic_provisioned_intent()
             .with_first_copies([(app_volume("data"), machine_id('1'))].into())
     };
-    for (case, intent, copies, rows, needle) in [
+    let backup = "ployz volume restore --backup <digest> --into <new name>";
+    for (case, intent, copies, rows, commands) in [
         (
             "a slot alone",
             automatic_provisioned_intent(),
             vec![('2', CopyRole::Slot)],
             vec![],
-            "Volume data has no writer; second holds its only copy. Make it the writer: ployz volume restore data --from second",
+            vec!["ployz volume restore data --from second", backup],
         ),
         (
             "a switching root",
             automatic_provisioned_intent(),
             vec![('1', CopyRole::Switching)],
             vec![provisioned_row('1')],
-            "Volume data is mid-Move; it is held as first (switching); ployz volume release data stops it",
+            vec!["ployz volume release data"],
         ),
         (
             "slots on both",
             automatic_provisioned_intent(),
             vec![('1', CopyRole::Slot), ('2', CopyRole::Slot)],
             vec![],
-            "Restore needs a single copy: keep the newest, delete each other one from the Volume's page in Ployz Cloud, which shows whether it is a mirror or an old copy, then run ployz volume restore data --from <server you kept>",
+            vec![backup],
         ),
         (
             "a deployed volume's slot",
             placed().with_deployed_volumes([app_volume("data")].into()),
             vec![('2', CopyRole::Slot)],
             vec![],
-            "Volume data has no writer; second holds its only copy. Make it the writer: ployz volume restore data --from second",
+            vec!["ployz volume restore data --from second", backup],
         ),
         (
             "a slot beside a restored volume's trash",
             placed(),
             vec![('2', CopyRole::Slot)],
             vec![],
-            "Volume data has no writer; second holds its only copy. Its newest data may wait in first's Trash, which keeps it for 7 days after the delete; ployz volume trash ls --server first shows it and when it expires. Nothing is lost, but bringing it back into this Environment isn't supported yet",
+            vec!["ployz volume trash restore <id> --server first --into <new name>"],
         ),
     ] {
         let preview = runner_preview(&intent, &copies_snapshot(&copies, rows)).unwrap();
         let rpc = only_blocked(&preview);
-        assert!(rpc.message.contains(needle), "{case}: {}", rpc.message);
+        for command in commands {
+            assert!(rpc.message.contains(command), "{case}: {}", rpc.message);
+        }
+        for deletes in ["volume rm", "server rm", "mirror rm", "delete each"] {
+            assert!(!rpc.message.contains(deletes), "{case}: {}", rpc.message);
+        }
         assert_eq!(rpc.code, RpcErrorCode::Conflict, "{case}");
         assert_eq!(rpc.details.get("reason").unwrap(), "no_writer", "{case}");
+    }
+}
+
+/// A staged move whose hand-over failed and passed back leaves the new Volume's copy on the
+/// Server it was moving to, while its source writes again. Releasing that copy would make a
+/// stale root writable, and reusing its name lands on other data, so the retry stages a new
+/// move. The move staged the Service and the new Volume's creation, so both are discarded,
+/// in that order, and the source never. Only while the source has no writer is it a move to
+/// finish with a release.
+#[test]
+fn a_failed_move_handed_back_to_its_writer_stages_a_new_move_and_keeps_the_leftover() {
+    let mut intent = automatic_provisioned_intent();
+    intent.moves.insert(
+        app_volume("data"),
+        ployz_core::VolumeMove {
+            from: app_volume("data-old"),
+            to: machine_id('2'),
+            max_downtime_secs: 20,
+            keep_mirror: true,
+        },
+    );
+    for (case, source, expected, refused) in [
+        (
+            "its source writes again",
+            Some(CopyRole::Writer),
+            vec![
+                "Volume data already has a copy on second",
+                "ployz diff",
+                "ployz discard api",
+                "ployz discard volumes.data",
+                "ployz volume mirror data-old --to second --wait",
+                "ployz service move api --to second",
+            ],
+            vec![
+                "volume release",
+                "volume rm",
+                "mirror rm",
+                "--from",
+                "ployz discard volumes.data-old",
+            ],
+        ),
+        (
+            "its source handed over",
+            Some(CopyRole::Switching),
+            vec!["ployz volume release data"],
+            vec!["discard"],
+        ),
+        (
+            "no source copy",
+            None,
+            vec!["ployz volume release data"],
+            vec!["discard"],
+        ),
+    ] {
+        let mut snapshot = copies_snapshot(&[('2', CopyRole::Switching)], vec![]);
+        if let Some(role) = source {
+            let Some(Ok(capacity)) = snapshot.storage_capacity.get_mut(&machine_id('1')) else {
+                panic!("fixture capacity for first")
+            };
+            capacity.copies.insert(
+                app_volume("data-old"),
+                ployz_core::ProvisionedCopy::new(
+                    ployz_core::CopyPlace::of(role, None),
+                    maximum_bytes(1_073_741_824),
+                    0,
+                ),
+            );
+        }
+        let preview = runner_preview(&intent, &snapshot).unwrap();
+        let rpc = only_blocked(&preview);
+        let mut after = 0;
+        for line in expected {
+            let at = rpc.message[after..]
+                .find(line)
+                .unwrap_or_else(|| panic!("{case}: {line:?} in order in {}", rpc.message));
+            after += at + line.len();
+        }
+        for line in refused {
+            assert!(!rpc.message.contains(line), "{case}: {}", rpc.message);
+        }
+        assert_eq!(rpc.code, RpcErrorCode::Conflict, "{case}");
     }
 }
 
@@ -2357,24 +2444,64 @@ fn a_deployed_docker_volume_whose_server_listing_failed_is_not_attempted() {
     assert_holder_unknown(&preview);
 }
 
-/// A Docker Volume no Deploy applied yet has no copy on any unread Server, and an
-/// Unarrived Server never held one.
+fn missing_profile(holder: &mut MachineObservation, volumes: &mut VolumeSnapshot) {
+    unknown(holder, volumes);
+    holder.machine.runtime = Default::default();
+    holder.machine.accepts_services = false;
+}
+
+#[test]
+fn a_deployed_docker_volume_waits_for_an_unread_server_without_a_profile() {
+    let (intent, _) = lowered_echo_in(serde_json::json!({"kind": "docker"}), true);
+
+    for membership in [
+        MembershipObservation::Unknown,
+        MembershipObservation::Conflict,
+    ] {
+        let snapshot = unread_holder_snapshot(|holder, volumes| {
+            missing_profile(holder, volumes);
+            holder.membership = membership;
+        });
+        assert_holder_unknown(&runner_preview(&intent, &snapshot).unwrap());
+    }
+}
+
+#[test]
+fn a_deployed_docker_volume_waits_when_the_entry_does_not_list_its_holder() {
+    let (intent, _) = lowered_echo_in(serde_json::json!({"kind": "docker"}), true);
+    let snapshot = DeploySnapshot {
+        machines: vec![machine('1', "live")],
+        ..Default::default()
+    };
+
+    let preview = runner_preview(&intent, &snapshot).unwrap();
+
+    assert!(
+        preview.volumes_to_create.is_empty(),
+        "{:?}",
+        preview.volumes_to_create
+    );
+    assert_eq!(only_blocked(&preview).code, RpcErrorCode::Unavailable);
+}
+
+#[test]
+fn a_deployed_docker_volume_waits_for_an_unasked_server() {
+    let (intent, _) = lowered_echo_in(serde_json::json!({"kind": "docker"}), true);
+    let mut snapshot = unread_holder_snapshot(|holder, _| {
+        holder.machine.runtime = Default::default();
+        holder.machine.accepts_services = false;
+    });
+    snapshot.unasked.insert(machine_id('3'));
+
+    assert_holder_unknown(&runner_preview(&intent, &snapshot).unwrap());
+}
+
 #[test]
 fn a_new_docker_volume_is_created_beside_an_unread_server() {
     let (new, _) = lowered_echo_in(serde_json::json!({"kind": "docker"}), false);
-    let (deployed, _) = lowered_echo_in(serde_json::json!({"kind": "docker"}), true);
-    let unarrived = |holder: &mut MachineObservation, volumes: &mut VolumeSnapshot| {
-        unknown(holder, volumes);
-        holder.machine.runtime.daemon_version = String::new();
-    };
 
-    for (intent, snapshot) in [
-        (&new, unread_holder_snapshot(unrecognized)),
-        (&new, unread_holder_snapshot(unknown)),
-        (&new, unread_holder_snapshot(listing_failed)),
-        (&deployed, unread_holder_snapshot(unarrived)),
-    ] {
-        let preview = runner_preview(intent, &snapshot).unwrap();
+    for unread in [unrecognized, unknown, listing_failed, missing_profile] {
+        let preview = runner_preview(&new, &unread_holder_snapshot(unread)).unwrap();
 
         assert!(preview.blocked.is_empty(), "{:?}", preview.blocked);
         assert_eq!(
@@ -2393,10 +2520,12 @@ fn a_deployed_volume_no_member_holds_refuses_instead_of_starting_empty() {
     let preview = runner_preview(&intent, &copies_snapshot_of(&physical, &[], vec![])).unwrap();
 
     let rpc = only_blocked(&preview);
-    assert_eq!(
-        rpc.message,
-        "Volume echo was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore echo --from <server>. If the data is gone, run ployz volume rm echo --env <environment> to delete the Volume's record, then add it back with ployz volume add echo --env <environment> --mount <service>:<path> and deploy"
-    );
+    for command in [
+        "ployz volume restore echo --from <server>",
+        "ployz volume restore --backup <digest> --into <new name>",
+    ] {
+        assert!(rpc.message.contains(command), "{}", rpc.message);
+    }
     assert_eq!(rpc.details.get("reason").unwrap(), "no_writer");
 }
 
@@ -4188,6 +4317,37 @@ fn first_copies_planned(
     )
 }
 
+#[test]
+fn the_approved_first_server_wins_over_free_space_and_a_conflicting_plan_waits() {
+    let mut intent = automatic_provisioned_intent();
+    let service = intent.target.first_mut().expect("provisioned service");
+    service.mount_graph = service.mount_graph.with_births(|name| {
+        Some(ployz_core::VolumeBirth {
+            namespace: intent.namespace.clone(),
+            name: name.to_string(),
+            made_at: ployz_core::authority::Timestamp::from_millis(100).unwrap(),
+            nonce: ployz_core::BirthNonce::from_bytes([32; 16]),
+            adopts: None,
+            first_on: Some(machine_id('1')),
+            restored: false,
+        })
+    });
+    let mut snapshot = copies_snapshot(&[], vec![]);
+    for peer in &mut snapshot.machines {
+        peer.machine
+            .runtime
+            .capabilities
+            .insert(ployz_core::VOLUME_ORIGIN_CAPABILITY.into());
+    }
+    let (creates, blocked) = first_copies_planned(&intent, &snapshot);
+    assert_eq!(creates, [(machine_id('1'), Some(ployz_core::FirstCopy {}))]);
+    assert!(blocked.is_empty());
+    let other = intent.with_first_copies([(app_volume("data"), machine_id('2'))].into());
+    let (creates, blocked) = first_copies_planned(&other, &snapshot);
+    assert!(creates.is_empty());
+    assert_eq!(blocked.len(), 1);
+}
+
 /// While no Server holds a copy, a Volume an earlier Deployment placed starts only on
 /// that Server, so a late step of that Deployment can't leave a second first copy. A
 /// Writer a Move put elsewhere is registered where it is.
@@ -4250,7 +4410,7 @@ fn a_first_copy_waits_for_the_server_it_was_placed_on() {
         };
     }
     let unlisted_refusal = format!(
-        "Volume data was placed on a Server you removed (id {id}). Check that Server held no data in data before you remove data and add it again.",
+        "Volume data was placed on a Server missing from this view (id {id}). Check that Server held no data in data before you remove data and add it again.",
         id = machine_id('2')
     );
     for (case, snapshot, refusal) in [

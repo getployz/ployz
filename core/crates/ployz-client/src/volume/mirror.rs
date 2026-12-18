@@ -29,14 +29,27 @@ impl Servers {
     /// The Server `target` names: its Machine ID, else its name.
     ///
     /// # Errors
-    /// Returns `not_found` when no Server in the Cluster matches `target`.
+    /// Returns `not_found` when no Server in the Cluster matches `target`, and `ambiguous`
+    /// when several share the name.
     pub fn named(&self, target: &str) -> Result<&Seen, Error> {
         let id = MachineId::parse(target).ok();
-        self.seen
+        if let Some(seen) = self.seen.iter().find(|seen| Some(seen.id) == id) {
+            return Ok(seen);
+        }
+        let named = self
+            .seen
             .iter()
-            .find(|seen| Some(seen.id) == id)
-            .or_else(|| self.seen.iter().find(|seen| seen.name == target))
-            .ok_or_else(|| Error::not_found(format!("No Server {target} is in this Cluster.")))
+            .filter(|seen| seen.name == target)
+            .collect();
+        match ployz_core::NameMatches::from_matches(named) {
+            ployz_core::NameMatches::One(seen) => Ok(seen),
+            ployz_core::NameMatches::None => Err(Error::not_found(format!(
+                "No Server {target} is in this Cluster."
+            ))),
+            several @ ployz_core::NameMatches::Ambiguous { .. } => {
+                Err(ambiguous(target, several.iter().map(|seen| seen.id)))
+            }
+        }
     }
 
     /// # Errors
@@ -379,6 +392,15 @@ pub async fn remove_on(
     let mirror = servers.mirror_on(volume, server.as_str())?;
     let writer = servers.home.0;
     servers.stop(docker, mirror, approval, Some(writer)).await
+}
+
+/// Several Servers share the name `target`, so none is picked: each goes by its Machine ID.
+pub fn ambiguous(target: &str, ids: impl Iterator<Item = MachineId>) -> Error {
+    let ids = ids.map(|id| id.to_string()).collect::<Vec<_>>();
+    Error::ambiguous(format!(
+        "Several Servers are named {target}. Name one by its Machine ID: {}.",
+        ids.join(", ")
+    ))
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]

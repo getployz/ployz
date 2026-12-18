@@ -83,7 +83,7 @@ async fn image_ingest_answers_while_admitted_work_runs() {
     let data_dir =
         std::env::temp_dir().join(format!("ployzd-ingest-admission-{}", MachineId::random()));
     let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
-    let local = MachineService::with_cluster(store, None).local();
+    let local = MachineService::new(store).local();
     let lock = local.owner().admission_lock();
     // A running image transfer, and exclusive work queued behind it (a Deploy's
     // container change) that would hold back any new admission.
@@ -110,7 +110,7 @@ async fn upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary() {
         MachineId::random()
     ));
     let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
-    let service = MachineService::with_cluster(store, None);
+    let service = MachineService::new(store);
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let mutation = tokio::spawn({
@@ -125,7 +125,7 @@ async fn upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary() {
         .request_machine_upgrade(Request::new(
             op::RequestMachineUpgrade::into_request(RequestMachineUpgradeRequest {
                 attempt_id: MachineUpgradeAttemptId::parse("a".repeat(32)).unwrap(),
-                release: MachineRelease::parse("1.2.3").unwrap(),
+                release: MachineRelease::parse(env!("CARGO_PKG_VERSION")).unwrap(),
             })
             .encode()
             .unwrap(),
@@ -171,13 +171,13 @@ async fn upgrade_rpc_rejects_nonstandard_machine_paths_before_acceptance() {
     let data_dir =
         std::env::temp_dir().join(format!("ployzd-upgrade-rpc-paths-{}", MachineId::random()));
     let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
-    let service = MachineService::with_cluster(store, None);
+    let service = MachineService::new(store);
 
     let response = service
         .request_machine_upgrade(Request::new(
             op::RequestMachineUpgrade::into_request(RequestMachineUpgradeRequest {
                 attempt_id: MachineUpgradeAttemptId::parse("b".repeat(32)).unwrap(),
-                release: MachineRelease::parse("1.2.3").unwrap(),
+                release: MachineRelease::parse(env!("CARGO_PKG_VERSION")).unwrap(),
             })
             .encode()
             .unwrap(),
@@ -243,13 +243,13 @@ async fn create_service_container(
 }
 
 #[tokio::test]
-async fn runtime_changes_without_a_cluster_store_is_unavailable() {
+async fn runtime_changes_outside_a_cluster_is_unavailable() {
     let data_dir = std::env::temp_dir().join(format!(
         "ployzd-runtime-changes-{}",
         ployz_core::MachineId::random()
     ));
     let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
-    let service = MachineService::with_cluster(store, None);
+    let service = MachineService::new(store);
     let error = service
         .runtime_changes(Request::new(
             op::RuntimeChanges::into_request(RuntimeChangesRequest::default())
@@ -258,56 +258,13 @@ async fn runtime_changes_without_a_cluster_store_is_unavailable() {
         ))
         .await
         .err()
-        .expect("runtime changes without a Cluster store must fail");
+        .expect("runtime changes outside a Cluster must fail");
     assert_eq!(error.code(), Code::Unavailable);
-    let _ = std::fs::remove_dir_all(data_dir);
-}
-
-/// 0.4 withdrew `ployz.runtime.watch.v1`. The daemon neither advertises it nor serves its
-/// path, so an older caller gets the gRPC status any route a daemon lacks gets, and names
-/// the capability from its own catalog.
-#[tokio::test]
-async fn the_withdrawn_runtime_watch_is_unadvertised_and_refused_naming_it() {
-    use tower::ServiceExt;
-    let withdrawn_path = "/ployz.rpc.v1.MachineRpc/RuntimeWatch";
-    let withdrawn = "ployz.runtime.watch.v1";
-    assert!(!ployz_core::served_capabilities().contains(withdrawn));
-    assert_eq!(ployz_core::capability_of(withdrawn_path), None);
-
-    let data_dir = std::env::temp_dir().join(format!(
-        "ployzd-withdrawn-watch-{}",
-        ployz_core::MachineId::random()
-    ));
-    std::fs::create_dir_all(&data_dir).unwrap();
-    let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
-    let socket = crate::machine_api::test_socket::socket_in(&data_dir);
-    let (_client, server) = crate::machine_api::test_socket::served(
-        crate::machine_api::MachineApi::from_local(MachineService::with_cluster(store, None)),
-        &socket,
-    )
-    .await;
-    let request = tonic::codegen::http::Request::builder()
-        .method("POST")
-        .uri(format!("http://machine.invalid{withdrawn_path}"))
-        .header("content-type", "application/grpc")
-        .header("te", "trailers")
-        .body(tonic::body::Body::empty())
-        .unwrap();
-    let response = crate::machine_api::test_socket::channel_to(&socket)
-        .await
-        .oneshot(request)
-        .await
-        .unwrap();
-    let status = tonic::Status::from_header_map(response.headers()).expect("a gRPC status");
-    assert_eq!(status.code(), Code::Unimplemented);
-    assert!(status.message().contains(withdrawn), "{status:?}");
-    server.abort();
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
 #[tokio::test]
 async fn tail_logs_reads_each_target_from_its_live_source_without_the_observer() {
-    use futures_util::StreamExt;
     use ployz_core::{LiveLogTarget, LogsOptions, MachineLogService, TailLogsRequest};
     let tail = |target| {
         Request::new(
@@ -328,9 +285,8 @@ async fn tail_logs_reads_each_target_from_its_live_source_without_the_observer()
 
     let outside_dir =
         std::env::temp_dir().join(format!("ployzd-tail-outside-{}", MachineId::random()));
-    let outside = MachineService::with_cluster(
+    let outside = MachineService::new(
         RecordOwner::spawn(LocalMachineStore::open(&outside_dir).unwrap()).unwrap(),
-        None,
     );
     for target in [
         LiveLogTarget::Container(missing),
@@ -350,14 +306,6 @@ async fn tail_logs_reads_each_target_from_its_live_source_without_the_observer()
         .await
         .expect_err("an unknown Container has no live logs");
     assert_eq!(error.code(), Code::NotFound);
-    let mut corrosion = service
-        .tail_logs(tail(LiveLogTarget::Machine(MachineLogService::Corrosion)))
-        .await
-        .unwrap()
-        .into_inner();
-    tokio::time::timeout(std::time::Duration::from_secs(5), corrosion.next())
-        .await
-        .expect("Corrosion logs answer from Docker");
     let paths: Vec<String> = fake
         .requests
         .lock()
@@ -375,13 +323,6 @@ async fn tail_logs_reads_each_target_from_its_live_source_without_the_observer()
         !paths
             .iter()
             .any(|path| path.ends_with(&format!("/containers/{missing}/logs"))),
-        "{paths:?}"
-    );
-    assert!(
-        paths.iter().any(|path| path.ends_with(&format!(
-            "/containers/{}/logs",
-            ployzd_core::corrosion::DEFAULT_CONTAINER_NAME
-        ))),
         "{paths:?}"
     );
     let _ = std::fs::remove_dir_all(outside_dir);
@@ -595,7 +536,7 @@ async fn volume_copy_inspect_refuses_a_machine_outside_the_cluster() {
         ployz_core::MachineId::random()
     ));
     let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
-    let service = MachineService::with_cluster(store, None);
+    let service = MachineService::new(store);
     let name: ployz_core::DockerVolumeName = "data".parse().unwrap();
     let inspect = op::InspectVolumeCopy::into_request(ployz_core::InspectVolumeCopyRequest {
         name,
@@ -623,7 +564,7 @@ async fn image_pruning_without_docker_reports_an_error() {
         ployz_core::MachineId::random()
     ));
     let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
-    let service = MachineService::with_cluster(store, None);
+    let service = MachineService::new(store);
     let response = service
         .prune_images(Request::new(
             op::PruneImages::into_request(ployz_core::PruneImagesRequest {
@@ -651,7 +592,7 @@ async fn inspecting_an_unknown_build_grant_is_not_found() {
         ployz_core::MachineId::random()
     ));
     let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
-    let service = MachineService::with_cluster(store, None);
+    let service = MachineService::new(store);
     let code = |body: RpcResponseBody| {
         let RpcResponseBody::Error(error) = body else {
             panic!("expected a refusal: {body:?}");
@@ -753,6 +694,7 @@ async fn listed_containers_redact_values_unless_requested() {
     );
     assert_eq!(
         list(ListContainersRequest {
+            observed: None,
             environment: EnvironmentValues::Included,
             namespace: None,
         })
@@ -913,15 +855,20 @@ async fn fake_docker_service_built(
     };
     // A Legacy root under every name, so a create reads the origin its spec expects.
     let plugin = ployzd_core::storage::test_support::FakePlugin::default();
+    let copy = serde_json::json!({"kind":"root", "readonly":false, "newest":null, "epoch":1,
+        "seed":false});
     plugin.reply(
         ployzd_core::volume_copy::INSPECT_ROUTE,
-        serde_json::json!({"Ok": {"kind":"root", "readonly":false, "newest":null, "epoch":1,
-            "seed":false}}),
+        serde_json::json!({"Ok": copy}),
+    );
+    plugin.reply(
+        ployzd_core::volume_copy::VOLUME_INSPECT_ROUTE,
+        serde_json::json!({"Ok": {"copy": copy}}),
     );
     let default_plugin = data_dir.join("default-plugin");
     std::fs::create_dir_all(&default_plugin).unwrap();
     let (plugin, _server) = plugin.serve(&default_plugin);
-    let mut service = MachineService::with_cluster(store.clone(), None)
+    let mut service = MachineService::new(store.clone())
         .with_optional_containers(Some(runtime.clone()))
         .with_volume_plugin(plugin);
     // `true` lists no pools, which reads as ZFS ready whatever the host has.
@@ -936,21 +883,24 @@ async fn fake_docker_service_built(
     (data_dir, store, service, fake, runtime)
 }
 
-mod ingress_doors {
-    //! The Ingress doors route and the legacy Caddy Deploy it translates, against the
-    //! fake Docker: who may call it, and what each answers.
+fn assert_unavailable(answer: tonic::Response<ployz_core::OpaquePayload>) {
+    let response = answer.into_inner().decode_response().unwrap();
+    let RpcResponseBody::Error(error) = response.body else {
+        panic!("expected a refusal, got {response:?}");
+    };
+    assert_eq!(error.code, RpcErrorCode::Unavailable, "{}", error.message);
+}
 
+mod ingress_doors {
+    use super::*;
     use axum::http::Method;
     use ployz_core::{
-        ContainerNow, ContainerRefusalReason, DoorChange, EnsuredContainer, IngressDoorsSet,
-        OPERATOR_SCOPE_HEADER, QualifiedService, RpcError, SET_INGRESS_DOORS_CAPABILITY,
+        DoorChange, IngressDoors, IngressDoorsSet, OPERATOR_SCOPE_HEADER, PlatformPurpose,
+        QualifiedService, RpcError, SetClusterDoorsRequest, authority::Signer,
     };
+    use ployzd_core::images::DoorSpecs;
     use serde_json::{Value, json};
     use tonic::Status;
-
-    use super::*;
-    use ployzd_core::docker::test_support::FakeDocker;
-    use ployzd_core::images::DoorSpecs;
 
     fn proxy_id() -> ServiceId {
         ServiceId::parse("c".repeat(32)).unwrap()
@@ -989,54 +939,6 @@ mod ingress_doors {
         Ok(Ok(response
             .decode::<op::SetIngressDoors>()
             .unwrap_or_else(|error| panic!("{error}: {shown}"))))
-    }
-
-    /// A legacy Deploy's want: the Caddy spec an older CLI builds, under its slot.
-    fn legacy_caddy_want() -> Value {
-        let spec = ployzd_core::images::legacy_caddy_for_tests("caddy:2")
-            .to_resolved(proxy_id(), Default::default())
-            .unwrap();
-        door_want(&spec)
-    }
-
-    fn door_want(spec: &ployz_core::ResolvedServiceSpec) -> Value {
-        json!({"want":{"state":"running", "rotation":"pending", "container":{"new":{
-            "slot": {"namespace":"ployz-system", "service": spec.name, "kind":"service_container",
-                     "creation_key": ployz_core::global_creation_key(spec)},
-            "resolved_spec": spec, "gen":1}}}})
-    }
-
-    async fn ensure(service: &MachineService, request: Value) -> EnsuredContainer {
-        let response = service
-            .ensure_container(Request::new(
-                op::EnsureContainer::into_request(serde_json::from_value(request).unwrap())
-                    .encode()
-                    .unwrap(),
-            ))
-            .answered()
-            .await
-            .unwrap()
-            .into_inner()
-            .decode_response()
-            .unwrap();
-        response
-            .clone()
-            .decode::<op::EnsureContainer>()
-            .unwrap_or_else(|error| panic!("{error}: {response:?}"))
-    }
-
-    #[track_caller]
-    fn refused_for_doors(reply: &EnsuredContainer, reason: ContainerRefusalReason) {
-        let EnsuredContainer::Refused { refusal, .. } = reply else {
-            panic!("expected a refusal, got {reply:?}");
-        };
-        assert_eq!(refusal.reason, reason, "{}", refusal.message);
-        assert_eq!(
-            refusal.capability.as_deref(),
-            Some(SET_INGRESS_DOORS_CAPABILITY),
-            "{}",
-            refusal.message
-        );
     }
 
     fn docker_calls(fake: &ployzd_core::docker::test_support::FakeDocker) -> usize {
@@ -1115,619 +1017,6 @@ mod ingress_doors {
     }
 
     #[tokio::test]
-    async fn no_door_places_a_holder_with_no_port_and_no_connector() {
-        let (data_dir, _store, service, _fake, runtime) =
-            fake_docker_service_keeping_runtime("ployzd-doors-closed").await;
-        let set = set_doors(
-            &service,
-            json!({"doors": [], "proxy_service": proxy_id()}),
-            false,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(set.failure, None, "{set:?}");
-        let holder = set.holder.unwrap();
-        assert!(
-            holder.now.resolved_spec.ports.is_empty(),
-            "a closed holder publishes no port: {:?}",
-            holder.now.resolved_spec.ports
-        );
-        assert_eq!(
-            holder.now.resolved_spec,
-            DoorSpecs::new(proxy_id(), ployz_core::IngressPorts::Closed, None).holder
-        );
-        assert_eq!(set.proxy.unwrap().change, DoorChange::Created);
-        assert!(set.tunnel.is_none(), "{:?}", set.tunnel);
-        let inventory = runtime
-            .doors()
-            .door_inventory(&service.local.record().id())
-            .await
-            .unwrap();
-        assert!(
-            inventory
-                .iter()
-                .all(|entry| entry.facts.door != ployzd_core::docker::Door::Tunnel),
-            "no connector runs on a closed Machine"
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn an_unknown_door_is_refused_naming_the_doors_capability() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-doors-unknown").await;
-        let seen = docker_calls(&fake);
-        let error = set_doors(
-            &service,
-            json!({"doors": ["public", "window"], "proxy_service": proxy_id()}),
-            false,
-        )
-        .await
-        .unwrap()
-        .unwrap_err();
-        assert_eq!(
-            error.code,
-            RpcErrorCode::InvalidArgument,
-            "{}",
-            error.message
-        );
-        assert_eq!(
-            error.details.get("capability"),
-            Some(&json!(SET_INGRESS_DOORS_CAPABILITY))
-        );
-        assert_eq!(docker_calls(&fake), seen);
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn the_tunnel_door_needs_a_token_sealed_for_this_cluster() {
-        let (data_dir, _store, service, fake, _runtime, _cluster) =
-            fake_docker_service_sealing("ployzd-doors-token").await;
-        let seen = docker_calls(&fake);
-        let missing = set_doors(
-            &service,
-            json!({"doors": ["tunnel"], "proxy_service": proxy_id()}),
-            false,
-        )
-        .await
-        .unwrap()
-        .unwrap_err();
-        assert_eq!(
-            missing.code,
-            RpcErrorCode::InvalidArgument,
-            "{}",
-            missing.message
-        );
-        assert_eq!(
-            missing.details.get("capability"),
-            Some(&json!(ployz_core::SET_INGRESS_TUNNEL_CAPABILITY))
-        );
-
-        let other = ployzd_core::sealed_env::test_support::Cluster::new();
-        let foreign = other.seal_platform(ployz_core::PlatformPurpose::IngressTunnel, b"cf-token");
-        let unopenable = set_doors(
-            &service,
-            json!({"doors": ["tunnel"], "proxy_service": proxy_id(), "sealed_token": foreign}),
-            false,
-        )
-        .await
-        .unwrap()
-        .unwrap_err();
-        assert_eq!(
-            unopenable.code,
-            RpcErrorCode::InvalidArgument,
-            "{}",
-            unopenable.message
-        );
-        assert_eq!(unopenable.details.get("capability"), None);
-        assert_eq!(
-            docker_calls(&fake),
-            seen,
-            "nothing reaches Docker without a token"
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    /// A Device's Tunnel Door, sent from its own connection, whose Device goes while the
-    /// doors wait for their turn: the opened token never reaches the connector's file.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_tunnel_door_queued_while_its_device_goes_writes_no_token() {
-        use ployz_core::authority::Signer;
-        let (data_dir, store, service, _fake, _runtime, cluster) =
-            fake_docker_service_sealing("ployzd-doors-removed").await;
-        let device = ployz_core::DeviceKey::from(Signer::from_seed(&[7; 32]).public());
-        let kept = ployz_core::DeviceKey::from(Signer::from_seed(&[9; 32]).public());
-        store
-            .mutate(move |store| {
-                store.approve_device(device).unwrap();
-                store.approve_device(kept).unwrap();
-            })
-            .await
-            .unwrap();
-        let sealed = cluster.seal_platform(ployz_core::PlatformPurpose::IngressTunnel, b"cf-token");
-        let caller = service.clone().with_management_client(device.into());
-        let turn = store.admission_lock().write_owned().await;
-        let tunnel =
-            json!({"doors": ["tunnel"], "proxy_service": proxy_id(), "sealed_token": sealed});
-        let call = set_doors(&caller, tunnel, false);
-        tokio::pin!(call);
-        if let std::task::Poll::Ready(answered) = futures_util::poll!(&mut call) {
-            panic!("answered before its turn: {answered:?}");
-        }
-        store
-            .mutate(move |store| {
-                assert!(
-                    store
-                        .remove_by_code(
-                            &ployzd_core::machine::KeyChangeHeld::for_test(),
-                            device.code()
-                        )
-                        .unwrap()
-                )
-            })
-            .await
-            .unwrap();
-        drop(turn);
-        let answer = call.await;
-        assert!(
-            !data_dir.join("root/run/ployz/tunnel/token").exists(),
-            "{answer:?}"
-        );
-        assert_eq!(answer.unwrap_err().code(), Code::Unauthenticated);
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn the_tunnel_door_closes_the_ports_and_runs_the_connector_on_the_opened_token() {
-        let (data_dir, _store, service, fake, runtime, cluster) =
-            fake_docker_service_sealing("ployzd-doors-tunnel").await;
-        let sealed = cluster.seal_platform(ployz_core::PlatformPurpose::IngressTunnel, b"cf-token");
-        let tunnel =
-            json!({"doors": ["tunnel"], "proxy_service": proxy_id(), "sealed_token": sealed});
-        let set = set_doors(&service, tunnel.clone(), false)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(set.failure, None, "{set:?}");
-        let specs = DoorSpecs::new(proxy_id(), ployz_core::IngressPorts::Closed, Some(&sealed));
-        let holder = set.holder.unwrap();
-        assert_eq!(holder.change, DoorChange::Created);
-        assert_eq!(
-            holder.now.resolved_spec, specs.holder,
-            "the holder publishes no port"
-        );
-        assert_eq!(set.proxy.unwrap().now.resolved_spec, specs.proxy);
-        let connector = set.tunnel.unwrap();
-        assert_eq!(connector.change, DoorChange::Created);
-        assert_eq!(connector.now.identity(), QualifiedService::system_tunnel());
-        let pair = specs.tunnel.unwrap();
-        assert_eq!(connector.now.resolved_spec, pair.connector);
-        let token = data_dir.join("root/run/ployz/tunnel/token");
-        assert_eq!(std::fs::read(&token).unwrap(), b"cf-token");
-        let inventory = runtime
-            .doors()
-            .door_inventory(&service.local.record().id())
-            .await
-            .unwrap();
-        assert_eq!(inventory.len(), 4);
-        let origin = inventory
-            .iter()
-            .find(|entry| entry.facts.door == ployzd_core::docker::Door::TunnelOrigin)
-            .unwrap();
-        assert_eq!(origin.observation.resolved_spec, pair.origin);
-        for entry in &inventory {
-            let joined = match entry.facts.door {
-                ployzd_core::docker::Door::Proxy => Some(holder.now.container_id),
-                ployzd_core::docker::Door::Tunnel => Some(origin.facts.id),
-                ployzd_core::docker::Door::Holder | ployzd_core::docker::Door::TunnelOrigin => None,
-            };
-            assert_eq!(entry.facts.joined_to, joined, "{:?}", entry.facts.door);
-        }
-        let network_modes = fake
-            .request_bodies
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(path, _)| path.ends_with("/containers/create"))
-            .filter_map(|(_, body)| {
-                body.pointer("/HostConfig/NetworkMode")?
-                    .as_str()
-                    .map(str::to_owned)
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            network_modes
-                .iter()
-                .filter(|mode| *mode == "ployz-tunnel")
-                .count(),
-            1,
-            "the Tunnel Origin alone is created on its own bridge: {network_modes:?}"
-        );
-
-        let again = set_doors(&service, tunnel, false).await.unwrap().unwrap();
-        assert_eq!(again.holder.unwrap().change, DoorChange::Unchanged);
-        assert_eq!(again.tunnel.unwrap().change, DoorChange::Unchanged);
-
-        let seen = docker_calls(&fake);
-        let public = set_doors(&service, doors_request(), false)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(public.failure, None, "{public:?}");
-        assert_eq!(
-            public.tunnel, None,
-            "the Public Door alone retires the connector"
-        );
-        assert_eq!(
-            public.holder.unwrap().now.resolved_spec,
-            DoorSpecs::public(proxy_id()).holder
-        );
-        assert!(docker_calls(&fake) > seen);
-        assert!(
-            !token.exists(),
-            "the opened token leaves with the connector"
-        );
-        assert_eq!(
-            runtime
-                .doors()
-                .door_inventory(&service.local.record().id())
-                .await
-                .unwrap()
-                .len(),
-            2
-        );
-
-        let both = set_doors(
-            &service,
-            json!({"doors": ["public", "tunnel"], "proxy_service": proxy_id(), "sealed_token": sealed}),
-            false,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(both.failure, None, "{both:?}");
-        assert_eq!(
-            both.holder.unwrap().now.resolved_spec,
-            DoorSpecs::public(proxy_id()).holder,
-            "both Doors keep the ports open beside the connector"
-        );
-        assert!(both.tunnel.is_some());
-        runtime.machine_files().remove_tunnel_token().unwrap();
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_reboot_leaves_the_connector_at_rest_and_the_doors_held_place_it_again() {
-        let (data_dir, _store, service, _fake, runtime, cluster) =
-            fake_docker_service_sealing("ployzd-doors-reboot").await;
-        assert!(
-            service.local.restore_doors().await.unwrap().is_none(),
-            "a Machine that held no doors places none"
-        );
-        let sealed = cluster.seal_platform(ployz_core::PlatformPurpose::IngressTunnel, b"cf-token");
-        let tunnel =
-            json!({"doors": ["tunnel"], "proxy_service": proxy_id(), "sealed_token": sealed});
-        let placed = set_doors(&service, tunnel, false).await.unwrap().unwrap();
-        assert_eq!(placed.failure, None, "{placed:?}");
-        let connector = placed.tunnel.unwrap().now.container_id;
-
-        let token = data_dir.join("root/run/ployz/tunnel/token");
-        let running = |runtime: &ployzd_core::docker::ContainerRuntime| {
-            let runtime = runtime.clone();
-            let machine_id = service.local.record().id();
-            async move {
-                runtime
-                    .doors()
-                    .door_inventory(&machine_id)
-                    .await
-                    .unwrap()
-                    .iter()
-                    .filter(|entry| entry.facts.door == ployzd_core::docker::Door::Tunnel)
-                    .all(|entry| entry.facts.runtime.is_running())
-            }
-        };
-        let untouched = service.local.restore_doors().await.unwrap().unwrap();
-        assert_eq!(untouched.failure, None, "{untouched:?}");
-        assert_eq!(
-            untouched.tunnel.unwrap().change,
-            DoorChange::Unchanged,
-            "a daemon restart leaves the running doors alone"
-        );
-
-        runtime
-            .lifecycle()
-            .stop(&connector, None, None)
-            .await
-            .unwrap();
-        runtime.machine_files().remove_tunnel_token().unwrap();
-        assert!(!running(&runtime).await && !token.exists());
-
-        let restored = service.local.restore_doors().await.unwrap().unwrap();
-        assert_eq!(restored.failure, None, "{restored:?}");
-        assert_eq!(restored.holder.unwrap().change, DoorChange::Unchanged);
-        let started = restored.tunnel.unwrap();
-        assert_eq!(started.change, DoorChange::Started);
-        assert_eq!(started.now.container_id, connector);
-        assert_eq!(std::fs::read(&token).unwrap(), b"cf-token");
-        assert!(running(&runtime).await);
-
-        runtime.machine_files().remove_tunnel_token().unwrap();
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_reboot_places_a_held_door_only_while_the_cluster_declares_it() {
-        use ployzd_core::corrosion::{
-            AdminClient,
-            fake_cluster::{corrosion_db, identity_store},
-        };
-        let (data_dir, store, _without_cluster, _fake, runtime, cluster) =
-            fake_docker_service_sealing("ployzd-doors-declared").await;
-        let (replicated, task) = identity_store(corrosion_db()).await;
-        let mut service = MachineService::with_cluster(
-            store,
-            Some((
-                replicated.clone(),
-                AdminClient::new(data_dir.join("admin.sock")),
-            )),
-        )
-        .with_optional_containers(Some(runtime.clone()));
-        service.local = service.local.with_zpool("true");
-        let sealed = cluster.seal_platform(ployz_core::PlatformPurpose::IngressTunnel, b"cf-token");
-        let tunnel =
-            json!({"doors": ["tunnel"], "proxy_service": proxy_id(), "sealed_token": sealed});
-        let placed = set_doors(&service, tunnel, false).await.unwrap().unwrap();
-        assert_eq!(placed.failure, None, "{placed:?}");
-        let connector = placed.tunnel.unwrap().now.container_id;
-        let token = data_dir.join("root/run/ployz/tunnel/token");
-        let reboot = || async {
-            runtime
-                .lifecycle()
-                .stop(&connector, None, None)
-                .await
-                .unwrap();
-            runtime.machine_files().remove_tunnel_token().unwrap();
-        };
-
-        // A declaration without the Tunnel Door leaves the connector at rest and writes no token.
-        replicated
-            .publish_cluster_doors(&ployz_core::IngressDoors::public())
-            .await
-            .unwrap();
-        reboot().await;
-        assert!(service.local.restore_doors().await.unwrap().is_none());
-        assert!(!token.exists(), "the connector's token is not written back");
-        let machine_id = service.local.record().id();
-        let connector_running = || async {
-            runtime
-                .doors()
-                .door_inventory(&machine_id)
-                .await
-                .unwrap()
-                .iter()
-                .filter(|entry| entry.facts.door == ployzd_core::docker::Door::Tunnel)
-                .any(|entry| entry.facts.runtime.is_running())
-        };
-        assert!(!connector_running().await);
-
-        // Declaring it places the connector as a Machine with no declaration does.
-        replicated
-            .publish_cluster_doors(&ployz_core::IngressDoors::tunnel())
-            .await
-            .unwrap();
-        let restored = service.local.restore_doors().await.unwrap().unwrap();
-        assert_eq!(restored.failure, None, "{restored:?}");
-        assert_eq!(restored.tunnel.unwrap().change, DoorChange::Started);
-        assert_eq!(std::fs::read(&token).unwrap(), b"cf-token");
-        assert!(connector_running().await);
-
-        // Part way through a switch to tunnel the Machine still holds both Doors. Docker
-        // brings the holder back, so the declared connector must come back too.
-        let both = json!({"doors": ["public", "tunnel"], "proxy_service": proxy_id(), "sealed_token": sealed});
-        let switching = set_doors(&service, both, false).await.unwrap().unwrap();
-        assert_eq!(switching.failure, None, "{switching:?}");
-        let connector = switching.tunnel.unwrap().now.container_id;
-        runtime
-            .lifecycle()
-            .stop(&connector, None, None)
-            .await
-            .unwrap();
-        runtime.machine_files().remove_tunnel_token().unwrap();
-        assert!(!connector_running().await);
-        let restored = service.local.restore_doors().await.unwrap().unwrap();
-        assert_eq!(restored.failure, None, "{restored:?}");
-        assert_eq!(restored.tunnel.unwrap().change, DoorChange::Started);
-        assert_eq!(std::fs::read(&token).unwrap(), b"cf-token");
-        assert!(connector_running().await);
-
-        task.abort();
-        runtime.machine_files().remove_tunnel_token().unwrap();
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_connector_closing_could_not_remove_stays_stopped_across_a_reboot() {
-        let (data_dir, _store, service, fake, runtime, cluster) =
-            fake_docker_service_sealing("ployzd-doors-closed-stays").await;
-        let machine = service.local.record().id();
-        let sealed = cluster.seal_platform(ployz_core::PlatformPurpose::IngressTunnel, b"cf-token");
-        let open =
-            json!({"doors": ["tunnel"], "proxy_service": proxy_id(), "sealed_token": sealed});
-        let placed = set_doors(&service, open.clone(), false)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(placed.failure, None, "{placed:?}");
-        let connector = placed.tunnel.unwrap().now.container_id;
-        let token = data_dir.join("root/run/ployz/tunnel/token");
-        let connectors = || async {
-            runtime
-                .doors()
-                .door_inventory(&machine)
-                .await
-                .unwrap()
-                .into_iter()
-                .filter(|entry| entry.facts.door == ployzd_core::docker::Door::Tunnel)
-                .collect::<Vec<_>>()
-        };
-
-        let service_name = QualifiedService::system_tunnel().name.to_string();
-        fake.refuse_remove_of
-            .lock()
-            .unwrap()
-            .insert(service_name.clone());
-        let closed = set_doors(
-            &service,
-            json!({"doors": ["public"], "proxy_service": proxy_id()}),
-            false,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(closed.failure, None, "{closed:?}");
-        let [stayed] = connectors().await.try_into().unwrap_or_else(|left| {
-            panic!("the connector Docker refused to remove stays: {left:?}")
-        });
-        assert_eq!(stayed.facts.id, connector);
-        assert!(!stayed.facts.runtime.is_running(), "it is stopped");
-        assert!(!token.exists(), "the token goes with the Tunnel Door");
-
-        let restored = service.local.restore_doors().await.unwrap().unwrap();
-        assert_eq!(restored.failure, None, "{restored:?}");
-        assert!(
-            restored.tunnel.is_none(),
-            "a reboot places no connector for a Tunnel Door that was closed"
-        );
-        let [stayed] = connectors().await.try_into().unwrap_or_else(|left| {
-            panic!("the connector still stays while Docker refuses: {left:?}")
-        });
-        assert!(
-            !stayed.facts.runtime.is_running(),
-            "a reboot never starts it"
-        );
-        assert!(!token.exists(), "a reboot writes no token for it");
-
-        fake.refuse_remove_of.lock().unwrap().remove(&service_name);
-        let finished = service.local.restore_doors().await.unwrap().unwrap();
-        assert_eq!(finished.failure, None, "{finished:?}");
-        assert_eq!(finished.retired, vec![connector], "{finished:?}");
-        assert!(connectors().await.is_empty(), "the next restore removes it");
-
-        let reopened = set_doors(&service, open, false).await.unwrap().unwrap();
-        assert_eq!(reopened.failure, None, "{reopened:?}");
-        assert_eq!(std::fs::read(&token).unwrap(), b"cf-token");
-        let restarted = service.local.restore_doors().await.unwrap().unwrap();
-        assert_eq!(
-            restarted.tunnel.unwrap().change,
-            DoorChange::Unchanged,
-            "opening the Tunnel Door again holds it across a restart"
-        );
-
-        runtime.machine_files().remove_tunnel_token().unwrap();
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_failed_tunnel_door_never_starts_a_connector_in_the_holders_network_again() {
-        let (data_dir, _store, service, fake, runtime, cluster) =
-            fake_docker_service_sealing("ployzd-doors-old-connector").await;
-        let machine = service.local.record().id();
-        set_doors(&service, doors_request(), false)
-            .await
-            .unwrap()
-            .unwrap();
-        let sealed = cluster.seal_platform(ployz_core::PlatformPurpose::IngressTunnel, b"cf-token");
-        let record = service.local.record();
-        let placed = record.machine().unwrap();
-        let mut spec = ployz_core::tunnel_service_spec("cloudflared:1", &sealed);
-        spec.container.network = Some(ployz_core::ServiceNetwork::IngressHolder);
-        let spec = spec
-            .to_resolved(ployz_core::ServiceId::random(), Default::default())
-            .unwrap();
-        let old = runtime
-            .lifecycle()
-            .create_for_test(
-                &placed.id,
-                placed.subnet.gateway(),
-                ployz_core::ContainerKind::ServiceContainer,
-                &ployz_core::Namespace::system(),
-                &spec,
-            )
-            .await
-            .unwrap()
-            .container_id;
-        runtime.lifecycle().start(&old).await.unwrap();
-
-        fake.refuse_create_of
-            .lock()
-            .unwrap()
-            .insert(QualifiedService::system_tunnel_origin().name.to_string());
-        let open =
-            json!({"doors": ["tunnel"], "proxy_service": proxy_id(), "sealed_token": sealed});
-        let set = set_doors(&service, open, false).await.unwrap().unwrap();
-        assert_eq!(
-            set.failure.as_ref().map(|failure| failure.stage),
-            Some(ployz_core::IngressStage::Tunnel),
-            "{set:?}"
-        );
-        let doors = at_rest_by_id(&runtime, &machine).await;
-        assert!(
-            doors.contains(&(old, true)),
-            "the undo started the old doors again but this connector: {doors:?}"
-        );
-        assert!(
-            doors.iter().any(|(id, at_rest)| *id != old && !at_rest),
-            "the previous holder and Caddy run again: {doors:?}"
-        );
-        runtime.machine_files().remove_tunnel_token().unwrap();
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn reopening_the_tunnel_door_over_a_connector_left_stopped_holds_it_across_a_reboot() {
-        let (data_dir, _store, service, fake, runtime, cluster) =
-            fake_docker_service_sealing("ployzd-doors-reopen-stays").await;
-        let sealed = cluster.seal_platform(ployz_core::PlatformPurpose::IngressTunnel, b"cf-token");
-        let open =
-            json!({"doors": ["tunnel"], "proxy_service": proxy_id(), "sealed_token": sealed});
-        let placed = set_doors(&service, open.clone(), false)
-            .await
-            .unwrap()
-            .unwrap();
-        let connector = placed.tunnel.unwrap().now.container_id;
-        let service_name = QualifiedService::system_tunnel().name.to_string();
-        fake.refuse_remove_of
-            .lock()
-            .unwrap()
-            .insert(service_name.clone());
-        set_doors(
-            &service,
-            json!({"doors": ["public"], "proxy_service": proxy_id()}),
-            false,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-
-        let reopened = set_doors(&service, open, false).await.unwrap().unwrap();
-        assert_eq!(reopened.failure, None, "{reopened:?}");
-        let created = reopened.tunnel.unwrap();
-        assert_eq!(created.change, DoorChange::Created);
-        assert_ne!(created.now.container_id, connector);
-
-        let restarted = service.local.restore_doors().await.unwrap().unwrap();
-        assert_eq!(restarted.failure, None, "{restarted:?}");
-        assert_eq!(
-            restarted.tunnel.unwrap().change,
-            DoorChange::Unchanged,
-            "the reopened connector is held, not retired"
-        );
-
-        runtime.machine_files().remove_tunnel_token().unwrap();
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
     async fn an_operator_under_enforcement_places_the_pinned_doors() {
         let (data_dir, store, service, fake) = fake_docker_service("ployzd-doors-enforced").await;
         store
@@ -1772,550 +1061,197 @@ mod ingress_doors {
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
-    #[tokio::test]
-    async fn a_legacy_deploy_is_answered_with_the_joined_caddy() {
-        let (data_dir, _store, service, fake, runtime) =
-            fake_docker_service_keeping_runtime("ployzd-doors-legacy").await;
-        let first = ensure(&service, legacy_caddy_want()).await;
-        let EnsuredContainer::Ensured {
-            now: ContainerNow::Present(caddy),
-            health: None,
-            ..
-        } = &first
-        else {
-            panic!("expected the joined Caddy, got {first:?}");
-        };
-        let specs = DoorSpecs::public(proxy_id());
-        assert_eq!(
-            caddy.resolved_spec, specs.proxy,
-            "the CLI's spec never reaches Docker"
+    async fn declare(service: &MachineService, doors: IngressDoors) -> Result<(), Status> {
+        let request = op::SetClusterDoors::into_request(SetClusterDoorsRequest { doors });
+        let response = service
+            .set_cluster_doors(Request::new(request.encode().unwrap()))
+            .await?
+            .into_inner()
+            .decode_response()
+            .unwrap();
+        assert!(
+            !matches!(response.body, RpcResponseBody::Error(_)),
+            "{response:?}"
         );
-        let bodies = fake.request_bodies.lock().unwrap().clone();
-        let caddy_body = bodies
-            .iter()
-            .find(|(path, body)| {
-                path.ends_with("/containers/create")
-                    && body.pointer("/Labels/ployz.service.name") == Some(&json!("ingress"))
-            })
-            .map(|(_, body)| body.clone())
-            .expect("the Caddy was created");
-        let holder_id = runtime
-            .doors()
-            .door_inventory(&service.local.record().id())
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|entry| entry.facts.door == ployzd_core::docker::Door::Holder)
-            .unwrap()
-            .facts
-            .id;
-        assert_eq!(
-            caddy_body.pointer("/HostConfig/NetworkMode"),
-            Some(&json!(format!("container:{holder_id}")))
-        );
-        assert_eq!(caddy_body.pointer("/HostConfig/PortBindings"), None);
+        Ok(())
+    }
 
-        let second = ensure(&service, legacy_caddy_want()).await;
-        let EnsuredContainer::Ensured {
-            now: ContainerNow::Present(replaced),
-            ..
-        } = &second
-        else {
-            panic!("expected the joined Caddy, got {second:?}");
-        };
-        assert_ne!(
-            replaced.container_id, caddy.container_id,
-            "a Deploy never answers a Caddy that existed before it"
-        );
-        assert!(matches!(
-            runtime
-                .observation()
-                .inspect_managed(&caddy.container_id, &service.local.record().id())
-                .await,
-            Err(ployzd_core::docker::Error::ContainerNotFound(_))
-        ));
-        assert_eq!(
+    /// The Docker requests since `seen` that change something.
+    fn changes_since(
+        fake: &ployzd_core::docker::test_support::FakeDocker,
+        seen: usize,
+    ) -> Vec<String> {
+        fake.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .skip(seen)
+            .filter(|(method, _)| *method != Method::GET)
+            .map(|(method, path)| format!("{method} {path}"))
+            .collect()
+    }
+
+    // Catches a Door opened that the retained declaration doesn't name, a stray token
+    // written beside the Public Door, and a removed Device that still opens a Door or
+    // withdraws the declaration.
+    #[tokio::test]
+    async fn a_door_the_declaration_does_not_name_or_a_removed_device_asks_for_opens_nothing() {
+        let (data_dir, store, service, fake, runtime, cluster) =
+            fake_docker_service_sealing("ployzd-doors").await;
+        let token = data_dir.join("root/run/ployz/tunnel/token");
+        let placed = async || {
             runtime
                 .doors()
                 .door_inventory(&service.local.record().id())
                 .await
                 .unwrap()
-                .len(),
-            2,
-            "one holder and one Caddy remain"
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn an_older_clis_deploy_on_a_converged_machine_keeps_a_caddy_running() {
-        let (data_dir, _store, service, _fake, runtime) =
-            fake_docker_service_keeping_runtime("ployzd-doors-older-cli").await;
-        let machine = service.local.record().id();
-        set_doors(&service, doors_request(), false)
-            .await
-            .unwrap()
-            .unwrap();
-        let observed = runtime
-            .doors()
-            .door_inventory(&machine)
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|entry| entry.facts.door == ployzd_core::docker::Door::Proxy)
-            .unwrap()
-            .facts
-            .id;
-
-        let stopped = ensure(
-            &service,
-            json!({"want":{"state":"stopped", "container":{"id":observed}, "drain":0}}),
-        )
-        .await;
-        assert!(
-            matches!(stopped, EnsuredContainer::Ensured { .. }),
-            "{stopped:?}"
-        );
-        let created = ensure(&service, legacy_caddy_want()).await;
-        let EnsuredContainer::Ensured {
-            now: ContainerNow::Present(created),
-            ..
-        } = &created
-        else {
-            panic!("expected the joined Caddy, got {created:?}");
+                .into_iter()
+                .map(|entry| entry.facts.door)
+                .collect::<Vec<_>>()
         };
-        assert_ne!(created.container_id, observed);
-        let retired = ensure(
-            &service,
-            json!({"want":{"state":"gone", "container":{"id":observed}, "drain":0}}),
-        )
-        .await;
-        assert!(
-            !matches!(retired, EnsuredContainer::Refused { .. }),
-            "{retired:?}"
-        );
-
-        let doors = runtime.doors().door_inventory(&machine).await.unwrap();
-        assert_eq!(doors.len(), 2, "one holder and one Caddy remain");
-        for entry in &doors {
-            assert!(
-                matches!(
-                    entry.facts.runtime,
-                    ployz_core::ContainerRuntimeObservation::Running { .. }
-                ),
-                "{:?} runs: {:?}",
-                entry.facts.door,
-                entry.facts.runtime
-            );
-        }
-        assert!(
-            doors
-                .iter()
-                .any(|entry| entry.facts.id == created.container_id),
-            "the Caddy the older CLI was answered with is the one running"
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    fn caddy_create_refused(fake: &ployzd_core::docker::test_support::FakeDocker) {
-        fake.refuse_create_of
-            .lock()
-            .unwrap()
-            .insert("ingress".into());
-    }
-
-    fn caddy_start_exits(fake: &ployzd_core::docker::test_support::FakeDocker) {
-        fake.exit_on_start
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    /// Each door Container on `machine`, holders first, with whether it is at rest.
-    async fn at_rest_by_id(
-        runtime: &ployzd_core::docker::ContainerRuntime,
-        machine: &MachineId,
-    ) -> Vec<(ployz_core::ContainerId, bool)> {
-        runtime
-            .doors()
-            .door_inventory(machine)
-            .await
-            .unwrap()
-            .iter()
-            .map(|entry| (entry.facts.id, entry.facts.runtime.at_rest()))
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn an_older_clis_deploy_whose_caddy_fails_leaves_the_old_one_stopped() {
-        type Fail = fn(&FakeDocker);
-        let failures: [(&str, Fail); 2] = [
-            ("refused", caddy_create_refused),
-            ("exited", caddy_start_exits),
-        ];
-        for (failure, fail) in failures {
-            let (data_dir, _store, service, fake, runtime) =
-                fake_docker_service_keeping_runtime("ployzd-doors-failed-caddy").await;
-            let machine = service.local.record().id();
-            set_doors(&service, doors_request(), false)
-                .await
-                .unwrap()
-                .unwrap();
-            let doors = runtime.doors().door_inventory(&machine).await.unwrap();
-            let caddy_of = |door| {
-                doors
-                    .iter()
-                    .find(|entry| entry.facts.door == door)
-                    .unwrap()
-                    .facts
-                    .id
-            };
-            let (holder, observed) = (
-                caddy_of(ployzd_core::docker::Door::Holder),
-                caddy_of(ployzd_core::docker::Door::Proxy),
-            );
-            ensure(
-                &service,
-                json!({"want":{"state":"stopped", "container":{"id":observed}, "drain":0}}),
-            )
-            .await;
-
-            fail(&fake);
-            let reply = ensure(&service, legacy_caddy_want()).await;
-            refused_for_doors(&reply, ContainerRefusalReason::InvalidIngress);
-            assert_eq!(
-                at_rest_by_id(&runtime, &machine).await,
-                vec![(holder, false), (observed, true)],
-                "{failure}: the holder runs and the old Caddy is left stopped, alone"
-            );
-
-            fake.exit_on_start
-                .store(false, std::sync::atomic::Ordering::SeqCst);
-            let restarted = ensure(
-                &service,
-                json!({"want":{"state":"running", "rotation":"pending",
-                               "container":{"existing":{"id":observed}}}}),
-            )
-            .await;
-            assert!(
-                matches!(restarted, EnsuredContainer::Ensured { .. }),
-                "{failure}: the older CLI starts the Caddy it stopped again: {restarted:?}"
-            );
-            std::fs::remove_dir_all(data_dir).unwrap();
-        }
-    }
-
-    /// A port-publishing Caddy from before the holder, as an older daemon placed it.
-    async fn legacy_caddy(
-        service: &MachineService,
-        runtime: &ployzd_core::docker::ContainerRuntime,
-    ) -> ployz_core::ContainerId {
-        let record = service.local.record();
-        let machine = record.machine().unwrap();
-        let spec = ployzd_core::images::legacy_caddy_for_tests("caddy:2")
-            .to_resolved(proxy_id(), Default::default())
-            .unwrap();
-        let created = runtime
-            .lifecycle()
-            .create_for_test(
-                &machine.id,
-                machine.subnet.gateway(),
-                ployz_core::ContainerKind::ServiceContainer,
-                &ployz_core::Namespace::system(),
-                &spec,
-            )
-            .await
-            .unwrap();
-        runtime
-            .lifecycle()
-            .start(&created.container_id)
-            .await
-            .unwrap();
-        created.container_id
-    }
-
-    #[tokio::test]
-    async fn a_cutover_whose_caddy_fails_brings_the_legacy_caddy_back() {
-        let (data_dir, _store, service, fake, runtime) =
-            fake_docker_service_keeping_runtime("ployzd-doors-cutover").await;
-        let machine = service.local.record().id();
-        let legacy = legacy_caddy(&service, &runtime).await;
-        caddy_create_refused(&fake);
-        let set = set_doors(&service, doors_request(), false)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            set.failure.as_ref().map(|failure| failure.stage),
-            Some(ployz_core::IngressStage::Proxy),
-            "{set:?}"
-        );
-        assert_eq!(set.holder, None, "the new holder is gone: {set:?}");
-        assert_eq!(
-            at_rest_by_id(&runtime, &machine).await,
-            vec![(legacy, false)],
-            "the holder made for the cutover is removed, and the legacy Caddy the route \
-             stopped runs again"
-        );
-
-        ensure(
-            &service,
-            json!({"want":{"state":"stopped", "container":{"id":legacy}, "drain":0}}),
-        )
-        .await;
-        let reply = ensure(&service, legacy_caddy_want()).await;
-        refused_for_doors(&reply, ContainerRefusalReason::InvalidIngress);
-        assert_eq!(
-            at_rest_by_id(&runtime, &machine).await,
-            vec![(legacy, true)],
-            "a legacy Caddy the older CLI stopped stays stopped for its compensation"
-        );
-
-        fake.refuse_create_of.lock().unwrap().clear();
-        let set = set_doors(&service, doors_request(), false)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(set.failure, None, "{set:?}");
-        assert_eq!(set.retired, vec![legacy]);
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    fn inspect_fails_after_start(
-        fake: &ployzd_core::docker::test_support::FakeDocker,
-        service: &str,
-    ) {
-        fake.fail_inspect_after_start
-            .lock()
-            .unwrap()
-            .insert(service.into(), 1);
-    }
-
-    #[tokio::test]
-    async fn a_cutover_whose_inspect_fails_after_a_start_brings_the_legacy_caddy_back() {
-        let stages = [
-            ("ingress-holder", ployz_core::IngressStage::Holder),
-            ("ingress", ployz_core::IngressStage::Proxy),
-        ];
-        for (service, stage) in stages {
-            let (data_dir, _store, service_api, fake, runtime) =
-                fake_docker_service_keeping_runtime("ployzd-doors-cutover-inspect").await;
-            let machine = service_api.local.record().id();
-            let legacy = legacy_caddy(&service_api, &runtime).await;
-            inspect_fails_after_start(&fake, service);
-            let set = set_doors(&service_api, doors_request(), false)
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(
-                set.failure.as_ref().map(|failure| failure.stage),
-                Some(stage),
-                "{service}: {set:?}"
-            );
-            assert_eq!(
-                set.holder, None,
-                "{service}: the new holder is gone: {set:?}"
-            );
-            assert_eq!(
-                at_rest_by_id(&runtime, &machine).await,
-                vec![(legacy, false)],
-                "{service}: every door the cutover created is removed, and the legacy Caddy \
-                 runs again alone"
-            );
-            std::fs::remove_dir_all(data_dir).unwrap();
-        }
-    }
-
-    #[tokio::test]
-    async fn a_fresh_caddy_whose_inspect_fails_after_its_start_leaves_one_caddy() {
-        let (data_dir, _store, service, fake, runtime) =
-            fake_docker_service_keeping_runtime("ployzd-doors-fresh-inspect").await;
-        let machine = service.local.record().id();
-        set_doors(&service, doors_request(), false)
-            .await
-            .unwrap()
-            .unwrap();
-        let before = at_rest_by_id(&runtime, &machine).await;
-        assert_eq!(before.len(), 2, "{before:?}");
-
-        inspect_fails_after_start(&fake, "ingress");
-        let reply = ensure(&service, legacy_caddy_want()).await;
-        refused_for_doors(&reply, ContainerRefusalReason::InvalidIngress);
-        assert_eq!(
-            at_rest_by_id(&runtime, &machine).await,
-            before,
-            "the new Caddy is removed and the old one runs again, never beside it"
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_cutover_that_started_the_holder_stops_it_before_the_legacy_caddy_returns() {
-        let (data_dir, _store, service, fake, runtime) =
-            fake_docker_service_keeping_runtime("ployzd-doors-started-holder").await;
-        let machine = service.local.record().id();
-        set_doors(&service, doors_request(), false)
-            .await
-            .unwrap()
-            .unwrap();
-        let mut holder = None;
-        for entry in runtime.doors().door_inventory(&machine).await.unwrap() {
-            runtime
-                .lifecycle()
-                .stop(&entry.facts.id, None, None)
-                .await
-                .unwrap();
-            match entry.facts.door {
-                ployzd_core::docker::Door::Holder => holder = Some(entry.facts.id),
-                ployzd_core::docker::Door::Proxy
-                | ployzd_core::docker::Door::TunnelOrigin
-                | ployzd_core::docker::Door::Tunnel => {
-                    runtime
-                        .lifecycle()
-                        .remove(
-                            &entry.facts.id,
-                            ployzd_core::docker::VolumeDisposal::Keep,
-                            true,
-                        )
-                        .await
-                        .unwrap();
-                }
-            }
-        }
-        let holder = holder.unwrap();
-        let legacy = legacy_caddy(&service, &runtime).await;
-
-        caddy_create_refused(&fake);
-        let set = set_doors(&service, doors_request(), false)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            set.failure.as_ref().map(|failure| failure.stage),
-            Some(ployz_core::IngressStage::Proxy),
-            "{set:?}"
-        );
-        assert_eq!(
-            set.holder, None,
-            "the holder the call started is stopped: {set:?}"
-        );
-        assert_eq!(
-            at_rest_by_id(&runtime, &machine).await,
-            vec![(holder, true), (legacy, false)],
-            "the holder lets go of the ports before the legacy Caddy runs again"
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_door_stop_whose_caller_left_holds_the_doors_until_it_lands() {
-        let (data_dir, _store, service, _fake, runtime) =
-            fake_docker_service_keeping_runtime("ployzd-doors-detached-stop").await;
-        let machine = service.local.record().id();
-        set_doors(&service, doors_request(), false)
-            .await
-            .unwrap()
-            .unwrap();
-        let holder = runtime
-            .doors()
-            .door_inventory(&machine)
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|entry| entry.facts.door == ployzd_core::docker::Door::Holder)
-            .unwrap()
-            .facts
-            .id;
-
-        let mut stopping = runtime.subscribe_stopping_for_test();
-        let stop = tokio::spawn({
-            let service = service.clone();
-            async move {
-                ensure(
-                    &service,
-                    json!({"want":{"state":"stopped", "container":{"id":holder}, "drain":2000}}),
-                )
-                .await
-            }
+        let sealed = cluster.seal_platform(PlatformPurpose::IngressTunnel, b"cf-token");
+        let tunnel =
+            json!({"doors": ["tunnel"], "proxy_service": proxy_id(), "sealed_token": sealed});
+        let both = json!({
+            "doors": ["public", "tunnel"], "proxy_service": proxy_id(), "sealed_token": sealed,
         });
-        tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            stopping.wait_for(|stopping| stopping.contains_key(&holder)),
+
+        // Nothing declared opens only the Public Door, and a Public declaration names no Tunnel.
+        for declared in [None, Some(IngressDoors::public())] {
+            if let Some(doors) = declared {
+                declare(&service, doors).await.unwrap();
+            }
+            for body in [&tunnel, &both] {
+                let refused = set_doors(&service, body.clone(), false)
+                    .await
+                    .unwrap()
+                    .unwrap_err();
+                assert_eq!(
+                    refused.code,
+                    RpcErrorCode::Unavailable,
+                    "{}",
+                    refused.message
+                );
+                assert!(!token.exists());
+                assert_eq!(changes_since(&fake, 0), Vec::<String>::new());
+                assert!(placed().await.is_empty());
+            }
+        }
+
+        let foreign = ployzd_core::sealed_env::test_support::Cluster::new()
+            .seal_platform(PlatformPurpose::IngressTunnel, b"other-token");
+        let public = set_doors(
+            &service,
+            json!({"doors": ["public"], "proxy_service": proxy_id(), "sealed_token": foreign}),
+            false,
         )
         .await
-        .expect("the holder's stop began its drain")
+        .unwrap()
         .unwrap();
-        stop.abort();
-        assert!(stop.await.unwrap_err().is_cancelled());
-        assert!(
-            futures_util::poll!(std::pin::pin!(runtime.doors().hold())).is_pending(),
-            "the stop its caller left still holds the doors through its drain"
-        );
-
-        let placing = tokio::spawn({
-            let service = service.clone();
-            async move { set_doors(&service, doors_request(), false).await }
-        });
-        let set = placing.await.unwrap().unwrap().unwrap();
-        assert_eq!(set.failure, None, "{set:?}");
+        assert_eq!(public.failure, None, "{public:?}");
+        assert!(!token.exists(), "a Public Door writes no token");
+        let mut doors = placed().await;
+        doors.sort_by_key(|door| format!("{door:?}"));
         assert_eq!(
-            set.holder.map(|holder| holder.change),
-            Some(DoorChange::Started),
-            "the route sees the holder the stop left at rest"
+            doors,
+            [
+                ployzd_core::docker::Door::Holder,
+                ployzd_core::docker::Door::Proxy
+            ]
         );
-        assert!(
-            at_rest_by_id(&runtime, &machine)
-                .await
-                .iter()
-                .all(|(_, at_rest)| !at_rest),
-            "both doors run once the route answers"
-        );
+
+        let device = ployz_core::DeviceKey::from(Signer::from_seed(&[7; 32]).public());
+        let kept = ployz_core::DeviceKey::from(Signer::from_seed(&[9; 32]).public());
+        store
+            .mutate(move |store| {
+                store.approve_device(device).unwrap();
+                store.approve_device(kept).unwrap();
+            })
+            .await
+            .unwrap();
+        let caller = service.clone().with_management_client(device.into());
+        declare(&service, IngressDoors::tunnel()).await.unwrap();
+        store
+            .mutate(move |store| {
+                assert!(
+                    store
+                        .remove_by_code(
+                            &ployzd_core::machine::KeyChangeHeld::for_test(),
+                            device.code()
+                        )
+                        .unwrap()
+                )
+            })
+            .await
+            .unwrap();
+        let seen = docker_calls(&fake);
+        let refused = set_doors(&caller, tunnel.clone(), false).await.unwrap_err();
+        assert_eq!(refused.code(), Code::Unauthenticated, "{refused:?}");
+        let refused = declare(&caller, IngressDoors::closed()).await.unwrap_err();
+        assert_eq!(refused.code(), Code::Unauthenticated, "{refused:?}");
+        assert!(!token.exists());
+        assert_eq!(changes_since(&fake, seen), Vec::<String>::new());
+
+        // The Tunnel declaration the removed Device couldn't withdraw still opens the Door.
+        let opened = set_doors(&service, tunnel, false).await.unwrap().unwrap();
+        assert_eq!(opened.failure, None, "{opened:?}");
+        assert_eq!(std::fs::read(&token).unwrap(), b"cf-token");
+        let closed = set_doors(
+            &service,
+            json!({"doors": [], "proxy_service": proxy_id()}),
+            false,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(closed.failure, None, "{closed:?}");
+        assert!(!token.exists(), "closing the Tunnel Door takes its token");
+
+        // The Public Door this Server held before is closed now, and the Tunnel declaration
+        // doesn't name it.
+        let seen = docker_calls(&fake);
+        let stale = set_doors(&service, doors_request(), false)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(stale.code, RpcErrorCode::Unavailable, "{}", stale.message);
+        assert_eq!(changes_since(&fake, seen), Vec::<String>::new());
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
     #[tokio::test]
-    async fn a_legacy_deploy_without_the_role_is_refused() {
-        let (data_dir, store, service, fake) =
-            fake_docker_service("ployzd-doors-legacy-role").await;
-        no_ingress(&store).await;
-        let seen = docker_calls(&fake);
-        let reply = ensure(&service, legacy_caddy_want()).await;
-        let EnsuredContainer::Refused { refusal, .. } = &reply else {
-            panic!("expected a refusal, got {reply:?}");
-        };
-        assert_eq!(refusal.reason, ContainerRefusalReason::NotEligible);
-        assert!(
-            fake.requests
-                .lock()
-                .unwrap()
-                .iter()
-                .skip(seen)
-                .all(|(method, _)| *method == Method::GET),
-            "a refusal only reads"
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn door_specs_sent_through_ensure_container_are_refused() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-doors-ensure").await;
-        let specs = DoorSpecs::public(proxy_id());
-        let seen = docker_calls(&fake);
-        refused_for_doors(
-            &ensure(&service, door_want(&specs.holder)).await,
-            ContainerRefusalReason::InvalidIngress,
-        );
-        refused_for_doors(
-            &ensure(&service, door_want(&specs.proxy)).await,
-            ContainerRefusalReason::InvalidIngress,
-        );
-        assert!(
-            fake.requests
-                .lock()
-                .unwrap()
-                .iter()
-                .skip(seen)
-                .all(|(method, _)| *method == Method::GET),
-            "a refusal only reads"
-        );
+    async fn ensure_container_cannot_place_legacy_caddy_or_reserved_doors() {
+        let (data_dir, _store, service, fake, _runtime, cluster) =
+            fake_docker_service_sealing("ployzd-doors-ensure").await;
+        let proxy = ServiceId::random();
+        let legacy = ployzd_core::images::legacy_caddy_for_tests("caddy:2")
+            .to_resolved(proxy, Default::default())
+            .unwrap();
+        let sealed = cluster.seal_platform(PlatformPurpose::IngressTunnel, b"cf-token");
+        let specs = DoorSpecs::new(proxy, ployz_core::IngressPorts::Closed, Some(&sealed));
+        let tunnel = specs.tunnel.unwrap();
+        for spec in [
+            legacy,
+            specs.holder,
+            specs.proxy,
+            tunnel.origin,
+            tunnel.connector,
+        ] {
+            let body = json!({"want":{"state":"running", "rotation":"pending", "container":{"new":{
+                "slot": {"namespace":"ployz-system", "service": spec.name, "kind":"service_container",
+                         "creation_key": ployz_core::global_creation_key(&spec)},
+                "resolved_spec": spec, "gen":1}}}});
+            let request = op::EnsureContainer::into_request(serde_json::from_value(body).unwrap());
+            assert_unavailable(
+                service
+                    .ensure_container(Request::new(request.encode().unwrap()))
+                    .answered()
+                    .await
+                    .unwrap(),
+            );
+        }
+        assert!(fake.requests.lock().unwrap().is_empty());
+        assert!(!data_dir.join("root/run/ployz/tunnel/token").exists());
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 }
@@ -2379,7 +1315,7 @@ mod private_access {
         let router = set.router.unwrap();
         assert_eq!(router.change, DoorChange::Created);
         assert_eq!(router.now.identity(), QualifiedService::system_tailscale());
-        let network = service.local.cluster_network().await.unwrap();
+        let network = service.local.cluster_network().unwrap();
         assert_eq!(
             router.now.resolved_spec,
             private_access_router(
@@ -2935,6 +1871,31 @@ mod private_access {
     }
 }
 
+pub(super) fn inspection(copy: &serde_json::Value) -> serde_json::Value {
+    use serde_json::json;
+    json!({"copy": copy, "pinned": [],
+        "read": {"kind":"pool", "name":"ployz", "health":"ONLINE", "by":"file"}})
+}
+
+/// The direct read sees the same copy as the switch, including after a cut or raise.
+pub(super) fn copy_plugin() -> ployzd_core::storage::test_support::FakePlugin {
+    use ployzd_core::{
+        storage::test_support::FakePlugin,
+        volume_copy::{INSPECT_ROUTE, VOLUME_INSPECT_ROUTE},
+    };
+    use serde_json::json;
+
+    let plugin = FakePlugin::default();
+    let replies = plugin.replies.clone();
+    plugin.on(VOLUME_INSPECT_ROUTE, move || {
+        let mut replies = replies.lock().unwrap();
+        let copy = replies.get(INSPECT_ROUTE).unwrap().get("Ok").unwrap();
+        let view = inspection(copy);
+        replies.insert(VOLUME_INSPECT_ROUTE.into(), json!({"Ok":view}));
+    });
+    plugin
+}
+
 mod set_volume_copy {
     //! The daemon half of SetVolumeCopy against a fake Docker and a fake plugin: the
     //! Container side of the cut and of a Writer start, and the refusals that stop
@@ -2945,11 +1906,23 @@ mod set_volume_copy {
     use ployzd_core::{
         docker::test_support::{FakeDocker, provisioned_source, spec_with_sources},
         storage::test_support::FakePlugin,
-        volume_copy::{CUT_ROUTE, INSPECT_ROUTE, WRITER_ROUTE},
+        volume_copy::{CUT_ROUTE, INSPECT_ROUTE, VOLUME_INSPECT_ROUTE, WRITER_ROUTE},
     };
     use serde_json::{Value, json};
 
     const VOLUME: &str = "app_data";
+
+    async fn full_access(service: MachineService, store: &RecordOwner) -> MachineService {
+        let device = ployz_core::DeviceKey::from(
+            ployz_core::authority::Signer::from_seed(&[7; 32]).public(),
+        );
+        store
+            .mutate(move |store| store.approve_device(device).unwrap())
+            .await
+            .unwrap();
+        service.with_management_client(device.into())
+    }
+
     /// The plugin routes that changed a copy, in order. Reads are left out: how often the
     /// daemon reads a copy follows the code, and what a test checks is what changed.
     fn effects(plugin: &FakePlugin) -> Vec<String> {
@@ -2957,7 +1930,9 @@ mod set_volume_copy {
             .routes_called()
             .into_iter()
             .filter(|route| {
-                route != INSPECT_ROUTE && route != ployzd_core::volume_copy::ARRIVED_ROUTE
+                route != INSPECT_ROUTE
+                    && route != VOLUME_INSPECT_ROUTE
+                    && route != ployzd_core::volume_copy::ARRIVED_ROUTE
             })
             .collect()
     }
@@ -3074,14 +2049,26 @@ mod set_volume_copy {
         service: &MachineService,
         fake: &ployzd_core::docker::test_support::FakeDocker,
     ) -> ContainerId {
-        let created = stopped_container(service).await;
+        holder_for(service, fake, serde_json::from_value(spec()).unwrap()).await
+    }
+
+    async fn holder_for(
+        service: &MachineService,
+        fake: &FakeDocker,
+        spec: ResolvedServiceSpec,
+    ) -> ContainerId {
+        let created = create_service_container(service, spec).await.container_id;
+        list_holder(fake, &created);
+        created
+    }
+
+    fn list_holder(fake: &FakeDocker, created: &ContainerId) {
         fake.volume_users
             .lock()
             .unwrap()
             .entry(VOLUME.into())
             .or_default()
             .push(json!({"Id": created.to_string()}));
-        created
     }
 
     /// The holders of the Volume in the order Docker lists them, which is the order the cut
@@ -3180,10 +2167,40 @@ mod set_volume_copy {
     #[tokio::test]
     async fn an_operator_start_of_a_holder_keeps_the_switch_lock_after_its_caller_hangs_up() {
         let started = Arc::new(tokio::sync::Barrier::new(2));
-        let (data_dir, _store, service, fake, _) =
+        let (data_dir, store, service, fake, _) =
             fake_docker_service_built("ployzd-holder-start-dropped", None, Some(started.clone()))
                 .await;
-        let kept = kept_holder(&service, &fake).await;
+        let plugin = copy_plugin();
+        let (spec, origin) = first_spec(&service, "data");
+        plugin.reply(INSPECT_ROUTE, root_carrying(Some(origin)));
+        let (socket, server) = plugin.serve(&data_dir);
+        let service = service.with_volume_plugin(socket);
+        // The Operator's restart rechecks the Device that admitted the kept Container.
+        let device = full_access(service.clone(), &store).await;
+        let want = serde_json::from_value(json!({"state":"running", "rotation":"pending",
+            "container":{"new":{"slot":{"namespace":"app", "service":spec.name,
+                "kind":"service_container", "creation_key":"kept-1"},
+                "resolved_spec":spec, "gen":1}}}))
+        .unwrap();
+        let local = device.at(&Request::new(()));
+        let admitted = local
+            .admit_spec(&want, None, &[], ployzd_core::machine::Admit::Record)
+            .await
+            .unwrap()
+            .unwrap();
+        let kept = local
+            .create_container_for_test(
+                ContainerKind::ServiceContainer,
+                &Namespace::parse("app").unwrap(),
+                &spec,
+                Some("kept-1".into()),
+                admitted,
+                (None, None),
+            )
+            .await
+            .unwrap()
+            .container_id;
+        list_holder(&fake, &kept);
         for container in fake
             .named_containers
             .as_ref()
@@ -3206,12 +2223,15 @@ mod set_volume_copy {
         request
             .metadata_mut()
             .insert(ployz_core::OPERATOR_SCOPE_HEADER, "1".parse().unwrap());
-        let ensuring = tokio::spawn({
+        let mut ensuring = tokio::spawn({
             let service = service.clone();
             async move { service.ensure_container(request).answered().await }
         });
 
-        started.wait().await;
+        tokio::select! {
+            _ = started.wait() => {}
+            result = &mut ensuring => panic!("start ended before reaching Docker: {result:?}"),
+        }
         ensuring.abort();
         assert!(ensuring.await.unwrap_err().is_cancelled());
         assert!(
@@ -3228,6 +2248,7 @@ mod set_volume_copy {
         )
         .await
         .expect("the start ended and freed the switch lock");
+        server.abort();
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
@@ -3238,19 +2259,36 @@ mod set_volume_copy {
             .count()
     }
 
-    /// A root at epoch 1 that the Writer route raises to epoch 2. With `stop`, every
-    /// running holder exits while the route runs, and the `gone` Container is removed.
-    fn raising_plugin(stop: Option<&FakeDocker>, gone: Option<ContainerId>) -> FakePlugin {
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, writer_root(1, Some(snapshot("f-1", 7))));
-        plugin.reply(WRITER_ROUTE, writer_root(2, Some(snapshot("f-1", 7))));
+    /// A root at epoch 1 that the Writer route raises to epoch 2.
+    fn raising_plugin(stop: Option<(&FakeDocker, ployz_core::VolumeOrigin)>) -> FakePlugin {
+        let plugin = copy_plugin();
+        let root = writer_root(1, Some(snapshot("f-1", 7)));
+        let root = match stop {
+            Some((_, origin)) => carrying(root, origin),
+            None => root,
+        };
+        plugin.reply(INSPECT_ROUTE, root);
+        raise_on_writer(&plugin, stop.map(|(fake, _)| fake), None);
+        plugin
+    }
+
+    fn raise_on_writer(plugin: &FakePlugin, stop: Option<&FakeDocker>, gone: Option<ContainerId>) {
+        let mut raised = plugin
+            .replies
+            .lock()
+            .unwrap()
+            .get(INSPECT_ROUTE)
+            .unwrap()
+            .clone();
+        *raised.pointer_mut("/Ok/epoch").unwrap() = json!(2);
+        plugin.reply(WRITER_ROUTE, raised.clone());
         let replies = plugin.replies.clone();
         let holders = stop.and_then(|fake| fake.named_containers.clone());
         plugin.on(WRITER_ROUTE, move || {
-            replies.lock().unwrap().insert(
-                INSPECT_ROUTE.into(),
-                writer_root(2, Some(snapshot("f-1", 7))),
-            );
+            replies
+                .lock()
+                .unwrap()
+                .insert(INSPECT_ROUTE.into(), raised.clone());
             if let Some(holders) = &holders {
                 let mut holders = holders.lock().unwrap();
                 for container in holders.values_mut() {
@@ -3263,7 +2301,6 @@ mod set_volume_copy {
                 }
             }
         });
-        plugin
     }
 
     /// A spec mounting `data` born in `namespace`.
@@ -3277,7 +2314,7 @@ mod set_volume_copy {
         let birth: ployz_core::VolumeBirth = serde_json::from_value(birth).unwrap();
         let origin = ployz_core::VolumeOrigin::of(&birth).unwrap();
         let mut source = ployz_core::RawVolumeSource::Provisioned {
-            name: "data".parse().unwrap(),
+            name: birth.name.parse().unwrap(),
             maximum_bytes: ployz_core::ProvisionedVolumeMaximumBytes::new(
                 std::num::NonZeroU64::new(1_073_741_824).unwrap(),
             ),
@@ -3290,6 +2327,41 @@ mod set_volume_copy {
         (spec_with_sources(vec![source]), origin)
     }
 
+    fn first_spec(
+        service: &MachineService,
+        name: &str,
+    ) -> (ResolvedServiceSpec, ployz_core::VolumeOrigin) {
+        born_spec_of(json!({
+            "namespace": "app", "name": name, "made_at": 1_762_178_640_000_u64,
+            "nonce": "00112233445566778899aabbccddeeff", "first_on": service.local.record().id()}))
+    }
+
+    fn carrying(mut reply: Value, origin: ployz_core::VolumeOrigin) -> Value {
+        reply
+            .get_mut("Ok")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("origin".into(), json!(origin));
+        reply
+    }
+
+    fn promotion(origin: ployz_core::VolumeOrigin) -> FakePlugin {
+        let plugin = copy_plugin();
+        let newest = Some(snapshot("f-1", 900));
+        plugin.reply(INSPECT_ROUTE, carrying(slot(newest.clone()), origin));
+        let root = carrying(writer_root(1, newest), origin);
+        plugin.reply(WRITER_ROUTE, root.clone());
+        let replies = plugin.replies.clone();
+        plugin.on(WRITER_ROUTE, move || {
+            replies
+                .lock()
+                .unwrap()
+                .insert(INSPECT_ROUTE.into(), root.clone());
+        });
+        plugin
+    }
+
     fn root_carrying(origin: Option<ployz_core::VolumeOrigin>) -> Value {
         json!({"Ok": {"kind":"root", "readonly":false, "newest":null, "epoch":1,
             "seed":false, "origin":origin}})
@@ -3300,7 +2372,7 @@ mod set_volume_copy {
     #[tokio::test]
     async fn a_holder_is_created_only_over_the_data_its_spec_names() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-origin-create").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
         let (spec, born) = born_spec("app");
@@ -3347,8 +2419,8 @@ mod set_volume_copy {
             assert!(
                 matches!(
                     refused,
-                    ployzd_core::machine::LocalMachineError::Docker(
-                        ployzd_core::docker::Error::ForeignVolume { .. }
+                    ployzd_core::machine::LocalMachineError::Unavailable(
+                        "local Volume holds a different origin"
                     )
                 ),
                 "{refused:?}"
@@ -3372,7 +2444,7 @@ mod set_volume_copy {
     #[tokio::test]
     async fn an_adopting_birth_stamps_legacy_data_only_on_the_server_it_names() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-origin-adopt").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
         let adopting = |machine: MachineId| {
@@ -3403,8 +2475,8 @@ mod set_volume_copy {
         assert!(
             matches!(
                 refused,
-                ployzd_core::machine::LocalMachineError::Docker(
-                    ployzd_core::docker::Error::ForeignVolume { .. }
+                ployzd_core::machine::LocalMachineError::Unavailable(
+                    "local Volume holds a different origin"
                 )
             ),
             "{refused:?}"
@@ -3553,30 +2625,44 @@ mod set_volume_copy {
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
-    /// A Provisioned Volume with no root here, absent or held only in a slot, is not
-    /// prepared on this Machine. It holds no other data, so it is not refused as foreign.
     #[tokio::test]
-    async fn a_provisioned_volume_with_no_writable_copy_is_refused_as_unprepared() {
-        let (data_dir, _store, service, _fake) =
+    async fn an_absent_volume_without_first_placement_and_a_slot_allow_no_create() {
+        let (data_dir, _store, service, fake) =
             fake_docker_service("ployzd-origin-unwritable").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
         let (spec, _) = born_spec("app");
 
-        for copy in [json!({"Ok": null}), slot(None)] {
-            plugin.reply(INSPECT_ROUTE, copy.clone());
-            let refused = create_api(&service, &spec).await.unwrap_err();
-            assert!(
-                matches!(
-                    refused,
-                    ployzd_core::machine::LocalMachineError::Docker(
-                        ployzd_core::docker::Error::VolumeNotWritable(_)
-                    )
-                ),
-                "{copy}: {refused:?}"
-            );
-        }
+        plugin.reply(INSPECT_ROUTE, json!({"Ok": null}));
+        let absent = create_api(&service, &spec).await.unwrap_err();
+        assert!(
+            matches!(
+                absent,
+                ployzd_core::machine::LocalMachineError::Unavailable(
+                    "this Server is not the Volume's first writer"
+                )
+            ),
+            "{absent:?}"
+        );
+
+        plugin.reply(INSPECT_ROUTE, slot(None));
+        let held = create_api(&service, &spec).await.unwrap_err();
+        let ployzd_core::machine::LocalMachineError::StoragePreparation(error) = held else {
+            panic!("{held:?}");
+        };
+        assert_eq!(error.code, RpcErrorCode::Conflict);
+        assert_eq!(error.details, json!({"reason":"no_writer"}));
+        assert!(effects(&plugin).is_empty());
+        assert!(
+            !fake
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, path)| path.ends_with("/volumes/create")
+                    || path.ends_with("/containers/create"))
+        );
         server.abort();
         std::fs::remove_dir_all(data_dir).unwrap();
     }
@@ -3586,17 +2672,17 @@ mod set_volume_copy {
     #[tokio::test]
     async fn a_fresh_volume_the_plugin_holds_for_other_data_is_refused_as_foreign() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-origin-held").await;
+        let plugin = copy_plugin();
+        plugin.reply(INSPECT_ROUTE, json!({"Ok": null}));
+        let (socket, server) = plugin.serve(&data_dir);
+        let service = service.with_volume_plugin(socket);
+        let (spec, _) = first_spec(&service, "fresh");
         *fake.refuse_volume_create.lock().unwrap() = Some(format!(
             "create fresh: VolumeDriver.Create: Volume fresh {}, so no new data is made under its name until that Container is removed",
             ployzd_core::volume_copy::HELD_FOR_OTHER_DATA
         ));
 
-        let refused = create_api(
-            &service,
-            &spec_with_sources(vec![provisioned_source("fresh", 1_073_741_824)]),
-        )
-        .await
-        .unwrap_err();
+        let refused = create_api(&service, &spec).await.unwrap_err();
 
         assert!(
             matches!(
@@ -3607,6 +2693,7 @@ mod set_volume_copy {
             ),
             "{refused:?}"
         );
+        server.abort();
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
@@ -3615,17 +2702,17 @@ mod set_volume_copy {
     #[tokio::test]
     async fn a_fresh_volume_docker_did_not_list_the_holders_of_is_unavailable() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-origin-unlisted").await;
+        let plugin = copy_plugin();
+        plugin.reply(INSPECT_ROUTE, json!({"Ok": null}));
+        let (socket, server) = plugin.serve(&data_dir);
+        let service = service.with_volume_plugin(socket);
+        let (spec, _) = first_spec(&service, "fresh");
         *fake.refuse_volume_create.lock().unwrap() = Some(format!(
             "create fresh: VolumeDriver.Create: {}, so no new data is made under Volume fresh until it does: no list within 3 s",
             ployzd_core::volume_copy::DOCKER_NOT_ANSWERING
         ));
 
-        let refused = create_api(
-            &service,
-            &spec_with_sources(vec![provisioned_source("fresh", 1_073_741_824)]),
-        )
-        .await
-        .unwrap_err();
+        let refused = create_api(&service, &spec).await.unwrap_err();
 
         let ployzd_core::machine::LocalMachineError::Docker(refused) = refused else {
             panic!("{refused:?}");
@@ -3635,13 +2722,14 @@ mod set_volume_copy {
             ployz_core::RpcErrorCode::Unavailable,
             "{refused}"
         );
+        server.abort();
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
     #[tokio::test]
     async fn a_raise_whose_kept_start_another_holder_superseded_starts_nothing() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-kept-held").await;
-        let plugin = raising_plugin(None, None);
+        let plugin = raising_plugin(None);
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
         let kept = stopped_container(&service).await;
@@ -3664,11 +2752,10 @@ mod set_volume_copy {
 
     #[tokio::test]
     async fn a_raise_whose_create_start_another_holder_superseded_creates_nothing() {
-        let (data_dir, _store, service, fake) =
-            fake_docker_service("ployzd-copy-create-held").await;
-        let plugin = raising_plugin(None, None);
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-copy-create-held").await;
+        let plugin = raising_plugin(None);
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         running_holder(&service, &fake).await;
         let raise = json!({"name":VOLUME, "expect":{"kind":"writer", "epoch":1},
             "want":{"kind":"writer", "at":"7", "epoch":2, "start":{
@@ -3699,11 +2786,15 @@ mod set_volume_copy {
     async fn a_raise_whose_holder_exited_during_the_raise_starts_the_kept_container() {
         let (data_dir, _store, service, fake) =
             fake_docker_service("ployzd-copy-kept-exited").await;
-        let plugin = raising_plugin(Some(&fake), None);
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = raising_plugin(Some((&fake, origin)));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
-        let kept = stopped_container(&service).await;
-        running_holder(&service, &fake).await;
+        let kept = create_service_container(&service, spec.clone())
+            .await
+            .container_id;
+        let old = holder_for(&service, &fake, spec).await;
+        start_holder(&fake, &old);
         let raise = json!({"name":VOLUME, "expect":{"kind":"writer", "epoch":1},
             "want":{"kind":"writer", "at":"7", "epoch":2,
                 "start":{"kind":"kept", "container_id":kept.to_string()}}});
@@ -3734,10 +2825,12 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_raise_whose_kept_container_went_during_the_raise_refuses_no_transition() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-kept-gone").await;
-        let kept = stopped_container(&service).await;
-        let plugin = raising_plugin(Some(&fake), Some(kept));
+        let plugin = copy_plugin();
+        plugin.reply(INSPECT_ROUTE, writer_root(1, Some(snapshot("f-1", 7))));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
+        let kept = stopped_container(&service).await;
+        raise_on_writer(&plugin, Some(&fake), Some(kept));
         running_holder(&service, &fake).await;
         let raise = json!({"name":VOLUME, "expect":{"kind":"writer", "epoch":1},
             "want":{"kind":"writer", "at":"7", "epoch":2,
@@ -3756,15 +2849,17 @@ mod set_volume_copy {
 
     #[tokio::test]
     async fn a_raise_whose_holder_exited_during_the_raise_creates_and_starts_its_container() {
-        let (data_dir, _store, service, fake) =
+        let (data_dir, store, service, fake) =
             fake_docker_service("ployzd-copy-create-exited").await;
-        let plugin = raising_plugin(Some(&fake), None);
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = raising_plugin(Some((&fake, origin)));
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
-        running_holder(&service, &fake).await;
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
+        let old = holder_for(&service, &fake, spec.clone()).await;
+        start_holder(&fake, &old);
         let raise = json!({"name":VOLUME, "expect":{"kind":"writer", "epoch":1},
             "want":{"kind":"writer", "at":"7", "epoch":2, "start":{
-                "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                "kind":"create", "namespace":"app", "resolved_spec":spec,
                 "creation_key":"move-1", "gen":1, "rotation":"pending"}}});
 
         reply(&set_copy(&service, raise).await);
@@ -3786,12 +2881,12 @@ mod set_volume_copy {
     /// so the Move refuses before its cut rather than after it.
     #[tokio::test]
     async fn a_checked_start_refuses_a_copy_of_other_data() {
-        let (data_dir, _store, mut service, _fake) =
+        let (data_dir, store, mut service, _fake) =
             fake_docker_service("ployzd-copy-check-origin").await;
         service.local = service.local.with_zpool("true");
         let plugin = FakePlugin::default();
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         let (spec, born) = born_spec("app");
         let (_, other) = born_spec("other-env");
         let check = json!({"name":VOLUME, "expect":{"kind":"mirror", "newest":"7", "slot":"1"},
@@ -3820,12 +2915,12 @@ mod set_volume_copy {
     #[tokio::test]
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_checked_start_answers_the_copy_and_changes_nothing() {
-        let (data_dir, _store, mut service, fake) = fake_docker_service("ployzd-copy-check").await;
+        let (data_dir, store, mut service, fake) = fake_docker_service("ployzd-copy-check").await;
         service.local = service.local.with_zpool("true");
         let plugin = FakePlugin::default();
         plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 7))));
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         let check = json!({"name":VOLUME, "expect":{"kind":"mirror", "newest":"7", "slot":"1"},
             "want":{"kind":"writer", "at":"7", "epoch":2, "start":{
                 "kind":"create", "namespace":"app", "resolved_spec":spec(),
@@ -3856,12 +2951,14 @@ mod set_volume_copy {
     #[tokio::test]
     async fn no_holder_is_created_or_started_beside_a_running_one() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-one-holder").await;
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, writer_root(1, None));
+        let plugin = copy_plugin();
+        let (spec, origin) = first_spec(&service, "data");
+        plugin.reply(INSPECT_ROUTE, root_carrying(Some(origin)));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
-        let kept = kept_holder(&service, &fake).await;
-        let writer = running_holder(&service, &fake).await;
+        let kept = holder_for(&service, &fake, spec.clone()).await;
+        let writer = holder_for(&service, &fake, spec.clone()).await;
+        start_holder(&fake, &writer);
         // A stopped helper Ployz didn't make, left on the root, never matters.
         helper_on_root(&fake, "exited");
         let held = |error: ployzd_core::machine::LocalMachineError| {
@@ -3878,8 +2975,12 @@ mod set_volume_copy {
         };
 
         // A new Service mounting the Volume elsewhere hears where the holder mounts it.
-        let elsewhere =
-            serde_json::from_str(&spec().to_string().replace("/data/0", "/elsewhere")).unwrap();
+        let elsewhere = serde_json::from_str(
+            &serde_json::to_string(&spec)
+                .unwrap()
+                .replace("/data/0", "/elsewhere"),
+        )
+        .unwrap();
         held(
             service
                 .local
@@ -3925,7 +3026,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_holder_that_shares_the_volume_runs_beside_the_writer() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-shared-holder").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(1, None));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
@@ -4032,7 +3133,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn the_cut_stops_the_holder_and_keeps_it_once_the_root_is_parked() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-cut").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         plugin.reply(CUT_ROUTE, slot(Some(snapshot("f-1", 7))));
         let replies = plugin.replies.clone();
@@ -4070,7 +3171,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn an_undo_sent_after_the_cut_caller_hung_up_waits_for_the_cut_then_refuses() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-hangup").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, Some(snapshot("w-1-1", 7))));
         plugin.reply(CUT_ROUTE, slot(Some(snapshot("f-1", 8))));
         plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("w-1-1", 7))));
@@ -4112,7 +3213,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_holder_started_during_the_drain_refuses_busy_until_the_resend() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-late").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         plugin.reply(CUT_ROUTE, slot(Some(snapshot("f-1", 7))));
         let replies = plugin.replies.clone();
@@ -4165,7 +3266,7 @@ mod set_volume_copy {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-stop").await;
         fake.refuse_stop
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
@@ -4194,7 +3295,7 @@ mod set_volume_copy {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-busy").await;
         fake.restart_after_stop
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
@@ -4216,7 +3317,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_mismatched_expect_refuses_before_any_effect() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-mismatch").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
@@ -4235,7 +3336,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_raised_epoch_refuses_a_cut_that_expected_the_old_one() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-epoch").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(1, Some(snapshot("f-1", 7))));
         plugin.reply(WRITER_ROUTE, writer_root(2, Some(snapshot("f-1", 7))));
         let replies = plugin.replies.clone();
@@ -4295,7 +3396,7 @@ mod set_volume_copy {
 
     /// A Writer root whose cut parks it in a slot holding `f-1`.
     fn cutting_plugin() -> FakePlugin {
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         plugin.reply(CUT_ROUTE, slot(Some(snapshot("f-1", 7))));
         let replies = plugin.replies.clone();
@@ -4478,8 +3579,7 @@ mod set_volume_copy {
         let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
         let (runtime, _fake) =
             ployzd_core::docker::test_support::fake_runtime_with(FakeDocker::default()).await;
-        let service =
-            MachineService::with_cluster(store, None).with_optional_containers(Some(runtime));
+        let service = MachineService::new(store).with_optional_containers(Some(runtime));
 
         for request in [
             at_gen(draining_cut(0), 5),
@@ -4507,7 +3607,7 @@ mod set_volume_copy {
         let data_dir =
             std::env::temp_dir().join(format!("ployzd-copy-bare-{}", MachineId::random()));
         let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
-        let service = MachineService::with_cluster(store, None);
+        let service = MachineService::new(store);
 
         for request in [
             at_gen(draining_cut(0), 5),
@@ -4784,7 +3884,7 @@ mod set_volume_copy {
     async fn a_floor_raised_during_a_raise_refuses_its_start_stale() {
         let (data_dir, _store, service, fake) =
             fake_docker_service("ployzd-copy-raise-fenced").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(1, Some(snapshot("f-1", 7))));
         plugin.reply(WRITER_ROUTE, writer_root(2, Some(snapshot("f-1", 7))));
         let replies = plugin.replies.clone();
@@ -4853,7 +3953,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_floor_want_sent_during_the_flip_waits_for_it_and_answers_the_slot() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-flip").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(0, None));
         plugin.reply(CUT_ROUTE, slot(Some(snapshot("f-1", 7))));
         let replies = plugin.replies.clone();
@@ -4906,10 +4006,6 @@ mod set_volume_copy {
         let (data_dir, _store, mut service, fake) =
             fake_docker_service("ployzd-copy-inspect-drain").await;
         let plugin = cutting_plugin();
-        plugin.reply(
-            "Volume.Inspect",
-            json!({"Ok": {"copy": writer_root(0, None)["Ok"]}}),
-        );
         let (socket, server) = plugin.serve(&data_dir);
         service.local = service.local.with_proc_root(data_dir.join("proc"));
         let service = service.with_volume_plugin(socket);
@@ -4950,7 +4046,7 @@ mod set_volume_copy {
             });
         assert_eq!(
             serde_json::to_value(during).unwrap(),
-            json!({"copy": writer_root(0, None)["Ok"]})
+            inspection(&writer_root(0, None)["Ok"])
         );
         assert_eq!(
             serde_json::to_value(reply(&cut)).unwrap(),
@@ -4964,23 +4060,15 @@ mod set_volume_copy {
     #[tokio::test]
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_late_writer_create_after_the_service_moved_on_starts_nothing() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-moved").await;
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));
-        plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("f-1", 900))));
-        let replies = plugin.replies.clone();
-        plugin.on(WRITER_ROUTE, move || {
-            replies.lock().unwrap().insert(
-                INSPECT_ROUTE.into(),
-                writer_root(1, Some(snapshot("f-1", 900))),
-            );
-        });
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-copy-moved").await;
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = promotion(origin);
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         let step_five = json!({"name":VOLUME,
             "expect":{"kind":"mirror", "newest":"900", "slot":"1"},
             "want":{"kind":"writer", "at":"900", "epoch":1, "start":{
-                "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                "kind":"create", "namespace":"app", "resolved_spec":spec,
                 "creation_key":"move-1", "gen":1, "rotation":"pending"}}});
         reply(&set_copy(&service, step_five.clone()).await);
         fake.named_containers
@@ -4989,13 +4077,14 @@ mod set_volume_copy {
             .lock()
             .unwrap()
             .clear();
-        running_holder(&service, &fake).await;
+        let newer = holder_for(&service, &fake, spec).await;
+        start_holder(&fake, &newer);
 
         let late = reply(&set_copy(&service, step_five).await);
 
         assert_eq!(
             unplaced(&late),
-            json!({"copy": writer_root(1, Some(snapshot("f-1", 900)))["Ok"]})
+            json!({"copy": carrying(writer_root(1, Some(snapshot("f-1", 900))), origin)["Ok"]})
         );
         assert_eq!(holder_status(&fake), vec![json!("running")]);
         let creates = fake
@@ -5018,7 +4107,7 @@ mod set_volume_copy {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_kept_start_docker_no_longer_has_refuses_no_transition() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-gone").await;
-        let plugin = FakePlugin::default();
+        let plugin = copy_plugin();
         plugin.reply(INSPECT_ROUTE, writer_root(1, Some(snapshot("f-1", 7))));
         let (socket, server) = plugin.serve(&data_dir);
         let service = service.with_volume_plugin(socket);
@@ -5045,20 +4134,12 @@ mod set_volume_copy {
 
     #[tokio::test]
     async fn a_first_start_on_a_copy_promoted_outside_a_move_is_refused() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-arrived").await;
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));
-        plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("f-1", 900))));
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-copy-arrived").await;
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = promotion(origin);
         plugin.reply(ployzd_core::volume_copy::ARRIVED_ROUTE, json!({"Ok": true}));
-        let replies = plugin.replies.clone();
-        plugin.on(WRITER_ROUTE, move || {
-            replies.lock().unwrap().insert(
-                INSPECT_ROUTE.into(),
-                writer_root(1, Some(snapshot("f-1", 900))),
-            );
-        });
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
 
         let refused = refusal(
             &set_copy(
@@ -5066,19 +4147,14 @@ mod set_volume_copy {
                 json!({"name":VOLUME,
                     "expect":{"kind":"mirror", "newest":"900", "slot":"1"},
                     "want":{"kind":"writer", "at":"900", "epoch":1, "start":{
-                        "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                        "kind":"create", "namespace":"app", "resolved_spec":spec,
                         "creation_key":"move-1", "gen":1, "rotation":"pending"}}}),
             )
             .await,
         );
 
-        assert!(
-            refused
-                .message
-                .contains("copied to this Server outside a move"),
-            "{}",
-            refused.message
-        );
+        assert_eq!(refused.code, ployz_core::RpcErrorCode::Conflict);
+        assert!(refused.message.contains("ployz service move"));
         assert!(
             !holder_status(&fake).contains(&json!("running")),
             "the Service started on the promoted copy"
@@ -5089,26 +4165,18 @@ mod set_volume_copy {
 
     #[tokio::test]
     async fn a_start_the_baton_admits_settles_the_volume_it_runs_on() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-settled").await;
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));
-        plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("f-1", 900))));
-        let replies = plugin.replies.clone();
-        plugin.on(WRITER_ROUTE, move || {
-            replies.lock().unwrap().insert(
-                INSPECT_ROUTE.into(),
-                writer_root(1, Some(snapshot("f-1", 900))),
-            );
-        });
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-copy-settled").await;
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = promotion(origin);
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         reply(
             &set_copy(
                 &service,
                 json!({"name":VOLUME,
                     "expect":{"kind":"mirror", "newest":"900", "slot":"1"},
                     "want":{"kind":"writer", "at":"900", "epoch":1, "start":{
-                        "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                        "kind":"create", "namespace":"app", "resolved_spec":spec,
                         "creation_key":"move-1", "gen":1, "rotation":"pending"}}}),
             )
             .await,
@@ -5128,26 +4196,18 @@ mod set_volume_copy {
 
     #[tokio::test]
     async fn a_cut_of_a_writer_a_baton_names_is_refused() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-baton-cut").await;
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));
-        plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("f-1", 900))));
-        let replies = plugin.replies.clone();
-        plugin.on(WRITER_ROUTE, move || {
-            replies.lock().unwrap().insert(
-                INSPECT_ROUTE.into(),
-                writer_root(1, Some(snapshot("f-1", 900))),
-            );
-        });
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-copy-baton-cut").await;
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = promotion(origin);
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         reply(
             &set_copy(
                 &service,
                 json!({"name":VOLUME,
                     "expect":{"kind":"mirror", "newest":"900", "slot":"1"},
                     "want":{"kind":"writer", "at":"900", "epoch":1, "start":{
-                        "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                        "kind":"create", "namespace":"app", "resolved_spec":spec,
                         "creation_key":"move-1", "gen":1, "rotation":"pending"}}}),
             )
             .await,
@@ -5170,22 +4230,14 @@ mod set_volume_copy {
     #[tokio::test]
     #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
     async fn a_replayed_writer_create_finds_the_same_container_by_its_key() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-create").await;
-        let plugin = FakePlugin::default();
-        plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));
-        plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("f-1", 900))));
-        let replies = plugin.replies.clone();
-        plugin.on(WRITER_ROUTE, move || {
-            replies.lock().unwrap().insert(
-                INSPECT_ROUTE.into(),
-                writer_root(1, Some(snapshot("f-1", 900))),
-            );
-        });
+        let (data_dir, store, service, fake) = fake_docker_service("ployzd-copy-create").await;
+        let (spec, origin) = first_spec(&service, "data");
+        let plugin = promotion(origin);
         let (socket, server) = plugin.serve(&data_dir);
-        let service = service.with_volume_plugin(socket);
+        let service = full_access(service.with_volume_plugin(socket), &store).await;
         let request = json!({"name":VOLUME, "expect":{"kind":"mirror", "newest":"900", "slot":"1"},
             "want":{"kind":"writer", "at":"900", "epoch":1, "start":{
-                "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                "kind":"create", "namespace":"app", "resolved_spec":spec,
                 "creation_key":"move-1", "gen":1, "rotation":"pending"}}});
 
         let first = reply(&set_copy(&service, request.clone()).await);
@@ -5932,6 +4984,12 @@ mod ensure_container {
     use super::*;
     use ployzd_core::docker::test_support::{FakeDocker, ordinary_source, spec_with_sources};
 
+    async fn device_service(prefix: &str) -> (std::path::PathBuf, MachineService, FakeDocker) {
+        let fixture = device_enforcement::enforced(prefix).await;
+        let service = fixture.as_device();
+        (fixture.data_dir, service, fixture.fake)
+    }
+
     fn spec(image: &str) -> Value {
         spec_with(image, vec![])
     }
@@ -6023,7 +5081,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_running_want_creates_in_the_slot_once_and_resends_change_nothing() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-run").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-run").await;
         let spec = spec("example.test/api:1");
 
         let first = ensure(&service, run_new("k1", spec.clone())).await;
@@ -6056,7 +5114,7 @@ mod ensure_container {
     #[tokio::test]
     #[expect(clippy::indexing_slicing, reason = "JSON fixture edits")]
     async fn a_prepared_image_is_never_pulled_again_at_creation() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-prepared").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-prepared").await;
         let mut spec = spec("example.test/api:1");
         spec["container"]["pull_policy"] = json!("always");
         let pulls = |fake: &ployzd_core::docker::test_support::FakeDocker| {
@@ -6079,7 +5137,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_slot_holding_another_spec_refuses_and_shows_the_occupant() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-occupied").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-occupied").await;
         let first = ensure(&service, run_new("k1", spec("example.test/api:1"))).await;
         let occupant = present(&first).container_id;
         let seen = requests(&fake).len();
@@ -6105,7 +5163,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_running_want_for_an_existing_container_starts_it() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-start").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-start").await;
         let id = present(&ensure(&service, run_new("k1", spec("example.test/api:1"))).await)
             .container_id;
         set_state(&fake, &id, json!({"Status":"exited", "ExitCode":0}));
@@ -6129,7 +5187,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_stopped_want_stops_a_running_container_and_holds_a_stopped_one_without_a_drain() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-stop").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-stop").await;
         let id = present(&ensure(&service, run_new("k1", spec("example.test/api:1"))).await)
             .container_id;
         let seen = requests(&fake).len();
@@ -6163,7 +5221,7 @@ mod ensure_container {
     #[tokio::test]
     #[ignore = "perf probe: prints the p95 of 200 admitted stops"]
     async fn admission_turn_floor() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-turn-floor").await;
+        let (data_dir, service, fake) = device_service("ployzd-turn-floor").await;
         let id = present(&ensure(&service, run_new("k1", spec("example.test/api:1"))).await)
             .container_id;
         set_state(&fake, &id, json!({"Status":"exited", "ExitCode":0}));
@@ -6182,7 +5240,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_gone_want_stops_then_removes_and_a_resend_reads_absent() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-gone").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-gone").await;
         let spec = spec_with("example.test/api:1", vec![ordinary_source("data")]);
         fake.volumes.lock().unwrap().insert(
             "data".into(),
@@ -6234,7 +5292,7 @@ mod ensure_container {
     /// image must leave another Service's create free to run.
     #[tokio::test]
     async fn a_pull_in_flight_holds_up_no_create() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-pull-beside").await;
+        let (data_dir, service, fake) = device_service("ployzd-pull-beside").await;
         *fake.gated_pulls.lock().unwrap() = Some("example.test/big".to_owned());
         let held = fake.pull_gate.write().await;
         let pull = tokio::spawn({
@@ -6273,7 +5331,7 @@ mod ensure_container {
     /// the others, not after them.
     #[tokio::test]
     async fn stops_of_two_containers_on_one_machine_overlap() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-overlap").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-overlap").await;
         let first = present(&ensure(&service, run_new("k1", spec("example.test/api:1"))).await)
             .container_id;
         let second = present(&ensure(&service, run_new("k2", spec("example.test/api:1"))).await)
@@ -6320,8 +5378,7 @@ mod ensure_container {
     /// exited, so nothing new runs beside a copy that may still write.
     #[tokio::test]
     async fn a_start_waits_for_a_stop_in_flight_to_end() {
-        let (data_dir, _store, service, fake) =
-            fake_docker_service("ployzd-ensure-start-after").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-start-after").await;
         let kept = present(&ensure(&service, run_new("k2", spec("example.test/api:1"))).await)
             .container_id;
         ensure(
@@ -6376,7 +5433,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_resent_hook_want_after_the_hook_exited_runs_it_once_and_returns_its_exit() {
-        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-ensure-hook").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-hook").await;
         let hook = json!({"want":{"state":"running", "rotation":"pending", "container":{"new":{
             "slot":{"namespace":"app", "service":"api", "kind":"pre_deploy_hook", "creation_key":"h1"},
             "resolved_spec":spec("example.test/api:1"), "gen":1}}}});
@@ -6407,7 +5464,7 @@ mod ensure_container {
     #[tokio::test]
     async fn replies_redact_env_and_config_values_even_on_a_refusal() {
         use std::os::unix::fs::MetadataExt;
-        let (data_dir, _store, service, _fake) = fake_docker_service("ployzd-ensure-redact").await;
+        let (data_dir, service, _fake) = device_service("ployzd-ensure-redact").await;
         let owner = std::fs::metadata(&data_dir).unwrap();
         let secret_spec = |image: &str| {
             json!({
@@ -6466,8 +5523,7 @@ mod ensure_container {
 
     #[tokio::test]
     async fn a_gone_want_by_id_for_a_container_docker_lost_deletes_its_spec() {
-        let (data_dir, _store, service, fake) =
-            fake_docker_service("ployzd-ensure-gone-lost").await;
+        let (data_dir, service, fake) = device_service("ployzd-ensure-gone-lost").await;
         let id = present(&ensure(&service, run_new("k1", spec("example.test/api:1"))).await)
             .container_id;
         let (name, container) = {
@@ -6523,21 +5579,23 @@ mod ensure_container {
     #[expect(clippy::indexing_slicing, reason = "JSON fixture edits")]
     async fn a_request_past_tonic_s_default_4_mib_still_creates_the_container() {
         use std::os::unix::fs::MetadataExt;
-        let (data_dir, _store, service, _fake) = fake_docker_service("ployzd-ensure-large").await;
-        let owner = std::fs::metadata(&data_dir).unwrap();
-        let mut spec = spec("example.test/api:1");
+        let fixture = device_enforcement::enforced("ployzd-ensure-large").await;
+        let owner = std::fs::metadata(&fixture.data_dir).unwrap();
+        let mut spec = spec(device_enforcement::PINNED);
         spec["configs"] = json!([{"name":"bulk/a", "content":vec![b'x'; 2 * 1024 * 1024]}]);
         spec["container"]["config_mounts"] = json!([{
             "config_name":"bulk/a", "target":"/etc/bulk/a", "uid":owner.uid(), "gid":owner.gid()
         }]);
-        let request =
-            op::EnsureContainer::into_request(serde_json::from_value(run_new("k1", spec)).unwrap())
-                .encode()
-                .unwrap();
+        let version = fixture.version(&spec);
+        let mut body = run_new("k1", spec);
+        body["versions"] = json!([version]);
+        let request = op::EnsureContainer::into_request(serde_json::from_value(body).unwrap())
+            .encode()
+            .unwrap();
         assert!(request.json.len() > 4 * 1024 * 1024);
         let (client, server) = crate::machine_api::test_socket::served(
-            crate::machine_api::MachineApi::from_local(service),
-            &crate::machine_api::test_socket::socket_in(&data_dir),
+            crate::machine_api::MachineApi::from_local(fixture.service),
+            &crate::machine_api::test_socket::socket_in(&fixture.data_dir),
         )
         .await;
 
@@ -6558,7 +5616,7 @@ mod ensure_container {
 
         present(&reply);
         server.abort();
-        std::fs::remove_dir_all(data_dir).unwrap();
+        std::fs::remove_dir_all(fixture.data_dir).unwrap();
     }
 
     #[tokio::test]
@@ -6635,17 +5693,17 @@ mod ensure_container {
 
         use super::*;
 
-        struct Enforced {
-            data_dir: std::path::PathBuf,
+        pub(super) struct Enforced {
+            pub(super) data_dir: std::path::PathBuf,
             store: RecordOwner,
-            service: MachineService,
-            fake: FakeDocker,
+            pub(super) service: MachineService,
+            pub(super) fake: FakeDocker,
             runtime: ployzd_core::docker::ContainerRuntime,
             signer: Signer,
             cluster: SealingPublicKey,
         }
 
-        async fn enforced(prefix: &str) -> Enforced {
+        pub(super) async fn enforced(prefix: &str) -> Enforced {
             enforce(fake_docker_service_keeping_runtime(prefix).await).await
         }
 
@@ -6674,7 +5732,6 @@ mod ensure_container {
                     store
                         .approve_device(DeviceKey::from(Signer::from_seed(&[8; 32]).public()))
                         .unwrap();
-                    store.trust_members(Vec::new()).unwrap();
                 })
                 .await
                 .unwrap();
@@ -6694,9 +5751,14 @@ mod ensure_container {
         }
 
         impl Enforced {
+            pub(super) fn as_device(&self) -> MachineService {
+                let key = DeviceKey::from(self.signer.public());
+                self.service.clone().with_management_client(key.into())
+            }
+
             /// The service a restarted daemon builds over the same record and Docker.
             fn restarted(&self) -> MachineService {
-                let mut service = MachineService::with_cluster(self.store.clone(), None)
+                let mut service = MachineService::new(self.store.clone())
                     .with_optional_containers(Some(self.runtime.clone()));
                 service.local = service.local.with_zpool("true");
                 service
@@ -6974,12 +6036,12 @@ mod ensure_container {
             std::fs::remove_dir_all(&fixture.data_dir).unwrap();
         }
 
-        const PINNED: &str = "example.test/api@sha256:00000000000000000000000000000000000000000000000000000000000000aa";
+        pub(super) const PINNED: &str = "example.test/api@sha256:00000000000000000000000000000000000000000000000000000000000000aa";
 
         impl Enforced {
             /// A version of `spec` for its Service in Namespace `app`, signed by this
             /// Machine's Device.
-            fn version(&self, spec: &Value) -> Signed<ServiceVersion> {
+            pub(super) fn version(&self, spec: &Value) -> Signed<ServiceVersion> {
                 self.version_at(spec, Timestamp::now(), false)
             }
 
@@ -7147,7 +6209,7 @@ mod ensure_container {
             let seen = requests(&fixture.fake).len();
 
             deploy_versions(
-                &fixture.service,
+                &fixture.as_device(),
                 new_want("service_container", "k1", &approved),
                 &[forget],
                 false,
@@ -7481,12 +6543,9 @@ mod ensure_container {
         #[tokio::test]
         async fn a_device_removed_after_its_call_arrived_creates_nothing_on_its_own_connection() {
             let fixture = enforced("ployzd-device-connection-spec").await;
-            let service = &fixture.service;
             let pinned = reaching(PINNED);
             let device = DeviceKey::from(fixture.signer.public());
-            let direct = service
-                .clone()
-                .with_management_client(ployz_core::ClientKey::from(device));
+            let direct = fixture.as_device();
 
             ensure(&direct, run_new("k1", pinned.clone())).await;
             fixture
@@ -7518,14 +6577,21 @@ mod ensure_container {
 
         #[tokio::test]
         #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
-        async fn full_access_runs_a_spec_no_key_can_sign() {
+        async fn full_local_access_refuses_a_spec_no_key_can_sign() {
             let fixture = enforced("ployzd-unsignable-spec").await;
             // A negative number, Docker's "no limit", has no place in a signed body.
             let mut unlimited = spec(PINNED);
             unlimited["container"]["resources"]["ulimits"] =
                 json!({"nofile": {"soft": -1, "hard": -1}});
 
-            present(&ensure(&fixture.service, run_new("k1", unlimited)).await);
+            let seen = requests(&fixture.fake).len();
+            let want = new_want("service_container", "k1", &unlimited);
+            deploy_refused(
+                deploy_versions(&fixture.service, want, &[], false).await,
+                "Nothing signed this deploy",
+            );
+            assert_eq!(pulls(&fixture.fake, seen), 0);
+            assert_eq!(creates(&fixture.fake, seen), 0);
             std::fs::remove_dir_all(fixture.data_dir).unwrap();
         }
 
@@ -7570,52 +6636,21 @@ mod ensure_container {
 
 mod read_live_routes {
     use std::collections::{BTreeMap, BTreeSet};
-    use std::path::{Path, PathBuf};
-
-    use futures_util::{SinkExt, StreamExt};
     use std::net::{IpAddr, SocketAddr};
+    use std::path::Path;
     use std::sync::Arc;
 
+    use super::*;
     use ployz_core::{
         Asked, ContainerId, LiveRoutesRead, Machine, QualifiedService, ReadLiveRoutesRequest,
         RouteQuestion, Routed, RpcError,
     };
     use ployz_decide::caddy_load::RouteEvidence;
-    use serde_json::{Value, json};
-    use tokio::net::UnixListener;
-    use tokio::sync::watch;
-    use tokio_util::codec::LengthDelimitedCodec;
-
-    use super::*;
-    use ployzd_core::corrosion::{
-        AdminClient, ApiClient, MachineView, ReplicatedStore,
-        fake_cluster::{corrosion_db, identity_store},
-    };
     use ployzd_core::ingress::PublishedRoutes;
     use ployzd_core::live_routes::{LiveRoutes, Published, Waits};
-
-    fn admin_socket(dir: &Path, states: Vec<Value>) -> PathBuf {
-        let path = dir.join(format!("admin-{}.sock", MachineId::random()));
-        let listener = UnixListener::bind(&path).unwrap();
-        tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                let mut framed = LengthDelimitedCodec::builder()
-                    .big_endian()
-                    .length_field_length(4)
-                    .new_framed(stream);
-                framed.next().await;
-                for state in &states {
-                    let frame = serde_json::to_vec(&json!({ "Json": state })).unwrap();
-                    framed.send(frame.into()).await.unwrap();
-                }
-                framed
-                    .send(serde_json::to_vec(&json!("Success")).unwrap().into())
-                    .await
-                    .unwrap();
-            }
-        });
-        path
-    }
+    use ployzd_core::owners::{MachineView, ViewedMachines};
+    use serde_json::json;
+    use tokio::sync::watch;
 
     fn row(id: char, subnet: u8) -> Machine {
         serde_json::from_value(json!({
@@ -7624,6 +6659,7 @@ mod read_live_routes {
             "subnet": format!("10.210.{subnet}.0/24"),
             "labels": {}, "accepts_builds": true, "accepts_services": true, "accepts_ingress": true,
             "public_key": ployzd_core::network::WireGuardPrivateKey::from_bytes([subnet; 32]).public_key(),
+            "waypost_key": vec![subnet; 32],
             "advertised_endpoints": [format!("192.0.2.{subnet}:51820")],
         }))
         .unwrap()
@@ -7650,28 +6686,14 @@ mod read_live_routes {
         local
     }
 
-    pub(super) async fn serve(
-        dir: &Path,
-        rows: &[Machine],
-    ) -> (MachineService, tokio::task::JoinHandle<()>) {
-        let (replicated, task): (ReplicatedStore, _) = identity_store(corrosion_db()).await;
-        for row in rows {
-            replicated
-                .machine_publication()
-                .await
-                .publish(row)
-                .await
-                .unwrap();
-        }
+    pub(super) fn serve(dir: &Path, rows: &[Machine]) -> MachineService {
         let mut local = enrolled(dir);
-        local
-            .trust_members(rows.iter().map(Into::into).collect())
-            .unwrap();
-        let service = MachineService::with_cluster(
-            RecordOwner::spawn(local).unwrap(),
-            Some((replicated, AdminClient::new(admin_socket(dir, Vec::new())))),
-        );
-        (service, task)
+        let mut machines = rows.to_vec();
+        machines.push(local.record().machine().unwrap().clone());
+        local.set_assignments_for_test(machines.clone());
+        MachineService::new(RecordOwner::spawn(local).unwrap()).with_machines(MachineView::fixed(
+            ViewedMachines::new(machines, Vec::new()),
+        ))
     }
 
     fn api() -> QualifiedService {
@@ -7684,7 +6706,7 @@ mod read_live_routes {
     ) -> MachineService {
         let live = LiveRoutes::new(
             service.local().record().id(),
-            watch::channel(PublishedRoutes::default()).1,
+            service.published_routes.clone(),
             Arc::new(Published(answering)),
         );
         service.local = service.local.clone().with_route_waits(Waits::new(live));
@@ -7716,74 +6738,90 @@ mod read_live_routes {
         Ok(response.decode::<op::ReadLiveRoutes>().unwrap())
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_batch_read_while_the_store_stalls_answers_unavailable() {
-        let dir = std::env::temp_dir().join(format!("ployzd-routes-{}", MachineId::random()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let corrosion = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                axum::Router::new().route(
-                    "/v1/queries",
-                    axum::routing::post(std::future::pending::<axum::body::Body>),
-                ),
-            )
-            .await
-            .unwrap();
-        });
-        let replicated = ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap());
-        let service = reading(
-            MachineService::with_cluster(
-                RecordOwner::spawn(enrolled(&dir)).unwrap(),
-                Some((replicated, AdminClient::new(admin_socket(&dir, Vec::new())))),
-            ),
-            BTreeMap::new(),
-        );
-
-        let response = read(&service).await;
-
-        let Err(error) = response else {
-            panic!("a stalled store answers no routes");
+    #[tokio::test]
+    async fn certificate_changes_are_refused_before_reaching_docker() {
+        use ployz_core::{
+            CertificateHost, CertificateMaterialChange, PublishCertificateMaterialRequest,
         };
-        assert_eq!(error.code, RpcErrorCode::Unavailable, "{error:?}");
-        corrosion.abort();
+
+        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-publication").await;
+        let request =
+            op::PublishCertificateMaterial::into_request(PublishCertificateMaterialRequest {
+                hostname: CertificateHost::parse("api.example.com").unwrap(),
+                change: CertificateMaterialChange::Clear,
+            });
+        assert_unavailable(
+            service
+                .publish_certificate_material(Request::new(request.encode().unwrap()))
+                .await
+                .unwrap(),
+        );
+        assert!(fake.requests.lock().unwrap().is_empty());
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn without_a_publisher_routes_are_unavailable_even_with_route_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = reading(serve(dir.path(), &[]), BTreeMap::new());
+        assert_eq!(
+            read(&service).await.unwrap_err().code,
+            RpcErrorCode::Unavailable
+        );
+        let addresses =
+            op::ReadRoutedAddresses::into_request(ployz_core::ReadRoutedAddressesRequest {});
+        assert_unavailable(
+            service
+                .read_routed_addresses(Request::new(addresses.encode().unwrap()))
+                .await
+                .unwrap(),
+        );
+        let copies = op::ReadRoutedCopies::into_request(ployz_core::ReadRoutedCopiesRequest {
+            asked: BTreeMap::from([(api(), Asked::Every)]),
+            wait_for_change_ms: None,
+            after_revision: None,
+        });
+        assert_unavailable(
+            service
+                .read_routed_copies(Request::new(copies.encode().unwrap()))
+                .await
+                .unwrap(),
+        );
+    }
+
+    #[tokio::test]
+    async fn a_batch_read_without_route_waits_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_publisher, published_routes) = watch::channel(PublishedRoutes::default());
+        let service = MachineService {
+            published_routes: published_routes.into(),
+            ..serve(dir.path(), &[])
+        };
+        assert_eq!(
+            read(&service).await.unwrap_err().code,
+            RpcErrorCode::Unavailable
+        );
     }
 
     #[tokio::test]
     async fn each_listed_machine_answers_from_its_own_proxy() {
         let dir = std::env::temp_dir().join(format!("ployzd-routes-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (first, second, third) = (row('1', 11), row('2', 12), row('3', 13));
-        let (mut service, task) =
-            serve(&dir, &[first.clone(), second.clone(), third.clone()]).await;
-        let shutdown = tokio_util::sync::CancellationToken::new();
-        let machines = MachineView::start(
-            service.local().replicated().unwrap().clone(),
-            shutdown.clone(),
-        );
-        machines
-            .watch()
-            .wait_for(|current| {
-                current
-                    .as_ref()
-                    .is_some_and(|current| current.observations.len() == 3)
-            })
-            .await
-            .unwrap();
-        service.machines = Some(machines);
+        let (first, second) = (row('1', 11), row('2', 12));
+        let (_publisher, published_routes) = watch::channel(PublishedRoutes::default());
+        let service = MachineService {
+            published_routes: published_routes.into(),
+            ..serve(&dir, &[first.clone(), second.clone()])
+        };
+        let third = service.local().record().machine().unwrap().clone();
         let web = QualifiedService::parse("app/web").unwrap();
         let (routed, other) = (
             ContainerId::parse("a".repeat(64)).unwrap(),
             ContainerId::parse("b".repeat(64)).unwrap(),
         );
-        let published = |routes: Option<BTreeMap<QualifiedService, BTreeSet<ContainerId>>>| {
-            let evidence = routes.map_or_else(RouteEvidence::default, |routes| {
-                RouteEvidence::settled(&routes)
-            });
+        let published = |routes: BTreeMap<QualifiedService, BTreeSet<ContainerId>>| {
             watch::channel(PublishedRoutes {
-                evidence,
+                evidence: RouteEvidence::settled(&routes),
                 ..PublishedRoutes::default()
             })
             .1
@@ -7801,20 +6839,19 @@ mod read_live_routes {
                     at(&first),
                     (
                         first.id,
-                        published(Some(BTreeMap::from([
+                        published(BTreeMap::from([
                             (api(), BTreeSet::from([routed])),
                             (web.clone(), BTreeSet::from([other])),
-                        ]))),
+                        ])),
                     ),
                 ),
                 (
                     at(&second),
                     (
                         second.id,
-                        published(Some(BTreeMap::from([(web, BTreeSet::from([other]))]))),
+                        published(BTreeMap::from([(web, BTreeSet::from([other]))])),
                     ),
                 ),
-                (at(&third), (third.id, published(None))),
             ]),
         );
 
@@ -7830,8 +6867,6 @@ mod read_live_routes {
             "a proxy that can't bound what it serves is unknown, not empty: {read:?}"
         );
         assert!(read.complete, "{read:?}");
-        shutdown.cancel();
-        task.abort();
         std::fs::remove_dir_all(dir).ok();
     }
 }
@@ -7869,7 +6904,7 @@ async fn an_operator_endpoint_reaches_this_machines_wireguard_and_never_names_it
         std::env::temp_dir().join(format!("ployzd-select-endpoint-{}", MachineId::random()));
     let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
     let own_id = store.record().id();
-    let without_mesh = MachineService::with_cluster(store.clone(), None);
+    let without_mesh = MachineService::new(store.clone());
     assert_eq!(
         select_endpoint(&without_mesh, MachineId::random())
             .await
@@ -7879,7 +6914,7 @@ async fn an_operator_endpoint_reaches_this_machines_wireguard_and_never_names_it
     );
 
     let (chooser, mut choices) = tokio::sync::mpsc::channel(1);
-    let mut service = MachineService::with_cluster(store, None);
+    let mut service = MachineService::new(store);
     service.endpoint_chooser = Some(chooser);
     let known = MachineId::random();
     let plane = tokio::spawn(async move {
@@ -7931,7 +6966,7 @@ mod read_routed_addresses {
     pub(super) fn service() -> MachineService {
         let dir = std::env::temp_dir().join(format!("ployzd-routed-{}", MachineId::random()));
         let store = RecordOwner::spawn(LocalMachineStore::open(&dir).unwrap()).unwrap();
-        MachineService::with_cluster(store, None)
+        MachineService::new(store)
     }
 
     async fn read(service: &MachineService) -> RoutedAddresses {
@@ -7953,7 +6988,7 @@ mod read_routed_addresses {
         let copy = ContainerId::parse("a".repeat(64)).unwrap();
         let (publishes, published) = watch::channel(PublishedRoutes::default());
         let service = MachineService {
-            published_routes: published,
+            published_routes: published.into(),
             ..service()
         };
         let routed = |octet: u8| {
@@ -8020,7 +7055,7 @@ mod read_routed_copies {
         let asked = BTreeMap::from([(web.clone(), BTreeSet::from([old, new, other]))]);
         let (publishes, published) = watch::channel(PublishedRoutes::default());
         let service = MachineService {
-            published_routes: published,
+            published_routes: published.into(),
             ..super::read_routed_addresses::service()
         };
         let machine = service.local.record().id();
@@ -8055,7 +7090,7 @@ mod read_routed_copies {
         let asked = BTreeMap::from([(web.clone(), BTreeSet::from([new]))]);
         let (publishes, published) = watch::channel(PublishedRoutes::default());
         let service = MachineService {
-            published_routes: published,
+            published_routes: published.into(),
             ..super::read_routed_addresses::service()
         };
 
@@ -8143,42 +7178,35 @@ mod cluster_name {
         )
     }
 
-    async fn set(service: &MachineService, name: &str) -> ClusterNamed {
-        let request = op::SetClusterName::into_request(SetClusterNameRequest {
-            name: ClusterName::parse(name).unwrap(),
-        });
-        named::<op::SetClusterName>(
-            service
-                .set_cluster_name(Request::new(request.encode().unwrap()))
-                .await
-                .unwrap(),
-        )
-    }
-
     #[tokio::test]
-    async fn a_set_name_is_read_back_and_a_rename_replaces_it() {
-        let dir = std::env::temp_dir().join(format!("ployzd-name-{}", MachineId::random()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (service, task) = super::read_live_routes::serve(&dir, &[]).await;
-
+    async fn a_refused_write_leaves_the_cluster_unnamed_and_a_signed_name_reads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = super::read_live_routes::serve(dir.path(), &[]);
         assert_eq!(read(&service).await.name, None);
-        for name in ["acme", "beta"] {
-            let name = Some(ClusterName::parse(name).unwrap());
-            assert_eq!(
-                set(&service, name.as_ref().unwrap().as_str()).await.name,
-                name
-            );
-            assert_eq!(read(&service).await.name, name);
-        }
-        task.abort();
-        std::fs::remove_dir_all(dir).ok();
+        let mut request = op::SetClusterName::into_request(SetClusterNameRequest {
+            name: ClusterName::parse("acme").unwrap(),
+        });
+        request.protocol_major = 1;
+        let error = service
+            .set_cluster_name(Request::new(request.encode().unwrap()))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidArgument);
+        request.protocol_major = ployz_core::PROTOCOL_MAJOR;
+        let response = service
+            .set_cluster_name(Request::new(request.encode().unwrap()))
+            .await
+            .unwrap();
+        let acme = Some(ClusterName::parse("acme").unwrap());
+        assert_eq!(named::<op::SetClusterName>(response).name, acme);
+        assert_eq!(read(&service).await.name, acme);
     }
 
     #[tokio::test]
     async fn a_machine_outside_a_cluster_refuses_the_name() {
         let dir = std::env::temp_dir().join(format!("ployzd-name-{}", MachineId::random()));
         let store = RecordOwner::spawn(LocalMachineStore::open(&dir).unwrap()).unwrap();
-        let service = MachineService::with_cluster(store, None);
+        let service = MachineService::new(store);
         let request = op::SetClusterName::into_request(SetClusterNameRequest {
             name: ClusterName::parse("acme").unwrap(),
         });
@@ -8199,10 +7227,18 @@ mod cluster_name {
 
 mod cluster_doors {
     use ployz_core::{
-        ClusterDoorsDeclared, IngressDoors, RpcResponse, RpcResponseBody, SetClusterDoorsRequest,
+        ClusterDoorsDeclared, IngressDoors, ListMachinesRequest, ListedProjection, RpcResponse,
+        RpcResponseBody, SetClusterDoorsRequest,
     };
 
     use super::*;
+
+    /// The Doors a joiner's enrollment snapshot carries.
+    async fn enrolled(service: &MachineService) -> Option<IngressDoors> {
+        let request = ListMachinesRequest::projected(ListedProjection::Doors);
+        let listed = service.local().list_machines(None, request).await.unwrap();
+        listed.enrollment.unwrap().doors
+    }
 
     async fn declare(service: &MachineService, doors: IngressDoors) -> RpcResponse {
         let request = op::SetClusterDoors::into_request(SetClusterDoorsRequest { doors });
@@ -8216,10 +7252,11 @@ mod cluster_doors {
     }
 
     #[tokio::test]
-    async fn a_known_set_is_declared_and_answered_back() {
+    async fn a_declaration_reaches_enrollment_and_an_explicit_empty_set_stays_declared() {
         let dir = std::env::temp_dir().join(format!("ployzd-doors-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (service, task) = super::read_live_routes::serve(&dir, &[]).await;
+        let service = super::read_live_routes::serve(&dir, &[]);
+        assert_eq!(enrolled(&service).await, None);
 
         for doors in [IngressDoors::tunnel(), IngressDoors::closed()] {
             let response = declare(&service, doors.clone()).await;
@@ -8228,13 +7265,13 @@ mod cluster_doors {
                 .decode::<op::SetClusterDoors>()
                 .unwrap_or_else(|error| panic!("{error:?}: {shown}"));
             assert_eq!(
-                service.local.declared_doors().await,
-                Some(doors.clone()),
-                "the key holds what was declared"
+                declared,
+                ClusterDoorsDeclared {
+                    doors: doors.clone()
+                }
             );
-            assert_eq!(declared, ClusterDoorsDeclared { doors });
+            assert_eq!(enrolled(&service).await, Some(doors));
         }
-        task.abort();
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -8242,7 +7279,7 @@ mod cluster_doors {
     async fn a_door_this_release_does_not_know_is_refused_and_nothing_is_declared() {
         let dir = std::env::temp_dir().join(format!("ployzd-doors-{}", MachineId::random()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (service, task) = super::read_live_routes::serve(&dir, &[]).await;
+        let service = super::read_live_routes::serve(&dir, &[]);
         let unknown: IngressDoors = serde_json::from_str(r#"["tunnel","warp"]"#).unwrap();
 
         let response = declare(&service, unknown).await;
@@ -8255,8 +7292,7 @@ mod cluster_doors {
             error.details.get("capability"),
             Some(&serde_json::json!(ployz_core::SET_CLUSTER_DOORS_CAPABILITY))
         );
-        assert_eq!(service.local.declared_doors().await, None);
-        task.abort();
+        assert_eq!(enrolled(&service).await, None);
         std::fs::remove_dir_all(dir).ok();
     }
 }
@@ -8292,28 +7328,23 @@ async fn served_capabilities_match_a_contract_with_every_group() {
     let store = RecordOwner::spawn(LocalMachineStore::open(root.join("data")).unwrap()).unwrap();
     let (containers, _) =
         ployzd_core::docker::test_support::fake_runtime_with(Default::default()).await;
-    let (replicated, server) = ployzd_core::corrosion::fake_cluster::store().await;
-    let contract = MachineService::with_cluster(
-        store,
-        Some((
-            replicated,
-            ployzd_core::corrosion::AdminClient::new("/no/such/admin.sock"),
-        )),
-    )
-    .with_optional_containers(Some(containers))
-    .describe_contract(tonic::Request::new(
-        op::DescribeContract::into_request(ployz_core::DescribeContractRequest {})
-            .encode()
-            .unwrap(),
-    ))
-    .await
-    .unwrap()
-    .into_inner()
-    .decode_response()
-    .unwrap()
-    .decode::<op::DescribeContract>()
-    .unwrap();
-    server.abort();
+    let contract = MachineService::new(store)
+        .with_machines(ployzd_core::owners::MachineView::fixed(
+            ployzd_core::owners::ViewedMachines::new(vec![], vec![]),
+        ))
+        .with_optional_containers(Some(containers))
+        .describe_contract(tonic::Request::new(
+            op::DescribeContract::into_request(ployz_core::DescribeContractRequest {})
+                .encode()
+                .unwrap(),
+        ))
+        .await
+        .unwrap()
+        .into_inner()
+        .decode_response()
+        .unwrap()
+        .decode::<op::DescribeContract>()
+        .unwrap();
     let _ = std::fs::remove_dir_all(root);
 
     let advertised: std::collections::BTreeSet<String> = contract

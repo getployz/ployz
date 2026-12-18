@@ -5,12 +5,13 @@ use std::{
     time::Duration,
 };
 
+use crate::certificates_cluster::publish_material;
 use crate::support::{big_stack, containers};
 
 use ployz::deploy::plan_deploy;
 use ployz_core::{
-    CORROSION_API_PORT, ContainerAction, ContainerId, ContainerKind, HOSTNAME_VERIFY_PATH,
-    INGRESS_VERIFY_PATH, ListMachinesRequest, Machine, MachineId, MembershipObservation, Namespace,
+    ContainerAction, ContainerId, ContainerKind, HOSTNAME_VERIFY_PATH, INGRESS_VERIFY_PATH,
+    ListMachinesRequest, Machine, MachineId, MembershipObservation, Namespace,
     RequestedServiceSpec, ResolvedServiceSpec, ServiceId, StopOptions, op,
 };
 use ployz_testkit::{Cluster, ClusterPlan, poll_until};
@@ -260,7 +261,9 @@ async fn certificate_material_in_cluster_state_is_served_without_restart() {
     assert!(!pins_tls(&before, "secure.example.test"), "{before}");
 
     let (first_cert, first_key) = self_signed_material("secure.example.test", "first");
-    publish_certificate_row(&cluster, 0, "secure.example.test", &first_cert, &first_key);
+    publish_material(&mut client, "secure.example.test", &first_cert, &first_key)
+        .await
+        .unwrap();
     wait_config(&cluster, 0, |config| {
         pins_tls(config, "secure.example.test")
     })
@@ -268,13 +271,14 @@ async fn certificate_material_in_cluster_state_is_served_without_restart() {
     assert_eq!(curl_https(&cluster, 0, &first_cert).trim(), "ok");
 
     let (second_cert, second_key) = self_signed_material("secure.example.test", "second");
-    publish_certificate_row(
-        &cluster,
-        0,
+    publish_material(
+        &mut client,
         "secure.example.test",
         &second_cert,
         &second_key,
-    );
+    )
+    .await
+    .unwrap();
     poll_until(
         Duration::from_secs(60),
         "Machine 0 serves the second certificate",
@@ -918,33 +922,6 @@ fn self_signed_material(hostname: &str, label: &str) -> (String, String) {
         std::fs::read_to_string(cert).unwrap(),
         std::fs::read_to_string(key).unwrap(),
     )
-}
-
-fn publish_certificate_row(
-    cluster: &Cluster,
-    index: usize,
-    hostname: &str,
-    certificate: &str,
-    private_key: &str,
-) {
-    let body = serde_json::json!({
-        "certificate": certificate,
-        "private_key": private_key,
-    });
-    let payload = serde_json::to_string(&serde_json::json!([{
-        "query": "INSERT INTO certificates (hostname, body) VALUES (?, ?) ON CONFLICT (hostname) DO UPDATE SET body = excluded.body",
-        "params": [hostname, body.to_string()],
-    }]))
-    .unwrap();
-    let quoted = format!("'{}'", payload.replace('\'', "'\"'\"'"));
-    cluster
-        .machine_shell(
-            index,
-            &format!(
-                r#"token=$(cat /var/lib/ployz/corrosion/.api-token); curl --fail --silent --show-error --http2-prior-knowledge -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary {quoted} http://127.0.0.1:{CORROSION_API_PORT}/v1/transactions"#
-            ),
-        )
-        .unwrap();
 }
 
 fn curl_https(cluster: &Cluster, index: usize, certificate: &str) -> String {

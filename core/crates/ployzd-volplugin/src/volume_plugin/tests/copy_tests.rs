@@ -22,6 +22,7 @@ use super::super::transfer::{Busy, Receives, Status, Stop, ZfsChild};
 use super::first_pool_tests::fake_first_pool;
 use super::inspect_tests::{set_property, start};
 use super::*;
+use ployz_core::MachineId;
 
 const ROOT: &str = "tank/ployz/data";
 pub(super) const SLOT: &str = "tank/ployz-mirror/data";
@@ -53,20 +54,41 @@ fn writer(test: &TestDir, snapshots: &[(&str, u64)]) -> (PathBuf, Server) {
     started
 }
 
-/// A slot holding a received copy with `snapshots` newest first.
-fn slot(test: &TestDir, snapshots: &[(&str, u64)]) -> (PathBuf, Server) {
-    let started = start(test, USABLE_POOL, &["root", "mirror", "mirror-fs"]);
+/// A slot holding a copy with `snapshots` newest first, received from a Server that hands
+/// over every point it is asked for.
+pub(super) fn slot(test: &TestDir, snapshots: &[(&str, u64)]) -> (PathBuf, Server) {
+    let started = puller(test, &["root", "mirror", "mirror-fs"], granting());
     set_snapshots(test, SLOT_FS, snapshots);
+    pulled_from_here(test);
     started
 }
 
-fn guid(copy: &Value) -> &str {
+/// Marks the slot received from `::1`, where [`granting`] answers.
+pub(super) fn pulled_from_here(test: &TestDir) {
+    set_property(test, SLOT_FS, "ployz:pulled-from", "::1");
+}
+
+/// The port of a send server that hands over every point it is asked for, as the Server a
+/// copy was pulled from does once its cut parked that point.
+pub(super) fn granting() -> u16 {
+    let listener = std::net::TcpListener::bind("[::1]:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let router = Router::new().route(
+        crate::volume_send::protocol::HANDOFF_PATH,
+        axum::routing::post(|ask: axum::Json<Value>| async move { ask }),
+    );
+    tokio::spawn(axum::serve(TcpListener::from_std(listener).unwrap(), router).into_future());
+    port
+}
+
+pub(super) fn guid(copy: &Value) -> &str {
     copy.pointer("/Ok/newest/guid")
         .and_then(Value::as_str)
         .unwrap_or_else(|| panic!("{copy}"))
 }
 
-fn reason(reply: &Value) -> &str {
+pub(super) fn reason(reply: &Value) -> &str {
     reply
         .pointer("/Err/details/reason")
         .and_then(Value::as_str)
@@ -200,6 +222,7 @@ async fn the_cut_parks_the_root_in_the_slot_at_the_target() {
             "zfs set readonly=on tank/ployz/data",
             "zfs set ployz:cut=on tank/ployz/data",
             "zfs snapshot tank/ployz/data@f-1",
+            "zfs set ployz:cut=1002 tank/ployz/data",
             "zfs unmount tank/ployz/data",
             "zfs create -o canmount=off -o mountpoint=/var/lib/ployz-mirror -o readonly=on tank/ployz-mirror",
             "zfs create -o canmount=off -o readonly=on -o refquota=1073741824 tank/ployz-mirror/data",
@@ -207,7 +230,10 @@ async fn the_cut_parks_the_root_in_the_slot_at_the_target() {
             "zfs rename tank/ployz/data tank/ployz-mirror/data/fs",
         ]
     );
-    assert_eq!(property(&test, SLOT_FS, "ployz:cut").as_deref(), Some("on"));
+    assert_eq!(
+        property(&test, SLOT_FS, "ployz:cut").as_deref(),
+        Some("1002")
+    );
     assert_eq!(
         property(&test, SLOT, "refquota").as_deref(),
         Some("1073741824")
@@ -743,8 +769,9 @@ async fn a_malformed_image_record_is_rewritten_by_the_next_promote() {
 #[tokio::test]
 async fn the_writer_route_promotes_a_pulled_slot_on_a_pool_without_the_managed_parent() {
     let test = test_dir();
-    let (socket, server) = start(&test, USABLE_POOL, &["mirror", "mirror-fs"]);
+    let (socket, server) = puller(&test, &["mirror", "mirror-fs"], granting());
     set_snapshots(&test, SLOT_FS, &[("f-1", 13)]);
+    pulled_from_here(&test);
 
     let reply = post(
         &socket,
@@ -1462,6 +1489,94 @@ async fn a_pull_resent_after_its_receive_failed_answers_the_failure_once_then_re
         "{copy}"
     );
     server.abort();
+}
+
+#[tokio::test]
+async fn removing_only_the_writer_stops_a_held_pull_and_keeps_its_resume_token() {
+    let writer = std::net::Ipv6Addr::LOCALHOST;
+    for (route, removed) in [
+        ("/Volume.Copy.Pull", writer),
+        ("/Ployz.Mirror.Pull", writer),
+        ("/Volume.Copy.Pull", "::2".parse().unwrap()),
+    ] {
+        let source = Source::start(Some(BOUND), "").await;
+        source.hold("token=", "snapshot w-1-2 12\n");
+        let test = test_dir();
+        for marker in ["root", "mirror", "mirror-fs"] {
+            fs::write(test.0.join(marker), "").unwrap();
+        }
+        let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
+        let mut storage = VolumeStorage::with_programs(zpool, zfs);
+        storage.send_port = source.port;
+        let denial = CancellationToken::new();
+        let signal = denial.clone();
+        storage.disconnected = Arc::new(move |from| {
+            let signal = signal.clone();
+            Box::pin(async move {
+                if from.0 != removed {
+                    std::future::pending::<()>().await;
+                }
+                signal.cancelled().await;
+                io::ErrorKind::PermissionDenied
+            })
+        });
+        let socket = test.0.join("plugin.sock");
+        let server = tokio::spawn(serve(UnixListener::bind(&socket).unwrap(), storage));
+        set_snapshots(&test, SLOT_FS, &[("w-1-1", 11)]);
+        set_property(&test, SLOT, "ployz:pull", "w-1-2");
+        set_property(&test, SLOT_FS, "receive_resume_token", "token-1");
+
+        let request = if route == "/Ployz.Mirror.Pull" {
+            set_property(&test, SLOT, "ployz:mirror-home", "::1");
+            let copy = post(&socket, "/Volume.Copy.Inspect", json!({"name": "data"})).await;
+            json!({"name":"data","slot":copy.pointer("/Ok/slot").unwrap(),"from":"::1","upto":"w-1-2"})
+        } else {
+            pull("w-1-2")
+        };
+        let started = post(&socket, route, request.clone()).await;
+        assert!(started.get("Ok").is_some(), "{started}");
+        let pid = receive_ready(&test).await;
+        denial.cancel();
+        if removed == writer {
+            let copy = poll(async || {
+                let copy = post(&socket, "/Volume.Copy.Inspect", json!({"name": "data"})).await;
+                (copy.pointer("/Ok/pull_state/kind") == Some(&json!("unattended"))).then_some(copy)
+            })
+            .await
+            .expect("the removed writer's pull never stopped");
+            assert!(!Path::new(&format!("/proc/{pid}")).exists());
+            let before = source.requests();
+            let reply = post(&socket, route, request).await;
+            if route == "/Ployz.Mirror.Pull" {
+                assert!(
+                    reply.pointer("/Ok/failure").is_some_and(Value::is_string),
+                    "{reply}"
+                );
+            } else {
+                assert!(reply.get("Err").is_some(), "{reply}");
+            }
+            assert_eq!(source.requests(), before);
+            assert_eq!(
+                copy.pointer("/Ok/newest/guid"),
+                Some(&json!("11")),
+                "{copy}"
+            );
+            assert_eq!(
+                copy.pointer("/Ok/resume_token"),
+                Some(&json!("token-1")),
+                "{copy}"
+            );
+        } else {
+            source.release();
+            let copy = landed(&socket, "w-1-2").await;
+            assert_eq!(
+                copy.pointer("/Ok/newest/guid"),
+                Some(&json!("12")),
+                "{copy}"
+            );
+        }
+        server.abort();
+    }
 }
 
 #[tokio::test]
@@ -2555,10 +2670,11 @@ async fn a_pull_whose_mark_cleanup_fails_leaves_a_slot_the_departure_keeps() {
 #[tokio::test]
 async fn departure_keeps_a_pulled_slot_whose_promote_stopped_before_the_rename() {
     let test = test_dir();
-    let (socket, server) = puller(&test, &["root", "mirror", "mirror-fs"], 1);
+    let (socket, server) = puller(&test, &["root", "mirror", "mirror-fs"], granting());
     set_snapshots(&test, SLOT_FS, &[("w-1-2", 12)]);
     set_property(&test, SLOT, "ployz:pull", "w-1-2");
     set_property(&test, SLOT_FS, "ployz:pulled", "12");
+    pulled_from_here(&test);
     fs::write(
         test.0.join("props/fail-command"),
         "rename tank/ployz-mirror/data/fs tank/ployz/data",
@@ -3370,32 +3486,50 @@ async fn docker_sees_a_cut_root_through_its_slot_until_the_root_is_back() {
 }
 
 /// One Machine: its plugin socket and its send server over the same fake ZFS.
-struct Machine {
-    test: TestDir,
-    socket: PathBuf,
+pub(super) struct Machine {
+    pub(super) test: TestDir,
+    pub(super) socket: PathBuf,
 }
 
 impl Machine {
-    async fn call(&self, route: &str, request: Value) -> Value {
+    pub(super) async fn call(&self, route: &str, request: Value) -> Value {
         post(&self.socket, route, request).await
     }
 
-    async fn copy(&self) -> Value {
+    pub(super) async fn copy(&self) -> Value {
         self.call("/Volume.Copy.Inspect", json!({"name": "data"}))
             .await
     }
 }
 
+pub(super) fn machine_a() -> MachineId {
+    MachineId::parse("a".repeat(32)).unwrap()
+}
+
+pub(super) fn machine_b() -> MachineId {
+    MachineId::parse("b".repeat(32)).unwrap()
+}
+
 /// Two Machines, each pulling from the other's real send server.
-async fn pair(a_markers: &[&str], b_markers: &[&str]) -> (Machine, Machine) {
+pub(super) async fn pair(a_markers: &[&str], b_markers: &[&str]) -> (Machine, Machine) {
+    let (a, b, _) = pair_via(a_markers, b_markers, None).await;
+    (a, b)
+}
+
+/// Two Machines, B asking A on `b_asks` when given, and A's send port.
+pub(super) async fn pair_via(
+    a_markers: &[&str],
+    b_markers: &[&str],
+    b_asks: Option<u16>,
+) -> (Machine, Machine, u16) {
     let a_listener = TcpListener::bind("[::1]:0").await.unwrap();
     let b_listener = TcpListener::bind("[::1]:0").await.unwrap();
     let a_port = a_listener.local_addr().unwrap().port();
     let b_port = b_listener.local_addr().unwrap().port();
     let mut machines = Vec::new();
-    for (markers, listener, peer) in [
-        (a_markers, a_listener, b_port),
-        (b_markers, b_listener, a_port),
+    for (markers, listener, peer, asker) in [
+        (a_markers, a_listener, b_port, machine_b()),
+        (b_markers, b_listener, b_asks.unwrap_or(a_port), machine_a()),
     ] {
         let test = test_dir();
         for marker in markers {
@@ -3412,14 +3546,14 @@ async fn pair(a_markers: &[&str], b_markers: &[&str]) -> (Machine, Machine) {
             listener,
             (zfs, zpool),
             socket.clone(),
-            SendsToAll,
+            SendsToAll(asker),
             CancellationToken::new(),
         ));
         machines.push(Machine { test, socket });
     }
     let b = machines.pop().unwrap();
     let a = machines.pop().unwrap();
-    (a, b)
+    (a, b, a_port)
 }
 
 /// One request of the move, addressed to one of the two Machines.
@@ -3437,7 +3571,7 @@ async fn send(a: &Machine, b: &Machine, (side, route, request): &(Side, &str, Va
     machine.call(route, request.clone()).await
 }
 
-async fn writable_roots(a: &Machine, b: &Machine) -> usize {
+pub(super) async fn writable_roots(a: &Machine, b: &Machine) -> usize {
     let mut count = 0;
     for machine in [a, b] {
         let copy = machine.copy().await;
@@ -3451,7 +3585,7 @@ async fn writable_roots(a: &Machine, b: &Machine) -> usize {
     count
 }
 
-async fn pull_until_pruned(machine: &Machine, target: &str) {
+pub(super) async fn pull_until_pruned(machine: &Machine, target: &str) {
     let reply = machine.call("/Volume.Copy.Pull", pull(target)).await;
     assert!(reply.get("Ok").is_some(), "{reply}");
     let copy = landed(&machine.socket, target).await;
@@ -3700,13 +3834,23 @@ async fn a_writer_planned_against_a_forgotten_slot_refuses_the_slot_pulled_again
     assert_eq!(b.copy().await, again);
     assert_eq!(writable_roots(&a, &b).await, 1);
 
-    let promoted = set_writer(&b, mirror_expect(&again), &at).await;
+    // The pulled slot becomes the writer only once A's cut hands it over.
+    let refused = set_writer(&b, mirror_expect(&again), &at).await;
+    assert_eq!(reason(&refused), "no_transition", "{refused}");
+    assert_eq!(b.copy().await, again);
+    let cut = json!({"name": "data", "target": "f-1"});
+    let cut = a.call("/Volume.Copy.Cut", cut).await;
+    assert!(cut.get("Ok").is_some(), "{cut}");
+    pull_until_pruned(&b, "f-1").await;
+    let last = b.copy().await;
+    let promoted = set_writer(&b, mirror_expect(&last), guid(&last)).await;
     assert_eq!(
         promoted.pointer("/Ok/kind"),
         Some(&json!("root")),
         "{promoted}"
     );
     assert_eq!(promoted.pointer("/Ok/readonly"), Some(&json!(false)));
+    assert_eq!(writable_roots(&a, &b).await, 1);
 }
 
 /// What the daemon does for a `SetVolumeCopy` Mirror want: plan against the inspected
@@ -4668,13 +4812,16 @@ async fn every_stop_of_a_writer_path_leaves_a_slot_the_departure_keeps_until_a_p
 
 /// A send stream that serves every peer, as a Machine that doesn't enforce does.
 #[derive(Clone)]
-struct SendsToAll;
+struct SendsToAll(MachineId);
 
 impl crate::volume_send::Recipients for SendsToAll {
     type Error = std::convert::Infallible;
 
-    async fn accepts(&self, _: std::net::IpAddr) -> std::result::Result<bool, Self::Error> {
-        Ok(true)
+    async fn admission(
+        &self,
+        _: std::net::IpAddr,
+    ) -> std::result::Result<Option<(MachineId, crate::volume_send::Removal)>, Self::Error> {
+        Ok(Some((self.0, Box::pin(std::future::pending()))))
     }
 
     fn made_stamp(&self, _: &ployz_core::baton::StampedBaton) -> bool {
@@ -4918,5 +5065,71 @@ async fn mirror_holds_answers_each_mirrors_held_snapshots_across_roots() {
             ("data".into(), "ployz-mirror:b".into(), vec!["w-1-2".into()]),
         ]
     );
+    server.abort();
+}
+
+/// A Baton landing of the slot `1` at `point`, as `hand_take` sends it once a receipt names
+/// that point of the Volume born as [`BORN`].
+pub(super) fn landing(point: &str) -> Value {
+    json!({"source": "data", "slot": "1", "into": "data", "origin": BORN, "point": point})
+}
+
+/// A slot holding `w-1-1` (guid 11), started as a Mirror here when `mirror` holds.
+fn baton_slot(test: &TestDir, mirror: bool) -> (PathBuf, Server) {
+    let started = puller(test, &["root", "mirror", "mirror-fs"], 0);
+    set_snapshots(test, SLOT_FS, &[("w-1-1", 11)]);
+    if mirror {
+        set_property(test, SLOT, "ployz:mirror-request", "request-1");
+        set_property(test, SLOT, "ployz:mirror-home", "::1");
+    }
+    started
+}
+
+/// A landing makes the Mirror its start made the writer, and the same landing sent again
+/// once it landed only makes that root writable again.
+#[tokio::test]
+async fn a_baton_landing_makes_its_mirror_the_writer_and_a_resend_lands_nothing_more() {
+    let test = test_dir();
+    let (socket, server) = baton_slot(&test, true);
+
+    let landed = post(&socket, "/Ployz.Mirror.Land", landing("11")).await;
+    assert_eq!(landed, json!({"Ok": null}));
+    assert_eq!(property(&test, ROOT, "ployz:origin").as_deref(), Some(BORN));
+    assert_eq!(property(&test, ROOT, "readonly").as_deref(), Some("off"));
+    assert!(!test.0.join("mirror-fs").exists(), "{}", commands(&test));
+
+    let before = commands(&test);
+    let again = post(&socket, "/Ployz.Mirror.Land", landing("11")).await;
+    assert_eq!(again, json!({"Ok": null}));
+    assert_eq!(
+        effects(&commands(&test)[before.len()..]),
+        [
+            format!("zfs inherit mountpoint {ROOT}"),
+            format!("zfs set readonly=off {ROOT}"),
+        ]
+    );
+    server.abort();
+}
+
+/// A receipt binds only an origin and a point, so a landing that names an old copy a cut
+/// parked here and handed to another Server is refused before it touches anything.
+#[tokio::test]
+async fn a_baton_landing_refuses_a_handed_old_copy_and_changes_nothing() {
+    let test = test_dir();
+    let (socket, server) = baton_slot(&test, false);
+    set_property(&test, SLOT, "ployz:role", "old_copy");
+    set_property(&test, SLOT_FS, "ployz:cut", "11");
+    set_property(
+        &test,
+        SLOT_FS,
+        "ployz:handed",
+        &format!("11:{}", machine_b()),
+    );
+    let before = state(&test);
+
+    let reply = post(&socket, "/Ployz.Mirror.Land", landing("11")).await;
+    assert_eq!(reason(&reply), "no_transition", "{reply}");
+    assert!(effects(&commands(&test)).is_empty(), "{}", commands(&test));
+    assert_eq!(state(&test), before);
     server.abort();
 }

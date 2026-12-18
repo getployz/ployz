@@ -38,8 +38,9 @@ CREATE TABLE IF NOT EXISTS volume_cut_stops (
     holder TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS volume_forgotten (
-    name   TEXT NOT NULL PRIMARY KEY,
-    origin TEXT NOT NULL
+    name   TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    PRIMARY KEY (name, origin)
 );
 CREATE TABLE IF NOT EXISTS rotations (
     id       TEXT NOT NULL PRIMARY KEY,
@@ -624,7 +625,7 @@ impl MachineSpecStore {
         let name = name.to_string();
         self.write(move |connection| {
             connection.execute(
-                "INSERT INTO volume_forgotten (name, origin) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET origin = excluded.origin",
+                "INSERT INTO volume_forgotten (name, origin) VALUES (?1, ?2) ON CONFLICT (name, origin) DO NOTHING",
                 params![name, origin],
             )?;
             Ok(())
@@ -632,18 +633,15 @@ impl MachineSpecStore {
         .await
     }
 
-    /// The origin of the copy of `name` this Machine last forgot, if it forgot one.
-    pub async fn forgotten(&self, name: &DockerVolumeName) -> Result<Option<String>, Error> {
+    /// Reusing a name never releases an earlier origin for a second first start.
+    pub async fn forgotten(&self, name: &DockerVolumeName, origin: String) -> Result<bool, Error> {
         let name = name.to_string();
         self.run(move |connection| {
-            connection
-                .query_row(
-                    "SELECT origin FROM volume_forgotten WHERE name = ?1",
-                    [name],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(Error::from)
+            Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM volume_forgotten WHERE name = ?1 AND origin = ?2)",
+                params![name, origin],
+                |row| row.get(0),
+            )?)
         })
         .await
     }

@@ -88,7 +88,7 @@ class Images(unittest.TestCase):
         script = (here / "prepare-guest.sh").read_text()
         baked = re.findall(r"docker pull (\S+)$", script, re.M)
         baked += re.search(r"for image in ([^;]+); do", script).group(1).split()
-        self.assertEqual(sorted(image for image in baked if not image.startswith('"')), sorted(boat.IMAGES))
+        self.assertEqual(sorted(image for image in baked if image != '"$image"'), sorted(boat.IMAGES))
 
 
 class Bakes(unittest.TestCase):
@@ -292,10 +292,6 @@ class Registry(unittest.TestCase):
         ledger = boat.REGISTRY / "bakes.ledger"
         boat.write(ledger, [*bakes, bakes[2]])
         boat.write(boat.registry("live"), dict(run="live", image=bakes[0], sandboxes={}))
-        service = boat.REGISTRY / "core/crates/ployzd-core/src/corrosion/service.rs"
-        service.parent.mkdir(parents=True)
-        service.write_text('pub const IMAGE: &str = "corrosion:test";')
-        self.provider.core = boat.REGISTRY / "core"
         named = [dict(name=name, status="ready", createdAt=f"2026-10-{name[-10:-8]}") for name in bakes]
         removed = []
 
@@ -765,7 +761,6 @@ class Pool(unittest.TestCase):
             path.write_text("{}")
         provider = self.provider("machine-1")
         boat.write(provider.registry, dict(run="run1", sandboxes={}))
-        provider.run["corrosion"] = "corrosion"
         provider.launch = lambda node: provider.mark(node["name"], id="bx_a", state="running") or "bx_a"
         info = dict(sandbox=dict(ip="2001:db8:0:1::1", sshEndpoint="203.0.113.1:22"))
         provider.boat = lambda *args, **kwargs: subprocess.CompletedProcess([], 0, json.dumps(info).encode(), b"")
@@ -817,7 +812,6 @@ class Pool(unittest.TestCase):
     def test_every_clone_disables_ufw_because_boat_restores_it(self):
         provider = self.provider("machine-1")
         boat.write(provider.registry, dict(run="run1", sandboxes={}))
-        provider.run["corrosion"] = "corrosion"
         provider.launch = lambda node: provider.mark(node["name"], id="bx_a", state="running") or "bx_a"
         info = dict(sandbox=dict(ip="2001:db8:0:1::1", sshEndpoint="203.0.113.1:22"))
         provider.boat = lambda *args, **kwargs: subprocess.CompletedProcess([], 0, json.dumps(info).encode(), b"")
@@ -870,13 +864,12 @@ class Pool(unittest.TestCase):
                        limits=dict(maxActiveSandboxes=100, activeSandboxes=0, starts=dict(
                            minute=dict(remaining=1), hour=dict(remaining=60), day=dict(remaining=200), unlimited=False)))
         with unittest.mock.patch.object(boat, "boat_json", lambda *args: answers[args[0]]), \
-                unittest.mock.patch.object(boat, "corrosion_image", lambda core: "corrosion"), \
-                unittest.mock.patch.object(boat, "bake_name", lambda corrosion: "bake-a"):
-            boat.preflight(3, Path("."))
+                unittest.mock.patch.object(boat, "bake_name", lambda: "bake-a"):
+            boat.preflight(3)
             with self.assertRaisesRegex(RuntimeError, "Starts this minute: need up to 2, 1 left"):
-                boat.preflight(4, Path("."))
+                boat.preflight(4)
             with unittest.mock.patch.object(boat, "POOL_SIZE", 0), self.assertRaisesRegex(RuntimeError, "need up to 3, 1 left"):
-                boat.preflight(3, Path("."))
+                boat.preflight(3)
 
     def test_reap_takes_stopped_gone_and_retired_bakes_and_all_under_force(self):
         entries = [parked("bx_up", 1), parked("bx_stopped", 2), parked("bx_gone", 3), parked("bx_old", 4, image="bake-c"),
@@ -1063,7 +1056,7 @@ class Reset(unittest.TestCase):
     def baked(self):
         """A bake's guest: its install stashed, its images recorded, and its fingerprint; returns env, state and fingerprint."""
         state = Path(self.root.parent, "guest.json")
-        holds = [dict(id=f"hold{n}", image=f"image{n}", hold=True) for n in range(len(boat.IMAGES) + 2)]
+        holds = [dict(id=f"hold{n}", image=f"image{n}", hold=True) for n in range(len(boat.IMAGES) + 1)]
         state.write_text(json.dumps({"tags": {"caddy:2": "sha256:aaa", "nginx:1.29-alpine": "sha256:bbb"},
                                      "ids": ["sha256:aaa", "sha256:bbb"], "cache": 0, "containers": holds}))
         self.write("root/.ssh/authorized_keys", "key\n")

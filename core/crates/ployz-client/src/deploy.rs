@@ -354,8 +354,8 @@ pub enum HeldIngress<'snapshot> {
 /// ([`crate::connect::target_read_timeout`]) is an observation gap a Deploy goes on
 /// without, whatever its membership reads: Suspect, undialed while its daemon is stopped
 /// (#3396), behind a path dropping large packets (#3510), or Up with a daemon that took
-/// the call and never replied, as a frozen one does while its Corrosion keeps it Up. A
-/// Machine that answers within the deadline, even with an error, is no gap.
+/// the call and never replied. A Machine that answers within the deadline, even with an
+/// error, is no gap.
 #[must_use]
 pub fn listing_gap(error: &RpcError) -> bool {
     error.target_unanswered()
@@ -808,8 +808,8 @@ impl DeploySnapshot {
             })
     }
 
-    /// The Servers an Ingress Proxy belongs on. One whose daemon says it is leaving
-    /// is on its way out with its ingress role, so it gets no proxy and owes no check.
+    /// The Servers an Ingress Proxy belongs on: reachable, holding the ingress role, and
+    /// matching the proxy's placement.
     fn ingress_eligible(&self) -> impl Iterator<Item = &MachineObservation> {
         let placement = self
             .system_ingress()
@@ -818,7 +818,7 @@ impl DeploySnapshot {
             .map(|spec| spec.placement.clone())
             .unwrap_or_default();
         self.machines.iter().filter(move |machine| {
-            machine.can_be_asked()
+            machine.invites_rpc()
                 && machine.machine.accepts_ingress
                 && ployz_core::machine_matches_placement(&machine.machine, &placement)
         })
@@ -1214,7 +1214,7 @@ pub enum PlanError {
         service: ServiceName,
     },
     /// Every copy of a Managed Volume is a slot or mid-switch; nothing can mount it.
-    #[error("{}", crate::volume_recovery::no_writer_message(.name, .copies, *.operator, .trashed_on.as_ref()))]
+    #[error("{}", crate::volume_recovery::no_writer_message(.name, .copies, *.operator, .trashed_on.as_ref(), .restage.as_deref()))]
     NoWriter {
         /// The Volume without a writer, as its owner named it.
         name: String,
@@ -1225,6 +1225,9 @@ pub enum PlanError {
         /// The Server the Volume started on, when no Deploy holds it now, as after its
         /// Environment came back from Trash: its newest data may wait in that Server's Trash.
         trashed_on: Option<MachineName>,
+        /// The staged move this Volume's copies were left by, when its source writes
+        /// again: the way back stages a new move rather than finishing this one.
+        restage: Option<Box<crate::volume_recovery::Restage>>,
     },
     /// The Volume's writer is on a Machine that accepts no services, as after a drain.
     #[error(
@@ -1359,6 +1362,10 @@ pub enum PlanError {
         volume: String,
         hold: Box<FailoverHold>,
     },
+    #[error(
+        "Docker volume {name} was deployed, but none of the listed Servers reported it. Deploy again when the Server that holds it is visible."
+    )]
+    DockerVolumeUnseen { name: String },
     /// A Docker Volume this Deploy would create, which a Machine that did not answer
     /// its listing may already hold.
     #[error("{}", holder_unknown(.name, .machine, *.unheard))]
@@ -1614,6 +1621,8 @@ fn reconnect_disk_advice(machine: &MachineName) -> String {
 /// Why the Server a Volume's first copy was placed on can't take it now.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unfit {
+    /// The signed birth and the earlier plan name different first Servers.
+    DifferentTarget,
     /// The Cluster as this plan sees it doesn't list the Server.
     Unlisted,
     /// It can't run the Service.
@@ -1625,7 +1634,10 @@ pub enum Unfit {
 impl Unfit {
     fn place(self, machine: &str) -> String {
         match self {
-            Self::Unlisted => format!("a Server you removed (id {machine})"),
+            Self::DifferentTarget => {
+                format!("a different Server (id {machine}) from the one approved")
+            }
+            Self::Unlisted => format!("a Server missing from this view (id {machine})"),
             Self::Excluded => format!("{machine}, which can't run this service"),
             Self::Full => format!("{machine}, which has no room for it"),
         }
@@ -1634,6 +1646,9 @@ impl Unfit {
     fn remedy(self, volume: &str, machine: &str) -> String {
         let reset = format!("remove {volume} and add it again. It holds no data yet.");
         match self {
+            Self::DifferentTarget => {
+                format!("Check the first placement of {volume} before deploying it again.")
+            }
             Self::Unlisted => format!(
                 "Check that Server held no data in {volume} before you remove {volume} and add it again."
             ),
@@ -1754,9 +1769,9 @@ impl PlanError {
             | Self::VolumeOutsideRows { .. }
             | Self::VolumesApart { .. }
             | Self::VolumeSharedAcrossRegions { .. } => row(Conflict, Conflict, Invalid, false),
-            Self::CopiesUnknown { .. } | Self::VolumeHolderUnknown { .. } => {
-                row(Unavailable, Unavailable, Internal, false)
-            }
+            Self::CopiesUnknown { .. }
+            | Self::VolumeHolderUnknown { .. }
+            | Self::DockerVolumeUnseen { .. } => row(Unavailable, Unavailable, Internal, false),
         }
     }
 
@@ -1809,6 +1824,7 @@ impl PlanError {
             | Self::CapacityUnknown
             | Self::ProvisionedVolumeStorageUnknown { .. }
             | Self::CopiesUnknown { .. }
+            | Self::DockerVolumeUnseen { .. }
             | Self::VolumeHolderUnknown { .. }
             | Self::VolumeServerTakesNoServices { .. }
             | Self::StatefulVolumeCount { .. }
@@ -1944,6 +1960,7 @@ impl PlanError {
             | Self::CapacityUnknown
             | Self::ProvisionedVolumeStorageUnknown { .. }
             | Self::CopiesUnknown { .. }
+            | Self::DockerVolumeUnseen { .. }
             | Self::VolumeHolderUnknown { .. } => return None,
         })
     }

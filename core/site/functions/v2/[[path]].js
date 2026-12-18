@@ -4,7 +4,7 @@
 // A blob answers with ghcr.io's redirect to its blob host, which has an IPv6 address, so layers
 // never pass through here. A manifest named by digest never changes, so the edge keeps it.
 const REGISTRY = "https://ghcr.io";
-const REPOSITORIES = new Set(["getployz/corrosion", "getployz/ployz-collector", "psviderski/unregistry"]);
+const REPOSITORIES = new Set(["getployz/ployz-collector", "psviderski/unregistry"]);
 const OBJECT = /^([a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*)\/(manifests|blobs)\/(sha256:[0-9a-f]{64})$/;
 const PASSED = ["content-type", "content-length", "docker-content-digest", "etag", "location"];
 const API = { "docker-distribution-api-version": "registry/2.0" };

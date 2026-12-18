@@ -78,6 +78,10 @@ pub const WRITER_ROUTE: &str = "Volume.Copy.Writer";
 pub const PULL_ROUTE: &str = "Volume.Copy.Pull";
 /// The slot destroyed with its copy.
 pub const DESTROY_ROUTE: &str = "Volume.Copy.Destroy";
+/// On the Server whose cut or departure left a Volume's copy in its slot: hand that point
+/// to the Server `to`, which pulled it and asks before it promotes it. The send port calls
+/// it with the Machine its mesh admission named ([`crate::volume_send::protocol::HANDOFF_PATH`]).
+pub const HANDOFF_ROUTE: &str = "Volume.Copy.Handoff";
 /// A snapshot of a Volume's writer root taken when named and absent, its filesystem
 /// synced first, then that Volume's snapshots pruned; answers its newest snapshot.
 pub const SNAPSHOT_TAKE_ROUTE: &str = "Ployz.Snapshot.Take";
@@ -369,6 +373,15 @@ pub struct WriterRequest {
     /// `ployz:image`. `None` clears an earlier record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<ployz_core::PlacedImage>,
+}
+
+/// The body of [`HANDOFF_ROUTE`]. The answer echoes `at` once the slot records the
+/// handoff to `to`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct HandoffRequest {
+    pub name: DockerVolumeName,
+    pub at: SnapshotGuid,
+    pub to: ployz_core::MachineId,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

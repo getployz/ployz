@@ -80,10 +80,11 @@ fn a_peer_is_heard_once_it_answers_and_unknown_before() {
         ),
         Heard {
             answered: vec![a],
+            service_paths: Default::default(),
             unanswered: Vec::new(),
         }
     );
-    // One miss after an answer still reads answered, as it names no one unanswered.
+    // One miss withdraws the previous answer without naming it unanswered yet.
     assert_eq!(
         misses.round(
             &[(a, address(1), false), (b, address(2), false)],
@@ -91,7 +92,8 @@ fn a_peer_is_heard_once_it_answers_and_unknown_before() {
             EVERY
         ),
         Heard {
-            answered: vec![a],
+            answered: vec![],
+            service_paths: Default::default(),
             unanswered: vec![b],
         }
     );
@@ -162,7 +164,11 @@ async fn every_peer_of_a_full_cluster_going_silent_is_named_within_ten_seconds()
     let peers: Vec<_> = (1..=254_u16)
         .map(|last| {
             let id = MachineId::parse(format!("{last:032x}")).unwrap();
-            (id, address(last))
+            super::Peer {
+                id,
+                management: address(last),
+                gateway: std::net::Ipv4Addr::new(10, 210, u8::try_from(last).unwrap(), 1),
+            }
         })
         .collect();
     let (_peers_tx, peers_rx) = tokio::sync::watch::channel(peers.clone());
@@ -176,6 +182,7 @@ async fn every_peer_of_a_full_cluster_going_silent_is_named_within_ten_seconds()
             tokio::time::sleep(super::PROBE_TIMEOUT).await;
             false
         },
+        async |_| vec![],
     ));
     heard
         .wait_for(|heard| heard.unanswered.len() == peers.len())
@@ -235,7 +242,7 @@ mod dialer {
     }
 
     impl NamedService for Refusing {
-        const NAME: &'static str = "ployz.rpc.v1.MachineRpc";
+        const NAME: &'static str = "ployz.rpc.v2.MachineRpc";
     }
 
     async fn serve(code: &'static str) -> u16 {

@@ -165,10 +165,22 @@ fn restore_refuses_a_server_with_no_copy_or_no_snapshot() {
 }
 
 #[test]
-fn restore_refuses_a_server_outside_the_cluster() {
+fn restore_refuses_a_server_outside_the_cluster_or_a_name_two_servers_share() {
     assert_eq!(
         refused(&[seen("web-1", None)], "web-9"),
         "web-9 is not a Server of this Cluster"
+    );
+    let twin = Seen {
+        id: MachineId::parse("2".repeat(32)).unwrap(),
+        ..seen("web-1", Some(root(false, 1)))
+    };
+    assert_eq!(
+        refused(&[seen("web-1", Some(old_copy(None))), twin], "web-1"),
+        format!(
+            "Several Servers are named web-1. Name one by its Machine ID: {}, {}.",
+            "1".repeat(32),
+            "2".repeat(32)
+        )
     );
 }
 
@@ -201,17 +213,50 @@ fn restore_refuses_while_a_server_is_still_arriving_or_cant_fence_it() {
 }
 
 #[test]
-fn a_writable_root_beside_another_copy_is_refused_not_already_the_writer() {
-    assert_eq!(
-        refused(
-            &[
+fn restore_beside_another_copy_keeps_every_copy_and_names_a_way_back() {
+    let slot = || old_copy(Some(snapshot("w-4-2", 99, 1_790_000_000)));
+    for (case, seen, others) in [
+        (
+            "a writable root beside another root",
+            vec![
                 seen("web-1", Some(root(false, 5))),
                 seen("web-2", Some(root(false, 7))),
             ],
-            "web-1"
+            &["web-2"][..],
         ),
-        "data also has a copy on web-2; Restore needs web-1's copy to be the only one. Remove web-2 from the Cluster with ployz server rm first, or keep its copy and restore from it instead"
-    );
+        (
+            "a slot beside a slot",
+            vec![seen("web-1", Some(slot())), seen("web-2", Some(slot()))],
+            &["web-2"][..],
+        ),
+        (
+            "a slot beside two slots",
+            vec![
+                seen("web-1", Some(slot())),
+                seen("web-2", Some(slot())),
+                seen("web-3", Some(slot())),
+            ],
+            &["web-2", "web-3"][..],
+        ),
+    ] {
+        let refusal = refused(&seen, "web-1");
+        for other in others {
+            assert!(refusal.contains(other), "{case}: {refusal}");
+        }
+        for deletes in [
+            "server rm",
+            "mirror rm",
+            "volume rm",
+            "leftovers rm",
+            "delete",
+        ] {
+            assert!(!refusal.contains(deletes), "{case}: {refusal}");
+        }
+        assert!(
+            refusal.contains("ployz volume restore --backup <digest> --into <new name>"),
+            "{case}: {refusal}"
+        );
+    }
 }
 
 #[test]

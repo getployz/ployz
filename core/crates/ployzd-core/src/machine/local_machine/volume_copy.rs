@@ -266,7 +266,6 @@ impl LocalMachine {
                 // Opened once the step is admitted, so a refused one opens no preview.
                 switch.open_preview_arrival(&request.seed.into).await?;
                 switch.approvals.take_copy(&verified).await?;
-                switch.keep_unseen(&clock).await;
                 let step = &verified.step;
                 if step.backup.is_some() && from == CopySource::Point {
                     return Ok(Admitted::Backup(Box::new(request), verified.digest));
@@ -475,7 +474,6 @@ impl LocalMachine {
             now: clock.now,
         };
         let approver = trash::verify(approval, ask, &facts).map_err(Error::TrashRefused)?;
-        self.keep_unseen(&clock).await;
         tracing::info!(%approver, "Trash change approved");
         Ok(())
     }
@@ -504,7 +502,6 @@ impl LocalMachine {
         };
         let approver =
             trash::verify_into(approval, ask, &facts).map_err(Error::TrashIntoRefused)?;
-        self.keep_unseen(&clock).await;
         tracing::info!(%approver, "Trash restore into a new Volume approved");
         Ok(())
     }
@@ -628,16 +625,16 @@ impl SwitchGuard {
                 // image. A root promoted at `epoch` without it, by a plugin from before the
                 // record or under a mark that doesn't parse, is promoted again: the Writer
                 // route is idempotent at `epoch` and writes the record.
-                let copy = match copy {
+                let copy = match &copy {
                     Some(VolumeCopy::Root {
                         readonly,
                         epoch: held,
                         placed: on_root,
                         ..
-                    }) if readonly || held != epoch || image.is_some() && on_root != image => {
+                    }) if *readonly || *held != epoch || image.is_some() && *on_root != image => {
                         // Only the record would change: it names the image another holder may
                         // run from, so it's rewritten only when nothing else holds the Volume.
-                        if !readonly && held == epoch {
+                        if !*readonly && *held == epoch {
                             self.refuse_other_holder(start.as_ref(), &name).await?;
                         }
                         let request = WriterRequest {
@@ -647,12 +644,9 @@ impl SwitchGuard {
                             r#gen,
                             image,
                         };
-                        recorded(
-                            self.plugin_copy(WRITER_ROUTE, &request).await?,
-                            request.image.as_ref(),
-                        )?
+                        self.promote(&request, &copy).await?
                     }
-                    copy => copy,
+                    _ => copy,
                 };
                 // Another holder already runs: starting this one too would run two. Read
                 // again here, since a holder can exit or go while the Writer route runs.
@@ -683,10 +677,7 @@ impl SwitchGuard {
                     r#gen,
                     image: placed.as_ref().and_then(|placed| placed.record(epoch)),
                 };
-                let copy = recorded(
-                    self.plugin_copy(WRITER_ROUTE, &request).await?,
-                    request.image.as_ref(),
-                )?;
+                let copy = self.promote(&request, &copy).await?;
                 crate::faults::kill_inside(
                     Point::Copy(CopyTransition::MirrorToWriter),
                     Some(Identity {
@@ -790,7 +781,7 @@ impl SwitchGuard {
                     ..
                 },
             ) => {
-                self.admit_pull_source(&from).await?;
+                self.admit_pull_source(&from)?;
                 self.plugin_copy(
                     PULL_ROUTE,
                     &PullRequest {
@@ -882,6 +873,16 @@ impl LocalMachine {
     pub(super) async fn inspect_copy(&self, name: &DockerVolumeName) -> Result<Copy, Error> {
         self.plugin_copy(INSPECT_ROUTE, &CopyRequest { name: name.clone() })
             .await
+    }
+
+    /// The Writer route, which makes `copy` of `request.name` writable, under the Baton
+    /// records and only while no record here keeps that copy fenced.
+    async fn promote(&self, request: &WriterRequest, copy: &Copy) -> Result<Copy, Error> {
+        let _records = self.baton_promote_turn(&request.name, copy).await?;
+        recorded(
+            self.plugin_copy(WRITER_ROUTE, request).await?,
+            request.image.as_ref(),
+        )
     }
 
     async fn plugin_copy(
@@ -1283,15 +1284,19 @@ fn not_routed(message: String) -> RpcError {
     RpcError::conflict(message)
 }
 
-/// When `verified`'s window closes on the plugin's clock, which reads the wall clock
-/// unfloored: earlier by as much as the floored `now` runs ahead of the wall clock `read`.
 pub(super) enum Admitted {
     Seeded(Box<VolumeCopyView>),
     Backup(Box<SeedCopyRequest>, ployz_core::authority::StepDigest),
 }
 
+/// When `verified`'s window closes on the plugin's clock, which reads the wall clock
+/// unfloored: earlier by as much as the floored `now` runs ahead of the wall clock `read`.
 fn plugin_closes(verified: &CopyVerified, (read, now): (Timestamp, Timestamp)) -> Timestamp {
     let ahead = now.as_millis().saturating_sub(read.as_millis());
     Timestamp::from_millis(verified.closes.as_millis().saturating_sub(ahead))
         .unwrap_or(verified.closes)
 }
+
+#[cfg(test)]
+#[path = "volume_copy_tests.rs"]
+mod tests;

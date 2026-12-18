@@ -1,32 +1,20 @@
-//! Trace page facts in the projection and their rendering.
+//! Deployment and placement facts derived from observed copies.
 
-use super::{HTTP, HTTPS, ingress, observation, projection};
+use super::{copy, local, machine};
 use crate::ingress::{
-    caddy::trace::{CLOUDFLARE_LINES_VAR, TRACE_PATH, ployz_headers, prepare_trace},
-    projection::IngressProjection,
+    projection::{IngressProjection, next_pass},
     publication_trace::PublicationTrace,
 };
-use ployz_core::labels;
+use ployz_core::reach::Reach;
 use ployz_core::{
-    ContainerKind, ContainerObservation, ContainerRuntimeObservation, DeploymentLogId,
-    HealthObservation, HttpProtocol, MachineId, Namespace, service_containers,
+    ContainerKind, ContainerObservation, ContainerRuntimeObservation, CopyRotation,
+    DeploymentLogId, HealthObservation, MachineId, Namespace, labels, service_containers,
 };
-use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
-fn machine(digit: char) -> MachineId {
-    MachineId::parse(digit.to_string().repeat(32)).unwrap()
-}
-
 fn api(suffix: u8, machine_id: &MachineId, created_at: i64) -> ContainerObservation {
-    let mut container = observation(
-        suffix,
-        machine_id,
-        "api",
-        Some([10, 210, 1, suffix]),
-        vec![ingress("api.example", 80, HttpProtocol::Http)],
-    );
+    let mut container = copy(suffix, *machine_id, CopyRotation::In);
     container
         .try_update(|parts| parts.created_at_unix_nanos = created_at)
         .unwrap();
@@ -50,12 +38,15 @@ fn labeled(container: ContainerObservation, deploy: &str) -> ContainerObservatio
 }
 
 fn derive(containers: Vec<ContainerObservation>) -> IngressProjection {
-    projection(
-        &machine('a'),
-        "node-a",
+    let local = local();
+    next_pass(
+        &local,
         &service_containers(containers),
+        &BTreeSet::new(),
         &BTreeMap::new(),
+        &Reach::new(local.id),
     )
+    .1
 }
 
 fn trace(projection: &IngressProjection) -> &PublicationTrace {
@@ -66,7 +57,10 @@ fn trace(projection: &IngressProjection) -> &PublicationTrace {
         .and_then(|site| site.publication.as_ref())
         .expect("api.example is published")
         .owner;
-    projection.trace(owner)
+    projection
+        .traces
+        .get(owner)
+        .expect("published owner has a trace")
 }
 
 fn placement(entries: &[(char, usize)]) -> BTreeMap<MachineId, NonZeroUsize> {
@@ -273,167 +267,4 @@ fn count_and_label_changes_change_the_projection() {
 
     assert_ne!(derive(base()), derive(leftover));
     assert_ne!(derive(base()), derive(relabeled));
-}
-
-fn bodies(site: &[Value]) -> [String; 2] {
-    let page = site
-        .iter()
-        .find(|route| route["match"] == json!([{"method": ["GET"], "path": [TRACE_PATH]}]))
-        .expect("the site answers the trace page");
-    let body = page["handle"][0]["body"].as_str().unwrap();
-    let prepare = prepare_trace(None);
-    let cloudflare = &prepare["handle"].as_array().unwrap().last().unwrap()["routes"][0];
-    assert_eq!(
-        cloudflare["match"][0]["remote_ip"]["ranges"][0],
-        "173.245.48.0/20"
-    );
-    let lines = cloudflare["handle"][0][CLOUDFLARE_LINES_VAR]
-        .as_str()
-        .unwrap();
-    let placeholder = format!("{{http.vars.{CLOUDFLARE_LINES_VAR}}}");
-    assert!(body.ends_with(&placeholder), "{body}");
-    [
-        body.replace(&placeholder, lines),
-        body.replace(&placeholder, ""),
-    ]
-}
-
-fn facts(site: &[Value]) -> String {
-    let [_, direct] = bodies(site);
-    direct.lines().take(4).collect::<Vec<_>>().join("\n")
-}
-
-#[test]
-fn sites_carry_the_trace_page_with_their_facts() {
-    let config = super::config(&super::renderer_projection());
-    let a = "a".repeat(32);
-    let b = "b".repeat(32);
-    let site = |listen, host| super::site_of(&config, listen, host);
-
-    let ok = format!("server={a}\ndeploy=dep_7\nreplicas={a}:2,{b}:1\nstatus=ok");
-    assert_eq!(facts(site(HTTP, Some("example.com"))), ok);
-    assert_eq!(facts(site(HTTPS, Some("secure.example.com"))), ok);
-    assert_eq!(
-        facts(site(HTTP, Some("empty.example.com"))),
-        format!("server={a}\ndeploy=dep_7\nreplicas={a}:2,{b}:1\nstatus=NOT_RUNNING")
-    );
-    for listen in [HTTP, HTTPS] {
-        assert_eq!(
-            facts(site(listen, None)),
-            format!("server={a}\ndeploy=\nreplicas=\nstatus=NOT_DEPLOYED")
-        );
-    }
-}
-
-#[test]
-fn trace_bodies_list_the_fixed_keys_and_end_with_a_newline() {
-    let config = super::config(&super::renderer_projection());
-    let facts = format!(
-        "server={a}\ndeploy=dep_7\nreplicas={a}:2,{b}:1\nstatus=ok\n",
-        a = "a".repeat(32),
-        b = "b".repeat(32)
-    );
-    let direct = format!(
-        "{facts}ip={{http.request.remote.host}}
-http={{http.request.proto}}
-tls={{ployz_trace_tls}}
-sni={{ployz_trace_sni}}
-request_id={{http.request.uuid}}
-ts={{time.now.unix}}
-"
-    );
-    let cloudflare = format!(
-        "{direct}via=cloudflare
-cf_ray={{ployz_trace_ray}}
-client_ip={{http.vars.client_ip}}
-"
-    );
-
-    assert_eq!(
-        bodies(super::site_of(&config, HTTP, Some("example.com"))),
-        [cloudflare, direct]
-    );
-}
-
-#[test]
-fn every_site_and_the_error_page_set_the_ployz_headers() {
-    let config = super::config(&super::renderer_projection());
-    let a = machine('a');
-    let headers = ployz_headers(&a);
-
-    let mut sites = 0;
-    for server in config["apps"]["http"]["servers"]
-        .as_object()
-        .unwrap()
-        .values()
-    {
-        let listen = server["listen"][0].as_str().unwrap();
-        let shared = super::shared(&config, listen);
-        assert!(
-            shared[0]["handle"].as_array().unwrap().contains(&headers),
-            "{server}"
-        );
-        assert!(
-            shared
-                .iter()
-                .any(|route| route["handle"] == prepare_trace(None)["handle"]),
-            "{server}"
-        );
-        for route in super::sites(&config, listen) {
-            bodies(route["handle"][0]["routes"].as_array().unwrap());
-            sites += 1;
-        }
-        assert!(
-            server["errors"].to_string().contains(&headers.to_string()),
-            "{server}"
-        );
-    }
-    assert_eq!(sites, 10);
-}
-
-/// Every upstream a config proxies to.
-fn upstream_dials(config: &Value) -> BTreeSet<String> {
-    fn walk(value: &Value, dials: &mut BTreeSet<String>) {
-        match value {
-            Value::Object(object) => {
-                if let Some(Value::String(dial)) = object.get("dial") {
-                    dials.insert(dial.clone());
-                }
-                object.values().for_each(|value| walk(value, dials));
-            }
-            Value::Array(values) => values.iter().for_each(|value| walk(value, dials)),
-            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
-        }
-    }
-    let mut dials = BTreeSet::new();
-    walk(config, &mut dials);
-    dials
-}
-
-#[test]
-fn a_withdrawn_container_leaves_the_file_but_stays_in_the_placement() {
-    let a = machine('a');
-    let b = machine('b');
-    let serving = vec![api(1, &a, 1), api(2, &b, 2)];
-    let withdrawn = vec![
-        api(1, &a, 1),
-        with(api(2, &b, 2), |parts| {
-            parts.runtime = ContainerRuntimeObservation::Exited { code: 0 };
-        }),
-    ];
-
-    let before = super::config(&derive(serving));
-    let projection = derive(withdrawn);
-    let after = super::config(&projection);
-
-    assert!(upstream_dials(&before).contains("10.210.1.2:80"));
-    assert_eq!(upstream_dials(&after), ["10.210.1.1:80".to_owned()].into());
-    assert_eq!(
-        trace(&projection).placement,
-        placement(&[('a', 1), ('b', 1)])
-    );
-    assert!(
-        facts(super::site_of(&after, HTTP, Some("api.example")))
-            .ends_with(&format!("replicas={a}:1,{b}:1\nstatus=ok"))
-    );
 }

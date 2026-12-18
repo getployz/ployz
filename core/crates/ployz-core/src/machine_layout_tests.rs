@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn production_layout_keeps_the_paths_installed_machines_use() {
     let layout = MachineLayout::production();
-    let table: [(&str, PathBuf, &str); 14] = [
+    let table: [(&str, PathBuf, &str); 12] = [
         ("run directory", layout.run_dir().into(), "/run/ployz"),
         ("data directory", layout.data_dir().into(), "/var/lib/ployz"),
         ("socket", layout.socket(), "/run/ployz/ployz.sock"),
@@ -22,19 +22,9 @@ fn production_layout_keeps_the_paths_installed_machines_use() {
             "/var/lib/ployz-machine-pool.device",
         ),
         (
-            "check-in directory",
-            layout.checkin_dir(),
-            "/var/lib/ployz-checkin",
-        ),
-        (
             "release cache",
             layout.release_cache_dir(),
             "/var/lib/ployz-releases",
-        ),
-        (
-            "Fleet Token",
-            layout.fleet_token(),
-            "/etc/ployz/fleet-token",
         ),
         (
             "prepare directory",
@@ -77,7 +67,7 @@ fn a_socket_names_the_run_directory_it_lives_in() {
 
 #[test]
 fn a_layout_keeps_the_spelling_its_directories_were_given() {
-    let layout = MachineLayout::production_in("/run//ployz/", "/var//lib/ployz/");
+    let layout = MachineLayout::new("/run//ployz/", "/var//lib/ployz/");
     assert_eq!(layout.run_dir().as_os_str(), "/run//ployz/");
     assert_eq!(layout.data_dir().as_os_str(), "/var//lib/ployz/");
     assert_eq!(layout.socket().as_os_str(), "/run//ployz/ployz.sock");
@@ -85,12 +75,11 @@ fn a_layout_keeps_the_spelling_its_directories_were_given() {
         layout.prepare_state().as_os_str(),
         "/var//lib/ployz/prepare/state.json"
     );
-    assert_eq!(layout.fleet_token().as_os_str(), "/etc/ployz/fleet-token");
 }
 
 #[test]
 fn a_layout_under_other_directories_moves_every_file_with_them() {
-    let layout = MachineLayout::new("/t/run", "/t/lib/ployz", "/t/etc");
+    let layout = MachineLayout::new("/t/run", "/t/lib/ployz");
     assert_eq!(layout.socket(), Path::new("/t/run/ployz.sock"));
     assert_eq!(
         MachineLayout::socket_in(Path::new("/t/run")),
@@ -104,8 +93,6 @@ fn a_layout_under_other_directories_moves_every_file_with_them() {
         layout.device_pool_marker(),
         Path::new("/t/lib/ployz-machine-pool.device")
     );
-    assert_eq!(layout.checkin_dir(), Path::new("/t/lib/ployz-checkin"));
-    assert_eq!(layout.fleet_token(), Path::new("/t/etc/fleet-token"));
     assert_eq!(
         layout.prepare_state(),
         Path::new("/t/lib/ployz/prepare/state.json")

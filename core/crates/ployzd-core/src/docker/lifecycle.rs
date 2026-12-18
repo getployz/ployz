@@ -31,7 +31,6 @@ use super::{
     doors::Door,
     error::{Status, classify, docker_error},
     inspect::{self, Inspected, inspect},
-    list_cache::ListCache,
     malformed_container,
     recovery::IngressRecovery,
     spec_store::CreationSlot,
@@ -210,13 +209,9 @@ pub struct Lifecycle {
     /// Set when a Leave begins removing every managed Container, and cleared only when
     /// that Leave fails, so a committed Leave keeps it set.
     pub(super) departure: Departure,
-    pub(super) list_cache: ListCache,
 }
 
 impl Lifecycle {
-    pub(super) fn invalidate_list_cache(&self) {
-        self.list_cache.invalidate();
-    }
     /// Whether a Leave is removing every managed Container here, or has committed. A
     /// Container call that overlapped it met the Leave's stops.
     #[must_use]
@@ -274,8 +269,7 @@ impl Lifecycle {
         Ok(self.specs.forgot(name, origin.to_string()).await?)
     }
 
-    /// Whether the copy of `volume` this Machine last forgot carried the origin `volume`
-    /// expects: its data lives on another Server now.
+    /// Whether this Machine ever forgot the requested Volume origin.
     ///
     /// # Errors
     /// Returns the read's error, or an origin `volume` can't name.
@@ -286,12 +280,9 @@ impl Lifecycle {
         let Some(name) = volume.source.docker_volume_name() else {
             return Ok(false);
         };
-        let Some(forgotten) = self.specs.forgotten(name).await? else {
-            return Ok(false);
-        };
         let expected = ployz_core::VolumeOrigin::expected(volume.source.birth(), name)
             .map_err(|error| Error::InvalidContainerConfig(format!("mount origins: {error}")))?;
-        Ok(forgotten == expected.to_string())
+        Ok(self.specs.forgotten(name, expected.to_string()).await?)
     }
 
     /// Refuse a mounted Provisioned Volume this Machine forgot its copy of and holds no
@@ -413,7 +404,6 @@ impl Lifecycle {
         run: &ployz_core::ContainerRun,
     ) -> Result<(), Error> {
         self.specs.set_stopped(container_id, run).await?;
-        self.invalidate_list_cache();
         Ok(())
     }
 
@@ -423,13 +413,11 @@ impl Lifecycle {
         service: &ployz_core::QualifiedService,
     ) -> Result<Vec<super::Handoff>, Error> {
         let handoffs = self.specs.refuse_run(run, service).await?;
-        self.invalidate_list_cache();
         Ok(handoffs)
     }
 
     pub async fn release_handoff(&self, container_id: &ContainerId) -> Result<(), Error> {
         self.specs.release_handoff(container_id).await?;
-        self.invalidate_list_cache();
         Ok(())
     }
 
@@ -439,7 +427,6 @@ impl Lifecycle {
         run: &ployz_core::DeploymentLogId,
     ) -> Result<(), Error> {
         self.specs.end_handoff(container_id, run).await?;
-        self.invalidate_list_cache();
         Ok(())
     }
 
@@ -461,19 +448,9 @@ impl Lifecycle {
     pub(super) async fn forget(&self, container_id: &ContainerId) {
         self.observation.forget(container_id);
         self.recovery.forget(container_id).await;
-        self.invalidate_list_cache();
     }
 
     pub async fn list_managed(
-        &self,
-        machine_id: &MachineId,
-    ) -> Result<Vec<ContainerObservation>, Error> {
-        self.list_cache
-            .get_or_fetch(*machine_id, || self.fetch_managed(machine_id))
-            .await
-    }
-
-    async fn fetch_managed(
         &self,
         machine_id: &MachineId,
     ) -> Result<Vec<ContainerObservation>, Error> {
@@ -953,10 +930,8 @@ impl Lifecycle {
             .await
         {
             self.remove_if_present(&container_id).await?;
-            self.invalidate_list_cache();
             return Err(error.into());
         }
-        self.invalidate_list_cache();
         Ok(ContainerCreated {
             container_id,
             display_name,
@@ -1101,7 +1076,6 @@ impl Lifecycle {
             return Ok(false);
         }
         self.remove_if_present(container_id).await?;
-        self.invalidate_list_cache();
         Ok(true)
     }
 
@@ -1322,7 +1296,6 @@ impl Lifecycle {
             started => started,
         };
         drop(_changing);
-        self.invalidate_list_cache();
         result
     }
 
@@ -1412,7 +1385,6 @@ impl Lifecycle {
         )
         .await;
         drop(changing);
-        self.invalidate_list_cache();
         if let Err(bollard::errors::Error::RequestTimeoutError) = result {
             return Err(Error::StopUnanswered.into());
         }
@@ -1823,6 +1795,7 @@ pub(super) fn test_machine(machine_id: MachineId, gateway: MachineGateway) -> Ma
         name: MachineName::parse("docker-test").unwrap(),
         subnet: format!("{a}.{b}.{c}.0/24").parse().unwrap(),
         public_key: WireGuardPublicKey([0; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         advertised_endpoints: Vec::new(),
         runtime: Default::default(),
@@ -1854,6 +1827,39 @@ mod tests {
         },
     };
     use ployz_core::PullPolicy;
+
+    #[tokio::test]
+    async fn a_second_forgotten_origin_does_not_authorize_recreating_the_first_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join(MachineSpecStore::FILE);
+        let (fake, _) = fake_runtime_with(FakeDocker::default()).await;
+        let open = || async {
+            crate::docker::ContainerRuntime::new(
+                fake.lifecycle().docker.clone(),
+                MachineSpecStore::open(&db).await.unwrap(),
+            )
+        };
+        let spec = spec_with_sources(vec![crate::docker::test_support::provisioned_source(
+            "data",
+            1_073_741_824,
+        )]);
+        let volume = spec
+            .volume_graph()
+            .mounted_provisioned_volumes()
+            .next()
+            .unwrap();
+        let name = volume.source.docker_volume_name().unwrap();
+        let original = ployz_core::VolumeOrigin::legacy(name);
+        let other = ployz_core::VolumeOrigin::parse(&"a".repeat(64)).unwrap();
+        let runtime = open().await;
+        assert!(!runtime.lifecycle().forgot_here(volume).await.unwrap());
+        for origin in [original, other, other] {
+            runtime.lifecycle().forgot(name, &origin).await.unwrap();
+        }
+        drop(runtime);
+        let reopened = open().await;
+        assert!(reopened.lifecycle().forgot_here(volume).await.unwrap());
+    }
 
     fn inspected(network_mode: &str, networks: serde_json::Value) -> Inspected {
         serde_json::from_value(serde_json::json!({
@@ -2673,6 +2679,36 @@ mod tests {
                 "a {status} Container keyed {key:?} without its spec"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_listing_reads_how_docker_has_the_container_now() {
+        let (runtime, fake, _) =
+            crate::docker::test_support::runtime_with_running_container().await;
+        let machine = MachineId::random();
+        let runtime_now = || async {
+            let [observed] = runtime
+                .lifecycle()
+                .list_managed(&machine)
+                .await
+                .unwrap()
+                .try_into()
+                .unwrap();
+            observed.runtime.clone()
+        };
+        assert!(matches!(
+            runtime_now().await,
+            ployz_core::ContainerRuntimeObservation::Running { .. }
+        ));
+
+        // The Container exits with no event delivered, as across an events reconnect.
+        fake.existing_container.lock().unwrap().as_mut().unwrap()["State"] =
+            serde_json::json!({"Status": "exited", "Running": false, "ExitCode": 1});
+
+        assert_eq!(
+            runtime_now().await,
+            ployz_core::ContainerRuntimeObservation::Exited { code: 1 }
+        );
     }
 
     #[tokio::test]

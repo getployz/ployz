@@ -561,7 +561,6 @@ fn sealing_and_recovery_refusals_sit_under_their_own_keys() {
     for (refusal, name) in [
         (SealingRefusal::Unreadable, "unreadable"),
         (SealingRefusal::Published, "published"),
-        (SealingRefusal::AwaitsRecovery, "awaits_recovery"),
         (SealingRefusal::NotHeld, "not_held"),
         (SealingRefusal::HeldAnother, "held_another"),
         (SealingRefusal::UnknownMachine, "unknown_machine"),
@@ -571,7 +570,6 @@ fn sealing_and_recovery_refusals_sit_under_their_own_keys() {
         ),
         (SealingRefusal::Unopenable, "unopenable"),
         (SealingRefusal::SealedAnother, "sealed_another"),
-        (SealingRefusal::BackupsHeld, "backups_held"),
     ] {
         assert_eq!(refusal.to_details(), json!({ "sealing": name }));
         let error = RpcError::conflict("m").with_details(refusal.to_details());
@@ -772,60 +770,6 @@ fn the_status_codec_keeps_its_asymmetries() {
     assert_eq!(ployz_core::status_details(b"[1]"), None);
     assert_eq!(ployz_core::status_causes(br#"{"cause":"disk"}"#), None);
     assert_eq!(ployz_core::status_causes(b"opaque"), None);
-
-    // The router's markers ride in metadata and leave the body alone.
-    let unanswered = ployz_core::target_unanswered_status(&wrapped);
-    assert_eq!(unanswered.code(), tonic::Code::Unavailable);
-    assert_eq!(unanswered.message(), "wrapped");
-    assert_eq!(unanswered.details(), br#"{"cause":["disk"]}"#);
-    assert_eq!(
-        unanswered
-            .metadata()
-            .get("ployz-target-unanswered")
-            .unwrap(),
-        "1"
-    );
-    assert!(
-        unanswered
-            .metadata()
-            .get("ployz-target-unreached")
-            .is_none()
-    );
-    let unreached = ployz_core::target_unreached_status(&bare);
-    assert!(unreached.details().is_empty());
-    assert_eq!(
-        unreached.metadata().get("ployz-target-unanswered").unwrap(),
-        "1"
-    );
-    assert_eq!(
-        unreached.metadata().get("ployz-target-unreached").unwrap(),
-        "1"
-    );
-
-    // Large-packets marking edits the status in place.
-    let dropped = ployz_core::large_packets_dropped_status(unanswered.clone(), "mtu".into());
-    assert_eq!(dropped.code(), unanswered.code());
-    assert_eq!(dropped.message(), unanswered.message());
-    assert_eq!(
-        dropped.details(),
-        br#"{"cause":["disk","mtu"],"reason":"large_packets_dropped"}"#
-    );
-    assert_eq!(
-        dropped.metadata().get("ployz-target-unanswered").unwrap(),
-        "1"
-    );
-    let from_nothing = ployz_core::large_packets_dropped_status(
-        ployz_core::target_unanswered_status(&bare),
-        "mtu".into(),
-    );
-    assert_eq!(
-        from_nothing.details(),
-        br#"{"cause":["mtu"],"reason":"large_packets_dropped"}"#
-    );
-    assert_eq!(
-        ployz_core::status_details(from_nothing.details()),
-        Some(json!({ "reason": "large_packets_dropped" }))
-    );
 }
 
 #[test]
