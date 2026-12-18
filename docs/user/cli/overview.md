@@ -845,7 +845,7 @@ A `ployz deploy` that nobody can be asked in does what Ployz Cloud's
 Data only a person can approve, such as a volume mount that holds existing data, always asks,
 whatever the settings allow. A CI key or `ployz login --agent` never turns on automatic deploys
 itself: its deploy waits for a person's link, or for someone to turn on **Deploy every push** once.
-Check first with `ployz deploy --dry-run --json`: it adds `decision` (`allow`, `ask` or `deny`),
+Check first with `ployz deploy --plan --json`: it adds `decision` (`allow`, `ask` or `deny`),
 `reason`, `rule`, `needs_yes` and `automatic_deploys` (`creates`, `widens`, `renews` or `null`) to
 the plan. `needs_yes` means a run with nobody to ask stops for `--yes` if it has anything to sign.
 The `review` tool gives an agent the same answer. At a terminal, turning on automatic deploys is

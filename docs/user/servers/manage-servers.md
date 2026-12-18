@@ -976,7 +976,7 @@ reached. `PLOYZ_CHANNEL_URL` replaces `https://ployz.sh` where `stable` and `bet
 `https://` URLs, and must hold no credentials: the server passes them to its upgrade process on
 the command line. Set them in `/etc/default/ployz` on the server and run
 `sudo systemctl restart ployz` for `ployz server upgrade`, and in your shell for
-`ployz server add --ssh`. The server still checks the
+`ployz server add root@host`. The server still checks the
 release's signature.
 
 `ployz server upgrade` works the same way whether automatic upgrades are on or off: your apps keep
