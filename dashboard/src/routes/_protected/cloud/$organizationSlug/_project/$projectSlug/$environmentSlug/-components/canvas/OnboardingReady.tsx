@@ -228,7 +228,7 @@ function GoLive({ phase, label, admitting, review, environment, awaiting, onDepl
           {awaiting.length > 0 ? (
             <FieldGroup><TypedSecretFields awaiting={awaiting} values={typed} onChange={setTyped} /></FieldGroup>
           ) : null}
-          <Button type="submit" className="w-fit" disabled={admitting || awaiting.some((item) => !typed.get(item.input))}>
+          <Button type="submit" className="w-fit" disabled={admitting || !typedSecrets.ready(awaiting, typed)}>
             Deploy {label}
           </Button>
         </form>

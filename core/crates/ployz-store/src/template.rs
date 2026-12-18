@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 use ployz_core::config::{
-    BuildMethod, FileMode, Generator, Replicas, ServiceRestartPolicy, ServiceRouteLogin,
-    ServiceStopSignal, ServiceTemplate, ValuePart, ValuePartOwner, VolumeKind,
+    BuildMethod, FileMode, Generator, InputRules, Replicas, ServiceRestartPolicy,
+    ServiceRouteLogin, ServiceStopSignal, ServiceTemplate, ValuePart, ValuePartOwner, VolumeKind,
     parse_variable_template,
 };
 use ployz_core::{
@@ -68,7 +68,15 @@ template_features! {
     Login = "login",
     /// A custom domain behind a Ployz login: its own `login`, or its Service's `public.login`.
     DomainLogin = "domain_login",
+    /// A variable generated with `${{ uuid() }}`.
+    Uuid = "uuid",
+    /// An HTTP health check on its own `port`.
+    HealthcheckPort = "healthcheck_port",
+    /// A health check timeout over 300 seconds.
+    LongHealthcheck = "long_healthcheck",
 }
+
+const SHORT_HEALTHCHECK_MAX: u16 = 300;
 
 /// The names in `requires` this release doesn't implement.
 #[must_use]
@@ -133,6 +141,27 @@ pub struct TemplateInput {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub options: Vec<String>,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub rules: InputRules,
+}
+
+impl TemplateInput {
+    /// An optional input left empty passes.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` naming the first rule `text` breaks, never `text` itself.
+    pub fn check_text(&self, text: &str) -> Result<(), RpcError> {
+        if text.is_empty() && !self.required {
+            return Ok(());
+        }
+        self.rules.check(text).map_err(|broken| {
+            error::invalid(
+                format!("Input {} {broken}", self.key),
+                json!({ "input": self.key }),
+            )
+        })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -227,6 +256,10 @@ impl TemplateDomain {
 #[serde(rename_all = "camelCase")]
 pub struct TemplateHttpHealthcheck {
     pub path: String,
+    /// None probes `public.port`, else the port the domains share, else PORT.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub timeout_seconds: Option<u16>,
@@ -302,12 +335,12 @@ impl TemplateLogin {
 pub struct TemplateEnvEntry {
     /// Text with `${{ service.KEY }}` references, `${{ inputs.KEY }}`, or a generated
     /// secret as the whole value: `${{ secret(32, "a-zA-Z0-9") }}` for random
-    /// characters, or `${{ keypair("ed25519", "PUBLIC_KEY") }}` for an Ed25519 private
-    /// key whose public key goes in the plain variable `PUBLIC_KEY` of this Service,
-    /// which other Services can reference. A keypair's optional third argument is the
-    /// encoding of both halves: `"base64url"` (the default, unpadded), `"base64"` or
-    /// `"hex"`. Both are made and the private key sealed where the template is
-    /// installed, never in Ployz Cloud.
+    /// characters, `${{ uuid() }}` for a random version 4 UUID, or
+    /// `${{ keypair("ed25519", "PUBLIC_KEY") }}` for an Ed25519 private key whose
+    /// public key goes in the plain variable `PUBLIC_KEY` of this Service, which other
+    /// Services can reference. A keypair's optional third argument is the encoding of
+    /// both halves: `"base64url"` (the default, unpadded), `"base64"` or `"hex"`. Each
+    /// is made, and sealed, where the template is installed, never in Ployz Cloud.
     pub value: String,
     #[serde(default, skip_serializing_if = "is_false")]
     #[ts(as = "Option<bool>", optional)]
@@ -438,6 +471,30 @@ pub struct TemplateGroup {
     pub children: Vec<TemplateGroup>,
 }
 
+/// Where a picker lists a template: a database other Services connect to, or anything else.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TemplateKind {
+    #[default]
+    Template,
+    Database,
+}
+
+impl TemplateKind {
+    #[must_use]
+    pub fn is_template(&self) -> bool {
+        *self == Self::Template
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Template => "template",
+            Self::Database => "database",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateSpec {
@@ -461,6 +518,9 @@ pub struct TemplateSpec {
     pub app_version: Option<String>,
     pub name: String,
     pub description: String,
+    #[serde(default, skip_serializing_if = "TemplateKind::is_template")]
+    #[ts(optional, as = "Option<TemplateKind>")]
+    pub kind: TemplateKind,
     pub category: String,
     pub icon: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1106,6 +1166,17 @@ pub(crate) fn plan_named(
             settings.insert("preDeployTimeout".to_owned(), json!(pre_deploy_timeout));
         }
         if let Some(healthcheck) = &service.healthcheck {
+            let healthcheck = match healthcheck {
+                TemplateHealthcheck::Http(http) => {
+                    TemplateHealthcheck::Http(TemplateHttpHealthcheck {
+                        port: http
+                            .port
+                            .or_else(|| service.public.as_ref().and_then(|public| public.port)),
+                        ..http.clone()
+                    })
+                }
+                TemplateHealthcheck::Command(_) => healthcheck.clone(),
+            };
             settings.insert(
                 "healthcheck".to_owned(),
                 serde_json::to_value(healthcheck)
@@ -1184,9 +1255,17 @@ pub(crate) fn plan_named(
                             });
                         } else {
                             if *required {
-                                let awaiting =
-                                    SecretInput::AwaitInput(format!("{install}:{input_key}"))
-                                        .to_value();
+                                let rules = spec
+                                    .inputs
+                                    .iter()
+                                    .find(|input| input.key == *input_key)
+                                    .map(|input| input.rules.clone())
+                                    .unwrap_or_default();
+                                let awaiting = SecretInput::AwaitInput(
+                                    format!("{install}:{input_key}"),
+                                    rules,
+                                )
+                                .to_value();
                                 env_map.insert(
                                     env_key.clone(),
                                     if *exported {
@@ -1310,6 +1389,7 @@ fn validate(spec: &TemplateSpec, naming: Naming) -> Result<(), RpcError> {
                 json!({ "input": input.key }),
             ));
         }
+        validate_input_rules(input)?;
     }
 
     let mut service_keys = BTreeSet::new();
@@ -1458,6 +1538,34 @@ fn validate_group(
     Ok(())
 }
 
+fn validate_input_rules(input: &TemplateInput) -> Result<(), RpcError> {
+    if input.rules.is_empty() {
+        return Ok(());
+    }
+    let key = &input.key;
+    let invalid = |message: String| Err(error::invalid(message, json!({ "input": key })));
+    if !matches!(
+        input.kind,
+        TemplateInputKind::String | TemplateInputKind::Secret
+    ) {
+        return invalid(format!(
+            "Input {key}: minLength, maxLength, pattern and format apply only to string and secret inputs"
+        ));
+    }
+    if let Err(why) = input.rules.can_hold() {
+        return invalid(format!("Input {key}: {why}"));
+    }
+    if let Some(default) = &input.default {
+        validate_input_value(input, default).map_err(|err| {
+            error::invalid(
+                format!("Input {key}'s default breaks its rules: {}", err.message),
+                err.details,
+            )
+        })?;
+    }
+    Ok(())
+}
+
 fn resolve_inputs(
     spec: &TemplateSpec,
     defs: &BTreeMap<&str, &TemplateInput>,
@@ -1531,6 +1639,7 @@ fn validate_input_value(def: &TemplateInput, value: &Value) -> Result<String, Rp
                     json!({ "input": def.key }),
                 ));
             }
+            def.check_text(text)?;
             Ok(text.to_owned())
         }
         TemplateInputKind::Number => {
@@ -2140,7 +2249,9 @@ fn resolve_config_file_content(
     ctx: &ResolveContext<'_>,
     tainted_secrets: &BTreeSet<(String, String)>,
 ) -> Result<String, RpcError> {
-    if (file.content.contains("secret(") || file.content.contains("keypair("))
+    if ["secret(", "keypair(", "uuid("]
+        .iter()
+        .any(|call| file.content.contains(call))
         && file.content.contains("${{")
     {
         let trimmed = file.content.trim();
@@ -2392,6 +2503,31 @@ fn validate_service_requires_and_source(
     }
     if service.cpu_limit.is_some() || service.mem_limit.is_some() {
         needs("limits", "sets a CPU or memory limit")?;
+    }
+    if service.env.values().any(|entry| {
+        matches!(
+            Generator::parse(entry.value.trim()),
+            Ok(Some(Generator::Uuid(_)))
+        )
+    }) {
+        needs("uuid", "generates a UUID")?;
+    }
+    let (health_port, health_timeout) = match &service.healthcheck {
+        Some(TemplateHealthcheck::Http(http)) => (http.port, http.timeout_seconds),
+        Some(TemplateHealthcheck::Command(command)) => (None, command.timeout_seconds),
+        None => (None, None),
+    };
+    if health_port.is_some() {
+        needs(
+            "healthcheck_port",
+            "probes its health check on its own port",
+        )?;
+    }
+    if health_timeout.is_some_and(|seconds| seconds > SHORT_HEALTHCHECK_MAX) {
+        needs(
+            "long_healthcheck",
+            &format!("waits more than {SHORT_HEALTHCHECK_MAX} seconds for its health check"),
+        )?;
     }
     match &service.source {
         TemplateSource::Image { image } => {

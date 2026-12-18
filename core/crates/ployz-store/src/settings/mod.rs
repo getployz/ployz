@@ -218,7 +218,7 @@ impl ServiceSetting {
             Self::Healthcheck => Spec {
                 name: "healthcheck",
                 label: "Healthcheck",
-                description: "A check a new replica must pass before it takes traffic: an HTTP path on the port the domains send traffic to (PORT with no domains, or when they differ) or a command, and how many seconds it may take (default 300). Text sets the path. Unset turns it off, along with the image's own check.",
+                description: "A check a new replica must pass before it takes traffic: an HTTP path on its port (default: the domains' port, else PORT) or a command, and how many seconds it may take (default 300). Text sets the path. Unset turns it off, along with the image's own check.",
                 field: "healthcheck",
                 access: Some(access!(healthcheck)),
                 core: Some(Setting::Healthcheck),
@@ -234,30 +234,33 @@ impl ServiceSetting {
                         "maxLength": HEALTHCHECK_PATH_MAX,
                     });
                     let command = command();
+                    let port = json!({ "type": "integer", "minimum": 1, "maximum": 65535 });
                     let timeout = json!({
                         "type": "integer",
                         "minimum": 1,
                         "maximum": HEALTHCHECK_TIMEOUT_MAX,
                         "default": HEALTHCHECK_TIMEOUT_DEFAULT,
                     });
-                    // Each alternative names its own fields, so a path and a command together match neither.
-                    let only = |field: &str| {
-                        json!({
-                            "properties": { field: {}, "timeoutSeconds": {} },
-                            "required": [field],
-                            "additionalProperties": false,
-                        })
-                    };
+                    let path_check = json!({
+                        "properties": { "path": {}, "port": {}, "timeoutSeconds": {} },
+                        "required": ["path"],
+                        "additionalProperties": false,
+                    });
+                    let command_check = json!({
+                        "properties": { "command": {}, "timeoutSeconds": {} },
+                        "required": ["command"],
+                        "additionalProperties": false,
+                    });
                     json!({
                         "type": "object",
-                        "properties": { "path": path, "command": command, "timeoutSeconds": timeout },
-                        "anyOf": [only("path"), only("command")],
+                        "properties": { "path": path, "port": port, "command": command, "timeoutSeconds": timeout },
+                        "anyOf": [path_check, command_check],
                         "additionalProperties": false,
                     })
                 },
                 examples: || {
                     json!([
-                        { "path": "/health", "timeoutSeconds": 30 },
+                        { "path": "/health", "port": 9000, "timeoutSeconds": 30 },
                         { "command": "pg_isready -h 127.0.0.1", "timeoutSeconds": 60 },
                     ])
                 },
@@ -864,10 +867,15 @@ impl ServiceSetting {
                 _ => Value::Null,
             },
             Self::Healthcheck => match value.get("type").and_then(Value::as_str) {
-                Some("http") => json!({
-                    "path": value.get("path"),
-                    "timeoutSeconds": value.get("timeoutSeconds"),
-                }),
+                Some("http") => {
+                    let mut shown = serde_json::Map::new();
+                    shown.insert("path".into(), json!(value.get("path")));
+                    if let Some(port) = value.get("port") {
+                        shown.insert("port".into(), port.clone());
+                    }
+                    shown.insert("timeoutSeconds".into(), json!(value.get("timeoutSeconds")));
+                    Value::Object(shown)
+                }
                 Some("command") => json!({
                     "command": value.get("command"),
                     "timeoutSeconds": value.get("timeoutSeconds"),
@@ -998,37 +1006,51 @@ impl ServiceSetting {
     }
 
     fn healthcheck(self, value: Value, current: &ServiceHealthcheck) -> Result<Value, RpcError> {
-        const EXPECTED: &str =
-            "expected a path, {\"path\", \"timeoutSeconds\"} or {\"command\", \"timeoutSeconds\"}";
-        let timeout = match current {
+        const EXPECTED: &str = "expected a path, {\"path\", \"port\", \"timeoutSeconds\"} or {\"command\", \"timeoutSeconds\"}";
+        let (timeout, current_port) = match current {
             ServiceHealthcheck::Http {
+                port,
+                timeout_seconds,
+                ..
+            } => (*timeout_seconds, *port),
+            ServiceHealthcheck::Command {
                 timeout_seconds, ..
-            }
-            | ServiceHealthcheck::Command {
-                timeout_seconds, ..
-            } => *timeout_seconds,
-            ServiceHealthcheck::None => HEALTHCHECK_TIMEOUT_DEFAULT,
+            } => (*timeout_seconds, None),
+            ServiceHealthcheck::None => (HEALTHCHECK_TIMEOUT_DEFAULT, None),
         };
         let healthcheck = match value {
             Value::String(path) => ServiceHealthcheck::Http {
                 path,
+                port: current_port,
                 timeout_seconds: timeout,
             },
             Value::Object(mut fields)
-                if fields
-                    .keys()
-                    .all(|key| matches!(key.as_str(), "path" | "command" | "timeoutSeconds")) =>
+                if fields.keys().all(|key| {
+                    matches!(key.as_str(), "path" | "port" | "command" | "timeoutSeconds")
+                }) =>
             {
                 let timeout_seconds = match fields.remove("timeoutSeconds") {
                     None => timeout,
                     Some(given) => serde_json::from_value(self.coerce_number(given))
                         .map_err(|_| self.invalid("timeoutSeconds: expected whole seconds"))?,
                 };
+                let port = fields
+                    .remove("port")
+                    .filter(|port| !port.is_null())
+                    .map(|port| {
+                        serde_json::from_value::<u16>(self.coerce_number(port))
+                            .map_err(|_| self.invalid("port: expected a port from 1–65535"))
+                    })
+                    .transpose()?;
                 match (fields.remove("path"), fields.remove("command")) {
                     (Some(Value::String(path)), None) => ServiceHealthcheck::Http {
                         path,
+                        port,
                         timeout_seconds,
                     },
+                    (None, Some(_)) if port.is_some() => {
+                        return Err(self.invalid("port: only an HTTP path check takes a port"));
+                    }
                     (None, Some(command @ (Value::String(_) | Value::Array(_)))) => {
                         ServiceHealthcheck::Command {
                             command: serde_json::from_value(command)

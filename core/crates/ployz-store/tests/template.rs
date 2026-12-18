@@ -3,16 +3,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ployz_core::config::{BuildMethod, ServiceGitAccess, ValuePart, parse_variable_template};
+use ployz_core::config::{
+    BuildMethod, InputFormat, InputRules, ServiceGitAccess, ValuePart, parse_variable_template,
+};
 use ployz_core::{Keypair, RpcErrorCode, SealedIdentity, ServiceName, seal_value};
 use ployz_store::testing::{backend, catalog};
 use ployz_store::{
     Actor, AuthorizedRepository, BatchCommand, Change, ClusterDomain, ClusterDomainStatus,
     ConfigStore, CreateEnvironment, CreateProject, DiffQuery, DomainEvidence, EnvironmentId,
     EnvironmentName, EnvironmentQuery, EnvironmentRef, Hostname, OrganizationId, ProjectId,
-    ProjectName, SealingRecipient, SettingPath, TemplateBuild, TemplateConfig, TemplateConfigFile,
-    TemplateDomain, TemplateDomainChoice, TemplateEnvEntry, TemplateGroup, TemplateInput,
-    TemplateInputKind, TemplateMount, TemplatePlanQuery, TemplateSecretKind, TemplateService,
+    ProjectName, SealingRecipient, SettingPath, TemplateBuild, TemplateCommandHealthcheck,
+    TemplateConfig, TemplateConfigFile, TemplateDomain, TemplateDomainChoice, TemplateEnvEntry,
+    TemplateGroup, TemplateHealthcheck, TemplateHttpHealthcheck, TemplateInput, TemplateInputKind,
+    TemplateMount, TemplatePlanQuery, TemplatePublic, TemplateSecretKind, TemplateService,
     TemplateSource, TemplateSpec, TemplateVolume, Trusted, template_catalog,
     validate_template_spec,
 };
@@ -67,6 +70,7 @@ fn base_spec(services: Vec<TemplateService>) -> TemplateSpec {
         app_version: None,
         name: "Custom".to_owned(),
         description: "Test template".to_owned(),
+        kind: Default::default(),
         category: "test".to_owned(),
         icon: "box".to_owned(),
         inputs: Vec::new(),
@@ -124,7 +128,7 @@ fn every_catalog_template_plans_commits_and_lowers_cleanly() {
 }
 
 #[test]
-fn the_catalog_check_installs_a_template_that_references_a_keypair_s_public_key() {
+fn the_catalog_check_installs_a_template_with_a_keypair_s_public_key_and_required_inputs() {
     let dir = tempfile::tempdir().unwrap();
     let entry = json!({
         "id": "relay",
@@ -151,9 +155,21 @@ fn the_catalog_check_installs_a_template_that_references_a_keypair_s_public_key(
         "category": "networking",
         "appVersion": "1",
         "icon": "relay",
+        "inputs": [
+            { "key": "EMAIL", "label": "Email", "kind": "string", "required": true, "format": "email" },
+            { "key": "NAME", "label": "Name", "kind": "string", "required": true, "minLength": 12, "pattern": "[a-z]+" },
+            { "key": "SHORT_EMAIL", "label": "Email", "kind": "string", "required": true, "format": "email", "maxLength": 12 },
+            { "key": "MID_EMAIL", "label": "Email", "kind": "string", "required": true, "format": "email", "minLength": 8, "maxLength": 16 },
+            { "key": "CODE", "label": "Code", "kind": "string", "required": true, "pattern": "[0-9]{6}" },
+            { "key": "PORT", "label": "Port", "kind": "number", "required": true, "min": 1024 },
+            { "key": "MODE", "label": "Mode", "kind": "select", "required": true, "options": ["a", "b"] },
+            { "key": "PASSWORD", "label": "Password", "kind": "secret", "required": true, "minLength": 16 },
+        ],
         "services": [
             service("relay", json!({
                 "RELAY_SECRET_KEY": { "value": r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}"# },
+                "ADMIN": { "value": "${{ inputs.EMAIL }} ${{ inputs.SHORT_EMAIL }} ${{ inputs.MID_EMAIL }} ${{ inputs.CODE }} ${{ inputs.NAME }} ${{ inputs.PORT }} ${{ inputs.MODE }}" },
+                "PASSWORD": { "value": "${{ inputs.PASSWORD }}" },
             })),
             service("web", json!({
                 "TRUSTED_RELAY": { "value": "${{ relay.RELAY_PUBLIC_KEY }}" },
@@ -168,9 +184,17 @@ fn the_catalog_check_installs_a_template_that_references_a_keypair_s_public_key(
     std::fs::create_dir_all(dir.path().join("templates/relay")).unwrap();
     std::fs::write(dir.path().join("templates/relay/1.json"), spec.to_string()).unwrap();
 
+    let checked = catalog::check(dir.path());
+    let [(id, Ok(missing))] = checked.as_slice() else {
+        panic!("{checked:?}");
+    };
+    assert_eq!(id, "relay");
     assert_eq!(
-        catalog::check(dir.path()),
-        vec![("relay".to_owned(), Ok(Vec::new()))]
+        missing
+            .iter()
+            .map(|secret| secret.input_key.as_str())
+            .collect::<Vec<_>>(),
+        ["PASSWORD"]
     );
 }
 
@@ -197,6 +221,15 @@ fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_req
     });
     web.cpu_limit = Some(0.5);
     web.mem_limit = Some(1.0);
+    web.public = Some(TemplatePublic {
+        port: Some(3000),
+        login: None,
+    });
+    web.healthcheck = Some(TemplateHealthcheck::Http(TemplateHttpHealthcheck {
+        path: "/up".to_owned(),
+        port: None,
+        timeout_seconds: None,
+    }));
     web.domains = vec![TemplateDomain {
         hostname: Hostname::parse("shop.acme.com").unwrap(),
         port: Some(3000),
@@ -263,6 +296,10 @@ fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_req
         ("dockerfilePath", json!("docker/web.Dockerfile")),
         ("cpuLimit", json!(0.5)),
         ("memLimit", json!(1.0)),
+        (
+            "healthcheck",
+            json!({"path": "/up", "port": 3000, "timeoutSeconds": 300}),
+        ),
     ] {
         assert_eq!(values.get(setting), Some(&value), "{setting} in {values}");
     }
@@ -277,6 +314,54 @@ fn a_repository_service_installs_with_its_build_limits_and_domains_only_when_req
         "{}",
         err.message
     );
+}
+
+#[test]
+fn a_uuid_a_health_port_or_a_long_health_timeout_must_be_required() {
+    let http = |port, timeout_seconds| {
+        Some(TemplateHealthcheck::Http(TemplateHttpHealthcheck {
+            path: "/up".to_owned(),
+            port,
+            timeout_seconds,
+        }))
+    };
+    let uuid = image_service(
+        "relay",
+        BTreeMap::from([("RELAY_ID".to_owned(), env_val("${{ uuid() }}"))]),
+    );
+    let mut port = image_service("web", BTreeMap::new());
+    port.healthcheck = http(Some(9000), None);
+    let mut long = image_service("web", BTreeMap::new());
+    long.healthcheck = http(None, Some(301));
+    let mut long_command = image_service("web", BTreeMap::new());
+    long_command.healthcheck = Some(TemplateHealthcheck::Command(TemplateCommandHealthcheck {
+        command: serde_json::from_value(json!("true")).unwrap(),
+        timeout_seconds: Some(3600),
+    }));
+    let mut short = image_service("web", BTreeMap::new());
+    short.healthcheck = http(None, Some(300));
+
+    for (service, feature) in [
+        (uuid, Some("uuid")),
+        (port, Some("healthcheck_port")),
+        (long, Some("long_healthcheck")),
+        (long_command, Some("long_healthcheck")),
+        (short, None),
+    ] {
+        let mut spec = base_spec(vec![service]);
+        let Some(feature) = feature else {
+            validate_template_spec(&spec).unwrap();
+            continue;
+        };
+        let err = validate_template_spec(&spec).unwrap_err();
+        assert!(
+            err.message.contains(&format!("\"{feature}\" in requires")),
+            "{}",
+            err.message
+        );
+        spec.requires = vec![feature.to_owned()];
+        validate_template_spec(&spec).unwrap();
+    }
 }
 
 #[test]
@@ -450,6 +535,10 @@ fn a_secret_input_two_services_read_awaits_one_answer_per_install() {
         min: None,
         max: None,
         options: Vec::new(),
+        rules: InputRules {
+            min_length: Some(12),
+            ..InputRules::default()
+        },
     });
     let awaiting = |spec| {
         let plan = store.read(&who, &TemplatePlanQuery::of(spec)).unwrap();
@@ -462,6 +551,14 @@ fn a_secret_input_two_services_read_awaits_one_answer_per_install() {
             })
             .collect::<Vec<_>>()
     };
+    let plan = store
+        .read(&who, &TemplatePlanQuery::of(spec.clone()))
+        .unwrap();
+    assert!(
+        serde_json::to_string(&plan.batch)
+            .unwrap()
+            .contains(r#""rules":{"minLength":12}"#)
+    );
     let first = awaiting(spec.clone());
     let [app, worker] = first.as_slice() else {
         panic!("{first:?}");
@@ -487,6 +584,7 @@ fn refuses_plaintext_secret_in_plan_query_and_supports_client_slots() {
         min: None,
         max: None,
         options: Vec::new(),
+        rules: InputRules::default(),
     });
 
     // 1. Plaintext in `inputs` is refused.
@@ -854,6 +952,7 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
         app_version: None,
         name: "Split Test".to_owned(),
         description: "Tests split-token escaping".to_owned(),
+        kind: Default::default(),
         category: "test".to_owned(),
         icon: "box".to_owned(),
         inputs: vec![
@@ -867,6 +966,7 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
                 min: None,
                 max: None,
                 options: Vec::new(),
+                rules: InputRules::default(),
             },
             TemplateInput {
                 key: "B".to_owned(),
@@ -878,6 +978,7 @@ fn sole_input_and_split_token_injection_escape_as_literals() {
                 min: None,
                 max: None,
                 options: Vec::new(),
+                rules: InputRules::default(),
             },
         ],
         services: vec![TemplateService {
@@ -997,6 +1098,7 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
         app_version: None,
         name: "Bad".to_owned(),
         description: "Reserved service key".to_owned(),
+        kind: Default::default(),
         category: "test".to_owned(),
         icon: "box".to_owned(),
         inputs: Vec::new(),
@@ -1039,6 +1141,7 @@ fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_me
         app_version: None,
         name: "Ambiguous".to_owned(),
         description: "Ambiguous group member".to_owned(),
+        kind: Default::default(),
         category: "test".to_owned(),
         icon: "box".to_owned(),
         inputs: Vec::new(),
@@ -1199,6 +1302,7 @@ fn image_input_spec(image: &str, inputs: Vec<TemplateInput>) -> TemplateSpec {
         app_version: None,
         name: "PostgreSQL".to_owned(),
         description: "Versioned Postgres".to_owned(),
+        kind: Default::default(),
         category: "database".to_owned(),
         icon: "postgres".to_owned(),
         inputs,
@@ -1246,6 +1350,7 @@ fn select_input_interpolates_service_image_and_rejects_unapproved_option() {
             min: None,
             max: None,
             options: vec!["18".to_owned(), "17".to_owned()],
+            rules: InputRules::default(),
         }],
     );
 
@@ -1302,6 +1407,129 @@ fn select_input_interpolates_service_image_and_rejects_unapproved_option() {
 }
 
 #[test]
+fn input_rules_refuse_a_value_that_breaks_them_and_a_spec_whose_rules_cannot_hold() {
+    let (store, who) = shop();
+    let rules = |input: TemplateInput| {
+        let mut env = BTreeMap::new();
+        env.insert(
+            "VALUE".to_owned(),
+            env_val(&format!("${{{{ inputs.{} }}}}", input.key)),
+        );
+        let mut spec = base_spec(vec![image_service("app", env)]);
+        spec.inputs.push(input);
+        spec
+    };
+    let input = |kind, rule: fn(&mut TemplateInput)| {
+        let mut input = TemplateInput {
+            key: "ADMIN".to_owned(),
+            label: "Admin".to_owned(),
+            hint: None,
+            kind,
+            required: true,
+            default: None,
+            min: None,
+            max: None,
+            options: Vec::new(),
+            rules: InputRules::default(),
+        };
+        rule(&mut input);
+        input
+    };
+    let plan = |spec: TemplateSpec, value: &str| {
+        store.read(
+            &who,
+            &TemplatePlanQuery {
+                inputs: BTreeMap::from([("ADMIN".to_owned(), json!(value))]),
+                ..TemplatePlanQuery::of(spec)
+            },
+        )
+    };
+
+    let password = rules(input(TemplateInputKind::String, |i| {
+        i.rules.min_length = Some(8);
+        i.rules.max_length = Some(12);
+    }));
+    let email = rules(input(TemplateInputKind::String, |i| {
+        i.rules.format = Some(InputFormat::Email);
+    }));
+    let slug = rules(input(TemplateInputKind::String, |i| {
+        i.rules.pattern = Some("[a-z]+".to_owned());
+    }));
+    for (spec, value, refused) in [
+        (&password, "short", Some("at least 8 characters")),
+        (
+            &password,
+            "much-too-long-value",
+            Some("at most 12 characters"),
+        ),
+        (&password, "just-right", None),
+        (&email, "admin", Some("email address")),
+        (&email, "admin@localhost", Some("email address")),
+        (&email, "a b@example.com", Some("email address")),
+        (&email, "admin@example.com", None),
+        (&slug, "abc1", Some("must match [a-z]+")),
+        (&slug, "1abc", Some("must match [a-z]+")),
+        (&slug, "abc", None),
+    ] {
+        let result = plan(spec.clone(), value);
+        match refused {
+            Some(why) => {
+                let err = result.expect_err(value);
+                assert_eq!(err.code, RpcErrorCode::InvalidArgument, "{value}");
+                assert!(err.message.contains(why), "{value}: {}", err.message);
+                assert!(!err.message.contains(value), "{}", err.message);
+            }
+            None => assert!(result.is_ok(), "{value}: {result:?}"),
+        }
+    }
+
+    for (spec, why) in [
+        (
+            rules(input(TemplateInputKind::Number, |i| {
+                i.rules.min_length = Some(1)
+            })),
+            "apply only to string and secret inputs",
+        ),
+        (
+            rules(input(TemplateInputKind::Secret, |i| {
+                i.rules.min_length = Some(9);
+                i.rules.max_length = Some(8);
+            })),
+            "minLength 9 is more than maxLength 8",
+        ),
+        (
+            rules(input(TemplateInputKind::String, |i| {
+                i.rules.pattern = Some("(".to_owned());
+            })),
+            "pattern doesn't compile",
+        ),
+        (
+            rules(input(TemplateInputKind::String, |i| {
+                i.rules.pattern = Some("a)|(?:b".to_owned());
+            })),
+            "pattern doesn't compile",
+        ),
+        (
+            rules(input(TemplateInputKind::String, |i| {
+                i.rules.min_length = Some(3);
+                i.default = Some(json!(42));
+            })),
+            "default breaks its rules",
+        ),
+        (
+            rules(input(TemplateInputKind::String, |i| {
+                i.rules.format = Some(InputFormat::Email);
+                i.default = Some(json!("nobody"));
+            })),
+            "default breaks its rules",
+        ),
+    ] {
+        let err = validate_template_spec(&spec).expect_err(why);
+        assert!(err.message.contains(why), "{why}: {}", err.message);
+    }
+}
+
+#[test]
 fn service_image_interpolation_refuses_unsafe_inputs_and_refs() {
     let cases = [
         (
@@ -1318,6 +1546,7 @@ fn service_image_interpolation_refuses_unsafe_inputs_and_refs() {
                     min: None,
                     max: None,
                     options: Vec::new(),
+                    rules: InputRules::default(),
                 }],
             ),
             "select",
@@ -1336,6 +1565,7 @@ fn service_image_interpolation_refuses_unsafe_inputs_and_refs() {
                     min: None,
                     max: None,
                     options: vec!["18".to_owned(), "17".to_owned()],
+                    rules: InputRules::default(),
                 }],
             ),
             "default",
@@ -1369,6 +1599,7 @@ fn service_image_interpolation_refuses_unsafe_inputs_and_refs() {
                     min: None,
                     max: None,
                     options: vec!["18".to_owned(), "17 alpine".to_owned()],
+                    rules: InputRules::default(),
                 }],
             ),
             "whitespace",

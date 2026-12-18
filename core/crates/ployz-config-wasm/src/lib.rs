@@ -101,9 +101,10 @@ fn answer(input: serde_json::Value) -> Result<serde_json::Value, ConfigError> {
             Ok(Some(Generator::Keypair(keypair))) => {
                 Ok(serde_json::json!({ "public": keypair.public_variable() }))
             }
+            Ok(Some(Generator::Uuid(_))) => Ok(serde_json::json!({ "uuid": "v4" })),
             Ok(None) => Err(refused(
                 "generated",
-                "Expected a secret(…) or keypair(…) call.",
+                "Expected a secret(…), keypair(…) or uuid() call.",
             )),
             Err(error) => Err(refused("generated", &error.to_string())),
         },
@@ -112,7 +113,7 @@ fn answer(input: serde_json::Value) -> Result<serde_json::Value, ConfigError> {
                 let (secret, public) = keypair.made_from(&seed);
                 Ok(serde_json::json!({ "secret": secret.as_str(), "public": public }))
             }
-            Ok(Some(Generator::Characters(_)) | None) => {
+            Ok(Some(Generator::Characters(_) | Generator::Uuid(_)) | None) => {
                 Err(refused("generated", "Expected a keypair(…) call."))
             }
             Err(error) => Err(refused("generated", &error.to_string())),

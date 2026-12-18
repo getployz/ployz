@@ -1,9 +1,12 @@
 //! The template catalog fixture at `templates/fixture`: a copy of what getployz/templates publishes,
 //! so tests never reach the network.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use ployz_core::config::InputFormat;
 use ployz_core::{SealedIdentity, SealingPublicKey, seal_value};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::backend;
@@ -11,8 +14,8 @@ use crate::{
     Actor, Batch, ClusterDomain, ClusterDomainStatus, ConfigStore, CreateProject, DiffQuery,
     DomainEvidence, EnvironmentId, EnvironmentRef, Hostname, MissingTemplateSecret, OrganizationId,
     ProjectId, ProjectName, SealingRecipient, SealingTargetsQuery, SealingTargetsView,
-    TemplateIndex, TemplateIndexEntry, TemplatePlanQuery, TemplateSpec, TemplateVariant, Trusted,
-    template_catalog,
+    TemplateIndex, TemplateIndexEntry, TemplateInput, TemplateInputKind, TemplatePlanQuery,
+    TemplateSpec, TemplateVariant, Trusted, template_catalog,
 };
 
 /// The fixture's directory, which holds `index.json`.
@@ -142,8 +145,15 @@ fn install(
         }),
         ..Trusted::default()
     };
+    let inputs = filled_inputs(&spec)?;
     let mut planned = store
-        .read(&who, &TemplatePlanQuery::of(spec))
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                inputs,
+                ..TemplatePlanQuery::of(spec)
+            },
+        )
         .map_err(|err| err.message)?;
     seal_generated(&store, &who, &mut planned.batch)?;
     store
@@ -162,6 +172,61 @@ fn install(
         Ok(planned.missing_secrets)
     } else {
         Err(format!("it has broken references: {:?}", diff.broken))
+    }
+}
+
+fn filled_inputs(spec: &TemplateSpec) -> Result<BTreeMap<String, Value>, String> {
+    spec.inputs
+        .iter()
+        .filter(|input| {
+            input.required && input.default.is_none() && input.kind != TemplateInputKind::Secret
+        })
+        .map(|input| Ok((input.key.clone(), filled(input)?)))
+        .collect()
+}
+
+fn filled(input: &TemplateInput) -> Result<Value, String> {
+    match input.kind {
+        TemplateInputKind::Number => Ok(json!(input.min.or(input.max).unwrap_or(0.0))),
+        TemplateInputKind::Boolean => Ok(Value::Bool(false)),
+        TemplateInputKind::Select => input
+            .options
+            .first()
+            .map(|option| Value::String(option.clone()))
+            .ok_or_else(|| format!("select input {} has no options", input.key)),
+        TemplateInputKind::String | TemplateInputKind::Secret => {
+            let shortest = input.rules.min_length.map_or(1, |min| min.max(1) as usize);
+            let longest = input
+                .rules
+                .max_length
+                .map_or(usize::MAX, |max| max as usize)
+                .min(shortest + 64);
+            let emails = (input.rules.format == Some(InputFormat::Email))
+                .then(|| {
+                    std::iter::once("admin@example.com".to_owned()).chain(
+                        (shortest.max(6)..=longest)
+                            .map(|length| format!("{}@b.co", "a".repeat(length - 5))),
+                    )
+                })
+                .into_iter()
+                .flatten();
+            let stems = ["ployz", "Ployz1", "0123456789"]
+                .into_iter()
+                .flat_map(|stem| {
+                    (shortest..=longest)
+                        .map(move |length| stem.chars().cycle().take(length).collect())
+                });
+            emails
+                .chain(stems)
+                .find(|text| input.check_text(text).is_ok())
+                .map(Value::String)
+                .ok_or_else(|| {
+                    format!(
+                        "install-check can't make a value for required input {}; give it a default",
+                        input.key
+                    )
+                })
+        }
     }
 }
 

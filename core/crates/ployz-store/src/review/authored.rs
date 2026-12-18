@@ -2301,9 +2301,7 @@ fn keep_sealed(
                         | VariableValue::Pending { generator } => VariableValue::Pending {
                             generator: generator.clone(),
                         },
-                        VariableValue::AwaitsInput { input } => VariableValue::AwaitsInput {
-                            input: input.clone(),
-                        },
+                        awaiting @ VariableValue::AwaitsInput { .. } => awaiting.clone(),
                         VariableValue::Plain { .. }
                         | VariableValue::Generated { .. }
                         | VariableValue::Arriving { .. }
@@ -2891,6 +2889,7 @@ mod tests {
         };
         let http = ServiceHealthcheck::Http {
             path: "/up".to_owned(),
+            port: None,
             timeout_seconds: 5,
         };
         let hostname = ServiceManagedHostname {

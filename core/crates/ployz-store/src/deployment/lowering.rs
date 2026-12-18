@@ -1120,7 +1120,9 @@ fn refuse_pending(
         for variable in &service.variables {
             let made = match &variable.value {
                 ployz_core::config::VariableValue::Pending { generator } => Ok(generator),
-                ployz_core::config::VariableValue::AwaitsInput { input } => Err(input),
+                ployz_core::config::VariableValue::AwaitsInput { input, rules } => {
+                    Err((input, rules))
+                }
                 ployz_core::config::VariableValue::Plain { .. }
                 | ployz_core::config::VariableValue::Generated { .. }
                 | ployz_core::config::VariableValue::Arriving { .. }
@@ -1205,12 +1207,20 @@ fn refuse_pending(
                 "key": variable.key,
                 "generated": generator.to_string(),
             }),
-            Err(input) => json!({
-                "service": service.slug,
-                "id": service.id,
-                "key": variable.key,
-                "input": input,
-            }),
+            Err((input, rules)) => {
+                let mut item = json!({
+                    "service": service.slug,
+                    "id": service.id,
+                    "key": variable.key,
+                    "input": input,
+                });
+                if !rules.is_empty()
+                    && let Some(fields) = item.as_object_mut()
+                {
+                    fields.insert("rules".to_owned(), json!(rules));
+                }
+                item
+            }
         })
         .collect();
     let message = if typed {

@@ -43,6 +43,8 @@ assert.deepEqual(api.parseGenerator('${{ secret(8, "a-c!") }}'), { length: 8, al
 assert.deepEqual(api.parseGenerator('${{ secret() }}').length, 32);
 assert.throws(() => api.parseGenerator('${{ secret(4) }}'), /length/);
 assert.deepEqual(api.parseGenerator('${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}'), { public: 'RELAY_PUBLIC_KEY' });
+assert.deepEqual(api.parseGenerator('${{ uuid() }}'), { uuid: 'v4' });
+assert.throws(() => api.parseGenerator('${{ uuid(4) }}'), /uuid\(\)/);
 const seed = new Uint8Array(32).fill(7);
 assert.deepEqual(api.makeKeypair('${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}', seed), {
   secret: Buffer.from(seed).toString('base64url'),

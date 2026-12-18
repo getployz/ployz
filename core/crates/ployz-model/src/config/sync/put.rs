@@ -49,10 +49,8 @@ pub(super) fn pend(env: &mut Intent, from: &Intent, row: &RowId) {
             .and_then(|service| service.variables.iter_mut().find(|v| v.key == *key))
         && variable.value == VariableValue::NotSet
     {
-        if let VariableValue::AwaitsInput { input } = &source.value {
-            variable.value = VariableValue::AwaitsInput {
-                input: input.clone(),
-            };
+        if let VariableValue::AwaitsInput { .. } = &source.value {
+            variable.value = source.value.clone();
         } else if let Some(generator) = source.generator() {
             variable.value = VariableValue::Pending {
                 generator: generator.clone(),

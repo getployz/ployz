@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use clap::{ArgAction, ArgMatches, Command};
+use ployz_core::config::{InputFormat, InputRules};
 use ployz_core::{Hint, RpcErrorCode};
 use ployz_store::{
     AddDomain, Hostname, TemplateDomainChoice, TemplateIndex, TemplateInput, TemplateInputKind,
@@ -24,7 +25,11 @@ pub(super) fn group(command: Command) -> Command {
 }
 
 pub(super) fn list_command(command: Command) -> Command {
-    command.about("List application templates")
+    command.about("List application templates").arg(
+        value("kind", None)
+            .value_parser(["template", "database"])
+            .help("List only templates or only databases"),
+    )
 }
 
 pub(super) fn show_command(command: Command) -> Command {
@@ -79,11 +84,23 @@ pub(super) fn install_command(command: Command) -> Command {
         )
 }
 
-pub(super) fn list(_root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    let kind = leaf_matches(root).get_one::<String>("kind");
     let catalog = Catalog::from_env()?;
-    let view: TemplateIndex = super::runtime()?.block_on(catalog.index())?;
+    let mut view: TemplateIndex = super::runtime()?.block_on(catalog.index())?;
+    if let Some(kind) = kind {
+        view.templates
+            .retain(|entry| entry.kind.as_str() == kind.as_str());
+    }
     let mut table = Table::new(
-        ["TEMPLATE", "CATEGORY", "VERSION", "VARIANTS", "DESCRIPTION"],
+        [
+            "TEMPLATE",
+            "KIND",
+            "CATEGORY",
+            "VERSION",
+            "VARIANTS",
+            "DESCRIPTION",
+        ],
         "No templates available.",
     );
     for entry in &view.templates {
@@ -95,6 +112,7 @@ pub(super) fn list(_root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
             .join(", ");
         table.row([
             Cell::from(entry.id.to_string()),
+            Cell::from(entry.kind.as_str()),
             Cell::from(entry.category.clone()),
             Cell::from(entry.app_version.clone().unwrap_or_default()),
             Cell::from(variants),
@@ -153,7 +171,11 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         .iter()
         .map(|i| {
             let req = if i.required { "required" } else { "optional" };
-            format!("{} ({:?}, {req})", i.key, i.kind)
+            let rules = input_rules(&i.rules)
+                .into_iter()
+                .map(|rule| format!(", {rule}"))
+                .collect::<String>();
+            format!("{} ({:?}, {req}{rules})", i.key, i.kind)
         })
         .collect::<Vec<_>>()
         .join(", ");
@@ -161,6 +183,7 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     let mut fields = Fields::new()
         .field("Template", spec.id.as_deref().unwrap_or(&spec.name))
         .field("Name", &spec.name)
+        .field("Kind", spec.kind.as_str())
         .field("Category", &spec.category);
     if let Some(variant) = &spec.variant {
         fields = fields.field("Variant", variant.as_str());
@@ -254,6 +277,8 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
             | InputError::NotText { .. }) => other.into(),
         })?;
         trim_trailing_newline(&mut text);
+        def.check_text(&text)
+            .map_err(|err| Error::usage(err.message))?;
         user_secrets.insert(key.to_owned(), text);
     }
 
@@ -285,8 +310,14 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
             && def.required
             && !user_secrets.contains_key(&def.key)
         {
+            let rules = input_rules(&def.rules);
+            let question = if rules.is_empty() {
+                format!("Secret value for {}", def.key)
+            } else {
+                format!("Secret value for {} ({})", def.key, rules.join(", "))
+            };
             let value = ui::secret(
-                &format!("Secret value for {}", def.key),
+                &question,
                 |why| {
                     Error::secret_required(format!(
                         "{}: Ployz can't ask for the secret, as {why}. Pass --secret-file {}=PATH.",
@@ -295,6 +326,8 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
                 },
                 "Cancelled. Nothing was staged.",
             )?;
+            def.check_text(&value)
+                .map_err(|err| Error::usage(err.message))?;
             user_secrets.insert(def.key.clone(), value);
         }
     }
@@ -569,6 +602,23 @@ fn parse_input_value(def: &TemplateInput, raw: &str) -> Result<Value, Error> {
             def.key
         ))),
     }
+}
+
+fn input_rules(rules: &InputRules) -> Vec<String> {
+    let mut shown = Vec::new();
+    match (rules.min_length, rules.max_length) {
+        (Some(min), Some(max)) => shown.push(format!("{min}-{max} characters")),
+        (Some(min), None) => shown.push(format!("at least {min} characters")),
+        (None, Some(max)) => shown.push(format!("at most {max} characters")),
+        (None, None) => {}
+    }
+    if rules.format == Some(InputFormat::Email) {
+        shown.push("an email address".to_owned());
+    }
+    if let Some(pattern) = &rules.pattern {
+        shown.push(format!("matching {pattern}"));
+    }
+    shown
 }
 
 fn trim_trailing_newline(text: &mut String) {

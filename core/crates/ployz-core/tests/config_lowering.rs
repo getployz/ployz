@@ -67,8 +67,8 @@ fn lowering_owns_port_defaults_and_domain_overrides() {
 }
 
 #[test]
-fn http_healthcheck_probes_the_port_domains_send_traffic_to() {
-    let healthcheck_port = |targets: &[Value], env: Value| {
+fn http_healthcheck_probes_its_port_else_the_port_domains_send_traffic_to() {
+    let lower_with = |check_port: Option<u16>, targets: &[Value], env: Value| {
         let routes: Vec<Value> = targets
             .iter()
             .enumerate()
@@ -79,15 +79,31 @@ fn http_healthcheck_probes_the_port_domains_send_traffic_to() {
             .collect();
         let config = json!({"version":2,"privateDns":"web",
             "source":{"version":1,"type":"image","image":"nginx","credentials":{"type":"none"}},
-            "healthcheck":{"type":"http","path":"/","timeoutSeconds":10},"restartPolicy":"on-failure",
+            "healthcheck":{"type":"http","path":"/","port":check_port,"timeoutSeconds":10},"restartPolicy":"on-failure",
             "routes":routes
         });
         lowered(json!({
             "namespace":"production","snapshots":[{"config":config,"resolvedEnv":env}]
         }))
-        .unwrap()["target"][0]["container"]["healthcheck"]["port"]
+        .unwrap()["target"][0]["container"]
             .clone()
     };
+    let healthcheck_port = |targets: &[Value], env: Value| {
+        lower_with(None, targets, env)["healthcheck"]["port"].clone()
+    };
+    let injected_port = |check_port: Option<u16>, targets: &[Value]| {
+        lower_with(check_port, targets, json!({}))["environment"]["PORT"].clone()
+    };
+
+    assert_eq!(
+        lower_with(Some(9000), &[json!(80)], json!({"PORT":"3000"}))["healthcheck"]["port"],
+        9000
+    );
+    assert_eq!(injected_port(Some(9000), &[]), Value::Null);
+    assert_eq!(injected_port(None, &[json!(80)]), Value::Null);
+    assert_eq!(injected_port(None, &[]), json!("8080"));
+    assert_eq!(injected_port(None, &[json!(80), json!(81)]), json!("8080"));
+    assert_eq!(injected_port(Some(9000), &[Value::Null]), json!("8080"));
 
     assert_eq!(healthcheck_port(&[json!(80)], json!({})), 80);
     assert_eq!(healthcheck_port(&[json!(80)], json!({"PORT":"8080"})), 80);

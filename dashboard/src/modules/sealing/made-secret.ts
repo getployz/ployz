@@ -8,6 +8,7 @@ export type MadeSecret = { value: string; public?: string };
 export async function madeSecret(generator: string): Promise<MadeSecret> {
   const { makeKeypair, parseGenerator } = await import("@ployz/sdk/config");
   const parsed = parseGenerator(generator);
+  if ("uuid" in parsed) return { value: crypto.randomUUID() };
   if ("public" in parsed) {
     const made = makeKeypair(generator, crypto.getRandomValues(new Uint8Array(32)));
     return { value: made.secret, public: made.public };

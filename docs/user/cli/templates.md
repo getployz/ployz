@@ -13,10 +13,14 @@ your own local `TemplateSpec` JSON file.
 
 ```sh
 ployz template ls
+ployz template ls --kind database
 ployz template show n8n
 ```
 
-Both commands support `--json`. They need the catalog: when it can't be reached, they fail with
+The catalog has two kinds: databases, such as PostgreSQL, MySQL, Redis and MongoDB, that your
+other services connect to, and templates for everything else, such as n8n or Baserow. The
+dashboard's **Create** menu lists them under **Database** and **Template**, and `--kind` lists one
+of them. Both commands support `--json`. They need the catalog: when it can't be reached, they fail with
 `Can't reach the template catalog at <URL>.`
 
 To read a mirror, set `PLOYZ_TEMPLATES_URL` to its `index.json`:
@@ -65,6 +69,12 @@ environment is refused.
 - `--file PATH`: install a local `TemplateSpec` JSON file instead of a catalog ID.
   Pass `--file -` to read JSON from stdin. A field this version of Ployz doesn't read is refused,
   so a misspelled field never installs silently.
+
+A template can put rules on a text or secret input: a minimum or maximum length, a pattern the
+whole value must match, or an email address. `ployz template show` lists them beside each input.
+A value that breaks one is refused before anything is staged, by the CLI, the dashboard's form and
+MCP alike, with the rule it broke and never the value. A secret that waits for your first deploy
+keeps its rules, and `ployz deploy` and the dashboard's Deploy check them when they ask for it.
 
 Each Service a template installs records the template's ID and version, and the variant when the
 template has variants.

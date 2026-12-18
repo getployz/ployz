@@ -55,7 +55,8 @@ If your app listens on a fixed port, like 3000, do one of these and deploy:
 - add a `PORT` [variable](variables.md) set to `3000`, or
 - click the pencil on the domain, set **Target port** to `3000`, and click **Save domain**.
 
-Either way the healthcheck follows, since it checks the port your domains send traffic to.
+Either way the healthcheck follows, since it checks the port your domains send traffic to unless
+you give it a **Port** of its own.
 
 The domain's row shows where traffic goes: **→ Uses PORT** or **→ Port 3000**. Ployz doesn't
 send traffic to the port your image exposes, but the deployment warns when none of its domains
@@ -170,6 +171,12 @@ member's keys locks them out on their next request.
   `X-WEBAUTH-USER` for Grafana's auth proxy. Your app also always gets it as `Ployz-User`.
   Other services on your servers can still reach the app directly and send this header
   themselves, so the app should trust it only if you trust everything else you run.
+
+Behind the login, a browser can send a change, like a form post, a `DELETE` or a WebSocket
+connection, only from the app's own pages. The same request sent from any other address, another
+of your own domains included, gets **This request came from another site**. Requests from
+scripts and API clients, which send no `Origin`, and open paths are unaffected. If your sign-in
+provider posts back to your app from another domain, list that callback as an open path.
 
 It works the same behind a [Cloudflare Tunnel](cloudflare-tunnel.md).
 

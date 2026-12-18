@@ -23,6 +23,7 @@
       "version": 3,
       "name": "MongoDB",
       "description": "A document database for apps that store flexible JSON-like data.",
+      "kind": "database",
       "category": "database",
       "appVersion": "8",
       "icon": "icons/mongodb.svg"
@@ -32,6 +33,7 @@
       "version": 3,
       "name": "MySQL",
       "description": "A relational database for apps such as Ghost, WordPress and Laravel.",
+      "kind": "database",
       "category": "database",
       "appVersion": "9",
       "icon": "icons/mysql.svg"
@@ -62,6 +64,7 @@
       "version": 2,
       "name": "PostgreSQL",
       "description": "A relational database for most web apps, with SSL on by default.",
+      "kind": "database",
       "category": "database",
       "appVersion": "18",
       "icon": "icons/postgres.svg"
@@ -71,6 +74,7 @@
       "version": 3,
       "name": "Redis",
       "description": "An in-memory data store for caching, queues and sessions.",
+      "kind": "database",
       "category": "database",
       "appVersion": "8",
       "icon": "icons/redis.svg"

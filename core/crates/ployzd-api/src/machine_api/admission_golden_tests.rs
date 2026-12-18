@@ -65,11 +65,14 @@ impl State {
     }
 }
 
+const SETUPS_AT_ONCE: usize = 4;
+
 /// Every case sent as `caller` to a fresh Machine in `state`, one line each.
 async fn answers(caller: Caller, state: State) -> String {
+    let setups = Arc::new(tokio::sync::Semaphore::new(SETUPS_AT_ONCE));
     let runs: Vec<_> = CASES
         .iter()
-        .map(|case| tokio::spawn(one(case, caller, state)))
+        .map(|case| tokio::spawn(one(case, caller, state, Arc::clone(&setups))))
         .collect();
     let mut text = format!("## {} / {}\n", state.name(), caller.name);
     for (case, run) in CASES.iter().zip(runs) {
@@ -89,9 +92,12 @@ async fn one(
     case: &'static ployz_core::authority::coverage::Case,
     caller: Caller,
     state: State,
+    setups: Arc<tokio::sync::Semaphore>,
 ) -> String {
+    let setup = setups.acquire_owned().await.unwrap();
     let machine = Enforcing::new().await;
     let sample = sample(case, &machine).await;
+    drop(setup);
     let answer = match &sample {
         Sample::Elsewhere => "proven in a unit test".to_owned(),
         Sample::Unparsed(error) => panic!("{error}"),

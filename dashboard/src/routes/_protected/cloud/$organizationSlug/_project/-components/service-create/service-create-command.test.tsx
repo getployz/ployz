@@ -74,6 +74,8 @@ function setup({
   sealingState = "ready",
   templates = [N8N_TEMPLATE, POSTGRES_TEMPLATE, REQUIRED_SECRET_TEMPLATE],
   templateId,
+  panel = "template",
+  projects = [],
 }: {
   project: Answer;
   database: Answer;
@@ -81,6 +83,8 @@ function setup({
   sealingState?: "ready" | "no_server";
   templates?: TemplateSpec[];
   templateId?: string;
+  panel?: "template" | "database";
+  projects?: string[];
 }) {
   const queryClient = new QueryClient();
   const scope = { queryClient, sessionId: "session", userId: "user" };
@@ -97,7 +101,7 @@ function setup({
     ok: true,
     value: templates.map((template) => ({
       id: template.id ?? template.name, version: template.version ?? 1, name: template.name,
-      description: template.description, category: template.category, icon: `icons/${template.icon}.svg`,
+      description: template.description, kind: template.kind, category: template.category, icon: `icons/${template.icon}.svg`,
       appVersion: template.appVersion, iconUrl: null,
     })),
   });
@@ -105,6 +109,8 @@ function setup({
     const template = templates.find(({ id }) => id === data.id);
     return template ? { ok: true, value: template } : { ok: false, message: `There is no ${data.id} template.` };
   });
+  vi.spyOn(functions, "readStoreViewServerFn").mockResolvedValue({ ok: true, value: { view: "projects", projects: projects.map((name) =>
+    ({ id: name, name, default_environment: "production", environments: ["production"], created_at: null, active_at: null })) } } as never);
   const sent: ConfigCommand["command"][] = [];
   const commands: ConfigCommand[] = [];
   vi.spyOn(functions, "writeStoreServerFn").mockImplementation(async ({ data }) => {
@@ -147,7 +153,7 @@ function setup({
     createRoute({ getParentRoute: () => root, path, component });
   const router = createRouter({
     routeTree: root.addChildren([
-      page("/cloud/$organizationSlug/new", () => <ServiceCreateCommand organizationSlug="acme" initialPanel="template" intent={templateId === undefined ? undefined : { kind: "template", template: templateId }} />),
+      page("/cloud/$organizationSlug/new", () => <ServiceCreateCommand organizationSlug="acme" initialPanel={panel} intent={templateId === undefined ? undefined : { kind: "template", template: templateId }} />),
       page("/cloud/$organizationSlug/~/servers"),
       page("/cloud/$organizationSlug/$projectSlug/$environmentSlug"),
       page("/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId"),
@@ -227,6 +233,16 @@ it("someone who left /new while the template saved stays where they went when it
   expect(toastError).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["database", /^PostgreSQL/, /^n8n/],
+  ["template", /^n8n/, /^PostgreSQL/],
+] as const)("the %s list leaves out the other kind, and a template without a kind is a template", async (panel, shown, hidden) => {
+  setup({ project: saved, database: saved, panel, templates: [N8N_TEMPLATE, { ...POSTGRES_TEMPLATE, kind: "database" }] });
+
+  expect(await screen.findByRole("option", { name: shown })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: hidden })).toBeNull();
+});
+
 it("a new project with a single-service template opens the service", async () => {
   const { router, toastError, choosePostgres } = setup({ project: saved, database: saved });
 
@@ -261,6 +277,15 @@ it("starts a new project's Environment in the region of the Cluster's first Serv
   await choosePostgres();
 
   await waitFor(() => expect(commands[0]).toMatchObject({ command: "create_project", region: "fsn" }));
+});
+
+it("numbers a new project's random name past a Project that has it", async () => {
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  const { commands, choosePostgres } = setup({ project: saved, database: saved, projects: ["able-albatross"] });
+
+  await choosePostgres();
+
+  await waitFor(() => expect(commands[0]).toMatchObject({ command: "create_project", name: "able-albatross-2" }));
 });
 
 it("sends no region for a Cluster that pins none, rather than guess one", async () => {

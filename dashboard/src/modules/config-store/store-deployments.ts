@@ -243,7 +243,7 @@ const withLogin = ({ login }: { login?: unknown }) => login === undefined || log
 export function shownValue(value: JsonValue): string {
   if (value === null) return "";
   const check = healthcheckOf(value);
-  if (check) return `${check.text} within ${check.timeoutSeconds}s`;
+  if (check) return `${check.text}${check.port === undefined ? "" : ` on port ${check.port}`} within ${check.timeoutSeconds}s`;
   return Option.match(decodeShown(value), {
     onNone: () => JSON.stringify(value),
     onSome: (shown) => {

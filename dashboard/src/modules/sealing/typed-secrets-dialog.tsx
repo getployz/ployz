@@ -28,7 +28,7 @@ export function TypedSecretsDialog() {
     open.answer(kept);
   }
 
-  const ready = asked !== null && asked.awaiting.every((item) => (values.get(item.input) ?? "") !== "");
+  const ready = asked !== null && typedSecrets.ready(asked.awaiting, values);
   return (
     <Dialog open={asked !== null} onOpenChange={(open) => { if (!open) close(false); }}>
       <DialogContent>
