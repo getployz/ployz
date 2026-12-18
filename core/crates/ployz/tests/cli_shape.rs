@@ -1705,10 +1705,6 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "a name from the Store or the authored config, parsed as its kind",
     ),
     (
-        "PlanError::FailoverNeverStarted.volume",
-        "a name from the Store or the authored config, parsed as its kind",
-    ),
-    (
         "PlanError::DockerVolumeUnseen.name",
         "a name from the Store or the authored config, parsed as its kind",
     ),
@@ -2246,24 +2242,19 @@ fn private_access_on_reads_its_key_from_stdin_and_off_takes_none() {
 }
 
 #[test]
-fn volume_set_waits_only_for_a_size() {
+fn volume_set_takes_exactly_one_change() {
     let parse = |args: &[&str]| {
         ployz::cli::command()
             .try_get_matches_from(["ployz", "volume", "set", "data"].iter().chain(args))
     };
-    for args in [
-        &["--size", "20"][..],
-        &["--size", "20", "--wait"],
-        &["--docker"],
-        &["--shared-writes"],
-    ] {
+    for args in [&["--size", "20"][..], &["--docker"], &["--shared-writes"]] {
         parse(args).unwrap();
     }
     for args in [
-        &["--wait"][..],
-        &["--docker", "--wait"],
-        &["--shared-writes", "--wait"],
+        &[][..],
         &["--size", "20", "--docker"],
+        &["--size", "20", "--shared-writes"],
+        &["--docker", "--shared-writes"],
     ] {
         assert!(parse(args).is_err(), "{args:?}");
     }

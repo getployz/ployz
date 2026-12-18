@@ -4013,12 +4013,9 @@ fn the_catalog_describes_settings_without_a_store() {
     ] {
         assert_eq!(classified(&format!("config {action}")), ("never", "cloud"));
     }
-    assert_eq!(classified("volume release"), ("always", "cloud"));
-    // A move asks before a Device signs it, when the Servers enforce device approval.
-    assert_eq!(classified("volume move"), ("depends", "cloud"));
     assert_eq!(classified("volume mirror"), ("never", "cloud"));
     assert_eq!(classified("volume mirror rm"), ("always", "cloud"));
-    assert_eq!(classified("volume restore"), ("always", "cloud"));
+    assert_eq!(classified("volume restore"), ("never", "cloud"));
     assert_eq!(classified("deploy"), ("depends", "cloud"));
     assert_eq!(classified("mcp"), ("never", "local"));
     assert!(
@@ -6436,11 +6433,10 @@ fn a_size_the_store_refuses_never_says_it_was_staged() {
     let (code, stderr) = person(
         store,
         home.path(),
-        &["volume", "set", "data", "--size", "10", "--wait"],
+        &["volume", "set", "data", "--size", "10"],
     );
     assert_ne!(code, Some(0), "{stderr}");
     assert!(stderr.contains("keeps its storage"), "{stderr}");
-    assert!(!stderr.contains("Nothing to wait for"), "{stderr}");
 }
 
 #[test]

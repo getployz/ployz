@@ -1071,14 +1071,17 @@ fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
             automatic_provisioned_intent(),
             vec![('2', CopyRole::Slot)],
             vec![],
-            vec!["ployz volume restore data --from second", backup],
+            vec![
+                "Keep second's copy and reconnect the Server that wrote data",
+                backup,
+            ],
         ),
         (
             "a switching root",
             automatic_provisioned_intent(),
             vec![('1', CopyRole::Switching)],
             vec![provisioned_row('1')],
-            vec!["ployz volume release data"],
+            vec!["deploy again once both Servers answer to finish the move"],
         ),
         (
             "slots on both",
@@ -1092,7 +1095,10 @@ fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
             placed().with_deployed_volumes([app_volume("data")].into()),
             vec![('2', CopyRole::Slot)],
             vec![],
-            vec!["ployz volume restore data --from second", backup],
+            vec![
+                "Keep second's copy and reconnect the Server that wrote data",
+                backup,
+            ],
         ),
         (
             "a slot beside a restored volume's trash",
@@ -1119,8 +1125,8 @@ fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
 /// Server it was moving to, while its source writes again. Releasing that copy would make a
 /// stale root writable, and reusing its name lands on other data, so the retry stages a new
 /// move. The move staged the Service and the new Volume's creation, so both are discarded,
-/// in that order, and the source never. Only while the source has no writer is it a move to
-/// finish with a release.
+/// in that order, and the source never. Only while the source has no writer is it a move a
+/// Deploy finishes.
 #[test]
 fn a_failed_move_handed_back_to_its_writer_stages_a_new_move_and_keeps_the_leftover() {
     let mut intent = automatic_provisioned_intent();
@@ -1156,13 +1162,13 @@ fn a_failed_move_handed_back_to_its_writer_stages_a_new_move_and_keeps_the_lefto
         (
             "its source handed over",
             Some(CopyRole::Switching),
-            vec!["ployz volume release data"],
+            vec!["deploy again once both Servers answer to finish the move"],
             vec!["discard"],
         ),
         (
             "no source copy",
             None,
-            vec!["ployz volume release data"],
+            vec!["deploy again once both Servers answer to finish the move"],
             vec!["discard"],
         ),
     ] {
@@ -1361,7 +1367,7 @@ fn a_volume_outside_the_region_stops_its_service_and_stays_where_it_is() {
     let rpc = &blocked.error;
     assert_eq!(
         rpc.message,
-        "its Volume data is in syd. Move it with ployz volume move data --to <a server in fsn>, or run it in syd"
+        "its Volume data is in syd. Move it with ployz volume mirror data --to <a server in fsn>, then ployz service move to that server, or run it in syd"
     );
     assert_eq!(
         rpc.details.get("reason"),
@@ -1482,7 +1488,7 @@ fn a_volume_only_one_region_mounts_keeps_its_service_waiting_beside_a_shared_one
     assert_eq!(blocked.service, worker.name);
     assert_eq!(
         blocked.error.message,
-        "its Volume scratch is in syd. Move it with ployz volume move scratch --to <a server in fsn>, or run it in syd"
+        "its Volume scratch is in syd. Move it with ployz volume mirror scratch --to <a server in fsn>, then ployz service move to that server, or run it in syd"
     );
     assert_eq!(
         blocked.error.details.get("reason"),
@@ -1848,13 +1854,13 @@ fn a_service_naming_no_region_leaves_a_shared_volume_to_wait_on_labels_alone() {
             "holder with no region label, in default",
             ["syd", "fsn"],
             false,
-            "its Volume data is in default. Move it with ployz volume move data --to <a server in fsn>, or run it in default",
+            "its Volume data is in default. Move it with ployz volume mirror data --to <a server in fsn>, then ployz service move to that server, or run it in default",
         ),
         (
             "holder in syd",
             ["fsn", "syd"],
             true,
-            "its Volume data is in syd. Move it with ployz volume move data --to <a server in fsn>, or run it in syd",
+            "its Volume data is in syd. Move it with ployz volume mirror data --to <a server in fsn>, then ployz service move to that server, or run it in syd",
         ),
     ] {
         let mut snapshot = shared_data_snapshot();
@@ -2165,7 +2171,7 @@ fn a_cloud_volume_without_a_writer_is_named_as_authored() {
 
     assert_eq!(
         only_blocked(&preview).message,
-        "Volume echo is mid-Move; it is held as first (switching); ployz volume release echo stops it"
+        "Volume echo is mid-Move; it is held as first (switching); deploy again once both Servers answer to finish the move"
     );
 }
 
@@ -2520,7 +2526,7 @@ fn a_deployed_volume_no_member_holds_refuses_instead_of_starting_empty() {
 
     let rpc = only_blocked(&preview);
     for command in [
-        "ployz volume restore echo --from <server>",
+        "add that Server back and deploy again",
         "ployz volume restore --backup <digest> --into <new name>",
     ] {
         assert!(rpc.message.contains(command), "{}", rpc.message);

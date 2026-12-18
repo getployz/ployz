@@ -213,11 +213,6 @@ const CALLS: &[Call] = &[
     call("update", &["update", "web"]),
     call("volume add", &["volume", "add", "data"]),
     call("volume inspect", &["volume", "inspect", "data"]),
-    call("volume leftovers", &["volume", "leftovers"]),
-    call(
-        "volume leftovers rm",
-        &["volume", "leftovers", "rm", "data", "--on", "web-1"],
-    ),
     call("volume ls", &["volume", "ls"]),
     call(
         "volume mirror",
@@ -228,27 +223,26 @@ const CALLS: &[Call] = &[
         "volume mirror rm",
         &["volume", "mirror", "rm", "data-web-2"],
     ),
-    call("volume move", &["volume", "move", "data", "--to", "web-2"]),
-    call("volume release", &["volume", "release", "data"]),
     call("volume rename", &["volume", "rename", "data", "files"]),
     call(
         "volume restore",
-        &["volume", "restore", "data", "--from", "web-1"],
-    ),
-    call(
-        "volume retire",
-        &["volume", "retire", "data", "--on", "web-2"],
+        &[
+            "volume",
+            "restore",
+            "--backup",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "--into",
+            "data",
+        ],
     ),
     call("volume rm", &["volume", "rm", "data"]),
     call(
         "volume rollback",
         &["volume", "rollback", "data", "--to", "manual-1"],
     ),
-    call("volume runs", &["volume", "runs", "data"]),
     call("volume set", &["volume", "set", "data", "--size", "10GB"]),
     call("volume snapshot", &["volume", "snapshot", "data"]),
     call("volume snapshots", &["volume", "snapshots", "data"]),
-    call("volume sync", &["volume", "sync", "data"]),
     call("volume trash empty", &["volume", "trash", "empty"]),
     call("volume trash ls", &["volume", "trash", "ls"]),
     call(
