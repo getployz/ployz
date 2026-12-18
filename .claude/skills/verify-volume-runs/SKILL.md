@@ -1,6 +1,28 @@
 ---
 name: verify-volume-runs
 description: Model-check Volume Runs (resize, Move, Release, mirror rm, a second Move, Restore, a Deploy's lane, late steps from a dead run, restarts and Machines away) on up to three Machines against DESIGN.md bet 6, and each Machine's refusal of an Operator's Volume start that creates a Container, with the Stateright model in core/crates/ployz-verify/src/volume_runs.rs. Use when a change touches `plan` or `expect_matches` in ployz-core's volume_copy.rs, `SetVolumeCopy` or `SetVolumeSize` handling in ployzd (machine/local_machine/volume_copy.rs, the `volume_floors` and `volume_forgotten` tables in docker/spec_store.rs, `refuse_forgotten` and `forgot_here` in docker/lifecycle.rs, `prepare_volumes`, `admit_plain_mount`, `start_volume_holder` and `cut_volume_copy` in machine/local_machine/container.rs, the switch lock (`lock_switch` and `SwitchGuard`) in machine/local_machine/switch.rs, volume_plugin/size.rs, the pull's `raise_slot_bound` and `pull_stream`, and `copy_destroy` with its `DestroyRequest`, in volume_plugin/copy.rs and ployzd's volume_copy.rs, a slot's `written_here` in volume_plugin/inspect.rs, volume_plugin/departure.rs), `admit_volume_start` in machine/local_machine/admission.rs or its call in machine_api/local.rs, `size_plan`, `SizePlan`, `SizeFacts` or `Refused` in ployz-decide's volume_size.rs, or the volume-run Inngest steps, Deploy lanes and Postgres gates in dashboard/src/modules/volume-run/. Also when a change touches a Volume's first copy: `first_copy` and `first_copies` in ployz's deploy/planning/volumes.rs, `FirstCopyUnfit`, or ployz-store's volume/first_copy.rs and its call in deployment/record.rs, which the model in core/crates/ployz-verify/src/first_placement.rs checks.
+covers:
+  - core/crates/ployz-client/src/deploy.rs
+  - core/crates/ployz-client/src/deploy/planning/volumes.rs
+  - core/crates/ployz-core/src/volume_copy.rs
+  - core/crates/ployz-decide/src/volume_size.rs
+  - core/crates/ployz-model/src/volume_switch.rs
+  - core/crates/ployz-store/src/deployment/record.rs
+  - core/crates/ployz-store/src/volume/first_copy.rs
+  - core/crates/ployzd-api/src/machine_api/local.rs
+  - core/crates/ployzd-core/src/docker/lifecycle.rs
+  - core/crates/ployzd-core/src/docker/spec_store.rs
+  - core/crates/ployzd-core/src/machine/local_machine/admission.rs
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs
+  - core/crates/ployzd-core/src/machine/local_machine/switch.rs
+  - core/crates/ployzd-core/src/machine/local_machine/volume_copy.rs
+  - core/crates/ployzd-volplugin/src/volume_copy.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/copy.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/departure.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/inspect.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/size.rs
+  - dashboard/src/modules/volume-run/
+sync: 161c95ffc2002a8095c516eec3ddd68db1601c35
 ---
 
 # Verify Volume Runs
@@ -46,7 +68,7 @@ The run is green when all thirty-five tests pass:
   - `a_machine_keeps_a_confirmed_slot_written_there_since` (`Broken::expect_ignores_written`). Cloud's check passes, then the slot is marked before the Forget lands. Only the Machine's match of the expect's `written_here` keeps it.
   - `the_plugin_destroys_a_slot_only_as_the_daemon_planned_its_forget` (`Broken::destroy_unchecked`). The daemon plans the Forget under the switch lock, then a receive it started earlier, which runs outside that lock, lands (`Mark` or `Replace` while the request is `Destroying`). 161c95ffc2's plugin destroyed the slot by name. `copy_destroy` now plans the same Forget again under its mutation, once no receive runs, and keeps a slot that no longer matches.
 
-The model was last confirmed to describe the code at PR #4571's review round 5, on top of `161c95ffc2002a8095c516eec3ddd68db1601c35`.
+The model was last confirmed to describe the code at PR #4571's review round 5, on top of the header's `sync:` commit.
 
 Each start names a direction. A grow starts with every copy and the Store at the small size and asks the large one; a shrink starts at the large size and asks the small one. The one Machine that can't take the target, if any, is `cramped`: a Pool with no room for the grow, or a copy that references too much for the shrink, whose `shrink_floor` then sits above it. The refuse order of a `SetVolumeSize` (shrink, switching, below the floor, equal, grow) is the real `ployz_decide::volume_size::size_plan`, which the model calls with the two sizes as 2 GB and 4 GB and a cramped copy referencing 2 GB, so `shrink_floor` is the real function; only the Pool's room (`NoCapacity`) is the model's own `fits`.
 

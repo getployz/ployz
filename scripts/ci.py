@@ -23,7 +23,7 @@ CONTRACT_SCRIPTS = {
     "check-release-tag.sh", "release-tag.sh", "promote-release.sh",
     "publish-github-release.sh",
     "agent-docs.py", "test-agent-docs.py", "membership-lint.py", "test-membership-lint.py",
-    "quorum-lint.py",
+    "quorum-lint.py", "verify-drift.py", "test-verify-drift.py",
 }
 
 
@@ -207,9 +207,11 @@ def open_issue_number(title, gh):
     return next((str(issue["number"]) for issue in found if issue["title"] == title), None)
 
 
-def report_issue(title, body, gh=subprocess.check_output):
+def report_issue(title, body, gh=subprocess.check_output, replace=False):
     number = open_issue_number(title, gh)
-    if number:
+    if number and replace:
+        gh(["gh", "issue", "edit", number, "--body", body])
+    elif number:
         gh(["gh", "issue", "comment", number, "--body", body])
     else:
         gh(["gh", "issue", "create", "--title", title, "--body", body])
@@ -238,6 +240,10 @@ def main():
         command.add_argument("head", nargs="?", default="HEAD")
     commands.add_parser("ready")
     commands.add_parser("nightly")
+    report = commands.add_parser("report-issue")
+    report.add_argument("title")
+    report.add_argument("--replace", action="store_true")
+    commands.add_parser("close-issue").add_argument("title")
     args = parser.parse_args()
     if args.command == "after-merge":
         # A push whose before is unknown (a new branch, or a force push) gets every after-merge check.
@@ -267,6 +273,10 @@ def main():
                 file.write("| Check | Selection |\n|---|---|\n")
                 for job in sorted(JOBS):
                     file.write(f"| {job} | {'Run' if job in selected else 'Skipped: inputs unchanged'} |\n")
+    elif args.command == "report-issue":
+        report_issue(args.title, sys.stdin.read(), replace=args.replace)
+    elif args.command == "close-issue":
+        close_issue(args.title)
     elif args.command == "nightly":
         needs = json.loads(os.environ["CI_NEEDS"])
         failed = failed_jobs(needs)

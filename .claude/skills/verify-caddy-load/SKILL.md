@@ -1,6 +1,17 @@
 ---
 name: verify-caddy-load
 description: Model-check the daemon's Caddy watch loop (loading the Ingress Projection into the Ingress Proxy through Caddy's admin or the config file it starts from, and the routed-address claim in PublishedRoutes) and the route evidence its proxy answers live route reads from, against Caddy restarting in place, being replaced, stopping, starting mid-write, refusing a load, a conditional load whose answer is lost and lands later, a Caddyfile write that fails after replacing the file, and the projection read failing, with the Stateright model in core/crates/ployz-verify. Use when a change touches core/crates/ployzd-core/src/ingress.rs (watch_caddy, apply_caddy, ApplyError, CaddyInput, CaddyCertificates, serves_nothing, newest_local_ingress, acked_copies, widen, settle, PublishedRoutes), core/crates/ployz-decide/src/caddy_load.rs (CaddyLoad, PassOutcome, Through, Applied, Probe, CaddyFile, Input, RouteEvidence), core/crates/ployzd-core/src/ingress/caddy.rs (load, Marker, render, write_config, AdminClient::load and marker, run's connect), LocalDocker::runs_ingress_proxy, core/crates/ployz-model/src/domain/ingress.rs (joined_caddy_command), core/crates/ployzd-volplugin/src/filesystem.rs (atomic_write), or what reads PublishedRoutes.addresses for ployz status or Deploy evidence.
+covers:
+  - core/crates/ployz-core/src/private_fs.rs
+  - core/crates/ployz-decide/src/caddy_load.rs
+  - core/crates/ployz-model/src/domain/ingress.rs
+  - core/crates/ployzd-core/src/corrosion/watch.rs
+  - core/crates/ployzd-core/src/docker/mod.rs
+  - core/crates/ployzd-core/src/ingress.rs
+  - core/crates/ployzd-core/src/ingress/caddy.rs
+  - core/crates/ployzd-core/src/ingress/certificates.rs
+  - core/crates/ployzd-volplugin/src/filesystem.rs
+sync: 94b378d061b0e75eb22908d8ffb824cd4a3220a6
 ---
 
 # Verify the Caddy load
@@ -95,7 +106,7 @@ When a change intentionally alters the loop (a new guard, a new statement, a reo
 3. If the change fixes a finding, flip its test as described under Run it. Do not delete it: its printed path is the record of what the fix keeps out.
 4. If a property's meaning changes, change its text and say why in the PR body. Narrow a property only when the code is right and the property was wrong about the design.
 5. If the change adds an outcome, add a `COVERAGE` row naming it, with the `omit` that takes it out. `every_sometimes_needs_what_it_names` fails the row while any other path reaches its predicate.
-6. Move the sync commit below forward only after you confirmed each covered function still reads as the model says.
+6. Move the header's `sync:` forward only after you confirmed each covered function still reads as the model says.
 
 ## Bounds and blind spots
 
@@ -117,4 +128,4 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 
 The model's state holds one `CaddyLoad` (`State::load`) beside the published claim (`addresses`) and the route evidence (`evidence`); `State::recorded_by` reads the container of a `Loaded` or `Served` input, and each pass ends in the `PassOutcome` the code would build, which `after` and `claim` read. The `Broken` flags replay a removed guard through a local override of the input to `after` (its `applied`, its container or its `marker_after`), the marker `skip` reads, the fence a lost load carries, or a step of the watcher.
 
-Sync commit: `94b378d061`, the watcher that answers live route reads from its evidence, the commit this model was checked against. Code in the list above that changed after it has not been rechecked.
+The header's `sync:` commit, the watcher that answers live route reads from its evidence, is the commit this model was checked against. Code in the list above that changed after it has not been rechecked.

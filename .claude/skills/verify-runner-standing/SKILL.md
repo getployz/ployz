@@ -1,6 +1,18 @@
 ---
 name: verify-runner-standing
 description: Model-check how a Deployment's runner reads its standing in the Config Store (the standing() reads every CANCEL_POLL inside connecting and renewing, renewing's abort, the read after executing, the gate before fill_ingress, the Run::over latch, and executed's record and resend) and how the store keeps the run's outcome and shows its deleted Volumes, against a user's cancel, a newer claim taking the Environment over, and forget_cluster's cancel_in_flight, with the Stateright model in core/crates/ployz-verify. Use when a change touches core/crates/ployz-client/src/sdk/store_runner.rs (run_deployment_expecting, execute, connecting, renewing, CANCEL_POLL, read_of, Run::standing, Run::over, executed, interrupted, fill_ingress, remove_volumes' call), core/crates/ployz-decide/src/standing.rs (Read, Standing, Over, standing, Latch), core/crates/ployz-store/src/deployment/record.rs (record's Alive, Prepared, Executed, NotExecuted and Abandoned arms, finish, end), core/crates/ployz-store/src/deployment/claim.rs (claim's takeover and re-claim), core/crates/ployz-store/src/deployment/outcomes.rs (the removed_volume projection), core/crates/ployz-store/src/deployment/lifecycle.rs (cancel, cancel_in_flight), core/crates/ployz-store/src/deployment/mod.rs (running, ended, owned_elsewhere, lapsed), core/crates/ployz-model/src/config/runtime_outcome.rs (how Interrupted projects), or core/crates/ployz/src/sdk/store_call.rs.
+covers:
+  - core/crates/ployz-client/src/sdk/store_call.rs
+  - core/crates/ployz-client/src/sdk/store_runner.rs
+  - core/crates/ployz-decide/src/standing.rs
+  - core/crates/ployz-model/src/config/runtime_outcome.rs
+  - core/crates/ployz-store/src/deployment/claim.rs
+  - core/crates/ployz-store/src/deployment/lifecycle.rs
+  - core/crates/ployz-store/src/deployment/mod.rs
+  - core/crates/ployz-store/src/deployment/outcomes.rs
+  - core/crates/ployz-store/src/deployment/record.rs
+  - core/crates/ployz-store/src/teardown.rs
+sync: 48582970f957293b4e37d63c7620a5d620b4a24b
 ---
 
 # Verify the runner's standing
@@ -184,7 +196,7 @@ When a change intentionally alters how the runner reads its standing or how the 
 3. If the change ships the store fix, follow What is still open. Do not delete the finding test, since its printed path is the record of what the fix keeps out.
 4. If a property's meaning changes, change its text and say why in the PR body. Narrow a property only when the code is right and the property was wrong about the design.
 5. If the change adds a branch, add a `COVERAGE` row naming it, with the `omit` that takes it out and the `on` that says which models have it.
-6. Move the sync commit below forward only after you confirmed each covered function still reads as the model says.
+6. Move the header's `sync:` forward only after you confirmed each covered function still reads as the model says.
 
 ## Bounds and blind spots
 
@@ -220,4 +232,4 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployz-model/src/config/runtime_outcome.rs`: the Interrupted arm of the projection.
 - `core/crates/ployz-store/src/teardown.rs`: `forget_cluster`'s call to `cancel_in_flight`.
 
-Sync commit: `48582970f957293b4e37d63c7620a5d620b4a24b`, the `main` this model was checked against. Every line cited above is at it; `store_runner.rs` is cited by symbol. `store_runner_tests.rs` names are at the commit that last changed this file (`git log -1 -- .claude/skills/verify-runner-standing/SKILL.md`), which added `Standing` and the resend. Code in the list above that changed after these has not been rechecked.
+The header's `sync:` commit is the `main` this model was checked against. Every line cited above is at it; `store_runner.rs` is cited by symbol. `store_runner_tests.rs` names are at the commit that last changed this file (`git log -1 -- .claude/skills/verify-runner-standing/SKILL.md`), which added `Standing` and the resend. Code in the list above that changed after these has not been rechecked.
