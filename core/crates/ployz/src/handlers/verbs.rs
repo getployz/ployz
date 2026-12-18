@@ -1765,6 +1765,69 @@ mod tests {
         }
     }
 
+    fn unknown_flags(root: &clap::Command, page: &str, content: &str, unknown: &mut Vec<String>) {
+        let code = regex::Regex::new(r"(?s)```.*?```|`[^`\n]+`").unwrap();
+        let call = regex::Regex::new(
+            r"(?:^[\s>$]*|[|;&(]\s*|sudo\s+|[A-Z_]+=\S+\s+)ployz((?: +[^\s|;&#>]+)+)",
+        )
+        .unwrap();
+        let snippets = code
+            .find_iter(content)
+            .flat_map(|span| span.as_str().trim_matches('`').lines());
+        for snippet in snippets {
+            for found in call.captures_iter(snippet) {
+                let mut command = root;
+                let mut descending = true;
+                for word in found[1].split_whitespace().take_while(|word| *word != "--") {
+                    let Some(flag) = word.strip_prefix("--") else {
+                        let child = descending.then(|| command.find_subcommand(word)).flatten();
+                        descending = child.is_some();
+                        command = child.unwrap_or(command);
+                        continue;
+                    };
+                    let name = flag
+                        .split('=')
+                        .next()
+                        .unwrap_or_default()
+                        .trim_end_matches([',', '.', ')', ':']);
+                    let named = name
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+                    if name.is_empty() || !named {
+                        continue;
+                    }
+                    let takes = command.get_arguments().any(|arg| {
+                        arg.get_long() == Some(name)
+                            || arg
+                                .get_all_aliases()
+                                .is_some_and(|aliases| aliases.contains(&name))
+                    });
+                    if !takes {
+                        unknown.push(format!(
+                            "{page}: `{}` takes no `--{name}`: {snippet}",
+                            command.get_bin_name().unwrap_or(command.get_name())
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_flag_the_docs_pass_a_command_is_one_it_takes() {
+        let published = crate::published::Published::parse(include_bytes!(
+            "../../tests/fixtures/published-manifest.json"
+        ))
+        .unwrap();
+        let mut root = crate::published::attach(crate::cli::compiled(), &published);
+        root.build();
+        let mut unknown = Vec::new();
+        for page in docs::pages() {
+            unknown_flags(&root, page, &content(page), &mut unknown);
+        }
+        assert_eq!(unknown, Vec::<String>::new());
+    }
+
     #[test]
     fn help_names_the_permission_a_verb_needs() {
         let root = tree(clap::Command::new("ployz"));

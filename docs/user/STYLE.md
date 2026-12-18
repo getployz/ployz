@@ -72,8 +72,22 @@ database"), not a list of four.
 3. **Good to know** (optional, last). At most five bullets, each with a bold lead-in, only for
    things that bite.
 
-Most pages run 300–700 words. Troubleshooting pages can run longer because they are a
-collection of short entries.
+## Page types and budgets
+
+Every page is one of these types, and stays within its budget:
+
+| Type | Budget | What it holds |
+| --- | --- | --- |
+| Tutorial | none | The quick start: one known app, start to finish. |
+| Task | 16 KB | One job, one H2 per group of steps. |
+| Concept | 10 KB | What a feature is and why you'd use it. No flags. |
+| Reference | generated | Commands from the CLI, settings from the settings catalog. Not written by hand. |
+| Troubleshooting | 3 KB per symptom | One H2 per symptom. Quoted error text matches the source. |
+
+When a change makes a page longer, rewrite the paragraph it touches instead of appending a
+qualifier, and delete what the change makes untrue. `scripts/docs-size.py` holds each page at or
+under its size when the check started, so a page over its budget can only shrink; a new page
+gets 16 KB. Lower a page's ceiling when you shrink it.
 
 ## Settings reference
 
