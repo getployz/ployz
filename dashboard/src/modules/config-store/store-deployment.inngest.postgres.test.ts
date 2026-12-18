@@ -291,7 +291,6 @@ it.live(
         function: worker, events: [admitted(QUEUED, trigger)],
         steps: [
           { id: "run-deployment", handler: () => ({ ran: { id: QUEUED, number: 4, status, remove: false, outcome } }) },
-          { id: "delete-orphan-mirrors", handler: () => null },
         ],
       }).execute());
       // A cancelled Deploy still lists web waiting, but the rest of it didn't go through.

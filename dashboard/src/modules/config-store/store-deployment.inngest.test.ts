@@ -56,7 +56,7 @@ describe("a Deployment whose Servers Cloud checks first", () => {
     await new InngestTestEngine({
       function: createRunStoreDeployment(new Inngest({ id: "store-deployment-servers-test" })),
       events: [admitted],
-      steps: [...results.keys(), "record-run", "servers-failed", "mail-failure", "sync-uptime", "forget-run", "delete-orphan-mirrors", "github-starts-recorded"]
+      steps: [...results.keys(), "record-run", "servers-failed", "mail-failure", "sync-uptime", "forget-run", "github-starts-recorded"]
         .map((id) => ({ id, handler: () => { order.push(id); return results.get(id) ?? null; } })),
     }).execute();
     return order;
