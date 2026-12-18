@@ -34,10 +34,6 @@ export function Integrations({ organizationSlug }: { organizationSlug: string })
         <SettingsRow label="Private access" hint="Reach your services' private addresses from your tailnet." commit="none"
           control={<Button variant="outline" size="sm" nativeButton={false} render={<Link to="/cloud/$organizationSlug/~/servers/private-networking" params={{ organizationSlug }} />}>Open private networking</Button>} />
       </SettingsSection>
-      <SettingsSection id="cloudflare" title="Cloudflare">
-        <SettingsRow label="Cloudflare Tunnel" hint="Serve through Cloudflare with no open ports." commit="none"
-          control={<Button variant="outline" size="sm" nativeButton={false} render={<Link to="/cloud/$organizationSlug/~/servers/public-networking" params={{ organizationSlug }} />}>Open public networking</Button>} />
-      </SettingsSection>
       <SettingsSection id="github" title="GitHub">
         <SettingsRow label="GitHub" hint="Deploy from your repositories." commit="none"
           control={<Button variant="outline" size="sm" nativeButton={false} render={<Link to="/cloud/$organizationSlug/~/settings" params={{ organizationSlug }} search={{ section: "github" }} />}>Open GitHub</Button>} />

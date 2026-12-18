@@ -46,7 +46,7 @@ In the sidebar, click **Organization** for its settings:
   [Permissions](permissions.md#choose-what-asks-first).
 - **GitHub**: the connected GitHub App. See [Deploy from GitHub](../deploy/github.md).
 - **Trash**: what was deleted, until it goes for good.
-- **Integrations**: Tailscale and Cloudflare. Each links to where you set it up.
+- **Integrations**: Tailscale and GitHub. Each links to where you set it up.
 - **Billing** (when billing is on): your plan.
 
 Your servers' settings live under **Servers**: **Public networking** (how visitors reach your
