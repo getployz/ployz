@@ -73,6 +73,12 @@ use iroh::{
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+/// Proof that membership recovery runs at boot, from [`Embedded::start`], before any
+/// listener binds. Only this module can make one, so no request handler can take the
+/// membership claims past the installation lock that `ployzd install` and the upgrade
+/// worker hold while they restart the daemon.
+pub(in crate::machine) struct BootRecovery(());
+
 /// The endpoint, the one public observation and direct Ployz visits have the
 /// same lifetime. No other process owns a directory or decides membership.
 pub struct Embedded {
@@ -96,7 +102,10 @@ impl Embedded {
         if !Self::eligible(&record) {
             return Ok(None);
         }
-        local.resume_membership().await.map_err(io::Error::other)?;
+        local
+            .resume_membership(BootRecovery(()))
+            .await
+            .map_err(io::Error::other)?;
         let ep = Endpoint::builder(presets::Minimal)
             .secret_key(key(&record))
             .clear_ip_transports()

@@ -92,8 +92,11 @@ impl LocalMachine {
 
     /// The one-use log can commit just before a crash. Only a settled local
     /// receipt can recreate its witness. An offered approval is insufficient.
-    pub(in crate::machine) async fn resume_membership(&self) -> Result<(), Error> {
-        let _claims = self.boot_members_claim().await;
+    pub(in crate::machine) async fn resume_membership(
+        &self,
+        boot: crate::machine::waypost::BootRecovery,
+    ) -> Result<(), Error> {
+        let _claims = self.boot_members_claim(&boot).await;
         self.refresh_directory().await?;
         let record = self.record();
         if record.require_participating().is_ok() {

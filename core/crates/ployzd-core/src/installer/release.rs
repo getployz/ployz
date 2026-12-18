@@ -126,9 +126,18 @@ impl ReleaseSource {
         if matches!(self, Self::Local(_)) {
             return vec![ployz_testkit::release_key::release_public_key()];
         }
-        ployz_core::RELEASE_PUBLIC_KEYS.map(str::to_owned).to_vec()
+        let keys = ployz_core::RELEASE_PUBLIC_KEYS.map(str::to_owned).to_vec();
+        #[cfg(feature = "verify-faults")]
+        let keys = [keys, vec![VERIFY_RELEASE_PUBLIC_KEY.to_owned()]].concat();
+        keys
     }
 }
+
+/// `ployz_testkit::release_key`, whose secret is public. Only a `verify-faults` daemon,
+/// which no release ships, trusts it, so `ployz server upgrade` can be proven on disposable
+/// Machines against a release a local mirror serves.
+#[cfg(feature = "verify-faults")]
+const VERIFY_RELEASE_PUBLIC_KEY: &str = "untrusted comment: ployz test release key\nRWRwbG95enRzdOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs\n";
 
 pub(super) fn check_version(version: &MachineVersion) -> Result<(), Error> {
     if !version.on_current_line() {
