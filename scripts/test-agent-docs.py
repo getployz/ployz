@@ -53,6 +53,16 @@ class AgentDocsTest(unittest.TestCase):
             ".agents/feature-map/account.md:4: `ployz token` is not a command",
         ])
 
+    def test_a_user_doc_naming_a_removed_command_fails(self):
+        root = repo({
+            "core/crates/ployz/src/handlers/verbs.rs": 'const ENV_RM: Verb = Verb::local("env rm");\n',
+            "docs/user/environments/environments.md": "Run `ployz env rm x`, then `ployz env rename x y`.\n"
+                                                      "On 0.4, `ployz volume failover` still works.\n",
+        })
+        self.assertEqual(docs["check"](root), [
+            "docs/user/environments/environments.md:1: `ployz env rename` is not a command; `ployz env` takes rm",
+        ])
+
     def test_runtime_artifacts_and_foreign_paths_are_not_repo_references(self):
         root = repo({
             ".gitignore": "dashboard/.verify/\n",

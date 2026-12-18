@@ -23,6 +23,8 @@ GRANDFATHERED_DESCRIPTION_CEILINGS = {
     "verify-upgrade-attempt": 1565,
     "verify-volume-delete": 1035,
 }
+USER_DOCS = ["docs/user/**/*.md"]
+STABLE_ONLY_COMMANDS = {"volume failover", "volume start-anyway"}
 DOC_GLOBS = ["AGENTS.md", "**/AGENTS.md", "**/CLAUDE.md", "**/CODING_STANDARDS.md", "**/DESIGN.md",
              ".agents/**/*.md", ".claude/**/*.md"]
 EXT = "rs|ts|tsx|js|mjs|cjs|md|json|ya?ml|toml|sh|py|sql|css|html|txt|lock"
@@ -40,8 +42,8 @@ PUBLISHED = re.compile(r"path: \[[^]]+\]")
 GONE = re.compile(r"\"(ployz )?([a-z][a-z-]*( [a-z][a-z-]*)*)( --[a-z-]+)? is gone")
 
 
-def tracked(root: Path) -> list[str]:
-    out = subprocess.run(["git", "ls-files", "-z", *DOC_GLOBS], cwd=root, capture_output=True, check=True).stdout
+def tracked(root: Path, globs: list[str] = DOC_GLOBS) -> list[str]:
+    out = subprocess.run(["git", "ls-files", "-z", *globs], cwd=root, capture_output=True, check=True).stdout
     return sorted({p for p in out.decode().split("\0") if p and (root / p).is_file()})
 
 
@@ -156,6 +158,8 @@ def check(root: Path) -> list[str]:
                 if sym.startswith(SKILL_SCRATCH_TEST_PREFIX) or sym in BETTER_AUTH_SYMBOLS:
                     continue
                 symbol_refs.setdefault(sym, []).append(rel)
+    for rel in tracked(root, USER_DOCS):
+        problems += [f"{rel}:{bad}" for bad in unknown_calls((root / rel).read_text(), known | STABLE_ONLY_COMMANDS)]
     missing = set(symbol_refs) - symbols_in_code(root, set(symbol_refs))
     for sym in sorted(missing):
         for rel in sorted(set(symbol_refs[sym])):
