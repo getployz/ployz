@@ -31,7 +31,7 @@ impl<'a> ConfigDir<'a> {
         self.0.with_file_name("device-request.key")
     }
 
-    /// The sealing key of the in-process Config Store.
+    /// The sealing key an earlier release's in-process Config Store wrote.
     #[must_use]
     pub fn store_key(self) -> PathBuf {
         self.0.with_file_name("store.key")

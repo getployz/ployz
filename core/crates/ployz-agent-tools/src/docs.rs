@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::machine::{Cx, Effect, Stop, Tool};
+use crate::machine::Tool;
 use crate::refusal::Refusal;
 
 include!(concat!(env!("OUT_DIR"), "/docs_pages.rs"));
@@ -82,7 +82,7 @@ pub fn lookup(query: &str) -> Lookup {
         (Some(&(path, source)), None) => Lookup::Page(page(path, source)),
         _ => Lookup::Missing {
             path: named.to_owned(),
-            closest: ployz_store::did_you_mean(named, pages()),
+            closest: super::refusal::did_you_mean(named, pages()),
         },
     }
 }
@@ -180,21 +180,18 @@ impl Tool for Docs {
         include_str!(concat!(env!("OUT_DIR"), "/docs_contents.txt")),
         "."
     );
-    const EFFECT: Effect = Effect::Read;
-
     fn example() -> Value {
         json!({ "query": "add a custom domain" })
     }
 
-    fn plan(self, _cx: &mut Cx<'_>) -> Result<Value, Stop> {
+    fn plan(self) -> Result<Value, Refusal> {
         match lookup(&self.query) {
             Lookup::Search(found) => Ok(json!(found)),
             Lookup::Page(page) => Ok(json!(page)),
             Lookup::Missing { path, closest } => {
                 Err(Refusal::not_found(format!("No docs page {path}"))
                     .with_did_you_mean(closest)
-                    .with_valid(pages())
-                    .into())
+                    .with_valid(pages()))
             }
         }
     }

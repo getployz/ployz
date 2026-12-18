@@ -1,8 +1,11 @@
 //! A Service's status in one word, from what its Servers report, as the agent's
 //! status tool words it. The dashboard's canvas words it by a rule of its own.
 
+use ployz_core::ServiceName;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+use crate::cloud::{ContainerReport, ContainerState, ContainersAnswer, Health};
 
 /// What runs now, in one word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -104,6 +107,66 @@ fn evidence(facts: &ServiceFacts<'_>, whole: bool) -> ServiceStatus {
         ServiceStatus::Online
     } else {
         ServiceStatus::Degraded
+    }
+}
+
+/// How each Service with a container in `seen` is running, by name.
+#[must_use]
+pub fn service_statuses(seen: &ContainersAnswer) -> Vec<(&ServiceName, ServiceStatus)> {
+    let watch = watch_of(seen);
+    let mut names = seen
+        .containers
+        .iter()
+        .map(|report| &report.service)
+        .collect::<Vec<_>>();
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|name| {
+            let counted = seen
+                .containers
+                .iter()
+                .filter(|report| report.service == *name)
+                .map(container)
+                .collect::<Vec<_>>();
+            let status = service_status(&ServiceFacts {
+                new: false,
+                empty_source: false,
+                watch,
+                containers: Some(&counted),
+            });
+            (name, status)
+        })
+        .collect()
+}
+
+fn watch_of(seen: &ContainersAnswer) -> Watch {
+    match (
+        seen.servers.is_empty(),
+        seen.servers.len() == seen.seen.unanswered.len(),
+    ) {
+        (true, _) => Watch::NoServers,
+        (false, true) => Watch::Unreachable,
+        (false, false) => Watch::Observed {
+            whole: seen.seen.unanswered.is_empty(),
+        },
+    }
+}
+
+/// A container as the canvas counts it.
+const fn container(report: &ContainerReport) -> Container {
+    match (report.state, report.health, report.exit_code) {
+        (ContainerState::Running, None | Some(Health::Healthy), _) => Container::Serving,
+        (ContainerState::Running, Some(Health::Starting | Health::Unhealthy), _) => {
+            Container::Running
+        }
+        (ContainerState::Exited, _, _) if report.stopped => Container::Stopped,
+        (ContainerState::Exited, _, Some(0))
+        | (ContainerState::Created | ContainerState::Paused, _, _) => Container::Idle,
+        (ContainerState::Exited | ContainerState::Restarting | ContainerState::Dead, _, _) => {
+            Container::Down
+        }
     }
 }
 

@@ -1334,15 +1334,12 @@ async fn an_acknowledged_stop_first_switch_wins_over_ready_cancellation() {
 }
 
 #[tokio::test]
-async fn a_store_cancel_before_the_stop_first_switch_refuses_live_and_rolls_back() {
+async fn a_refused_stop_first_switch_rolls_back() {
     stop_first_switch_and_cancel(true).await;
 }
 
 async fn stop_first_switch_and_cancel(cancel_first: bool) {
     use crate::deploy::SwitchDecision;
-    use ployz_store::{
-        Admit, Cancel, CleanupStatus, DeploymentId, DeploymentQuery, RunEvidence, RunnerId,
-    };
 
     let machine = machine('1');
     let (old, new) = (container('a'), container('b'));
@@ -1382,71 +1379,27 @@ async fn stop_first_switch_and_cancel(cancel_first: bool) {
     let decide = async {
         while let Some(event) = rx.recv().await {
             if let DeployEvent::Progress {
-                live_at: Some(at), ..
+                live_at: Some(_), ..
             } = event
             {
-                let (decision, view) = tokio::task::spawn_blocking(move || {
-                    let (store, actor) = ployz_store::testing::shop::shop();
-                    let id = DeploymentId::parse("00000000-0000-4000-8000-000000000100").unwrap();
-                    let runner = RunnerId::parse("switch-runner").unwrap();
-                    let request = serde_json::from_value(
-                        serde_json::json!({ "id": id, "services": ["web"] }),
-                    )
-                    .unwrap();
-                    store.write(&actor, &Admit::Deploy(request)).unwrap();
-                    let claimed = store.claim(&id, &runner).unwrap();
-                    let preview = serde_json::from_value(serde_json::json!({
-                        "namespace": claimed.intent.namespace, "operations": [], "warnings": [],
-                        "would_remove": [], "preserved_volumes": [],
-                    }))
-                    .unwrap();
-                    store
-                        .record(&id, &runner, RunEvidence::Prepared(preview))
-                        .unwrap();
-                    let cancel_in_store = || {
-                        store
-                            .write(
-                                &actor,
-                                &Cancel {
-                                    deployment: id.clone(),
-                                },
-                            )
-                            .unwrap()
-                    };
-                    let commit_in_store =
-                        || store.record(&id, &runner, RunEvidence::Finishing { live_at: Some(at) });
-                    let decision = if cancel_first {
-                        cancel_in_store();
-                        let error = commit_in_store().unwrap_err();
-                        assert_eq!(error.code, RpcErrorCode::Conflict);
-                        SwitchDecision::Refused
-                    } else {
-                        assert_eq!(commit_in_store().unwrap().live_at, Some(at));
-                        assert_eq!(cancel_in_store().cleanup, Some(CleanupStatus::Unconfirmed));
-                        SwitchDecision::Committed
-                    };
-                    let view = store.read(&actor, &DeploymentQuery { id }).unwrap();
-                    (decision, view)
-                })
-                .await
-                .unwrap();
+                let decision = match cancel_first {
+                    true => SwitchDecision::Refused,
+                    false => SwitchDecision::Committed,
+                };
                 cancel.cancel();
                 ack.send(decision)
-                    .expect("the executor waits for the Store's decision");
-                return (at, view);
+                    .expect("the executor waits for the switch decision");
+                return;
             }
         }
         panic!("the executor never requested the traffic switch");
     };
-    let (outcome, (at, view)) = tokio::join!(execute, decide);
+    let (outcome, ()) = tokio::join!(execute, decide);
     if cancel_first {
-        assert_eq!(view.deployment.live_at, None);
         assert_eq!(client.rotation(&new), None);
         assert_eq!(client.rotation(&old), Some(CopyRotation::In));
         assert_eq!(outcome.services(), ended(&[("api", ServiceResult::Old)]));
     } else {
-        assert_eq!(view.deployment.live_at, Some(at));
-        assert_eq!(view.deployment.cleanup, Some(CleanupStatus::Unconfirmed));
         assert_eq!(client.rotation(&new), Some(CopyRotation::In));
         assert_ne!(client.rotation(&old), Some(CopyRotation::In));
         assert_eq!(outcome.services(), ended(&[("api", ServiceResult::New)]));

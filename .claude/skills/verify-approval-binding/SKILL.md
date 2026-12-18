@@ -1,18 +1,9 @@
 ---
 name: verify-approval-binding
-description: Model-check that a person's yes (an approved Proposal's carried digest, a Drain's yes, a Device's access on a Machine) is weighed against the plan and the keys as they stand when its effect runs, with the Stateright model in core/crates/ployz-verify/src/approval_binding.rs. Use when a change touches a carried yes or a shortcut past one: Approval::carried in ployz-store's trusted.rs; Gate, approve, approve_retry, approve_shut_down, approve_cancel, approve_latest, move_asks or approve_move in ployz-store's review/approval.rs; publish's early return in review/publish.rs; gate, guard, remove or cancel in removal/mod.rs; shut_down or ask_taking_off in removal/due.rs; the Admit::Retry arm or latest in deployment/admit.rs; forgettable or cancel in deployment/lifecycle.rs; head's token in deployment/history.rs; handleConfigRequest or writeDecided in the dashboard's Config API; runCall, writeCall or decideProposal in proposals.server.ts; decide or PERSON_ONLY; gateOperation in operations/gate.server.ts; drainServer in operations.server.ts, stillCovered and executeDrainOnce in machines/server-drain.server.ts, drainPlan or drainRefusal in machines/server-operations.server.ts, or noteDrainStays in machines/server-drain-volumes.server.ts if a Drain starts moving Volumes again; the Engine drain's preflight, services_off or chosen_on in ployz-client's drain.rs; or ployzd-core's admission turns (turns.rs finish_*, the Installed turns, admit_installation, require_management_access), departure.rs's admit_removal and the turns container.rs takes.
+description: Model-check that a person's yes (an approved Proposal's carried digest, a Drain's yes, a Device's access on a Machine) is weighed against the plan and the keys as they stand when its effect runs, with the Stateright model in core/crates/ployz-verify/src/approval_binding.rs. Use when a change touches a carried yes or a shortcut past one: decide or PERSON_ONLY; gateOperation in operations/gate.server.ts; the Engine drain's preflight, services_off or chosen_on in ployz-client's drain.rs; or ployzd-core's admission turns (turns.rs finish_*, the Installed turns, admit_installation, require_management_access), departure.rs's admit_removal and the turns container.rs takes.
 covers:
   - core/crates/ployz-client/src/drain.rs
   - core/crates/ployz-core/src/service.rs
-  - core/crates/ployz-store/src/branch/sync.rs
-  - core/crates/ployz-store/src/deployment/admit.rs
-  - core/crates/ployz-store/src/deployment/history.rs
-  - core/crates/ployz-store/src/deployment/lifecycle.rs
-  - core/crates/ployz-store/src/removal/due.rs
-  - core/crates/ployz-store/src/removal/mod.rs
-  - core/crates/ployz-store/src/review/approval.rs
-  - core/crates/ployz-store/src/review/publish.rs
-  - core/crates/ployz-store/src/trusted.rs
   - core/crates/ployzd-core/src/machine/local_machine.rs
   - core/crates/ployzd-core/src/machine/local_machine/admission.rs
   - core/crates/ployzd-core/src/machine/local_machine/call.rs
@@ -45,7 +36,7 @@ A yes reaches a write three ways, the model's `Signer`:
 
 Every Proposal step asks on every Deploy and retry, so the Store's `carried` terms in `approve` (a Deploy), `approve_retry`, `approve_shut_down`, `approve_latest` and a removal retry's forget shortcut no longer decide anything for a person's yes. They still bind Cloud's own, which is why the breaking tests for those flags break through `Signer::Cloud`.
 
-The model is a hand copy of the gates. Nothing calls the real Store, Cloud or daemon, so it drifts unless you keep it in step. Its module doc names the actors, and the `Write`, `Route`, `Command` and `Action` doc comments name the function each step copies; read them before changing anything.
+The model is a hand copy of the gates. Nothing calls the real Cloud or daemon, so it drifts unless you keep it in step. Its Store-write arms (`store_gate`, `send_store` and the Save, Deploy, Retry, RemovalRetry, ShutDown, Remove, Cancel and Move commands) copy the Config Store, which this release removes: they record the fixes until the native writes that replace them land, and change with them. Its module doc names the actors, and the `Write`, `Route`, `Command` and `Action` doc comments name the function each step copies; read them before changing anything.
 
 ## Run it
 
@@ -128,7 +119,7 @@ When a change alters a gate on purpose, change the model in the same PR:
 
 Bounds: one request carrying one yes to `Plan::Asked`; one edit of the plan, at any step before the request ends (for a Drain, only before Cloud's last compare); for a Drain, one user Global lands on the drained Server until the Engine's second read, the Server stops answering Cloud once until Cloud's last compare and stops answering the Engine once until that second read, and none comes back; one revocation of the caller's key; one Inngest retry of a Drain's step before the Engine is asked. A plan is one of eight kinds (`Plan`), so digests are equal exactly when plans are, except where `forget_unbound` restores the old collision and for `Started`, which the code's digest doesn't bind. The Organization has an approver, so Cloud sends `required` or a yes, never `not_required`. Cloud says its own yes only to the writes `agent:destroys` covers, when the Store's ask names the plan it first read.
 
-Out of scope: a late change that narrows a Drain; what a request carrying no yes may do, including a forgetting shutdown, which asks nothing by design; a dashboard confirm; a Deploy that waits at an approval link and the proposal decision behind it; which commit a Deploy latest's `resolve_picks` finds (`approve_latest` binds the Services and the review version, not the commit); a Project-wide removal; a cancel of a removal Deployment; a Container creation's signed version, which `AdmittedSpec::still_holds` checks under the exclusive turn; and an Environment's ask settings changed mid-request. Cover those with the Store suites in `core/crates/ployz-store/tests/` (`review.rs`, `asks.rs`, `removal.rs`, `deployment.rs`), the dashboard's Postgres tests, and `ployzd-api`'s `machine_api/authorization_tests.rs`.
+Out of scope: a late change that narrows a Drain; what a request carrying no yes may do, including a forgetting shutdown, which asks nothing by design; a dashboard confirm; a Deploy that waits at an approval link and the proposal decision behind it; a Project-wide removal; a cancel of a removal Deployment; a Container creation's signed version, which `AdmittedSpec::still_holds` checks under the exclusive turn; and an Environment's ask settings changed mid-request. Cover those with the dashboard's Postgres tests and `ployzd-api`'s `machine_api/authorization_tests.rs`.
 
 ## Paths that weigh a yes
 
@@ -144,15 +135,6 @@ The model covers the Store writes, the Drain and the Machine routes above. These
 
 Reread these when a diff touches them:
 
-- `core/crates/ployz-store/src/trusted.rs`: `Approval`, `Approval::carried`, `Asks`.
-- `core/crates/ployz-store/src/review/approval.rs`: `bound`, `Gate::new`, `Gate::carried`, `asks_retry`, `ask`, `approve`'s shortcut, `approve_shut_down`, `approve_cancel`, `approve_latest`, `approve_retry`'s shortcut, `move_asks`, `approve_move`.
-- `core/crates/ployz-store/src/review/publish.rs`: `publish`'s nothing-staged return.
-- `core/crates/ployz-store/src/removal/mod.rs`: `remove`'s call to `gate`, `gate`, `cancel`.
-- `core/crates/ployz-store/src/removal/due.rs`: `shut_down`, `ask_taking_off`.
-- `core/crates/ployz-store/src/deployment/admit.rs`: `queued`'s `Admit::Retry` arm, `retry_review`, `latest`.
-- `core/crates/ployz-store/src/deployment/lifecycle.rs`: `forgettable`, `cancel`.
-- `core/crates/ployz-store/src/deployment/history.rs`: `head`'s token.
-- `core/crates/ployz-store/src/branch/sync.rs`: the Sync's `move_asks` and `approve_move` in one transaction.
 - `dashboard/src/modules/config-store/store-asks.ts`: `writeDecided`, `approvalAsks`.
 - `dashboard/src/modules/organization/permissions.ts`: `PERSON_ONLY` holding `approvals:answer`.
 - `dashboard/src/modules/policy/decide.ts`: `decide`, `destroys`, `agent:destroys`, `you:destroys`, `NEVER_CONFIRMED`.

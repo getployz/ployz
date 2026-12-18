@@ -34,7 +34,6 @@ const native = new Module(addon);
 native.loaded = true;
 native.exports = {
   Client: NativeClient,
-  ConfigStore: class {},
   SealedNames: class {},
   RuntimeRows: class {},
   startConnections: (_connections, _sampled, correlation, expect) => {

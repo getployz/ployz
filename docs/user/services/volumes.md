@@ -182,14 +182,14 @@ entries they name with your computer's device key, so run them from a computer y
 
 ```sh
 ployz volume trash ls --server web-1
-ployz volume trash restore ID --server web-1 --into data-restored --project my-app --env production
+ployz volume trash restore ID --server web-1
 ployz volume trash empty ID --server web-1
 ```
 
 Each entry names its volume by project, environment and volume ID, and says when the trash
-deletes it. Without `--into`, `ployz volume trash restore ID` puts the entry back in place.
-Through Ployz Cloud that's refused for a trashed or deleted project's volume, and for a deleted
-volume with no live volume: use `--into`.
+deletes it. `ployz volume trash restore ID` puts the entry back in place. Through Ployz Cloud
+that's refused for a trashed or deleted project's volume, and for a deleted volume with no live
+volume.
 
 - **It waits until every server shows it holds no copy** of that volume. A server that runs an
   older Ployz, or whose pool is degraded or read-only, holds it up. `trash ls` shows the entry as

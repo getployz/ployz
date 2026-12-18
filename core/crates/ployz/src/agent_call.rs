@@ -18,7 +18,6 @@ use crate::cloud::account::Credential;
 
 mod agent;
 pub(crate) mod cli;
-pub(crate) mod mcp;
 
 pub(crate) use agent::name as agent_name;
 
@@ -44,7 +43,6 @@ pub(crate) struct CallReport {
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Surface {
-    Local,
     Cli,
 }
 
@@ -52,10 +50,6 @@ pub(crate) enum Surface {
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Kind {
     Call,
-    UnknownTool,
-    Initialize,
-    ToolsList,
-    Feedback,
 }
 
 /// The low-cardinality failure types PostHog groups by.
@@ -213,64 +207,4 @@ async fn send(credential: &Credential, report: &CallReport) {
         return;
     };
     let _ = request.timeout(cloud::http::REPORT_TIMEOUT).send().await;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    use std::time::Duration;
-
-    #[test]
-    #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
-    fn a_report_serializes_to_the_body_cloud_decodes() {
-        let started = Started {
-            at: SystemTime::UNIX_EPOCH + Duration::from_millis(1_800_000_000_123),
-            clock: Instant::now(),
-        };
-        let mut report = CallReport::new(Surface::Cli, Kind::Call, started, "ses_x".to_owned());
-        report.tool = "service deploy".to_owned();
-        report.intent = Some("ship the fix".to_owned());
-        report.duration_ms = 412;
-        report.error = Some(CallError::new(ErrorType::Api4xx, "not found"));
-        report.client = Client {
-            name: Some("claude-code".to_owned()),
-            version: None,
-        };
-        assert_eq!(
-            serde_json::to_value(&report).unwrap(),
-            json!({
-                "surface": "cli",
-                "kind": "call",
-                "tool": "service deploy",
-                "intent": "ship the fix",
-                "session": "ses_x",
-                "startedAt": "2027-01-15T08:00:00.123Z",
-                "durationMs": 412,
-                "error": { "type": "api_4xx", "message": "not found" },
-                "client": { "name": "claude-code", "version": null },
-                "serverVersion": env!("CARGO_PKG_VERSION"),
-                "tools": null,
-                "feedback": null,
-            })
-        );
-        let listed = CallReport {
-            kind: Kind::ToolsList,
-            tools: Some(vec!["service_deploy".to_owned()]),
-            ..CallReport::new(Surface::Local, Kind::ToolsList, started, "ses_y".to_owned())
-        };
-        let body = serde_json::to_value(&listed).unwrap();
-        assert_eq!(body["kind"], "toolsList");
-        assert_eq!(body["tools"], json!(["service_deploy"]));
-        assert_eq!(body["tool"], "");
-        let feedback: Feedback = serde_json::from_value(json!({
-            "type": "missing_capability",
-            "message": "no way to tail logs"
-        }))
-        .unwrap();
-        assert_eq!(
-            serde_json::to_value(&feedback).unwrap(),
-            json!({ "type": "missing_capability", "sentiment": null, "message": "no way to tail logs" })
-        );
-    }
 }

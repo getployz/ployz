@@ -2,13 +2,7 @@ use ployz_core::{RpcError, RpcErrorCode};
 use serde_json::json;
 
 use super::*;
-use crate::{Ask, HeldOn, Place, StoreAt, Write, resume, start};
-
-const PLACE: Place = Place {
-    project: None,
-    environment: None,
-    store: StoreAt::Local,
-};
+use crate::{Ask, HeldOn, Write, resume, start};
 
 fn command(writes: bool) -> PublishedCommand {
     PublishedCommand {
@@ -31,16 +25,13 @@ fn a_published_write_runs_once_as_the_call_s_one_write_and_answers_cloud_s_outpu
     let (step, state) = start(
         "org_member_role",
         json!({ "role": "admin" }),
-        &PLACE,
         "call-1",
         &commands,
     );
     let Step::Write { write } = step else {
         panic!("a write: {step:?}");
     };
-    let Write::Command(run) = *write else {
-        panic!("a published run: {write:?}");
-    };
+    let Write::Command(run) = *write;
     assert_eq!(run.key, RequestKey::effective(None, "call-1"));
     assert_eq!(run.input, json!({ "role": "admin" }));
     let (step, _) = resume(state, vec![Ok(json!({ "role": "admin" }))]);
@@ -55,7 +46,7 @@ fn a_published_write_runs_once_as_the_call_s_one_write_and_answers_cloud_s_outpu
 #[test]
 fn a_published_read_is_asked_not_written() {
     let commands = [command(false)];
-    let (step, _) = start("org_member_role", json!({}), &PLACE, "call-1", &commands);
+    let (step, _) = start("org_member_role", json!({}), "call-1", &commands);
     assert!(
         matches!(&step, Step::Read { asks } if matches!(asks.as_slice(), [Ask::Command(_)])),
         "{step:?}"
@@ -66,7 +57,7 @@ fn a_published_read_is_asked_not_written() {
 fn a_published_command_s_refusal_never_repeats_a_secret_s_text() {
     let commands = [command(true)];
     let input = json!({ "role": 7, "credential": { "secret": "SENTINEL-3473-do-not-echo" } });
-    let (_, state) = start("org_member_role", input, &PLACE, "call-1", &commands);
+    let (_, state) = start("org_member_role", input, "call-1", &commands);
     let error = RpcError::invalid_argument("This input does not fit".to_owned())
         .with_details(json!({ "field": "role", "writes": "none" }));
     let (step, _) = resume(state, vec![Err(error)]);
@@ -89,7 +80,6 @@ fn a_published_command_waiting_on_a_proposal_is_held_and_never_retried() {
     let (_, state) = start(
         "org_member_role",
         json!({ "role": "admin" }),
-        &PLACE,
         "call-1",
         &commands,
     );

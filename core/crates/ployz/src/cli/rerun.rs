@@ -15,13 +15,10 @@ use clap::parser::ValueSource;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use ployz_core::config::FileMode;
 use ployz_core::{
-    ClusterName, ConfigFileName, ConfigName, DomainPrefix, Hint, IngressHost, MachineId,
-    MachineLabelKey, MachineRelease, Namespace, ProvisionedVolumeMaximumBytes, RetryCommand,
-    SealingPublicKey, ServiceName, StorageChoice, StoragePreparation, TrashId,
-};
-use ployz_store::{
-    BranchName, EnvironmentName, ProjectName, RegionName, RepositoryName, ReviewVersion,
-    SettingPath, VolumeName,
+    ClusterName, ConfigFileName, ConfigName, DomainPrefix, EnvironmentName, Hint, IngressHost,
+    MachineId, MachineLabelKey, MachineRelease, Namespace, ProjectName,
+    ProvisionedVolumeMaximumBytes, RetryCommand, SealingPublicKey, ServiceName, StorageChoice,
+    StoragePreparation, TrashId, VolumeName,
 };
 
 use super::Shown;
@@ -92,23 +89,6 @@ impl Rerun {
         rerun
     }
 
-    pub(crate) fn carrying(mut self, matches: &ArgMatches, ids: &[&str]) -> Self {
-        let leaf = super::leaf_matches(matches);
-        let carried: Vec<Given> = self
-            .levels()
-            .into_iter()
-            .flat_map(Command::get_arguments)
-            .filter(|arg| ids.contains(&arg.get_id().as_str()))
-            .filter_map(|arg| Given::read(arg, leaf))
-            .collect();
-        for carried in carried {
-            if !self.given.iter().any(|given| given.id == carried.id) {
-                self.given.push(carried);
-            }
-        }
-        self
-    }
-
     /// `words` alone, as a command line with nothing of its own to carry.
     #[cfg(test)]
     pub(crate) fn plain(words: &[&str]) -> Self {
@@ -171,24 +151,6 @@ impl Rerun {
             None => self.given.push(Given {
                 id: id.to_owned(),
                 values: Values::Text(values),
-            }),
-        }
-        self
-    }
-
-    /// With `value` added to the values of `id`, after any it was given.
-    #[must_use]
-    pub(crate) fn add(mut self, id: &str, value: &str) -> Self {
-        let value = self.shown(id, value);
-        match self.given.iter_mut().find(|given| given.id == id) {
-            Some(Given {
-                values: Values::Text(values),
-                ..
-            }) => values.push(value),
-            Some(given) => given.values = Values::Text(vec![value]),
-            None => self.given.push(Given {
-                id: id.to_owned(),
-                values: Values::Text(vec![value]),
             }),
         }
         self
@@ -620,7 +582,7 @@ fn typed_parsers() -> [(TypeId, Parse); 14] {
 /// id means different things in different commands, every type it may be. Any other text
 /// argument, such as a message, a reason, a command, a key, a URL or a pattern, shows as
 /// its placeholder.
-const PARSED: [(&str, Parse); 57] = [
+const PARSED: [(&str, Parse); 50] = [
     ("build-concurrency", parsed::<u32>),
     ("cluster-name", parsed::<ClusterName>),
     ("config", parsed::<ConfigName>),
@@ -640,7 +602,6 @@ const PARSED: [(&str, Parse); 57] = [
     ("environment", named::<EnvironmentName>),
     ("events", path),
     ("expect", parsed::<u64>),
-    ("expect-version", parsed::<ReviewVersion>),
     ("file", parsed::<ConfigFileName>),
     ("first", label),
     ("fix", minted),
@@ -671,9 +632,7 @@ const PARSED: [(&str, Parse); 57] = [
     ("name", label),
     ("namespace", parsed::<Namespace>),
     ("node", label),
-    ("only", named::<SettingPath>),
     ("organization", label),
-    ("path", named::<SettingPath>),
     ("pattern", |typed| {
         NameGlob::parse(typed).map(|glob| super::shown::of(&glob))
     }),
@@ -690,30 +649,17 @@ const PARSED: [(&str, Parse); 57] = [
             }],
         )
     }),
-    ("region", named::<RegionName>),
-    ("repo", |typed| {
-        any(
-            typed,
-            &[named::<RepositoryName>, |typed| {
-                pair(typed, "@", named::<RepositoryName>, named::<BranchName>)
-            }],
-        )
-    }),
-    ("repository", named::<RepositoryName>),
+    ("region", label),
     ("server", |typed| any(typed, &[label, parsed::<MachineId>])),
     ("service", service),
     ("service-or-container", |typed| {
         any(typed, &[service, |typed| pair(typed, ":", service, label)])
     }),
-    ("skip", named::<SettingPath>),
     ("slug", label),
     ("ssh-key", path),
     ("to", label),
     ("upload", path),
-    ("value", named::<SettingPath>),
-    ("version", |typed| {
-        any(typed, &[parsed::<ReviewVersion>, minted])
-    }),
+    ("version", minted),
     ("volume", |typed| {
         any(
             typed,

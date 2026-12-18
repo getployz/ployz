@@ -6,12 +6,12 @@ use std::collections::BTreeMap;
 
 use ployz_core::authority::{
     KeyChange, KeyMember, KeyStep, ProposalApproval, ProposalRef, ProposalStep, Signed, SignerKey,
-    StepDigest, StepKind, Timestamp, TrustedGrant, TrustedKeys,
+    StepDigest, StepKind, Timestamp, TrustedKeys,
 };
 use ployz_core::{
-    DeviceCode, DeviceSet, InspectRequest, KEY_PRIOR_CAPABILITY, KEY_STEP_CAPABILITY,
-    KeyStepRequest, MachineDetails, MachineId, MachineTarget, Namespace, OperationId,
-    PARENT_VERSIONS_CAPABILITY, RpcError, SCOPED_KEYS_CAPABILITY, Sealing, SealingPublicKey, op,
+    DeviceSet, InspectRequest, KEY_PRIOR_CAPABILITY, KEY_STEP_CAPABILITY, KeyStepRequest,
+    MachineDetails, MachineId, MachineTarget, Namespace, OperationId, PARENT_VERSIONS_CAPABILITY,
+    RpcError, SCOPED_KEYS_CAPABILITY, Sealing, SealingPublicKey, op,
 };
 
 use super::super::Error;
@@ -41,13 +41,6 @@ pub(in crate::handlers) struct Member {
 }
 
 impl Member {
-    /// The grant this Member holds for the key `code` names.
-    pub(super) fn grant(&self, code: DeviceCode) -> Option<&TrustedGrant> {
-        self.trusted
-            .grants()
-            .find(|held| held.grant.key.code() == code)
-    }
-
     /// This Member as its own Inspect reports it. The Cluster key is the live `sealing`
     /// field: the record in `machine` is the local one, which never carries it.
     pub(in crate::handlers) fn of(details: MachineDetails) -> Self {
@@ -114,28 +107,6 @@ impl Roster {
         })))
     }
 
-    /// Refuse unless every Member answered: a key change must reach them all.
-    ///
-    /// # Errors
-    /// Returns `unavailable` naming the Members that didn't answer.
-    pub(super) fn require_all(&self) -> Result<(), Error> {
-        if self.gaps.is_complete() {
-            return Ok(());
-        }
-        let missing: Vec<String> = self
-            .gaps
-            .failures
-            .iter()
-            .map(|failure| &failure.machine_id)
-            .chain(&self.gaps.omitted)
-            .map(|machine_id| self.reach.name(machine_id))
-            .collect();
-        Err(Error::unavailable(format!(
-            "{} didn't answer over your own connection. A key change needs every server, so connect to each one. Nothing changed.",
-            missing.join(", ")
-        )))
-    }
-
     /// The Cluster key every answering Member holds.
     ///
     /// # Errors
@@ -153,26 +124,6 @@ impl Roster {
             ));
         }
         Ok(first)
-    }
-
-    /// The keys the first Member that answered trusts, which a Volume's version must
-    /// check under.
-    ///
-    /// # Errors
-    /// Returns `not_found` when no Member answered.
-    pub(super) fn trusted(&self) -> Result<&TrustedKeys, Error> {
-        self.members
-            .first()
-            .map(|member| &member.trusted)
-            .ok_or_else(|| Error::not_found("No servers answered. Nothing changed."))
-    }
-
-    pub(super) fn names(&self) -> String {
-        self.members
-            .iter()
-            .map(|member| member.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
     }
 }
 

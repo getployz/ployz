@@ -7,7 +7,7 @@
 //! carries a yes writes exactly the plan the person saw when they said yes, and only while
 //! the yes still counts: from a person, never an agent; on a Machine, from a key it still
 //! accepts when the effect runs. A yes to a plan that changed since asks again, even when the plan now
-//! destroys nothing (`Approval::carried`, `ployz_store::trusted`).
+//! destroys nothing (`Approval::carried`).
 //!
 //! The actors:
 //!
@@ -39,13 +39,12 @@
 //! Each gate is restated by hand from the function it copies, with each shortcut that once
 //! skipped the digest comparison as a `Broken` flag that restores it:
 //!
-//! - An approved Proposal's step (`runCall`) sends the yes into the Store's write in one
-//!   call (`writeCall`, with `asks: "every_deploy"`), and Cloud's Config API
-//!   (`dashboard/src/routes/api/config/-config.handler.ts`, `handleConfigRequest`) sends
-//!   Cloud's own yes on `writeDecided`'s second call (`Store` commands).
-//! - The Store weighs the yes inside that write, under the Environment's lock, so the
-//!   editor's write lands before or after it and never inside (`Write`, each naming its
-//!   gate in `ployz-store`).
+//! - An approved Proposal's step (`runCall`) sent the yes into the Config Store's write in
+//!   one call (`writeCall`, with `asks: "every_deploy"`), and Cloud's Config API
+//!   (`handleConfigRequest`) sent Cloud's own yes on `writeDecided`'s second call (`Store`
+//!   commands). The Store weighed the yes inside that write, under the Environment's lock,
+//!   so the editor's write landed before or after it and never inside (`Write`). This
+//!   release removes both; their arms stay until the Servers' own gate replaces them.
 //! - A Machine checks the caller's management access, `require_management_access`
 //!   (`ployzd-core/src/machine/local_machine.rs`), in `admit_installation`
 //!   (`ployzd-core/src/machine/local_machine/turns.rs`). `finish_mutation`,
@@ -300,8 +299,8 @@ impl Facts {
     }
 }
 
-/// What the Store's gate holds from Cloud (`ployz_store::trusted::Approval`, without
-/// `NotRequired`).
+/// What the Config Store's gate held from Cloud (without `NotRequired`, which only an
+/// Organization with no approver sent).
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Approval {
     Required,

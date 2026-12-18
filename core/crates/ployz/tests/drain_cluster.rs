@@ -18,8 +18,7 @@ use ployz_core::{
 use ployz_testkit::{Cluster, ClusterPlan, poll_until};
 use tokio_util::sync::CancellationToken;
 
-/// The Project a signed-in [`Cli`] keeps, and the Namespace its Environment deploys to.
-const PROJECT: &str = "drain";
+/// The Namespace these tests deploy to.
 const OWNED: &str = "drain-production";
 
 // Reads the request before answering: a reply sent before the request arrives makes Caddy
@@ -42,7 +41,7 @@ async fn moves_containers_off_without_a_gap_or_a_deploy() {
     let [web1, web2] = cluster.initialize_two().await.unwrap();
     let direct = cluster.api_address(0).unwrap();
     let mut client = connect(&direct).await;
-    let cli = Cli::signed_in(&direct);
+    let cli = Cli::new(&direct);
     cli.run(&["server", "set", web1.id.as_str(), "--accepts-ingress=true"]);
 
     let web = serde_json::from_value::<RequestedServiceSpec>(serde_json::json!({
@@ -223,7 +222,7 @@ async fn keeps_the_running_image_when_its_tag_moved() {
         .unwrap();
     let direct = cluster.api_address(0).unwrap();
     let mut client = connect(&direct).await;
-    let cli = Cli::signed_in(&direct);
+    let cli = Cli::new(&direct);
     // A Server pulls an image from a private address only for a signed or full-access
     // create, so this deploy plans and runs on web-2's own socket, as over SSH.
     let mut on_web2 = connect(&cluster.api_address(1).unwrap()).await;
@@ -299,7 +298,7 @@ async fn drain_leaves_what_it_cannot_move() {
     let [web1, web2] = cluster.initialize_two().await.unwrap();
     let direct = cluster.api_address(0).unwrap();
     let mut client = connect(&direct).await;
-    let cli = Cli::signed_out(&direct);
+    let cli = Cli::new(&direct);
     cli.run(&[
         "server",
         "set",
@@ -436,32 +435,14 @@ async fn connect(direct: &str) -> ployz::connect::Client {
 struct Cli {
     direct: String,
     dir: Arc<tempfile::TempDir>,
-    signed_in: bool,
 }
 
 impl Cli {
-    /// With no Config Store, a drain moves nothing that could start on another Server.
-    fn signed_out(direct: &str) -> Self {
+    fn new(direct: &str) -> Self {
         Self {
             direct: direct.to_owned(),
             dir: Arc::new(tempfile::tempdir().unwrap()),
-            signed_in: false,
         }
-    }
-
-    /// With a Config Store of its own, as signing in to Ployz Cloud gives one. Its Project
-    /// owns [`OWNED`] from its first deploy, which deploys nothing, so a drain moves that
-    /// Namespace's Services, each with what the Store keeps for it. It keeps no version
-    /// for the Services these tests start, so web-1 starts each moved copy because this
-    /// CLI reaches it over its own socket.
-    fn signed_in(direct: &str) -> Self {
-        let cli = Self {
-            signed_in: true,
-            ..Self::signed_out(direct)
-        };
-        cli.run(&["project", "new", PROJECT]);
-        cli.run(&["--json", "deploy"]);
-        cli
     }
 
     fn run(&self, args: &[&str]) -> String {
@@ -478,15 +459,8 @@ impl Cli {
             .args(["--connect", &self.direct])
             .env("PLOYZ_CONFIG", self.dir.path().join("config.yaml"))
             .env_remove("PLOYZ_KEY")
-            .env_remove("PLOYZ_STORE")
             .env_remove("PLOYZ_PROJECT")
             .env_remove("PLOYZ_ENV");
-        if self.signed_in {
-            command.env(
-                "PLOYZ_STORE",
-                format!("sqlite:{}", self.dir.path().join("store.db").display()),
-            );
-        }
         let output = command
             .args(args)
             .stderr(std::process::Stdio::inherit())

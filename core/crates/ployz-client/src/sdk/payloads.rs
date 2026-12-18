@@ -82,18 +82,6 @@ impl Declarations {
     }
 }
 
-/// The template catalog's format, as getployz/templates compiles its templates against it:
-/// committed at `templates/template-spec.d.ts` so that repository can fetch it by commit.
-#[must_use]
-pub fn template_spec_declarations() -> String {
-    let mut declarations = Declarations::new();
-    declarations.add::<ployz_store::TemplateSpec>();
-    declarations.add::<ployz_store::TemplateIndex>();
-    declarations.render(
-        "// Generated from ployz-store's template types. Rerun the test that checks it with PLOYZ_BLESS=1.\n\n",
-    )
-}
-
 /// Every declaration the SDK package exports, in name order.
 fn typescript_declarations() -> String {
     let mut declarations = Declarations::new();
@@ -115,8 +103,6 @@ fn typescript_declarations() -> String {
     declarations.add::<crate::sealing_backfill::BackfillSealingKeyRequest>();
     declarations.add::<crate::sealing_backfill::BackfillSealingKeyReport>();
     declarations.add::<crate::drain::DrainScope>();
-    declarations.add::<super::VolumeStartQuery>();
-    declarations.add::<super::VolumeStartFields>();
     declarations.add::<crate::ingress::DoorsChanged>();
     declarations.add::<crate::private_access::AccessChanged>();
     declarations.add::<crate::private_access::PrivateAccessOn>();
@@ -205,36 +191,6 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::config::ResolveVariablesResult>();
     declarations.add::<ployz_core::config::ServiceSettingInput>();
     declarations.add::<ployz_core::config::ServiceSettingChange>();
-    declarations.add::<ployz_store::Query>();
-    declarations.add::<ployz_store::View>();
-    declarations.add::<ployz_store::Command>();
-    declarations.add::<ployz_store::Written>();
-    declarations.add::<ployz_store::Committed>();
-    declarations.add::<ployz_store::Converted>();
-    declarations.add::<ployz_store::Trusted>();
-    declarations.add::<ployz_store::OperationVerb>();
-    declarations.add::<ployz_store::LegacyCount>();
-    declarations.add::<ployz_store::SealedVariable>();
-    declarations.add::<ployz_store::Resealed>();
-    declarations.add::<ployz_store::TemplateIndex>();
-    declarations.add::<ployz_store::GitSource>();
-    declarations.add::<ployz_store::SystemEvent>();
-    declarations.add::<ployz_store::GithubBuild>();
-    declarations.add::<ployz_store::GithubHandOff>();
-    declarations.add::<ployz_store::GithubOwed>();
-    declarations.add::<ployz_store::GithubAsked>();
-    declarations.add::<ployz_store::GithubRecorded>();
-    declarations.add::<ployz_store::GithubCohort>();
-    declarations.add::<ployz_store::GithubRerun>();
-    declarations.add::<ployz_store::GithubSettled>();
-    declarations.add::<ployz_store::GithubTreeQuery>();
-    declarations.add::<ployz_store::GithubTreeView>();
-    declarations.add::<ployz_store::GithubFileQuery>();
-    declarations.add::<ployz_store::GithubFileView>();
-    declarations.add::<ployz_store::GithubClaims>();
-    declarations.add::<ployz_store::Unclaimed>();
-    declarations.add::<ployz_store::OrganizationRemoved>();
-    declarations.add::<ployz_store::AppliedVolume>();
     declarations.add::<super::CopyObservation>();
     declarations.add::<super::PlacesQuery>();
     declarations.add::<super::Places>();
@@ -249,13 +205,6 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::BackupBucketSet>();
     declarations.add::<ployz_core::authority::BucketRecord>();
     declarations.add::<ployz_core::mirror::VolumeSnapshots>();
-    declarations.add::<super::PreviewsSwept>();
-    declarations.add::<super::PreviewHomes>();
-    declarations.add::<ployz_store::OpenPreviewsQuery>();
-    declarations.add::<ployz_store::OpenPreviewsView>();
-    declarations.add::<ployz_store::PreviewRuleQuery>();
-    declarations.add::<ployz_store::PreviewRuleView>();
-    declarations.add::<ployz_store::PreviewPlan>();
     declarations.add::<ployz_core::InspectVolumeCopyRequest>();
     declarations.add::<ployz_core::SeedVolumeRequest>();
     declarations.add::<ployz_core::SeedCopyRequest>();
@@ -269,7 +218,6 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_agent_tools::ToolDef>();
     declarations.add::<ployz_agent_tools::PublishedCommand>();
     declarations.add::<ployz_agent_tools::CommandRun>();
-    declarations.add::<ployz_agent_tools::Place>();
     declarations.add::<ployz_agent_tools::Step>();
     declarations.add::<ployz_agent_tools::Refusal>();
     declarations.add::<ployz_agent_tools::Fix>();
@@ -283,10 +231,6 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_agent_tools::cloud::LogsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::StoredLogsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::MetricsAnswer>();
-    declarations.add::<ployz_agent_tools::cloud::CopiesAnswer>();
-    declarations.add::<ployz_agent_tools::cloud::SnapshotsAnswer>();
-    declarations.add::<ployz_agent_tools::cloud::BackupsAnswer>();
-    declarations.add::<ployz_agent_tools::cloud::OperationsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::EventsAnswer>();
 
     declarations.render(HEADER)
@@ -294,12 +238,10 @@ fn typescript_declarations() -> String {
 
 /// Every file the SDK package's `generated/` directory holds, by file name: the payload
 /// declarations, `@ployz/sdk/capabilities` as a `CapabilityName` union and ES and CommonJS
-/// modules listing every capability the daemon serves, the settings catalog, and
-/// `@ployz/sdk/cloud-contract` as the constants Cloud chooses and the CLI matches.
+/// modules listing every capability the daemon serves, and `@ployz/sdk/cloud-contract` as
+/// the constants Cloud chooses and the CLI matches.
 #[must_use]
-pub fn generated_files() -> [(&'static str, String); 8] {
-    let catalog = ployz_store::catalog::schema(None).expect("the whole catalog always renders");
-    let catalog = serde_json::to_string_pretty(&catalog).expect("a JSON value serializes");
+pub fn generated_files() -> [(&'static str, String); 7] {
     let [declarations, esm, cjs] = capabilities_files();
     let [contract_declarations, contract_esm, contract_cjs] = cloud_contract_files();
     [
@@ -307,7 +249,6 @@ pub fn generated_files() -> [(&'static str, String); 8] {
         declarations,
         esm,
         cjs,
-        ("catalog.json", format!("{catalog}\n")),
         contract_declarations,
         contract_esm,
         contract_cjs,
@@ -318,7 +259,6 @@ pub fn generated_files() -> [(&'static str, String); 8] {
 enum Constant {
     Number(i128),
     Text(&'static str),
-    List(&'static [&'static str]),
 }
 
 impl Constant {
@@ -326,13 +266,12 @@ impl Constant {
         match self {
             Self::Number(number) => number.to_string(),
             Self::Text(text) => format!("{text:?}"),
-            Self::List(items) => format!("{items:?}"),
         }
     }
 }
 
 fn cloud_contract_constants() -> Vec<(&'static str, Constant)> {
-    use Constant::{List, Number, Text};
+    use Constant::{Number, Text};
     use ployz_core::cloud_contract as contract;
     vec![
         ("UPLOAD_LIMIT", Number(contract::UPLOAD_LIMIT as i128)),
@@ -363,7 +302,6 @@ fn cloud_contract_constants() -> Vec<(&'static str, Constant)> {
             Number(contract::CLOCK_SKEW_MILLIS.into()),
         ),
         ("ACK_WAIT_MILLIS", Number(contract::ACK_WAIT_MILLIS.into())),
-        ("TEMPLATE_FEATURES", List(ployz_store::TEMPLATE_FEATURES)),
     ]
 }
 
@@ -419,23 +357,4 @@ fn capabilities_files() -> [(&'static str, String); 3] {
             ),
         ),
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_committed_template_spec_matches_the_rust_types() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../templates/template-spec.d.ts");
-        let text = super::template_spec_declarations();
-        if std::env::var_os("PLOYZ_BLESS").is_some() {
-            std::fs::write(&path, &text).unwrap();
-        }
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap_or_default(),
-            text,
-            "rerun with PLOYZ_BLESS=1 and commit {}",
-            path.display()
-        );
-    }
 }

@@ -106,26 +106,10 @@ fn a_refusal_repeats_no_value_that_did_not_parse_as_its_kind() {
             &["exec", "web", "--", "env", "AUTH_TOKEN=SENTINEL", "true"][..],
             "exec web -- '<COMMAND>'",
         ),
-        (
-            &["set", "web.startCommand=serve --token SENTINEL"],
-            "set 'web.startCommand=<VALUE>'",
-        ),
-        (
-            &["set", "web.preDeployCommand=migrate --password SENTINEL"],
-            "set 'web.preDeployCommand=<VALUE>'",
-        ),
-        (
-            &["set", "web.env.KEY=SENTINEL"],
-            "set 'web.env.KEY=<VALUE>'",
-        ),
-        // A number Setting given text: its value didn't validate as its type.
-        (
-            &["set", "web.replicas=SENTINEL"],
-            "set 'web.replicas=<VALUE>'",
-        ),
+        (&["set", "web.env.KEY=SENTINEL"], "set '<PATH=VALUE>'"),
         (
             &["set", "web", "--patch", r#"{"replicas":"SENTINEL"}"#],
-            "set web --patch '<JSON>'",
+            "set '<PATH=VALUE>' --patch '<JSON>'",
         ),
         // A repository URL with a token, refused before the repository name parses.
         (

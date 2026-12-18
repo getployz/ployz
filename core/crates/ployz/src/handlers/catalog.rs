@@ -1,63 +1,37 @@
-//! `ployz schema` and `ployz explain`: the command tree and the settings catalog,
-//! which need no Store, and completion of Setting paths.
+//! `ployz schema`: the command tree, with every command at the root.
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use clap_complete::engine::{ArgValueCompleter, CompletionCandidate};
-use ployz_core::ServiceName;
-use ployz_core::error_chain;
-use ployz_store::catalog::{self, Explained};
-use ployz_store::{EnvironmentQuery, SettingPath};
 use serde::Serialize;
-use serde_json::Value;
 
 use super::verbs::{self, Approval, Json, KeepsRunning, Stdin, Surface, Verb};
 use super::{Error, leaf_matches};
 use crate::cli::positional;
-use crate::ui::{self, Fields};
+use crate::ui::{self};
 
 /// Where agents find the catalog, stated as a fact at the end of `ployz --help`.
-pub(crate) const SIGNPOST: &str = "Settings catalog: `ployz schema --json` lists every command and Setting; `ployz explain SERVICE.SETTING` describes one Setting.";
+pub(crate) const SIGNPOST: &str = "Command catalog: `ployz schema --json` lists every command.";
 
 pub(super) fn schema_command(command: Command) -> Command {
     command
-        .about("Print the settings catalog as JSON Schema, with every command at the root: all of it, one Service, or one Setting")
-        .arg(
-            positional("path", false)
-                .help("SERVICE or SERVICE.SETTING")
-                .add(setting_paths()),
-        )
+        .about("Print every command as JSON")
+        .arg(positional("path", false).help("SERVICE or SERVICE.SETTING"))
 }
 
 pub(super) fn explain_command(command: Command) -> Command {
     command
         .about("Describe one Setting with an example")
-        .arg(
-            positional("path", true)
-                .help("SERVICE.SETTING, for example web.replicas, or a Setting's name alone, such as memLimit")
-                .add(setting_paths()),
-        )
+        .arg(positional("path", true).help(
+        "SERVICE.SETTING, for example web.replicas, or a Setting's name alone, such as memLimit",
+    ))
 }
 
 pub(super) fn schema(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
-    let path = leaf_matches(root).get_one::<String>("path");
-    let mut schema = catalog::schema(path.map(String::as_str)).map_err(|mut error| {
-        // The Service as typed, when it is one; output never repeats other typed text.
-        let service = path
-            .and_then(|path| path.split('.').next())
-            .and_then(|service| ServiceName::parse(service).ok())
-            .map_or_else(|| "<SERVICE>".to_owned(), |service| service.to_string());
-        error.message = error_chain::then_sentence(
-            &error.message,
-            &format!(
-                "`ployz schema` takes SERVICE or SERVICE.SETTING; `ployz schema {service}` lists its Settings"
-            ),
-        );
-        error
-    })?;
-    if let (None, Some(object)) = (path, schema.as_object_mut()) {
-        object.insert("x-ployz-commands".into(), serde_json::to_value(commands())?);
+    if leaf_matches(root).get_one::<String>("path").is_some() {
+        return Err(super::unavailable::feature("The settings catalog"));
     }
-    out.show(&schema).map_err(Into::into)
+    let commands = serde_json::to_value(commands())?;
+    out.show(&serde_json::json!({ "x-ployz-commands": commands }))
+        .map_err(Into::into)
 }
 
 /// Who owns a command: this binary, or the Ployz Cloud it is signed in to.
@@ -300,199 +274,6 @@ fn arg_type(arg: &Arg) -> ArgType {
     }
 }
 
-/// One Setting with a command that sets it.
-#[derive(Serialize)]
-struct Explanation {
-    path: String,
-    schema: Value,
-    example: String,
-}
-
-/// The Service a Setting named alone is explained on; output says `SERVICE` instead.
-const ANY_SERVICE: &str = "service";
-
-pub(super) fn explain(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
-    let typed = leaf_matches(root)
-        .get_one::<String>("path")
-        .expect("path is required");
-    let path = in_catalog_case(typed);
-    let Explained { path, schema } = if path.contains('.') {
-        catalog::explain(&path)?
-    } else {
-        let generic = format!("{ANY_SERVICE}.{path}");
-        catalog::explain(&generic).map_err(|refused| {
-            // A Setting that needs an entry, such as `mounts`: the catalog says how to name one.
-            if SettingPath::parse(&format!("{generic}.entry")).is_ok() {
-                return Error::from(refused);
-            }
-            Error::usage(format!(
-                "{typed:?} is no Setting. Explain one as SERVICE.SETTING, such as web.memLimit; `ployz get SERVICE` lists a Service's Settings"
-            ))
-        })?
-    };
-    let named_alone = !typed.contains('.');
-    let shown = |path: &SettingPath| {
-        let path = path.to_string();
-        match path.strip_prefix(&format!("{ANY_SERVICE}.")) {
-            Some(setting) if named_alone => format!("SERVICE.{setting}"),
-            _ => path,
-        }
-    };
-    let example = match schema.pointer("/examples/0") {
-        Some(Value::String(text)) => text.clone(),
-        Some(value) => value.to_string(),
-        None => String::new(),
-    };
-    let example = match path.domains_of() {
-        Some(_) if named_alone => "ployz domain add SERVICE".to_owned(),
-        Some(service) => shell_words::join(["ployz", "domain", "add", service.as_str()]),
-        None => shell_words::join(["ployz", "set", &format!("{}={example}", shown(&path))]),
-    };
-    let explanation = Explanation {
-        path: shown(&path),
-        schema,
-        example,
-    };
-    let schema = &explanation.schema;
-    let text = |key: &str| schema.get(key).and_then(Value::as_str).unwrap_or_default();
-    let mut record = Fields::new()
-        .field("setting", &explanation.path)
-        .field("title", text("title"))
-        .field("description", text("description"))
-        .field("type", type_of(schema));
-    if let Some(values) = schema.get("enum") {
-        record.push("allowed", values);
-    }
-    // The bounds the Store enforces, so a refused value needs no second read: the
-    // schema's own, or its number alternative's (a memory limit also takes a size).
-    let bounded = schema
-        .get("anyOf")
-        .and_then(Value::as_array)
-        .and_then(|options| options.iter().find(|one| one.get("maximum").is_some()))
-        .unwrap_or(schema);
-    let low = bounded
-        .get("minimum")
-        .map(|low| format!("at least {low}"))
-        .or_else(|| {
-            bounded
-                .get("exclusiveMinimum")
-                .map(|low| format!("above {low}"))
-        });
-    let high = bounded.get("maximum").map(|high| format!("at most {high}"));
-    match (low, high) {
-        (Some(low), Some(high)) => record.push("range", format_args!("{low}, {high}")),
-        (Some(bound), None) | (None, Some(bound)) => record.push("range", bound),
-        (None, None) => {}
-    }
-    if let Some(default) = schema.get("default") {
-        record.push("default", default);
-    }
-    record.push("applies", text("x-ployz-apply"));
-    record.push("example", &explanation.example);
-    out.fields(&explanation, &record).map_err(Into::into)
-}
-
-/// `path` with its Setting's name in the catalog's case, so `web.memlimit` and `MEMLIMIT`
-/// name `memLimit`. Paths into volumes, configs and setup are left as typed.
-fn in_catalog_case(path: &str) -> String {
-    let (service, rest) = match path.split_once('.') {
-        Some((service, rest)) => (Some(service), rest),
-        None => (None, path),
-    };
-    if matches!(service, Some("setup" | "volumes" | "configs")) || path.starts_with('@') {
-        return path.to_owned();
-    }
-    let (name, tail) = rest
-        .split_once('.')
-        .map_or((rest, None), |(name, tail)| (name, Some(tail)));
-    let Some(known) = catalog::complete(&format!("{ANY_SERVICE}."))
-        .into_iter()
-        .filter_map(|setting| Some(setting.split_once('.')?.1.to_owned()))
-        .find(|setting| setting.eq_ignore_ascii_case(name))
-    else {
-        return path.to_owned();
-    };
-    [service, Some(known.as_str()), tail]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(".")
-}
-
-/// A schema's type, or its alternatives' (`string or object`) when it has several.
-fn type_of(schema: &Value) -> String {
-    if let Some(kind) = schema.get("type").and_then(Value::as_str) {
-        return kind.to_owned();
-    }
-    let mut kinds: Vec<&str> = schema
-        .get("anyOf")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|alternative| alternative.get("type")?.as_str())
-        .collect();
-    kinds.dedup();
-    kinds.join(" or ")
-}
-
-/// Completes `SERVICE.SETTING`: Service names from the Store when it is reachable,
-/// then the catalog's Settings once a Service is typed, and the Environment's own
-/// variables (`SERVICE.env.KEY`) and mounts (`SERVICE.mounts.VOLUME`).
-pub(crate) fn setting_paths() -> ArgValueCompleter {
-    ArgValueCompleter::new(|current: &std::ffi::OsStr| {
-        let current = current.to_string_lossy();
-        let stored = stored_paths();
-        let paths = if current.contains('.') {
-            let mut paths = catalog::complete(&current);
-            paths.extend(
-                stored
-                    .into_iter()
-                    .filter(|path| path.starts_with(current.as_ref())),
-            );
-            paths.sort();
-            paths.dedup();
-            paths
-        } else {
-            let mut services: Vec<String> = stored
-                .iter()
-                .filter_map(|path| path.split('.').next())
-                .filter(|service| service.starts_with(current.as_ref()))
-                .map(|service| format!("{service}."))
-                .collect();
-            services.dedup();
-            services
-        };
-        paths.into_iter().map(CompletionCandidate::new).collect()
-    })
-}
-
-/// Every Setting path of the scoped Environment, or none when the Store is out of
-/// reach. Completion sees no flags, so scope comes from `PLOYZ_PROJECT`, `PLOYZ_ENV`
-/// and the directory link.
-fn stored_paths() -> Vec<String> {
-    let scope = || -> Option<Vec<String>> {
-        let config = std::env::var(crate::env::CONFIG)
-            .unwrap_or_else(|_| crate::context::default_config_path());
-        let config = crate::context::expand_home(std::path::Path::new(&config));
-        let store = super::store::backend_at(&config).ok()??;
-        let environment = super::link::scope_from_env(&config).ok()?.at();
-        let query = EnvironmentQuery {
-            environment,
-            path: None,
-            all: true,
-        };
-        let view = store.read(&query).ok()?;
-        Some(
-            view.region_row()
-                .into_iter()
-                .chain(view.settings)
-                .map(|row| row.path.to_string())
-                .collect(),
-        )
-    };
-    scope().unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,15 +342,5 @@ mod tests {
             unmarked.is_empty(),
             "these read stdin unmarked: {unmarked:?}"
         );
-    }
-
-    #[test]
-    fn a_variable_reads_as_its_alternatives() {
-        let variable = catalog::explain("web.env.KEY").unwrap().schema;
-        assert_eq!(type_of(&variable), "string or object");
-        let replicas = catalog::explain("web.replicas").unwrap().schema;
-        assert_eq!(type_of(&replicas), "integer or object or array");
-        let domains = catalog::explain("web.domains").unwrap().schema;
-        assert_eq!(type_of(&domains), "array");
     }
 }

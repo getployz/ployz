@@ -1,8 +1,13 @@
 use ployz_core::Region;
 use ployz_core::{Hint, InitialMachinePolicy, Machine, MachineLabelKey, MachineLabelValue};
-use ployz_store::region_key;
 
 use crate::failure::Failure as Error;
+
+/// `value` in lowercase, when that is a region key.
+fn region_key(value: impl Into<String>) -> Result<Region, ployz_core::RpcError> {
+    Region::parse(value.into())
+        .map_err(|_| ployz_core::RpcError::invalid_argument(Region::KEY_RULE))
+}
 
 /// The policy the `server add` flags ask for. The region stays out of the labels until the
 /// Server is known: a new Server starts in the region asked, else in default, and a Server

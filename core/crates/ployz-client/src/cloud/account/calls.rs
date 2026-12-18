@@ -1,7 +1,7 @@
 //! Calls to `/api/cli`: one that answers at once, one Cloud runs durably and the CLI
 //! follows, and Cloud's own refusals.
 
-use ployz_agent_tools::{Act, CloudQuery};
+use ployz_agent_tools::CloudQuery;
 use ployz_core::RpcError;
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -35,12 +35,11 @@ pub async fn start_run(
     Ok(queued.id)
 }
 
-/// What `ployz mcp` hands Cloud: an ask's query or an Act.
+/// What the CLI hands Cloud: an ask's query.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CloudCall {
     Ask(CloudQuery),
-    Act(Act),
 }
 
 /// Cloud's answer to `call`.
@@ -54,7 +53,6 @@ pub async fn agent_call<T: DeserializeOwned>(
 ) -> Result<T, StoreCallError> {
     let path = match call {
         CloudCall::Ask(_) => "agent/ask",
-        CloudCall::Act(_) => "agent/act",
     };
     let body = serde_json::to_value(call).expect("a Cloud call is JSON");
     cli_answer(credential, Method::POST, path, &body, None).await

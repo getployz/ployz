@@ -62,29 +62,21 @@ run_archive() {
     rm -rf "$directory"
 }
 
-# The released CLI's two Config Store paths: the hidden in-process SQLite Store,
-# and Cloud over HTTPS with the binary's own TLS roots (a refused token proves the
-# handshake; `unavailable` would mean TLS or DNS failed).
+# The released CLI reaches Cloud over HTTPS with the binary's own TLS roots (a refused
+# token proves the handshake; `unavailable` would mean TLS or DNS failed).
 smoke_cli() {
     archive=$1 binary=$2 runner=$3
     home=$(mktemp -d)
     # $runner is empty or a command prefix such as `qemu-aarch64`.
     # shellcheck disable=SC2086
     ployz() { env HOME="$home" PLOYZ_CONFIG="$home/config.yaml" $runner "$binary" --json --why "release check" "$@"; }
-    export PLOYZ_STORE="sqlite:$home/store.db"
-    ployz project new smoke >/dev/null || fail "$archive cannot create a Project in the hidden SQLite Store"
-    ployz service add web --image nginx:1 --project smoke >/dev/null || fail "$archive cannot add a Service"
-    # Capture first: `grep -q` exits on the first match and, under pipefail, the writer's SIGPIPE fails the pipe.
-    setting=$(ployz get web.replicas --project smoke) || fail "$archive cannot read a Setting back"
-    grep -Fq '"value": 1' <<<"$setting" || fail "$archive read back the wrong Setting: $setting"
-    unset PLOYZ_STORE
     set +e
     # Any key's seed: Cloud refuses one it doesn't know, which it can only say over HTTPS.
-    cloud=$(PLOYZ_KEY=$(printf '5e%.0s' $(seq 32)) ployz project ls)
+    cloud=$(PLOYZ_KEY=$(printf '5e%.0s' $(seq 32)) ployz org ls)
     set -e
     code=$(printf '%s' "$cloud" | sed -n 's/.*"code":"\([a-z_]*\)".*/\1/p')
     case "$code" in
-        unauthenticated | unsupported) ;;
+        unauthenticated) ;;
         *) fail "$archive did not reach Cloud over HTTPS: $cloud" ;;
     esac
     rm -rf "$home"

@@ -128,7 +128,7 @@ impl Progress {
         let running = steps.entry(key.clone()).or_default();
         running.open += 1;
         if running.open == 1 {
-            running.span = Some(ployz_store::trace::under_current(|| {
+            running.span = Some(crate::trace::under_current(|| {
                 tracing::info_span!(
                     target: crate::trace::TARGET,
                     "step",

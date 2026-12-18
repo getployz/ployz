@@ -14,17 +14,11 @@ mod bound_work;
 #[cfg(test)]
 mod bridge_notes;
 #[cfg(test)]
-mod build_cohort;
-#[cfg(test)]
-mod build_handoff;
-#[cfg(test)]
 mod caddy_load;
 #[cfg(test)]
 mod certificate_transfer;
 #[cfg(test)]
 mod drain_copy;
-#[cfg(test)]
-mod first_placement;
 #[cfg(test)]
 mod harness;
 #[cfg(test)]
@@ -40,15 +34,11 @@ mod published_acks;
 #[cfg(test)]
 mod region_placement;
 #[cfg(test)]
-mod removal_marks;
-#[cfg(test)]
 mod retired_fence;
 #[cfg(test)]
 mod route_watch;
 #[cfg(test)]
 mod rule_end;
-#[cfg(test)]
-mod runner_standing;
 #[cfg(test)]
 mod runtime_rows;
 #[cfg(test)]

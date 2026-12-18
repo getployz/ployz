@@ -8,7 +8,6 @@ covers:
   - core/crates/ployz-decide/src/rule_mark.rs
   - core/crates/ployz-decide/src/service_floor.rs
   - core/crates/ployz/src/handlers/build.rs
-  - core/crates/ployz/src/handlers/build/rule.rs
   - core/crates/ployzd-api/src/machine_api/local.rs
   - core/crates/ployzd-core/src/build.rs
   - core/crates/ployzd-core/src/build/source.rs

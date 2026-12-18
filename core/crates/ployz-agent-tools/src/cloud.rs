@@ -14,7 +14,7 @@ use ts_rs::TS;
 
 use super::step::{AttemptId, Freshness, ServerName, ServerRef, Timestamp};
 use ployz_core::scrub::excerpt::LogText;
-use ployz_store::{DeploymentId, VolumeName};
+use ployz_core::{DeploymentLogId, VolumeName};
 
 /// The answer to `CloudQuery::Servers`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -221,7 +221,7 @@ pub struct ContainerReport {
     #[ts(optional)]
     pub started_at: Option<Timestamp>,
     pub image: String,
-    pub deployment: Option<DeploymentId>,
+    pub deployment: Option<DeploymentLogId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -335,8 +335,8 @@ pub struct ServiceUse {
 /// The Project and Environment that own a Namespace.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct NamespaceOwner {
-    pub project: ployz_store::ProjectName,
-    pub environment: ployz_store::EnvironmentName,
+    pub project: ployz_core::ProjectName,
+    pub environment: ployz_core::EnvironmentName,
 }
 
 /// One metric over the range. A metric with no reading has none of the three.
@@ -384,7 +384,7 @@ pub struct MetricEvent {
     pub server: ServerName,
     pub namespace: Namespace,
     pub service: ServiceName,
-    pub deployment: Option<DeploymentId>,
+    pub deployment: Option<DeploymentLogId>,
     #[serde(flatten)]
     #[ts(flatten)]
     pub kind: MarkerKind,

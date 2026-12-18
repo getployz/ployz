@@ -8,24 +8,15 @@ use ployz_core::{
     MachineUpgradeAttemptId, MachineUpgradeOutcome, MachineUpgradeStage, MachineVersion,
     RequestMachineUpgradeRequest, RpcErrorCode, op,
 };
-use reqwest::Method;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::cloud;
-use crate::{
-    cloud::account::{Credential, Settled, StoreCallError},
-    cloud::reply::EndedCode,
-    cluster::Client,
-    connect::ConnectError,
-    ingress::Followed,
-};
+use crate::{cluster::Client, connect::ConnectError, ingress::Followed};
 
 use serde_json::json;
 
-use super::super::{Error, leaf_matches, runtime, string_values, with_client};
-use super::ConnectionOptions;
+use super::super::{Error, leaf_matches, string_values, with_client};
 use crate::cli::Rerun;
 use crate::cluster::{Call, Wait, setup_outcome};
 
@@ -113,9 +104,6 @@ pub(in crate::handlers) fn upgrade(
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
-    if matches.get_flag("all") {
-        return behind(root, matches.get_one::<MachineRelease>("version"), out);
-    }
     let release = matches
         .get_one::<MachineRelease>("version")
         .cloned()
@@ -127,20 +115,6 @@ pub(in crate::handlers) fn upgrade(
     args.extend(selectors.iter().map(String::as_str));
     args.extend(allow_downgrade.then_some("--allow-downgrade"));
     let rerun = super::super::rerun(matches, &args);
-    let runtime = runtime()?;
-    if let Some(credential) = super::super::route::cloud_runs(&runtime, matches)? {
-        let direct = direct(root)?;
-        return through_cloud(
-            &runtime,
-            root,
-            &credential,
-            &release,
-            &selectors,
-            direct,
-            out,
-        );
-    }
-    drop(runtime);
     let recovery_matches = matches.clone();
     let downgrade_asks = (!allow_downgrade).then(|| Rerun::again(root));
     with_client(root, |client| {
@@ -164,230 +138,14 @@ pub(in crate::handlers) fn upgrade(
     })
 }
 
-fn behind(
-    root: &ArgMatches,
-    release: Option<&MachineRelease>,
-    out: crate::ui::Answer,
-) -> Result<crate::ui::Done, Error> {
-    let channel = match release {
-        None => None,
-        Some(MachineRelease::Exact(version)) => {
-            return Err(Error::usage(format!(
-                "--all upgrades along a Release Channel, stable or beta, not {version}. No changes made."
-            )));
-        }
-        Some(channel @ (MachineRelease::Stable | MachineRelease::Beta)) => {
-            Some(channel.to_string())
-        }
-    };
-    let runtime = runtime()?;
-    let Some(credential) = super::super::route::cloud_runs(&runtime, leaf_matches(root))? else {
-        return Err(Error::usage(
-            "--all has Ployz Cloud upgrade every Server behind, so it needs `ployz login` and no \
-             --context or --connect. Without Cloud, name each Server: \
-             ployz server upgrade VERSION SERVER... No changes made.",
-        ));
-    };
-    let key = uuid::Uuid::new_v4().to_string();
-    let rollout = match runtime.block_on(cloud::account::upgrade_behind(
-        &credential,
-        channel.as_deref(),
-        &key,
-    )) {
-        Err(StoreCallError::Refused(refused)) if cloud::reply::channel_mismatch(&refused) => {
-            let along = refused
-                .details
-                .get("channel")
-                .and_then(serde_json::Value::as_str)
-                .map(|channel| Hint::from(Rerun::again(root).set("version", channel)));
-            return Err(match along {
-                Some(hint) => Error::from(refused).hint(hint),
-                None => refused.into(),
-            });
-        }
-        started => started?,
-    };
-    let channel = &rollout.channel;
-    match rollout.servers.as_slice() {
-        [] => {
-            return out
-                .reply(&json!(rollout), || {
-                    crate::ui::stream(format_args!("No Server online is behind {channel}."));
-                })
-                .map_err(Into::into);
-        }
-        [_] => {}
-        many => crate::ui::stream(format_args!(
-            "Upgrading {} Servers to the newest {channel} release, one at a time: {}.",
-            many.len(),
-            many.iter()
-                .map(|server| server.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
-    }
-    let mut attempts = Vec::new();
-    let mut skipped = Vec::new();
-    for (index, server) in rollout.servers.iter().enumerate() {
-        let name = server.name.as_str();
-        let rest = || rollout.servers.get(index + 1..).unwrap_or_default();
-        crate::ui::stream(format_args!("Upgrading Server {name}."));
-        let followed = runtime.block_on(cloud::account::follow_run::<Settled<CloudUpgrade>>(
-            &credential,
-            &format!("server-upgrades/{}", server.attempt),
-            &format!("Upgrading Server {name}"),
-            None,
-        ));
-        let settled = match followed {
-            Ok(settled) => settled.expect("a run followed without a deadline settles or fails"),
-            Err(error) => {
-                return rollout_cut_short(attempts, rest(), &skipped, name, error.into(), out);
-            }
-        };
-        let upgrade = match settled {
-            Settled::Ended { code, message } if EndedCode::from_wire(&code) == EndedCode::Busy => {
-                crate::ui::warn(format!("Skipped Server {name}: {message}"));
-                skipped.push((server.id, message));
-                continue;
-            }
-            settled @ (Settled::Finished(_) | Settled::Ended { .. } | Settled::Unrecognized) => {
-                match settled.finished() {
-                    Ok(upgrade) => upgrade,
-                    Err(error) => {
-                        return rollout_cut_short(attempts, rest(), &skipped, name, error, out);
-                    }
-                }
-            }
-        };
-        let stopped = stopped(name, &upgrade);
-        attempts.push(CloudAttempted {
-            server: server.id,
-            id: server.attempt.clone(),
-            upgrade,
-        });
-        if let Some(stopped) = stopped {
-            return rollout_cut_short(attempts, rest(), &skipped, name, stopped, out);
-        }
-    }
-    let result = Report {
-        attempts,
-        unattempted: Vec::new(),
-        skipped: Some(reported(&skipped)),
-        ingress: None,
-    }
-    .value();
-    if skipped.is_empty() {
-        return out.json_only(&result).map_err(Into::into);
-    }
-    let names = rollout
-        .servers
-        .iter()
-        .filter(|server| skipped.iter().any(|(id, _)| *id == server.id))
-        .map(|server| server.name.as_str())
-        .collect::<Vec<_>>();
-    let message = match names.as_slice() {
-        [one] => format!("Skipped Server {one}; it took no Upgrade."),
-        many => format!("Skipped Servers {}; they took no Upgrade.", many.join(", ")),
-    };
-    out.committed(
-        result,
-        Err(Error::coded(RpcErrorCode::Unavailable, message).hint(Rerun::again(root))),
-    )
-}
-
-fn rollout_cut_short(
-    attempts: Vec<CloudAttempted>,
-    rest: &[cloud::account::BehindServer],
-    skipped: &[(MachineId, String)],
-    after: &str,
-    error: Error,
-    out: crate::ui::Answer,
-) -> Result<crate::ui::Done, Error> {
-    if attempts.is_empty() && skipped.is_empty() {
-        return Err(error);
-    }
-    if let Some(warning) =
-        unattempted_warning(rest.iter().map(|server| server.name.to_string()), after)
-    {
-        crate::ui::warn(warning);
-    }
-    let result = Report {
-        attempts,
-        unattempted: rest.iter().map(|server| server.id).collect(),
-        skipped: Some(reported(skipped)),
-        ingress: None,
-    }
-    .value();
-    out.committed(result, Err(error))
-}
-
-fn reported(skipped: &[(MachineId, String)]) -> Vec<SkippedServer<'_>> {
-    skipped
-        .iter()
-        .map(|(server, reason)| SkippedServer {
-            server: *server,
-            reason,
-        })
-        .collect()
-}
-
-#[derive(Deserialize, Serialize)]
-struct CloudUpgrade {
-    outcome: CloudOutcome,
-    from_version: Option<String>,
-    target_version: Option<String>,
-    message: Option<String>,
-}
-
-/// How Cloud says an upgrade ended. A word this CLI doesn't know prints back as Cloud sent
-/// it and reads as Cloud not knowing whether the Server upgraded.
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum CloudOutcome {
-    Succeeded,
-    Failed,
-    Interrupted,
-    #[serde(untagged)]
-    Unknown(String),
-}
-
-/// An upgrade Cloud ran and the Server it ran on, as `--json` prints it.
-#[derive(Serialize)]
-struct CloudAttempted {
-    server: MachineId,
-    /// Cloud's run.
-    id: String,
-    #[serde(flatten)]
-    upgrade: CloudUpgrade,
-}
-
-impl CloudAttempted {
-    /// Whether this Server moved to another version.
-    fn upgraded(&self) -> bool {
-        matches!(self.upgrade.outcome, CloudOutcome::Succeeded)
-            && self.upgrade.from_version != self.upgrade.target_version
-    }
-}
-
-/// A Server that took no Upgrade, as `--json` prints it.
-#[derive(Serialize)]
-struct SkippedServer<'a> {
-    server: MachineId,
-    reason: &'a str,
-}
-
-/// What `--json` prints for a run on either path. Each path leaves out the keys it never
-/// had, so the bytes are the ones each printed before they shared this type; the keys come
-/// out sorted because [`Report::value`] goes through `serde_json::Value`.
+/// What `--json` prints for a run; the keys come out sorted because [`Report::value`] goes
+/// through `serde_json::Value`.
 #[derive(Serialize)]
 struct Report<'a, A> {
     attempts: Vec<A>,
     unattempted: Vec<MachineId>,
-    /// Cloud's runs list the Servers that took no Upgrade; a direct run has no such key.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    skipped: Option<Vec<SkippedServer<'a>>>,
-    /// A direct run that upgraded every Server says how the Ingress Proxy moved, `null` when
-    /// no Server held the ingress role; a run that stopped, and Cloud's, have no such key.
+    /// A run that upgraded every Server says how the Ingress Proxy moved, `null` when no
+    /// Server held the ingress role; a run that stopped has no such key.
     #[serde(skip_serializing_if = "Option::is_none")]
     ingress: Option<Option<&'a [Followed]>>,
 }
@@ -402,257 +160,7 @@ fn ids(machines: &[Machine]) -> Vec<MachineId> {
     machines.iter().map(|machine| machine.id).collect()
 }
 
-fn direct(root: &ArgMatches) -> Result<Option<Hint>, Error> {
-    let config = ConnectionOptions::from_matches(root)?.load_or_empty_config()?;
-    Ok(config
-        .current_context()
-        .map(|context| Rerun::again(root).set("context", context).into()))
-}
-
-fn through_cloud(
-    runtime: &tokio::runtime::Runtime,
-    root: &ArgMatches,
-    credential: &Credential,
-    release: &MachineRelease,
-    selectors: &[String],
-    direct: Option<Hint>,
-    out: crate::ui::Answer,
-) -> Result<crate::ui::Done, Error> {
-    let only_direct = |message: String| {
-        let error = Error::usage(message);
-        match direct.clone() {
-            Some(hint) => error.hint(hint),
-            None => error,
-        }
-    };
-    let channel = match release {
-        MachineRelease::Stable | MachineRelease::Beta => release.to_string(),
-        MachineRelease::Exact(version) => {
-            return Err(only_direct(format!(
-                "Cloud upgrades along your Organization's Release Channel, not to {version}; \
-                 pass --context to upgrade to an exact version. No changes made."
-            )));
-        }
-    };
-    // Ids route the runs, and only the Engine knows the names prose says.
-    let servers = runtime.block_on(async {
-        let mut client = super::super::route::connect(leaf_matches(root), None).await?;
-        selected_machines(&mut client, selectors).await
-    })?;
-    let unattempted = |from: usize| servers.get(from..).unwrap_or_default();
-    let mut attempts = Vec::new();
-    let mut skipped = Vec::new();
-    for (index, (machine, selector)) in servers.iter().zip(selectors).enumerate() {
-        let (id, name) = (machine.id, machine.name.as_str());
-        let started = runtime.block_on(cloud::account::start_run(
-            credential,
-            Method::POST,
-            &format!("servers/{id}/upgrade"),
-            &json!({ "channel": channel, "server_name": name }),
-            cloud::http::Carried::default(),
-        ));
-        let run = match started {
-            Ok(run) => run,
-            Err(StoreCallError::Refused(refused)) if cloud::reply::channel_mismatch(&refused) => {
-                let along = refused
-                    .details
-                    .get("channel")
-                    .and_then(serde_json::Value::as_str)
-                    .map(|channel| Hint::from(Rerun::again(root).set("version", channel)));
-                let error = match along {
-                    Some(hint) => Error::from(refused).hint(hint),
-                    None => refused.into(),
-                };
-                return cut_short(attempts, unattempted(index), &skipped, name, error, out);
-            }
-            Err(StoreCallError::Refused(refused)) if refused.code == RpcErrorCode::Unavailable => {
-                skipped.push(skip(machine, selector, refused.message));
-                continue;
-            }
-            Err(error) => {
-                return cut_short(
-                    attempts,
-                    unattempted(index),
-                    &skipped,
-                    name,
-                    error.into(),
-                    out,
-                );
-            }
-        };
-        crate::ui::stream(format_args!("Upgrading Server {name}."));
-        let followed = runtime.block_on(cloud::account::follow_run::<Settled<CloudUpgrade>>(
-            credential,
-            &format!("server-upgrades/{run}"),
-            &format!("Upgrading Server {name}"),
-            None,
-        ));
-        let settled = match followed {
-            Ok(settled) => settled.expect("a run followed without a deadline settles or fails"),
-            Err(error) => {
-                return cut_short(
-                    attempts,
-                    unattempted(index + 1),
-                    &skipped,
-                    name,
-                    error.into(),
-                    out,
-                );
-            }
-        };
-        let finished = match settled {
-            Settled::Ended { code, message } if EndedCode::from_wire(&code) == EndedCode::Busy => {
-                skipped.push(skip(machine, selector, message));
-                continue;
-            }
-            settled @ (Settled::Finished(_) | Settled::Ended { .. } | Settled::Unrecognized) => {
-                settled.finished()
-            }
-        };
-        let upgrade = match finished {
-            Ok(upgrade) => upgrade,
-            Err(error) => {
-                return cut_short(attempts, unattempted(index + 1), &skipped, name, error, out);
-            }
-        };
-        let stopped = stopped(name, &upgrade).map(|stopped| {
-            // A Server that failed outright, with none moved before it, fails the run;
-            // it is partial only after an upgrade, and uncertain while Cloud can't tell.
-            let upgraded = attempts.iter().any(CloudAttempted::upgraded);
-            if matches!(
-                upgrade.outcome,
-                CloudOutcome::Failed | CloudOutcome::Interrupted
-            ) && !upgraded
-            {
-                stopped.outcome()
-            } else {
-                stopped
-            }
-        });
-        attempts.push(CloudAttempted {
-            server: id,
-            id: run,
-            upgrade,
-        });
-        if let Some(stopped) = stopped {
-            return cut_short(
-                attempts,
-                unattempted(index + 1),
-                &skipped,
-                name,
-                stopped,
-                out,
-            );
-        }
-    }
-    let result = Report {
-        attempts,
-        unattempted: Vec::new(),
-        skipped: Some(skipped_servers(&skipped)),
-        ingress: None,
-    }
-    .value();
-    let names = skipped
-        .iter()
-        .map(|(machine, _, _)| machine.name.as_str())
-        .collect::<Vec<_>>();
-    let message = match names.as_slice() {
-        [] => return out.json_only(&result).map_err(Into::into),
-        [one] => format!("Skipped Server {one}; it took no Upgrade."),
-        many => format!("Skipped Servers {}; they took no Upgrade.", many.join(", ")),
-    };
-    let retry = Rerun::again(root)
-        .set("version", channel.as_str())
-        .set_all("server", skipped.iter().map(|(_, selector, _)| *selector));
-    let skipped = Error::coded(RpcErrorCode::Unavailable, message).hint(retry);
-    out.committed(result, Err(skipped))
-}
-
-/// End the run on `error`, which Server `after` raised. Upgrades already attempted are
-/// committed, so they print with the error rather than vanish behind it.
-fn cut_short(
-    attempts: Vec<CloudAttempted>,
-    unattempted: &[Machine],
-    skipped: &[Skipped<'_>],
-    after: &str,
-    error: Error,
-    out: crate::ui::Answer,
-) -> Result<crate::ui::Done, Error> {
-    if attempts.is_empty() {
-        return Err(error);
-    }
-    if let Some(warning) = unattempted_warning(names(unattempted), after) {
-        crate::ui::warn(warning);
-    }
-    let result = Report {
-        attempts,
-        unattempted: ids(unattempted),
-        skipped: Some(skipped_servers(skipped)),
-        ingress: None,
-    }
-    .value();
-    out.committed(result, Err(error))
-}
-
 /// A Server that took no Upgrade, the selector that chose it, and why.
-type Skipped<'a> = (&'a Machine, &'a str, String);
-
-fn skip<'a>(machine: &'a Machine, selector: &'a str, reason: String) -> Skipped<'a> {
-    crate::ui::warn(format!("Skipped Server {}: {reason}", machine.name));
-    (machine, selector, reason)
-}
-
-fn skipped_servers<'a>(skipped: &'a [Skipped<'_>]) -> Vec<SkippedServer<'a>> {
-    skipped
-        .iter()
-        .map(|(machine, _, reason)| SkippedServer {
-            server: machine.id,
-            reason,
-        })
-        .collect()
-}
-
-fn stopped(server: &str, upgrade: &CloudUpgrade) -> Option<Error> {
-    let target = upgrade
-        .target_version
-        .as_deref()
-        .unwrap_or("its target version");
-    let reason = upgrade
-        .message
-        .as_deref()
-        .map(|message| format!(": {message}"))
-        .unwrap_or_default();
-    let message = match &upgrade.outcome {
-        CloudOutcome::Succeeded if upgrade.from_version == upgrade.target_version => {
-            crate::ui::stream(format_args!("Server {server} already runs {target}."));
-            return None;
-        }
-        CloudOutcome::Succeeded => {
-            crate::ui::stream(format_args!("Upgraded Server {server} to {target}."));
-            return None;
-        }
-        CloudOutcome::Failed => {
-            crate::ui::stream(format_args!(
-                "Server {server} failed to upgrade to {target}."
-            ));
-            format!("Server {server} failed to upgrade to {target}{reason}")
-        }
-        CloudOutcome::Interrupted => {
-            crate::ui::stream(format_args!(
-                "Server {server} stopped upgrading to {target}."
-            ));
-            format!("The upgrade of Server {server} to {target} was interrupted{reason}")
-        }
-        CloudOutcome::Unknown(_) => {
-            crate::ui::stream(format_args!(
-                "Cloud cannot tell whether Server {server} upgraded to {target}."
-            ));
-            format!("Cloud cannot tell whether Server {server} upgraded to {target}{reason}")
-        }
-    };
-    Some(Error::coded(RpcErrorCode::Internal, message))
-}
-
 /// An upgrade attempt and the Server it ran on, as `--json` prints it.
 #[derive(Serialize)]
 struct Attempted {
@@ -809,7 +317,6 @@ async fn run_all(
             Report {
                 attempts,
                 unattempted: ids(unattempted),
-                skipped: None,
                 ingress: None,
             }
             .value()
@@ -831,7 +338,6 @@ async fn run_all(
     let result = Report {
         attempts,
         unattempted: Vec::new(),
-        skipped: None,
         ingress: Some(
             moved
                 .as_ref()
@@ -1704,101 +1210,6 @@ mod tests {
         }
     }
 
-    fn cloud_upgrade(
-        outcome: &str,
-        from: Option<&str>,
-        target: Option<&str>,
-        message: Option<&str>,
-    ) -> CloudUpgrade {
-        CloudUpgrade {
-            outcome: serde_json::from_value(json!(outcome)).unwrap(),
-            from_version: from.map(Into::into),
-            target_version: target.map(Into::into),
-            message: message.map(Into::into),
-        }
-    }
-
-    fn upgraded_on(machine: &Machine) -> CloudAttempted {
-        CloudAttempted {
-            server: machine.id,
-            id: "run_1".into(),
-            upgrade: cloud_upgrade("succeeded", Some("1.2.2"), Some("1.2.3"), None),
-        }
-    }
-
-    #[test]
-    fn a_cloud_run_prints_one_shape_per_outcome() {
-        let (a, b) = (machine('a', 1), machine('b', 2));
-        let attempts = vec![
-            upgraded_on(&a),
-            CloudAttempted {
-                server: b.id,
-                id: "run_2".into(),
-                upgrade: cloud_upgrade("failed", None, Some("1.2.3"), Some("It broke.")),
-            },
-        ];
-        let skipped = [(&b, "b", "Busy.".to_owned())];
-        let report = Report {
-            attempts,
-            unattempted: ids(&[]),
-            skipped: Some(skipped_servers(&skipped)),
-            ingress: None,
-        };
-        assert_eq!(
-            report.value().to_string(),
-            format!(
-                r#"{{"attempts":[{{"from_version":"1.2.2","id":"run_1","message":null,"outcome":"succeeded","server":"{A}","target_version":"1.2.3"}},{{"from_version":null,"id":"run_2","message":"It broke.","outcome":"failed","server":"{B}","target_version":"1.2.3"}}],"skipped":[{{"reason":"Busy.","server":"{B}"}}],"unattempted":[]}}"#
-            )
-        );
-    }
-
-    #[test]
-    fn a_cloud_server_moved_only_by_a_succeeded_run_that_changed_its_version() {
-        let on = |outcome, from, target| CloudAttempted {
-            server: machine('a', 1).id,
-            id: "run_1".into(),
-            upgrade: cloud_upgrade(outcome, from, target, None),
-        };
-        for (attempt, moved) in [
-            (on("succeeded", Some("1.2.2"), Some("1.2.3")), true),
-            (on("succeeded", Some("1.2.3"), Some("1.2.3")), false),
-            (on("succeeded", None, None), false),
-            (on("succeeded", Some("1.2.2"), None), true),
-            (on("succeeded", None, Some("1.2.3")), true),
-            (on("failed", Some("1.2.2"), Some("1.2.3")), false),
-            (on("interrupted", Some("1.2.2"), Some("1.2.3")), false),
-            (on("rolled_back", Some("1.2.2"), Some("1.2.3")), false),
-        ] {
-            assert_eq!(attempt.upgraded(), moved, "{:?}", attempt.upgrade.outcome);
-        }
-    }
-
-    #[test]
-    fn a_cut_short_run_prints_its_skipped_servers_and_the_error() {
-        let machines = [machine('a', 1), machine('b', 2)];
-        let attempts = vec![upgraded_on(&machines[0])];
-        let skipped = [(&machines[0], "a", "No answer.".to_owned())];
-        let mode = crate::ui::test_mode(true);
-        let (result, captured) = crate::ui::captured(|| {
-            cut_short(
-                attempts,
-                &machines[1..],
-                &skipped,
-                "a",
-                Error::coded(RpcErrorCode::Unavailable, "Could not reach Cloud."),
-                crate::ui::Answer::granted(),
-            )
-        });
-        drop(mode);
-        result.unwrap_err();
-        assert_eq!(
-            captured.unwrap().to_string(),
-            format!(
-                r#"{{"attempts":[{{"from_version":"1.2.2","id":"run_1","message":null,"outcome":"succeeded","server":"{A}","target_version":"1.2.3"}}],"follow_up_error":{{"cause":[],"code":"unavailable","details":null,"message":"Could not reach Cloud."}},"skipped":[{{"reason":"No answer.","server":"{A}"}}],"unattempted":["{B}"],"warnings":["Did not upgrade Server b: Server a stopped the run."]}}"#
-            )
-        );
-    }
-
     #[tokio::test]
     async fn definitive_busy_rejection_is_not_reported_as_uncertain() {
         let machine = machine('a', 1);
@@ -1938,54 +1349,6 @@ mod tests {
         assert!(!stderr.contains("firewall"), "{stderr}");
     }
 
-    #[test]
-    fn a_lone_failed_server_is_named_on_stdout() {
-        // The result lines go to the process's real stdout, so read them from a child run.
-        const CHILD: &str = "PLOYZ_UPGRADE_FAILED_CHILD";
-        if std::env::var_os(CHILD).is_some() {
-            crate::ui::init(false, crate::ui::Color::Never);
-            let failed = MachineUpgradeOutcome::Failed {
-                stage: ployz_core::MachineUpgradeStage::Launching,
-                error: "no systemd".into(),
-            };
-            let (_, outcome, _) = tokio::runtime::Runtime::new()
-                .unwrap()
-                .block_on(run_sequence(&[machine('a', 1)], vec![failed], None));
-            assert!(outcome.is_err());
-            let upgrade = CloudUpgrade {
-                outcome: CloudOutcome::Failed,
-                from_version: Some("1.2.2".into()),
-                target_version: Some("1.2.3".into()),
-                message: Some("install failed".into()),
-            };
-            assert!(stopped("b", &upgrade).is_some());
-            return;
-        }
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "handlers::server::upgrade::tests::a_lone_failed_server_is_named_on_stdout",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            stdout.contains("Server a failed to upgrade to 1.2.3 while launching.\n"),
-            "{stdout}"
-        );
-        assert!(
-            stdout.contains("Server b failed to upgrade to 1.2.3.\n"),
-            "{stdout}"
-        );
-    }
-
     async fn restart_during_upgrade() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("ployz.sock");
@@ -2090,42 +1453,6 @@ mod tests {
             Some("Did not upgrade Server d: Server c stopped the run.")
         );
         assert_eq!(unattempted_warning(names(&[]), "d"), None);
-    }
-
-    #[test]
-    fn a_failed_cloud_run_still_reports_the_upgrades_before_it() {
-        let machines = [machine('a', 1), machine('b', 2), machine('c', 3)];
-        let attempts = vec![upgraded_on(&machines[0])];
-        let error = Error::coded(RpcErrorCode::Unavailable, "Could not reach Cloud.");
-        let mode = crate::ui::test_mode(true);
-        let (result, captured) = crate::ui::captured(|| {
-            cut_short(
-                attempts,
-                &machines[2..],
-                &[],
-                "b",
-                error,
-                crate::ui::Answer::granted(),
-            )
-        });
-        drop(mode);
-        assert_eq!(
-            result.unwrap_err().json().pointer("/message").unwrap(),
-            "Could not reach Cloud."
-        );
-        let captured = captured.unwrap();
-        assert_eq!(
-            captured.pointer("/attempts/0/server").unwrap(),
-            machines[0].id.as_str()
-        );
-        assert_eq!(
-            captured.pointer("/unattempted").unwrap(),
-            &serde_json::json!([machines[2].id])
-        );
-        assert_eq!(
-            captured.pointer("/follow_up_error/message").unwrap(),
-            "Could not reach Cloud."
-        );
     }
 
     fn running(id: char, version: &str) -> Machine {

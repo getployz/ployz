@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use ployz_agent_tools as tools;
-use ployz_agent_tools::{Answer, CloudQuery, Place};
+use ployz_agent_tools::{Answer, CloudQuery};
 use ployz_core::{ContainerId, MachineId, Namespace, ServiceName};
 
 use crate::Client;
@@ -29,27 +29,25 @@ pub fn agent_tools(
     }))
 }
 
-/// Start `tool`, compiled or one of `published`, on `input` at `place`: `{ step, state }`. `call_key` is the
+/// Start `tool`, compiled or one of `published`, on `input`: `{ step, state }`. `call_key` is the
 /// transport's ID for this call, stable across its retries.
 ///
 /// # Errors
-/// Returns `invalid_argument` when `place` is malformed. A bad tool or input is a
+/// Returns `invalid_argument` when `published` is malformed. A bad tool or input is a
 /// refusal in the step, not an error.
 #[napi(ts_return_type = "AgentTurn")]
 pub fn agent_start(
     tool: String,
     #[napi(ts_arg_type = "unknown")] input: serde_json::Value,
-    #[napi(ts_arg_type = "Place")] place: serde_json::Value,
     call_key: String,
     #[napi(ts_arg_type = "readonly PublishedCommand[]")] published: serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let place: Place = from_js(place).map_err(invalid_argument)?;
     let published: Vec<tools::PublishedCommand> = from_js(published).map_err(invalid_argument)?;
     #[expect(
         clippy::disallowed_methods,
         reason = "whole numbers first, as `from_js`"
     )]
-    let (step, state) = tools::start(&tool, whole_numbers(input), &place, &call_key, &published);
+    let (step, state) = tools::start(&tool, whole_numbers(input), &call_key, &published);
     turn(&step, &state)
 }
 
@@ -68,11 +66,11 @@ pub fn agent_resume(
     turn(&step, &state)
 }
 
-/// Decode `{ ask: CloudQuery }` or `{ act: Act }` in full.
+/// Decode `{ ask: CloudQuery }` in full.
 ///
 /// # Errors
 /// Returns `invalid_argument` naming what is malformed.
-#[napi(ts_return_type = "{ ask: CloudQuery } | { act: Act }")]
+#[napi(ts_return_type = "{ ask: CloudQuery }")]
 pub fn agent_cloud_call(
     #[napi(ts_arg_type = "unknown")] call: serde_json::Value,
 ) -> Result<serde_json::Value> {

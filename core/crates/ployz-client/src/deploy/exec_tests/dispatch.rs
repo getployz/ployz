@@ -276,7 +276,10 @@ fn named_rows(plan: &crate::deploy::DeployPlan) -> Vec<OperationRow> {
 }
 
 /// The report's failure for a start on `machine_id` that `answer` fails.
-async fn failed_start_on(machine_id: MachineId, answer: RpcError) -> ployz_store::Failure {
+async fn failed_start_on(
+    machine_id: MachineId,
+    answer: RpcError,
+) -> ployz_core::deploy_progress::Failure {
     let plan = crate::deploy::DeployPlan::for_execution_test(
         vec![run(&machine_id, spec(None, None, None), false)],
         test_namespace(),
@@ -318,7 +321,11 @@ async fn failed_start_on(machine_id: MachineId, answer: RpcError) -> ployz_store
         panic!("the start should fail: {outcome:?}");
     };
     assert_eq!(answered.code, RpcErrorCode::NotFound);
-    ployz_store::Failure::on(error, &named_rows(&plan), Some(operation.machine_id()))
+    ployz_core::deploy_progress::Failure::on(
+        error,
+        &named_rows(&plan),
+        Some(operation.machine_id()),
+    )
 }
 
 /// A Server removed while a rolling deploy works on other Servers is gone from the
@@ -375,7 +382,12 @@ async fn a_server_removed_before_its_copy_goes_in_is_named() {
         panic!("bringing the copy In should fail: {outcome:?}");
     };
     assert_eq!(
-        ployz_store::Failure::on(error, &named_rows(&plan), Some(operation.machine_id())).reason,
+        ployz_core::deploy_progress::Failure::on(
+            error,
+            &named_rows(&plan),
+            Some(operation.machine_id())
+        )
+        .reason,
         "Server machine-2 was removed while the deploy ran"
     );
 }
@@ -415,7 +427,12 @@ async fn another_servers_not_found_is_kept_on_a_removed_servers_turn() {
         panic!("the listing should fail the start: {outcome:?}");
     };
     assert_eq!(
-        ployz_store::Failure::on(error, &named_rows(&plan), Some(operation.machine_id())).cause,
+        ployz_core::deploy_progress::Failure::on(
+            error,
+            &named_rows(&plan),
+            Some(operation.machine_id())
+        )
+        .cause,
         [format!("No Server named {:?}", other.to_string())]
     );
     client.assert_done();

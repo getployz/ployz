@@ -75,7 +75,7 @@ pub async fn follow_globals(client: &mut Client, assigned: &Machine) -> Result<(
             }
             CatchUpFact::Creating(service) => (
                 service,
-                State::Running(ployz_store::RowPhase::CreatingContainer),
+                State::Running(ployz_core::deploy_progress::RowPhase::CreatingContainer),
             ),
             CatchUpFact::Excluded(service) => (service, State::Excluded),
             CatchUpFact::Running(service) => (service, State::ObservedRunning),

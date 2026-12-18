@@ -12,12 +12,13 @@
 //!
 //! - lowering a Service's counts and the Environment's region into its spec, as
 //!   `lower_snapshot` in ployz-model config/lowering.rs does (its `placement` and `regions`);
-//! - the Store's rule that a Service with a Volume counts replicas in one region
-//!   (`Problem::Regions` in `problems`, ployz-store rules.rs), by never offering such counts;
-//! - the Store's record of the Deploy: each Service's node outcome (`node_outcomes` in
-//!   ployz-store deployment/outcomes.rs), the Deployment's end (a Refusal fails it, `record`
-//!   in deployment/record.rs), `all_waiting` (deployment/mod.rs), and `live`
-//!   (deployment/history.rs).
+//! - the Config Store's rule that a Service with a Volume counts replicas in one region,
+//!   by never offering such counts;
+//! - the Config Store's record of the Deploy: each Service's node outcome, the
+//!   Deployment's end (a Refusal fails it), and the live Deployment, which skips one that
+//!   applied nothing.
+//!
+//! This release removes the Config Store; those two copies stand for what replaces it.
 //!
 //! Out of scope: execution failures, health checks and rollbacks; Bridge endpoint capacity
 //! and host ports (unbounded and none); Global Services; dependencies; a Server that

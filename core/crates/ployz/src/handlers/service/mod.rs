@@ -29,10 +29,7 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
     let sort = *matches
         .get_one::<ProcessOrder>("sort")
         .ok_or_else(|| Error::usage("sort order is required"))?;
-    let scoped = super::operator::scope(root)?;
-    let namespace = scoped.as_ref().map(|scoped| scoped.namespace.clone());
-    let labels = scoped.clone();
-    let then_root = root.clone();
+    super::operator::refuse_scope(root)?;
     let asked = with_lister(root, out, no_processes, |client, out| {
         Box::pin(async move {
             let machines = client.machines().await?;
@@ -41,22 +38,12 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
                 client.down_with_full_disk(&machines)
             );
             let live = live?;
-            let answer = labels.as_ref().map(|scoped| {
-                crate::sdk::agent::containers_answer(&machines, &live, &scoped.namespace, None)
-            });
             let names: HashMap<MachineId, &MachineName> = machines
                 .iter()
                 .map(|observed| (observed.machine.id, &observed.machine.name))
                 .collect();
             let services = live.services();
-            let services = services
-                .iter()
-                .filter(|service| {
-                    namespace
-                        .as_ref()
-                        .is_none_or(|namespace| service.identity.namespace == *namespace)
-                })
-                .collect::<Vec<_>>();
+            let services = services.iter().collect::<Vec<_>>();
             let retiring = retiring(&services);
             let mut containers = services
                 .iter()
@@ -81,39 +68,24 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
                 .map(|view| silent_services(view.containers(), &gaps, &machines))
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|unheard| {
-                    namespace
-                        .as_ref()
-                        .is_none_or(|namespace| unheard.service.namespace == *namespace)
-                })
                 .collect::<Vec<_>>();
             let mut observations = process_rows(&containers, &retiring)
                 .into_iter()
                 .map(Listed::Container)
                 .collect::<Vec<_>>();
             observations.extend(unheard.iter().map(Listed::Unheard));
-            let table = process_table(
-                &containers,
-                &unheard,
-                labels.as_ref(),
-                &names,
-                &retiring,
-                chrono::Utc::now(),
-            );
+            let table = process_table(&containers, &unheard, &names, &retiring, chrono::Utc::now());
             out.fanout("containers", &observations, &gaps, || {
                 crate::ui::rows(&table);
-                if let (Some(scoped), Some(answer)) = (labels.as_ref(), answer.as_ref()) {
-                    super::cloud_read::say_not_running(&then_root, scoped, answer, true);
-                }
             })
             .map_err(Into::into)
         })
     })?;
     match asked {
         Ok(done) => Ok(done),
-        Err((credential, out)) => {
-            super::cloud_read::processes(root, &credential, scoped, sort, out)
-        }
+        Err(_) => Err(super::unavailable::feature(
+            "Listing containers through Ployz Cloud",
+        )),
     }
 }
 
@@ -138,7 +110,6 @@ fn no_processes(out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let table = process_table(
         &[],
         &[],
-        None,
         &HashMap::new(),
         &HashSet::new(),
         chrono::Utc::now(),
@@ -303,7 +274,6 @@ fn collapse_draining<'a>(
 fn process_table(
     containers: &[ContainerRef<'_>],
     unheard: &[Unheard],
-    scoped: Option<&super::operator::Scoped>,
     names: &HashMap<MachineId, &MachineName>,
     retiring: &HashSet<ContainerId>,
     now: chrono::DateTime<chrono::Utc>,
@@ -313,11 +283,7 @@ fn process_table(
         .map(|entry| {
             let container = entry.container();
             let observation = container.as_observation();
-            // Scoped to one Environment, its Namespace on every row says nothing.
-            let mut service = scoped.map_or_else(
-                || observation.identity().to_string(),
-                |scoped| scoped.service_name(observation.service_name()).to_string(),
-            );
+            let mut service = observation.identity().to_string();
             if matches!(container, ContainerRef::Hook(_)) {
                 service.push_str(", pre-deploy hook");
             }
@@ -358,10 +324,7 @@ fn process_table(
                 Silence::DockerStopped => format!("unknown (Docker stopped on {server})"),
             };
             ProcessRow {
-                service: scoped.map_or_else(
-                    || unheard.service.to_string(),
-                    |scoped| scoped.service_name(&unheard.service.name).to_string(),
-                ),
+                service: unheard.service.to_string(),
                 state: Cell::status(state, Tone::Bad),
                 server,
                 restarts: None,
@@ -557,10 +520,10 @@ fn lifecycle(
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
     let leaf = leaf_matches(root);
-    let namespace = super::operator::scope(root)?;
-    let selectors = change_selectors(leaf, namespace.as_ref())?;
+    super::operator::refuse_scope(root)?;
+    let selectors = change_selectors(leaf)?;
     let (signal, timeout) = stop_options(leaf, action)?;
-    let hint = super::store::next(leaf, &["ps"]);
+    let hint = "ployz ps".to_owned();
     with_client(root, |client| {
         Box::pin(async move {
             let machines = client.machines().await?;
@@ -890,16 +853,11 @@ fn unhealthy(failure: &HealthFailure) -> RpcError {
     .with_details(serde_json::to_value(failure).unwrap_or_default())
 }
 
-fn change_selectors(
-    matches: &ArgMatches,
-    namespace: Option<&super::operator::Scoped>,
-) -> Result<Vec<ServiceSelector>, Error> {
+fn change_selectors(matches: &ArgMatches) -> Result<Vec<ServiceSelector>, Error> {
     matches
         .get_many::<String>("service")
         .ok_or_else(|| Error::usage("at least one Service selector is required"))?
-        .map(|selector| {
-            super::operator::current(ServiceSelector::parse(selector.as_str())?, namespace)
-        })
+        .map(|selector| Ok(ServiceSelector::parse(selector.as_str())?))
         .collect()
 }
 
@@ -960,7 +918,7 @@ pub(super) fn group(command: Command) -> Command {
 }
 
 pub(super) fn port_forward_command(command: Command) -> Command {
-    super::store::scoped(base(
+    super::place::scoped(base(
         command,
         "Forward a local port to a Service's container until interrupted",
     ))
@@ -984,7 +942,7 @@ pub(super) fn restart_command(command: Command) -> Command {
 }
 
 pub(super) fn start_command(command: Command) -> Command {
-    super::store::scoped(base(command, "Start a Service's stopped containers"))
+    super::place::scoped(base(command, "Start a Service's stopped containers"))
         .long_about("Start a Service's stopped containers. A copy a deploy stopped to replace comes back as the old version, and that stops the deploy holding it on its Server, even if the deploy is still running.")
         .arg(services())
 }
@@ -1033,7 +991,7 @@ fn stop_signal(value: &str) -> Result<String, &'static str> {
 }
 
 fn stop_flags(command: Command) -> Command {
-    super::store::scoped(command)
+    super::place::scoped(command)
         .arg(services())
         .arg(
             value("signal", None)

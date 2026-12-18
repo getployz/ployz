@@ -29,7 +29,6 @@ mod events;
 pub(crate) mod github;
 mod github_rule;
 pub(crate) mod ingress;
-mod input;
 pub(crate) mod key;
 pub(crate) mod link;
 pub(crate) mod login;
@@ -53,12 +52,11 @@ mod shared;
 use crate::cli::{
     Rerun, command_path, config_path, leaf_matches, rerun, string_values, takes_value,
 };
+pub(crate) mod place;
 mod status;
-mod status_servers;
-pub(crate) mod store;
-mod teardown;
 pub(crate) mod template;
 mod trash;
+mod unavailable;
 pub(crate) mod up;
 pub(crate) mod verbs;
 pub(crate) mod volume;
@@ -69,20 +67,6 @@ pub use crate::provisioning::Installation;
 pub use server::enroll::enroll_with_installer as cloud_enroll_with_installer;
 
 pub type Error = Failure;
-
-/// The most bytes the CLI reads of a Config file, env file or secret, so a wrong source
-/// such as `/dev/zero` can't fill memory. It bounds only the read: the Store and Cloud
-/// judge what was read, as they would without it.
-pub(crate) const MAX_CLI_INPUT_BYTES: usize = 32 * 1024 * 1024;
-
-/// The refusal of an `input` past [`MAX_CLI_INPUT_BYTES`], such as `stdin` or a path.
-pub(crate) fn input_too_long(input: &str, what: &str) -> Error {
-    Error::detailed(
-        ployz_core::RpcErrorCode::InvalidArgument,
-        format!("{input}: the CLI reads at most 32 MiB of {what}; this one holds more"),
-        serde_json::json!({ "input": input, "max_bytes": MAX_CLI_INPUT_BYTES }),
-    )
-}
 
 /// All of `source`, or `None` when it holds more than `limit` bytes. Reads at most one
 /// byte past `limit`, so an endless source such as `/dev/zero` is refused at once.
@@ -456,10 +440,6 @@ fn usage_failure(error: clap::Error, tree: &Command) -> Error {
         return Error::exit(0);
     }
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    if let Some(gone) = env::gone(&error, &args) {
-        crate::ui::init(wants_json, crate::ui::Color::Auto);
-        return gone;
-    }
     let error = withheld_words(
         misplaced_flag(operator::container_column_asked(error, &args), tree, &args),
         tree,

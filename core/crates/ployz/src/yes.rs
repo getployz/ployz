@@ -6,7 +6,6 @@
 
 use clap::ArgMatches;
 use ployz_core::{RpcError, RpcErrorCode};
-use ployz_store::{DestructiveEffect, DestructiveKind};
 use serde_json::json;
 
 use crate::cli::Rerun;
@@ -78,6 +77,33 @@ fn confirm(
         },
         nothing,
     )
+}
+
+/// One thing an act Cloud asks about destroys: what a human calls it, and the row it
+/// changes.
+#[derive(serde::Deserialize)]
+struct DestructiveEffect {
+    kind: DestructiveKind,
+    #[serde(default)]
+    name: String,
+    path: String,
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DestructiveKind {
+    RemovesService,
+    DeletesVolume,
+    DetachesVolume,
+    RemovesDomain,
+    RemovesServer,
+    RemovesMember,
+    ChangesRole,
+    RevokesInvite,
+    StopsService,
+    RestartsService,
+    RemovesOrganization,
+    RestoresVolume,
 }
 
 /// Cloud's ask of a person's own `ployz`, as an `approval_required` refusal carries it.
@@ -162,21 +188,7 @@ fn sentence(text: &str) -> String {
     })
 }
 
-/// `#5`, `#5 and #6`, `#5, #6 and #7`; None for no Deployments.
-pub(crate) fn deployments(numbers: &[u64]) -> Option<String> {
-    let (last, rest) = numbers.split_last()?;
-    let named = |number: &u64| format!("#{number}");
-    Some(match rest {
-        [] => named(last),
-        _ => format!(
-            "{} and {}",
-            rest.iter().map(named).collect::<Vec<_>>().join(", "),
-            named(last)
-        ),
-    })
-}
-
-pub(crate) fn line(effect: &DestructiveEffect) -> String {
+fn line(effect: &DestructiveEffect) -> String {
     let name = &effect.name;
     match effect.kind {
         DestructiveKind::RemovesService => format!("removes Service {name}"),

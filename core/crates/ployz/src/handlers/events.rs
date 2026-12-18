@@ -9,9 +9,7 @@ use ployz_agent_tools::{
 };
 use ployz_core::Hint;
 
-use super::{
-    Error, cloud_read, leaf_matches, metrics::qualified, operator::scope, route, store::scoped,
-};
+use super::{Error, cloud_read, leaf_matches, metrics::qualified, place::scoped, route};
 use crate::{
     cli::{base, positional, value},
     operator::input::TIME_FORMATS,
@@ -59,14 +57,12 @@ pub fn events(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     };
     let (namespace, service) = match leaf.get_one::<String>("service") {
         Some(named) => {
-            let (service, _) = qualified(root, named)?;
+            let service = qualified(root, named)?;
             (Some(service.namespace), Some(service.name))
         }
         None => {
-            let at = super::store::environment(leaf)?;
-            let addressed = at.project.is_some() || at.environment.is_some();
-            let scoped = if addressed { scope(root)? } else { None };
-            (scoped.map(|scoped| scoped.namespace), None)
+            super::operator::refuse_scope(root)?;
+            (None, None)
         }
     };
     let answer: EventsAnswer = cloud_read::ask(

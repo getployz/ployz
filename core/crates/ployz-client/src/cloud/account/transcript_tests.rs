@@ -122,12 +122,7 @@ enum Entry {
     CallPost,
     Refusable,
     RefusableOperation,
-    ConfigRead,
-    ConfigWrite,
-    ConfigIfRoutedRead,
-    ConfigIfRoutedWrite,
     ServerAccess,
-    Upload,
     KeyedReply,
     StartRun,
     FollowRun,
@@ -143,17 +138,12 @@ enum Entry {
     RemoveOrganization,
 }
 
-const ENTRIES: [Entry; 23] = [
+const ENTRIES: [Entry; 18] = [
     Entry::CallGet,
     Entry::CallPost,
     Entry::Refusable,
     Entry::RefusableOperation,
-    Entry::ConfigRead,
-    Entry::ConfigWrite,
-    Entry::ConfigIfRoutedRead,
-    Entry::ConfigIfRoutedWrite,
     Entry::ServerAccess,
-    Entry::Upload,
     Entry::KeyedReply,
     Entry::StartRun,
     Entry::FollowRun,
@@ -208,8 +198,6 @@ fn shown_login<T: std::fmt::Debug>(result: Result<T, LoginError>) -> String {
 
 async fn run(entry: Entry, credential: &Credential, store: &CredentialStore) -> String {
     let body = serde_json::json!({ "a": 1 });
-    // A Store write leaves only as a command this CLI can read.
-    let write = serde_json::json!({ "command": "rename_project", "project": "a", "name": "b" });
     match entry {
         Entry::CallGet => shown_login(
             call::<serde_json::Value>(credential, Method::GET, "organizations", None).await,
@@ -229,20 +217,7 @@ async fn run(entry: Entry, credential: &Credential, store: &CredentialStore) -> 
             )
             .await,
         ),
-        Entry::ConfigRead => {
-            shown(config_store::<serde_json::Value>(credential, Operation::Read, &body).await)
-        }
-        Entry::ConfigWrite => {
-            shown(config_store::<serde_json::Value>(credential, Operation::Write, &write).await)
-        }
-        Entry::ConfigIfRoutedRead => shown(
-            config_store_if_routed::<serde_json::Value>(credential, Operation::Read, &body).await,
-        ),
-        Entry::ConfigIfRoutedWrite => shown(
-            config_store_if_routed::<serde_json::Value>(credential, Operation::Write, &write).await,
-        ),
         Entry::ServerAccess => shown(server_access(credential, false).await),
-        Entry::Upload => shown(upload(credential, "d1", b"source".to_vec()).await),
         Entry::KeyedReply => {
             let (result, revision) = keyed_reply::<serde_json::Value>(
                 credential,
@@ -396,8 +371,8 @@ async fn cloud_answers_read_the_same_through_every_entry_point() {
     assert_eq!(
         (transcript.lines().count(), digest.as_str()),
         (
-            1357,
-            "6ab936e5af0653d9d0750072d067d325b4052e3ad6709dd55e34f1b24861baef"
+            1062,
+            "ca5cf1885ee8541afc94c841387b1a136927d64e8323a67e05f50a655bc36714"
         ),
         "the transcript changed"
     );

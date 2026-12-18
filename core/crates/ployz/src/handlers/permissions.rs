@@ -1,7 +1,6 @@
 use std::io::Write as _;
 
 use clap::{ArgMatches, Command};
-use ployz_store::{AskOrAllow, EnvironmentAsks};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +50,38 @@ struct Answer {
     environment: Option<Environment>,
     organization: OrganizationAsks,
     rules: Vec<Effective>,
+}
+
+/// Whether a setting asks a person first or lets the write run.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AskOrAllow {
+    #[default]
+    Ask,
+    Allow,
+}
+
+impl AskOrAllow {
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Ask => "ask first",
+            Self::Allow => "allow",
+        }
+    }
+}
+
+/// An Environment's settings for agents. One left unset follows the Organization's.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+struct EnvironmentAsks {
+    agent_deploys: Option<AskOrAllow>,
+    destructive_deploys: Option<AskOrAllow>,
+}
+
+fn follows_word(setting: Option<AskOrAllow>, organization: AskOrAllow) -> String {
+    setting.map_or_else(
+        || format!("{} (organization)", organization.word()),
+        |setting| setting.word().to_owned(),
+    )
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
@@ -143,12 +174,6 @@ fn ask(root: &ArgMatches, action: Option<&str>) -> Result<Answer, Error> {
     })
 }
 
-pub(crate) async fn organization_asks(
-    credential: &cloud::account::Credential,
-) -> Result<OrganizationAsks, cloud::login::LoginError> {
-    cloud::account::call(credential, Method::GET, "organization-asks", None).await
-}
-
 /// The effect, then what changes when the action destroys something.
 fn effect(rule: &Effective) -> Cell {
     let tone = |outcome: &Outcome| match outcome.effect {
@@ -195,15 +220,22 @@ fn heading(answer: &Answer) -> String {
     let role = answer.who.role.as_deref().unwrap_or("support");
     let place = match &answer.environment {
         Some(environment) => format!(
-            "in {} ({})",
+            "in {} (Agent deploys: {}, Destructive deploys: {})",
             environment.place,
-            super::env::asks_line(environment.asks, &answer.organization)
+            follows_word(
+                environment.asks.agent_deploys,
+                answer.organization.agent_deploys
+            ),
+            follows_word(
+                environment.asks.destructive_deploys,
+                answer.organization.destructive_deploys
+            )
         ),
         None => format!(
             "in this Organization (Agent deploys: {}, Destructive deploys: {}, Server removals: {})",
-            super::env::asks_word(answer.organization.agent_deploys),
-            super::env::asks_word(answer.organization.destructive_deploys),
-            super::env::asks_word(answer.organization.server_removals)
+            answer.organization.agent_deploys.word(),
+            answer.organization.destructive_deploys.word(),
+            answer.organization.server_removals.word()
         ),
     };
     format!("{who}, as {role}, {place}:")
@@ -231,62 +263,6 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         ui::rows(&table);
     })
     .map_err(Into::into)
-}
-
-#[derive(Debug, Serialize)]
-pub(super) struct Decision {
-    #[serde(rename = "decision")]
-    pub(super) effect: Effect,
-    pub(super) reason: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) rule: Option<String>,
-    #[serde(skip)]
-    pub(super) chosen: bool,
-}
-
-impl Decision {
-    pub(super) fn own_store() -> Self {
-        Self {
-            effect: Effect::Allow,
-            reason: "This deploy is allowed: this computer runs its Config Store.".to_owned(),
-            rule: None,
-            chosen: true,
-        }
-    }
-}
-
-pub(super) async fn deploy_decision(
-    credential: &cloud::account::Credential,
-    environment: &ployz_store::EnvironmentSummary,
-    destroys: bool,
-) -> Result<Decision, cloud::login::LoginError> {
-    let mut query = url::form_urlencoded::Serializer::new(String::new());
-    query.append_pair("action", "deploy");
-    query.append_pair("env", environment.name.as_str());
-    query.append_pair("project", environment.project.as_str());
-    let path = format!("permissions?{}", query.finish());
-    let answer: Answer = cloud::account::call(credential, Method::GET, &path, None).await?;
-    let Some(rule) = answer.rules.into_iter().next() else {
-        return Err(cloud::login::LoginError::Reply(
-            "Cloud answered no rule for deploy".to_owned(),
-        ));
-    };
-    let outcome = match (rule.destroying, destroys) {
-        (Some(destroying), true) => destroying,
-        _ => rule.outcome,
-    };
-    let reason = match (outcome.effect, outcome.reason) {
-        (_, Some(reason)) => reason,
-        (Effect::Allow, None) => "This deploy is allowed.".to_owned(),
-        (Effect::Deny, None) => "This deploy is refused.".to_owned(),
-        (Effect::Ask, None) => "This deploy waits for a person to approve it.".to_owned(),
-    };
-    Ok(Decision {
-        effect: outcome.effect,
-        reason,
-        rule: Some(format!("{} ({})", outcome.rule.id, outcome.rule.source)),
-        chosen: outcome.rule.source == "setting",
-    })
 }
 
 /// The answer `check` gives for `rule`, the other answer it notes, and its exit code:

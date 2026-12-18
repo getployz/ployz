@@ -31,7 +31,6 @@ ployz-connect = { workspace = true, features = ["ui"] }
 ployz-core.workspace = true
 ployz-decide.workspace = true
 ployz-host.workspace = true
-ployz-store.workspace = true
 ployz-ui.workspace = true
 regex = "1.13.1"
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls-no-provider"] }
@@ -75,7 +74,6 @@ hyper = { version = "1.11.0", features = ["client", "http2", "server"] }
 ployz-build = { workspace = true, features = ["test-support"] }
 ployz-connect = { workspace = true, features = ["test-support"] }
 ployz-core = { workspace = true, features = ["test-keypair"] }
-ployz-store = { workspace = true, features = ["test-support"] }
 ployz-testkit.workspace = true
 ployz-ui = { workspace = true, features = ["test-support"] }
 tokio = { version = "1.53.1", features = ["test-util"] }

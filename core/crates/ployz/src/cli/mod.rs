@@ -1,5 +1,4 @@
 use clap::{Arg, ArgAction, Command, ValueHint};
-use ployz_store::ReviewVersion;
 
 use crate::{env, handlers, operator::input::TIME_FORMATS};
 
@@ -11,7 +10,7 @@ pub(crate) mod shown;
 #[cfg(test)]
 pub(crate) use rerun::retry_hint;
 pub(crate) use rerun::{Rerun, Withheld, withheld};
-pub(crate) use shown::{References, Shown};
+pub(crate) use shown::Shown;
 
 #[must_use]
 /// The whole tree: every compiled command plus the ones the signed-in Cloud publishes,
@@ -368,20 +367,8 @@ pub(crate) fn machine_policy_flags(command: Command) -> Command {
 pub(crate) fn reviewed_version() -> Arg {
     value("expect-version", None)
         .value_name("VERSION")
-        .value_parser(review_version)
         .help("Refuse unless this is still the reviewed version; a data-loss refusal names it")
 }
-
-/// A review's version, handed on as it was typed; the grammar is [`ReviewVersion`]'s.
-fn review_version(version: &str) -> Result<String, &'static str> {
-    version
-        .parse::<ReviewVersion>()
-        .map(|version| version.to_string())
-        .map_err(|_| MALFORMED_VERSION)
-}
-
-const MALFORMED_VERSION: &str =
-    "Use the version ployz diff --json or a refusal gave, such as 3:1:0.1";
 
 /// `--approve link`, or `PLOYZ_APPROVE=link`: a deploy that needs a person's yes waits on a
 /// link they approve instead of refusing.
@@ -398,29 +385,10 @@ pub(crate) fn approve() -> Arg {
         )
 }
 
-/// Whether a deploy waits on a link a person approves: `--approve link`.
-pub(crate) fn approves_by_link(matches: &clap::ArgMatches) -> bool {
-    matches
-        .try_get_one::<String>("approve")
-        .ok()
-        .flatten()
-        .is_some_and(|how| how == "link")
-}
-
 /// `--no-wait`: a deploy that waits on a link prints it and stops; `ployz approval wait`
 /// follows it later.
 pub(crate) fn no_wait() -> Arg {
     switch("no-wait", None).help("Print the approval link and exit 4 instead of waiting for it")
-}
-
-/// Whether a deploy stops at its approval link: `--no-wait`.
-pub(crate) fn stops_at_link(matches: &clap::ArgMatches) -> bool {
-    matches
-        .try_get_one::<bool>("no-wait")
-        .ok()
-        .flatten()
-        .copied()
-        .unwrap_or(false)
 }
 
 pub(crate) fn completion(command: Command) -> Command {
@@ -490,68 +458,6 @@ mod tests {
             &mut shown,
         );
         assert_eq!(shown, Vec::<String>::new());
-    }
-
-    #[test]
-    fn expect_version_takes_a_review_or_refusal_version_only() {
-        let project = "9a79b1a9-3c26-40dc-8cd0-3e5567c6daca:3764cac4355a8215";
-        for good in [
-            "3:1:0.1",
-            "3:0:0.12:ab12cd",
-            project,
-            "5:1:0.1#loss-fzfjky",
-            "3:0:0.12:ab12cd#loss-0",
-        ] {
-            assert_eq!(super::review_version(good).as_deref(), Ok(good));
-        }
-        for bad in [
-            "garbage",
-            "3:1",
-            "3:1:",
-            "x:1:0.1",
-            "3:1:0.1:",
-            "shop:ab12cd",
-            "16:1:0.0XYZ",
-            "16:1:0.0; rm -rf /",
-            "16:1:0.0 trailing",
-            "16:1:0.0/extra",
-            "16:1:0",
-            "3:0:0.12:ab12cd!",
-            "5:1:0.1#loss-",
-            "5:1:0.1#loss-FZ",
-            "5:1:0.1#loss-fz; rm -rf /",
-            "5:1:0.1#other-fzfjky",
-            "5:1:0.1#loss-a#loss-b",
-            "#loss-fzfjky",
-            "9a79b1a9-3c26-40dc-8cd0-3e5567c6daca:3764cac4355a8215#loss-fzfjky",
-        ] {
-            assert!(super::review_version(bad).is_err(), "{bad}");
-        }
-    }
-
-    /// The grammar takes numbers as Rust parses them and hex digests in either case, and
-    /// hands the text on as it was typed.
-    #[test]
-    fn expect_version_hands_on_what_it_accepted_as_typed() {
-        for good in [
-            "+3:1:0.1",
-            "003:01:0.01",
-            "3:0:0.12:ab12cd:FF00",
-            "3:1:0.1:ABCDEF#loss-0z",
-            "18446744073709551615:0:0.0",
-        ] {
-            assert_eq!(super::review_version(good).as_deref(), Ok(good));
-        }
-        for bad in [
-            "18446744073709551616:0:0.0",
-            "3:1:0.1:xyz",
-            "3:1:+0.1.2",
-            "3:1:0.1:ab:",
-            "3:1:0.1 ",
-            "3:1:0.1#loss-a b",
-        ] {
-            assert!(super::review_version(bad).is_err(), "{bad}");
-        }
     }
 
     fn again(words: &[&str]) -> (clap::ArgMatches, String) {

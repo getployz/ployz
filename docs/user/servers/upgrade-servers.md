@@ -64,12 +64,9 @@ minutes also emails every member, except those who set **Failed upgrades** to **
 
 ## Upgrade from the CLI
 
-`ployz server upgrade --all` does what **Upgrade to** does. `ployz server upgrade stable web-1
-web-2` upgrades the servers you name, in that order, and stops at the first one that fails.
-Signed in, Ployz Cloud runs the upgrade along your organization's channel, so naming the other
-channel fails with `channel_mismatch`. A server that's offline, building or already upgrading is
-skipped and named, and the command exits 3. Ctrl-C stops the command, not the upgrade:
-`ployz server show web-1` says how it ended.
+`ployz server upgrade stable web-1 web-2` upgrades the servers you name, in that order, to the
+newest release on that channel, and stops at the first one that fails. To get prereleases, name
+`beta`. Ctrl-C stops the command, not the upgrade: `ployz server show web-1` says how it ended.
 
 Only SSH, the server itself or an [approved device](devices-and-keys.md#approve-a-device) can name
 an exact version, on the same release line as the CLI and the server:

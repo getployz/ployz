@@ -303,20 +303,20 @@ class Main(Scratch):
         patch = mock.patch.object(artifacts, "CORE", self.core)
         patch.start()
         self.addCleanup(patch.stop)
-        self.write("Cargo.toml", '[workspace]\nmembers = ["crates/ployz-sdk", "crates/ployz-store", "crates/ployz-config-wasm", "crates/ployz-core"]\n')
-        for name, dependencies in [("ployz-sdk", ["ployz-store", "ployz-core"]), ("ployz-store", []),
+        self.write("Cargo.toml", '[workspace]\nmembers = ["crates/ployz-sdk", "crates/ployz-wire", "crates/ployz-config-wasm", "crates/ployz-core"]\n')
+        for name, dependencies in [("ployz-sdk", ["ployz-wire", "ployz-core"]), ("ployz-wire", []),
                                    ("ployz-config-wasm", ["ployz-core"]), ("ployz-core", [])]:
             self.write(f"crates/{name}/Cargo.toml", f'[package]\nname = "{name}"\n[dependencies]\n' +
                        "".join(f'{dependency} = {{ path = "../{dependency}" }}\n' for dependency in dependencies))
             self.write(f"crates/{name}/src/lib.rs", "// one\n")
         self.write("crates/ployz-sdk/index.d.ts", "export {};\n")
-        self.write("crates/ployz-store/src/wire.rs", "use super::*;\n#[derive(TS)]\npub struct Wire;\n")
+        self.write("crates/ployz-wire/src/wire.rs", "use super::*;\n#[derive(TS)]\npub struct Wire;\n")
         self.write("../docs/user/page.md", "page\n")
         # The repository holds core/ and the user docs, as the real one does.
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.root, check=True)
         self.built = self.commit("built on main")
         self.store_build(b"main")
-        self.write("crates/ployz-store/src/lib.rs", "// two\n")
+        self.write("crates/ployz-wire/src/lib.rs", "// two\n")
         self.commit("main without a build")
         artifacts.git("update-ref", "refs/remotes/origin/main", "HEAD")
 
@@ -340,11 +340,11 @@ class Main(Scratch):
         return meta, stderr.getvalue().strip()
 
     def test_an_edit_behind_an_unchanged_interface_takes_mains_newest_build_and_names_what_differs(self):
-        self.write("crates/ployz-store/src/lib.rs", "// three\n")
+        self.write("crates/ployz-wire/src/lib.rs", "// three\n")
         meta, said = self.stale()
         self.assertEqual(meta["revision"], self.built)
         self.assertRestored(b"main")
-        self.assertEqual(said, f"sdk: stale main@{self.built[:9]} (ployz-store differs) -- SDK=exact to build")
+        self.assertEqual(said, f"sdk: stale main@{self.built[:9]} (ployz-wire differs) -- SDK=exact to build")
 
     def test_an_edit_to_the_embedded_config_wasm_builds_though_the_interface_is_unchanged(self):
         for crate in ["ployz-config-wasm", "ployz-core"]:
@@ -364,7 +364,7 @@ class Main(Scratch):
         self.assertIn("interface differs from main@", said)
 
     def test_an_edit_to_a_type_the_sdk_generates_from_builds(self):
-        self.write("crates/ployz-store/src/wire.rs", "use super::*;\n#[derive(TS)]\npub struct Wire { pub added: bool }\n")
+        self.write("crates/ployz-wire/src/wire.rs", "use super::*;\n#[derive(TS)]\npub struct Wire { pub added: bool }\n")
         meta, said = self.stale()
         self.assertIsNone(meta)
         self.assertFalse((self.root / "out").exists())
@@ -375,7 +375,7 @@ class Main(Scratch):
         shutil.rmtree(self.root / "cache")
         self.upload(artifacts.key("sdk", rev=self.built), b"main", run=1, head_sha=self.built)
         for index in range(25):
-            self.write("crates/ployz-store/src/lib.rs", f"// cancelled {index}\n")
+            self.write("crates/ployz-wire/src/lib.rs", f"// cancelled {index}\n")
             self.commit(f"cancelled {index}")
         artifacts.git("update-ref", "refs/remotes/origin/main", "HEAD")
         later = artifacts.key("sdk")  # a main build past the fork point, and one from a commit this clone lacks
@@ -388,7 +388,7 @@ class Main(Scratch):
         meta, said = self.stale(deep=True)
         self.assertEqual((meta["run"], meta["revision"]), (1, self.built))
         self.assertRestored(b"main")
-        self.assertTrue(said.startswith(f"sdk: stale main@{self.built[:9]} (ployz-store differs)"))
+        self.assertTrue(said.startswith(f"sdk: stale main@{self.built[:9]} (ployz-wire differs)"))
 
     def test_deep_restores_the_upload_it_chose_though_a_later_main_commit_uploaded_the_same_key(self):
         """A main commit past the fork point that reverts to the chosen build's sources uploads under its key too."""
@@ -396,9 +396,9 @@ class Main(Scratch):
         chosen = artifacts.key("sdk", rev=self.built)
         self.upload(chosen, b"main", run=1, head_sha=self.built)
         for index in range(25):
-            self.write("crates/ployz-store/src/lib.rs", f"// cancelled {index}\n")
+            self.write("crates/ployz-wire/src/lib.rs", f"// cancelled {index}\n")
             self.commit(f"cancelled {index}")
-        self.write("crates/ployz-store/src/lib.rs", "// one\n")
+        self.write("crates/ployz-wire/src/lib.rs", "// one\n")
         later = self.commit("revert to the built sources")
         self.assertEqual(artifacts.key("sdk").artifact, chosen.artifact)
         self.upload(chosen, b"later", run=2, head_sha=later)

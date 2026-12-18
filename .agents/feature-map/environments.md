@@ -223,15 +223,6 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 - **Compat:** none
 - **Docs:** **undocumented**
 
-### ENV-37 Removed branch verbs say what replaced them
-- **Surface:** CLI
-- **Reach:** `ployz env branch x`, `ployz env copy web`, `ployz env keep`
-- **Proof:** each exits with an error and its replacement: `env branch is gone: Environments stand alone. Make a copy instead: ployz env new NAME --from ENV`; `env copy is gone: every Environment runs its own Services. To reach another Environment's Service, set its address as a variable: ployz set web.env.KEY=VALUE`; `env keep is gone: nothing closes an Environment for sitting idle.`
-- **Needs:** 0 Machines · Volumes: none · Cloud: no (Standalone)
-- **Drive:** verify-server
-- **Compat:** none
-- **Docs:** cli/overview.md#change-environments-from-the-cli
-
 ### ENV-38 Branches become stand-alone Environments on upgrade
 - **Surface:** dashboard
 - **Reach:** a Cloud on the release before this one with a Branch `fix-api` of production that copies `web` and uses production's `postgres` as a Live Node, a kept Branch and an idle one, all deployed; upgrade Cloud in place to this version

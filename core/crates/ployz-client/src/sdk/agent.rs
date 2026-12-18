@@ -16,7 +16,6 @@ use ployz_core::{
     EnvironmentValues, HealthObservation, HealthVerdict, LiveServices, MachineId,
     MachineObservation, Namespace, Region, RpcError, ServiceName, StopOptions,
 };
-use ployz_store::DeploymentId;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -88,24 +87,13 @@ pub async fn ask(
         CloudQuery::Metrics(_) => Err(RpcError::unsupported(
             "Metric history lives in Ployz Cloud; the Servers do not keep it",
         )),
-        CloudQuery::Copies { .. } | CloudQuery::Snapshots { .. } | CloudQuery::Backups { .. } => {
-            Err(RpcError::unsupported(
-                "Copies join the Config Store; Ployz Cloud answers them",
-            ))
-        }
         CloudQuery::Events(_) => Err(RpcError::unsupported(
             "Activity lives in Ployz Cloud; the Servers do not keep it",
         )),
-        CloudQuery::DeployDecision { .. } => Err(RpcError::unsupported(
-            "Ployz Cloud keeps the Organization's rules; the Servers do not",
-        )),
-        CloudQuery::Operations(_)
-        | CloudQuery::GithubTree(_)
-        | CloudQuery::GithubFile(_)
-        | CloudQuery::GithubConnection { .. }
+        CloudQuery::GithubConnection { .. }
         | CloudQuery::GithubBranches { .. }
         | CloudQuery::GithubCommits { .. } => Err(RpcError::unsupported(
-            "Operations and GitHub are Ployz Cloud's records; the Servers do not hold them",
+            "GitHub is Ployz Cloud's record; the Servers do not hold it",
         )),
     }
 }
@@ -693,7 +681,7 @@ fn report(container: &ContainerObservation, server: &ServerName) -> ContainerRep
         image: container.resolved_spec.container.image.clone(),
         deployment: container
             .deployment_label()
-            .and_then(|id| DeploymentId::parse(id.to_owned()).ok()),
+            .and_then(|id| ployz_core::DeploymentLogId::parse(id.to_owned()).ok()),
     }
 }
 

@@ -816,28 +816,6 @@ mod tests {
     }
 
     #[test]
-    fn a_volume_restore_from_the_bucket_dials_the_server_it_names() {
-        let dir = config_dir(None, "");
-        let daemon = daemon(dir.path(), key(1), true);
-        let backup = "0".repeat(64);
-        let root = root(
-            dir.path(),
-            Some(&daemon.socket),
-            &[
-                "volume", "restore", "--backup", &backup, "--into", "db-data",
-            ],
-        );
-        let leaf = leaf_matches(&root);
-        runtime()
-            .unwrap()
-            .block_on(route::connect(
-                leaf,
-                crate::handlers::volume::snapshot::context(leaf),
-            ))
-            .unwrap();
-    }
-
-    #[test]
     fn signed_in_a_backup_list_enters_through_cloud() {
         let asked = Arc::new(Mutex::new(0));
         let counted = asked.clone();

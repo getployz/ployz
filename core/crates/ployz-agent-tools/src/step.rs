@@ -6,8 +6,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ployz_core::{
-    BuildConcurrencyUpdate, LogLevel, MachineId, MachineLogService, MachineName, Namespace,
-    RpcError, ServiceName,
+    LogLevel, MachineId, MachineLogService, MachineName, Namespace, RpcError, ServiceName,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,13 +14,8 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use super::LineCap;
-use super::machine::Stop;
 use super::published::CommandRun;
-use super::refusal::{Refusal, ToolResult};
-use ployz_store::{
-    Command, DeploymentId, EnvironmentId, EnvironmentRef, Query, VolumeId, VolumeName,
-};
-use ployz_store::{GithubFileQuery, GithubTreeQuery};
+use super::refusal::ToolResult;
 
 /// A Server's name. Machine names stand in until Servers get their own.
 pub type ServerName = MachineName;
@@ -79,43 +73,16 @@ impl WriteSlot {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "at", content = "ask", rename_all = "snake_case")]
 pub enum Ask {
-    /// A Config Store query.
-    Store(Query),
     /// A question only Cloud answers.
     Cloud(CloudQuery),
     /// A published command that changes nothing.
     Command(CommandRun),
-    /// The online template catalog, which the host reads.
-    Catalog(CatalogQuery),
-}
-
-/// A read of the online template catalog: its index, or one template's latest spec.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "query", rename_all = "snake_case", deny_unknown_fields)]
-pub enum CatalogQuery {
-    /// The templates there are: a `TemplateIndex`.
-    Index,
-    /// Template `id`'s latest version, as `variant` or its default variant: a `TemplateSpec`.
-    Template {
-        id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        variant: Option<String>,
-    },
 }
 
 /// The one write a call may make.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "at", content = "write", rename_all = "snake_case")]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one write per tool call, matched by its Store command in place"
-)]
 pub enum Write {
-    /// A Config Store command.
-    Store(Command),
-    /// An operation Cloud runs on Servers.
-    Act(Act),
     Command(CommandRun),
 }
 
@@ -123,8 +90,6 @@ pub enum Write {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "query", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CloudQuery {
-    GithubTree(GithubTreeQuery),
-    GithubFile(GithubFileQuery),
     GithubConnection {
         #[serde(default)]
         workflows: bool,
@@ -148,27 +113,7 @@ pub enum CloudQuery {
     StoredLogs(StoredLogsQuery),
     ServerLogs(ServerLogsQuery),
     Metrics(MetricsQuery),
-    Copies {
-        namespace: Namespace,
-        volume: Option<VolumeName>,
-    },
-    /// One deployed Volume's snapshots on the Server that writes it, newest first.
-    Snapshots {
-        namespace: Namespace,
-        volume: VolumeName,
-    },
-    Backups {
-        namespace: Namespace,
-        volume: VolumeName,
-    },
-    Operations(OperationsQuery),
     Events(EventsQuery),
-    /// What the Organization's rules decide for this agent's deploy to `environment`, one
-    /// that `destroys` something or not.
-    DeployDecision {
-        environment: EnvironmentRef,
-        destroys: bool,
-    },
 }
 
 /// A page of Activity: the crashes, healthcheck changes, Deployments and Servers joining
@@ -195,7 +140,7 @@ pub struct EventsQuery {
 pub struct LogsQuery {
     pub namespace: Namespace,
     pub service: ServiceName,
-    pub deployment: Option<DeploymentId>,
+    pub deployment: Option<ployz_core::DeploymentLogId>,
     pub server: Option<ServerRef>,
     pub lines: LineCap,
     #[ts(type = "{ secs: number, nanos: number } | null")]
@@ -249,7 +194,7 @@ pub struct MetricsQuery {
     pub subject: MetricsSubject,
     pub since: MetricsSince,
     /// Keep only this Deployment's OOM kills and exits.
-    pub deployment: Option<DeploymentId>,
+    pub deployment: Option<ployz_core::DeploymentLogId>,
     /// Where the range ends; None ends it when Cloud reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -280,41 +225,6 @@ pub enum MetricsSince {
     At { at: Timestamp },
 }
 
-/// Recent operations on one subject.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct OperationsQuery {
-    pub subject: Subject,
-    pub attempt: Option<AttemptId>,
-    pub limit: u8,
-}
-
-/// What an operation ran on.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Subject {
-    Server {
-        machine: MachineId,
-    },
-    Service {
-        environment: EnvironmentId,
-        service: ServiceName,
-    },
-    Volume {
-        volume: VolumeId,
-    },
-    Leftover {
-        namespace: Namespace,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case", tag = "action", content = "value")]
-pub enum LabelChange {
-    Set(String),
-    Clear,
-}
-
 /// A Server by ID, with the name it had when the call read it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -323,145 +233,11 @@ pub struct ServerRef {
     pub name: ServerName,
 }
 
-/// An operation Cloud runs once per attempt.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct Act {
-    pub attempt: AttemptId,
-    pub digest: BodyDigest,
-    pub action: Action,
-    /// The approval a refusal named, once the member said yes to what the act
-    /// destroys. Cloud runs the act only while its plan still has that digest.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub approved: Option<String>,
-}
-
-/// What an [`Act`] does.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Action {
-    Service {
-        environment: EnvironmentId,
-        service: ServiceName,
-        only: Option<ServerRef>,
-        verb: ServiceVerb,
-    },
-    Drain {
-        server: ServerRef,
-    },
-    Upgrade {
-        server: ServerRef,
-    },
-    /// Every Server behind the Release Channel, one at a time, as the dashboard's Upgrade.
-    UpgradeBehind,
-    SetServer {
-        server: ServerRef,
-        accepts_builds: Option<bool>,
-        accepts_services: Option<bool>,
-        accepts_ingress: Option<bool>,
-        build_concurrency: BuildConcurrencyUpdate,
-        /// Absent keeps the Server's region.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        region: Option<LabelChange>,
-        /// Absent keeps the Server's pool.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        pool: Option<LabelChange>,
-    },
-    Clean {
-        leftover: Namespace,
-        loss: Option<AcceptedLoss>,
-    },
-    RemoveServer {
-        server: ServerRef,
-        loss: Option<AcceptedLoss>,
-    },
-    ForgetServer {
-        server: ServerRef,
-    },
-    Volume {
-        volume: VolumeId,
-        run: VolumeRun,
-    },
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ServiceVerb {
-    Restart,
-    Start,
-    Stop,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "run", rename_all = "snake_case", deny_unknown_fields)]
-pub enum VolumeRun {
-    Mirror {
-        to: ServerRef,
-    },
-    /// Set a deployed Volume's size limit on the Server that writes it.
-    Resize {
-        maximum_bytes: ployz_core::ProvisionedVolumeMaximumBytes,
-    },
-    /// Restore the snapshot named `snapshot` into a new Volume mounted in its place. A
-    /// person signs it, so it runs only from their approval.
-    Rollback {
-        snapshot: String,
-    },
-    BackUp,
-}
-
-/// Volumes whose data a caller accepted losing, bound to the version it read.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct AcceptedLoss {
-    pub volumes: Vec<String>,
-    pub version: String,
-}
-
-impl AcceptedLoss {
-    /// The loss a call accepted: none when it names no Volume.
-    ///
-    /// # Errors
-    /// `invalid_argument` on `version` when Volumes come without one.
-    pub(crate) fn from_input(
-        volumes: Vec<String>,
-        version: Option<String>,
-    ) -> Result<Option<Self>, Stop> {
-        if volumes.is_empty() {
-            return Ok(None);
-        }
-        let Some(version) = version else {
-            return Err(Refusal::invalid(
-                "Accepting Volume loss needs the version the refusal named",
-                "version",
-            )
-            .into());
-        };
-        Ok(Some(Self { volumes, version }))
-    }
-}
-
-/// Refuse loss accepted without the version a confirmation handed back.
-pub(crate) fn version_for_loss(
-    accept: &[VolumeName],
-    version: Option<&String>,
-) -> Result<(), Stop> {
-    AcceptedLoss::from_input(
-        accept.iter().map(ToString::to_string).collect(),
-        version.cloned(),
-    )
-    .map(drop)
-}
-
 /// Who asks a human, if anyone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Gate {
     Never,
-    Store,
     Cloud,
 }
 
@@ -471,7 +247,7 @@ impl Gate {
     pub const fn sentence(self) -> &'static str {
         match self {
             Self::Never => "",
-            Self::Store | Self::Cloud => "May need a person.",
+            Self::Cloud => "May need a person.",
         }
     }
 }

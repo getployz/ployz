@@ -31,7 +31,6 @@ use tonic::{
     transport::{Channel, Endpoint, Server},
 };
 
-mod domain_cli;
 mod kept_volumes_cli;
 mod machine_storage;
 mod removal_cli;
@@ -52,7 +51,6 @@ mod sdk_volumes;
 mod server_endpoint_cli;
 pub(crate) mod support;
 mod unix_session;
-mod unknown_service_cli;
 use support::*;
 
 #[tokio::test]
@@ -71,10 +69,6 @@ async fn cli_exec_reports_incomplete_discovery_as_partial() {
         .env_remove("PLOYZ_KEY")
         .env_remove("PLOYZ_PROJECT")
         .env_remove("PLOYZ_ENV")
-        .env(
-            "PLOYZ_STORE",
-            format!("sqlite:{}", home.path().join("store.db").display()),
-        )
         .args([
             "--connect",
             &format!("tcp://{address}"),
@@ -281,95 +275,6 @@ async fn cli_exec_says_when_its_container_stopped_under_it() {
             None => assert!(!stderr.contains("exec ended"), "{stderr}"),
         }
     }
-}
-
-#[tokio::test]
-async fn cli_exec_retry_repeats_the_scope_flags_it_was_given() {
-    use ployz_core::ExecResponseFrame::{ExecId, Exit};
-    let in_staging = |container_hex, service_hex| {
-        let mut parts = ployz_core::ContainerObservationParts::from(listing_container(
-            container_hex,
-            service_hex,
-            "web-1",
-            ContainerKind::ServiceContainer,
-            ContainerRuntimeObservation::Running {
-                health: HealthObservation::Healthy,
-            },
-        ));
-        parts.namespace = ployz_core::Namespace::parse("shop-staging").unwrap();
-        ployz_core::ContainerObservation::try_from(parts).unwrap()
-    };
-    let mut service = DiscoveryService::new(test_description());
-    service.exec_frames = Some(vec![ExecId("started".into()), Exit(137)]);
-    service.listed_after_exec = Some(vec![in_staging('b', 'b')]);
-    service
-        .listed_containers
-        .lock()
-        .unwrap()
-        .push(in_staging('a', 'a'));
-    let fleet = serve_fleet(service).await;
-    let store = tempfile::tempdir().unwrap();
-    let ployz = async |args: &[&str]| {
-        let home = tempfile::tempdir().unwrap();
-        fleet.write_config(&home.path().join("config.yaml"));
-        tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
-            .arg("--why=test")
-            .current_dir(home.path())
-            .env("HOME", home.path())
-            .env("PLOYZ_CONFIG", home.path().join("config.yaml"))
-            .env(
-                "PLOYZ_STORE",
-                format!("sqlite:{}", store.path().join("store.db").display()),
-            )
-            .env_remove("PLOYZ_KEY")
-            .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
-            .env_remove("PLOYZ_PROJECT")
-            .env_remove("PLOYZ_ENV")
-            .args(args)
-            .output()
-            .await
-            .unwrap()
-    };
-    for args in [
-        &["project", "new", "shop"][..],
-        &["env", "new", "staging", "--project", "shop"],
-        &["project", "new", "other"],
-        &[
-            "service",
-            "add",
-            "web-1",
-            "--image",
-            "nginx:1",
-            "--project",
-            "shop",
-            "--env",
-            "staging",
-        ],
-    ] {
-        let output = ployz(args).await;
-        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
-    }
-    let output = ployz(&[
-        "exec",
-        "-T",
-        "--project",
-        "shop",
-        "--env",
-        "staging",
-        "web-1",
-        "true",
-    ])
-    .await;
-    drop(fleet);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
-    assert!(
-        stderr.contains(
-            "retry: ployz --why '<REASON>' exec --no-tty --project shop \
-             --env staging web-1 -- '<COMMAND>'"
-        ),
-        "{stderr}"
-    );
 }
 
 /// First `lazy` connects report success with a lazy channel (tunnel up, daemon

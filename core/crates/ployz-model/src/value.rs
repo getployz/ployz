@@ -392,6 +392,24 @@ validated_string_newtype!(
 );
 
 validated_string_newtype!(
+    /// A Project's name, as a user gives it: one DNS label.
+    ProjectName, "Project name", "one DNS label: up to 63 lowercase letters, digits and '-', starting and ending with a letter or digit",
+    |value| is_dns_label(value)
+);
+
+validated_string_newtype!(
+    /// An Environment's name, unique in its Project: one DNS label.
+    EnvironmentName, "Environment name", "one DNS label: up to 63 lowercase letters, digits and '-', starting and ending with a letter or digit",
+    |value| is_dns_label(value)
+);
+
+validated_string_newtype!(
+    /// A Volume's name, unique in its Environment, as a user gives it: one DNS label.
+    VolumeName, "Volume name", "one DNS label: up to 63 lowercase letters, digits and '-', starting and ending with a letter or digit",
+    |value| is_dns_label(value)
+);
+
+validated_string_newtype!(
     /// A Service Template's ID: one DNS label, such as `postgres`.
     ServiceTemplateId, "Service Template ID", "one DNS label: up to 63 lowercase letters, digits and '-', starting and ending with a letter or digit",
     |value| is_dns_label(value)

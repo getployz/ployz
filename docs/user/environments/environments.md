@@ -219,8 +219,7 @@ Otherwise its data waits in that server's trash and the deploy doesn't bring it 
 
 If you deleted a project for good, or deleted a single volume, its volume data still appears under
 **Settings → Trash** while it remains on your servers. Click **Restore…** to restore it into any
-live environment as a new volume, or run `ployz volume trash restore ID --server web-1 --into
-data-restored --project my-app --env production`. See
+live environment as a new volume. See
 [Get deleted data back](../services/volumes.md#get-deleted-data-back).
 
 To delete a project or environment for good before 7 days pass, click **Delete** next to it in

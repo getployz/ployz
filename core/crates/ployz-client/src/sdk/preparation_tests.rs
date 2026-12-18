@@ -1288,7 +1288,7 @@ async fn failed_builder_selection_records_why_each_machine_was_rejected_without_
         crate::sdk::prepare::PreparationError::Selection(selection),
         false,
     );
-    let recorded = ployz_store::Failure::from(&error);
+    let recorded = ployz_core::deploy_progress::Failure::from(&error);
     assert_eq!(
         recorded.reason,
         "No eligible Build Machine was selected; no build was started."
@@ -1338,7 +1338,7 @@ async fn a_server_that_cant_build_says_why_and_what_to_do_without_dockers_words(
         crate::sdk::prepare::PreparationError::Selection(selection),
         false,
     );
-    let cause = ployz_store::Failure::from(&error)
+    let cause = ployz_core::deploy_progress::Failure::from(&error)
         .cause
         .last()
         .cloned()
@@ -1383,7 +1383,7 @@ async fn a_machine_that_enforces_device_approval_is_rejected_by_saying_so() {
         crate::sdk::prepare::PreparationError::Selection(selection),
         false,
     );
-    let recorded = ployz_store::Failure::from(&error);
+    let recorded = ployz_core::deploy_progress::Failure::from(&error);
     let cause = recorded.cause.last().expect("a cause names the rejections");
     assert!(
         cause.contains("Server enforcing")
@@ -2321,128 +2321,6 @@ async fn a_holder_serves_the_next_pull_once_a_slow_destination_reports_its_layer
     }
 }
 
-#[test]
-fn a_railpack_build_alone_covers_the_servers_of_the_services_that_run_its_image() {
-    let (root, _, _) = fixture();
-    let placed = |role: &str, architecture: &str, mut observed: ployz_core::MachineObservation| {
-        observed.machine.labels.insert(
-            ployz_core::MachineLabelKey::parse("role").unwrap(),
-            ployz_core::MachineLabelValue::parse(role).unwrap(),
-        );
-        observed.machine.runtime.architecture = architecture.into();
-        observed
-    };
-    let machines = [
-        placed("web", "x86_64", machine('b', "application")),
-        placed("jobs", "aarch64", machine('c', "jobs")),
-    ];
-    let mut input = sharing_input(&root);
-    let snapshots = input.deployment.pointer_mut("/snapshots").unwrap();
-    for (snapshot, role) in snapshots
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .zip(["web", "jobs"])
-    {
-        let config = snapshot.pointer_mut("/config").unwrap();
-        config.as_object_mut().unwrap().insert(
-            "replicas".into(),
-            json!([{"count": 1, "labels": {"role": role}}]),
-        );
-        *config.pointer_mut("/build/buildMethod").unwrap() = json!("railpack");
-    }
-    let app = ServiceName::parse("app").unwrap();
-    input.deployment = crate::sdk::run_support::for_build(&input.deployment, &app).unwrap();
-    let mut captured = crate::sdk::preparation::capture(input).unwrap();
-    captured
-        .build
-        .cover_machines(&captured.intent, &machines)
-        .unwrap();
-    let platforms: Vec<_> = (captured.build.to_targets().into_iter())
-        .flat_map(|target| target.platforms)
-        .collect();
-    assert_eq!(platforms, ["linux/amd64", "linux/arm64"]);
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[tokio::test]
-async fn an_outside_build_reuses_an_image_only_where_every_service_running_it_can_run_it() {
-    let (root, service, _) = fixture();
-    let role = |role: &str, architecture: &str, mut observed: ployz_core::MachineObservation| {
-        observed.machine.labels.insert(
-            ployz_core::MachineLabelKey::parse("role").unwrap(),
-            ployz_core::MachineLabelValue::parse(role).unwrap(),
-        );
-        observed.machine.runtime.architecture = architecture.into();
-        observed.machine.accepts_builds = false;
-        observed
-    };
-    let mut builder = machine('a', "builder");
-    builder.machine.accepts_services = false;
-    builder.machine.runtime.architecture = "x86_64".into();
-    let service = service.with_machines(vec![
-        builder,
-        role("web", "x86_64", machine('b', "application")),
-        role("jobs", "aarch64", machine('c', "jobs")),
-    ]);
-    let placed = |worker: &str| {
-        let mut input = sharing_input(&root);
-        let snapshots = input.deployment.pointer_mut("/snapshots").unwrap();
-        for (snapshot, role) in snapshots
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .zip(["web", worker])
-        {
-            snapshot
-                .pointer_mut("/config")
-                .unwrap()
-                .as_object_mut()
-                .unwrap()
-                .insert(
-                    "replicas".into(),
-                    json!([{"count": 1, "labels": {"role": role}}]),
-                );
-        }
-        input
-    };
-    let (session, server) = session(service).await;
-    let crate::sdk::BuildOutcome::Built { receipt, .. } = session
-        .build(placed("web"), None)
-        .unwrap()
-        .finished()
-        .await
-        .unwrap()
-    else {
-        panic!("an admitted build must finish with a receipt");
-    };
-    let receipt = *receipt;
-    let app = ServiceName::parse("app").unwrap();
-    let outside = |worker: &str| {
-        let deployment =
-            crate::sdk::run_support::for_build(&placed(worker).deployment, &app).unwrap();
-        session.outside_build(crate::sdk::OutsideBuildInput {
-            deployment,
-            commit: "a".repeat(40),
-            receipt: Some(receipt.clone()),
-        })
-    };
-    assert!(
-        matches!(
-            outside("web").await.unwrap(),
-            crate::sdk::OutsideBuild::Reuse { .. }
-        ),
-        "app and worker both run where app's image runs"
-    );
-    let crate::sdk::OutsideBuild::Build { platforms } = outside("jobs").await.unwrap() else {
-        panic!("worker runs on arm64, which app's image doesn't cover");
-    };
-    assert_eq!(platforms, ["linux/amd64", "linux/arm64"]);
-    session.close().await;
-    server.abort();
-    fs::remove_dir_all(root).unwrap();
-}
-
 #[tokio::test]
 async fn a_source_build_with_command_modes_goes_only_to_a_server_that_reads_them() {
     let targets = build_targets(&["linux/amd64"]);
@@ -2477,7 +2355,7 @@ async fn a_source_build_with_command_modes_goes_only_to_a_server_that_reads_them
         crate::sdk::prepare::PreparationError::Selection(refused),
         false,
     );
-    let cause = ployz_store::Failure::from(&error)
+    let cause = ployz_core::deploy_progress::Failure::from(&error)
         .cause
         .last()
         .cloned()

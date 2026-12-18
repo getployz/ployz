@@ -10,10 +10,8 @@ use super::{
     Error,
     cloud_read::{self, AskedService, CloudMetrics, MetricsAsked},
     leaf_matches,
-    operator::{in_scope, scope},
-    route,
-    store::scoped,
-    with_lister,
+    place::scoped,
+    route, with_lister,
 };
 use report::{HISTORY_NOTE, NOT_ENABLED_NOTE, report, reports, services};
 
@@ -104,19 +102,15 @@ pub fn metrics(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
                 .get_many::<String>("service")
                 .expect("the subject group requires a Service or a Server")
             {
-                let (service, refusal) = qualified(root, named)?;
+                let service = qualified(root, named)?;
                 if fallback.iter().any(|asked| asked.service == service) {
                     continue;
                 }
                 asked.push(NamedService {
                     service: service.clone(),
                     named: named.clone(),
-                    unknown: refusal(),
                 });
-                fallback.push(AskedService {
-                    service,
-                    unknown: refusal(),
-                });
+                fallback.push(AskedService { service });
             }
             (Asked::Services(asked), MetricsAsked::Services(fallback))
         }
@@ -171,7 +165,7 @@ pub fn metrics(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
                 Asked::Services(asked) => asked,
             };
             let client = &*client;
-            let mut read = join_all(asked.into_iter().map(|asked| async {
+            let read = join_all(asked.into_iter().map(|asked| async {
                 let subject = MetricSubject::Service {
                     service: asked.service.clone(),
                 };
@@ -181,23 +175,7 @@ pub fn metrics(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
             for (_, live) in &read {
                 gaps.extend(&live.unanswered, &[]);
             }
-            let mut refusals = Vec::new();
-            for (asked, live) in &mut read {
-                if gaps.outcome().is_ok()
-                    && live
-                        .machines
-                        .iter()
-                        .all(|machine| machine.value.containers.is_empty())
-                    && let Some(refusal) = asked.unknown.take()
-                {
-                    refusals.push(refusal);
-                }
-            }
-            let mut refusals = refusals.into_iter();
             if let [(asked, live)] = read.as_slice() {
-                if let Some(refusal) = refusals.next() {
-                    return Err(refusal);
-                }
                 let table = report(live, &asked.named);
                 return out
                     .fanout("metrics", live, &gaps, || {
@@ -206,11 +184,6 @@ pub fn metrics(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
                         ui::note(note);
                     })
                     .map_err(Into::into);
-            }
-            if refusals.len() == read.len()
-                && let Some(refusal) = refusals.next()
-            {
-                return Err(refusal);
             }
             let table = reports(
                 read.iter()
@@ -223,11 +196,11 @@ pub fn metrics(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
                     metrics: live,
                 })
                 .collect();
-            let done = out.fanout("metrics", &shown, &gaps, || {
+            out.fanout("metrics", &shown, &gaps, || {
                 ui::rows(&table);
                 ui::note(note);
-            })?;
-            refusals.next().map_or(Ok(done), Err)
+            })
+            .map_err(Into::into)
         })
     })?;
     let (credential, out) = match read {
@@ -267,32 +240,16 @@ enum Asked {
 struct NamedService {
     named: String,
     service: QualifiedService,
-    /// The refusal to give when nothing answers for a Service the Environment does not
-    /// have now.
-    unknown: Option<Error>,
 }
 
-/// The Service `named` selects in the addressed Environment, and what gives the
-/// refusal for it if the Environment does not have it now.
-pub(super) fn qualified(
-    root: &ArgMatches,
-    named: &str,
-) -> Result<(QualifiedService, impl Fn() -> Option<Error>), Error> {
-    let scoped = scope(root)?;
+/// The Service `named` selects: `NAMESPACE/SERVICE`, since no Project or Environment
+/// says which Namespace a bare name is in.
+pub(super) fn qualified(root: &ArgMatches, named: &str) -> Result<QualifiedService, Error> {
+    super::operator::refuse_scope(root)?;
     let selector = ServiceSelector::parse(named)?;
-    let resolved = in_scope(selector.clone(), scoped.as_ref())?;
-    let unknown = move || {
-        scoped.as_ref().and_then(|scoped| {
-            scoped
-                .unknown(&selector)
-                .map(|name| scoped.no_service(&name))
-        })
-    };
-    let selector = resolved;
-    let service = QualifiedService::parse(selector.as_str()).map_err(|_| {
+    QualifiedService::parse(selector.as_str()).map_err(|_| {
         Error::usage(format!(
-            "No Environment is linked, so {named:?} names no Service; add --project and --env"
+            "{named:?} names no Service; name it as NAMESPACE/SERVICE, as ployz ps shows it"
         ))
-    })?;
-    Ok((service, unknown))
+    })
 }

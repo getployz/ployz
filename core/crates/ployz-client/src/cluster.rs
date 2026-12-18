@@ -2,10 +2,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use futures_util::future::join_all;
 use ployz_core::{
-    BridgeEndpointCapacity, ContainerAction, ContainerId, ContainerObservation, CopyRole,
-    DeploymentLogId, DockerVolumeId, DockerVolumeName, EnvironmentValues, MachineFailure,
-    MachineId, MachineObservation, MachineSuccess, PartialResult, QualifiedService, RpcError,
-    StopOptions, VolumeInventory,
+    BridgeEndpointCapacity, ContainerAction, ContainerId, ContainerObservation, DeploymentLogId,
+    EnvironmentValues, MachineFailure, MachineId, MachineObservation, MachineSuccess,
+    PartialResult, QualifiedService, RpcError, StopOptions, VolumeInventory,
 };
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
@@ -47,13 +46,6 @@ impl ClientInternalExt for Client {
     reason = "extension trait on ployz_connect::cluster::Client"
 )]
 pub trait ClientExt {
-    async fn observe_volumes(
-        &mut self,
-        sought: Vec<DockerVolumeName>,
-    ) -> Result<ployz_store::VolumeObservation, RpcError>;
-
-    async fn observe_running(&mut self) -> Result<ployz_store::RunningObservation, RpcError>;
-
     async fn observe_copies(&mut self) -> Result<crate::sdk::CopyObservation, RpcError>;
 
     async fn change_observed_service(
@@ -72,148 +64,6 @@ pub trait ClientExt {
 }
 
 impl ClientExt for Client {
-    /// Which Machines hold each of the Docker Volumes `sought`, as the Docker Volume
-    /// or as a mirror slot: the evidence a Deploy that deletes Volume data is reviewed
-    /// against. Every Machine that did not answer, or could not read one of them, is
-    /// named in `unanswered`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when listing Machines fails.
-    async fn observe_volumes(
-        &mut self,
-        sought: Vec<DockerVolumeName>,
-    ) -> Result<ployz_store::VolumeObservation, RpcError> {
-        let machines = self.machines_uncapped().await.map_err(RpcError::from)?;
-        let inspector = self.clone();
-        // Seeking nothing asks only who answers: storage holds nothing sought.
-        let storage: &[MachineObservation] = match sought.is_empty() {
-            true => &[],
-            false => &machines,
-        };
-        let (listed, inspected) = tokio::join!(
-            self.list_volumes(&machines),
-            inspector.inspect_storage(storage)
-        );
-        if let Some(missing) = inspected
-            .failures
-            .iter()
-            .find(|failure| ployz_core::StorageCapacityError::pool_missing(&failure.error))
-        {
-            let id = missing.machine_id;
-            let name = machines
-                .iter()
-                .find(|machine| machine.machine.id == id)
-                .map_or_else(
-                    || id.to_string(),
-                    |machine| machine.machine.name.to_string(),
-                );
-            return Ok(ployz_store::VolumeObservation::failed(
-                sought,
-                vec![id],
-                ployz_store::ObservationFailure::answered(
-                    Some(id),
-                    RpcError::unavailable(format!(
-                        "The storage pool on {name} is missing, so whether it holds this data is unknown. Reconnect its disk, then deploy again"
-                    )),
-                ),
-            ));
-        }
-        let mut unanswered: BTreeSet<MachineId> = listed
-            .failures
-            .iter()
-            .chain(&inspected.failures)
-            .map(|failure| failure.machine_id)
-            .chain(listed.omissions.iter().copied())
-            .collect();
-        let mut held = BTreeSet::new();
-        for success in listed.successes {
-            for failure in &success.value.failures {
-                if sought.contains(&failure.id.name) {
-                    unanswered.insert(failure.id.machine_id);
-                }
-            }
-            held.extend(
-                success
-                    .value
-                    .volumes
-                    .into_iter()
-                    .map(|volume| volume.id)
-                    .filter(|id| sought.contains(&id.name)),
-            );
-        }
-        for success in inspected.successes {
-            held.extend(
-                success
-                    .value
-                    .roles()
-                    .filter(|(name, role)| *role == CopyRole::Slot && sought.contains(name))
-                    .map(|(name, _)| DockerVolumeId {
-                        machine_id: success.machine_id,
-                        name: name.clone(),
-                    }),
-            );
-        }
-        Ok(ployz_store::VolumeObservation {
-            sought,
-            held: held.into_iter().collect(),
-            unanswered: unanswered.into_iter().collect(),
-            failure: None,
-        })
-    }
-
-    /// Every Service with a Container on a Machine that answered, by Namespace: what a
-    /// full Deploy's prune may remove. Every Machine that should answer and did not is
-    /// named in `unanswered`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when listing Machines fails.
-    async fn observe_running(&mut self) -> Result<ployz_store::RunningObservation, RpcError> {
-        let machines = self.machines_uncapped().await.map_err(RpcError::from)?;
-        let live = self
-            .live_services_from(&machines, EnvironmentValues::Redacted)
-            .await
-            .map_err(RpcError::from)?;
-        let services: BTreeSet<_> = live
-            .containers
-            .successes
-            .iter()
-            .flat_map(|success| &success.value)
-            .map(ContainerObservation::identity)
-            .collect();
-        // A Machine already marked down is left out, as the Deploy's prune leaves it.
-        let unanswered: BTreeSet<MachineId> = live
-            .containers
-            .failures
-            .iter()
-            .map(|failure| failure.machine_id)
-            .collect();
-        // The entry's own path to a Server that didn't answer says why, when large
-        // packets to it are dropped (#3490). A failed dial sends only small packets, so
-        // a Server the entry couldn't reach is left out, as the router leaves it.
-        let dropped = machines
-            .iter()
-            .filter(|machine| {
-                machine
-                    .path
-                    .is_some_and(|path| path.large_packets == ployz_core::LargePackets::Dropped)
-                    && live.containers.failures.iter().any(|failure| {
-                        failure.machine_id == machine.machine.id
-                            && failure.error.target_unanswered()
-                            && !failure.error.undialed()
-                    })
-            })
-            .map(|machine| machine.machine.name.clone())
-            .collect();
-        Ok(ployz_store::RunningObservation {
-            services: services.into_iter().collect(),
-            unanswered: unanswered.into_iter().collect(),
-            failure: None,
-            dropped,
-        })
-    }
-
     /// Every copy of every Volume on every Machine, by role, slots included. Every
     /// Machine that did not answer is named in `unanswered`, never assumed empty.
     ///

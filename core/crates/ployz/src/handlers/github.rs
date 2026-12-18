@@ -1,14 +1,9 @@
 use crate::cloud;
 use crate::ui::Next;
-use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use clap::{ArgMatches, Command};
 use ployz_core::RpcErrorCode;
-use ployz_store::{
-    CommitSha, GithubFileBody, GithubFileQuery, GithubFileView, GithubTreeQuery, GithubTreeView,
-    RepositoryName,
-};
 use reqwest::Method;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -20,8 +15,143 @@ use crate::cli::{positional, switch, value};
 use crate::cloud::account::Credential;
 use crate::cloud::login::LoginError;
 use crate::ui::{Cell, Table, Tone};
-use ployz_agent_tools::cloud::WorkflowReadiness as Workflow;
 use ployz_core::Hint;
+
+/// A GitHub repository, as `owner/name`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+struct RepositoryName(String);
+
+impl RepositoryName {
+    fn parse(value: &str) -> Result<Self, ()> {
+        let Some((owner, repository)) = value.split_once('/') else {
+            return Err(());
+        };
+        let fits = |part: &str, extra: &[u8]| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-' || extra.contains(&c))
+        };
+        let valid = value.len() <= ployz_core::config::REPOSITORY_MAX
+            && fits(owner, b"")
+            && fits(repository, b"_.")
+            && !matches!(repository, "." | "..");
+        valid.then(|| Self(value.to_owned())).ok_or(())
+    }
+}
+
+impl TryFrom<String> for RepositoryName {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(&value).map_err(|()| "a GitHub repository as owner/name")
+    }
+}
+
+impl From<RepositoryName> for String {
+    fn from(value: RepositoryName) -> Self {
+        value.0
+    }
+}
+
+impl std::fmt::Display for RepositoryName {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// A full lowercase Git commit, as GitHub names one.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+struct CommitSha(String);
+
+impl CommitSha {
+    /// The first seven digits, for a person to read.
+    fn short(&self) -> &str {
+        self.0.get(..7).unwrap_or(&self.0)
+    }
+}
+
+impl TryFrom<String> for CommitSha {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match ployz_core::is_lower_hex(&value, 40) {
+            true => Ok(Self(value)),
+            false => Err("a full lowercase Git commit"),
+        }
+    }
+}
+
+impl From<CommitSha> for String {
+    fn from(value: CommitSha) -> Self {
+        value.0
+    }
+}
+
+/// List a repository's file paths.
+#[derive(Serialize)]
+struct GithubTreeQuery {
+    repository: RepositoryName,
+    /// Only files under this directory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    /// Branch, tag or commit; the default branch when omitted.
+    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
+    git_ref: Option<String>,
+    /// Only paths matching this glob, like `*.rs` or `src/**`.
+    #[serde(rename = "match", skip_serializing_if = "Option::is_none")]
+    glob: Option<String>,
+}
+
+/// A repository's file paths at one ref.
+#[derive(Deserialize, Serialize)]
+struct GithubTreeView {
+    repository: RepositoryName,
+    /// The ref read: the one asked for, or the default branch.
+    #[serde(rename = "ref")]
+    git_ref: String,
+    paths: Vec<String>,
+    /// Whether GitHub or Cloud cut the listing short.
+    truncated: bool,
+}
+
+/// Read one file of a repository.
+#[derive(Serialize)]
+struct GithubFileQuery {
+    repository: RepositoryName,
+    path: String,
+    /// Branch, tag or commit; the default branch when omitted.
+    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
+    git_ref: Option<String>,
+}
+
+/// One file of a repository at one ref.
+#[derive(Deserialize, Serialize)]
+struct GithubFileView {
+    repository: RepositoryName,
+    #[serde(rename = "ref")]
+    git_ref: String,
+    path: String,
+    /// Its size in bytes, as GitHub reports it.
+    size: u64,
+    #[serde(flatten)]
+    body: GithubFileBody,
+}
+
+/// A file's text, or why Cloud withheld it.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum GithubFileBody {
+    Text {
+        content: String,
+    },
+    /// A binary or oversized file.
+    Withheld {
+        note: String,
+    },
+}
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(600);
 const POLL: Duration = Duration::from_secs(3);
@@ -90,36 +220,12 @@ struct Connection {
     repositories: Vec<Repository>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-struct Builds {
-    path: String,
-    templates: BTreeMap<String, String>,
-    repositories: Vec<BuildRepository>,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-struct BuildRepository {
-    repository: String,
-    default_branch: Option<String>,
-    workflow: Workflow,
-    template: String,
-    rule_branch: Option<String>,
-}
-
-fn workflow_cell(workflow: Workflow) -> Cell {
-    match workflow {
-        Workflow::Ready => Cell::status("ready", Tone::Good),
-        Workflow::Outdated => Cell::status("outdated", Tone::Change),
-        Workflow::SetupNeeded => Cell::status("missing", Tone::Change),
-        Workflow::NoPermission => Cell::status("no access", Tone::Bad),
-    }
-}
-
 #[derive(Serialize)]
 struct Listed<'a> {
     #[serde(flatten)]
     connection: &'a Connection,
-    workflows: Option<&'a [BuildRepository]>,
+    /// Cloud no longer checks the repositories' workflows: always null.
+    workflows: (),
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
@@ -177,10 +283,6 @@ async fn connection(credential: &Credential) -> Result<Connection, LoginError> {
     cloud::account::call(credential, Method::GET, "github", None).await
 }
 
-async fn builds(credential: &Credential) -> Result<Builds, LoginError> {
-    cloud::account::call(credential, Method::GET, "github/builds", None).await
-}
-
 pub(super) fn connect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let wait = leaf_matches(root).get_flag("wait") || crate::ui::unasked().is_none();
     let (before, after) = in_cloud(root, async |_, credential| {
@@ -224,51 +326,19 @@ pub(super) fn connect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             .map_err(Into::into);
     };
     crate::ui::note("done.");
-    repositories(
-        &Next::new(
-            &after,
-            Some("ployz service add NAME --repo OWNER/REPO".to_owned()),
-        ),
-        &after,
-        &[],
-        out,
-    )
+    repositories(&after, &after, out)
 }
 
 pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let Some(repository) = leaf_matches(root).get_one::<String>("repository") else {
-        let (listed, builds) = in_cloud(root, async |_, credential| {
-            let listed = connection(credential).await?;
-            Ok((listed, builds(credential).await))
-        })?;
-        let checked = builds.is_ok();
-        let workflows = builds.map(|builds| builds.repositories).unwrap_or_default();
-        let unbuilt: Vec<&str> = workflows
-            .iter()
-            .filter(|built| matches!(built.workflow, Workflow::SetupNeeded | Workflow::Outdated))
-            .map(|built| built.repository.as_str())
-            .collect();
-        let next = if !listed.ready {
-            Some("ployz github connect".to_owned())
-        } else {
-            unbuilt
-                .first()
-                .map(|repository| format!("ployz github workflow {repository}"))
-        };
+        let listed = in_cloud(root, async |_, credential| connection(credential).await)?;
+        let next = (!listed.ready).then(|| "ployz github connect".to_owned());
         let shown = Listed {
             connection: &listed,
-            workflows: checked.then_some(workflows.as_slice()),
+            workflows: (),
         };
         let followed = Next::new(&shown, next);
-        let done = repositories(&followed, &listed, &workflows, out)?;
-        if !checked {
-            crate::ui::note("Couldn't check the repositories' workflows on GitHub.");
-        } else if !unbuilt.is_empty() {
-            crate::ui::note(format_args!(
-                "Not set up for GitHub builds: {}.",
-                unbuilt.join(", ")
-            ));
-        }
+        let done = repositories(&followed, &listed, out)?;
         followed.say();
         return Ok(done);
     };
@@ -396,54 +466,6 @@ pub(super) fn cat(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
     .map_err(Into::into)
 }
 
-pub(super) fn workflow(
-    root: &ArgMatches,
-    out: crate::ui::Answer,
-) -> Result<crate::ui::Done, Error> {
-    let repository = required_repository(leaf_matches(root))?;
-    let builds = in_cloud(root, async |_, credential| builds(credential).await)?;
-    let built = builds
-        .repositories
-        .iter()
-        .find(|built| built.repository.eq_ignore_ascii_case(repository.as_str()));
-    let template = built.map_or("build", |built| built.template.as_str());
-    let content = builds
-        .templates
-        .get(template)
-        .ok_or_else(|| Error::unavailable("Ployz Cloud offered no workflow for this repository"))?;
-    let reply = json!({
-        "repository": built.map_or(repository.as_str(), |built| built.repository.as_str()),
-        "path": builds.path,
-        "template": template,
-        "workflow": built.map(|built| built.workflow),
-        "content": content,
-    });
-    out.reply(&reply, || {
-        match built {
-            Some(BuildRepository { workflow: Workflow::Ready, repository, .. }) => {
-                crate::ui::note(format_args!("{repository} already holds this file."));
-            }
-            Some(built) => {
-                let branch = built.default_branch.as_deref().unwrap_or("its default branch");
-                crate::ui::note(format_args!(
-                    "Commit this as {} on {branch} in {}.",
-                    builds.path, built.repository
-                ));
-                if let Some(rule_branch) = &built.rule_branch {
-                    crate::ui::note(format_args!(
-                        "To skip pushes to other branches, set the repository variable PLOYZ_BRANCH to {rule_branch}, unless it has a preview rule."
-                    ));
-                }
-            }
-            None => crate::ui::note(format_args!(
-                "Ployz builds nothing from {repository} yet. Commit this as {} for GitHub to build it.",
-                builds.path
-            )),
-        }
-        print_file(content);
-    }).map_err(Into::into)
-}
-
 fn print_file(content: &str) {
     #[expect(
         clippy::disallowed_methods,
@@ -532,7 +554,6 @@ pub(super) fn disconnect(
 fn repositories<T: serde::Serialize>(
     value: &T,
     connection: &Connection,
-    workflows: &[BuildRepository],
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
     for installation in &connection.installations {
@@ -552,18 +573,10 @@ fn repositories<T: serde::Serialize>(
         ));
     }
     let mut table = Table::new(
-        ["REPOSITORY", "VISIBILITY", "DEFAULT BRANCH", "WORKFLOW"],
+        ["REPOSITORY", "VISIBILITY", "DEFAULT BRANCH"],
         "No repositories yet.",
     );
     for repository in &connection.repositories {
-        let workflow = workflows
-            .iter()
-            .find(|built| {
-                built
-                    .repository
-                    .eq_ignore_ascii_case(&repository.repository)
-            })
-            .map_or_else(|| Cell::from(""), |built| workflow_cell(built.workflow));
         table.row([
             Cell::from(repository.repository.to_string()),
             Cell::from(if repository.private {
@@ -572,7 +585,6 @@ fn repositories<T: serde::Serialize>(
                 "public"
             }),
             Cell::from(repository.default_branch.to_string()),
-            workflow,
         ]);
     }
     out.list(value, &table).map_err(Into::into)

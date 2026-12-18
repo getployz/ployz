@@ -6,16 +6,11 @@ use serde_json::Value;
 
 struct Call {
     command: &'static str,
-    setup: &'static [&'static [&'static str]],
     args: &'static [&'static str],
 }
 
 const fn call(command: &'static str, args: &'static [&'static str]) -> Call {
-    Call {
-        command,
-        setup: &[],
-        args,
-    }
+    Call { command, args }
 }
 
 const CALLS: &[Call] = &[
@@ -236,14 +231,7 @@ const CALLS: &[Call] = &[
         "volume trash restore",
         &["volume", "trash", "restore", "aaaaaaaaaaaaaaaaaaaaaaaaaa"],
     ),
-    Call {
-        command: "deploy",
-        setup: &[
-            &["project", "new", "shop"],
-            &["service", "add", "web", "--image", "alpine:3.23.3"],
-        ],
-        args: &["deploy", "--plan"],
-    },
+    call("deploy", &["deploy", "--plan"]),
     call("link", &["link"]),
     call("login", &["login"]),
     call("logout", &["logout"]),
@@ -265,12 +253,7 @@ fn ployz(home: &std::path::Path, args: &[&str], json: bool) -> Output {
         .args(args)
         .current_dir(home)
         .env("HOME", home)
-        .env("PLOYZ_TEMPLATES_URL", ployz_store::testing::catalog::url())
         .env("AI_AGENT", "off")
-        .env(
-            "PLOYZ_STORE",
-            format!("sqlite:{}", home.join("store.db").display()),
-        )
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .stdin(Stdio::null());
     for unset in [
@@ -341,15 +324,11 @@ fn each_command_prints_what_its_kind_allows() {
         );
     }
     for (command, kind) in &kinds {
-        let Call { setup, args, .. } = CALLS
+        let Call { args, .. } = CALLS
             .iter()
             .find(|call| call.command == command)
             .unwrap_or_else(|| panic!("`{command}` names its kind; add a call for it to CALLS"));
         let home = tempfile::tempdir().unwrap();
-        for step in *setup {
-            let ran = ployz(home.path(), step, true);
-            assert!(ran.status.success(), "{step:?}: {ran:?}");
-        }
 
         let read = ployz(home.path(), args, true);
         let code = read.status.code();

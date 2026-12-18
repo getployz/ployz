@@ -1,44 +1,25 @@
-//! `ployz status`: who you are, where commands act, and what is staged, deploying and
-//! needs attention there.
+//! `ployz status`: who you are, where commands act, and this host's Machine.
 
-pub(super) mod model;
-
-use std::borrow::Cow;
 use std::time::Duration;
 
 use clap::{ArgMatches, Command};
-use ployz_core::{RpcErrorCode, error_chain};
-use ployz_store::{
-    DeploymentStatus, DeploymentSummary, DeploymentsQuery, DiffQuery, EnvironmentSummary,
-    NamespaceQuery, SourcesQuery, VolumesQuery,
-};
 use serde::Serialize;
+use serde_json::Value;
 
-use super::link::{Identity, identity, scope};
-use super::status_servers::UNCHECKED;
-use super::store::{next, reachable, scoped};
+use super::link::scope;
+use super::place::scoped;
 use super::{Error, config_path, leaf_matches};
-use crate::cloud::account::StoreCallError;
+use crate::cloud;
+use crate::cloud::account::Credential;
+use crate::cloud::login::{Account, CredentialStore, LoginError, Organization};
 use crate::scope::Scope;
-use crate::ui::{Cell, Fields, Next, Tone};
-use model::{Attention, Subject};
+use crate::ui::{Fields, Next};
 
 pub(super) fn command(command: Command) -> Command {
     scoped(crate::cli::base(
         command,
-        "Show who you are, where commands act, and what is staged, deploying or needs attention",
+        "Show who you are, where commands act, and this host's Machine",
     ))
-}
-
-/// Working State that isn't deployed yet.
-#[derive(Serialize)]
-struct Staged {
-    /// How many changes, counting each node and each Setting.
-    changes: usize,
-    /// Whether a saved version already holds them.
-    saved: bool,
-    /// The `ployz diff` version they'd deploy by.
-    version: String,
 }
 
 /// This host's Machine key and its fingerprint.
@@ -48,211 +29,86 @@ struct ThisMachine {
     fingerprint: String,
 }
 
+/// Who commands act as.
+#[derive(Serialize)]
+struct Identity {
+    /// `device` (a signed-in device) or `token` (`PLOYZ_KEY`).
+    credential: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cloud: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account: Option<Account>,
+    organization: Option<Organization>,
+}
+
 #[derive(Serialize)]
 struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     this_machine: Option<ThisMachine>,
     identity: Option<Identity>,
     scope: Scope,
-    /// The Environment the scope resolves to; none when it doesn't resolve.
-    environment: Option<EnvironmentSummary>,
-    staged: Option<Staged>,
-    /// Deployments queued or running, newest first.
-    deploying: Vec<DeploymentSummary>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    behind: Vec<Behind>,
-    attention: Vec<Attention>,
+    /// The Environment, what is staged in it, its Deployments and what needs attention
+    /// there came from the Config Store: null and empty until the Servers keep them.
+    environment: Option<Value>,
+    staged: Option<Value>,
+    deploying: Vec<Value>,
+    attention: Vec<Value>,
 }
-
-#[derive(Serialize)]
-struct Behind {
-    service: ployz_core::ServiceName,
-    message: String,
-    next: String,
-}
-
-/// Enough recent Deployments to hold every in-flight one and the latest that ended.
-const RECENT: usize = 5;
 
 /// `ployz status`: one call that orients an agent.
 pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
-    crate::context::Config::load_or_empty(config_path(matches)?)?;
-    let local = super::runtime()
-        .ok()
-        .and_then(|runtime| runtime.block_on(local_machine()));
-    let this_machine = this_machine(local.as_ref());
-    let store = reachable(root)?;
-    let identity = store.as_ref().map(identity).transpose()?;
-    let scope = scope(matches)?;
-    let mut attention = Vec::new();
-    let diff = match &store {
-        None => None,
-        Some(store) => match store.try_read(&DiffQuery {
-            environment: scope.at(),
-        }) {
-            Ok(diff) => Some(diff),
-            Err(StoreCallError::Refused(error))
-                if matches!(error.code, RpcErrorCode::NotFound | RpcErrorCode::Ambiguous) =>
-            {
-                let next = match error.details.get("next").and_then(|next| next.as_str()) {
-                    Some(next) => next.to_owned(),
-                    None => "ployz link --project PROJECT".to_owned(),
-                };
-                attention.push(
-                    Attention::new(None, error.code.to_string(), error_chain::row(&error))
-                        .next(next),
-                );
-                None
-            }
-            Err(error) => return Err(store.fail(error)),
-        },
-    };
-    let mut deploying = Vec::new();
-    if let (Some(store), Some(_)) = (&store, &diff) {
-        let page = store.read(&DeploymentsQuery {
-            environment: scope.at(),
-            limit: Some(RECENT),
-            cursor: None,
-            service: None,
-        })?;
-        // The latest numbered one, when it ended; else, behind work queued since, the
-        // first numbered one on the page that ended, as numbered ones list in number order.
-        let ended = page
-            .latest
-            .as_ref()
-            .filter(|latest| latest.status.ended())
-            .or_else(|| {
-                page.deployments
-                    .iter()
-                    .find(|deployment| deployment.number.is_some() && deployment.status.ended())
-            });
-        if let Some(ended) = ended {
-            let reason = match ended.status {
-                DeploymentStatus::Failed => Some("deployment_failed"),
-                DeploymentStatus::Unknown => Some("deployment_unknown"),
-                DeploymentStatus::WaitingForCi
-                | DeploymentStatus::Queued
-                | DeploymentStatus::Superseded
-                | DeploymentStatus::Running
-                | DeploymentStatus::Applied
-                | DeploymentStatus::Cancelling
-                | DeploymentStatus::Cancelled
-                | DeploymentStatus::Unrecognized => None,
-            };
-            if let Some(reason) = reason {
-                attention.push(
-                    Attention::new(
-                        None,
-                        reason,
-                        format!("Deployment {} did not complete", ended.label()),
-                    )
-                    .deployment(ended.id.clone())
-                    .next(super::deploy::hint_for(matches, ended)),
-                );
-            }
-        }
-        deploying = page.in_flight;
-    }
-    for reference in diff.iter().flat_map(|diff| &diff.broken) {
-        attention.push(
-            Attention::new(None, "broken_reference", reference.to_string())
-                .next(super::store::fix_broken(matches, reference)),
-        );
-    }
-    let mut partial = false;
-    if let (Some(store), Some(_)) = (&store, &diff) {
-        match store.try_read(&NamespaceQuery {
-            environment: scope.at(),
-        }) {
-            Ok(view) => {
-                let volumes = store
-                    .try_read(&VolumesQuery {
-                        environment: scope.at(),
-                    })
-                    .map(|volumes| {
-                        super::status_servers::moved_volumes(&view.namespace, &volumes.volumes)
-                    })
-                    .unwrap_or_default();
-                let servers = super::status_servers::attention(
-                    root,
-                    &view.namespace,
-                    &view.services,
-                    view.authored.as_ref(),
-                    volumes,
-                    &deploying,
-                );
-                attention.extend(servers.attention);
-                partial = servers.partial;
-            }
-            Err(error) => {
-                crate::ui::warn_cause(UNCHECKED, &store.fail(error));
-                partial = true;
-            }
-        }
-    }
-    let mut behind = Vec::new();
-    if let (Some(store), Some(diff)) = (&store, &diff)
-        && let Ok(view) = store.try_read(&SourcesQuery {
-            environment: scope.at(),
-        })
-    {
-        let staged = |service: &ployz_core::ServiceName| {
-            let path = format!("{service}.update");
-            (diff.changes.iter()).any(|node| node.settings.iter().any(|row| row.path == path))
-        };
-        let services = (view.sources.iter().map(|state| &state.service))
-            .chain(view.images.iter().map(|image| &image.service));
-        behind = services
-            .filter(|service| !staged(service))
-            .filter_map(|service| {
-                let available = super::deploy::latest::available(&view, service)?;
-                Some(Behind {
-                    message: available.line,
-                    next: next(matches, &["update", service.as_str()]),
-                    service: service.clone(),
-                })
-            })
-            .collect();
-    }
-    let staged = diff.as_ref().map(|diff| Staged {
-        changes: diff.review_count(),
-        saved: diff.published,
-        version: diff.version.clone(),
-    });
-    let hint = attention
-        .first()
-        .and_then(|attention| attention.command().map(str::to_owned))
-        .or_else(|| {
-            staged
-                .as_ref()
-                .is_some_and(|staged| staged.changes > 0)
-                .then(|| next(matches, &["diff"]))
-        })
-        .or_else(|| {
-            deploying
-                .first()
-                .map(|deployment| super::deploy::hint_for(matches, deployment))
-        })
-        .or_else(|| behind.first().map(|behind| behind.next.clone()))
-        .or_else(|| identity.is_none().then(|| "ployz login".to_owned()));
+    let config = config_path(matches)?;
+    crate::context::Config::load_or_empty(&config)?;
+    let runtime = super::runtime()?;
+    let this_machine = this_machine(runtime.block_on(local_machine()).as_ref());
+    let identity = runtime.block_on(identity(&config))?;
+    let hint = identity.is_none().then(|| "ployz login".to_owned());
     let status = Status {
         this_machine,
         identity,
-        scope,
-        environment: diff.map(|diff| diff.environment),
-        staged,
-        deploying,
-        behind,
-        attention,
+        scope: scope(matches)?,
+        environment: None,
+        staged: None,
+        deploying: Vec::new(),
+        attention: Vec::new(),
     };
     let followed = Next::new(&status, hint);
     let done = out.fields(&followed, &status_record(&status))?;
     followed.say();
-    if partial {
-        return Err(Error::partial());
-    }
     Ok(done)
+}
+
+/// Who this device acts as in Ployz Cloud, or `None` signed out.
+async fn identity(config: &std::path::Path) -> Result<Option<Identity>, Error> {
+    let credential = match cloud::account::from_env(&CredentialStore::beside(config)).await {
+        Ok(credential) => credential,
+        Err(LoginError::SignedOut) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(Some(match &credential {
+        Credential::Device(signed_in) => Identity {
+            credential: "device",
+            cloud: Some(signed_in.cloud.clone()),
+            account: Some(signed_in.account.clone()),
+            organization: Some(signed_in.organization.clone()),
+        },
+        Credential::Token { cloud, .. } => {
+            let organizations = cloud::account::organizations(&credential).await?;
+            Identity {
+                credential: "token",
+                cloud: Some(cloud.clone()),
+                account: None,
+                organization: organizations
+                    .into_iter()
+                    .find(|organization| organization.current)
+                    .map(|organization| Organization {
+                        id: organization.id,
+                        slug: organization.slug,
+                    }),
+            }
+        }
+    }))
 }
 
 /// How long `status` waits for this host's daemon to say whether it still runs a Machine.
@@ -296,28 +152,6 @@ fn this_machine(local: Option<&ployz_core::MachineDetails>) -> Option<ThisMachin
     })
 }
 
-#[cfg(test)]
-pub(in crate::handlers) fn rendered(attention: Vec<Attention>) -> String {
-    let status = Status {
-        this_machine: None,
-        identity: Some(Identity {
-            credential: "local",
-            cloud: None,
-            account: None,
-            organization: None,
-        }),
-        scope: Scope::default(),
-        environment: None,
-        staged: None,
-        deploying: Vec::new(),
-        behind: Vec::new(),
-        attention,
-    };
-    let mut out = Vec::new();
-    status_record(&status).write(&mut out, true).unwrap();
-    anstream::adapter::strip_str(&String::from_utf8(out).unwrap()).to_string()
-}
-
 fn status_record(status: &Status) -> Fields {
     let mut record = Fields::new();
     if let Some(machine) = &status.this_machine {
@@ -344,67 +178,8 @@ fn status_record(status: &Status) -> Fields {
             .as_ref()
             .map_or(identity.credential, |account| account.email.as_str()),
     );
-    if let Some(environment) = &status.environment {
-        record.push(
-            "environment",
-            format_args!("{}/{}", environment.project, environment.name),
-        );
-    }
     if let Some(link) = &status.scope.link {
         record.push("linked from", link);
-    }
-    if let Some(staged) = &status.staged {
-        record.push(
-            "staged",
-            format_args!(
-                "{} {}",
-                staged.changes,
-                if staged.changes == 1 {
-                    "change"
-                } else {
-                    "changes"
-                }
-            ),
-        );
-    }
-    for deployment in &status.deploying {
-        record.push(
-            "deploying",
-            format_args!(
-                "{} {}",
-                deployment.label(),
-                super::store::word(&deployment.status)
-            ),
-        );
-    }
-    for behind in &status.behind {
-        record.push(
-            crate::ui::escaped(behind.service.as_str()),
-            behind.message.as_str(),
-        );
-    }
-    for attention in &status.attention {
-        let label = match attention.subject() {
-            Some(
-                Subject::NotPickedUp { service, .. }
-                | Subject::StaleAddress { service, .. }
-                | Subject::NotServing { service, .. }
-                | Subject::LeftPending { service, .. }
-                | Subject::StoppedForDeploy { service, .. }
-                | Subject::NoCopies { service },
-            ) => Cow::Owned(crate::ui::escaped(&service.name.to_string())),
-            Some(
-                Subject::Away { machine }
-                | Subject::DiskFull { machine, .. }
-                | Subject::UnderBuildFloor { machine, .. }
-                | Subject::StorageNotAnswering { machine },
-            ) => Cow::Owned(crate::ui::escaped(&machine.to_string())),
-            Some(Subject::Unanswered { .. }) | None => Cow::Borrowed("needs attention"),
-        };
-        record.push(
-            label,
-            Cell::status(crate::ui::escaped(attention.message()), Tone::Bad),
-        );
     }
     record
 }
@@ -426,7 +201,6 @@ mod tests {
             environment: None,
             staged: None,
             deploying: Vec::new(),
-            behind: Vec::new(),
             attention: Vec::new(),
         };
         let mut out = Vec::new();

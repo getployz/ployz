@@ -43,7 +43,6 @@ pub mod service_move;
 pub mod setup_report;
 pub mod setup_retry;
 pub mod shown;
-pub mod template_catalog;
 pub mod trace;
 pub use ployz_ui as ui;
 pub mod volume;

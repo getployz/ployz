@@ -435,7 +435,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Docs:** troubleshooting/deployments.md#my-deploy-lost-its-connection-to-a-server
 
 ### DEP-49 Deploy a directory with ployz up
-- **Surface:** CLI, hidden: the `PLOYZ_STORE` test mode only. Anywhere else `ployz up` refuses with `ployz up isn't supported` before it creates anything
+- **Surface:** CLI: unavailable in this release; `ployz up` answers `ployz up isn't available yet` before it creates anything
 - **Reach:** in a Node app's Git checkout, `ployz up` (also `--server root@<ip>`, `--detach`, `--no-prune`); in an empty directory
 - **Proof:** creates and links a Project named after the directory, uploads, builds on a Server and prints the https address that answers; `.env` listed in `.gitignore` isn't in the upload (`ployz exec web -- ls`); an empty directory stops with `Nothing to deploy` and exit 2; an upload over 95 MiB is refused; on Servers that enforce approval a data-reaching service fails at build with `This server runs only builds an approved device starts.`
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)

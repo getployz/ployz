@@ -64,7 +64,7 @@ impl Servers {
     /// Returns `not_found` when `server` does not exist or holds no Mirror of `volume`.
     pub fn mirror_on(
         &self,
-        volume: &ployz_store::VolumeName,
+        volume: &ployz_core::VolumeName,
         server: &str,
     ) -> Result<(MachineId, SlotId), Error> {
         let target = self.named(server)?;
@@ -137,7 +137,7 @@ pub async fn asked(
 /// Returns `not_found` when no Server currently holds `volume`'s writer.
 pub async fn servers_on(
     client: crate::connect::Client,
-    volume: &ployz_store::VolumeName,
+    volume: &ployz_core::VolumeName,
     docker: &DockerVolumeName,
 ) -> Result<Servers, Error> {
     let (servers, home) = seen_on(client, docker).await?;
@@ -276,7 +276,7 @@ pub struct Started {
 /// Returns usage, conflict, or daemon RPC errors when starting the Mirror fails.
 pub async fn start(
     servers: &Servers,
-    volume: &ployz_store::VolumeName,
+    volume: &ployz_core::VolumeName,
     docker: &DockerVolumeName,
     to: &str,
 ) -> Result<Started, Error> {
@@ -346,7 +346,7 @@ pub async fn start(
 /// Returns errors from resolving the writer or starting the Mirror.
 pub async fn add_on(
     client: crate::connect::Client,
-    volume: &ployz_store::VolumeName,
+    volume: &ployz_core::VolumeName,
     docker: &DockerVolumeName,
     to: &MachineTarget,
 ) -> Result<Started, Error> {
@@ -362,7 +362,7 @@ pub async fn add_on(
 /// Returns errors from resolving the Mirror or stopping it.
 pub async fn remove_on(
     client: crate::connect::Client,
-    volume: &ployz_store::VolumeName,
+    volume: &ployz_core::VolumeName,
     docker: &DockerVolumeName,
     server: &MachineTarget,
     approval: Option<&Signed<MirrorStopStep>>,
@@ -481,7 +481,7 @@ impl Places {
 pub async fn places(
     client: &crate::connect::Client,
     rows: &ployz_core::RuntimeView,
-    volume: &ployz_store::VolumeName,
+    volume: &ployz_core::VolumeName,
     docker: &DockerVolumeName,
 ) -> Places {
     let seen = copies(client, rows, docker, false).await;
@@ -544,7 +544,7 @@ pub async fn places(
 
 pub fn sort(
     places: &mut Places,
-    volume: &ployz_store::VolumeName,
+    volume: &ployz_core::VolumeName,
     seen: &[Seen],
     listed: Option<&[VolumeMirror]>,
     left: &[(MachineId, SlotId)],

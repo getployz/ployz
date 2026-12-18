@@ -21,7 +21,16 @@ use tracing_subscriber::{
 };
 
 /// The target of every span this module exports; no other span leaves the process.
-pub const TARGET: &str = ployz_store::trace::TARGET;
+pub const TARGET: &str = "ployz_trace";
+
+/// `span`, when the current span is exported, else a disabled one, so a step nobody
+/// traces records nothing.
+pub fn under_current(span: impl FnOnce() -> Span) -> Span {
+    if Span::current().is_none() {
+        return Span::none();
+    }
+    span()
+}
 
 const ENDPOINT_ENV: [&str; 2] = [
     "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",

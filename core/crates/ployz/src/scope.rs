@@ -1,8 +1,8 @@
 //! Which Project and Environment a command acts on, and the directory links that say.
 //!
 //! Scope precedence: `--project`/`--env`, then `PLOYZ_PROJECT`/`PLOYZ_ENV`, then the
-//! link of the nearest linked directory, then the Store's defaults (the only
-//! Project, its Default Environment). A link's Environment applies only within its
+//! link of the nearest linked directory, then the defaults (the only Project, its
+//! Default Environment). A link's Environment applies only within its
 //! own Project. Links live beside the Ployz config, never in the directory, so
 //! nothing needs ignoring or uploading.
 
@@ -11,12 +11,10 @@ use std::path::{Path, PathBuf};
 
 use clap::ArgMatches;
 use clap::parser::ValueSource;
-use ployz_core::{Hint, RpcErrorCode};
-use ployz_store::{EnvironmentName, EnvironmentRef, ProjectName};
+use ployz_core::{EnvironmentName, Hint, ProjectName, RpcError, RpcErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::cloud::account::{LOCAL_ORGANIZATION, local_mode};
 use crate::cloud::login::{CredentialStore, Organization};
 use crate::env;
 use crate::failure::Failure as Error;
@@ -40,6 +38,29 @@ impl Source {
     }
 }
 
+/// Which Environment a command addresses. An omitted Project means the Organization's
+/// only Project; an omitted Environment means the Project's Default Environment.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub(crate) struct EnvironmentRef {
+    pub(crate) project: Option<ProjectName>,
+    pub(crate) environment: Option<EnvironmentName>,
+}
+
+const NAME_RULE: &str =
+    "up to 63 lowercase letters, digits and -, starting and ending with a letter or digit";
+
+/// A rejected name is never echoed.
+fn project_name(value: String) -> Result<ProjectName, RpcError> {
+    ProjectName::parse(value)
+        .map_err(|_| RpcError::invalid_argument(format!("Expected a Project name: {NAME_RULE}")))
+}
+
+fn environment_name(value: String) -> Result<EnvironmentName, RpcError> {
+    EnvironmentName::parse(value).map_err(|_| {
+        RpcError::invalid_argument(format!("Expected an Environment name: {NAME_RULE}"))
+    })
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct Named<T> {
     pub(crate) name: T,
@@ -47,7 +68,7 @@ pub(crate) struct Named<T> {
 }
 
 /// The Project and Environment a command acts on, as far as the command line, the
-/// environment and the directory link say. `None` leaves it to the Store's default.
+/// environment and the directory link say. `None` leaves it to the default.
 #[derive(Debug, Default, Serialize)]
 pub(crate) struct Scope {
     pub(crate) project: Option<Named<ProjectName>>,
@@ -67,17 +88,8 @@ impl Scope {
     /// `--project`/`--env` and their environment variables, without the link.
     pub(crate) fn flags(matches: &ArgMatches) -> Result<Self, Error> {
         Ok(Self {
-            project: named(matches, "project", ProjectName::parse)?,
-            environment: named(matches, "env", EnvironmentName::parse)?,
-            link: None,
-        })
-    }
-
-    /// `PLOYZ_PROJECT` and `PLOYZ_ENV` alone, for shell completion, which sees no flags.
-    pub(crate) fn from_env() -> Result<Self, Error> {
-        Ok(Self {
-            project: env_named(env::PROJECT, ProjectName::parse)?,
-            environment: env_named(env::ENVIRONMENT, EnvironmentName::parse)?,
+            project: named(matches, "project", project_name)?,
+            environment: named(matches, "env", environment_name)?,
             link: None,
         })
     }
@@ -86,8 +98,8 @@ impl Scope {
     /// `PLOYZ_PROJECT`/`PLOYZ_ENV`.
     pub(crate) fn given(project: Option<&str>, environment: Option<&str>) -> Result<Self, Error> {
         Ok(Self {
-            project: given_or_env(project, env::PROJECT, ProjectName::parse)?,
-            environment: given_or_env(environment, env::ENVIRONMENT, EnvironmentName::parse)?,
+            project: given_or_env(project, env::PROJECT, project_name)?,
+            environment: given_or_env(environment, env::ENVIRONMENT, environment_name)?,
             link: None,
         })
     }
@@ -97,14 +109,6 @@ impl Scope {
     pub(crate) fn linked_here(self, config: &Path) -> Result<Self, Error> {
         self.linked(config, |directory, link| {
             check_organization(config, directory, link)
-        })
-    }
-
-    /// [`Self::linked`] for a caller whose credential acts in the Organization with ID
-    /// `acting`, such as `ployz mcp`'s agent token, rather than in this device's sign-in.
-    pub(crate) fn linked_in(self, config: &Path, acting: &str) -> Result<Self, Error> {
-        self.linked(config, |directory, link| {
-            check_acting_in(acting, directory, link)
         })
     }
 
@@ -154,10 +158,10 @@ impl Scope {
 /// would, before the command it scopes is known. A typed name skips its variable.
 pub(crate) fn check_env(typed_project: bool, typed_environment: bool) -> Result<(), Error> {
     if !typed_project {
-        env_named(env::PROJECT, ProjectName::parse)?;
+        env_named(env::PROJECT, project_name)?;
     }
     if !typed_environment {
-        env_named(env::ENVIRONMENT, EnvironmentName::parse)?;
+        env_named(env::ENVIRONMENT, environment_name)?;
     }
     Ok(())
 }
@@ -167,7 +171,7 @@ pub(crate) fn check_env(typed_project: bool, typed_environment: bool) -> Result<
 fn given_or_env<T>(
     given: Option<&str>,
     var: &str,
-    parse: fn(String) -> Result<T, ployz_core::RpcError>,
+    parse: fn(String) -> Result<T, RpcError>,
 ) -> Result<Option<Named<T>>, Error> {
     let Some(name) = given else {
         return env_named(var, parse);
@@ -180,7 +184,7 @@ fn given_or_env<T>(
 
 fn env_named<T>(
     var: &str,
-    parse: fn(String) -> Result<T, ployz_core::RpcError>,
+    parse: fn(String) -> Result<T, RpcError>,
 ) -> Result<Option<Named<T>>, Error> {
     let Some(name) = std::env::var_os(var) else {
         return Ok(None);
@@ -196,7 +200,7 @@ fn env_named<T>(
 fn named<T>(
     matches: &ArgMatches,
     id: &str,
-    parse: fn(String) -> Result<T, ployz_core::RpcError>,
+    parse: fn(String) -> Result<T, RpcError>,
 ) -> Result<Option<Named<T>>, Error> {
     // Not every scoped command takes both flags (`env new` has no `--env`).
     let Ok(Some(value)) = matches.try_get_one::<String>(id) else {
@@ -250,16 +254,6 @@ pub(crate) fn load(config: &Path) -> Result<BTreeMap<String, Link>, Error> {
 }
 
 // ponytail: whole-file rewrite; two `link`s racing can lose one. Lock the file if that bites.
-pub(crate) fn save(config: &Path, links: &BTreeMap<String, Link>) -> Result<(), Error> {
-    let contents = serde_json::to_vec_pretty(links)?;
-    crate::atomic_file::replace(
-        &links_path(config),
-        &contents,
-        crate::atomic_file::OWNER_ONLY,
-    )
-    .map_err(std::io::Error::from)?;
-    Ok(())
-}
 
 pub(crate) fn here() -> Result<String, Error> {
     std::env::current_dir()?
@@ -284,12 +278,6 @@ pub(crate) fn find(config: &Path) -> Result<Option<(String, Link)>, Error> {
 
 /// The Organization commands act in, as far as this device knows without Cloud.
 pub(crate) fn acting_organization(config: &Path) -> Result<Option<Organization>, Error> {
-    if local_mode() {
-        return Ok(Some(Organization {
-            id: LOCAL_ORGANIZATION.to_owned(),
-            slug: LOCAL_ORGANIZATION.to_owned(),
-        }));
-    }
     if crate::agent_login::acting() {
         return Ok(crate::agent_login::AgentLogin::load(config)?.map(|login| login.organization));
     }
@@ -319,9 +307,8 @@ fn linked_in_acting(
     if linked.id == acting.id {
         return Ok(());
     }
-    let local = |organization: &Organization| organization.id == LOCAL_ORGANIZATION;
     let replaced = linked.slug == acting.slug;
-    let next = if local(linked) || local(acting) || replaced {
+    let next = if replaced {
         "ployz link".to_owned()
     } else {
         format!("ployz org use {}", linked.slug)
@@ -345,49 +332,9 @@ fn linked_in_acting(
     .hint(Hint::Next(next)))
 }
 
-/// A link made in another Organization than `acting` would send its names to the
-/// wrong Organization, so it stops the call.
-fn check_acting_in(acting: &str, directory: &str, link: &Link) -> Result<(), Error> {
-    let Some(linked) = &link.organization else {
-        return Ok(());
-    };
-    if linked.id == acting {
-        return Ok(());
-    }
-    let next = if linked.id == LOCAL_ORGANIZATION {
-        format!("Link {directory} again.")
-    } else {
-        format!(
-            "Run `ployz org use {}`, then `ployz logout --agent` and `ployz login --agent`, or link {directory} again.",
-            linked.slug
-        )
-    };
-    Err(Error::detailed(
-        RpcErrorCode::Conflict,
-        format!(
-            "{directory} is linked in Organization {}, but `ployz mcp` acts in another \
-             Organization. {next}",
-            linked.slug
-        ),
-        json!({ "link": directory, "linked": linked.slug }),
-    )
-    .hint(Hint::Next(next)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn linked_in(id: &str, slug: &str) -> Link {
-        Link {
-            organization: Some(Organization {
-                id: id.to_owned(),
-                slug: slug.to_owned(),
-            }),
-            project: ProjectName::parse("shop".to_owned()).unwrap(),
-            environment: EnvironmentName::parse("production".to_owned()).unwrap(),
-        }
-    }
 
     #[test]
     fn unreadable_links_name_the_file_and_how_to_start_over() {
@@ -408,19 +355,6 @@ mod tests {
                 shell_words::quote(&links_path(&config).to_string_lossy())
             ))]
         );
-    }
-
-    #[test]
-    fn a_link_from_another_organization_than_the_credential_s_stops_the_call() {
-        let link = linked_in("org_globex", "globex");
-        let refused = check_acting_in("org_acme", "/src/shop", &link).unwrap_err();
-        let message = refused.to_string();
-        assert!(
-            message.contains("linked in Organization globex"),
-            "{message}"
-        );
-        assert!(message.contains("ployz org use globex"), "{message}");
-        check_acting_in("org_globex", "/src/shop", &link).unwrap();
     }
 
     #[test]
@@ -447,14 +381,5 @@ mod tests {
             [Hint::Next("ployz org use globex".to_owned())]
         );
         linked_in_acting("/src/shop", &acting, &acting).unwrap();
-    }
-
-    #[test]
-    fn a_link_that_names_no_organization_is_not_checked() {
-        let link = Link {
-            organization: None,
-            ..linked_in("org_globex", "globex")
-        };
-        check_acting_in("org_acme", "/src/shop", &link).unwrap();
     }
 }

@@ -228,25 +228,9 @@ async fn the_reads_that_list_machines_without_a_deadline_wait_for_a_slow_daemon(
         }
     };
     note(
-        "observe_running",
-        client
-            .observe_running()
-            .await
-            .err()
-            .map(|e| format!("{e:?}")),
-    );
-    note(
         "observe_copies",
         client
             .observe_copies()
-            .await
-            .err()
-            .map(|e| format!("{e:?}")),
-    );
-    note(
-        "observe_volumes",
-        client
-            .observe_volumes(vec![DockerVolumeName::parse("data").unwrap()])
             .await
             .err()
             .map(|e| format!("{e:?}")),

@@ -5,19 +5,14 @@
 
 use std::{collections::BTreeMap, path::Path, process::Command, sync::Arc};
 
-mod rule;
-
 use clap::{ArgMatches, ValueHint};
 use tokio_util::sync::CancellationToken;
 
 use crate::cli::value;
 use crate::env;
-use ployz_build::{
-    checkout::CapturedBuild,
-    preparation::{frozen_intent, prepare},
-};
+use ployz_build::{checkout::CapturedBuild, preparation::frozen_intent};
 use ployz_core::{
-    BuildGrant, OpenedSealed, RETAINED_DIGEST_TAG_PREFIX, RpcErrorCode, SealedRecord, ServiceName,
+    BuildGrant, OpenedSealed, RETAINED_DIGEST_TAG_PREFIX, SealedRecord, ServiceName,
     config::{ServiceSource, parse_service_config},
 };
 use serde_json::{Value, json};
@@ -27,10 +22,7 @@ use crate::{
     build::LocalImage,
     connect::{ManagementRelay, open_grant_registry},
     failure::Failure,
-    sdk::{
-        PreparationInput, expected_fingerprints,
-        preparation::{capture_opened, refused},
-    },
+    sdk::{PreparationInput, expected_fingerprints, preparation::capture_opened},
 };
 
 /// Why `ployz build` refused or failed after its arguments were accepted.
@@ -59,16 +51,6 @@ enum BuildCommandError {
     Sealed(String),
     #[error("the build was cancelled")]
     Cancelled,
-    #[error("the run used its build budget before this build finished")]
-    OutOfBudget,
-    #[error("{0}")]
-    Rule(&'static str),
-    #[error("not every Service built: {0}")]
-    Unbuilt(String),
-    #[error("the local build state could not be cleared, so no Service builds here: {0}")]
-    StateLeft(String),
-    #[error("the image was pushed, but Ployz Cloud did not take its report: {0}")]
-    Unreported(String),
 }
 
 impl From<BuildCommandError> for Failure {
@@ -79,8 +61,10 @@ impl From<BuildCommandError> for Failure {
 
 pub(super) fn build(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
-    if let Some(cloud) = matches.get_one::<String>("cloud") {
-        return build_under_rule(matches, cloud, out);
+    if matches.get_one::<String>("cloud").is_some() {
+        return Err(super::unavailable::through_cloud(
+            "A build under an automatic deploy rule (ployz build --cloud)",
+        ));
     }
     let grant = BuildGrant::parse(required(matches, "grant")?)?;
     let expected = required(matches, "fingerprint")?;
@@ -109,7 +93,7 @@ pub(super) fn build(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui:
         }
         .into());
     }
-    let events = Arc::new(Events::to(matches.get_one::<String>("events"), false)?);
+    let events = Arc::new(Events::to(matches.get_one::<String>("events"))?);
     // A CI runner's TERM must unwind the staged values and capture, not kill the process.
     let (cancellation, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
     let runtime = runtime()?;
@@ -138,434 +122,6 @@ pub(super) fn build(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui:
     export_cache(&runtime, build, (&cancellation, &CancellationToken::new()));
     Ok(out.end())
 }
-
-/// A build under the automatic deploy rule Cloud relays, on the run GitHub started for
-/// `commit`. See [`rule`].
-fn build_under_rule(
-    matches: &ArgMatches,
-    cloud: &str,
-    out: crate::ui::Raw,
-) -> Result<crate::ui::Done, Error> {
-    let commit = required(matches, "commit")?;
-    let commit = ployz_core::authority::CommitSha::parse(&commit)
-        .map_err(|_| Error::usage("--commit must be a full lowercase Git SHA"))?;
-    let source = Path::new(
-        matches
-            .get_one::<String>("source")
-            .expect("source has a default"),
-    )
-    .canonicalize()?;
-    let cloud = rule::Cloud::new(cloud)?;
-    let oidc = rule::Oidc::from_env()?;
-    check_out(&source, &commit.to_string())?;
-    let (cancellation, _sigterm) = crate::cancellation::interrupted_or_terminated()?;
-    let runtime = runtime()?;
-    let checked_in: rule::CheckIns = match runtime.block_on(until_cancelled(
-        &cancellation,
-        cloud.post(&oidc, "/api/builds/check-in", &json!({"commit": commit})),
-    )) {
-        Err(error) if error.report().details.get("reason") == Some(&json!("no_build")) => {
-            crate::ui::note("Ployz Cloud has nothing for this run to build.");
-            return Ok(out.end());
-        }
-        Err(error) if error.report().details.get("reason") == Some(&json!("rule_ended")) => {
-            let report = error.report();
-            let said = report.details.get("message").and_then(|said| said.as_str());
-            crate::ui::note(said.unwrap_or("Automatic deploys from this branch were revoked."));
-            return Ok(out.end());
-        }
-        checked_in => checked_in?,
-    };
-    let rule::CheckIns {
-        builds,
-        budget_ms,
-        failed,
-    } = checked_in;
-    if builds.is_empty() && failed.is_empty() {
-        return Err(Error::not_found("Ployz Cloud has no build for this run"));
-    }
-    let stop = until_budget(
-        &runtime,
-        &cancellation,
-        std::time::Instant::now() + std::time::Duration::from_millis(budget_ms),
-    );
-    let grace = after_grace(&runtime, &stop);
-    let mut isolation = Isolation::default();
-    let ended = each_until(&stop, &builds, |checked_in| {
-        let events = Arc::new(Events::to(matches.get_one::<String>("events"), true)?);
-        let report = |platforms: &[String], token: Option<&ployz_core::GithubToken>| {
-            let body = FinalReport {
-                from: 0,
-                events: events.report_lines(),
-                platforms,
-                image_token: token.map(ployz_core::GithubToken::as_str),
-                out_of_time: token.is_none() && stop.is_cancelled() && !cancellation.is_cancelled(),
-            };
-            runtime.block_on(until_cancelled(
-                &grace.ended,
-                cloud.post::<Value>(
-                    &oidc,
-                    &format!("/api/builds/{}/steps", checked_in.build),
-                    &body,
-                ),
-            ))
-        };
-        let service = (builds.len() > 1).then_some(&checked_in.service);
-        let built = isolation.around(&runtime, &grace, || {
-            let (pushed, token, build) = built_under_rule(
-                checked_in,
-                commit,
-                source.clone(),
-                &oidc,
-                &cloud,
-                &events,
-                &runtime,
-                (&stop, &grace.ended),
-            )?;
-            let reported = report(&pushed.platforms, Some(&token));
-            let printed = pushed.print(Some(&token), service);
-            runtime.block_on(pushed.untag(&grace.ended));
-            export_cache(&runtime, build, (&stop, &grace.ended));
-            Ok(printed.and(
-                reported
-                    .map(drop)
-                    .map_err(|error| BuildCommandError::Unreported(error.to_string()).into()),
-            ))
-        });
-        match built {
-            Ok(done) => done,
-            Err(error) => {
-                let error = if stop.is_cancelled() && !cancellation.is_cancelled() {
-                    events.push_line(OUT_OF_BUDGET);
-                    BuildCommandError::OutOfBudget.into()
-                } else {
-                    error
-                };
-                if let Err(unreported) = report(&[], None) {
-                    crate::ui::warn_cause(
-                        "Ployz Cloud did not take the build's report",
-                        &unreported,
-                    );
-                }
-                Err(error)
-            }
-        }
-    });
-    let services: Vec<&ServiceName> = builds.iter().map(|build| &build.service).collect();
-    let stopped = if cancellation.is_cancelled() {
-        "the build was cancelled"
-    } else {
-        "the run used its build budget"
-    };
-    let built = unbuilt(&services, ended, &failed, stopped);
-    if built.is_err() {
-        isolation.warn_left();
-    }
-    built?;
-    if let Some(left) = isolation.left {
-        return Err(BuildCommandError::StateLeft(left).into());
-    }
-    Ok(out.end())
-}
-
-const GRACE: std::time::Duration = std::time::Duration::from_secs(30);
-
-const OUT_OF_BUDGET: &str = "Stopped: the run used its build budget before this build finished";
-
-#[derive(Clone)]
-struct Grace {
-    stop: CancellationToken,
-    at: Arc<std::sync::OnceLock<std::time::Instant>>,
-    ended: CancellationToken,
-}
-
-impl Grace {
-    fn until(&self) -> Option<std::time::Instant> {
-        self.stop
-            .is_cancelled()
-            .then(|| *self.at.get_or_init(|| std::time::Instant::now() + GRACE))
-    }
-}
-
-fn after_grace(runtime: &tokio::runtime::Runtime, stop: &CancellationToken) -> Grace {
-    let grace = Grace {
-        stop: stop.clone(),
-        at: Arc::default(),
-        ended: CancellationToken::new(),
-    };
-    let ending = grace.clone();
-    runtime.spawn(async move {
-        ending.stop.cancelled().await;
-        if let Some(at) = ending.until() {
-            tokio::time::sleep_until(at.into()).await;
-        }
-        ending.ended.cancel();
-    });
-    grace
-}
-
-fn until_budget(
-    runtime: &tokio::runtime::Runtime,
-    cancellation: &CancellationToken,
-    deadline: std::time::Instant,
-) -> CancellationToken {
-    let stop = cancellation.child_token();
-    let budget = stop.clone();
-    runtime.spawn(async move {
-        tokio::select! {
-            () = budget.cancelled() => {}
-            () = tokio::time::sleep_until(deadline.into()) => budget.cancel(),
-        }
-    });
-    stop
-}
-
-#[derive(Debug)]
-enum Ended {
-    Built,
-    Failed(Error),
-    Unstarted,
-}
-
-fn each_until<T>(
-    stop: &CancellationToken,
-    builds: &[T],
-    mut build: impl FnMut(&T) -> Result<(), Error>,
-) -> Vec<Ended> {
-    builds
-        .iter()
-        .map(|each| {
-            if stop.is_cancelled() {
-                return Ended::Unstarted;
-            }
-            match build(each) {
-                Ok(()) => Ended::Built,
-                Err(error) => Ended::Failed(error),
-            }
-        })
-        .collect()
-}
-
-fn unbuilt(
-    services: &[&ServiceName],
-    ended: Vec<Ended>,
-    unstartable: &[rule::Unstartable],
-    stopped: &str,
-) -> Result<(), Error> {
-    let mut failed = Vec::new();
-    for unstartable in unstartable {
-        crate::ui::warn(format!(
-            "{} was not built: {}",
-            unstartable.service, unstartable.message
-        ));
-        failed.push(unstartable.service.to_string());
-    }
-    let mut unstarted = Vec::new();
-    for (service, ended) in services.iter().zip(ended) {
-        match ended {
-            Ended::Built => {}
-            Ended::Failed(error) if services.len() == 1 && unstartable.is_empty() => {
-                return Err(error);
-            }
-            Ended::Failed(error) => {
-                crate::ui::warn_cause(format!("{service} was not built"), &error);
-                failed.push(service.to_string());
-            }
-            Ended::Unstarted => unstarted.push(service.to_string()),
-        }
-    }
-    let mut why = Vec::new();
-    if !failed.is_empty() {
-        why.push(format!("{} failed", failed.join(", ")));
-    }
-    if !unstarted.is_empty() {
-        why.push(format!(
-            "{} never started, since {stopped}",
-            unstarted.join(", ")
-        ));
-    }
-    if why.is_empty() {
-        return Ok(());
-    }
-    Err(BuildCommandError::Unbuilt(why.join("; ")).into())
-}
-
-#[derive(Default)]
-struct Isolation {
-    left: Option<String>,
-}
-
-impl Isolation {
-    fn around<T>(
-        &mut self,
-        runtime: &tokio::runtime::Runtime,
-        grace: &Grace,
-        build: impl FnOnce() -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.clear(runtime, grace);
-        let built = match &self.left {
-            None => build(),
-            Some(left) => Err(BuildCommandError::StateLeft(left.clone()).into()),
-        };
-        self.clear(runtime, grace);
-        built
-    }
-
-    fn warn_left(&self) {
-        if let Some(left) = &self.left {
-            crate::ui::warn(BuildCommandError::StateLeft(left.clone()).to_string());
-        }
-    }
-
-    fn clear(&mut self, runtime: &tokio::runtime::Runtime, grace: &Grace) {
-        if self.left.is_some() {
-            return;
-        }
-        let until = grace.until();
-        let cancellation = ployz_build::Cancellation::binding(grace.ended.clone());
-        let forgotten = runtime.block_on(runtime.spawn_blocking(move || {
-            ployz_build::forget_local_state(Path::new("docker"), &cancellation, until)
-        }));
-        self.left = match forgotten {
-            Ok(forgotten) => forgotten.err().map(|error| error.to_string()),
-            Err(error) => Some(error.to_string()),
-        };
-    }
-}
-
-/// A rule build's last Build Steps report, which carries its image token.
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FinalReport<'a> {
-    from: u64,
-    events: Vec<Value>,
-    platforms: &'a [String],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    image_token: Option<&'a str>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    out_of_time: bool,
-}
-
-/// Everything a rule build does after check-in: the grant, the secrets, the build, the
-/// push, and the image token.
-#[expect(clippy::too_many_arguments, reason = "one build's state, passed once")]
-fn built_under_rule(
-    checked_in: &rule::CheckedIn,
-    commit: ployz_core::authority::CommitSha,
-    source: std::path::PathBuf,
-    oidc: &rule::Oidc,
-    cloud: &rule::Cloud,
-    events: &Arc<Events>,
-    runtime: &tokio::runtime::Runtime,
-    (cancellation, grace): (&CancellationToken, &CancellationToken),
-) -> Result<(Pushed, ployz_core::GithubToken, CapturedBuild), Error> {
-    let service = checked_in.service.clone();
-    let authority = checked_in.authority()?;
-    let relayed = rule::open(&checked_in.rule, &service, &authority)?;
-    // Frozen once: the policy is checked against exactly what is captured and built.
-    let prepared = prepare(PreparationInput {
-        deployment: checked_in.deployment.clone(),
-        sources: BTreeMap::from([(service.clone(), source)]),
-        source_commits: BTreeMap::from([(service.clone(), commit.to_string())]),
-        ..PreparationInput::default()
-    })?;
-    let policy = rule::policy(&relayed, &service, &prepared)?.clone();
-    let keys = rule::Keys::generate();
-    let grant_claim = rule::grant_claim(
-        checked_in,
-        &relayed,
-        &policy,
-        (commit, authority.clone()),
-        keys.holder(),
-        keys.recipient.recipient(),
-    )?;
-    let audience = grant_claim.audience().map_err(Error::command)?;
-    let (grant, opened) = runtime.block_on(until_cancelled(cancellation, async {
-        let proof = oidc.token(&audience).await?;
-        let granted: rule::Granted = cloud
-            .post(
-                oidc,
-                &format!("/api/builds/{}/grant", checked_in.build),
-                &rule::GrantAsk {
-                    proof: &proof,
-                    service: &checked_in.service,
-                    holder: keys.holder(),
-                    recipient: keys.recipient.recipient(),
-                    commit,
-                    authority: authority.clone(),
-                },
-            )
-            .await?;
-        let machine = ployz_core::ManagementIdentity::parse_hex(&granted.machine)
-            .map_err(|_| BuildCommandError::Rule("Cloud named no valid Machine"))?;
-        let grant = BuildGrant::new(machine, keys.holder_seed);
-        let registry = open_grant_registry(&grant, &ManagementRelay::default()).await?;
-        // A build with no secrets opens an empty set: it still proves the Cluster.
-        let opened = registry
-            .sealed_for_build(&keys.recipient, &checked_in.attest, &audience)
-            .await
-            .inspect_err(|_| events.push_line(SEALED_UNREAD))?;
-        drop(registry);
-        Ok((grant, opened))
-    }))?;
-    let opened = opened
-        .covering(policy.secrets.iter().map(String::as_str))
-        .map_err(|missing| BuildCommandError::Sealed(missing.to_string()))?;
-    let mut captured = prepared.capture(Some(opened)).map_err(refused)?.build;
-    captured.pin_local(
-        policy.platforms.iter().cloned().collect(),
-        rule::cache_scope(&relayed, &service, &policy, &authority, &checked_in.attest)?,
-    );
-    let wanted = async {
-        let mut tries = 1;
-        loop {
-            let still = cloud
-                .post::<Value>(
-                    oidc,
-                    &format!("/api/builds/{}/steps", checked_in.build),
-                    &json!({"from": 0, "events": []}),
-                )
-                .await;
-            let error = match still {
-                Ok(_) => return Ok(()),
-                Err(error) => error,
-            };
-            if matches!(
-                error.report().code,
-                RpcErrorCode::Conflict | RpcErrorCode::NotFound | RpcErrorCode::Unauthenticated
-            ) {
-                return Err(error.context("Ployz Cloud no longer wants this build"));
-            }
-            if tries == WANTED_TRIES {
-                return Err(error.context("Ployz Cloud didn't confirm it still wants this build"));
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(2 << tries)).await;
-            tries += 1;
-        }
-    };
-    let (pushed, build) = runtime.block_on(run(
-        captured,
-        &grant,
-        Arc::clone(events),
-        wanted,
-        (cancellation, grace),
-    ))?;
-    let image = ployz_core::authority::BuiltImageDigest::parse(&pushed.digest)
-        .map_err(|_| BuildCommandError::NotDigestIdentified);
-    let token = runtime.block_on(until_cancelled(grace, async {
-        let built = rule::built_claim(&grant_claim, image?, checked_in.attest);
-        oidc.token(&built.audience().map_err(Error::command)?).await
-    }));
-    match token {
-        Ok(token) => Ok((pushed, token, build)),
-        Err(error) => {
-            runtime.block_on(pushed.untag(grace));
-            Err(error)
-        }
-    }
-}
-
-const WANTED_TRIES: u32 = 3;
 
 async fn run(
     build: CapturedBuild,
@@ -703,19 +259,15 @@ const SEALED_UNREAD: &str = "the Server did not open this Build's sealed values"
 
 /// What a build reports as it goes: one `{"at": <unix ms>, "event": {"Build": <progress>}}`
 /// value per event, the SDK preparation event shape Cloud's build log reads. They go to the
-/// `--events` file, one line each, when it is given. A build that reports to Cloud keeps
-/// them for its report only when that file is given, so a build without it holds none in
-/// memory and reports none. Progress is best effort: a failed write never fails the build
-/// or shortens the report.
+/// `--events` file, one line each, when it is given. Progress is best effort: a failed
+/// write never fails the build.
 struct Events {
     file: Option<std::sync::Mutex<std::fs::File>>,
-    recorded: Option<std::sync::Mutex<Vec<Value>>>,
 }
 
 impl Events {
-    /// Events written to the `--events` file at `path`, when given, and also kept when the
-    /// build `reports` them to Cloud.
-    fn to(path: Option<&String>, reports: bool) -> std::io::Result<Self> {
+    /// Events written to the `--events` file at `path`, when given.
+    fn to(path: Option<&String>) -> std::io::Result<Self> {
         Ok(Self {
             file: path
                 .map(|path| {
@@ -726,7 +278,6 @@ impl Events {
                 })
                 .transpose()?
                 .map(std::sync::Mutex::new),
-            recorded: (reports && path.is_some()).then(|| std::sync::Mutex::new(Vec::new())),
         })
     }
 
@@ -741,23 +292,6 @@ impl Events {
         {
             let _ = writeln!(file, "{event}");
         }
-        if let Some(recorded) = &self.recorded {
-            recorded
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(event);
-        }
-    }
-
-    /// Every event written to the `--events` file of a reporting build, in the order it
-    /// happened; none without the file.
-    fn report_lines(&self) -> Vec<Value> {
-        self.recorded.as_ref().map_or_else(Vec::new, |recorded| {
-            recorded
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
-        })
     }
 
     /// One line of the push: output of the open `Push` stage.
@@ -1028,7 +562,7 @@ mod tests {
     fn events() -> (tempfile::TempDir, Events) {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("events").display().to_string();
-        let events = Events::to(Some(&path), true).unwrap();
+        let events = Events::to(Some(&path)).unwrap();
         (directory, events)
     }
 
@@ -1076,71 +610,6 @@ mod tests {
     }
 
     #[test]
-    fn the_report_is_the_events_the_build_recorded_in_order() {
-        let (directory, events) = events();
-        events.write(&ployz_build::Progress::Stage(ployz_build::Stage::Push));
-        events.push_line("Pushed sha256:abc");
-        let file = fs::read_to_string(directory.path().join("events")).unwrap();
-        let lines: Vec<Value> = file
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(events.report_lines(), lines);
-        assert_eq!(lines.len(), 2);
-    }
-
-    #[test]
-    fn a_verbose_build_without_an_events_file_keeps_its_final_report_small() {
-        let events = Events::to(None, true).unwrap();
-        let line = "x".repeat(8 * 1024);
-        for _ in 0..4096 {
-            events.push_line(&line);
-        }
-        let platforms = ["linux/amd64".to_owned()];
-        let body = serde_json::to_string(&FinalReport {
-            from: 0,
-            events: events.report_lines(),
-            platforms: &platforms,
-            image_token: Some("token"),
-            out_of_time: false,
-        })
-        .unwrap();
-        assert_eq!(
-            body,
-            r#"{"from":0,"events":[],"platforms":["linux/amd64"],"imageToken":"token"}"#
-        );
-    }
-
-    #[test]
-    fn a_build_with_an_events_file_that_does_not_report_keeps_no_events() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("events").display().to_string();
-        let events = Events::to(Some(&path), false).unwrap();
-        events.push_line("one");
-        assert!(events.report_lines().is_empty());
-        assert_eq!(
-            fs::read_to_string(&path).unwrap().lines().count(),
-            1,
-            "the file still gets the event"
-        );
-    }
-
-    #[test]
-    fn a_failed_write_to_the_events_file_does_not_shorten_the_report() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("events");
-        fs::write(&path, "").unwrap();
-        let events = Events {
-            file: Some(std::sync::Mutex::new(fs::File::open(&path).unwrap())),
-            recorded: Some(std::sync::Mutex::new(Vec::new())),
-        };
-        events.push_line("one");
-        events.push_line("two");
-        assert_eq!(fs::read_to_string(&path).unwrap(), "");
-        assert_eq!(events.report_lines().len(), 2);
-    }
-
-    #[test]
     fn a_failed_fetch_reaches_the_events_file_as_a_fixed_line() {
         let (directory, events) = events();
         let machine = std::io::Error::other("the Machine did not open them: machine detail");
@@ -1162,66 +631,6 @@ mod tests {
         let written = written(&directory);
         assert!(written.contains("NPM_TOKEN"), "{written}");
         assert!(!written.contains(MARKER), "{written}");
-    }
-
-    fn named(names: &[&str]) -> Vec<ServiceName> {
-        names
-            .iter()
-            .map(|name| ServiceName::parse(*name).unwrap())
-            .collect()
-    }
-
-    #[test]
-    fn a_run_stopped_mid_build_starts_no_later_build_and_fails_naming_each() {
-        let services = named(&["api", "web", "worker"]);
-        let stop = CancellationToken::new();
-        let mut started = Vec::new();
-        let ended = each_until(&stop, &services, |service| {
-            started.push(service.to_string());
-            if service.as_str() == "web" {
-                stop.cancel();
-                return Err(BuildCommandError::Cancelled.into());
-            }
-            Ok(())
-        });
-        assert_eq!(started, ["api", "web"]);
-        let services: Vec<&ServiceName> = services.iter().collect();
-        let error = unbuilt(&services, ended, &[], "the build was cancelled").unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "not every Service built: web failed; worker never started, since the build was cancelled"
-        );
-    }
-
-    #[test]
-    fn a_run_that_builds_every_service_succeeds() {
-        let services = named(&["api", "web"]);
-        let ended = each_until(&CancellationToken::new(), &services, |_| Ok(()));
-        let services: Vec<&ServiceName> = services.iter().collect();
-        unbuilt(&services, ended, &[], "unused").unwrap();
-    }
-
-    #[test]
-    fn the_run_stops_at_its_budget_without_a_signal() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .start_paused(true)
-            .build()
-            .unwrap();
-        let cancellation = CancellationToken::new();
-        let budget = std::time::Duration::from_secs(2 * 60 * 60);
-        let started = runtime.block_on(async { tokio::time::Instant::now() });
-        let stop = until_budget(&runtime, &cancellation, started.into_std() + budget);
-        assert!(!stop.is_cancelled());
-        let stopped = runtime.block_on(async {
-            stop.cancelled().await;
-            tokio::time::Instant::now()
-        });
-        assert!(stopped >= started + budget);
-        assert!(
-            !cancellation.is_cancelled(),
-            "the budget signals nothing else"
-        );
     }
 
     #[cfg(target_os = "linux")]
@@ -1378,7 +787,7 @@ mod tests {
             let built = runtime.block_on(run(
                 build,
                 &grant,
-                Arc::new(Events::to(None, false).unwrap()),
+                Arc::new(Events::to(None).unwrap()),
                 async { Ok(()) },
                 (&cancellation, &cancellation),
             ));

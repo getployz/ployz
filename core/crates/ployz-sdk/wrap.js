@@ -56,15 +56,10 @@ function forward(Target, Native, skip) {
   }
 }
 
-function bindAll(inner, Native) {
-  return Object.fromEntries(methods(Native).map((name) => [name, rpc(inner[name].bind(inner))]));
-}
-
 module.exports = {
   RpcError,
   throwRpcError,
   withRpcError,
   rpc,
   forward,
-  bindAll,
 };
