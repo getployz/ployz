@@ -17,6 +17,7 @@ idna = "1.1.0"
 ployz-core.workspace = true
 ployz-decide.workspace = true
 postgres = "0.19.14"
+psl = "2.1.281"
 rustls = { version = "0.23.43", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-postgres-rustls = "0.14.0"
 webpki-roots = "1.0.9"
