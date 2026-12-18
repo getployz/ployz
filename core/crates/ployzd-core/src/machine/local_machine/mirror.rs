@@ -91,7 +91,7 @@ impl LocalMachine {
         let approval = approval.ok_or(Error::MirrorStopRefused(AuthorityRefusal::Unsigned {
             purpose: Purpose::Workflow,
         }))?;
-        let clock = self.approval_clock(approval).await?;
+        let clock = self.approval_clock().await?;
         let facts = MirrorStopFacts {
             trusted: &clock.trusted,
             cluster: clock.cluster,

@@ -404,10 +404,6 @@ pub struct Relayed {
     #[serde(default)]
     pub parents: BTreeMap<ServiceName, Parent>,
     pub trusted: Trust,
-    /// The Members that Server takes receipts from, which a parent's admission receipt is
-    /// checked against. `None` checks none, so a session-signed parent reads as unchecked.
-    #[serde(default)]
-    pub receipts: Option<super::ReceiptTrust>,
     pub containers: Vec<HeldContainer>,
     /// Each Server whose Containers weren't listed, by name.
     #[serde(default)]
@@ -461,7 +457,6 @@ impl Relayed {
                         (*spec).clone(),
                         (&trusted, cluster),
                         (namespace, &service),
-                        self.receipts.as_ref(),
                     )
                     .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved),
                 };

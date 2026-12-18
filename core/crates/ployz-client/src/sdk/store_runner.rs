@@ -14,7 +14,7 @@ use futures_util::StreamExt as _;
 use futures_util::stream::FuturesUnordered;
 use ployz_agent_tools::{LogText, SealedValues, Withheld};
 use ployz_build::remote::SourceAuthority;
-use ployz_core::authority::{ServiceVersion, SessionAdmission, Signed, SourceBuilt};
+use ployz_core::authority::SourceBuilt;
 use ployz_core::{
     ContainerId, ContainerRuntimeObservation, DeployOperation, DeployOutcome, DeployWarning,
     ExecutionError, FailedOperation, HealthFailure, LastRun, MachineId, MachineName, Operator,
@@ -43,8 +43,6 @@ use ployz_core::UploadDigest;
 
 /// How often a running Deployment renews its lease and checks whether it was cancelled.
 const CANCEL_POLL: Duration = Duration::from_secs(2);
-
-const ADMITTED_WAIT: Duration = Duration::from_secs(10);
 
 /// How often a build's new log output is recorded.
 const LOG_FLUSH: Duration = Duration::from_secs(3);
@@ -520,43 +518,6 @@ impl Run {
         }
     }
 
-    /// The current run can present a recovered receipt even if the Store write fails.
-    async fn keep_admitted(&self, session: &Session, versions: &mut [Signed<ServiceVersion>]) {
-        let (sent, asked): (Vec<_>, Vec<_>) = versions
-            .iter_mut()
-            .filter(|version| version.admission.is_none())
-            .filter_map(|version| Some((SessionAdmission::of(version)?, version)))
-            .unzip();
-        let answer = match tokio::time::timeout(ADMITTED_WAIT, session.admissions(sent)).await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "could not ask the Servers for their admission receipts");
-                return;
-            }
-            Err(_) => {
-                tracing::warn!("the Servers didn't answer for their admission receipts in time");
-                return;
-            }
-        };
-        let mut admitted = Vec::new();
-        for (version, held) in asked.into_iter().zip(answer.admitted) {
-            if let Some(held) = held {
-                version.admission = Some(Box::new(held.receipt));
-                admitted.push(version.clone());
-            }
-        }
-        if admitted.is_empty() {
-            return;
-        }
-        let (deployment, runner) = (self.deployment.clone(), self.runner.clone());
-        let stored = self
-            .store_call(move |store| store.keep_admitted(&deployment, &runner, &admitted))
-            .await;
-        if let Err(error) = stored {
-            tracing::warn!(%error, "could not keep the admission receipts the Servers issued");
-        }
-    }
-
     /// Claim the Deployment, with the Intent's options this runner plans it with,
     /// driving it as `operator`.
     async fn claim(&self, operator: Operator) -> Result<Claimed, RpcError> {
@@ -649,12 +610,11 @@ impl Run {
                 spec.container.image.clone_from(image);
             }
         }
-        let mut versions: Vec<_> = claimed
+        let versions: Vec<_> = claimed
             .ran
             .values()
             .flat_map(|pinned| pinned.versions.iter().cloned())
             .collect();
-        boxed(|| self.keep_admitted(session, &mut versions)).await;
         let scrub = Scrub::new(&claimed);
         let earlier = earlier(&targets);
         let mut rules = crate::deploy::RuleProofs::default();
@@ -758,7 +718,6 @@ impl Run {
         verified.extend(rule_built);
         self.keep_verified(verified).await;
         self.keep_source_built(source_built).await;
-        boxed(|| self.keep_admitted(session, &mut versions)).await;
         let (outcome, progress, mut warnings) = match outcome {
             Ok(outcome) => outcome,
             Err(error) => return boxed(|| self.runtime_failed(error)).await,

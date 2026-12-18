@@ -6,7 +6,7 @@
 use clap::ArgMatches;
 use ployz_core::authority::{
     Approved, Cap, CapSet, GrantVolume, KeyName, KeyPlace, KeyPlaces, KeyScope, PlaceService,
-    SessionAdmission, TrustedKeys,
+    TrustedKeys,
 };
 use ployz_core::{
     DockerVolumeName, Namespace, SealingPublicKey, ServiceName, ServiceVolumeReference,
@@ -178,10 +178,6 @@ fn place_service(
     })
 }
 
-/// What the entry answers for one version a session signed: its own receipt trust and, when
-/// it admitted that version, its receipt.
-pub(super) type Admitted<'a> = dyn FnMut(SessionAdmission) -> ployz_core::VersionsAdmitted + 'a;
-
 fn uuid(id: &str) -> Result<Uuid, Error> {
     Uuid::parse_str(id).map_err(|_| {
         Error::conflict(format!(
@@ -202,19 +198,12 @@ pub(super) fn wanted(
     typed: &Typed,
     places: Vec<Resolved>,
     (trusted, cluster): (&TrustedKeys, SealingPublicKey),
-    admitted: &mut Admitted<'_>,
 ) -> Result<Wanted, Error> {
     let mut volumes = Vec::new();
     let mut shown: Vec<String> = places.iter().map(|place| place.label.clone()).collect();
     for resolved in &places {
         for (service, reference) in &typed.volumes {
-            let entry = root_volume(
-                store,
-                resolved,
-                (service, reference),
-                (trusted, cluster),
-                admitted,
-            )?;
+            let entry = root_volume(store, resolved, (service, reference), (trusted, cluster))?;
             shown.push(format!(
                 "volume {service}/{reference} in {} ({})",
                 resolved.place.namespace, entry.name
@@ -241,7 +230,6 @@ pub(super) fn added(
     grant: &ployz_core::authority::Grant,
     asked: &[(ServiceName, ServiceVolumeReference)],
     (trusted, cluster): (&TrustedKeys, SealingPublicKey),
-    admitted: &mut Admitted<'_>,
 ) -> Result<Wanted, Error> {
     let KeyPlaces::Only(places) = &grant.scope.places else {
         return Err(Error::conflict(format!(
@@ -271,13 +259,7 @@ pub(super) fn added(
         let mut refused = None;
         let mut found = false;
         for place in &resolved {
-            match root_volume(
-                store,
-                place,
-                (service, reference),
-                (trusted, cluster),
-                admitted,
-            ) {
+            match root_volume(store, place, (service, reference), (trusted, cluster)) {
                 Ok(entry) => {
                     found = true;
                     shown.push(format!(
@@ -314,7 +296,6 @@ fn root_volume(
     resolved: &Resolved,
     (service, reference): (&ServiceName, &ServiceVolumeReference),
     (trusted, cluster): (&TrustedKeys, SealingPublicKey),
-    admitted: &mut Admitted<'_>,
 ) -> Result<GrantVolume, Error> {
     let namespace = &resolved.place.namespace;
     let runtime = store
@@ -345,28 +326,11 @@ fn root_volume(
             "The version of {service} Ployz Cloud returned doesn't check against your servers' keys. Nothing changed."
         ))
     };
-    let mut statement = statement.clone();
-    let trust = match SessionAdmission::of(&statement) {
-        Some(asked) => {
-            let mut answer = admitted(asked);
-            // A receipt the version already carries stands when the entry holds none.
-            if statement.admission.is_none() {
-                statement.admission = answer
-                    .admitted
-                    .pop()
-                    .flatten()
-                    .map(|held| Box::new(held.receipt));
-            }
-            answer.trust
-        }
-        None => None,
-    };
     let approved = Approved::verify(
-        &statement,
+        statement,
         (**spec).clone(),
         (trusted, cluster),
         (namespace, &runtime),
-        trust.as_ref(),
     )
     .ok_or_else(forged)?;
     let spec = approved.spec();

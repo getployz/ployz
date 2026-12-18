@@ -9,12 +9,9 @@ use sha2::Digest as _;
 use ts_rs::TS;
 
 use super::{
-    canonical::Timestamp,
     canonical::{self, CanonicalError},
     proposal::ProposalApproval,
-    receipt::{ReceiptProof, ReceiptPurpose},
     refusal::AuthorityRefusal,
-    session::{self, Evidence, InSession, SessionGrant, SignedBodyDigest, VersionBodyDigest},
     trusted_key::{PasskeyAssertion, TrustedKeys},
 };
 use crate::{DeviceCode, DeviceKey, separation, value::hex_newtype};
@@ -33,8 +30,6 @@ pub enum Purpose {
     /// One commit a person approves for one preview.
     Commit,
     Recovery,
-    /// A short session a passkey grants a browser's key, and its end.
-    Session,
 }
 
 impl Purpose {
@@ -46,7 +41,6 @@ impl Purpose {
             Self::Rule => "rule",
             Self::Commit => "commit",
             Self::Recovery => "recovery",
-            Self::Session => "session",
         }
     }
 }
@@ -64,15 +58,6 @@ pub trait Statement: Serialize + DeserializeOwned {
     /// Whether a passkey's own answer may sign this statement: a rule, and a bundle, whose
     /// steps a person reads before the tap.
     const TAKES_ASSERTION: bool = false;
-    /// Which receipt stands for this statement once its session is over: a witness of what
-    /// the session signed, or, for a version, its own admission. A bundle's witness never
-    /// stands for a version it lists.
-    const RECEIPT: ReceiptPurpose = ReceiptPurpose::Witness;
-
-    /// When the signer says it signed, which a session's window must hold.
-    fn signed_at(&self) -> Option<Timestamp> {
-        None
-    }
 }
 
 /// The bytes a signer signs: `ployz-authority/v1`, the purpose, and the canonical body,
@@ -136,7 +121,6 @@ impl fmt::Debug for SigningPublicKey {
 pub enum SignerKey {
     Device(DeviceKey),
     Passkey(OwnPrompt),
-    Session(OwnSession),
 }
 
 impl From<DeviceKey> for SignerKey {
@@ -156,12 +140,6 @@ impl From<SigningPublicKey> for SignerKey {
 pub enum OwnPrompt {
     #[serde(rename = "passkey")]
     Passkey,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub enum OwnSession {
-    #[serde(rename = "session")]
-    Session,
 }
 
 /// The private half of a signing key, built from the 32-byte seed a Device keeps in
@@ -187,11 +165,6 @@ impl Signer {
         input.extend_from_slice(b"proposal\n");
         input.extend_from_slice(statement.as_bytes());
         KeySignature::new(self, &input)
-    }
-
-    /// This key's Ed25519 signature over `input`, which the caller separates by domain.
-    pub(super) fn sign_raw(&self, input: &[u8]) -> [u8; 64] {
-        self.0.sign(input).to_bytes()
     }
 }
 
@@ -259,18 +232,6 @@ pub struct Signed<T> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<PasskeyAssertion>>")]
     pub assertions: Vec<PasskeyAssertion>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub session: Option<Box<Signed<SessionGrant>>>,
-    /// A Server's receipt that it verified what the session signed while it was live: this
-    /// statement or, on a bundle, the bundle. Nobody signs it into the body.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub witness: Option<Box<ReceiptProof>>,
-    /// A Server's receipt that it admitted this exact version while its session was live.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub admission: Option<Box<ReceiptProof>>,
     #[serde(skip)]
     #[ts(skip)]
     statement: PhantomData<T>,
@@ -289,9 +250,6 @@ impl<T: Statement> Signed<T> {
             signatures,
             proposal: None,
             assertions: Vec::new(),
-            session: None,
-            witness: None,
-            admission: None,
             statement: PhantomData,
         })
     }
@@ -309,9 +267,6 @@ impl<T: Statement> Signed<T> {
             signatures: Vec::new(),
             proposal: Some(Box::new(bundle)),
             assertions: Vec::new(),
-            session: None,
-            witness: None,
-            admission: None,
             statement: PhantomData,
         })
     }
@@ -327,51 +282,8 @@ impl<T: Statement> Signed<T> {
             signatures: Vec::new(),
             proposal: None,
             assertions: Vec::new(),
-            session: None,
-            witness: None,
-            admission: None,
             statement: PhantomData,
         })
-    }
-
-    /// Encode `statement` and sign it with a session's key, carrying the session's `grant`.
-    ///
-    /// # Errors
-    /// Returns a [`CanonicalError`] when the statement has no canonical form.
-    pub fn in_session(
-        statement: &T,
-        key: &Signer,
-        grant: Signed<SessionGrant>,
-    ) -> Result<Self, CanonicalError> {
-        Ok(Self {
-            session: Some(Box::new(grant)),
-            ..Self::sign(statement, key)?
-        })
-    }
-
-    /// Whether a session's key signed this statement or the bundle it rides in.
-    #[must_use]
-    pub fn carries_session(&self) -> bool {
-        self.session.is_some()
-            || self
-                .proposal
-                .as_deref()
-                .is_some_and(|bundle| bundle.session.is_some())
-    }
-
-    /// The receipt this statement carries for its own purpose, as [`Statement::RECEIPT`]
-    /// names it. The other sidecar is ignored.
-    #[must_use]
-    pub fn evidence(&self) -> Option<Evidence> {
-        match T::RECEIPT {
-            ReceiptPurpose::Witness => self.witness.as_deref().copied().map(Evidence::Witness),
-            ReceiptPurpose::Admission => {
-                self.admission.as_deref().map(|&proof| Evidence::Admission {
-                    proof,
-                    version: VersionBodyDigest::of_body(&self.body),
-                })
-            }
-        }
     }
 
     /// Carry a passkey's own answer to [`Self::challenge`].
@@ -421,29 +333,11 @@ impl<T: Statement> Signed<T> {
                 purpose: T::PURPOSE,
             });
         }
-        let session = self
-            .session
-            .as_deref()
-            .map(|grant| session::open_grant(grant, trusted))
-            .transpose()?;
         let input = self.signing_input();
         let mut approvers = self
             .signatures
             .iter()
             .map(|signature| {
-                if let Some(held) = &session
-                    && held.grant.key == signature.key
-                {
-                    if !signature.verifies(&input) {
-                        return Err(AuthorityRefusal::BadSignature { key: signature.key });
-                    }
-                    return Ok(Approver::Session(Box::new(InSession {
-                        at: self.open()?.signed_at(),
-                        signed: SignedBodyDigest::of(&self.body),
-                        receipt: self.evidence(),
-                        ..held.clone()
-                    })));
-                }
                 if !trusted.signing_keys().any(|key| key == signature.key) {
                     return Err(AuthorityRefusal::UnknownKey { key: signature.key });
                 }
@@ -453,15 +347,6 @@ impl<T: Statement> Signed<T> {
                 Ok(Approver::Signing(signature.key))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if session.is_some()
-            && !approvers
-                .iter()
-                .any(|approver| matches!(approver, Approver::Session(_)))
-        {
-            return Err(AuthorityRefusal::Mismatch {
-                field: MismatchField::Session,
-            });
-        }
         if self.assertions.is_empty() {
             return Ok(approvers);
         }
@@ -486,7 +371,6 @@ pub enum Approver {
     Signing(SigningPublicKey),
     /// A passkey this Machine trusts, answering a prompt of its own for this statement.
     Passkey(DeviceCode),
-    Session(Box<InSession>),
 }
 
 impl Approver {
@@ -496,8 +380,7 @@ impl Approver {
     pub fn signs_as(&self, signer: SignerKey) -> bool {
         match (self, signer) {
             (Self::Signing(key), SignerKey::Device(device)) => *key == device.into(),
-            (Self::Passkey(_), SignerKey::Passkey(_))
-            | (Self::Session(_), SignerKey::Session(_)) => true,
+            (Self::Passkey(_), SignerKey::Passkey(_)) => true,
             _ => false,
         }
     }
@@ -517,7 +400,6 @@ impl fmt::Display for Approver {
         match self {
             Self::Signing(key) => write!(formatter, "key {}", key.code()),
             Self::Passkey(code) => write!(formatter, "passkey {code}"),
-            Self::Session(held) => write!(formatter, "session of passkey {}", held.passkey),
         }
     }
 }

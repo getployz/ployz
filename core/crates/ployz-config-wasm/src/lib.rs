@@ -4,12 +4,11 @@
 //! All policy lives in ployz-core.
 use ployz_core::OperationId;
 use ployz_core::authority::{
-    AutoDeployRule, CommitApproval, CopyStep, CopyTerms, EndSession, GrantDigest, JoinApproval,
-    KeyMember, KeyRef, KeyStep, LoginApproval, LoginTerms, MirrorStopStep, MirrorStopTerms,
-    OwnSession, Passkey, PasskeyPublicKey, PreviewBasis, PrivateAccessApproval, PrivateAccessTerms,
-    Recover, RecoveryDeclaration, RemovalApproval, RemovalTerms, RuleBasis, RuleTerms,
-    SessionGrant, SessionTerms, Signed, SignerKey, Timestamp, TrashApproval, TrashIntoApproval,
-    TrashIntoTerms, TrashTerms, version_draft, version_draft::VersionsAsked,
+    AutoDeployRule, CommitApproval, CopyStep, CopyTerms, JoinApproval, KeyMember, KeyRef, KeyStep,
+    LoginApproval, LoginTerms, MirrorStopStep, MirrorStopTerms, Passkey, PasskeyPublicKey,
+    PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, Recover, RecoveryDeclaration,
+    RemovalApproval, RemovalTerms, RuleBasis, RuleTerms, SignerKey, Timestamp, TrashApproval,
+    TrashIntoApproval, TrashIntoTerms, TrashTerms, version_draft, version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -264,7 +263,7 @@ pub fn removal_approval_body(input: &str) -> Result<String, JsError> {
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
-/// A sign-in to one domain behind a Ployz login a passkey or session answers for `terms`, in
+/// A sign-in to one domain behind a Ployz login a passkey answers for `terms`, in
 /// canonical form, by the ployz-core code the Servers run.
 ///
 /// # Errors
@@ -281,35 +280,7 @@ fn signer_key(signer: &str) -> Result<SignerKey, JsError> {
     serde_json::from_str(signer).map_err(|error| JsError::new(&error.to_string()))
 }
 
-/// The grant a passkey answers to start a session for a browser's key, in canonical form, by
-/// the ployz-core code the Servers run.
-///
-/// # Errors
-/// Rejects malformed terms.
-#[wasm_bindgen]
-pub fn session_grant_body(input: &str) -> Result<String, JsError> {
-    let terms: SessionTerms =
-        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::canonical::to_canonical(&SessionGrant::drafted(&terms))
-        .map_err(|error| JsError::new(&error.to_string()))
-}
-
-/// The End of the session `grant` started, for its own key to sign, in canonical form.
-///
-/// # Errors
-/// Rejects a malformed grant.
-#[wasm_bindgen]
-pub fn end_session_body(grant: &str) -> Result<String, JsError> {
-    let grant: Signed<SessionGrant> =
-        serde_json::from_str(grant).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::canonical::to_canonical(&EndSession {
-        grant: GrantDigest::of(&grant),
-        signer: OwnSession::Session,
-    })
-    .map_err(|error| JsError::new(&error.to_string()))
-}
-
-/// The removal of one Mirror as step 0 of a bundle a passkey or session answers, as
+/// The removal of one Mirror as step 0 of a bundle a passkey answers, as
 /// [`MirrorStopStep::step`] builds it: the step body and the bundle, each canonical.
 ///
 /// # Errors
@@ -323,7 +294,7 @@ pub fn mirror_stop_step(input: &str, signer: &str) -> Result<String, JsError> {
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
-/// A restore of one point into a new Volume as step 0 of a bundle a passkey or session answers, as
+/// A restore of one point into a new Volume as step 0 of a bundle a passkey answers, as
 /// [`CopyStep::step`] builds it: the step body and the bundle, each canonical.
 ///
 /// # Errors
@@ -370,7 +341,7 @@ struct JoinInput {
     expires_at: Timestamp,
 }
 
-/// The waiting `join` as step 0 of a bundle a passkey or session answers, as
+/// The waiting `join` as step 0 of a bundle a passkey answers, as
 /// [`JoinApproval::passkey_step`] builds it: the step body and the bundle, each canonical.
 ///
 /// # Errors

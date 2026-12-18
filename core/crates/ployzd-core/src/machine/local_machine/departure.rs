@@ -62,7 +62,7 @@ impl LocalMachine {
                 .ok_or(Error::RemovalRefused(AuthorityRefusal::Unsigned {
                     purpose: Purpose::Workflow,
                 }))?;
-        let clock = self.approval_clock(approval).await?;
+        let clock = self.approval_clock().await?;
         let facts = RemovalFacts {
             trusted: &clock.trusted,
             cluster: clock.cluster,

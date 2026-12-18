@@ -47,7 +47,6 @@ mod preview;
 mod run_support;
 mod running;
 mod sealed;
-mod session_end;
 pub mod stderr_log;
 mod store_call;
 mod store_runner;
@@ -67,7 +66,6 @@ pub use preview::{
     observe_preview_homes, observe_signers,
 };
 pub use running::Running;
-pub use session_end::SessionEndAnswer;
 pub use store_call::store_call;
 pub use store_runner::RunLease;
 pub use store_runner::{Sources, run_deployment, run_deployment_expecting};
@@ -747,62 +745,6 @@ impl Session {
     pub async fn pending_joins(&self) -> Result<ployz_core::PendingJoins, RpcError> {
         self.unary::<op::PendingJoins>(ployz_core::PendingJoinsRequest::default(), Call::read())
             .await
-    }
-
-    /// A Server's receipt for each of `versions` it admitted while its session was live, in
-    /// order: none for one no session signed or none admitted. A receipt stands only where
-    /// a Server verifies it, so the caller attaches it to that version's `admission`.
-    ///
-    /// # Errors
-    /// Returns cancellation or transport errors.
-    pub async fn admitted(
-        &self,
-        versions: &[ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>],
-    ) -> Result<ployz_core::VersionsAdmitted, RpcError> {
-        let asked: Vec<_> = (versions.iter())
-            .map(ployz_core::authority::SessionAdmission::of)
-            .collect();
-        let sent: Vec<_> = asked.iter().flatten().copied().collect();
-        let mut answer = self.admissions(sent).await?;
-        let mut proofs = answer.admitted.into_iter();
-        answer.admitted = asked
-            .into_iter()
-            .map(|admission| admission.and_then(|_| proofs.next().flatten()))
-            .collect();
-        Ok(answer)
-    }
-
-    async fn admissions(
-        &self,
-        sent: Vec<ployz_core::authority::SessionAdmission>,
-    ) -> Result<ployz_core::VersionsAdmitted, RpcError> {
-        if sent.is_empty() {
-            return Ok(ployz_core::VersionsAdmitted::default());
-        }
-        let mut client = self.client()?;
-        self.until_closed(async {
-            client
-                .admitted(sent)
-                .await
-                .map_err(crate::connect::rpc_error)
-        })
-        .await
-    }
-
-    /// Hand the entry Machine a statement a browser's session signed, so it stands after
-    /// the session. The entry checks the session is live by its own clock.
-    ///
-    /// # Errors
-    /// Returns the Machine's refusal, cancellation or transport errors.
-    pub async fn witness_session(
-        &self,
-        signed: ployz_core::SessionSigned,
-    ) -> Result<ployz_core::SessionWitnessed, RpcError> {
-        self.unary::<op::WitnessSession>(
-            ployz_core::WitnessSessionRequest { signed },
-            Call::converging(),
-        )
-        .await
     }
 
     /// Hand the entry Machine a signed approval of a join waiting there.

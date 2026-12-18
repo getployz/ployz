@@ -46,14 +46,6 @@ const FIELD_FLOOR: &[&str] = &[
 /// Each capability above the floor, and what a caller does when a Machine lacks it.
 const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
-        "ployz.authority.admitted-versions.v1",
-        "falls back: an older daemon refuses the unknown call, and a session-signed parent reads as unchecked as before",
-    ),
-    (
-        "ployz.authority.witness-session.v1",
-        "falls back: an older daemon refuses the unknown call, and the dashboard asks for the passkey instead",
-    ),
-    (
         "ployz.backup.bucket.v1",
         "refused legibly: nothing sends a backup bucket yet; Cloud must send it only to a Server advertising it, and an older daemon refuses the unknown call",
     ),
@@ -380,10 +372,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.volume.snapshot.v1",
         "refused legibly: a person's snapshot names the Server that refuses it; a Deploy's asked-for snapshot warns and goes on",
-    ),
-    (
-        "ployz.machine.end-session.v1",
-        "refused legibly: an older daemon refuses the unknown call, naming the capability, and the session still ends at its window",
     ),
     (
         "ployz.machine.join.device-approval.v1",

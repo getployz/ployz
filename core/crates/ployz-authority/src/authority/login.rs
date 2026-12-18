@@ -30,9 +30,6 @@ pub struct LoginApproval {
 impl Statement for LoginApproval {
     const PURPOSE: Purpose = Purpose::Workflow;
     const TAKES_ASSERTION: bool = true;
-    fn signed_at(&self) -> Option<Timestamp> {
-        Some(self.issued_at)
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -75,8 +72,7 @@ pub struct LoginAccepted {
 }
 
 /// Check `approval` signs in to `facts.hostname` now: signed alone by a Device or
-/// passkey this Machine trusts, or in a passkey's live session, for this Cluster and this
-/// hostname, within two minutes. A CI or agent key never signs in.
+/// passkey this Machine trusts, for this Cluster and this hostname, within two minutes. A CI or agent key never signs in.
 ///
 /// # Errors
 /// Returns the first [`AuthorityRefusal`] found: an unsigned or badly signed approval, a

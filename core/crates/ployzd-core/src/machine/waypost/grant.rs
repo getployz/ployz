@@ -282,10 +282,7 @@ mod tests {
     fn only_a_single_join_step_can_leave_the_admitting_machine() {
         use ployz_core::{
             Namespace, OperationId,
-            authority::{
-                ProposalApproval, ProposalRef, ProposalStep,
-                session::{SessionGrant, SessionTerms},
-            },
+            authority::{ProposalApproval, ProposalRef, ProposalStep},
         };
         let (cluster, mut body, key) = fixture();
         let issuer = Member::from(&cluster.admitting);
@@ -311,22 +308,13 @@ mod tests {
         let propose = |plan: &ProposalApproval| {
             Signed::proposed(&body, Signed::sign(plan, &cluster.signer).unwrap()).unwrap()
         };
-        let mut step = propose(&plan);
-        let grant = Grant::witness(issuer.id, step.clone(), &key).unwrap();
+        let step = propose(&plan);
+        let grant = Grant::witness(issuer.id, step, &key).unwrap();
         assert_eq!(
             grant.verify(issuer.id, &issuer, &trusted, body.cluster, body.network),
             Some(body.machine.clone())
         );
 
-        step.session = Some(Box::new(
-            Signed::unsigned(&SessionGrant::drafted(&SessionTerms {
-                cluster: body.cluster,
-                key: cluster.signer.public(),
-                issued_at: body.issued_at,
-            }))
-            .unwrap(),
-        ));
-        assert!(Grant::witness(issuer.id, step, &key).is_none());
         plan.steps.push(ProposalStep {
             index: 1,
             kind: StepKind::Key,

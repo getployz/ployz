@@ -110,7 +110,7 @@ impl LocalMachine {
                     return Err(Error::NotParticipating);
                 }
                 let read = Timestamp::now();
-                let clock = switch.approval_clock(&request.step).await?;
+                let clock = switch.approval_clock().await?;
                 let now = clock.now;
                 let facts = CopyFacts {
                     trusted: &clock.trusted,
@@ -287,7 +287,7 @@ impl LocalMachine {
         let approval = approval.ok_or(Error::TrashRefused(AuthorityRefusal::Unsigned {
             purpose: Purpose::Workflow,
         }))?;
-        let clock = self.approval_clock(approval).await?;
+        let clock = self.approval_clock().await?;
         let facts = TrashFacts {
             trusted: &clock.trusted,
             cluster: clock.cluster,
@@ -310,7 +310,7 @@ impl LocalMachine {
         let approval = approval.ok_or(Error::TrashIntoRefused(AuthorityRefusal::Unsigned {
             purpose: Purpose::Workflow,
         }))?;
-        let clock = self.approval_clock(approval).await?;
+        let clock = self.approval_clock().await?;
         let facts = TrashFacts {
             trusted: &clock.trusted,
             cluster: clock.cluster,

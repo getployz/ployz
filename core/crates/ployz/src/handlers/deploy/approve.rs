@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use clap::ArgMatches;
 use ployz_core::authority::{
-    Against, Approved, ApprovedChange, AutoDeployRule, Before, Births, Held, Mounts, ReceiptProof,
-    ReceiptTrust, ReviewedSource, RuleBodyDigest, RuleId, RuleSummary, RuleTerms, SelectedCommit,
-    ServiceVersion, SessionAdmission, Signed, SignedSource, SignerKey, Timestamp, Unknown, birth,
+    Against, Approved, ApprovedChange, AutoDeployRule, Before, Births, Held, Mounts,
+    ReviewedSource, RuleBodyDigest, RuleId, RuleSummary, RuleTerms, SelectedCommit, ServiceVersion,
+    Signed, SignedSource, SignerKey, Timestamp, Unknown, birth,
     deploy::{ChangeError, content_addressed},
     rule::Builder,
     rule_draft::{RuleSourceView, renewed_platform},
@@ -352,12 +352,6 @@ fn sign_asking(
         provisioned: target
             .iter()
             .any(|spec| spec.volume_graph().has_mounted_provisioned_volume()),
-        admissions: (parents.values())
-            .filter_map(|parent| match parent {
-                Parent::Signed { statement, .. } => SessionAdmission::of(statement),
-                Parent::Missing { .. } => None,
-            })
-            .collect(),
     });
     let evidence = (evidence.join().ok().flatten())
         .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster));
@@ -1870,15 +1864,10 @@ pub(in crate::handlers) fn ask_data(
 struct Asked {
     mounts: bool,
     provisioned: bool,
-    admissions: Vec<SessionAdmission>,
 }
 
 struct Evidence {
     entry: Member,
-    /// The entry's receipt for each version a session got admitted there, and the
-    /// Members whose receipts it takes. Cloud vouches for neither.
-    admitted: Vec<(SessionAdmission, ReceiptProof)>,
-    receipts: Option<ReceiptTrust>,
     answers_for_itself: bool,
     /// Each Server this route knew of, by the name it reports.
     names: BTreeMap<MachineId, String>,
@@ -1900,7 +1889,7 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<Asked>) ->
         .flatten()
         .map(String::as_str);
     let runtime = super::super::runtime().ok()?;
-    let (mut client, mut machines, details, answers_for_itself) = runtime.block_on(async {
+    let (client, mut machines, details, answers_for_itself) = runtime.block_on(async {
         tokio::time::timeout(PROBE_TIMEOUT, async {
             let mut client = route::connect_full(matches, context).await.ok()?;
             // The entry the dial confirmed, which every read below goes through.
@@ -1930,18 +1919,6 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<Asked>) ->
         .map(|seen| seen.machine.id)
         .collect();
     let asked = decided.recv().ok();
-    let (admitted, receipts) = match &asked {
-        Some(asked) if !asked.admissions.is_empty() => {
-            let answer = runtime
-                .block_on(client.admitted(asked.admissions.clone()))
-                .unwrap_or_default();
-            let admitted = (asked.admissions.iter().copied().zip(answer.admitted))
-                .filter_map(|(admission, held)| Some((admission, held?.receipt)))
-                .collect();
-            (admitted, answer.trust)
-        }
-        Some(_) | None => (Vec::new(), None),
-    };
     let listing = if let Some(asked) = asked.filter(|asked| asked.mounts) {
         let (live, down_with_full_disk) = runtime.block_on(async {
             tokio::join!(
@@ -1983,8 +1960,6 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<Asked>) ->
     };
     Some(Evidence {
         entry: Member::of(details),
-        admitted,
-        receipts,
         answers_for_itself,
         names,
         listing,
@@ -2021,27 +1996,13 @@ fn bases(
                     statement, spec, ..
                 } => match evidence {
                     None => Before::Claimed(Unknown::Unread, spec),
-                    Some(evidence) => {
-                        let mut statement = statement;
-                        // A receipt the version already carries stands: the entry may
-                        // no longer hold one, or not answer.
-                        if statement.admission.is_none() {
-                            statement.admission =
-                                SessionAdmission::of(&statement).and_then(|asked| {
-                                    (evidence.admitted.iter())
-                                        .find(|(admission, _)| *admission == asked)
-                                        .map(|(_, receipt)| Box::new(*receipt))
-                                });
-                        }
-                        Approved::verify(
-                            &statement,
-                            (*spec).clone(),
-                            (&evidence.entry.trusted, cluster),
-                            (namespace, &service),
-                            evidence.receipts.as_ref(),
-                        )
-                        .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved)
-                    }
+                    Some(evidence) => Approved::verify(
+                        &statement,
+                        (*spec).clone(),
+                        (&evidence.entry.trusted, cluster),
+                        (namespace, &service),
+                    )
+                    .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved),
                 },
             };
             (service, before)

@@ -13,8 +13,6 @@ use super::{
     canonical::Timestamp,
     deploy::PayloadDigest,
     keys::Signed,
-    receipt::ReceiptTrust,
-    session::SessionClock,
     shown::Shown,
     version::{self, ServiceVersion},
 };
@@ -405,32 +403,13 @@ pub struct Approved {
 impl Approved {
     /// `spec` as `statement` approved it, when `statement` opens as a root under `trusted`
     /// for `cluster`, names `service` in `namespace`, and `spec` comes to its digest.
-    ///
-    /// A session-signed one opens only by the admission receipt it carries for itself,
-    /// checked against `receipts`, the Members an authenticated Server trusts now. A
-    /// session that has since lapsed or ended vouches for what it got admitted and for
-    /// nothing else, and no clock is wound back.
     #[must_use]
     pub fn verify(
         statement: &Signed<ServiceVersion>,
         spec: RequestedServiceSpec,
         (trusted, cluster): (&TrustedKeys, SealingPublicKey),
         (namespace, service): (&Namespace, &ServiceName),
-        receipts: Option<&ReceiptTrust>,
     ) -> Option<Self> {
-        let then;
-        let trusted = match receipts {
-            Some(receipts) => {
-                then = trusted.clone().with_session_clock(SessionClock {
-                    cluster,
-                    now: Timestamp::now(),
-                    ended: Vec::new(),
-                    receipts: Some(receipts.clone()),
-                });
-                &then
-            }
-            None => trusted,
-        };
         let version = version::open_root(statement, trusted, cluster).ok()?;
         let digest = PayloadDigest::of(&spec, namespace).ok();
         (version.service == *service
