@@ -1,17 +1,9 @@
-//! What the Server commands print about a Server: its JSON, the command that takes out one
-//! that never joined, and a committed step whose Ingress Proxy did not follow.
+//! Server command output and enrollment diagnostics.
 
 use ployz_core::{Hint, Machine, MachineId};
 use serde_json::{Value, json};
 
 use crate::failure::Failure as Error;
-
-/// The command that takes out a Server that never joined. By ID, since a rerun of its add
-/// can list a second Server under the same name.
-#[must_use]
-pub fn forget_unarrived(id: MachineId) -> String {
-    crate::ui::forget_unarrived(id)
-}
 
 #[must_use]
 pub fn machine_json(machine: &Machine) -> Value {

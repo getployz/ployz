@@ -210,7 +210,7 @@ impl LocalMachine {
         let clock = self
             .rule_clock(&grant.rule, Some(&grant.authority), now)
             .await?;
-        let trusted = clock.trusted.clone();
+        let trusted = clock.trusted;
         // One budget across the rule, the approval and GitHub's token, each charged before
         // any is checked, as a creation spends.
         let mut budget = Budget::default();
@@ -358,7 +358,6 @@ impl LocalMachine {
             commit = %grant.commit,
             "admitted a rule build's grant"
         );
-        self.keep_unseen(&clock).await;
         Ok(AdmittedRule {
             recipient: grant.recipient,
             audience,

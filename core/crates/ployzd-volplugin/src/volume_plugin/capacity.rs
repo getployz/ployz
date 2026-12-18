@@ -85,12 +85,12 @@ impl VolumeStorage {
                             .checked_add(bound)
                             .ok_or("Volume commitments overflow u64")?;
                         (
-                            CopyPlace::Slot(Some(self.marks(&dataset.name).role().await?)),
+                            CopyPlace::Slot(Some(ployz_core::SlotRole::Mirror)),
                             bound,
                             0,
                         )
                     }
-                    Place::Trash(_) | Place::Outside => continue,
+                    Place::Fenced(_) | Place::Trash(_) | Place::Outside => continue,
                 };
                 let maximum = ProvisionedVolumeMaximumBytes::new(
                     std::num::NonZeroU64::new(maximum_bytes).ok_or("Volume has no finite bound")?,

@@ -13,7 +13,7 @@ export class JoinApprovalRequired extends Data.TaggedError("JoinApprovalRequired
 
 export const ENROLLMENT_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 export const ENROLL_NOT_YET_RETRY_AFTER_SECONDS = 2;
-export const ENROLLMENT_PROTOCOL_VERSION = 1 as const;
+export const ENROLLMENT_PROTOCOL_VERSION = 2 as const;
 
 /** The CLI names its Organization by ID, the dashboard by the slug in its URL. */
 const OrganizationId = Uuid;
@@ -55,7 +55,9 @@ export const CliResetPendingEnrollmentInput = Schema.Struct({
 export type CliResetPendingEnrollmentInput =
   typeof CliResetPendingEnrollmentInput.Type;
 
-const WIREGUARD_PUBLIC_KEY_BYTES = 32;
+const publicKeyBytes = Schema.Array(
+  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 })),
+).check(Schema.isLengthBetween(32, 32));
 
 const ENROLL_REGISTER_RUNTIME: MachineRuntime = {
   daemon_version: "",
@@ -66,22 +68,6 @@ const ENROLL_REGISTER_RUNTIME: MachineRuntime = {
   kernel_version: "",
   capabilities: [],
 };
-
-function wireGuardPublicKeyFromDisplay(display: string): number[] | null {
-  if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(display) || display.length % 4 !== 0) {
-    return null;
-  }
-  let binary: string;
-  try {
-    binary = atob(display);
-  } catch {
-    // Not base64, so not a key.
-    return null;
-  }
-  if (binary.length !== WIREGUARD_PUBLIC_KEY_BYTES) return null;
-  if (btoa(binary) !== display) return null;
-  return Array.from(binary, (char) => char.charCodeAt(0));
-}
 
 const NonnegativeSafeInteger = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(0),
@@ -112,11 +98,8 @@ export const enrollmentIdentitySchema = Schema.Struct({
   name: Schema.NonEmptyString,
   initialPolicy: initialMachinePolicySchema,
   machineId: rustMachineIdSchema,
-  publicKey: Schema.NonEmptyString.check(
-    Schema.makeFilter((value) => wireGuardPublicKeyFromDisplay(value) !== null, {
-      message: "publicKey must be a WireGuard Display base64 key.",
-    }),
-  ),
+  publicKey: publicKeyBytes,
+  waypostKey: publicKeyBytes,
   advertisedEndpoints: Schema.Array(Schema.NonEmptyString),
   publicIp: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
   requestedStorage: Schema.Literals(["none", "zfs"]).pipe(
@@ -125,6 +108,8 @@ export const enrollmentIdentitySchema = Schema.Struct({
   memoryTotalBytes: Schema.optionalKey(Schema.NullOr(NonnegativeSafeInteger)),
   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonnegativeSafeInteger)),
   diskAvailableBytes: Schema.optionalKey(Schema.NullOr(NonnegativeSafeInteger)),
+  /** Route the join to this Server only. The Server verifies the approval. */
+  admittingMachineId: Schema.optionalKey(rustMachineIdSchema),
   /** The joiner's proof that it opened its approved capsule. Cloud relays it in Register; it opens nothing. */
   joinConfirmation: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u))),
   /** What the client that runs this joiner's catch-up honors, as capability names. Absent claims nothing. Cloud relays it in Register. */
@@ -139,6 +124,11 @@ export const enrollmentIdentitySchema = Schema.Struct({
   })),
   /** The CLI enrolling approves the join itself, with its own Device. Cloud relays it in Register. */
   approvesJoin: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The Organization's Sealing Key this founder gives up, as its install command named it: it founds with a new key
+   * instead of waiting to recover this one. Cloud never relays it in Register.
+   */
+  abandonsSealingKey: Schema.optionalKey(SealingPublicKey),
 });
 
 export type EnrollmentIdentity = typeof enrollmentIdentitySchema.Type;
@@ -146,26 +136,23 @@ export type EnrollmentIdentity = typeof enrollmentIdentitySchema.Type;
 /**
  * HTTP enroll identity → SDK RegisterRequest. CLI does not POST runtime. The joiner's `capabilities`, `joinConfirmation`
  * and `firstKey` are left out: they ride only the Register Cloud dispatches, never the saved assignment a retry compares.
+ * `abandonsSealingKey` is Cloud's alone and rides neither.
  */
 export function registerRequestFromEnrollmentIdentity(
   identity: EnrollmentIdentity,
 ): RegisterRequest {
-  const publicKey = wireGuardPublicKeyFromDisplay(identity.publicKey);
-  if (publicKey === null) {
-    throw new RangeError("publicKey must be a WireGuard Display base64 key.");
-  }
   return {
     name: identity.name,
     initial_policy: identity.initialPolicy,
     storage: identity.requestedStorage,
     machine_id: identity.machineId,
     assigned_subnet: null,
-    public_key: publicKey,
+    public_key: [...identity.publicKey],
+    waypost_key: [...identity.waypostKey],
     public_ip: identity.publicIp ?? null,
     advertised_endpoints: [...identity.advertisedEndpoints],
     runtime: ENROLL_REGISTER_RUNTIME,
   };
-
 }
 
 /** `ployz1:` plus unpadded base64url of a 64-byte body. */
@@ -189,6 +176,8 @@ export const enrollmentCallbackBodySchema = Schema.Union([
     ...enrollmentCallbackIdentity,
     sealing: Schema.optionalKey(Sealing),
     recoveryBackup: Schema.optionalKey(FounderRecoveryBackup),
+    /** The key the founder's enroll named in `abandonsSealingKey`; Cloud forgets it only as that founder commits. */
+    abandonsSealingKey: Schema.optionalKey(SealingPublicKey),
   }),
   Schema.Struct({
     ...enrollmentCallbackIdentity,

@@ -30,7 +30,10 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use ployz_core::{DockerVolumeName, ManagementAddress, SendSource, SendStream, SnapshotName};
+use futures_util::{FutureExt, StreamExt, future::Shared};
+use ployz_core::{
+    DockerVolumeName, MachineId, ManagementAddress, SendSource, SendStream, SnapshotName,
+};
 use tokio::{net::TcpListener, process::Command};
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 
@@ -97,16 +100,19 @@ impl Drop for SendProgressGuard {
     }
 }
 
+/// Resolves when the admitted receiver may no longer read the send.
+pub type Removal = futures_util::future::BoxFuture<'static, io::ErrorKind>;
+
 /// Who this Machine sends a Volume's streams to.
 pub trait Recipients: Clone + Send + Sync + 'static {
     type Error: std::fmt::Display + Send;
 
-    /// Whether the mesh address `peer` may read this Machine's Volumes. An error is a
-    /// record this Machine could not read.
-    fn accepts(&self, peer: IpAddr) -> impl Future<Output = Result<bool, Self::Error>> + Send;
-
-    /// Whether a Server of this Cluster made `stamp`.
-    fn made_stamp(&self, stamp: &ployz_core::baton::StampedBaton) -> bool;
+    /// Return the admitted peer's Machine and its removal notice, or `None` if it may not
+    /// read Volumes. An error means the membership record could not be read.
+    fn admission(
+        &self,
+        peer: IpAddr,
+    ) -> impl Future<Output = Result<Option<(MachineId, Removal)>, Self::Error>> + Send;
 }
 
 #[derive(Clone)]
@@ -166,10 +172,11 @@ async fn send<R: Recipients>(
         let Ok(name) = name.parse::<DockerVolumeName>() else {
             return (StatusCode::NOT_FOUND, "no such Volume").into_response();
         };
-        if let Err(refusal) = admit(&sender.recipients, peer.ip(), &name, None).await {
-            return refusal;
-        }
-        return bound(programs, &name).await.into_response();
+        let removed = match admit(&sender.recipients, peer.ip(), &name, None).await {
+            Ok((_, removed)) => removed,
+            Err(refusal) => return refusal,
+        };
+        return admitted_reply(removed, bound(programs, &name)).await;
     }
     let Some(stream) = SendStream::parse(request.uri().path(), request.uri().query()) else {
         return (StatusCode::NOT_FOUND, "no such send stream").into_response();
@@ -179,9 +186,10 @@ async fn send<R: Recipients>(
         | SendSource::Incremental { target, .. }
         | SendSource::Resume { target, .. } => target,
     };
-    if let Err(refusal) = admit(&sender.recipients, peer.ip(), &stream.name, Some(target)).await {
-        return refusal;
-    }
+    let removed = match admit(&sender.recipients, peer.ip(), &stream.name, Some(target)).await {
+        Ok((_, removed)) => removed.shared(),
+        Err(refusal) => return refusal,
+    };
     let capable = ployz_core::claims_capability(
         request
             .headers()
@@ -190,9 +198,12 @@ async fn send<R: Recipients>(
             .filter_map(|value| value.to_str().ok()),
         ployz_core::VOLUME_ORIGIN_CAPABILITY,
     );
-    send_stream(programs, &stream, target, capable, peer.ip())
-        .await
-        .unwrap_or_else(IntoResponse::into_response)
+    tokio::select! {
+        biased;
+        reason = removed.clone() => disconnected(reason),
+        result = send_stream(programs, &stream, target, capable, peer.ip(), removed) =>
+            result.unwrap_or_else(IntoResponse::into_response),
+    }
 }
 
 async fn mirror<R: Recipients>(sender: &Sender<R>, peer: IpAddr, request: Request) -> Response {
@@ -208,26 +219,47 @@ async fn mirror<R: Recipients>(sender: &Sender<R>, peer: IpAddr, request: Reques
     let Ok(ask) = serde_json::from_slice::<protocol::MirrorAsk>(&body) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    if let Err(refusal) = admit(&sender.recipients, peer, &ask.name, None).await {
-        return refusal;
+    let removed = match admit(&sender.recipients, peer, &ask.name, None).await {
+        Ok((_, removed)) => removed,
+        Err(refusal) => return refusal,
+    };
+    let request = MirrorPullRequest {
+        name: ask.name,
+        slot: ask.slot,
+        from: ManagementAddress(address),
+        upto: ask.upto,
+    };
+    admitted_reply(removed, async {
+        let answer: Result<MirrorSeen, ployz_core::RpcError> = sender
+            .programs
+            .plugin
+            .call(MIRROR_PULL_ROUTE, &request)
+            .await;
+        axum::Json(answer)
+    })
+    .await
+}
+
+async fn admitted_reply<R: IntoResponse>(
+    mut removed: Removal,
+    work: impl Future<Output = R>,
+) -> Response {
+    if let Some(reason) = removed.as_mut().now_or_never() {
+        return disconnected(reason);
     }
-    let answer: Result<MirrorSeen, ployz_core::RpcError> = sender
-        .programs
-        .plugin
-        .call(
-            MIRROR_PULL_ROUTE,
-            &MirrorPullRequest {
-                name: ask.name,
-                slot: ask.slot,
-                from: ManagementAddress(address),
-                upto: ask.upto,
-                stamp: ask
-                    .stamp
-                    .filter(|stamp| sender.recipients.made_stamp(stamp)),
-            },
-        )
-        .await;
-    axum::Json(answer).into_response()
+    let reply = work.await;
+    match removed.now_or_never() {
+        Some(reason) => disconnected(reason),
+        None => reply.into_response(),
+    }
+}
+
+fn disconnected(reason: io::ErrorKind) -> Response {
+    if reason == io::ErrorKind::PermissionDenied {
+        StatusCode::FORBIDDEN.into_response()
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE.into_response()
+    }
 }
 
 /// The stream's reply: its origin header, then the BEGIN record and the rest of
@@ -238,6 +270,7 @@ async fn send_stream(
     target: &SnapshotName,
     capable: bool,
     peer: IpAddr,
+    removed: Shared<Removal>,
 ) -> Result<Response, Refusal> {
     let point = send_point(programs, &stream.name, target).await?;
     if point.origin.is_some() && !capable {
@@ -251,7 +284,7 @@ async fn send_stream(
     let counted = SendProgressGuard::start(&stream.name, peer, estimate(programs, &args).await?);
     #[expect(
         clippy::disallowed_methods,
-        reason = "a streaming send: begin::READ_BOUND bounds its first record; one that stalls after it outlives the puller's RECEIVE_STALL hang-up until ZFS writes again"
+        reason = "begin::READ_BOUND bounds the first record, then removal or hang-up stops the child"
     )]
     let mut child = Command::new(&programs.zfs)
         .arg("send")
@@ -271,21 +304,33 @@ async fn send_stream(
                 point.dataset
             ))
         })?;
-    // The child outlives this handler: ZFS stops on its own when the body's reader hangs
-    // up, and the runtime reaps it.
+    let stop = removed.clone();
     tokio::spawn(async move {
-        let _ = child.wait().await;
+        tokio::select! {
+            _ = child.wait() => {}
+            _ = stop => {}
+        }
     });
     let head = futures_util::stream::once(async move {
         Ok::<_, io::Error>(axum::body::Bytes::copy_from_slice(record.bytes()))
     });
-    let rest = futures_util::StreamExt::map(ReaderStream::new(stdout), move |chunk| {
+    let rest = ReaderStream::new(stdout).map(move |chunk| {
         if let Ok(bytes) = &chunk {
             counted.add(bytes.len());
         }
         chunk
     });
-    let body = Body::from_stream(futures_util::StreamExt::chain(head, rest));
+    let chunks = Box::pin(head.chain(rest));
+    let body = Body::from_stream(futures_util::stream::try_unfold(
+        (chunks, removed),
+        |(mut chunks, mut removed)| async move {
+            tokio::select! {
+                biased;
+                reason = &mut removed => Err(io::Error::from(reason)),
+                chunk = chunks.next() => Ok(chunk.transpose()?.map(|bytes| (bytes, (chunks, removed)))),
+            }
+        },
+    ));
     let mut response = body.into_response();
     if let Some(origin) = point.origin {
         response.headers_mut().insert(
@@ -336,7 +381,7 @@ async fn admit<R: Recipients>(
     peer: IpAddr,
     volume: &DockerVolumeName,
     snapshot: Option<&SnapshotName>,
-) -> Result<(), Response> {
+) -> Result<(MachineId, Removal), Response> {
     // A preview's data stays on its home Server, so no peer pulls it.
     if ployz_core::PreviewNamespace::holding(volume).is_some() {
         tracing::warn!(%peer, %volume, "send stream refused: a preview's Volume");
@@ -346,9 +391,9 @@ async fn admit<R: Recipients>(
         )
             .into_response());
     }
-    match recipients.accepts(peer).await {
-        Ok(true) => Ok(()),
-        Ok(false) => {
+    match recipients.admission(peer).await {
+        Ok(Some(admitted)) => Ok(admitted),
+        Ok(None) => {
             tracing::warn!(
                 %peer,
                 %volume,
@@ -411,9 +456,8 @@ async fn bound(programs: &Programs, name: &DockerVolumeName) -> Result<String, R
     }
 }
 
-/// The dataset holding this Machine's copy of `name`. A stopped writer parks its root in
-/// the slot until the target promotes, and the target still pulls the final increment
-/// from there.
+/// The dataset holding this Machine's copy of `name`: its writer root, the root a Move
+/// fenced, which still sends the Move's final point, or its Mirror slot's copy.
 async fn resolve_root(programs: &Programs, name: &DockerVolumeName) -> Result<String, Refusal> {
     let pools = lines(&programs.zpool, &machine_pool::ZPOOL_LIST, Exit::Status).await?;
     let pool = machine_pool::one_usable(&pools.join("\n"))
@@ -428,7 +472,7 @@ async fn resolve_root(programs: &Programs, name: &DockerVolumeName) -> Result<St
     )
     .await?;
     let layout = DatasetLayout::new(pool.name());
-    [layout.root(name), layout.slot_fs(name)]
+    [layout.root(name), layout.fenced(name), layout.slot_fs(name)]
         .into_iter()
         .find(|dataset| filesystems.contains(dataset))
         .ok_or_else(|| Refusal::Unknown(format!("Volume {name} has no writer on this Machine")))
@@ -645,19 +689,26 @@ mod tests {
 
     const POOLS: &str = "tank\t4294967296\t0\t4294967296\tONLINE\toff\nold\t4294967296\t0\t4294967296\tONLINE\ton\n";
 
+    fn peer_machine() -> MachineId {
+        MachineId::parse("b".repeat(32)).unwrap()
+    }
+
     /// Serves every peer.
     #[derive(Clone)]
-    struct ToAll;
+    struct ToAll(CancellationToken);
 
     impl Recipients for ToAll {
         type Error = &'static str;
 
-        async fn accepts(&self, _: IpAddr) -> Result<bool, Self::Error> {
-            Ok(true)
-        }
-
-        fn made_stamp(&self, _: &ployz_core::baton::StampedBaton) -> bool {
-            true
+        async fn admission(&self, _: IpAddr) -> Result<Option<(MachineId, Removal)>, Self::Error> {
+            Ok(Some((
+                peer_machine(),
+                self.0
+                    .clone()
+                    .cancelled_owned()
+                    .map(|()| io::ErrorKind::PermissionDenied)
+                    .boxed(),
+            )))
         }
     }
 
@@ -668,17 +719,16 @@ mod tests {
     impl Recipients for Asked {
         type Error = &'static str;
 
-        async fn accepts(&self, peer: IpAddr) -> Result<bool, Self::Error> {
-            (self.0)(peer)
-        }
-
-        fn made_stamp(&self, _: &ployz_core::baton::StampedBaton) -> bool {
-            false
+        async fn admission(
+            &self,
+            peer: IpAddr,
+        ) -> Result<Option<(MachineId, Removal)>, Self::Error> {
+            Ok((self.0)(peer)?.then(|| (peer_machine(), std::future::pending().boxed())))
         }
     }
 
     async fn start(dir: &TestDir, pools: &str) -> (String, CancellationToken) {
-        start_for(dir, pools, ToAll).await
+        start_for(dir, pools, ToAll(CancellationToken::new())).await
     }
 
     async fn start_for(
@@ -686,6 +736,22 @@ mod tests {
         pools: &str,
         recipients: impl Recipients,
     ) -> (String, CancellationToken) {
+        let (zfs, zpool) = programs(dir, pools);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let shutdown = CancellationToken::new();
+
+        tokio::spawn(serve(
+            listener,
+            (zfs, zpool),
+            plugin(dir),
+            recipients,
+            shutdown.clone(),
+        ));
+        (format!("http://{address}"), shutdown)
+    }
+
+    fn programs(dir: &TestDir, pools: &str) -> (PathBuf, PathBuf) {
         fs::create_dir_all(&dir.0).unwrap();
         let zpool = dir.0.join("zpool");
         fs::write(
@@ -710,7 +776,9 @@ case "$*" in
   'list -H -o name,guid -t snapshot -d 1 tank/ployz/data') printf 'tank/ployz/data@w-1-1\t11\ntank/ployz/data@w-1-2\t12\n' ;;
   'list -H -o name,guid -t snapshot -d 1 tank/ployz-mirror/slotted/fs') printf 'tank/ployz-mirror/slotted/fs@w-1-1\t21\ntank/ployz-mirror/slotted/fs@w-1-2\t22\n' ;;
   'list -H -o name,guid -t snapshot -d 1 tank/ployz/flaky') printf 'tank/ployz/flaky@w-1-2\t12\n'; echo 'cannot iterate snapshots: I/O error' >&2 ;;
-  'send -c tank/ployz/data@w-1-2') begin 12; printf 'full stream' ;;
+  'send -c tank/ployz/data@w-1-2') begin 12
+    if [ -p "$0.child" ]; then exec 3>"$0.child"; exec yes; fi
+    printf 'full stream' ;;
   'send -c tank/ployz-mirror/slotted/fs@w-1-2') begin 22; printf 'full slot stream' ;;
   'send -c -i tank/ployz-mirror/slotted/fs@w-1-1 tank/ployz-mirror/slotted/fs@w-1-2') begin 22; printf 'incremental slot stream' ;;
   'send -nvP -t slot-token') printf 'resume token contents:\n\ttoname = tank/ployz-mirror/slotted/fs@w-1-2\n' ;;
@@ -738,18 +806,59 @@ esac
         )
         .unwrap();
         fs::set_permissions(&zfs, fs::Permissions::from_mode(0o755)).unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let shutdown = CancellationToken::new();
-        let socket = plugin(dir);
-        tokio::spawn(serve(
-            listener,
-            (zfs, zpool),
-            socket,
-            recipients,
-            shutdown.clone(),
-        ));
-        (format!("http://{address}"), shutdown)
+        (zfs, zpool)
+    }
+
+    #[tokio::test]
+    async fn removal_stops_a_send_even_when_the_reader_stalls_after_begin() {
+        use futures_util::StreamExt;
+        use nix::{sys::stat::Mode, unistd::mkfifo};
+        use tokio::{io::AsyncReadExt, net::unix::pipe};
+
+        let dir = TestDir::new("held-send");
+        let removed = CancellationToken::new();
+        let (zfs, zpool) = programs(&dir, POOLS);
+        let sender = Sender {
+            programs: Programs {
+                zfs,
+                zpool,
+                plugin: Plugin::at(plugin(&dir)),
+            },
+            recipients: ToAll(removed.clone()),
+        };
+        let path = dir.0.join("zfs.child");
+        mkfifo(&path, Mode::S_IRWXU).unwrap();
+        let mut child = pipe::OpenOptions::new().open_receiver(path).unwrap();
+        let response = send(
+            State(sender.clone()),
+            ConnectInfo(SocketAddr::new(MEMBER, 1)),
+            Request::get("/volume-send/data?target=w-1-2")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut body = response.into_body().into_data_stream();
+        assert_eq!(
+            body.next().await.unwrap().unwrap().len(),
+            begin::RECORD_BYTES
+        );
+        assert!(body.next().await.unwrap().is_ok());
+        removed.cancel();
+        assert_eq!(child.read(&mut [0]).await.unwrap(), 0);
+        assert!(body.next().await.unwrap().is_err());
+        for request in [
+            Request::get("/volume-bound/data")
+                .body(Body::empty())
+                .unwrap(),
+            Request::post(protocol::MIRROR_PATH)
+                .body(Body::from(r#"{"name":"data","slot":"1"}"#))
+                .unwrap(),
+        ] {
+            let peer = ConnectInfo(SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 1)));
+            let response = send(State(sender.clone()), peer, request).await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
     }
 
     async fn get(base: &str, path: &str) -> (StatusCode, String) {

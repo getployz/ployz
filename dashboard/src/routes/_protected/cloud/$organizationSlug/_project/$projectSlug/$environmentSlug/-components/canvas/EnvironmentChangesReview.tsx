@@ -179,7 +179,6 @@ export function ChangeGroups({ groups, onDiscardNode, onDiscardRow, discarding }
               <p className="flex min-w-0 items-baseline gap-2">
                 <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{group.nodeName}</span>
                 <span className={cn("truncate", row.variable && "font-mono")}>{row.name}</span>
-                {group.unreached ? <span className="shrink-0 text-muted-foreground">Not reached</span> : null}
               </p>
               {row.loss !== undefined ? <p className="text-destructive">{row.loss}</p> : null}
               {row.publicDomains?.map((domain) => (
@@ -188,7 +187,6 @@ export function ChangeGroups({ groups, onDiscardNode, onDiscardRow, discarding }
                 </p>
               ))}
               {row.detail !== undefined ? <p className="text-muted-foreground">{row.detail}</p> : null}
-              {row.steps?.length ? <p className="text-muted-foreground">{row.steps.join(" · ")}</p> : null}
               {restarts}
               {row.configFile ? <ConfigFileValue {...row.configFile} /> : null}
             </ChangeLine>

@@ -31,8 +31,6 @@ use crate::cluster::{Call, Wait, setup_outcome};
 
 const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(16 * 60);
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
-// The first release whose relay protocol a 0.3.0 CLI and Ployz Cloud speak.
-const RELAY_SINCE: &str = "0.3.0-beta.7";
 // The daemon restarts itself mid-upgrade; its socket vanishing is expected.
 const RESTART: crate::setup_retry::Expected =
     crate::setup_retry::Expected("Waiting for ployzd to restart…");
@@ -885,13 +883,7 @@ fn confirm_downgrades(
         .map(|(machine, running)| format!("Server {} from {running}", machine.name))
         .collect::<Vec<_>>()
         .join(", ");
-    let relay = MachineVersion::parse(RELAY_SINCE).expect("RELAY_SINCE is a release version");
-    let breaks = if *target < relay {
-        "A newer CLI and Ployz Cloud can't reach a Server on it through the relay, so \
-         upgrading it again may take SSH."
-    } else {
-        "A newer CLI or Ployz Cloud may need what the older release lacks."
-    };
+    let breaks = "A newer CLI or Ployz Cloud may need what the older release lacks.";
     if crate::ui::unasked().is_none() {
         crate::ui::note(breaks);
     }
@@ -1086,19 +1078,9 @@ fn uncertain(
     error: crate::setup_retry::Error<ConnectError>,
 ) -> Error {
     let name = &machine.name;
-    let message = match &error {
-        crate::setup_retry::Error::Exhausted {
-            last: Some(last), ..
-        } if last.target_unreached() => format!(
-            "Server {name}'s ployzd didn't answer, so upgrade {attempt_id} may not have started. If ployzd stopped, start it there with {}, then check `ployz server show {name}` before upgrading again.",
-            ployz_core::START_PLOYZD,
-        ),
-        crate::setup_retry::Error::Exhausted { .. } | crate::setup_retry::Error::Permanent(_) => {
-            format!(
-                "Cannot tell whether Server {name} finished upgrade {attempt_id}. Reconnect and compare it with the upgrade attempt `ployz server show {name}` shows.",
-            )
-        }
-    };
+    let message = format!(
+        "Cannot tell whether Server {name} finished upgrade {attempt_id}. Reconnect and compare it with the upgrade attempt `ployz server show {name}` shows."
+    );
     Error::caused(ployz_core::RpcErrorCode::Unavailable, message, error)
         .hint(journal_hint(attempt_id))
 }
@@ -1877,8 +1859,10 @@ mod tests {
     /// A ployzd generation serving upgrade requests. With `accept`, the first request
     /// answers Accepted. Each later resend answers `poll`; the first with `hang` signals and
     /// never answers, and an absent `poll` outcome answers with an Unknown gRPC status.
+    /// A daemon at `path` that confirms as `machine`, as the Server the client enters by.
     fn daemon(
         path: &std::path::Path,
+        machine: &Machine,
         accept: bool,
         poll: Option<MachineUpgradeOutcome>,
         hang: Option<tokio::sync::oneshot::Sender<()>>,
@@ -1887,7 +1871,15 @@ mod tests {
         let accept = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(accept));
         let hang = std::sync::Arc::new(std::sync::Mutex::new(hang));
         let target = ployz_core::MachineVersion::parse("1.2.3").unwrap();
-        crate::connect::test_support::unix_daemon(path, move |body| {
+        let contract = ployz_core::ContractDescription {
+            attest: None,
+            machine_id: machine.id,
+            protocol_major: ployz_core::PROTOCOL_MAJOR,
+            daemon_version: "fixture".into(),
+            capabilities: Default::default(),
+            sealing: None,
+        };
+        crate::connect::test_support::unix_daemon_describing(path, contract, move |body| {
             let (accept, hang, poll, target) =
                 (accept.clone(), hang.clone(), poll.clone(), target.clone());
             async move {
@@ -1996,14 +1988,15 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("ployz.sock");
         let (hung, restarting) = tokio::sync::oneshot::channel();
+        let machine = machine('e', 5);
         let old = daemon(
             &path,
+            &machine,
             true,
             Some(MachineUpgradeOutcome::Accepted),
             Some(hung),
         );
         let mut client = crate::connect::test_support::unix_client(&path).await;
-        let machine = machine('e', 5);
         let restart = async {
             restarting.await.unwrap();
             // The old process exits with the resend in flight.
@@ -2013,6 +2006,7 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(2)).await;
             daemon(
                 &path,
+                &machine,
                 false,
                 Some(MachineUpgradeOutcome::Succeeded {
                     version: ployz_core::MachineVersion::parse("1.2.3").unwrap(),
@@ -2022,17 +2016,21 @@ mod tests {
         };
         let mut seen = None;
         let cancellation = CancellationToken::new();
-        let (attempt, new) = tokio::join!(
-            run_one(
-                &mut client,
-                &machine,
-                MachineRelease::parse("1.2.3").unwrap(),
-                MachineUpgradeAttemptId::random(),
-                &mut seen,
-                &cancellation,
-            ),
-            restart
+        let attempt = run_one(
+            &mut client,
+            &machine,
+            MachineRelease::parse("1.2.3").unwrap(),
+            MachineUpgradeAttemptId::random(),
+            &mut seen,
+            &cancellation,
         );
+        tokio::pin!(attempt);
+        // An attempt that ends before the old daemon hangs never lets the restart begin.
+        let new = tokio::select! {
+            new = restart => new,
+            ended = &mut attempt => panic!("the upgrade ended before ployzd restarted: {ended:?}"),
+        };
+        let attempt = attempt.await;
         new.shutdown_background();
         let attempt = attempt.unwrap();
         assert!(
@@ -2045,13 +2043,14 @@ mod tests {
     async fn daemon_error_answer_fails_the_upgrade_without_retrying() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("ployz.sock");
-        let daemon = daemon(&path, true, None, None);
+        let server = machine('f', 6);
+        let daemon = daemon(&path, &server, true, None, None);
         let mut client = crate::connect::test_support::unix_client(&path).await;
         let started = Instant::now();
         let mut seen = None;
         let error = run_one(
             &mut client,
-            &machine('f', 6),
+            &server,
             MachineRelease::parse("1.2.3").unwrap(),
             MachineUpgradeAttemptId::random(),
             &mut seen,
@@ -2133,20 +2132,18 @@ mod tests {
         machine
     }
 
-    /// `server upgrade 0.3.0` without `--allow-downgrade`, which asks before a downgrade.
-    fn asks() -> Option<Rerun> {
+    fn without_allow_downgrade() -> Option<Rerun> {
         let root = crate::cli::command()
-            .try_get_matches_from(["ployz", "server", "upgrade", "0.3.0", "b"])
+            .try_get_matches_from(["ployz", "server", "upgrade", "0.5.3", "b"])
             .unwrap();
         Some(Rerun::again(&root))
     }
 
     #[test]
     fn an_older_target_needs_allow_downgrade_without_a_terminal() {
-        // #2991: `server upgrade 0.3.0-beta.6` moved a beta.7 Server back with no prompt.
-        let older = MachineRelease::parse("0.3.0").unwrap();
-        let servers = [running('a', "0.3.0"), running('b', "0.3.1")];
-        let refused = confirm_downgrades(&servers, &older, asks())
+        let older = MachineRelease::parse("0.5.3").unwrap();
+        let servers = [running('a', "0.5.3"), running('b', "0.5.4")];
+        let refused = confirm_downgrades(&servers, &older, without_allow_downgrade())
             .unwrap_err()
             .report();
         assert_eq!(refused.code, RpcErrorCode::ConfirmationRequired);
@@ -2159,32 +2156,27 @@ mod tests {
             refused.message
         );
         assert!(confirm_downgrades(&servers, &older, None).is_ok());
-        assert!(!refused.message.contains("relay"), "{}", refused.message);
-
-        // Below the relay cut-off the refusal says what the downgrade cuts off.
-        let past_relay = MachineRelease::parse("0.3.0-beta.6").unwrap();
-        let refused = confirm_downgrades(&[running('b', "0.3.0-beta.7")], &past_relay, asks())
-            .unwrap_err()
-            .report();
-        assert!(
-            refused.message.contains("through the relay"),
-            "{}",
-            refused.message
-        );
     }
 
     #[test]
     fn a_same_or_newer_target_never_asks() {
-        for target in ["0.3.1", "0.3.2", "stable", "beta"] {
+        for target in ["0.5.4", "0.5.5", "stable", "beta"] {
             let release = MachineRelease::parse(target).unwrap();
             assert!(
-                confirm_downgrades(&[running('a', "0.3.1")], &release, asks()).is_ok(),
+                confirm_downgrades(
+                    &[running('a', "0.5.4")],
+                    &release,
+                    without_allow_downgrade()
+                )
+                .is_ok(),
                 "{target}"
             );
         }
         // A version Ployz never published can't be compared, so the daemon decides.
-        let older = MachineRelease::parse("0.3.0").unwrap();
-        assert!(confirm_downgrades(&[running('a', "dev")], &older, asks()).is_ok());
+        let older = MachineRelease::parse("0.5.3").unwrap();
+        assert!(
+            confirm_downgrades(&[running('a', "dev")], &older, without_allow_downgrade()).is_ok()
+        );
     }
 
     fn machine(id: char, subnet: u8) -> Machine {
@@ -2197,6 +2189,7 @@ mod tests {
             name: MachineName::parse(id.to_string()).unwrap(),
             subnet: format!("10.210.{subnet}.0/24").parse().unwrap(),
             public_key: WireGuardPublicKey([subnet; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: Vec::<AdvertisedEndpoint>::new(),
             runtime: MachineRuntime::default(),

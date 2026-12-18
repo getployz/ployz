@@ -51,7 +51,7 @@ reqwest = { version = "0.13.4", default-features = false, features = ["http2", "
 ring = "0.17.14"
 rusqlite.workspace = true
 rustix = { version = "1.1.4", features = ["event", "fs", "net", "param", "process", "time"] }
-rustls = { version = "0.23.43", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls = { version = "0.23.43", default-features = false, features = ["ring", "std", "tls12"] }
 sd-notify = { version = "0.5.0", features = ["fdstore"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
@@ -74,6 +74,9 @@ tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = "2.5.8"
 uuid = "1.24.0"
+waypost.workspace = true
+waypost-readers.workspace = true
+webpki-roots = "1.0.12"
 x509-parser = "0.18.1"
 zeroize = "1.9.0"
 
@@ -84,7 +87,6 @@ test-support = [
     "dep:hpke",
     "dep:p256",
     "dep:rand_core",
-    "dep:rustls",
     "dep:tokio-rustls",
     "dep:tower",
     "axum/http2",

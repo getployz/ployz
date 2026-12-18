@@ -86,10 +86,6 @@ impl ServingUnit {
         }
     }
 
-    pub(crate) fn exe(&self) -> &InstalledExe {
-        &self.exe
-    }
-
     /// Write the unit and start it, restarting it when systemd reloaded the unit or
     /// it runs other software. A legacy unit in `/etc` shadows the runtime one until
     /// the next install removes it; both run the same binary path.

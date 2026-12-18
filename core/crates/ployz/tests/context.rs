@@ -7,7 +7,7 @@ use ployz::{
         select_connections,
     },
 };
-use ployz_core::{CORROSION_API_PORT, CORROSION_GOSSIP_PORT, MACHINE_API_PORT, MachineId};
+use ployz_core::{MACHINE_API_PORT, MachineId};
 
 #[test]
 fn config_round_trips_ordered_connections_with_private_permissions() {
@@ -94,11 +94,7 @@ fn direct_connections_accept_only_the_reduced_transport_set() {
 #[test]
 fn connection_sources_follow_direct_context_and_local_precedence() {
     let prod = Connection::tcp(format!("127.0.0.1:{MACHINE_API_PORT}").parse().unwrap());
-    let dev = Connection::tcp(
-        format!("127.0.0.1:{CORROSION_GOSSIP_PORT}")
-            .parse()
-            .unwrap(),
-    );
+    let dev = Connection::tcp("127.0.0.1:51001".parse().unwrap());
     let config = Config::new(
         "/tmp/config.yaml",
         Some("prod".into()),
@@ -193,14 +189,9 @@ fn stored_connections_reject_missing_multiple_malformed_and_removed_transports()
 #[test]
 fn selecting_a_connection_moves_only_that_entry_to_the_front() {
     let mut context = Context {
-        connections: [
-            MACHINE_API_PORT,
-            CORROSION_GOSSIP_PORT,
-            CORROSION_API_PORT,
-            51003,
-        ]
-        .map(|port| Connection::tcp(format!("127.0.0.1:{port}").parse().unwrap()))
-        .into(),
+        connections: [MACHINE_API_PORT, 51001, 51002, 51003]
+            .map(|port| Connection::tcp(format!("127.0.0.1:{port}").parse().unwrap()))
+            .into(),
     };
     let original = context.clone();
 
@@ -212,9 +203,9 @@ fn selecting_a_connection_moves_only_that_entry_to_the_front() {
             .map(ToString::to_string)
             .collect::<Vec<_>>(),
         vec![
-            format!("tcp://127.0.0.1:{CORROSION_API_PORT}"),
+            "tcp://127.0.0.1:51002".into(),
             format!("tcp://127.0.0.1:{MACHINE_API_PORT}"),
-            format!("tcp://127.0.0.1:{CORROSION_GOSSIP_PORT}"),
+            "tcp://127.0.0.1:51001".into(),
             "tcp://127.0.0.1:51003".into(),
         ]
     );
@@ -285,11 +276,7 @@ fn filesystem_resolution_bypasses_config_and_limits_the_local_fallback() {
             (
                 "dev".into(),
                 Context {
-                    connections: vec![Connection::tcp(
-                        format!("127.0.0.1:{CORROSION_GOSSIP_PORT}")
-                            .parse()
-                            .unwrap(),
-                    )],
+                    connections: vec![Connection::tcp("127.0.0.1:51001".parse().unwrap())],
                 },
             ),
             (

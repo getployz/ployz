@@ -16,7 +16,7 @@ async fn cloud_register(
     ployz_core::Registered,
     WireGuardPrivateKey,
 ) {
-    let (entry, _replicated, _founder, data_dir, server) = participating().await;
+    let (entry, _founder, data_dir) = participating();
     let service = forget_api(&entry).await;
     let joiner = WireGuardPrivateKey::generate();
     let mut cloud = request("joiner", joiner.public_key());
@@ -24,7 +24,6 @@ async fn cloud_register(
     assert!(cloud.runtime.capabilities.is_empty());
     let registered = register_approved(&entry, &cloud).await.unwrap();
     let key = SealingKey::load(&data_dir).unwrap().unwrap();
-    server.abort();
     drop(entry);
     let _ = std::fs::remove_dir_all(data_dir);
     (key, service, registered, joiner)
@@ -61,7 +60,7 @@ async fn a_register_that_does_not_claim_the_floors_gets_a_seal_an_older_joiner_o
 async fn a_server_still_joining_takes_a_forget() {
     use ployz_core::authority::{PayloadDigest, ServiceVersion, Signed, SignerKey, Timestamp};
     use ployz_core::{EnrollAs, EnrollRequest, ForgetOutcome, ForgetVersionsRequest};
-    let (entry, _replicated, _founder, data_dir, server) = participating().await;
+    let (entry, _founder, data_dir) = participating();
     forget_api(&entry).await;
     let join_dir = tempfile::tempdir().unwrap();
     let joiner = LocalMachine::new(
@@ -71,6 +70,7 @@ async fn a_server_still_joining_takes_a_forget() {
     .await;
     let mut joining = request("joiner", joiner.record().private_key().public_key());
     joining.machine_id = joiner.record().id();
+    joining.waypost_key = joiner.record().waypost_key();
     joining.capabilities = vec![
         SET_CLUSTER_DOORS_CAPABILITY.to_owned(),
         FORGET_VERSIONS_CAPABILITY.to_owned(),
@@ -112,7 +112,6 @@ async fn a_server_still_joining_takes_a_forget() {
         matches!(forgot.outcomes[..], [ForgetOutcome::Raised { .. }]),
         "{forgot:?}"
     );
-    server.abort();
     drop(entry);
     let _ = std::fs::remove_dir_all(data_dir);
 }

@@ -407,6 +407,29 @@ async fn unanswered(
     (target.public_ip, link)
 }
 
+/// How far a failed `UpdateMachine` got.
+#[derive(Clone, Copy)]
+enum Sent {
+    /// Nothing carried it to the Server: no route, or no dial reached it.
+    Nothing,
+    /// It went out and no answer came back, so it may have landed.
+    Unanswered,
+    /// The Server answered with a refusal.
+    Refused,
+}
+
+impl Sent {
+    fn of(error: &crate::connect::ConnectError) -> Self {
+        if error.unreplied() {
+            Self::Unanswered
+        } else if error.unreached() {
+            Self::Nothing
+        } else {
+            Self::Refused
+        }
+    }
+}
+
 /// Update the target's record. With `seeding`, a target that cannot be reached still
 /// leaves the other Servers dialing it, and the command succeeds.
 pub(crate) async fn apply_update(
@@ -418,11 +441,20 @@ pub(crate) async fn apply_update(
     recovery: ArgMatches,
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
+    // The update goes to the Server's own route. A seeded endpoint found it by dialing; a
+    // target the seeding never reached keeps the selector, and no route carries it there.
+    let exact = match &seeding {
+        Some(seeding) => seeding.target.as_ref().map_or_else(
+            || selector.clone(),
+            |target| MachineTarget::from(&target.id),
+        ),
+        None => MachineTarget::from(&crate::cluster::exact_machine(client, &selector).await?),
+    };
     let planned = crate::cluster::PlannedChange::of(&update);
     let accepts_ingress = update.accepts_ingress;
     let renamed = update.name.is_some();
     let was_off = match accepts_ingress {
-        Some(true) => ingress_off(client, &selector).await,
+        Some(true) => ingress_off(client, &exact).await,
         Some(false) | None => None,
     };
     let public_ip_removed = update.public_ip == PublicIpUpdate::Remove;
@@ -432,24 +464,30 @@ pub(crate) async fn apply_update(
         .call_shared::<op::UpdateMachine>(
             UpdateMachineRequest { update },
             Call::once()
-                .to(&selector)
+                .to(&exact)
                 .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
         )
         .await
-        .map_err(|error| (error.unreplied(), RpcError::from(error)));
+        .map_err(|error| (Sent::of(&error), RpcError::from(error)));
     let mut machine = match (updated, &seeding) {
         (Ok(updated), _) => updated.machine,
-        (Err((unreplied, error)), Some(seeding))
+        (Err((sent, error)), Some(seeding))
             if error.code == RpcErrorCode::Unavailable && !seeding.dialed_by.is_empty() =>
         {
             let name = seeding.target.as_ref().map_or_else(
                 || selector.as_str().to_owned(),
                 |target| target.name.to_string(),
             );
-            crate::ui::warn(if unreplied {
-                format!("{name} didn't answer, so its record may or may not have changed.")
-            } else {
-                format!("{name} couldn't take the change; its record is unchanged.")
+            crate::ui::warn(match sent {
+                Sent::Unanswered => {
+                    format!("{name} didn't answer, so its record may or may not have changed.")
+                }
+                Sent::Nothing => {
+                    format!("Ployz sent nothing to Server {name}, so its record is unchanged.")
+                }
+                Sent::Refused => {
+                    format!("{name} couldn't take the change; its record is unchanged.")
+                }
             });
             return out
                 .json_only(&json!({
@@ -459,7 +497,7 @@ pub(crate) async fn apply_update(
                 }))
                 .map_err(Into::into);
         }
-        (Err((true, error)), _) => {
+        (Err((Sent::Unanswered, error)), _) => {
             let (ip, link) = unanswered(client, &selector).await;
             let check = link.map_or_else(
                 || "Check it with ployz server ls once it's back.".to_owned(),
@@ -480,7 +518,18 @@ pub(crate) async fn apply_update(
                         .placeholder("connect", "CONNECT"),
                 ));
         }
-        (Err((false, error)), _) if error.code == RpcErrorCode::Unavailable => {
+        (Err((Sent::Nothing, error)), _) if error.code == RpcErrorCode::Unavailable => {
+            return Err(Error::from(error)
+                .context(format!(
+                    "Ployz sent nothing to Server {selector}, so nothing changed."
+                ))
+                .hint(
+                    Rerun::again(&recovery)
+                        .without("context")
+                        .placeholder("connect", "CONNECT"),
+                ));
+        }
+        (Err((Sent::Refused, error)), _) if error.code == RpcErrorCode::Unavailable => {
             return Err(Error::from(error)
                 .context(format!(
                     "Server {selector} answered but couldn't take the change, so nothing changed."
@@ -924,7 +973,7 @@ pub(super) fn machine_logs_command(command: Command) -> Command {
         Arg::new("service")
             .num_args(0..)
             .action(ArgAction::Append)
-            .help("ployz, docker or corrosion [default: ployz]"),
+            .help("ployz or docker [default: ployz]"),
     )
 }
 
@@ -967,8 +1016,8 @@ pub(super) fn upgrade_command(command: Command) -> Command {
                     positional("version", false)
                         .required_unless_present("all")
                         .value_name("VERSION")
-                        .value_parser(clap::value_parser!(ployz_core::MachineRelease))
-                        .help("stable, beta, or an exact version such as 0.3.0; with --all, the Release Channel [default: the Organization's]"),
+                        .value_parser(ployz_core::MachineRelease::parse_for_install)
+                        .help("stable, beta, or an exact version on this release line; with --all, the Release Channel [default: the Organization's]"),
                 )
                 .arg(
                     positional("server", false)
@@ -1026,8 +1075,8 @@ pub(super) fn provisioning_flags(command: Command) -> Command {
                 .env(env::DAEMON_VERSION)
                 .hide_env_values(true)
                 .default_value(env!("CARGO_PKG_VERSION"))
-                .value_parser(clap::value_parser!(ployz_core::MachineRelease))
-                .help("Daemon release to install: stable, beta, or an exact version"),
+                .value_parser(ployz_core::MachineRelease::parse_for_install)
+                .help("Daemon release to install: stable, beta, or an exact version on this release line"),
         )
         .arg(
             many("wg-endpoint", None)
@@ -1048,6 +1097,15 @@ pub(super) fn provisioning_flags(command: Command) -> Command {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    /// The Server `server set` connects through, apart from the one it changes.
+    fn entry() -> MachineId {
+        MachineId::parse("e".repeat(32)).unwrap()
+    }
+
+    fn entering() -> crate::context::Connection {
+        crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap())
+    }
 
     #[tokio::test(start_paused = true)]
     async fn setting_services_waits_until_the_entry_lists_the_new_role() {
@@ -1071,42 +1129,46 @@ mod tests {
             let visible = Arc::new(AtomicBool::new(false));
             let (answered, mut changed) = tokio::sync::oneshot::channel();
             let answered = Arc::new(Mutex::new(Some(answered)));
-            let (mut client, server) = crate::connect::test_support::rpc_client({
-                let visible = Arc::clone(&visible);
-                move |request: Request<OpaquePayload>| {
+            let mut client =
+                crate::connect::test_support::fleet_client(entering(), &[entry(), id], {
                     let visible = Arc::clone(&visible);
-                    let answered = Arc::clone(&answered);
-                    let stale = stale.clone();
-                    let updated = updated.clone();
-                    async move {
-                        #[expect(
-                            clippy::wildcard_enum_match_arm,
-                            reason = "the fixture answers only UpdateMachine and ListMachines"
-                        )]
-                        let response = match request.into_inner().decode_request().unwrap().body {
-                            RpcRequestBody::UpdateMachine(_) => {
-                                if let Some(answered) = answered.lock().unwrap().take() {
-                                    answered.send(()).unwrap();
+                    move |machine: MachineId, request: Request<OpaquePayload>| {
+                        let visible = Arc::clone(&visible);
+                        let answered = Arc::clone(&answered);
+                        let stale = stale.clone();
+                        let updated = updated.clone();
+                        async move {
+                            #[expect(
+                                clippy::wildcard_enum_match_arm,
+                                reason = "the fixture answers only UpdateMachine and ListMachines"
+                            )]
+                            let response = match request.into_inner().decode_request().unwrap().body
+                            {
+                                RpcRequestBody::UpdateMachine(_) if machine == id => {
+                                    if let Some(answered) = answered.lock().unwrap().take() {
+                                        answered.send(()).unwrap();
+                                    }
+                                    RpcResponse::from(MachineUpdated {
+                                        machine: updated.machine,
+                                    })
                                 }
-                                RpcResponse::from(MachineUpdated {
-                                    machine: updated.machine,
-                                })
-                            }
-                            RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
-                                enrollment: None,
-                                machines: vec![if visible.load(Ordering::SeqCst) {
-                                    updated
-                                } else {
-                                    stale
-                                }],
-                            }),
-                            other => panic!("unexpected RPC: {other:?}"),
-                        };
-                        Ok(Response::new(response.encode().unwrap()))
+                                RpcRequestBody::ListMachines(_) if machine == entry() => {
+                                    RpcResponse::from(MachineList {
+                                        enrollment: None,
+                                        machines: vec![if visible.load(Ordering::SeqCst) {
+                                            updated
+                                        } else {
+                                            stale
+                                        }],
+                                    })
+                                }
+                                other => panic!("unexpected RPC: {other:?}"),
+                            };
+                            Ok(Response::new(response.encode().unwrap()))
+                        }
                     }
-                }
-            })
-            .await;
+                })
+                .await;
             let root = crate::cli::command()
                 .try_get_matches_from([
                     "ployz",
@@ -1149,7 +1211,6 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-            server.abort();
         }
     }
 
@@ -1239,35 +1300,41 @@ mod tests {
             }
             let saved = listed.last().unwrap().machine.clone();
             let stage = Arc::new(AtomicUsize::new(0));
-            let (mut client, server) = crate::connect::test_support::rpc_client({
-                let stage = Arc::clone(&stage);
-                move |request: Request<OpaquePayload>| {
-                    let stage = stage.load(Ordering::SeqCst);
-                    let listed = listed.get(stage).unwrap().clone();
-                    let saved = saved.clone();
-                    async move {
-                        #[expect(
-                            clippy::wildcard_enum_match_arm,
-                            reason = "server set sends only the update and the lists"
-                        )]
-                        let response = match request.into_inner().decode_request().unwrap().body {
-                            RpcRequestBody::UpdateMachine(_) => {
-                                RpcResponse::from(MachineUpdated { machine: saved })
-                            }
-                            RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
-                                enrollment: None,
-                                machines: vec![listed],
-                            }),
-                            RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
-                                containers: Vec::new(),
-                            }),
-                            other => panic!("unexpected RPC: {other:?}"),
-                        };
-                        Ok(Response::new(response.encode().unwrap()))
+            let mut client =
+                crate::connect::test_support::fleet_client(entering(), &[entry(), id], {
+                    let stage = Arc::clone(&stage);
+                    move |machine: MachineId, request: Request<OpaquePayload>| {
+                        let stage = stage.load(Ordering::SeqCst);
+                        let listed = listed.get(stage).unwrap().clone();
+                        let saved = saved.clone();
+                        async move {
+                            #[expect(
+                                clippy::wildcard_enum_match_arm,
+                                reason = "server set sends only the update and the lists"
+                            )]
+                            let response = match request.into_inner().decode_request().unwrap().body
+                            {
+                                RpcRequestBody::UpdateMachine(_) if machine == id => {
+                                    RpcResponse::from(MachineUpdated { machine: saved })
+                                }
+                                RpcRequestBody::ListMachines(_) if machine == entry() => {
+                                    RpcResponse::from(MachineList {
+                                        enrollment: None,
+                                        machines: vec![listed],
+                                    })
+                                }
+                                RpcRequestBody::ListContainers(_) => {
+                                    RpcResponse::from(ContainerList {
+                                        containers: Vec::new(),
+                                    })
+                                }
+                                other => panic!("unexpected RPC: {other:?}"),
+                            };
+                            Ok(Response::new(response.encode().unwrap()))
+                        }
                     }
-                }
-            })
-            .await;
+                })
+                .await;
             let recovery = crate::cli::command()
                 .try_get_matches_from([
                     "ployz",
@@ -1300,7 +1367,6 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-            server.abort();
         }
     }
 
@@ -1332,46 +1398,67 @@ mod tests {
             door('a', QualifiedService::system_ingress()),
         ];
         let gone = Arc::new(Mutex::new(Vec::new()));
-        let (mut client, server) = crate::connect::test_support::rpc_stream_client({
-            let gone = Arc::clone(&gone);
-            move |request: Request<OpaquePayload>| {
-                let (off, doors, gone) = (off.clone(), doors.clone(), Arc::clone(&gone));
-                async move {
-                    #[expect(
-                        clippy::wildcard_enum_match_arm,
-                        reason = "server set sends the update, the list and the removal"
-                    )]
-                    let response = match request.into_inner().decode_request().unwrap().body {
-                        RpcRequestBody::UpdateMachine(_) => RpcResponse::from(MachineUpdated {
+        let lists = move |machine: MachineId, request: Request<OpaquePayload>| {
+            let (off, doors) = (off.clone(), doors.clone());
+            async move {
+                #[expect(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "server set sends the update and the lists"
+                )]
+                let response = match request.into_inner().decode_request().unwrap().body {
+                    RpcRequestBody::UpdateMachine(_) if machine == id => {
+                        RpcResponse::from(MachineUpdated {
                             machine: off.machine,
-                        }),
-                        RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
-                            enrollment: None,
-                            machines: vec![off],
-                        }),
-                        RpcRequestBody::ListContainers(_) => {
-                            RpcResponse::from(ContainerList { containers: doors })
-                        }
-                        RpcRequestBody::EnsureContainer(ensure) => {
-                            let ContainerWant::Gone { container, .. } = ensure.want else {
-                                panic!("only a removal is asked: {:?}", ensure.want);
-                            };
-                            gone.lock().unwrap().push(container.clone());
-                            RpcResponse::from(EnsuredContainer::Ensured {
-                                now: ContainerNow::Absent { of: container },
-                                health: None,
-                                verified: None,
-                                rotation_written: false,
-                            })
-                        }
-                        other => panic!("unexpected RPC: {other:?}"),
+                        })
+                    }
+                    RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
+                        enrollment: None,
+                        machines: vec![off],
+                    }),
+                    RpcRequestBody::ListContainers(_) if machine == id => {
+                        RpcResponse::from(ContainerList { containers: doors })
+                    }
+                    other => panic!("unexpected RPC on {machine}: {other:?}"),
+                };
+                Ok(Response::new(response.encode().unwrap()))
+            }
+        };
+        let removes = {
+            let gone = Arc::clone(&gone);
+            move |machine: MachineId, request: Request<tonic::Streaming<OpaquePayload>>| {
+                let gone = Arc::clone(&gone);
+                async move {
+                    assert_eq!(machine, id, "a door is removed only where it runs");
+                    let first = request.into_inner().message().await.unwrap().unwrap();
+                    let RpcRequestBody::EnsureContainer(ensure) =
+                        first.decode_request().unwrap().body
+                    else {
+                        panic!("only a removal streams");
                     };
+                    let ContainerWant::Gone { container, .. } = ensure.want else {
+                        panic!("only a removal is asked: {:?}", ensure.want);
+                    };
+                    gone.lock().unwrap().push(container.clone());
+                    let response = RpcResponse::from(EnsuredContainer::Ensured {
+                        now: ContainerNow::Absent { of: container },
+                        health: None,
+                        verified: None,
+                        rotation_written: false,
+                    });
                     Ok::<_, tonic::Status>(Response::new(tokio_stream::iter([Ok(response
                         .encode()
                         .unwrap())])))
                 }
             }
-        })
+        };
+        let mut client = crate::connect::test_support::fleet_routes(
+            entering(),
+            &[entry(), id],
+            &[],
+            lists,
+            &[<ployz_core::op::EnsureContainer as ployz_core::Rpc>::PATH],
+            removes,
+        )
         .await;
         let recovery = crate::cli::command()
             .try_get_matches_from([
@@ -1396,7 +1483,6 @@ mod tests {
         )
         .await
         .unwrap();
-        server.abort();
         gone.lock().unwrap().clone()
     }
 
@@ -1432,8 +1518,10 @@ mod tests {
                 let mut updated = stale.clone();
                 updated.machine.accepts_services = true;
                 let id = updated.machine.id;
-                let (mut client, server) = crate::connect::test_support::rpc_client(
-                    move |request: Request<OpaquePayload>| {
+                let mut client = crate::connect::test_support::fleet_client(
+                    entering(),
+                    &[entry(), id],
+                    move |machine: MachineId, request: Request<OpaquePayload>| {
                         let stale = stale.clone();
                         let updated = updated.clone();
                         async move {
@@ -1443,15 +1531,17 @@ mod tests {
                             )]
                             let response = match request.into_inner().decode_request().unwrap().body
                             {
-                                RpcRequestBody::UpdateMachine(_) => {
+                                RpcRequestBody::UpdateMachine(_) if machine == id => {
                                     RpcResponse::from(MachineUpdated {
                                         machine: updated.machine,
                                     })
                                 }
-                                RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
-                                    enrollment: None,
-                                    machines: vec![stale],
-                                }),
+                                RpcRequestBody::ListMachines(_) if machine == entry() => {
+                                    RpcResponse::from(MachineList {
+                                        enrollment: None,
+                                        machines: vec![stale],
+                                    })
+                                }
                                 other => panic!("unexpected RPC: {other:?}"),
                             };
                             Ok(Response::new(response.encode().unwrap()))
@@ -1489,7 +1579,6 @@ mod tests {
                 .await
                 .expect("server set finishes within the bounded wait");
                 assert!(started.elapsed() >= std::time::Duration::from_secs(30));
-                server.abort();
                 result
             })
         });
@@ -1865,6 +1954,7 @@ mod tests {
                 name: MachineName::parse(name).unwrap(),
                 subnet: "10.210.0.0/24".parse().unwrap(),
                 public_key: ployz_core::WireGuardPublicKey([1; 32]),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: public_ip.map(|ip| ip.parse().unwrap()),
                 advertised_endpoints: Vec::new(),
                 runtime: Default::default(),

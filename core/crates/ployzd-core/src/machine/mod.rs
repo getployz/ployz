@@ -1,6 +1,6 @@
 //! Local Machine record persistence and Live Observation operations.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 #[cfg(test)]
 use std::fs;
 
@@ -15,13 +15,16 @@ use serde::{Deserialize, Serialize};
 use crate::management::ManagementSecret;
 use crate::network::WireGuardPrivateKey;
 
+pub(crate) mod profile;
 mod record_wire;
 use record_wire::LocalMachineRecordWire;
 
 mod ingress;
 pub mod local_machine;
 mod record_owner;
+mod record_watch;
 pub(crate) mod store;
+pub mod waypost;
 
 pub use record_owner::{RecordOwner, RecordOwnerStopped};
 pub use store::EnrollPlan;
@@ -42,25 +45,6 @@ pub use local_machine::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use local_machine::{EnsurePause, EnsurePausePoint, STOP_WITHIN};
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(from = "ployz_core::EnrollRequest", into = "ployz_core::EnrollRequest")]
-pub(crate) struct RecordedEnrollment(ployz_core::EnrollRequest);
-
-impl From<ployz_core::EnrollRequest> for RecordedEnrollment {
-    fn from(mut request: ployz_core::EnrollRequest) -> Self {
-        if let ployz_core::EnrollAs::Member { registration, .. } = &mut request.role {
-            registration.visible_peers.clear();
-        }
-        Self(request)
-    }
-}
-
-impl From<RecordedEnrollment> for ployz_core::EnrollRequest {
-    fn from(recorded: RecordedEnrollment) -> Self {
-        recorded.0
-    }
-}
 
 /// [`LocalMachineRecord::has_cluster_identity`] for a phase read on its own.
 pub(crate) fn has_cluster_identity(phase: &LocalMachinePhase) -> bool {
@@ -91,6 +75,13 @@ pub struct FoundingCluster {
     pub grant: Option<ployz_core::FoundingGrant>,
 }
 
+/// The founder identifies this installation even if another recovers the same Sealing Key.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RosterIdentity {
+    pub root: MachineId,
+    pub network: Ipv4Net,
+}
+
 /// Whether a participating Machine founded the Cluster or joined known peers.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "origin", rename_all = "snake_case")]
@@ -100,11 +91,8 @@ pub enum ParticipationOrigin {
         /// Cluster values selected by this founder.
         cluster: FoundingCluster,
     },
-    /// This Machine joined through these bootstrap Machines.
-    Join {
-        /// Machines retained as bootstrap peers.
-        bootstrap: Vec<Machine>,
-    },
+    /// This Machine joined the installation named by its sealed answer.
+    Join { roster: RosterIdentity },
 }
 
 impl ParticipationOrigin {
@@ -136,13 +124,6 @@ impl ParticipationOrigin {
             Self::Join { .. } => None,
         }
     }
-
-    fn bootstrap(&self) -> &[Machine] {
-        match self {
-            Self::Founder { .. } => &[],
-            Self::Join { bootstrap } => bootstrap,
-        }
-    }
 }
 
 /// On-disk Local Machine Phase. Each variant owns only that phase's fields.
@@ -153,10 +134,9 @@ pub enum LocalMachineBody {
         id: MachineId,
     },
     Joining {
+        roster: RosterIdentity,
         machine: Machine,
-        bootstrap: Vec<Machine>,
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        min_store_version: BTreeMap<String, i64>,
+
         /// Joined under the trust its admitting Machine sealed, and still waiting for the
         /// restrictions that Machine answers the confirmation with. It participates only
         /// once `ConfirmJoin` hands them over.
@@ -183,9 +163,6 @@ pub enum LocalMachinePrior {
     },
     Joining {
         machine: Machine,
-        bootstrap: Vec<Machine>,
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        min_store_version: BTreeMap<String, i64>,
     },
     Participating {
         machine: Machine,
@@ -195,17 +172,35 @@ pub enum LocalMachinePrior {
     },
 }
 
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct WaypostSecret([u8; 32]);
+
+impl WaypostSecret {
+    #[must_use]
+    pub fn public_key(&self) -> ployz_core::WaypostPublicKey {
+        ployz_core::WaypostPublicKey(*iroh::SecretKey::from_bytes(&self.0).public().as_bytes())
+    }
+}
+
+impl std::fmt::Debug for WaypostSecret {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("WaypostSecret([redacted])")
+    }
+}
+
 /// Persisted local Machine record: a phase-tagged body plus the key material
 /// every phase requires.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "LocalMachineRecordWire")]
 pub struct LocalMachineRecord {
-    /// Phase-tagged lifecycle body.
+    #[serde(rename = "body_v1")]
     body: LocalMachineBody,
     /// WireGuard private key; required in every phase.
     pub wireguard_private_key: WireGuardPrivateKey,
     /// Management Identity secret; minted when the record is born.
     management_secret: ManagementSecret,
+    waypost_secret: WaypostSecret,
     /// Management Client slots by label. An absent label has no slot. Always
     /// written, even when empty, because readers require it.
     management_clients: BTreeMap<ManagementClientLabel, ManagementClientSlot>,
@@ -213,21 +208,20 @@ pub struct LocalMachineRecord {
     pub wireguard_mtu: Option<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub selected_endpoints: BTreeMap<MachineId, SelectedEndpoint>,
-    /// Always written, so only a record from 0.3.0-beta.7 or earlier lacks it.
     pinned_addresses: PinnedAddresses,
     /// Where the observe process pushes crash events. Absent means buffer only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     push_target: Option<Url>,
-    /// Whether every live `device-` slot was written through Device approval. Absent on
-    /// records from before Devices were Full-only, when any client could name one.
-    #[serde(default)]
-    device_slots_vetted: bool,
-    /// Whether only trusted Members peer here. Every enrollment sets it. Written under its
-    /// old name, so an older daemon that reads this record enforces too.
-    #[serde(default, rename = "device_enforcement")]
-    filters_peers: bool,
-    #[serde(default)]
-    trusted_machines: Vec<ployz_core::authority::Member>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    directory_checkpoint: Option<waypost::directory::Checkpoint>,
+    #[serde(skip)]
+    history: std::sync::Arc<waypost::directory::Directory>,
+    #[serde(skip)]
+    journal_active: Vec<Machine>,
+    #[serde(skip)]
+    conflicts: Vec<Machine>,
+    #[serde(skip)]
+    had_peers: bool,
     /// Passkeys a Full caller approved here. They approve workflows and rules only and hold no slot.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     passkeys: Vec<ployz_core::authority::TrustedPasskey>,
@@ -238,7 +232,7 @@ pub struct LocalMachineRecord {
     #[serde(default)]
     membership_cluster: Option<ployz_core::SealingPublicKey>,
     #[serde(default)]
-    enrollment: Option<RecordedEnrollment>,
+    enrollment: Option<ployz_core::EnrollRequest>,
     /// Keys this Machine stopped trusting. Never shrinks, so a removed key is never
     /// trusted here again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -247,13 +241,15 @@ pub struct LocalMachineRecord {
     /// can tell them from a Device. A key removed before this was kept is in neither.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     removed_grants: Vec<ployz_core::authority::SigningPublicKey>,
-    /// Members this Machine saw removed: by a Forget it ran, or by its store showing their
-    /// row deleted, never by their absence. Never shrinks.
+    /// Permanent refusals from a local Forget, verified restrictions or a signed
+    /// withdrawal from a trusted Member.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     removed_members: Vec<RemovedMember>,
 }
 
 pub(crate) use ployz_core::RemovedMember;
+pub use waypost::setting::SettingConflict;
+pub(crate) use waypost::setting::{CertificateFingerprint, Declared};
 
 /// Public keys held by one Management Client slot. No secret is persisted.
 ///
@@ -374,26 +370,72 @@ impl LocalMachineRecord {
         })
     }
 
-    /// Whether this Machine accepts the row as a Cluster member using its own authority. A
-    /// removed Member is refused first, pinned or not.
+    /// The active assignments at the last local commit, ordered by ID.
     #[must_use]
-    pub fn accepts_machine(&self, machine: &Machine) -> bool {
-        if self.removes_member(machine.id, Some(machine.public_key)) {
-            return false;
+    pub fn assignments(&self) -> &[Machine] {
+        if self
+            .cluster_machine()
+            .is_some_and(|own| self.has_assignment(own))
+        {
+            &self.journal_active
+        } else {
+            &[]
         }
-        if !self.filters_peers || self.pins_machine(machine) {
-            return true;
-        }
-        machine.admitted_by(&self.trusted_keys(), self.membership_cluster)
     }
 
-    /// Whether this Machine's own record pins `machine` as a Member, with this ID, WireGuard
-    /// key and subnet, and never saw it removed. Unlike [`Self::accepts_machine`], it reads no
-    /// approval off the row, and a record that doesn't filter peers trusts no Member.
-    pub(crate) fn trusts_member(&self, machine: &Machine) -> bool {
-        self.filters_peers
-            && !self.removes_member(machine.id, Some(machine.public_key))
-            && self.pins_machine(machine)
+    /// Disputed and isolated Servers can still hold Volumes, but cannot take traffic.
+    pub(crate) fn unroutable_members(&self) -> impl Iterator<Item = MachineId> {
+        let isolated = if self.assignments().is_empty() {
+            self.journal_active.as_slice()
+        } else {
+            &[]
+        };
+        self.conflicts()
+            .chain(isolated)
+            .map(|row| row.id)
+            .chain(self.warned_rivals())
+    }
+
+    /// Disputed holders remain visible for name disambiguation and Volume accounting.
+    pub fn conflicts(&self) -> impl Iterator<Item = &Machine> {
+        self.conflicts
+            .chunk_by(|a, b| a.id == b.id)
+            .filter_map(|rows| rows.first())
+    }
+
+    /// Whether this journal has held another Server, including a withdrawn one.
+    #[must_use]
+    pub fn ever_had_peers(&self) -> bool {
+        self.had_peers
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_assignments_for_test(&mut self, mut machines: Vec<Machine>) {
+        machines.sort_by_key(|row| row.id);
+        self.had_peers |= machines.iter().any(|row| row.id != self.id());
+        self.journal_active = machines;
+        self.merge_removals(&[]);
+    }
+
+    /// A profile can describe only an existing assignment with the same binding.
+    #[must_use]
+    pub fn accepts_machine(&self, machine: &Machine) -> bool {
+        !self.assignments().is_empty() && self.has_assignment(machine)
+    }
+
+    fn has_assignment(&self, machine: &Machine) -> bool {
+        self.journal_active
+            .binary_search_by_key(&machine.id, |row| row.id)
+            .ok()
+            .and_then(|index| self.journal_active.get(index))
+            .is_some_and(|assigned| ployz_core::authority::Member::from(assigned) == machine.into())
+    }
+
+    /// The Cluster's Sealing public key this Machine enrolled under. Recovery and Share
+    /// accept only the key behind it, and nothing replaces it.
+    #[must_use]
+    pub fn membership_cluster(&self) -> Option<ployz_core::SealingPublicKey> {
+        self.membership_cluster
     }
 
     #[must_use]
@@ -415,7 +457,7 @@ impl LocalMachineRecord {
     /// Whether this disk enrolled: it joins or participates, or names the enrollment it
     /// took, also while resetting.
     #[must_use]
-    pub(crate) fn enrolled(&self) -> bool {
+    pub fn enrolled(&self) -> bool {
         self.enrollment.is_some()
             || matches!(
                 self.body.live(),
@@ -433,104 +475,38 @@ impl LocalMachineRecord {
     /// removed.
     #[must_use]
     pub fn removes_member(&self, id: MachineId, public_key: Option<WireGuardPublicKey>) -> bool {
-        self.removed_members.iter().any(|removed| {
-            removed.id == id || public_key.is_some_and(|key| removed.public_key == Some(key))
-        })
+        ployz_decide::member_removal::removes_member(&self.removed_members, id, public_key)
     }
 
-    /// Trusted Members whose ID `listed` lacks: the only ones whose row the store may show
-    /// deleted. A missing row alone removes nobody.
-    pub(crate) fn unlisted_members(&self, listed: &BTreeSet<MachineId>) -> Vec<MachineId> {
-        self.trusted_machines
+    fn merge_removals(&mut self, incoming: &[RemovedMember]) {
+        let mut bindings = self
+            .journal_active
             .iter()
-            .filter(|member| !listed.contains(&member.id))
-            .map(|member| member.id)
-            .collect()
-    }
-
-    /// Trusted Members under WireGuard key `public_key`: a deleted one refuses every row
-    /// under that key.
-    pub(crate) fn members_keyed(&self, public_key: WireGuardPublicKey) -> Vec<MachineId> {
-        self.trusted_machines
-            .iter()
-            .filter(|member| member.public_key == public_key)
-            .map(|member| member.id)
-            .collect()
-    }
-
-    /// Whether an installed WireGuard peer no accepted row names may stay. `answered` holds
-    /// the IDs a complete snapshot has an accepted row or a removal for, and is `None` while
-    /// the store can't say who left. A record that doesn't filter peers keeps the peer until
-    /// such a snapshot. Otherwise only a trusted Member stays, until the snapshot answers
-    /// for its ID, so a missing or refused row never cuts the peers carrying gossip.
-    pub(crate) fn keeps_unlisted_peer(
-        &self,
-        key: &WireGuardPublicKey,
-        answered: Option<&BTreeSet<MachineId>>,
-    ) -> bool {
-        if !self.filters_peers {
-            return answered.is_none();
+            .chain(&self.conflicts)
+            .map(Into::into)
+            .collect();
+        ployz_decide::member_removal::merge(&mut self.removed_members, &mut bindings, incoming);
+        if bindings.len() != self.journal_active.len() + self.conflicts.len() {
+            let retained = |row: &Machine| {
+                !ployz_decide::member_removal::removes_member(
+                    &self.removed_members,
+                    row.id,
+                    Some(row.public_key),
+                )
+            };
+            self.journal_active.retain(retained);
+            self.conflicts.retain(retained);
         }
-        self.trusted_machines.iter().any(|member| {
-            member.public_key == *key && answered.is_none_or(|ids| !ids.contains(&member.id))
-        })
     }
 
-    /// Trusted Members whose key is `installed` and whose ID `listed` lacks. Each stays until
-    /// the store shows its row deleted, so only these need that evidence. Empty on a record
-    /// that doesn't filter peers.
-    pub(crate) fn unlisted_trusted_machines(
-        &self,
-        installed: impl Fn(&WireGuardPublicKey) -> bool,
-        listed: &BTreeSet<MachineId>,
-    ) -> Vec<MachineId> {
-        if !self.filters_peers {
-            return Vec::new();
-        }
-        self.trusted_machines
+    /// The unique active assignment for this management address.
+    pub(crate) fn member_at(&self, address: &ployz_core::ManagementAddress) -> Option<&Machine> {
+        let mut matching = self
+            .assignments()
             .iter()
-            .filter(|member| installed(&member.public_key) && !listed.contains(&member.id))
-            .map(|member| member.id)
-            .collect()
-    }
-
-    /// Whether only trusted Members peer here: every record but an awaiting one that never
-    /// turned enforcement on.
-    #[must_use]
-    pub fn filters_peers(&self) -> bool {
-        self.filters_peers
-    }
-
-    /// The one Machine this record pins, itself included, whose management address is
-    /// `address`. `None` when none or several do.
-    pub(crate) fn pin_hint_at(&self, address: &ployz_core::ManagementAddress) -> Option<MachineId> {
-        let mut pinned = self
-            .machine()
-            .map(ployz_core::authority::Member::from)
-            .iter()
-            .chain(&self.trusted_machines)
-            .filter(|member| ployz_core::management_address(member.public_key) == *address)
-            .map(|member| member.id)
-            .collect::<BTreeSet<_>>();
-        let only = pinned.pop_first()?;
-        pinned.is_empty().then_some(only)
-    }
-
-    pub(crate) fn peers_as(&self, other: &Self) -> bool {
-        self.body == other.body
-            && self.filters_peers == other.filters_peers
-            && self.trusted_machines == other.trusted_machines
-            && self.removed_members == other.removed_members
-            && self.management_clients == other.management_clients
-            && self.passkeys == other.passkeys
-            && self.grants == other.grants
-            && self.membership_cluster == other.membership_cluster
-    }
-
-    pub fn pins_machine(&self, machine: &Machine) -> bool {
-        let member = ployz_core::authority::Member::from(machine);
-        self.machine().map(ployz_core::authority::Member::from) == Some(member.clone())
-            || self.trusted_machines.contains(&member)
+            .filter(|machine| machine.management_address() == *address);
+        let member = matching.next()?;
+        matching.next().is_none().then_some(member)
     }
 
     /// Whether `remote` is a key some Clear left in a tombstone.
@@ -604,8 +580,6 @@ impl LocalMachineRecord {
     }
 }
 
-static EMPTY_STORE_VERSION: BTreeMap<String, i64> = BTreeMap::new();
-
 /// The fields the three live phases share, borrowed from a Body or its Prior.
 /// A Resetting Machine reads them through the phase it left.
 #[derive(Clone, Copy)]
@@ -615,8 +589,6 @@ enum LiveParts<'a> {
     },
     Joining {
         machine: &'a Machine,
-        bootstrap: &'a [Machine],
-        min_store_version: &'a BTreeMap<String, i64>,
     },
     Participating {
         machine: &'a Machine,
@@ -645,38 +617,13 @@ impl<'a> LiveParts<'a> {
             Self::Uninitialized { .. } | Self::Joining { .. } => None,
         }
     }
-
-    fn bootstrap(self) -> &'a [Machine] {
-        match self {
-            Self::Uninitialized { .. } => &[],
-            Self::Joining { bootstrap, .. } => bootstrap,
-            Self::Participating { origin, .. } => origin.bootstrap(),
-        }
-    }
-
-    fn min_store_version(self) -> &'a BTreeMap<String, i64> {
-        match self {
-            Self::Joining {
-                min_store_version, ..
-            } => min_store_version,
-            Self::Uninitialized { .. } | Self::Participating { .. } => &EMPTY_STORE_VERSION,
-        }
-    }
 }
 
 impl LocalMachinePrior {
     fn live(&self) -> LiveParts<'_> {
         match self {
             Self::Uninitialized { id } => LiveParts::Uninitialized { id: *id },
-            Self::Joining {
-                machine,
-                bootstrap,
-                min_store_version,
-            } => LiveParts::Joining {
-                machine,
-                bootstrap,
-                min_store_version,
-            },
+            Self::Joining { machine } => LiveParts::Joining { machine },
             Self::Participating { machine, origin } => LiveParts::Participating { machine, origin },
         }
     }
@@ -687,16 +634,7 @@ impl LocalMachineBody {
     fn live(&self) -> LiveParts<'_> {
         match self {
             Self::Uninitialized { id } => LiveParts::Uninitialized { id: *id },
-            Self::Joining {
-                machine,
-                bootstrap,
-                min_store_version,
-                ..
-            } => LiveParts::Joining {
-                machine,
-                bootstrap,
-                min_store_version,
-            },
+            Self::Joining { machine, .. } => LiveParts::Joining { machine },
             Self::Participating { machine, origin } => LiveParts::Participating { machine, origin },
             Self::Resetting { prior } => prior.live(),
         }
@@ -730,27 +668,10 @@ impl LocalMachineBody {
         }
     }
 
-    fn bootstrap(&self) -> &[Machine] {
-        self.live().bootstrap()
-    }
-
-    fn min_store_version(&self) -> &BTreeMap<String, i64> {
-        self.live().min_store_version()
-    }
-
     fn into_prior(self) -> LocalMachinePrior {
         match self {
             Self::Uninitialized { id } => LocalMachinePrior::Uninitialized { id },
-            Self::Joining {
-                machine,
-                bootstrap,
-                min_store_version,
-                ..
-            } => LocalMachinePrior::Joining {
-                machine,
-                bootstrap,
-                min_store_version,
-            },
+            Self::Joining { machine, .. } => LocalMachinePrior::Joining { machine },
             Self::Participating { machine, origin } => {
                 LocalMachinePrior::Participating { machine, origin }
             }
@@ -759,6 +680,22 @@ impl LocalMachineBody {
             }
         }
     }
+}
+
+fn check_contacts(
+    machine: &Machine,
+    approval: &ployz_core::authority::JoinApproval,
+) -> Result<(), StoreError> {
+    let [entry] = approval.admitting_machines.as_slice() else {
+        return Err(StoreError::MissingPeers);
+    };
+    if ployz_core::authority::Member::from(&approval.machine) != machine.into()
+        || !approval.bootstrap.iter().any(|peer| peer.id == *entry)
+        || approval.bootstrap.iter().any(|peer| peer.id == machine.id)
+    {
+        return Err(StoreError::MissingPeers);
+    }
+    Ok(())
 }
 
 impl LocalMachineRecord {
@@ -771,35 +708,55 @@ impl LocalMachineRecord {
     pub fn parse(
         body: LocalMachineBody,
         wireguard_private_key: WireGuardPrivateKey,
+        waypost_secret: WaypostSecret,
+    ) -> Result<Self, StoreError> {
+        Self::with_keys(
+            body,
+            wireguard_private_key,
+            ManagementSecret::generate(),
+            waypost_secret,
+        )
+    }
+
+    fn with_keys(
+        body: LocalMachineBody,
+        wireguard_private_key: WireGuardPrivateKey,
+        management_secret: ManagementSecret,
+        waypost_secret: WaypostSecret,
     ) -> Result<Self, StoreError> {
         if let Some(machine) = body.machine() {
-            if machine.public_key != wireguard_private_key.public_key() {
+            if machine.public_key != wireguard_private_key.public_key()
+                || machine.waypost_key != waypost_secret.public_key()
+            {
                 return Err(StoreError::KeyMismatch);
             }
             if machine.advertised_endpoints.is_empty() {
                 return Err(StoreError::MissingEndpoints);
             }
-            if body.cluster_network().is_none() && body.bootstrap().is_empty() {
-                return Err(StoreError::MissingPeers);
+            if body.cluster_network().is_none() {
+                let approved = machine
+                    .join_approval
+                    .as_ref()
+                    .and_then(|signed| signed.open().ok())
+                    .ok_or(StoreError::MissingPeers)?;
+                check_contacts(machine, &approved)?;
             }
         }
-        Ok(Self::fresh(body, wireguard_private_key))
-    }
-
-    /// A record as it is born: its own secret, no slots, no pins, nothing vetted away.
-    fn fresh(body: LocalMachineBody, wireguard_private_key: WireGuardPrivateKey) -> Self {
-        Self {
+        Ok(Self {
             body,
             wireguard_private_key,
-            management_secret: ManagementSecret::generate(),
+            management_secret,
+            waypost_secret,
             management_clients: BTreeMap::new(),
             wireguard_mtu: None,
             selected_endpoints: BTreeMap::new(),
             pinned_addresses: PinnedAddresses::default(),
             push_target: None,
-            device_slots_vetted: true,
-            filters_peers: false,
-            trusted_machines: Vec::new(),
+            directory_checkpoint: None,
+            history: Default::default(),
+            journal_active: Vec::new(),
+            conflicts: Vec::new(),
+            had_peers: false,
             passkeys: Vec::new(),
             grants: Vec::new(),
             membership_cluster: None,
@@ -807,20 +764,20 @@ impl LocalMachineRecord {
             removed_keys: Vec::new(),
             removed_grants: Vec::new(),
             removed_members: Vec::new(),
-        }
+        })
     }
 
     /// Whether this record is one a Machine's first write makes: Uninitialized, with only
     /// its own ID and keys, and every other field as a new record leaves it.
     pub(crate) fn is_new(&self) -> bool {
         matches!(self.body, LocalMachineBody::Uninitialized { .. })
-            && *self
-                == Self {
-                    management_secret: self.management_secret.clone(),
-                    // Releases before Devices were Full-only wrote it unset.
-                    device_slots_vetted: self.device_slots_vetted,
-                    ..Self::fresh(self.body.clone(), self.wireguard_private_key.clone())
-                }
+            && Self::with_keys(
+                self.body.clone(),
+                self.wireguard_private_key.clone(),
+                self.management_secret.clone(),
+                self.waypost_secret.clone(),
+            )
+            .is_ok_and(|new| *self == new)
     }
 
     #[must_use]
@@ -842,6 +799,32 @@ impl LocalMachineRecord {
         has_cluster_identity(&self.phase())
     }
 
+    fn roster(&self) -> Option<RosterIdentity> {
+        match &self.body {
+            LocalMachineBody::Participating {
+                machine,
+                origin: ParticipationOrigin::Founder { cluster },
+            } => Some(RosterIdentity {
+                root: machine.id,
+                network: cluster.network,
+            }),
+            LocalMachineBody::Joining { roster, .. }
+            | LocalMachineBody::Participating {
+                origin: ParticipationOrigin::Join { roster, .. },
+                ..
+            } => Some(*roster),
+            LocalMachineBody::Uninitialized { .. } | LocalMachineBody::Resetting { .. } => None,
+        }
+    }
+
+    pub(crate) fn roster_root(&self) -> Option<MachineId> {
+        self.roster().map(|roster| roster.root)
+    }
+
+    pub(crate) fn roster_network(&self) -> Option<Ipv4Net> {
+        self.roster().map(|roster| roster.network)
+    }
+
     /// This Machine, while it has a Cluster identity.
     #[must_use]
     pub(crate) fn cluster_machine(&self) -> Option<&Machine> {
@@ -853,11 +836,13 @@ impl LocalMachineRecord {
     /// # Errors
     /// Returns [`LocalMachineError::NotParticipating`] in any other phase, `Joining` too.
     pub(crate) fn require_participating(&self) -> Result<(), LocalMachineError> {
-        if self.phase() == LocalMachinePhase::Participating {
-            Ok(())
-        } else {
-            Err(LocalMachineError::NotParticipating)
+        if self.phase() != LocalMachinePhase::Participating {
+            return Err(LocalMachineError::NotParticipating);
         }
+        if self.assignments().is_empty() {
+            return Err(LocalMachineError::DirectoryUnavailable);
+        }
+        Ok(())
     }
 
     #[must_use]
@@ -880,6 +865,11 @@ impl LocalMachineRecord {
             | LocalMachineBody::Joining { .. }
             | LocalMachineBody::Resetting { .. } => ployz_core::Founding::Unrecorded,
         }
+    }
+
+    #[must_use]
+    pub fn waypost_key(&self) -> ployz_core::WaypostPublicKey {
+        self.waypost_secret.public_key()
     }
 
     /// Private material corresponding to the local advertised public key.
@@ -927,21 +917,11 @@ impl LocalMachineRecord {
         self.body.recovery_seed()
     }
 
-    /// Bootstrap Machines persisted for join and catch-up that this Machine accepts.
+    /// Join traffic waits for the sealed restrictions and exact witnessed assignment.
     #[must_use]
-    pub fn bootstrap(&self) -> Vec<Machine> {
-        self.body
-            .bootstrap()
-            .iter()
-            .filter(|machine| self.accepts_machine(machine))
-            .cloned()
-            .collect()
-    }
-
-    /// Minimum store versions this joiner must reach before participating.
-    #[must_use]
-    pub fn min_store_version(&self) -> &BTreeMap<String, i64> {
-        self.body.min_store_version()
+    pub fn join_assignment_ready(&self) -> bool {
+        matches!(self.body(),LocalMachineBody::Joining { machine, awaits_restrictions, .. }
+            if ployz_decide::member_removal::ready(!*awaits_restrictions,self.accepts_machine(machine)))
     }
 
     fn into_resetting(self) -> Self {
@@ -949,6 +929,11 @@ impl LocalMachineRecord {
             body: LocalMachineBody::Resetting {
                 prior: Box::new(self.body.into_prior()),
             },
+            // Reset has no live directory. Reopening this record skips journal replay.
+            history: Default::default(),
+            journal_active: Vec::new(),
+            conflicts: Vec::new(),
+            had_peers: false,
             ..self
         }
     }

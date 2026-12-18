@@ -59,8 +59,6 @@ async fn signed_in_server_add_founds_the_cluster_over_ssh_with_a_minted_token() 
     let founder = founder_machine();
     let daemon = JoinDaemon::new(Registered {
         assigned_machine: founder.clone(),
-        visible_peers: Vec::new(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),
@@ -301,6 +299,71 @@ async fn a_bad_server_flag_is_refused_before_cloud_mints_a_token() {
                 .iter()
                 .all(|(path, _, _)| path != "/api/cli/servers/enroll"),
             "{flags:?} minted a token"
+        );
+    }
+}
+
+/// A rerun of Start over after the new founder joined but its code went unseen: the
+/// Organization has a Server, so the line is refused before a token is minted or the
+/// founding reset, and the refusal points at rotate rather than at forgetting that Server.
+#[tokio::test]
+async fn abandoning_the_key_while_servers_remain_mints_nothing_and_points_at_rotate() {
+    let cloud = EnrollListen::script([]).await;
+    cloud.reply_cli("/api/cli/servers/enroll", [minted()]);
+    cloud.reply_cli("/api/cli/cloud/reset", [json!({ "reset": true })]);
+    cloud.reply_cli(
+        "/api/cli/agent/ask",
+        [json!({
+            "servers": [{
+                "machine": "b".repeat(32),
+                "name": "founder", "state": "online", "release": null, "upgrade": null,
+                "draining": false, "disk": null, "namespaces": [],
+                "settings": { "accepts_builds": true, "accepts_services": true, "accepts_ingress": true, "build_concurrency": 1, "build_concurrency_automatic": true, "pool": null, "public_ip": null, "storage": null },
+            }],
+            "seen": { "read_at": 0, "from": "server", "unanswered": [] },
+        })],
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let config = sign_in(directory.path(), &cloud.url);
+
+    let output = harness::cli()
+        .args([
+            "--ployz-config",
+            &config,
+            "--json",
+            "server",
+            "add",
+            "--command",
+            "--abandon-sealing-key",
+            "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+        ])
+        .output()
+        .await
+        .unwrap();
+
+    assert!(!output.status.success());
+    let error = stdout_json(&output);
+    assert_eq!(error.pointer("/error/code"), Some(&json!("conflict")));
+    let message = error
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .unwrap();
+    assert!(message.contains("ployz recovery rotate"), "{message}");
+    assert!(message.contains("Start over"), "{message}");
+    assert!(!message.contains("forget"), "{message}");
+    let paths: Vec<String> = cloud.cli_calls().into_iter().map(|call| call.0).collect();
+    assert!(
+        paths.contains(&"/api/cli/agent/ask".to_owned()),
+        "{paths:?}"
+    );
+    for path in ["/api/cli/servers/enroll", "/api/cli/cloud/reset"] {
+        assert!(!paths.contains(&path.to_owned()), "{path} in {paths:?}");
+    }
+    for stream in [&output.stdout, &output.stderr] {
+        let text = String::from_utf8_lossy(stream);
+        assert!(
+            !text.contains(TOKEN) && !text.contains("session-token"),
+            "{text}"
         );
     }
 }

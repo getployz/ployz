@@ -16,8 +16,8 @@ use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    BuildSecretsError, FoundingClaim, ManagementProof, OpenedSealed, PlatformPurpose, SealError,
-    SealedIdentity, SealingPublicKey, WireGuardPublicKey, X25519Secret, seal_platform, seal_value,
+    BuildSecretsError, FoundingClaim, OpenedSealed, PlatformPurpose, SealError, SealedIdentity,
+    SealingPublicKey, WireGuardPublicKey, X25519Secret, seal_platform, seal_value,
 };
 
 type Kem = X25519HkdfSha256;
@@ -302,21 +302,13 @@ fn a_pairing_secret_names_its_founding_claim_under_its_own_domain() {
 }
 
 #[test]
-fn a_management_proof_signs_under_its_own_domain() {
-    assert_eq!(
-        ManagementProof::message(&[7; ManagementProof::EXPORTER_LEN]),
-        [b"ployz management client proof v1".as_slice(), &[7; 32]].concat()
-    );
-}
-
-#[test]
 fn a_join_code_and_a_key_fingerprint_are_digests_under_their_own_domains() {
     let machine = crate::MachineId::parse("6".repeat(32)).unwrap();
     let key = WireGuardPublicKey([6; 32]);
     // Computed apart from this code, with Python's hashlib.
     assert_eq!(
-        crate::authority::join::code(machine, key),
-        "uj4zvg5giruofv77wb2w"
+        crate::authority::join::code(machine, key, crate::WaypostPublicKey([8; 32])),
+        "lucrz4ucl2yvzrvuxixk"
     );
     assert_eq!(key.fingerprint(), "fptjg2oge4mcdzgx");
 }

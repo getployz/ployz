@@ -528,7 +528,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 
 ### SVC-59 A service whose volume is outside the region waits
 - **Surface:** CLI
-- **Reach:** `postgres` with `pg-data` on an fsn Machine; `ployz env region syd`, `ployz deploy`; then `ployz volume move pg-data --to <syd machine>` or `ployz set postgres.replicas='{"fsn":1}'`
+- **Reach:** `postgres` with `pg-data` on an fsn Machine; `ployz env region syd`, `ployz deploy`; then `ployz service move postgres --to <syd machine>` and `ployz deploy`, or `ployz set postgres.replicas='{"fsn":1}'`
 - **Proof:** the deploy reports `postgres: not started (its Volume pg-data is on …)` and prints both ways out; after either, the next deploy starts `postgres`; with the volume's Machine in no region, the line names the Machine and suggests `ployz server set <m> --label-add region=syd`
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server; verify-region-placement

@@ -109,6 +109,31 @@ fn remote(root: &Path, destination: &str, log: &Path, ssh_script: &str) -> Remot
     remote
 }
 
+#[tokio::test]
+async fn bootstrap_can_repair_a_missing_daemon_but_cannot_cross_lines() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    for (script, expected) in [
+        ("exit 127", Some(false)),
+        ("echo 0.4.0", None),
+        ("echo 0.5.0-beta.0", Some(false)),
+        ("echo 1.2.3", None),
+        (concat!("echo ", env!("CARGO_PKG_VERSION")), Some(true)),
+    ] {
+        let host = remote(
+            root,
+            "root@example.com",
+            &root.join("log"),
+            &format!("#!/bin/sh\n{script}\n"),
+        );
+        let result = host.installed_is_current().await;
+        match expected {
+            Some(current) => assert_eq!(result.unwrap(), current),
+            None => assert!(matches!(result, Err(ProvisionError::IncompatibleDaemon(_)))),
+        }
+    }
+}
+
 fn probe_document(docker: &str) -> String {
     format!(
         r#"{{"facts": {{"os": {{"id": "debian", "name": "Debian", "version_id": "13"}},
@@ -131,7 +156,6 @@ fn consent() -> DockerConsent {
         rerun: "ployz server add root@host --replace-docker".into(),
     }
 }
-
 async fn run_remote(remote: &Remote, release: &Path) -> Result<(), ProvisionError> {
     let host = remote.preflight().await?;
     let release = Release::from_release_dir(release, &host.architecture)?;

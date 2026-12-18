@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const fleetConnections = require("./fleet-connections");
 const expectRpcError = require("./expect-rpc-error");
 
 const addon = process.env.PLOYZ_SDK_ADDON;
@@ -59,7 +60,7 @@ function volume(machine, name) {
     throw new Error("Client.removeVolumes must be a method");
   }
 
-  const client = await sdk.connect({ connections: connectionsFor(machineId) });
+  const client = await sdk.connect({ connections: fleetConnections(socketDirectory, machineId) });
 
   const destroyed = await client.removeVolumes({
     volumes: [volume(machineA, "data")],
@@ -91,7 +92,7 @@ function volume(machine, name) {
   // A well-formed switch verb reaches the Machine instead of failing to parse; this
   // fixture's Machine B refuses every switch verb, Machine A never answers one, and the
   // entry Machine cannot dial Machine C.
-  const forget = { command: "set_volume_copy", payload: { name: "data", expect: { kind: "none" }, want: { kind: "forget" } } };
+  const forget = { command: "set_volume_size", payload: { name: "data", maximum_bytes: 10_000_000_000 } };
   const refused = await expectRpc(() => client.volumeSwitch(machineB, forget), "unsupported");
   if (refused.unanswered !== false) throw new Error("a Machine's refusal is an answer");
   const silent = await expectRpc(() => client.volumeSwitch(machineA, forget), "unavailable");

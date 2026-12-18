@@ -1,14 +1,13 @@
 import "@tanstack/react-start/server-only";
-import type { BatchCommand, ConfigCommand, EnvironmentRef, FailoverChoice, FailoverTermsQuery, MachineId, PlacedMirror, RestoreStaged, ServerRef, Signed, SnapshotsAnswer } from "@ployz/sdk";
+import type { BatchCommand, SetVolumeSizeRequest, ConfigCommand, EnvironmentRef, MachineId, PlacedMirror, ServerRef, Signed, SnapshotsAnswer } from "@ployz/sdk";
 import { Effect, Option, Schedule, Schema } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
-import { callStore, readStore } from "#/modules/config-store/config-store.server";
+import { callStore, callStoreBy, readStore, storeSystem } from "#/modules/config-store/config-store.server";
+import { gigabytes } from "#/modules/config-store/store-volumes";
 import { mountPath, volumeNodePath } from "#/modules/config-store/setting-paths";
-import { cloudStore, deployDialOf, storeTry } from "#/modules/config-store/store-sdk.server";
 import type { Actor } from "#/modules/identity/actor";
 import { refusalWords } from "#/modules/machines/server-web-traffic.server";
 import { type Access, requireAccess } from "#/modules/organization/access.server";
-import { callStoreBy } from "#/modules/volume-placement/volume-placement.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { dockerVolumeName } from "#/modules/runtime/naming";
 import type { PloyzSdkError, PloyzSession } from "#/modules/runtime/ployz.server";
@@ -16,8 +15,7 @@ import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
 import { AppConfig } from "#/server/config.server";
 import { NotFound, Validation } from "#/server/public-error";
 import type { RestoreTerms } from "./restore";
-import type { EnvironmentPlaces, FailoverChoices, VolumeSnapshots } from "./volumes";
-import { handoffName } from "./places";
+import { type EnvironmentPlaces, restoreLandsOn, type VolumeSnapshots } from "./volumes";
 
 const verifying = Effect.gen(function* () {
   if (!import.meta.env.DEV || !(yield* AppConfig).verify.runtime) return null;
@@ -35,10 +33,15 @@ const connected = Effect.fn("Volumes.session")(function* (organizationId: string
 });
 
 const withSession = <A, R>(organizationId: string, work: (session: PloyzSession) => Effect.Effect<A, PloyzSdkError, R>) =>
+  withSessionOrFail(organizationId, (session) =>
+    work(session).pipe(Effect.mapError((error) => refuse(refusalWords(error)))),
+  );
+
+const withSessionOrFail = <A, R>(organizationId: string, work: (session: PloyzSession) => Effect.Effect<A, Validation, R>) =>
   Effect.gen(function* () {
     const session = yield* connected(organizationId);
     if (session === null) return yield* refuse(SERVERS_UNANSWERED_MESSAGE);
-    return yield* work(session).pipe(Effect.mapError((error) => refuse(refusalWords(error))));
+    return yield* work(session);
   }).pipe(Effect.scoped);
 
 const storeVolumes = Effect.fn("Volumes.store")(function* (organizationId: string, environment: EnvironmentRef) {
@@ -110,95 +113,6 @@ export const readSnapshots = Effect.fn("Volumes.snapshots")(function* (
     Effect.catch((error) => Effect.succeed<VolumeSnapshots>({ kind: "unread", message: refusalWords(error) })),
   );
 }, Effect.scoped);
-
-export const readFailoverChoices = Effect.fn("Volumes.failoverChoices")(function* (
-  actor: Actor,
-  input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly volumeId: string },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:read");
-  const volume = yield* volumeNamed(organization.id, input.environment, input.volumeId);
-  const verify = yield* verifying;
-  if (verify !== null) return { kind: "read", choices: verify.fixture.verifyFailoverChoices(verify.scenario, volume.dockerVolume) } satisfies FailoverChoices;
-  const session = yield* connected(organization.id);
-  if (session === null) return { kind: "unread", message: SERVERS_UNANSWERED_MESSAGE } satisfies FailoverChoices;
-  const query = volume.movedFrom === null
-    ? { name: volume.name, docker_volume: volume.dockerVolume }
-    : { name: volume.name, docker_volume: volume.dockerVolume, moved_from: volume.movedFrom };
-  return yield* session.failoverChoices(query).pipe(
-    Effect.map((choices): FailoverChoices => ({ kind: "read", choices })),
-    Effect.catch((error) => Effect.succeed<FailoverChoices>({ kind: "unread", message: refusalWords(error) })),
-  );
-}, Effect.scoped);
-
-const parsed = <T>(text: string) => Effect.try({
-  // SAFETY: Cloud only carries these to the Engine, which reads and checks them itself.
-  try: () => JSON.parse(text) as T,
-  catch: () => refuse("That request didn't read. Try again."),
-});
-
-export const readFailoverTerms = Effect.fn("Volumes.failoverTerms")(function* (
-  actor: Actor,
-  input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly volumeId: string; readonly service: string; readonly choice: string; readonly staged: string },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
-  yield* volumeNamed(organization.id, input.environment, input.volumeId);
-  const query: FailoverTermsQuery = {
-    environment: input.environment, service: input.service,
-    choice: yield* parsed<FailoverChoice>(input.choice), staged: yield* parsed<RestoreStaged>(input.staged),
-  };
-  const verify = yield* verifying;
-  if (verify !== null) return verify.fixture.verifyFailoverTerms(query, yield* verify.cluster(organization.id));
-  const { connections, expect } = yield* deployDialOf(organization.id);
-  if (connections.length === 0) return yield* refuse(SERVERS_UNANSWERED_MESSAGE);
-  const store = yield* cloudStore;
-  return yield* storeTry(() => store.failoverTerms(organization.id, query, connections, expect)).pipe(
-    Effect.catch((refusal) => Effect.fail(refuse(refusal.message))));
-});
-
-export const readStartAnywayTerms = Effect.fn("Volumes.startAnywayTerms")(function* (
-  actor: Actor,
-  input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly volumeId: string; readonly server: MachineId },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:read");
-  const { volumes } = yield* managedVolumes(organization.id, input.environment);
-  const listings = (yield* storeVolumes(organization.id, input.environment)).volumes;
-  const volume = volumes.find((candidate) => candidate.id === input.volumeId);
-  if (volume === undefined) return yield* new NotFound({ message: "That volume isn't deployed as a Managed volume.", userFacing: true });
-  const given = [...new Set([volume, ...volumes.filter((other) => other.services.some((service) => volume.services.includes(service)))]
-    .map((other) => handoffName(other, listings)))];
-  const verify = yield* verifying;
-  if (verify !== null) return verify.fixture.verifyStartAnywayTerms(input.server, given, yield* verify.cluster(organization.id));
-  return yield* withSession(organization.id, (session) => session.startAnywayTerms(input.server, given));
-});
-
-export const confirmStart = Effect.fn("Volumes.confirmStart")(function* (
-  actor: Actor,
-  input: { readonly organizationSlug: string; readonly approval: Signed },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
-  if ((yield* verifying) !== null) return { number: 0 };
-  return yield* withSession(organization.id, (session) => session.confirmStart(input.approval));
-});
-
-export const recordStart = Effect.fn("Volumes.recordStart")(function* (
-  actor: Actor,
-  input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly approval: Signed; readonly failover: boolean },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
-  const command: ConfigCommand = { command: input.failover ? "record_failover" : "record_start_anyway", environment: input.environment, step: input.approval };
-  const written = yield* callStore(organization.id, null, { operation: "write", command });
-  if (!written.ok) return yield* refuse(written.refusal.message);
-  return { written: written.value.written };
-});
-
-export const retireOldCopy = Effect.fn("Volumes.retire")(function* (
-  actor: Actor,
-  input: { readonly organizationSlug: string; readonly approval: Signed },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
-  if ((yield* verifying) !== null) return { number: 0 };
-  return yield* withSession(organization.id, (session) => session.retire(input.approval));
-});
 
 export const addMirror = Effect.fn("Volumes.addMirror")(function* (
   actor: Actor,
@@ -320,7 +234,9 @@ export const stageRollback = Effect.fn("Volumes.stageRollback")(function* (by: A
     && (volume.mounts.length > 0 || plan.volume.services.length === 0))?.id;
   if (id === undefined) {
     id = crypto.randomUUID();
-    const command: ConfigCommand = { command: "restore_volume", id, environment, volume: plan.volume.name, at: plan.point.takenAtSeconds, keep_as_new: false };
+    const command: ConfigCommand = {
+      command: "restore_volume", id, environment, volume: plan.volume.name, at: plan.point.takenAtSeconds, keep_as_new: false, machine: plan.server.machine,
+    };
     const written = yield* callStoreBy(organizationId, by, { operation: "write", command });
     if (!written.ok) return yield* refuse(written.refusal.message);
   }
@@ -328,6 +244,9 @@ export const stageRollback = Effect.fn("Volumes.stageRollback")(function* (by: A
   const restore = volumes.find((volume) => volume.id === id)?.restore;
   if (restore?.state !== "pending" || restore.source === undefined || restore.into === undefined || restore.birth === undefined) {
     return yield* refuse(`${plan.volume.name}'s restore can't be read. Discard the restored volume, then approve again.`);
+  }
+  if (!restoreLandsOn(restore.birth, plan.server.machine)) {
+    return yield* refuse(`${plan.volume.name}'s restore wasn't staged to land on ${plan.server.name}. Discard the restored volume, then approve again.`);
   }
   return {
     namespace, machine: plan.server.machine, source: restore.source, sourceBirth: restore.source_birth ?? null, into: restore.into, birth: restore.birth, point: plan.point,
@@ -427,4 +346,56 @@ export const runRestore = Effect.fn("Volumes.runRestore")(function* (
   if (Option.isNone(landed)) return { copy: "copying" as const };
   yield* recordRestore(organization.id, restore);
   return { copy: "landed" as const };
+});
+
+const SizeRefused = Schema.decodeUnknownOption(Schema.Struct({
+  details: Schema.Struct({ reason: Schema.String, floor_bytes: Schema.optional(Schema.Number) }),
+}));
+
+/** The writer's refusal of a size in the dashboard's words, or the SDK's when it carries no refusal. */
+function sizeRefusal(volume: string, server: string, to: number, error: PloyzSdkError) {
+  const refused = SizeRefused("cause" in error ? error.cause : undefined);
+  if (Option.isNone(refused)) return refusalWords(error);
+  const { reason, floor_bytes: floor } = refused.value.details;
+  switch (reason) {
+    case "below_floor": return `${server} can't shrink ${volume} to ${gigabytes(to)} GB${floor === undefined ? "" : `; its data needs at least ${Math.ceil(floor / 1e9)} GB`}.`;
+    case "no_capacity": return `${server} has no room to grow ${volume} to ${gigabytes(to)} GB.`;
+    case "switching": return `${server} is busy with ${volume}. Try again in a moment.`;
+    default: return refusalWords(error);
+  }
+}
+
+/**
+ * Set a deployed Managed Volume's size on the Server that writes it, and record it in the Store. The record is Cloud's
+ * own system event, which only matches the size the Store holds now. A shrink records first and takes the record back
+ * if the Server refuses, so the Store never names a size above what the copy holds; a grow records after.
+ */
+export const resizeVolume = Effect.fn("Volumes.resize")(function* (
+  organizationId: string, environment: EnvironmentRef, volumeId: string, to: number,
+) {
+  const { environment: { id: environmentId }, volumes } = yield* readStore(organizationId, { query: "volumes", environment });
+  const found = volumes.find((volume) => volume.id === volumeId);
+  if (found === undefined || !found.deployed) return yield* new NotFound({ message: "That volume isn't deployed.", userFacing: true });
+  if (found.storage.kind !== "provisioned" || found.recorded_storage === undefined) {
+    return yield* refuse(`${found.name} uses Docker storage, which has no size to change.`);
+  }
+  const from = found.recorded_storage;
+  if ((yield* verifying) !== null) return { bound_bytes: to };
+  const volume = yield* volumeNamed(organizationId, environment, volumeId);
+  const record = (before: number, after: number) =>
+    storeSystem(organizationId, { event: "volume_resized", environment: environmentId, volume: volumeId, from: before, to: after }).pipe(
+      Effect.catchTag("StoreRefused", (refused) => Effect.fail(refuse(refused.refusal.message))));
+  const shrink = to < from;
+  if (shrink) yield* record(from, to);
+  const held = yield* withSessionOrFail(organizationId, (session) => Effect.gen(function* () {
+    const [place] = yield* session.volumePlaces([placesQuery(volume)]).pipe(Effect.mapError((error) => refuse(refusalWords(error))));
+    if (place === undefined || place.server === null || place.machine === null) return yield* refuse(`No server holds ${volume.name}'s writable copy right now.`);
+    const server = place.server;
+    const payload: SetVolumeSizeRequest = { name: volume.dockerVolume, maximum_bytes: to };
+    if (to <= from) payload.allow_shrink = true;
+    return yield* session.volumeSwitch(place.machine, { command: "set_volume_size", payload }).pipe(
+      Effect.mapError((error) => refuse(sizeRefusal(volume.name, server, to, error))));
+  })).pipe(Effect.tapError(() => shrink ? record(to, from).pipe(Effect.ignore) : Effect.void));
+  if (!shrink && to !== from) yield* record(from, to);
+  return held;
 });

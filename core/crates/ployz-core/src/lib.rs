@@ -47,6 +47,9 @@ mod volume_copy;
 mod volume_size;
 mod volume_trash;
 
+/// The largest encoded Machine RPC message a daemon sends and a client accepts.
+pub const MACHINE_RPC_MESSAGE_SIZE_LIMIT: usize = 64 * 1024 * 1024;
+
 pub use data_loss::*;
 pub use dockerfile::DockerfileFacts;
 pub use doors::*;
@@ -73,9 +76,8 @@ pub use volume_copy::*;
 pub use volume_size::*;
 pub use volume_trash::*;
 
-/// How long a Machine may take to become ready after start or restart,
-/// including a first Corrosion image pull. systemd start is extended up to
-/// this long; clients waiting for Participating must wait at least this long.
+/// How long a Machine may take to become ready after start or restart.
+/// Clients waiting for Participating must allow the full systemd start timeout.
 pub const MACHINE_START_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// What a Machine that enforces Device approval says when an Operator asks it to `Build`

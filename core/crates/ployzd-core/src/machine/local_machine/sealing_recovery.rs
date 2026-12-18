@@ -1,5 +1,10 @@
-//! Backing up the Cluster's Sealing Key under a recovery code, and recovering it
-//! onto this Machine after every holder is gone.
+//! Backing up the Cluster's Sealing Key and recovering it onto this Machine after its
+//! key file is lost.
+//!
+//! The Cluster's Sealing public key is the one this Machine enrolled under
+//! ([`membership_cluster`](crate::machine::LocalMachineRecord::membership_cluster)). Recovery,
+//! a recovery hand-off and Install keep only the key behind it, so none of them can found,
+//! replace or rename the Cluster. [`keep`] in `ployz-decide` decides that for all three.
 //!
 //! The code never comes through the Ployz Cloud management tunnel: Cloud stores
 //! the backup, so a Machine refuses Wrap and Recover from a Cloud-routed caller.
@@ -17,13 +22,11 @@ use ployz_core::{
     recovery_copy,
     sealing_backup::{self, BackupError},
 };
+pub(super) use ployz_decide::sealing_recovery::{Conflict, Keep, keep};
 use thiserror::Error as ThisError;
 
 use super::LocalMachine;
-use crate::{
-    corrosion::ClusterSealing,
-    sealing_key::{KeyFile, SealingKey},
-};
+use crate::sealing_key::{KeyFile, SealingKey};
 
 /// Why Wrap or Recover refused. The RPC adapter maps these once.
 #[derive(Debug, ThisError)]
@@ -93,17 +96,34 @@ fn restore(
     }
 }
 
+/// The key file as [`keep`] reads it.
+impl From<KeyFile<SealingPublicKey>> for ployz_decide::sealing_recovery::KeyFile {
+    fn from(file: KeyFile<SealingPublicKey>) -> Self {
+        match file {
+            KeyFile::Held(held) => Self::Held(held),
+            KeyFile::Absent => Self::Absent,
+            KeyFile::Unusable => Self::Unusable,
+        }
+    }
+}
+
 impl LocalMachine {
-    /// Found a Cluster whose Sealing Key comes from a recovery backup.
+    /// Found a Cluster that holds no Sealing Key and waits for the one `recovery` names, its
+    /// own installation with a fresh roster. Only a Full caller on a direct connection founds
+    /// one, as only such a caller sends the code that ends the wait.
     ///
     /// # Errors
     ///
-    /// Returns as [`LocalMachine::enroll`] does, and refuses a seed on a join.
+    /// Returns [`super::Error::NeedsFullScope`] for an Operator, [`Error::CloudRouted`]
+    /// through the management tunnel, and otherwise as [`LocalMachine::enroll`] does.
     pub async fn enroll_for_recovery(
         &self,
         EnrollForRecoveryRequest { enroll, recovery }: EnrollForRecoveryRequest,
     ) -> Result<Enrolled, super::Error> {
         self.finish_mutation(move |local| async move {
+            if local.full_caller()?.cloud_routed() {
+                return Err(Error::CloudRouted.into());
+            }
             local.enroll_admitted(enroll, Some(recovery)).await
         })
         .await
@@ -124,9 +144,7 @@ impl LocalMachine {
         if self.scope_now()?.full()?.cloud_routed() {
             return Err(Error::CloudRouted.into());
         }
-        let key = SealingKey::load(self.owner.data_dir())
-            .map_err(Error::Unreadable)?
-            .ok_or(Error::NotHeld)?;
+        let key = self.held_cluster_key()?;
         let public_key = key.public_key();
         tracing::info!(
             machine = %self.record().id(),
@@ -139,14 +157,28 @@ impl LocalMachine {
         })
     }
 
+    /// The key this Machine holds, only when it is the Cluster's: a key file that disagrees
+    /// with the membership blocks every use that hands it out.
+    pub(super) fn held_cluster_key(&self) -> Result<SealingKey, super::Error> {
+        let key = SealingKey::load(self.owner.data_dir())
+            .map_err(Error::Unreadable)?
+            .ok_or(Error::NotHeld)?;
+        match self.record().membership_cluster() {
+            Some(cluster) if cluster != key.public_key() => Err(Error::HeldAnother {
+                held: key.public_key(),
+                recovered: cluster,
+            }
+            .into()),
+            _ => Ok(key),
+        }
+    }
+
     pub async fn wrap_recovery_copy(
         &self,
         WrapRecoveryCopyRequest { declaration }: WrapRecoveryCopyRequest,
     ) -> Result<WrapRecoveryCopyResponse, super::Error> {
         let record = self.record();
-        let key = SealingKey::load(self.owner.data_dir())
-            .map_err(Error::Unreadable)?
-            .ok_or(Error::NotHeld)?;
+        let key = self.held_cluster_key()?;
         let sealing_key = key.public_key();
         let now = self.approvals.observed_now(Timestamp::now).await?;
         let facts = RecoveryFacts {
@@ -175,6 +207,12 @@ impl LocalMachine {
         Ok(WrapRecoveryCopyResponse { copy })
     }
 
+    /// Keep the Cluster's Sealing Key a trusted passkey or Device handed to this Machine.
+    ///
+    /// # Errors
+    ///
+    /// Refuses as [`keep`] does, a statement no trusted key signed for this Machine, its
+    /// WireGuard key and the Cluster's key, and a hand-off that does not open as that key.
     pub async fn recover_with_copy(
         &self,
         request: RecoverWithCopyRequest,
@@ -189,7 +227,7 @@ impl LocalMachine {
         &self,
         RecoverWithCopyRequest { statement, sealed }: RecoverWithCopyRequest,
     ) -> Result<SealingKeyRecovered, super::Error> {
-        let expected = self.awaited_key().await?;
+        let expected = self.awaited_key()?;
         let record = self.record();
         let now = self.approvals.observed_now(Timestamp::now).await?;
         let facts = RecoveryFacts {
@@ -213,27 +251,21 @@ impl LocalMachine {
         if key.public_key() != expected {
             return Err(Error::HandOffUnopenable(expected).into());
         }
-        self.keep_recovered(key, expected).await
+        self.keep_recovered(key).await
     }
 
-    /// Open a recovery backup with its code and keep the Sealing Key the Cluster
-    /// names, then insert its public half as the Cluster's (a no-op when a key is
-    /// already published there).
-    ///
-    /// The code is checked even when this Machine already holds that key, so a
-    /// caller learns a wrong code before it needs one. A key file that is not 32
-    /// bytes holds no key, so Recover writes the recovered key over it.
+    /// Open a recovery backup with its code and keep the Sealing Key it holds, only when that
+    /// is the Cluster's. The code is checked even when this Machine already holds that key,
+    /// so a caller learns a wrong code before it needs one.
     ///
     /// # Errors
     ///
     /// Returns [`super::Error::NeedsFullScope`] for an Operator, [`Error::CloudRouted`]
     /// through the management tunnel, [`super::Error::NotParticipating`] before
-    /// participation,
-    /// [`Error::NothingAwaited`] or [`Error::NoBackup`] without a key to recover or
-    /// a backup to open, a restore refusal, [`Error::HeldAnother`] when this
-    /// Machine holds a different key, [`Error::Unreadable`] when its key file
-    /// exists but cannot be read, and [`Error::Unwritable`] when the recovered key
-    /// cannot be written.
+    /// participation, [`Error::NothingAwaited`] without a Cluster key, [`Error::NoBackup`]
+    /// without a backup to open, a restore refusal, [`Error::HeldAnother`] when this
+    /// Machine holds a different key, [`Error::Unreadable`] when its key file exists but
+    /// cannot be read, and [`Error::Unwritable`] when the recovered key cannot be written.
     pub async fn recover_sealing_key(
         &self,
         request: RecoverSealingKeyRequest,
@@ -247,22 +279,11 @@ impl LocalMachine {
         .await
     }
 
-    /// Recover reads the Cluster's Sealing and opens the backup first, then
-    /// answers from this Machine's key file:
-    ///
-    /// - the recovered key: keeps the file;
-    /// - another key: refuses [`Error::HeldAnother`];
-    /// - no file, or a file that is not 32 bytes: writes the recovered key over
-    ///   the file;
-    /// - a file that cannot be read: refuses [`Error::Unreadable`].
-    ///
-    /// Short of a refusal, it inserts the recovered public key as the Cluster's
-    /// (a no-op when a key is already published there) and answers it.
     async fn recover_admitted(
         &self,
         RecoverSealingKeyRequest { code, from }: RecoverSealingKeyRequest,
     ) -> Result<SealingKeyRecovered, super::Error> {
-        let expected = self.awaited_key().await?;
+        let expected = self.awaited_key()?;
         let backup = match from {
             CopyFrom::Sent { backup } => backup,
             CopyFrom::Seed => self
@@ -280,83 +301,55 @@ impl LocalMachine {
             }
         };
         let key = restore(&backup, &code, expected)?;
-        self.keep_recovered(key, expected).await
+        self.keep_recovered(key).await
     }
 
-    async fn awaited_key(&self) -> Result<SealingPublicKey, super::Error> {
+    /// The Cluster key this participating Machine enrolled under.
+    fn awaited_key(&self) -> Result<SealingPublicKey, super::Error> {
         let record = self.record();
         record.require_participating()?;
-        match self
-            .replicated()?
-            .cluster_sealing(record.recovery_seed())
-            .await?
-        {
-            ClusterSealing::Published { key: published, .. } => Ok(published),
-            // The marker names the awaited key, or, before the publisher
-            // replicates it, a founder's seed does.
-            ClusterSealing::AwaitsRecovery(awaited) => Ok(awaited),
-            ClusterSealing::Unsealed => Err(Error::NothingAwaited.into()),
-        }
+        Ok(record.membership_cluster().ok_or(Error::NothingAwaited)?)
     }
 
-    async fn keep_recovered(
-        &self,
-        key: SealingKey,
-        expected: SealingPublicKey,
-    ) -> Result<SealingKeyRecovered, super::Error> {
+    async fn keep_recovered(&self, key: SealingKey) -> Result<SealingKeyRecovered, super::Error> {
         let record = self.record();
-        let replicated = self.replicated()?;
-        let data_dir = self.owner.data_dir();
-        match SealingKey::read(data_dir).map_err(Error::Unreadable)? {
-            KeyFile::Held(held) if held.public_key() != expected => {
-                return Err(Error::HeldAnother {
-                    held: held.public_key(),
-                    recovered: expected,
-                }
-                .into());
-            }
-            KeyFile::Held(_) => {}
-            file @ (KeyFile::Absent | KeyFile::Unusable) => {
+        let public_key = key.public_key();
+        let file = SealingKey::read(self.owner.data_dir()).map_err(Error::Unreadable)?;
+        let unusable = file == KeyFile::Unusable;
+        match keep(
+            record.membership_cluster(),
+            file.public().into(),
+            public_key,
+        ) {
+            Ok(Keep::Held) => {}
+            Ok(Keep::Write) => {
                 self.owner
                     .mutate(move |store| store.set_sealing_key(Some(&key)))
                     .await?
                     .map_err(Error::Unwritable)?;
-                if file == KeyFile::Unusable {
+                if unusable {
                     tracing::warn!(
                         machine = %record.id(),
-                        public_key = %expected,
+                        %public_key,
                         "replaced a Sealing Key file that was not 32 bytes"
                     );
                 }
             }
+            Err(Conflict::NoCluster) => return Err(Error::NothingAwaited.into()),
+            Err(Conflict::NotCluster(cluster)) => return Err(Error::OtherKey(cluster).into()),
+            Err(Conflict::HeldAnother(held)) => {
+                return Err(Error::HeldAnother {
+                    held,
+                    recovered: public_key,
+                }
+                .into());
+            }
         }
-        replicated.publish_sealing_public_key(expected).await?;
         tracing::info!(
             machine = %record.id(),
-            public_key = %expected,
+            %public_key,
             "recovered the Cluster's Sealing Key"
         );
-        Ok(SealingKeyRecovered {
-            public_key: expected,
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn backup_restores_with_its_code() {
-        let key = SealingKey::generate();
-        let public_key = key.public_key();
-        let code = RecoveryCode::generate();
-        let backup = back_up(&key, &code);
-
-        assert!(matches!(
-            restore(&backup, &RecoveryCode::generate(), public_key),
-            Err(Error::WrongCode)
-        ));
-        assert_eq!(restore(&backup, &code, public_key).unwrap(), key);
+        Ok(SealingKeyRecovered { public_key })
     }
 }

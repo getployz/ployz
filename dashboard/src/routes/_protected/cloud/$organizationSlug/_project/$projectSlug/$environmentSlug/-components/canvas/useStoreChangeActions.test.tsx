@@ -4,18 +4,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { JsonValue } from "@ployz/sdk";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
 import * as functions from "#/modules/config-store/store.functions";
 import * as tapFunctions from "#/modules/deploy-approval/deploy-tap.functions";
 import { canvasQuery, storeViewOptions } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import * as lens from "#/modules/runtime/use-runtime-lens";
-import type { PlacementRow } from "#/modules/volume-placement/volume-placement";
-import type { PlacementLoss } from "#/modules/volume-placement/volume-placement.review";
-import * as placements from "#/modules/volume-placement/volume-placement.functions";
-import { useStagedPlacements } from "#/modules/volume-placement/volume-placement.hooks";
-import * as runs from "#/modules/volume-run/volume-run.functions";
 import { useStoreChangeActions } from "./useStoreChangeActions";
 
 afterEach(() => {
@@ -35,11 +30,9 @@ const admitted = { ok: true, value: { written: "deployment", id: "d" } } as neve
 
 const admittedIds: string[] = [];
 const saves: boolean[] = [];
-const NO_LOSS: PlacementLoss = { items: [], losesWrites: false, accept: [], version: (version) => version };
-const shown = (version: string) => `${version}#loss-shown`;
 
-function Deploy({ placementLoss, version = "2:1:0" }: { placementLoss: PlacementLoss; version?: string }) {
-  const { deploy, save, discard, dialog, review } = useStoreChangeActions("acme", ref, version, (id) => admittedIds.push(id), placementLoss);
+function Deploy({ version = "2:1:0" }: { version?: string }) {
+  const { deploy, save, discard, dialog, review } = useStoreChangeActions("acme", ref, version, (id) => admittedIds.push(id));
   const writer = useStoreWriter("acme");
   return <>
     <button type="button" onClick={() => deploy("  Ship the api  ")}>Deploy now</button>
@@ -53,7 +46,7 @@ function Deploy({ placementLoss, version = "2:1:0" }: { placementLoss: Placement
   </>;
 }
 
-function setup(placementLoss = NO_LOSS) {
+function setup() {
   const queryClient = new QueryClient();
   vi.spyOn(scopes, "useCollectionScope").mockReturnValue({ queryClient, sessionId: "session", userId: "user" });
   vi.spyOn(toast, "error").mockImplementation(() => "toast");
@@ -69,11 +62,11 @@ function setup(placementLoss = NO_LOSS) {
   // SAFETY: a Save that signs no rule reads only that it is off.
   vi.spyOn(tapFunctions, "prepareSaveTapServerFn").mockResolvedValue({ kind: "off" } as never);
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-  const { rerender } = render(<Deploy placementLoss={placementLoss} />, { wrapper });
+  const { rerender } = render(<Deploy />, { wrapper });
   const admits = () => write.mock.calls.map(([call]) => call?.data.command);
   const shows = (version: string) => {
     review = version;
-    rerender(<Deploy placementLoss={placementLoss} version={version} />);
+    rerender(<Deploy version={version} />);
   };
   return { write, admits, shows, queryClient };
 }
@@ -302,65 +295,6 @@ it("keeps other services through the ask before a Deploy deletes Volume data", a
   expect(test.admits()[0]).not.toHaveProperty("no_prune");
 });
 
-it("lists a Deploy's copy deletion to confirm, then asks to type where before anything reaches the Store, and admits accepting the Volume", async () => {
-  const test = setup({ items: [{ kind: "volume", name: "pg-data", detail: "web-2" }], losesWrites: false, accept: ["pg-data"], version: shown });
-  test.write.mockResolvedValueOnce(admitted);
-
-  act(() => { fireEvent.click(screen.getByText("Deploy now")); });
-  fireEvent.click(await screen.findByText("Confirm"));
-  await screen.findByText("web-2");
-  expect(screen.getByText("Deletes data")).toBeTruthy();
-  expect(test.write).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByPlaceholderText("shop/production"), { target: { value: "shop/production" } });
-  fireEvent.click(screen.getByRole("button", { name: "Deploy" }));
-
-  await waitFor(() => expect(admittedIds).toHaveLength(1));
-  expect(test.admits()).toMatchObject([{ admit: "deploy", accept_volume_loss: ["pg-data"], version: "2:1:0#loss-shown", message: "Ship the api" }]);
-});
-
-describe("an open Data loss confirm across midnight", () => {
-  const point = new Date(2026, 9, 11, 23, 55);
-  const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
-  const dated = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
-    vi.setSystemTime(new Date(2026, 9, 11, 23, 59));
-  });
-  afterEach(() => vi.useRealTimers());
-
-  function StagedDeploy() {
-    const { loss } = useStagedPlacements("acme", ref, "env-1", [{ id: "vol-restored", name: "data-2355", change: null }]);
-    const { deploy, dialog, review } = useStoreChangeActions("acme", ref, "2:1:0", () => undefined, loss);
-    return <>
-      <button type="button" onClick={() => deploy(null)}>{`Deploy ${loss.items.length}`}</button>
-      {review === null ? null : <button type="button" onClick={review.confirm}>Confirm</button>}
-      {dialog}
-    </>;
-  }
-
-  it("dates a staged restore's point once the day turns", async () => {
-    const test = setup();
-    cleanup();
-    const restore: PlacementRow = {
-      volumeId: "vol-restored", environmentId: "env-1", mirrors: [], unreached: false, deploymentId: null,
-      staged: {
-        primary: "web-1".padEnd(32, "0") as never, mirrors: [], deletes: [],
-        seed: { sourceVolumeId: "vol-source", sourceName: "data", dockerVolume: "shop_vol-restored", point: { guid: "1", name: "p", at: point.getTime() / 1000 } },
-      },
-    };
-    vi.spyOn(placements, "listPlacementsServerFn").mockResolvedValue([restore] as never);
-    vi.spyOn(runs, "inspectVolumeCopiesServerFn").mockResolvedValue([] as never);
-    render(<QueryClientProvider client={test.queryClient}><StagedDeploy /></QueryClientProvider>);
-    fireEvent.click(await screen.findByText("Deploy 1"));
-    fireEvent.click(await screen.findByText("Confirm"));
-
-    expect(await screen.findByText(`changes after ${clock.format(point)}`)).toBeTruthy();
-    act(() => vi.advanceTimersByTime(2 * 60_000));
-    expect(screen.getByText(`changes after ${dated.format(point)}`)).toBeTruthy();
-  });
-
-});
-
 it("discards a Setting by its Store path, through the Environment's queue", async () => {
   const test = setup();
   test.write.mockResolvedValueOnce({ ok: true, value: { written: "discarded", environment: { revision: 4 } } } as never);
@@ -382,7 +316,7 @@ it("fails closed when the Servers can't be checked: nothing to accept, and the S
 });
 
 function Removing({ approved }: { approved: boolean }) {
-  const { deploy, review } = useStoreChangeActions("acme", ref, "2:1:0", (id) => admittedIds.push(id), NO_LOSS, ["old-cron"]);
+  const { deploy, review } = useStoreChangeActions("acme", ref, "2:1:0", (id) => admittedIds.push(id), ["old-cron"]);
   return <>
     <button type="button" onClick={() => deploy(null, { noPrune: false, approved })}>Deploy removing</button>
     {review === null ? null : <>

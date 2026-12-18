@@ -183,10 +183,8 @@ class Provider:
 
     def prepare(self):
         guest = self.core / "scripts" / "verify" / "prepare-guest.sh"
-        corrosion = re.search(r'pub const IMAGE: &str = "([^"]+)"',
-                              (self.core / "crates/ployzd-core/src/corrosion/service.rs").read_text()).group(1)
         release = self.run["bootstrap_release"]
-        fingerprint = hashlib.sha256(guest.read_bytes() + corrosion.encode() + release.encode() + b"published"
+        fingerprint = hashlib.sha256(guest.read_bytes() + release.encode() + b"published"
                                      + releases.staged().encode()).hexdigest()[:12]
         self.run["image"] = "ployz-verify-" + fingerprint
         # One shared prepared image per recipe; simultaneous runs don't bake it twice.
@@ -215,7 +213,7 @@ class Provider:
                 releases.acquire(release, self.commands, artifacts)
                 self.push(node, artifacts / "ployzd", "/opt/ployz-verify/ployzd")
                 self.push(node, guest, "/opt/ployz-verify/prepare-guest.sh")
-                self.exec(node, ["env", *releases.mirror_environment(), "bash", "/opt/ployz-verify/prepare-guest.sh", release, corrosion],
+                self.exec(node, ["env", *releases.mirror_environment(), "bash", "/opt/ployz-verify/prepare-guest.sh", release],
                           timeout=1200)
                 self.incus("stop", node["name"], "--timeout", "30")
                 self.incus("publish", node["name"], "--alias", image, "--compression", "none", timeout=300)

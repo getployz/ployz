@@ -71,8 +71,6 @@ const organizationOwnedWithoutChangeLog = {
   organization_change: "It is the Organization change log, written by the triggers on organization-owned tables.",
   config_create: "The Config Store's record of caller-minted IDs for replay; no view reads it, so it needs no change log.",
   deployment_run: "Which worker run owns a Deployment, read only when Inngest cancels the run; no view reads it, so it needs no change log.",
-  failed_restore: "A restored Volume whose copy failed, read only when a Deploy is admitted or advanced; no view reads it, so it needs no change log.",
-  volume_mirror_status: "What the last mirror sync saw of each mirror, read as a Remote Read; no view reads it, so it needs no change log.",
   config_deployment_step: "When each step of a Deployment ran, read by `deployment show` through the Store; no view reads it, so it needs no change log.",
   upload_chunk: "Source a Deployment's runner reads while it's in flight; no view reads it, so it needs no change log.",
   config_registry_credential: "Registry logins from before they were sealed. The Store emptied it, refuses every write to it, and keeps it only so an older Store deploys during a rollout. It cascades from its Environment, and no view reads it, so it needs no change log.",

@@ -510,7 +510,6 @@ stdout:
           "ployz.rpc.describe-contract.v1",
           "ployz.rule.passkey.v1",
           "ployz.runtime.changes.v1",
-          "ployz.sealing.generate.v1",
           "ployz.sealing.install.v1",
           "ployz.sealing.passkey-recover.v1",
           "ployz.sealing.passkey-wrap.v1",

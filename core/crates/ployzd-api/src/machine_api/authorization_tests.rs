@@ -19,9 +19,9 @@ use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Status, transport::Server};
 
 use super::MachineService;
-use ployzd_core::corrosion::ReplicatedStore;
 use ployzd_core::docker::test_support::FakeDocker;
 use ployzd_core::machine::{LocalMachineStore, RecordOwner};
+use ployzd_core::owners::{MachineView, ViewedMachines};
 use ployzd_core::sealing_key::SealingKey;
 
 const PINNED_NGINX: &str =
@@ -44,7 +44,7 @@ const UNIT_ONLY: &[(&str, &str, &str)] = &[
     (
         ployz_core::SET_INGRESS_DOORS_CAPABILITY,
         "tunnel door",
-        "tests/network_namespace.rs::the_tunnel_connector_reaches_dns_and_the_cloudflare_edge_but_no_origin_a_route_names, with ingress_doors::the_tunnel_door_closes_the_ports_and_runs_the_connector_on_the_opened_token",
+        "ingress_doors::a_door_the_declaration_does_not_name_or_a_removed_device_asks_for_opens_nothing",
     ),
     (
         ployz_core::SET_MANAGEMENT_CLIENT_CAPABILITY,
@@ -69,12 +69,10 @@ struct Enforcing {
     store: RecordOwner,
     service: MachineService,
     fake: FakeDocker,
-    replicated: ReplicatedStore,
     machine: Machine,
     peer: Machine,
     peer_store: LocalMachineStore,
     address: String,
-    _cluster: tokio::task::JoinHandle<()>,
     _server: tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
 }
 
@@ -105,8 +103,6 @@ impl Enforcing {
         let data_dir =
             std::env::temp_dir().join(format!("ployzd-authorization-{}", MachineId::random()));
         let peer_dir = data_dir.with_extension("peer");
-        // The tests build dozens of Machines at once; enrolling on a runtime worker would
-        // hold it from every fake Corrosion's answers, past the client's I/O timeout.
         let (store, peer_store) = tokio::task::spawn_blocking({
             let (data_dir, peer_dir) = (data_dir.clone(), peer_dir.clone());
             move || (founder(&data_dir, "local"), founder(&peer_dir, "peer"))
@@ -115,21 +111,14 @@ impl Enforcing {
         .unwrap();
         let machine = store.record().machine().unwrap().clone();
         let peer = peer_store.record().machine().unwrap().clone();
-        let (replicated, cluster) = ployzd_core::corrosion::fake_cluster::store().await;
-        replicated.publish_local_machine(&machine).await.unwrap();
-        replicated.publish_local_machine(&peer).await.unwrap();
-        let held = SealingKey::load(&data_dir).unwrap().unwrap();
-        replicated
-            .publish_sealing_public_key(held.public_key())
-            .await
-            .unwrap();
         let store = RecordOwner::spawn(store).unwrap();
         let device = DeviceKey::from(Signer::from_seed(&[7; 32]).public());
-        let starting = vec![ployz_core::authority::Member::from(&peer)];
+        let rows = vec![machine.clone(), peer.clone()];
+        let machines = MachineView::fixed(ViewedMachines::new(rows.clone(), vec![]));
         store
             .mutate(move |store| {
                 store.approve_device(device).unwrap();
-                store.trust_members(starting).unwrap();
+                store.set_assignments_for_test(rows);
             })
             .await
             .unwrap();
@@ -141,14 +130,9 @@ impl Enforcing {
             ..Default::default()
         })
         .await;
-        let mut service = MachineService::with_cluster(
-            store.clone(),
-            Some((
-                replicated.clone(),
-                ployzd_core::corrosion::AdminClient::new("/no/admin"),
-            )),
-        )
-        .with_optional_containers(Some(runtime));
+        let mut service = MachineService::new(store.clone())
+            .with_machines(machines)
+            .with_optional_containers(Some(runtime));
         service.local = service.local.with_zpool("true");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
@@ -162,34 +146,21 @@ impl Enforcing {
             store,
             service,
             fake,
-            replicated,
             machine,
             peer,
             peer_store,
             address,
-            _cluster: cluster,
             _server: server,
         }
     }
 
-    /// What a refusal must leave as it was: Docker's calls, this Machine's record and
-    /// Sealing Key, and the Cluster's Machine rows.
-    async fn snapshot(&self) -> String {
+    fn snapshot(&self) -> String {
         let docker = self.fake.requests.lock().unwrap().len();
         let record = format!("{:?}", self.store.record());
         let key = SealingKey::load(&self.data_dir)
             .unwrap()
             .map(|key| key.public_key());
-        let rows: BTreeSet<String> = self
-            .replicated
-            .machines()
-            .await
-            .unwrap()
-            .observations
-            .iter()
-            .map(|machine| format!("{machine:?}"))
-            .collect();
-        format!("{docker}\n{record}\n{key:?}\n{rows:?}")
+        format!("{docker}\n{record}\n{key:?}")
     }
 
     async fn unary(&self, path: &'static str, request: &RpcRequest) -> Answer {
@@ -341,14 +312,22 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
     if proven_elsewhere(case) {
         return Sample::Elsewhere;
     }
+    if case.capability == ployz_core::REGISTER_MACHINE_CAPABILITY {
+        machine
+            .store
+            .mutate(|store| {
+                let committed = store.record().machine().unwrap().clone();
+                store.set_assignments_for_test(vec![committed]);
+            })
+            .await
+            .unwrap();
+    }
     let peer = machine.peer.id;
     match (case.capability, case.branch) {
         (ployz_core::ENROLL_MACHINE_CAPABILITY, "member, no capsule") => {
             unary::<op::Enroll>(json!({
                 "as": {"kind": "member", "registration": {
                     "assigned_machine": machine.machine,
-                    "visible_peers": [machine.peer],
-                    "target_versions": {},
                     "sealing_key": null,
                     "devices": [],
                 }},
@@ -386,7 +365,8 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
                 "labels": {}, "accepts_builds": true, "accepts_services": true, "accepts_ingress": true,
             },
             "name": "joiner", "storage": "none",
-            "public_key": machine.peer.public_key, "public_ip": null,
+            "public_key": machine.peer.public_key, "waypost_key": machine.peer.waypost_key, "public_ip": null,
+            "capabilities": [ployz_core::SET_CLUSTER_DOORS_CAPABILITY],
             "advertised_endpoints": ["192.0.2.7:51820"], "runtime": {},
         })),
         (ployz_core::SET_MANAGEMENT_CLIENT_CAPABILITY, _) => {
@@ -439,37 +419,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
                 "attempt_id": "a".repeat(32), "release": release,
             }))
         }
-        (
-            ployz_core::GENERATE_SEALING_KEY_CAPABILITY,
-            "the Cluster awaits recovery of the key it replaces",
-        ) => {
-            let lost = SealingKey::load(&machine.data_dir)
-                .unwrap()
-                .unwrap()
-                .public_key();
-            SealingKey::set(&machine.data_dir, None).unwrap();
-            machine
-                .replicated
-                .unpublish_sealing_public_key()
-                .await
-                .unwrap();
-            machine
-                .replicated
-                .publish_sealing_awaits_recovery(lost)
-                .await
-                .unwrap();
-            unary::<op::GenerateSealingKey>(json!({"replaces": lost}))
-        }
-        (ployz_core::GENERATE_SEALING_KEY_CAPABILITY, "the Cluster already publishes one") => {
-            SealingKey::set(&machine.data_dir, None).unwrap();
-            unary::<op::GenerateSealingKey>(json!({}))
-        }
-        (ployz_core::GENERATE_SEALING_KEY_CAPABILITY, _) => {
-            unary::<op::GenerateSealingKey>(json!({}))
-        }
         (ployz_core::SHARE_SEALING_KEY_CAPABILITY, "no join approval, to a Member") => {
             unary::<op::ShareSealingKey>(json!({
-                "join_approval": null, "machine": peer, "public_key": machine.peer.public_key,
+                "join_approval": null, "machine": peer, "public_key": machine.peer.public_key, "waypost_key": machine.peer.waypost_key,
             }))
         }
         (ployz_core::SHARE_SEALING_KEY_CAPABILITY, _) => {
@@ -478,13 +430,8 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
                 public_key: WireGuardPublicKey([42; 32]),
                 ..machine.peer.clone()
             };
-            machine
-                .replicated
-                .publish_local_machine(&stranger)
-                .await
-                .unwrap();
             unary::<op::ShareSealingKey>(json!({
-                "join_approval": null, "machine": stranger.id, "public_key": stranger.public_key,
+                "join_approval": null, "machine": stranger.id, "public_key": stranger.public_key, "waypost_key": stranger.waypost_key,
             }))
         }
         (ployz_core::INSTALL_SEALING_KEY_CAPABILITY, "sealed by an accepted Machine's key") => {
@@ -592,14 +539,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
             json!({"name": "app_data", "incarnation": "zfs:7", "force": false}),
         ),
         (ployz_core::LIST_TRASH_CAPABILITY, _) => unary::<op::ListTrash>(json!({})),
-        (ployz_core::BATON_STATUS_CAPABILITY, _) => unary::<op::BatonStatus>(json!({})),
         (ployz_core::LIST_SNAPSHOTS_CAPABILITY, _) => {
             unary::<op::ListSnapshots>(json!({"name": "app_data"}))
         }
-        (ployz_core::BATON_HAND_CAPABILITY, _) => unary::<op::BatonHand>(json!({
-            "ask": {"kind": "pass", "volume": "0000000000000000000000000000000000000000000000000000000000000000",
-                "number": 1, "to": "00000000000000000000000000000000", "run": "here-0000000000000000", "successor": []},
-        })),
         (ployz_core::MIRROR_VOLUME_CAPABILITY, _) => unary::<op::MirrorVolume>(json!({
             "name": "app_data", "ask": {"kind": "list"},
         })),
@@ -633,35 +575,6 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
             "seed": {"name": "app_data", "into": "app_restore", "guid": "7"},
             "step": unsigned_copy(machine),
         })),
-        (ployz_core::SET_VOLUME_COPY_CAPABILITY, branch) => {
-            let want = match branch {
-                "a Writer want with a start" => json!({
-                    "kind": "writer", "at": "7", "epoch": 1,
-                    "start": {
-                        "kind": "create", "namespace": "app",
-                        "resolved_spec": spec("db", "postgres:18"),
-                        "creation_key": "attacker-0001", "gen": 1, "rotation": "pending",
-                    },
-                }),
-                "a pull" | "a cut" => {
-                    json!({"kind": "mirror", "from": null, "target": "f-1", "drain": 0})
-                }
-                "a promote" => json!({"kind": "writer", "at": "7", "epoch": 2}),
-                "a forget of a copy" | "a forget of nothing" => json!({"kind": "forget"}),
-                "floor, snapshot" => json!({"kind": "floor"}),
-                other => panic!("SetVolumeCopy has no sample for {other:?}"),
-            };
-            let expect = match branch {
-                "a cut" => json!({"kind": "writer", "epoch": 1}),
-                "a promote" | "a forget of a copy" => {
-                    json!({"kind": "mirror", "newest": "7", "slot": "1"})
-                }
-                _ => json!({"kind": "none"}),
-            };
-            unary::<op::SetVolumeCopy>(json!({
-                "name": "app_data", "expect": expect, "want": want, "gen": 1,
-            }))
-        }
         (ployz_core::SET_VOLUME_SIZE_CAPABILITY, _) => unary::<op::SetVolumeSize>(json!({
             "name": "app_data", "maximum_bytes": 2_147_483_648_u64, "allow_shrink": false,
         })),
@@ -730,9 +643,6 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         }
         (ployz_core::SET_CLUSTER_DOORS_CAPABILITY, _) => {
             unary::<op::SetClusterDoors>(json!({"doors": ["public"]}))
-        }
-        (ployz_core::PUSH_ROUTE_HINT_CAPABILITY, _) => {
-            unary::<op::PushRouteHint>(json!({"containers": []}))
         }
         (ployz_core::EXEC_CONTAINER_CAPABILITY, _) => Sample::Exec,
         (ployz_core::BUILD_CAPABILITY, _) => Sample::Build,
@@ -803,8 +713,6 @@ fn fresh_founder() -> Value {
 fn registration(machine: &Enforcing) -> Value {
     json!({
         "assigned_machine": machine.peer,
-        "visible_peers": [machine.machine],
-        "target_versions": {},
         "sealing_key": null,
         "devices": [],
     })
@@ -871,6 +779,7 @@ fn unsigned_copy(machine: &Enforcing) -> Value {
     let app = ployz_core::Namespace::parse("app").unwrap();
     let operation = ployz_core::OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap();
     let volume = |name: &str| ployz_core::DockerVolumeName::parse(name).unwrap();
+    let destination = ployz_core::MachineId::parse("a".repeat(32)).unwrap();
     let step = CopyStep {
         cluster,
         namespace: app.clone(),
@@ -879,7 +788,7 @@ fn unsigned_copy(machine: &Enforcing) -> Value {
             index: 0,
         },
         signer: DeviceKey::from(stranger.public()).into(),
-        machine: ployz_core::MachineId::parse("a".repeat(32)).unwrap(),
+        machine: destination,
         source: volume("app_data"),
         origin: ployz_core::VolumeOrigin::legacy(&volume("app_data")),
         point: ployz_core::SnapshotGuid::new(7),
@@ -891,6 +800,8 @@ fn unsigned_copy(machine: &Enforcing) -> Value {
             made_at: Timestamp::now(),
             nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
             adopts: None,
+            first_on: Some(destination),
+            restored: true,
         },
         backup: None,
     };
@@ -1083,18 +994,31 @@ async fn answer_on(
 }
 
 async fn running_container(machine: &Enforcing) -> ployz_core::ContainerId {
-    let spec: ployz_core::ResolvedServiceSpec =
-        serde_json::from_value(spec("api", "nginx:1.29-alpine")).unwrap();
-    machine
+    let spec = spec("api", "nginx:1.29-alpine");
+    let want = serde_json::from_value(want_of("api", spec.clone(), false)).unwrap();
+    let local = machine
         .service
         .local
-        .create_container(
+        .clone()
+        .with_management_client(DeviceKey::from(Signer::from_seed(&[7; 32]).public()).into());
+    let admitted = local
+        .admit_spec(
+            &want,
+            None,
+            &[],
+            ployzd_core::machine::local_machine::Admit::Record,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    local
+        .create_container_for_test(
             ployz_core::ContainerKind::ServiceContainer,
             &ployz_core::Namespace::parse("app").unwrap(),
-            &spec,
+            &serde_json::from_value(spec).unwrap(),
             None,
-            None,
-            None,
+            admitted,
+            (None, None),
         )
         .await
         .unwrap()
@@ -1138,18 +1062,8 @@ async fn bounded(case: &Case, check: &str, machine: &Enforcing) {
                 "{case:?}: the create after it was not refused: {answer:?}"
             );
         }
-        "the key stays on the Machine" | "the key installed is the one the Cluster publishes" => {
-            let held = SealingKey::load(&machine.data_dir)
-                .unwrap()
-                .expect("the Machine holds a key");
-            assert_eq!(
-                machine.replicated.sealing_public_key().await.unwrap(),
-                Some(held.public_key()),
-                "{case:?}"
-            );
-        }
         "only pinned images run" => {
-            let created: Vec<String> = machine
+            let created: Vec<_> = machine
                 .fake
                 .request_bodies
                 .lock()
@@ -1158,10 +1072,10 @@ async fn bounded(case: &Case, check: &str, machine: &Enforcing) {
                 .filter(|(path, _)| path.ends_with("/containers/create"))
                 .map(|(_, body)| body["Image"].as_str().unwrap_or_default().to_owned())
                 .collect();
-            let pinned = [ployzd_core::images::CADDY, ployzd_core::images::PAUSE];
-            assert!(
-                !created.is_empty() && created.iter().all(|image| pinned.contains(&image.as_str())),
-                "{case:?}: the doors ran images other than the pins: {created:?}"
+            assert_eq!(
+                created,
+                [ployzd_core::images::PAUSE, ployzd_core::images::CADDY],
+                "{case:?}"
             );
         }
         "Device slots are untouched" => {
@@ -1181,6 +1095,16 @@ async fn bounded(case: &Case, check: &str, machine: &Enforcing) {
             assert!(
                 record.removed_keys().is_empty() && record.removed_members().is_empty(),
                 "{case:?}: nothing was removed"
+            );
+        }
+        "the key installed is the one the Cluster publishes" => {
+            let held = SealingKey::load(&machine.data_dir)
+                .unwrap()
+                .map(|key| key.public_key());
+            assert_eq!(
+                held,
+                machine.store.record().membership_cluster(),
+                "{case:?}: only the Cluster's own key is held"
             );
         }
         other => panic!("{case:?} names a check this test does not run: {other}"),
@@ -1230,7 +1154,7 @@ async fn answer(case: &'static Case, machine: &Enforcing) -> Outcome {
         Sample::Unparsed(error) => return Outcome::Failed(error.clone()),
         Sample::Unary(..) | Sample::Exec | Sample::Build => {}
     }
-    let before = machine.snapshot().await;
+    let before = machine.snapshot();
     let answer = send(machine, &sample).await;
     match case.expected {
         Expected::Refused(names) => match &answer {
@@ -1238,7 +1162,7 @@ async fn answer(case: &'static Case, machine: &Enforcing) -> Outcome {
                 capability: Some(name),
                 ..
             } if names.contains(&name.as_str()) => {
-                if machine.snapshot().await != before {
+                if machine.snapshot() != before {
                     return Outcome::Failed("refused, but something changed".into());
                 }
             }
@@ -1332,7 +1256,7 @@ mod private_access {
     async fn an_operator_turns_private_access_on_only_with_an_approval_of_its_key() {
         let machine = Enforcing::new().await;
         let key = sealed(&machine, "tskey-auth-approved");
-        let before = machine.snapshot().await;
+        let before = machine.snapshot();
         refused(&turn(&machine, on(key.clone(), None)).await);
         let other = sealed(&machine, "tskey-auth-planted");
         let planted = on(other, Some(approval(&machine, &device(), &key)));
@@ -1345,11 +1269,7 @@ mod private_access {
             )
             .await,
         );
-        assert_eq!(
-            machine.snapshot().await,
-            before,
-            "a refusal changed nothing"
-        );
+        assert_eq!(machine.snapshot(), before, "a refusal changed nothing");
         let approved = turn(
             &machine,
             on(key.clone(), Some(approval(&machine, &device(), &key))),
@@ -1368,8 +1288,6 @@ mod revoked {
     //! its turn: the turn it waited for finds the key gone and runs nothing.
 
     use super::*;
-    use ployzd_core::storage::test_support::FakePlugin;
-    use ployzd_core::volume_copy::{INSPECT_ROUTE, WRITER_ROUTE};
 
     /// This Machine's API served to the management connection `key` authenticated.
     async fn served_to(machine: &Enforcing, key: ployz_core::ClientKey) -> String {
@@ -1903,39 +1821,6 @@ mod revoked {
         Answer::of(result.map(|reply| reply.into_inner().decode_response().unwrap()))
     }
 
-    /// `machine`'s service with a fake volume plugin whose Volume is a Mirror at snapshot
-    /// 7, and whose Writer route promotes it, served from a directory that lives as long as
-    /// the guard: a socket path under the Machine's own would be too long.
-    fn with_mirror(
-        machine: &Enforcing,
-        plugin: &FakePlugin,
-    ) -> (MachineService, tempfile::TempDir) {
-        let snapshot = json!({"name":"f-1", "guid":"7", "created_unix_seconds":1_700_000_000});
-        plugin.reply(
-            INSPECT_ROUTE,
-            json!({"Ok": {"kind":"slot", "slot":"1", "readonly":true,
-                "newest":snapshot, "resume_token":null, "pull":null}}),
-        );
-        plugin.reply(
-            WRITER_ROUTE,
-            json!({"Ok": {"kind":"root", "readonly":false, "newest":snapshot, "epoch":1,
-                "seed":false}}),
-        );
-        let directory = tempfile::tempdir().unwrap();
-        let (socket, _server) = plugin.serve(directory.path());
-        (
-            machine.service.clone().with_volume_plugin(socket),
-            directory,
-        )
-    }
-
-    /// A promote of the Mirror [`with_mirror`] serves, with `start` when one is given.
-    fn promote(start: Option<Value>) -> Request<OpaquePayload> {
-        request::<op::SetVolumeCopy>(json!({"name":"app_data",
-            "expect":{"kind":"mirror", "newest":"7", "slot":"1"},
-            "want":{"kind":"writer", "at":"7", "epoch":1, "start":start}}))
-    }
-
     /// Until `asked` counts a request for the switch past `before`.
     async fn until_switch_asked(asked: &mut tokio::sync::watch::Receiver<usize>, before: usize) {
         tokio::time::timeout(
@@ -1945,85 +1830,6 @@ mod revoked {
         .await
         .expect("the call asks for the switch")
         .unwrap();
-    }
-
-    /// A Writer whose start mounts no Volume it promotes, which a Full caller may send and
-    /// an Operator may not, queued on the switch while the key loses its Device slot.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_promote_queued_while_its_device_slot_goes_promotes_nothing_an_operator_may_not() {
-        use ployz_core::MachineRpc;
-        let machine = Enforcing::new().await;
-        let device = device_in_two_slots(&machine).await;
-        let plugin = FakePlugin::default();
-        let (served, _plugin_dir) = with_mirror(&machine, &plugin);
-        let caller = served.with_management_client(device.into());
-        let local = machine.service.local.clone();
-        let held = local.lock_switch().await.unwrap();
-        let mut asked = local.switch_asked();
-        let before = *asked.borrow();
-        let start = json!({"kind":"create", "namespace":"app",
-            "resolved_spec":spec("api", "nginx:1.29-alpine"), "creation_key":"move-1",
-            "gen":2, "rotation":"pending"});
-        let call =
-            tokio::spawn(
-                async move { answered(caller.set_volume_copy(promote(Some(start))).await) },
-            );
-        until_switch_asked(&mut asked, before).await;
-        machine
-            .store
-            .mutate(move |store| {
-                assert!(
-                    store
-                        .remove_by_code(
-                            &ployzd_core::machine::KeyChangeHeld::for_test(),
-                            device.code()
-                        )
-                        .unwrap()
-                )
-            })
-            .await
-            .unwrap();
-        drop(held);
-        let answer = call.await.unwrap();
-        assert!(
-            !plugin
-                .routes_called()
-                .iter()
-                .any(|route| route == WRITER_ROUTE),
-            "{answer:?}"
-        );
-        assert!(answer.for_authority(), "{answer:?}");
-        machine.remove();
-    }
-
-    /// A floor raise takes no turn and no switch, so it checks its caller under the floor
-    /// lock it queued on.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_floor_raise_queued_while_its_device_goes_raises_nothing() {
-        use ployz_core::MachineRpc;
-        let machine = Enforcing::new().await;
-        let device = device_alone(&machine).await;
-        let caller = machine
-            .service
-            .clone()
-            .with_management_client(device.into());
-        let floor = request::<op::SetVolumeCopy>(json!({"name":"app_data",
-            "expect":{"kind":"none"}, "want":{"kind":"floor"}, "gen":5}));
-        let lifecycle = machine.service.local.docker().unwrap().lifecycle();
-        let held = lifecycle.floor_turn().await;
-        let answer = removed_while(&machine, device, held, caller.set_volume_copy(floor)).await;
-        let below = lifecycle
-            .floor_turn()
-            .await
-            .check(&"app_data".parse().unwrap(), ployz_core::VolumeGen::new(4))
-            .await
-            .unwrap();
-        assert_eq!(below, Ok(()), "{answer:?}");
-        assert!(
-            matches!(&answer, Answer::Refused { code, .. } if code == "Unauthenticated"),
-            "{answer:?}"
-        );
-        machine.remove();
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -2096,69 +1902,6 @@ mod revoked {
             "{answer:?}"
         );
         assert!(answer.for_authority(), "{answer:?}");
-        machine.remove();
-    }
-
-    /// Cloud's key handed over to its next key while the old key's promote runs inside the
-    /// switch: the handover retires the old key only once that step ends.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_handover_waits_out_the_retiring_keys_volume_step() {
-        use ployz_core::MachineRpc;
-        let machine = Enforcing::new().await;
-        let retiring: ployz_core::ClientKey =
-            DeviceKey::from(Signer::from_seed(&[11; 32]).public()).into();
-        let next: ployz_core::ClientKey =
-            DeviceKey::from(Signer::from_seed(&[12; 32]).public()).into();
-        machine
-            .store
-            .mutate(move |store| {
-                let cloud = ployz_core::ManagementClientLabel::cloud();
-                store
-                    .stage_management_client(cloud.clone(), retiring)
-                    .unwrap();
-                store
-                    .activate_management_client(
-                        &ployzd_core::machine::KeyChangeHeld::for_test(),
-                        retiring,
-                    )
-                    .unwrap();
-                store.stage_management_client(cloud, next).unwrap();
-            })
-            .await
-            .unwrap();
-        let plugin = FakePlugin::default();
-        let (served, _plugin_dir) = with_mirror(&machine, &plugin);
-        let caller = served.with_management_client(retiring);
-        let promoting = plugin.hold(WRITER_ROUTE).await;
-        let step =
-            tokio::spawn(async move { answered(caller.set_volume_copy(promote(None)).await) });
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            while !plugin
-                .routes_called()
-                .iter()
-                .any(|route| route == WRITER_ROUTE)
-            {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("the old key's promote reaches the plugin");
-        let local = machine.service.local.clone();
-        let mut asked = local.switch_asked();
-        let before = *asked.borrow();
-        let mut handover =
-            tokio::spawn(async move { local.activate_management_client(next).await });
-        tokio::select! {
-            done = &mut handover => {
-                panic!("the handover ended while the old key's promote still runs: {done:?}");
-            }
-            () = until_switch_asked(&mut asked, before) => {}
-        }
-        drop(promoting);
-        let promoted = step.await.unwrap();
-        assert!(matches!(promoted, Answer::Served), "{promoted:?}");
-        handover.await.unwrap().unwrap();
-        assert!(!machine.store.record().accepts_management_client(&retiring));
         machine.remove();
     }
 

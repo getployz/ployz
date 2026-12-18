@@ -34,9 +34,9 @@ pub use prompt::{
 };
 use result::event;
 pub use result::{
-    DeadLinkNote, FULL_DISK_REMEDY, Gaps, Next, REPORTED_FULL_REMEDY, captured, emitted,
-    forget_unarrived, hint, json, note, note_inline, printed, record, record_warning,
-    router_not_serving, rows, stream, unanswered, warn, warn_cause, write_fields,
+    DeadLinkNote, FULL_DISK_REMEDY, Gaps, Next, REPORTED_FULL_REMEDY, captured, emitted, hint,
+    json, note, note_inline, printed, record, record_warning, router_not_serving, rows, stream,
+    unanswered, warn, warn_cause, write_fields,
 };
 #[cfg(feature = "cli")]
 use result::{emit, emit_committed, emit_line, finish, finish_fanout, show};

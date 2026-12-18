@@ -186,8 +186,19 @@ mod scoped {
             .unwrap()
     }
 
+    /// A client entering at m0 and holding a route to every Server's own socket.
     async fn entry(fleet: &FakeFleet) -> crate::connect::Client {
         let socket = fleet.socket(&MachineName::parse("m0").unwrap()).unwrap();
+        let routes = fleet
+            .sockets()
+            .unwrap()
+            .into_iter()
+            .map(|(id, socket)| {
+                crate::context::Connection::unix(socket)
+                    .unwrap()
+                    .with_machine_id(id)
+            })
+            .collect();
         crate::connect::connect_selected_with(
             crate::context::SelectedConnections {
                 source: crate::context::ConnectionSource::Direct,
@@ -197,6 +208,7 @@ mod scoped {
         )
         .await
         .unwrap()
+        .with_routes(crate::cluster::Routes::chosen(routes, false))
     }
 
     fn m7() -> MachineId {
@@ -790,15 +802,7 @@ mod scoped {
         let machines = client.machines().await.unwrap();
         let census = super::CensusLane::start(&client, &machines, &intent.namespace);
         let rows = super::read_rows(&client).await;
-        super::plan_scoped(
-            &mut client,
-            &machines,
-            (intent, &BTreeMap::new()),
-            Some(census),
-            None,
-            &rows,
-        )
-        .await
+        super::plan_scoped(&mut client, &machines, intent, Some(census), None, &rows).await
     }
 
     async fn scoped_heard(
@@ -817,15 +821,8 @@ mod scoped {
             end.clone().wait_for(Option::is_some).await.unwrap();
         }
         let rows = super::read_rows(&client).await;
-        let scoped = super::plan_scoped(
-            &mut client,
-            &machines,
-            (intent, &BTreeMap::new()),
-            Some(census),
-            None,
-            &rows,
-        )
-        .await;
+        let scoped =
+            super::plan_scoped(&mut client, &machines, intent, Some(census), None, &rows).await;
         (scoped, fleet.ledger().unwrap())
     }
 

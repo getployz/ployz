@@ -9,14 +9,11 @@ import type {
   WrapRecoveryCopyRequest,
   WrapRecoveryCopyResponse,
   AccessChanged,
-  ConfirmationTerms,
   MachineId,
-  ConfirmedStart,
-  FailoverChoice,
-  Retired,
   KeyTrustAnswer,
   SessionEndAnswer,
   SessionSigned,
+  VersionsAdmitted,
   SessionWitnessed,
   MirrorAdded,
   MirrorRemoved,
@@ -56,7 +53,6 @@ import type {
   RuntimeChange,
   RuntimeView,
   Signed,
-  Timestamp,
   TrashEmptied,
   TrashList,
   TrashRestoredInto,
@@ -67,7 +63,7 @@ import type {
   VolumeSwitchRequest,
   WatchOptions,
 } from "@ployz/sdk";
-import { connect as connectSdk, machineUpgradeAttemptId, observeCopies, observePreviewHomes, observeSigners, pinImages, ployzVersion, RuntimeRows, SealedNames, setVolumeCopyRefusal } from "@ployz/sdk";
+import { connect as connectSdk, machineUpgradeAttemptId, observeCopies, observePreviewHomes, observeSigners, pinImages, ployzVersion, RuntimeRows, SealedNames } from "@ployz/sdk";
 import { Context, Data, Effect, Fiber, Layer, Option, Redacted, Schema, type Scope } from "effect";
 import type { JsonValue } from "#/db/tables";
 import { describeFailureCause } from "#/lib/error-message";
@@ -81,7 +77,7 @@ import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-e
 /** The release this SDK speaks; it needs no Machine. */
 export { ployzVersion };
 
-export { machineUpgradeAttemptId, observePreviewHomes, observeSigners, SealedNames, setVolumeCopyRefusal };
+export { machineUpgradeAttemptId, observePreviewHomes, observeSigners, SealedNames };
 
 /** The error an SDK call rejects with when a Machine or the Store refuses it. */
 export { RpcError } from "@ployz/sdk";
@@ -122,6 +118,7 @@ export interface PloyzSession {
   readonly inspect: () => Effect.Effect<MachineDetails, PloyzSdkError>;
   readonly inspectMachine: (machine: string) => Effect.Effect<MachineDetails, PloyzSdkError>;
   readonly machineSupports: (machine: MachineTarget, capability: string) => Effect.Effect<boolean, PloyzSdkError>;
+  readonly entryMachine: () => MachineId | null;
   /** What the connect confirmed about the entry's Cluster: null when it expected none. */
   readonly cluster: () => SessionCluster;
   /** Resolves to the secret `ployz1:` Management Capability for `label`. */
@@ -168,14 +165,10 @@ export interface PloyzSession {
   readonly volumePlaces: (volumes: readonly PlacesQuery[]) => Effect.Effect<Places[], PloyzSdkError>;
   readonly addMirror: (volume: PlacesQuery, to: MachineTarget) => Effect.Effect<MirrorAdded, PloyzSdkError>;
   readonly removeMirror: (volume: PlacesQuery, server: MachineTarget, approval: Signed) => Effect.Effect<MirrorRemoved, PloyzSdkError>;
-  readonly failoverChoices: (volume: PlacesQuery) => Effect.Effect<FailoverChoice[], PloyzSdkError>;
-  readonly startAnywayTerms: (server: MachineId, volumes: string[]) => Effect.Effect<ConfirmationTerms, PloyzSdkError>;
-  readonly confirmStart: (step: Signed) => Effect.Effect<ConfirmedStart, PloyzSdkError>;
-  readonly retire: (step: Signed) => Effect.Effect<Retired, PloyzSdkError>;
   readonly trustKey: (step: Signed) => Effect.Effect<KeyTrustAnswer[], PloyzSdkError>;
   readonly removeKey: (step: Signed, machine: MachineId) => Effect.Effect<KeyTrustAnswer, PloyzSdkError>;
   readonly endSession: (end: Signed) => Effect.Effect<SessionEndAnswer[], PloyzSdkError>;
-  readonly admittedAt: (versions: readonly Signed[]) => Effect.Effect<(Timestamp | null)[], PloyzSdkError>;
+  readonly admitted: (versions: readonly Signed[]) => Effect.Effect<VersionsAdmitted, PloyzSdkError>;
   readonly witnessSession: (signed: SessionSigned) => Effect.Effect<SessionWitnessed, PloyzSdkError>;
   readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
   readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;
@@ -192,7 +185,7 @@ export interface PloyzSession {
   readonly emptyTrash: (machine: MachineTarget, approval: Signed) => Effect.Effect<TrashEmptied, PloyzSdkError>;
   /** Remove Docker Volumes on target Machines (moves plugin-managed roots into Trash when not in use). */
   readonly removeVolumes: (request: RemoveVolumesRequest) => Effect.Effect<VolumeRemoval[], PloyzSdkError>;
-  /** Bring every Machine of the Cluster to hold its Sealing Key, generating one only on `generator`. */
+  /** Carry the Cluster’s existing Sealing Key to Members that lack it. */
   readonly backfillSealingKey: (request: BackfillSealingKeyRequest) => Effect.Effect<BackfillSealingKeyReport, PloyzSdkError>;
   readonly wrapRecoveryCopy: (
     machine: MachineTarget,
@@ -437,6 +430,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     inspect: () => sdkPromise("inspect", () => client.inspect()),
     inspectMachine: (machine) => sdkPromise("inspect machine", () => client.inspectMachine(machine)),
     machineSupports: (machine, capability) => sdkPromise("describe machine", () => client.machineSupports(machine, capability)),
+    entryMachine: () => client.entryMachine(),
     cluster: () => client.cluster(),
     setManagementClient: (label) => sdkPromise("set Management Client", () => client.setManagementClient(label)),
     clearManagementClient: (label) => sdkPromise("clear Management Client", () => client.clearManagementClient(label)),
@@ -480,14 +474,10 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     volumePlaces: (volumes) => sdkPromise("volume places", () => client.volumePlaces(volumes)),
     addMirror: (volume, to) => sdkPromise("add mirror", () => client.addMirror(volume, to)),
     removeMirror: (volume, server, approval) => sdkPromise("remove mirror", () => client.removeMirror(volume, server, approval)),
-    failoverChoices: (volume) => sdkPromise("failover choices", () => client.failoverChoices(volume)),
-    startAnywayTerms: (server, volumes) => sdkPromise("start anyway terms", () => client.startAnywayTerms({ server, volumes })),
-    confirmStart: (step) => sdkPromise("confirm start", () => client.confirmStart(step)),
-    retire: (step) => sdkPromise("retire", () => client.retire(step)),
     trustKey: (step) => sdkPromise("trust key", () => client.trustKey(step)),
     removeKey: (step, machine) => sdkPromise("remove key", () => client.removeKey(step, machine)),
     endSession: (end) => sdkPromise("end session", () => client.endSession(end)),
-    admittedAt: (versions) => sdkPromise("read admitted versions", () => client.admittedAt([...versions])),
+    admitted: (versions) => sdkPromise("read admitted versions", () => client.admitted([...versions])),
     witnessSession: (signed) => sdkPromise("witness session", () => client.witnessSession(signed)),
     snapshotVolume: (machine, name, request) =>
       sdkPromise("snapshot volume", () => client.snapshotVolume(machine, { name, ask: { kind: "manual", request } })),

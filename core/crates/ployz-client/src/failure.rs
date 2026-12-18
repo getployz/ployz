@@ -889,12 +889,12 @@ mod tests {
 
     #[test]
     fn a_daemon_that_answered_with_an_error_is_not_blamed_for_the_call() {
-        let sent = RpcError::internal("Corrosion HTTP request failed")
+        let sent = RpcError::internal("Docker API request failed")
             .with_causes(vec!["Connection refused (os error 111)".into()]);
         let failure = Failure::from(ConnectError::Rpc(crate::connect::TransportError::from(
             ployz_core::caused_status(tonic::Code::Internal, &sent),
         )));
-        assert_eq!(failure.to_string(), "Corrosion HTTP request failed");
+        assert_eq!(failure.to_string(), "Docker API request failed");
         assert_eq!(failure.causes(), ["Connection refused (os error 111)"]);
         assert_eq!(failure.report().code, RpcErrorCode::Internal);
         assert!(failure.daemon_answered());
@@ -906,7 +906,7 @@ mod tests {
         );
         assert!(
             error_chain::row(&wrapped)
-                .ends_with("Corrosion HTTP request failed: Connection refused (os error 111)"),
+                .ends_with("Docker API request failed: Connection refused (os error 111)"),
             "{}",
             error_chain::row(&wrapped)
         );

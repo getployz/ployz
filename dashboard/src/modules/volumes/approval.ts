@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import type { Signed } from "@ployz/sdk";
+import type { MachineId, Signed, VolumeBirth } from "@ployz/sdk";
 import { toErrorMessage } from "#/lib/error-message";
 import { refusal } from "#/lib/refusal";
 import { type Approval, approve, type SessionOwner, type Signer, type Signers } from "#/modules/passkeys/browser-session";
@@ -8,11 +8,19 @@ import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { markUntrusted, type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
 import { freshOperationId } from "#/modules/volumes/operation-id";
+import { restoreLandsOn } from "#/modules/volumes/volumes";
 
 const APPROVAL_WINDOW_MS = 10 * 60_000;
 const UNREAD = "Couldn't read your cluster. Try again.";
 
 export class VolumeNotApproved extends Error {}
+
+/** Refuses, before anything is signed, a restore whose staged birth doesn't begin on exactly `machine`. */
+export function checkRestoreBirth(birth: VolumeBirth, machine: MachineId) {
+  if (!restoreLandsOn(birth, machine)) {
+    throw new VolumeNotApproved("This restore wasn't staged to land on that server. Discard the restored volume, then restore again.");
+  }
+}
 
 export async function approvalTerms(queryClient: QueryClient, organizationSlug: string) {
   const fresh = await freshSealing(queryClient, organizationSlug, () => new VolumeNotApproved(UNREAD));

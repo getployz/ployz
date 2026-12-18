@@ -167,9 +167,18 @@ impl std::fmt::Debug for BucketCredentials {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BucketKeyCopy {
+    pub line: KeyCopyLine,
     pub public_key: crate::SealingPublicKey,
     pub backup: crate::SealingKeyBackup,
     pub generation: u64,
+}
+
+/// The release line that wrote a bucket's copy of the Sealing Key. A copy from Ployz 0.4 or earlier has no
+/// `line`, so 0.5 and later never seed a recovery from it, and 0.4 and earlier refuse a copy that has one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum KeyCopyLine {
+    #[serde(rename = "v1")]
+    V1,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -557,7 +566,7 @@ mod keys {
             let chunk = keys().seal_chunk_with(at(0), [5; NONCE_LEN], b"volume bytes");
             assert_eq!(
                 crate::hex::encode(&chunk),
-                "01050505050505050505050505050505050505050505050505de95ee099b20defd02b99dab1a49f83cacbbddc30115becd13b269f3"
+                "01050505050505050505050505050505050505050505050505959d00c72c64bced4badfc7e94342a85a11c605361722b047d995652"
             );
             assert_eq!(
                 keys().open_chunk(at(0), &chunk),
@@ -566,9 +575,37 @@ mod keys {
             let sealed = keys().seal(&manifest()).unwrap();
             assert_eq!(
                 String::from_utf8(sealed.clone()).unwrap(),
-                "b5c6b708663908cead8ebb77ca9cbfa14ea2fc45cc810d589bdef5883dc3eef3\n{\"volume\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"upload\":3,\"tier\":\"hourly\",\"snapped\":1765000000,\"attempt\":\"00000000-0000-0000-0000-000000000005\",\"guid\":11,\"base\":{\"upload\":2,\"manifest\":\"cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2\",\"guid\":10},\"record\":\"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"bound\":1073741824,\"chunks\":[64,17]}"
+                "47ffb6ec45c4fd41a19ee2f130017c0b493883f4e2471371b6ee8005525a7bc4\n{\"volume\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"upload\":3,\"tier\":\"hourly\",\"snapped\":1765000000,\"attempt\":\"00000000-0000-0000-0000-000000000005\",\"guid\":11,\"base\":{\"upload\":2,\"manifest\":\"cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2\",\"guid\":10},\"record\":\"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"bound\":1073741824,\"chunks\":[64,17]}"
             );
             assert_eq!(keys().open::<Manifest>(&origin(1), &sealed), Ok(manifest()));
+            let record = keys().seal_record(b"{}");
+            assert_eq!(
+                String::from_utf8(record.clone()).unwrap(),
+                "8ebf869abc5b58ab47667b3bb0dabf0a6d8f7ecec16376722728f670c45e70ad\n{}"
+            );
+            assert_eq!(keys().open_record(&record), Ok(&b"{}"[..]));
+        }
+
+        /// Ployz 0.4 and earlier sealed these with the same Sealing secret as `keys()`.
+        #[test]
+        fn nothing_ployz_0x_sealed_opens() {
+            let chunk = crate::hex::decode::<53>(
+                "01050505050505050505050505050505050505050505050505de95ee099b20defd02b99dab1a49f83cacbbddc30115becd13b269f3",
+            )
+            .unwrap();
+            assert_eq!(keys().open_chunk(at(0), &chunk), Err(OpenFailed::Forged));
+            let body = String::from_utf8(serde_json::to_vec(&manifest()).unwrap()).unwrap();
+            let manifest =
+                format!("b5c6b708663908cead8ebb77ca9cbfa14ea2fc45cc810d589bdef5883dc3eef3\n{body}");
+            assert_eq!(
+                keys().open::<Manifest>(&origin(1), manifest.as_bytes()),
+                Err(OpenFailed::Forged)
+            );
+            let record = "958082716e08eebb0575807ad8d7119b104d0dee69bdc489bd1201be574dc78e\n{}";
+            assert_eq!(
+                keys().open_record(record.as_bytes()),
+                Err(OpenFailed::Forged)
+            );
         }
     }
 }

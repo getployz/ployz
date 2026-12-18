@@ -57,12 +57,14 @@ your app didn't answer.
 4. **Check the server running it is up.** A replica on a server that's down or out of reach
    doesn't answer either. See [Troubleshooting servers](servers.md).
 
-When a server running one of your replicas powers off, a new connection to it gives up after half a
-second and the request goes to another replica. A request that had already reached it, or that
-went out on a connection the web server keeps open to it, waits about 14 seconds. Then a `GET`,
-like a page load, goes to another replica, and anything else, like a form post, gets
-`504 · NO_RESPONSE`. Your app may have handled it before the connection broke, so check whether
-it went through, like whether the order exists, before you send it again.
+With several replicas available, the web server opens a fresh connection to a replica for
+each request. If the connection doesn't open in 200 ms, it can try another replica. With
+one replica, the web server reuses connections and allows 500 ms to open a new one.
+
+If a server powers off after the web server sends a request, the connection can take about
+14 seconds to time out. The web server can retry a `GET`, like a page load. It won't resend
+a form post that may have reached your app. Check whether it went through, for example
+whether the order exists, before you send it again.
 
 The same 14-second limit applies to visitors. When a visitor's connection stops acknowledging
 data for about 13 seconds, say a phone on a bad network in the middle of a download, the web

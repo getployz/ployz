@@ -47,7 +47,6 @@ pub fn claims(joiner: &ployz_core::MachineRuntime) -> Vec<&'static str> {
     for capability in [
         ployz_core::FORGET_VERSIONS_CAPABILITY,
         ployz_core::JOIN_TRUST_CAPABILITY,
-        ployz_core::JOIN_PEERS_CAPABILITY,
     ] {
         if joiner.claim(capability) == ployz_core::Claim::Advertises {
             claimed.push(capability);
@@ -127,6 +126,7 @@ fn checked_registration(
     assignment: &EnrollmentAssignment,
     snapshot: &ployz_core::EnrollmentSnapshot,
 ) -> Result<RegisterRequest, RpcError> {
+    machine::check_cluster(&snapshot.machines)?;
     let mut saved = assignment.clone();
     saved.request.capabilities = Vec::new();
     saved.request.first_key = None;
@@ -217,6 +217,7 @@ mod tests {
                 name: name.clone(),
                 storage: ployz_core::StorageChoice::None,
                 public_key,
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: None,
                 advertised_endpoints: vec![ployz_core::AdvertisedEndpoint(
                     "192.0.2.2:51820".parse().unwrap(),
@@ -236,6 +237,7 @@ mod tests {
                 name,
                 subnet: "10.210.1.0/24".parse().unwrap(),
                 public_key,
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: None,
                 advertised_endpoints: vec![ployz_core::AdvertisedEndpoint(
                     "192.0.2.2:51820".parse().unwrap(),
@@ -261,7 +263,6 @@ mod tests {
         let snapshot = ployz_core::EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: Vec::new(),
-            target_versions: Default::default(),
             doors: None,
         };
         let request = assignment(Vec::new()).request;
@@ -285,7 +286,6 @@ mod tests {
         let empty = ployz_core::EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: Vec::new(),
-            target_versions: Default::default(),
             doors: None,
         };
         let request = assignment(Vec::new()).request;
@@ -321,6 +321,20 @@ mod tests {
 
         let resumed = super::checked_registration(&saved, &joined).unwrap();
         assert_eq!(resumed.assigned_subnet, Some(saved.machine.subnet));
+
+        let mut incompatible = joined.clone();
+        incompatible
+            .machines
+            .first_mut()
+            .unwrap()
+            .runtime
+            .daemon_version = "0.4.0".into();
+        assert_eq!(
+            super::checked_registration(&saved, &incompatible)
+                .unwrap_err()
+                .code,
+            ployz_core::RpcErrorCode::Unsupported
+        );
 
         let mut impostor = saved;
         impostor.request.public_key = WireGuardPublicKey([8; 32]);
@@ -371,11 +385,14 @@ mod tests {
         assert!(named.reply_lost(), "{named:?}");
         assert_eq!(
             named.details,
-            serde_json::json!({"machine_id": entry.to_string(), "reply_lost": true})
+            serde_json::json!({"machine_id": entry.to_string(), "reason": "interrupted_call", "reply_lost": true})
         );
         let unnamed = super::lost_reply(None, dropped());
         assert!(unnamed.reply_lost(), "{unnamed:?}");
-        assert_eq!(unnamed.details, serde_json::json!({"reply_lost": true}));
+        assert_eq!(
+            unnamed.details,
+            serde_json::json!({"reason": "interrupted_call", "reply_lost": true})
+        );
     }
 
     #[test]

@@ -360,13 +360,6 @@ pub fn emitted() -> bool {
     EMITTED.get()
 }
 
-/// The command that takes out a Server that never joined. By ID, since a rerun of its add
-/// can list a second Server under the same name.
-#[must_use]
-pub fn forget_unarrived(id: MachineId) -> String {
-    shell_words::join(["ployz", "server", "forget", id.as_str()])
-}
-
 /// Whether `error` is a Machine's answer that its router isn't serving, not a Machine
 /// that failed to answer.
 #[must_use]
@@ -461,19 +454,22 @@ impl Gaps {
                 .runtime
                 .docker_disk()
                 .is_some_and(|disk| disk.nearly_full);
-            // One that never joined goes by id: a rerun of its add can reuse the name.
-            let remedy = match (reported_full, observed.unarrived()) {
-                (true, _) => REPORTED_FULL_REMEDY.to_owned(),
-                (false, true) => format!("If it's gone: {}", forget_unarrived(id)),
-                (false, false) => format!(
+            let remedy = if reported_full {
+                REPORTED_FULL_REMEDY.to_owned()
+            } else {
+                let name = &observed.machine.name;
+                let selector = if machines
+                    .iter()
+                    .any(|other| other.machine.name == *name && other.machine.id != id)
+                {
+                    id.as_str()
+                } else {
+                    name.as_str()
+                };
+                format!(
                     "If it's gone: {}",
-                    shell_words::join([
-                        "ployz",
-                        "server",
-                        "forget",
-                        observed.machine.name.as_str()
-                    ])
-                ),
+                    shell_words::join(["ployz", "server", "forget", selector])
+                )
             };
             self.down_remedies.insert(id, remedy);
         }
@@ -884,6 +880,7 @@ mod tests {
             name: MachineName::parse(name).unwrap(),
             subnet: "10.210.1.0/24".parse().unwrap(),
             public_key: ployz_core::WireGuardPublicKey([0; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: Vec::new(),
             runtime: Default::default(),
@@ -1099,26 +1096,12 @@ mod tests {
         );
     }
 
-    /// A Server the entry's membership reads Down is said to be down, with the forget that
-    /// clears it, and JSON says why it was left out; one that never joined is forgotten by
-    /// id, and one that is only silent keeps "did not answer".
     #[test]
     fn a_down_server_reads_down_with_its_forget() {
-        let observed = |hex: char, membership| {
-            let mut machine = test_machine(hex, &format!("q{hex}"));
-            machine.runtime.daemon_version = "0.4.0".into();
-            ployz_core::MachineObservation::new(machine, membership)
-        };
-        let down = observed('3', MembershipObservation::Down);
-        let silent = observed('4', MembershipObservation::Up);
-        let mut joining = observed('5', MembershipObservation::Down);
-        joining.machine.runtime.daemon_version = String::new();
-        let omitted = vec![down.machine.id, silent.machine.id, joining.machine.id];
-        let gaps = Gaps::from_parts(Vec::new(), omitted).observed(&[
-            down.clone(),
-            silent.clone(),
-            joining.clone(),
-        ]);
+        let down = MachineObservation::new(test_machine('3', "q3"), MembershipObservation::Down);
+        let silent = MachineObservation::new(test_machine('4', "q4"), MembershipObservation::Up);
+        let omitted = vec![down.machine.id, silent.machine.id];
+        let gaps = Gaps::from_parts(Vec::new(), omitted).observed(&[down.clone(), silent.clone()]);
 
         assert_eq!(
             gaps.silence(&down.machine.id, ROWS_MISSING),
@@ -1138,18 +1121,10 @@ mod tests {
             "a read that counts a down Server as failed, as metrics does, says it's down too"
         );
         assert_eq!(
-            gaps.silence(&joining.machine.id, ROWS_MISSING),
-            format!(
-                "q5 is down. If it's gone: ployz server forget {}",
-                joining.machine.id
-            )
-        );
-        assert_eq!(
             serde_json::to_value(&gaps).unwrap().get("omitted"),
             Some(&serde_json::json!([
                 { "machine_id": down.machine.id, "reason": "down" },
                 { "machine_id": silent.machine.id, "reason": "unanswered" },
-                { "machine_id": joining.machine.id, "reason": "down" },
             ]))
         );
     }

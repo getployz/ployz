@@ -1004,7 +1004,6 @@ impl<'a> WithApproved<'a> {
                 | ployz_core::DeployWarning::SnapshotMissed { .. }
                 | ployz_core::DeployWarning::Moved { .. }
                 | ployz_core::DeployWarning::WentBack { .. }
-                | ployz_core::DeployWarning::OldCopy { .. }
                 | ployz_core::DeployWarning::Unrecognized => None,
             })
             .collect();
@@ -3166,6 +3165,7 @@ mod tests {
             name: ployz_core::MachineName::parse(format!("s{seed}")).unwrap(),
             subnet: format!("10.210.{seed}.0/24").parse().unwrap(),
             public_key: ployz_core::WireGuardPublicKey([seed; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: Vec::new(),
             runtime: Default::default(),

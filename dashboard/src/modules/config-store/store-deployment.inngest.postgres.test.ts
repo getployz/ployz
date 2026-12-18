@@ -5,7 +5,6 @@ import { InngestTestEngine } from "@inngest/test";
 import type { ConfigCommand, ConfigTrusted, Outcome } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import { Inngest } from "inngest";
-import { eq } from "drizzle-orm";
 import { Header } from "tar";
 import { expect, vi } from "vitest";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
@@ -17,7 +16,6 @@ import { member } from "#/modules/organization/tables";
 import { type DeploymentTrigger, configDeploymentAdmitted } from "#/modules/config-store/config-store.events";
 import { mailSendRequested } from "#/modules/mail/mail.events";
 import { notificationPreference } from "#/modules/notifications/tables";
-import { volumePlacement } from "#/modules/volume-placement/tables";
 import { Database } from "#/server/database.server";
 import { makeInngestEffectRunner } from "#/modules/inngest/run.server";
 import { invokeOnFailure } from "#/test/inngest-failure";
@@ -68,15 +66,6 @@ it.live(
       const worker = createRunStoreDeployment(inngest, runner);
       const run = (deploymentId: string) =>
         Effect.promise(() => new InngestTestEngine({ function: stableRunId(worker, `run-${deploymentId}`), events: [admitted(deploymentId)] }).execute());
-      const claim = (deploymentId: string) => Effect.gen(function* () {
-        const { drizzle } = yield* Database;
-        yield* drizzle.insert(volumePlacement).values({ volumeId: `vol-${deploymentId}`, organizationId: ORGANIZATION, environmentId: ENVIRONMENT, deploymentId });
-      }).pipe(Effect.provide(services));
-      const claimOn = (deploymentId: string) => Effect.gen(function* () {
-        const { drizzle } = yield* Database;
-        const [row] = yield* drizzle.select().from(volumePlacement).where(eq(volumePlacement.volumeId, `vol-${deploymentId}`));
-        return row?.deploymentId;
-      }).pipe(Effect.provide(services));
 
       // No Server is enrolled, so its runner records that nothing ran.
       const first = yield* run(DEPLOYED);
@@ -98,23 +87,18 @@ it.live(
       expect(cancelled.result).toMatchObject({ nothingToRun: expect.any(String) });
 
       // A failed run that never claimed its Deployment leaves it to the runner that did.
-      yield* claim(DEPLOYED);
       const abandoned = yield* Effect.promise(() => invokeOnFailure(worker, "never-claimed", admitted(DEPLOYED)));
       expect(abandoned).toMatchObject({ nothingToRun: expect.any(String) });
-      // A Deployment that ended leaves its Volumes staged for the next one.
-      expect(yield* claimOn(DEPLOYED)).toBeNull();
 
       // A run cancelled in Inngest after it claimed its Deployment records that it stopped: it never reads running.
       yield* write({ command: "admit", admit: "deploy", id: LOST, environment: here, services: [], version: null, accept_volume_loss: [] });
       yield* recordStoreDeploymentRun("cancelled-run", admitted(LOST).data).pipe(Effect.provide(services));
       yield* Effect.promise(() => store.runDeployment(ORGANIZATION, LOST, "cloud-cancelled-run", [], { failure: "stopped" }));
-      yield* claim(LOST);
       const stop = (runId: string) => Effect.promise(async () => (await new InngestTestEngine({
         function: createCancelStoreDeployment(inngest, runner),
         events: [{ name: "inngest/function.cancelled", data: { function_id: "run-store-deployment", run_id: runId } }],
       }).execute()).result);
       expect(yield* stop("cancelled-run")).toMatchObject({ abandoned: { id: LOST } });
-      expect(yield* claimOn(LOST)).toBeNull();
       // Recorded runs are forgotten once stopped, and other functions' runs were never recorded.
       expect(yield* stop("cancelled-run")).toEqual({ skipped: true });
 
@@ -124,12 +108,10 @@ it.live(
       expect(yield* stop("early-run")).toMatchObject({ failed: UNCLAIMED });
       expect(yield* Effect.promise(() => store.read(ORGANIZATION, { query: "deployment", id: UNCLAIMED }))).toMatchObject({ status: "failed" });
 
-      // A run that gave up moving its Volumes fails the Deployment and returns them to staged.
+      // A run that stopped before it claimed its Deployment fails it.
       yield* write({ command: "admit", admit: "deploy", id: UNSTORED, environment: here, services: [], version: null, accept_volume_loss: [] });
-      yield* claim(UNSTORED);
       expect(yield* failStoreDeploymentUnrun(ORGANIZATION, ENVIRONMENT, UNSTORED, "storage-run", "data: web-2 did not answer").pipe(Effect.provide(services)))
         .toMatchObject({ failed: UNSTORED });
-      expect(yield* claimOn(UNSTORED)).toBeNull();
 
       // An admission whose hand-off was lost is handed over again once it has waited a minute, unless a worker run
       // holds its Environment's queue.
@@ -309,7 +291,6 @@ it.live(
         function: worker, events: [admitted(QUEUED, trigger)],
         steps: [
           { id: "run-deployment", handler: () => ({ ran: { id: QUEUED, number: 4, status, remove: false, outcome } }) },
-          { id: "delete-orphan-mirrors", handler: () => null },
         ],
       }).execute());
       // A cancelled Deploy still lists web waiting, but the rest of it didn't go through.

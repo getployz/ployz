@@ -332,16 +332,16 @@ fn an_ensure_request_carrying_more_than_thirty_two_versions_does_not_parse() {
 /// A Volume born in another Environment is that Environment's data, so a version signed
 /// here never opens it, whatever the signature covers.
 #[test]
-fn a_version_naming_a_volume_born_in_another_environment_is_refused() {
+fn a_version_binds_the_volume_environment_and_first_server() {
     let device = signer(1);
-    let born_in = |namespace: &str| -> RequestedServiceSpec {
+    let born_in = |namespace: &str, first_on: &str| -> RequestedServiceSpec {
         serde_json::from_value(json!({
             "name": "web",
             "mode": {"mode": "replicated", "replicas": 1},
             "container": {"image": IMAGE, "pull_policy": "missing"},
             "volumes": [{"reference": "data", "source": {"kind": "provisioned", "name": "data",
                 "maximum_bytes": 1_073_741_824_u64,
-                "birth": {"namespace": namespace, "name": "data", "made_at": 1_762_178_640_000_u64,
+                "birth": {"namespace": namespace, "first_on": first_on, "name": "data", "made_at": 1_762_178_640_000_u64,
                     "nonce": "00112233445566778899aabbccddeeff"}}}],
             "mounts": [{"volume": "data", "target": "/data"}],
         }))
@@ -354,7 +354,7 @@ fn a_version_naming_a_volume_born_in_another_environment_is_refused() {
     };
     let trusted = trusting(&[&device]);
 
-    let here = born_in("app");
+    let here = born_in("app", &"1".repeat(32));
     assert!(
         check(
             &[signed(&device, &body(&device, &here))],
@@ -363,7 +363,52 @@ fn a_version_naming_a_volume_born_in_another_environment_is_refused() {
         )
         .is_ok()
     );
-    let elsewhere = born_in("other");
+    let retargeted = born_in("app", &"2".repeat(32));
+    let origin = |spec: &RequestedServiceSpec| {
+        let volume = spec
+            .volume_graph()
+            .mounted_provisioned_volumes()
+            .next()
+            .unwrap();
+        crate::VolumeOrigin::of(volume.source.birth().unwrap()).unwrap()
+    };
+    assert_ne!(origin(&here), origin(&retargeted));
+    assert_eq!(
+        check(
+            &[signed(&device, &body(&device, &here))],
+            &trusted,
+            &scoped(&retargeted)
+        ),
+        Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::Payload
+        }),
+    );
+    let ci = signer(2);
+    let root = body(&device, &here);
+    // Give CI both origins so only the signed parent limits its edit.
+    let volumes = [&here, &retargeted].map(|spec| crate::authority::GrantVolume {
+        name: crate::DockerVolumeName::parse("app_data").unwrap(),
+        origin: origin(spec),
+    });
+    let trusted_ci = trusting_ci_with_volumes(&device, &ci, volumes.into());
+    let ci_update = |mut spec: RequestedServiceSpec| {
+        spec.container.image = IMAGE.replace("0001", "0002");
+        let mut edit = child(&ci, &spec, &root, 300_000);
+        edit.from = Some(Start::of(&here));
+        check(
+            &[signed(&ci, &edit), signed(&device, &root)],
+            &trusted_ci,
+            &scoped(&spec),
+        )
+    };
+    ci_update(here.clone()).unwrap();
+    assert_eq!(
+        ci_update(retargeted),
+        Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::Edit
+        })
+    );
+    let elsewhere = born_in("other", &"1".repeat(32));
     assert_eq!(
         check(
             &[signed(&device, &body(&device, &elsewhere))],
@@ -386,6 +431,14 @@ fn approvers(admitted: &crate::authority::VersionAdmitted) -> Vec<Approver> {
 
 /// A Machine trusting `person` as a Device and `ci` as a CI key in app.
 fn trusting_ci(person: &Signer, ci: &Signer) -> TrustedKeys {
+    trusting_ci_with_volumes(person, ci, Vec::new())
+}
+
+fn trusting_ci_with_volumes(
+    person: &Signer,
+    ci: &Signer,
+    volumes: Vec<crate::authority::GrantVolume>,
+) -> TrustedKeys {
     TrustedKeys::new(
         [DeviceKey::from(person.public())],
         [],
@@ -401,7 +454,7 @@ fn trusting_ci(person: &Signer, ci: &Signer) -> TrustedKeys {
                         service: None,
                     }]),
                 },
-                volumes: Vec::new(),
+                volumes,
                 issued_at: Timestamp::from_millis(1).unwrap(),
                 name: None,
             },

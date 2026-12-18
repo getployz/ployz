@@ -55,9 +55,10 @@ pub(in crate::handlers) fn add(
         let entry_answers = entry.answers_for_itself(&entry_id);
         require_a_pin(own_device.is_some() || entry_answers, &shown)?;
         if !no_install {
+            let cluster = crate::enrollment::observe_enrollment(&mut entry).await?;
+            machine::check_cluster(&cluster.machines)?;
             super::provision::provision(root, &storage).await?;
         }
-        let snapshot = crate::enrollment::observe_enrollment(&mut entry).await?;
         let mut target_client = if no_install {
             helpers::connect_direct(matches, &connection).await?
         } else {
@@ -66,6 +67,8 @@ pub(in crate::handlers) fn add(
         let (details, mut token) =
             machine::inspect_token(&mut target_client, token_request.clone()).await?;
         require_another_entry(entry_id, token.id, &shown)?;
+        let snapshot = crate::enrollment::observe_enrollment(&mut entry).await?;
+        machine::check_cluster(&snapshot.machines)?;
         // Before the reset, so a taken name leaves the Server as it was.
         let name = machine::machine_name(requested_name, &token);
         require_free_name(&snapshot, token.id, &name, &shown)?;
@@ -75,8 +78,12 @@ pub(in crate::handlers) fn add(
         let joining = (details.phase == LocalMachinePhase::Joining)
             .then_some(details.machine.as_ref())
             .flatten()
-            .filter(|machine| machine.id == token.id && machine.public_key == token.public_key);
-        let listed = listed(&snapshot, token.id, token.public_key);
+            .filter(|machine| {
+                machine.id == token.id
+                    && machine.public_key == token.public_key
+                    && machine.waypost_key == token.waypost_key
+            });
+        let listed = listed(&snapshot, token.id, token.public_key, token.waypost_key);
         if details.phase != LocalMachinePhase::Uninitialized
             && joining.is_none()
             && listed.is_none()
@@ -108,6 +115,7 @@ pub(in crate::handlers) fn add(
                 name,
                 storage: storage.choice(),
                 public_key: token.public_key,
+                waypost_key: token.waypost_key,
                 public_ip: token.public_ip,
                 advertised_endpoints: token.advertised_endpoints,
                 runtime: token.runtime,
@@ -135,7 +143,11 @@ pub(in crate::handlers) fn add(
                 }) =>
             {
                 let refused_after_draft = tokio::time::Instant::now();
-                let code = ployz_core::authority::join::code(assigned.id, assigned.public_key);
+                let code = ployz_core::authority::join::code(
+                    assigned.id,
+                    assigned.public_key,
+                    assigned.waypost_key,
+                );
                 let expected = ployz_core::RegisterRequest {
                     assigned_subnet: Some(assigned.subnet),
                     ..assignment.request.clone()
@@ -193,7 +205,7 @@ pub(in crate::handlers) fn add(
             confirmed.request.join_confirmation =
                 Some(join_confirmation.ok_or_else(machine::confirmation_missing)?);
             let answered = crate::enrollment::publish_enrollment(&mut entry, &confirmed).await?;
-            // The daemon restarts after it enrolls, so this dials the same connection again.
+            // A retry can straddle the joiner's restart into private replication.
             crate::enrollment::confirm_join(
                 async || helpers::connect_direct(matches, &connection).await,
                 confirmed
@@ -221,7 +233,8 @@ pub(in crate::handlers) fn add(
         ))?;
 
         let catch_up = runtime.block_on(async {
-            let mut entry = super::super::reconnect_client(matches, Some(&context_name)).await?;
+            let entry = super::super::reconnect_client(matches, Some(&context_name)).await?;
+            let mut entry = with_added_route(entry, &connection);
             Ok::<_, Error>(crate::enrollment::catch_up::follow_globals(&mut entry, &assigned).await)
         })?;
         catch_up.map_err(|error| {
@@ -237,6 +250,31 @@ pub(in crate::handlers) fn add(
         json!({ "server": crate::enrollment::output::server_json(&assigned) }),
         follow_up,
     )
+}
+
+/// `entry`, whose routes the person chose, also holding `added`: the connection this add
+/// reached the new Server over, naming its exact Machine ID. `--connect` leaves it out of
+/// the saved context, and catch-up calls the new Server over it, never through the entry.
+fn with_added_route(
+    entry: crate::connect::Client,
+    added: &crate::context::Connection,
+) -> crate::connect::Client {
+    let routes = entry.routes();
+    if routes
+        .connections()
+        .iter()
+        .any(|route| route.machine_id() == added.machine_id())
+    {
+        return entry;
+    }
+    let connections = routes
+        .connections()
+        .iter()
+        .cloned()
+        .chain([added.clone()])
+        .collect();
+    let routes = crate::cluster::Routes::chosen(connections, routes.single());
+    entry.with_routes(routes)
 }
 
 /// The Devices whose join approval the new Server accepts: this computer's own key, and the
@@ -319,11 +357,11 @@ fn listed(
     snapshot: &EnrollmentSnapshot,
     id: MachineId,
     public_key: WireGuardPublicKey,
+    waypost_key: ployz_core::WaypostPublicKey,
 ) -> Option<&Machine> {
-    snapshot
-        .machines
-        .iter()
-        .find(|machine| machine.id == id && machine.public_key == public_key)
+    snapshot.machines.iter().find(|machine| {
+        machine.id == id && machine.public_key == public_key && machine.waypost_key == waypost_key
+    })
 }
 
 #[cfg(test)]
@@ -385,7 +423,6 @@ mod tests {
         let mut joined = EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: vec![survivor.clone()],
-            target_versions: Default::default(),
             doors: None,
         };
         let returning = assigned_machine("machine-3", 'c');
@@ -400,6 +437,7 @@ mod tests {
                 name: returning.name.clone(),
                 storage: ployz_core::StorageChoice::None,
                 public_key: returning.public_key,
+                waypost_key: returning.waypost_key,
                 public_ip: None,
                 advertised_endpoints: vec![ployz_core::AdvertisedEndpoint(
                     "192.0.2.3:51820".parse().unwrap(),
@@ -414,7 +452,13 @@ mod tests {
         .unwrap();
         joined.machines.push(saved.machine);
         assert!(
-            listed(&joined, returning.id, returning.public_key).is_some(),
+            listed(
+                &joined,
+                returning.id,
+                returning.public_key,
+                returning.waypost_key
+            )
+            .is_some(),
             "a Server the Cluster lists resumes its join"
         );
 
@@ -423,7 +467,13 @@ mod tests {
             ..joined
         };
         assert!(
-            listed(&forgotten, returning.id, returning.public_key).is_none(),
+            listed(
+                &forgotten,
+                returning.id,
+                returning.public_key,
+                returning.waypost_key
+            )
+            .is_none(),
             "a forgotten Server is reset, whatever this computer once assigned it"
         );
     }
@@ -452,7 +502,6 @@ mod tests {
         let snapshot = EnrollmentSnapshot {
             network: "10.210.0.0/16".parse().unwrap(),
             machines: vec![live.clone(), joining.clone()],
-            target_versions: Default::default(),
             doors: None,
         };
         let refusal =
@@ -507,6 +556,7 @@ mod tests {
             name: MachineName::parse(name).unwrap(),
             subnet: "10.210.1.0/24".parse().unwrap(),
             public_key: WireGuardPublicKey([seed as u8; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([(seed as u8).wrapping_add(10); 32]),
             public_ip: None,
             advertised_endpoints: Vec::new(),
             runtime: Default::default(),

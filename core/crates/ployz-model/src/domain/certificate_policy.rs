@@ -11,9 +11,6 @@ use thiserror::Error;
 
 use crate::ValueError;
 
-/// Cluster table key for the Certificate Policy row.
-pub const CERTIFICATE_POLICY_CLUSTER_KEY: &str = "certificate_policy";
-
 /// Two thirds of a certificate's own lifetime. Used when the row omits the fraction.
 pub const DEFAULT_RENEW_AT_LIFETIME_FRACTION: f64 = 2.0 / 3.0;
 
@@ -289,15 +286,10 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        CERTIFICATE_POLICY_CLUSTER_KEY, CertificateKeyType, CertificatePolicy,
-        DEFAULT_BACKOFF_BASE, DEFAULT_BACKOFF_CAP, DEFAULT_PROBE_TIMEOUT,
-        DEFAULT_RENEW_AT_LIFETIME_FRACTION, ExternalAccountBinding, resolve_certificate_policy,
+        CertificateKeyType, CertificatePolicy, DEFAULT_BACKOFF_BASE, DEFAULT_BACKOFF_CAP,
+        DEFAULT_PROBE_TIMEOUT, DEFAULT_RENEW_AT_LIFETIME_FRACTION, ExternalAccountBinding,
+        resolve_certificate_policy,
     };
-
-    #[test]
-    fn cluster_key_is_stable() {
-        assert_eq!(CERTIFICATE_POLICY_CLUSTER_KEY, "certificate_policy");
-    }
 
     #[test]
     fn absent_policy_is_the_built_in_defaults() {

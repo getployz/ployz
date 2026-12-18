@@ -54,10 +54,9 @@ replied. It can:
   once, and its region and pool (**server set**). It can turn web traffic off but not on; that takes
   `ployz server set web-1 --accepts-ingress=true` in your terminal. A region that moves services
   off the server shows which first, and changes only once you accept.
-- Mirror a volume to another server, refresh that mirror, move a volume, release it, remove a
-  mirror, or restore a volume from a server's copy (**volume mirror**, **volume move**,
-  **volume release**, **volume mirror remove**, **volume restore**). To refresh a mirror, ask for a
-  **volume mirror** to the same server again.
+- Mirror a volume to another server (**volume mirror**), or roll a volume back to one of its
+  snapshots (**volume restore**). To refresh a mirror at once, ask for a **volume mirror** to the
+  same server again.
 - Move a service together with its volume. The server it moves to needs a mirror of the volume
   first. The agent stages the move, and its next deploy runs it; that deploy waits for you like any
   other that needs your approval.

@@ -1,6 +1,18 @@
 ---
 name: verify-bridge-notes
 description: Model-check the ployz bridge's two member notes across daemon starts, bridge-stopped-members.json (Stopped) and bridge-member-addresses.json (Pins), through readdress, pin pass and Stopped::start, against crashes, Docker refusing start/listing/connect/disconnect, restart policy, failed note writes and operator start/stop/hold/remove, via core/crates/ployz-verify/src/bridge_notes.rs. Use when a change touches core/crates/ployzd-core/src/network/linux/bridge.rs (ensure_docker_network, ensure_docker_network_shape, readdress_docker_network, replace_docker_network, pin_members, detach, stop, settle, rejoin, rejoin_with, bridge_members, needs_pin, addresses, restart_policy), core/crates/ployzd-core/src/network/linux/bridge/stopped.rs (Stopped::load, note, start, gone), core/crates/ployz-decide/src/bridge.rs (settle, Settle, needs_pin, gone, between_restarts), core/crates/ployzd-core/src/docker/create.rs (docker_restart), core/crates/ployzd-core/src/network/linux/bridge/pins.rs (Pins::load, restore, record, finish), or ContainerStep::Start, Stop, Hold and Lifecycle::stop.
+covers:
+  - core/crates/ployz-decide/src/bridge.rs
+  - core/crates/ployzd-api/src/daemon.rs
+  - core/crates/ployzd-core/src/docker/create.rs
+  - core/crates/ployzd-core/src/docker/lifecycle.rs
+  - core/crates/ployzd-core/src/machine/local_machine.rs
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs
+  - core/crates/ployzd-core/src/network/linux/bridge.rs
+  - core/crates/ployzd-core/src/network/linux/bridge/address.rs
+  - core/crates/ployzd-core/src/network/linux/bridge/pins.rs
+  - core/crates/ployzd-core/src/network/linux/bridge/stopped.rs
+sync: 48582970f957293b4e37d63c7620a5d620b4a24b
 ---
 
 # Verify the bridge member notes
@@ -398,7 +410,7 @@ When a change alters what a daemon start writes to either note, when it stops, d
 3. If the change ships the fix (E-125), model it as the code writes it and make it the default. Then turn the finding tests into a `Broken` flag that restores the old code, keep the tests, since their printed paths are the record of what the fix keeps out, and turn `fix_with_drop_breaks_only_route_3_and_gives_up_the_named_rows` (or the policy E-125 picks) into the holds test.
 4. If the change adds a branch, add a `COVERAGE` row whose predicate requires what its name says.
 5. Every `State` field is read: `bridge`, `docker`, `stopped`, `why` (by the rows and the route 3 filter), `retries` (by Retry), `pins`, `process`, `pass`, `starts`, `used`, `operator_stopped` (by `STARTS_ONLY_OWED`) and `took` (by the properties and rows). A field that is only written still splits states, so remove one that nothing reads.
-6. Move the sync commit below forward only after you confirmed each covered function still reads as the model says.
+6. Move the header's `sync:` forward only after you confirmed each covered function still reads as the model says.
 
 ## Coverage
 
@@ -415,4 +427,4 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployzd-api/src/daemon.rs`: `NetworkPlane::start`'s place before the Machine API and the boot pass.
 - `core/crates/ployzd-core/src/machine/local_machine.rs`: `restore_held_at_boot`.
 
-Sync commit: `48582970f957293b4e37d63c7620a5d620b4a24b`, the `main` this model was checked against, and every line cited above is at it. Code in the list above that changed after it has not been rechecked.
+The header's `sync:` commit is the `main` this model was checked against, and every line cited above is at it. Code in the list above that changed after it has not been rechecked.

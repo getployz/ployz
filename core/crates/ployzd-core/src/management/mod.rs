@@ -18,7 +18,7 @@ use hyper_util::{
     service::TowerToHyperService,
 };
 use iroh::{
-    Endpoint, PublicKey, RelayMode, RelayUrl, SecretKey, Signature,
+    Endpoint, RelayMode, RelayUrl, SecretKey,
     endpoint::{
         BindError, Connection, IdleTimeout, Incoming, QuicTransportConfig, RecvStream, SendStream,
         VarInt, presets,
@@ -26,8 +26,8 @@ use iroh::{
     tls::CaTlsConfig,
 };
 use ployz_core::{
-    BUILD_GRANT_ALPN, ClientKey, DEFAULT_RELAY_URL, MANAGEMENT_ALPN, MANAGEMENT_PORT,
-    ManagementProof, TUNNEL_ALPN, separation,
+    BUILD_GRANT_ALPN, ClientKey, DEFAULT_RELAY_URL, MANAGEMENT_ALPN, MANAGEMENT_PORT, TUNNEL_ALPN,
+    separation,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
@@ -236,8 +236,8 @@ fn transport() -> QuicTransportConfig {
 
 /// Serve `api` over `endpoint` until `shutdown`, then drain every connection.
 ///
-/// A connection proves its Management Client key first; see [`ManagementProof`]. A
-/// connection without a valid proof is closed with [`CLIENT_REFUSED`]. Proven keys
+/// A connection must prove its Management Client key first. Without a valid proof,
+/// the Machine closes the connection with [`CLIENT_REFUSED`]. Proven keys
 /// other than a Management Client slot's accepted or pending key are closed with
 /// [`CLIENT_CLEARED`] when a Cleared tombstone holds them, otherwise [`CLIENT_REFUSED`].
 /// Authenticating with a pending key permits read-only identity negotiation. Its first
@@ -356,28 +356,10 @@ async fn serve_connection<S>(
 /// Returns the client key it proves with the stream, or `None` when the proof is missing,
 /// late, malformed, or signed for another connection.
 async fn authenticate(connection: &Connection) -> Option<(ClientKey, (SendStream, RecvStream))> {
-    let proven = async {
-        let (send, mut recv) = connection.accept_bi().await.ok()?;
-        let mut frame = [0; ManagementProof::LEN];
-        recv.read_exact(&mut frame).await.ok()?;
-        let proof = ManagementProof::from_bytes(&frame);
-        let mut exporter = [0; ManagementProof::EXPORTER_LEN];
-        connection
-            .export_keying_material(&mut exporter, separation::MANAGEMENT_PROOF, &[])
-            .ok()?;
-        PublicKey::from_bytes(proof.client.as_bytes())
-            .ok()?
-            .verify(
-                &ManagementProof::message(&exporter),
-                &Signature::from_bytes(&proof.signature),
-            )
-            .ok()?;
-        Some((proof.client, (send, recv)))
-    };
-    tokio::time::timeout(PROOF_TIMEOUT, proven)
-        .await
-        .ok()
-        .flatten()
+    let (key, send, recv) = waypost_readers::Protocol(separation::MANAGEMENT_PROOF)
+        .accept(connection, PROOF_TIMEOUT)
+        .await?;
+    Some((ClientKey::from_bytes(*key.as_bytes()), (send, recv)))
 }
 
 /// The close code refusing `remote`, or `None` when a slot admits it.
@@ -496,8 +478,6 @@ async fn revoked(mut records: watch::Receiver<Arc<LocalMachineRecord>>, remote: 
 struct ConnectionApi<S> {
     api: S,
     connection: Connection,
-    /// The Management Client key the connection proved with its [`ManagementProof`]. Each
-    /// management request carries it; the connection's own transport key is never trusted.
     client: ClientKey,
     drain: CancellationToken,
 }

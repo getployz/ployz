@@ -5,7 +5,7 @@
 //! ineligible or unknown. Starting, stopping and removing existing Containers stay
 //! available, and editing Machine Labels evicts nothing.
 
-use crate::machine::has_cluster_identity;
+use crate::machine::{LocalMachineRecord, has_cluster_identity};
 use ployz_core::ServerPhase;
 use ployz_core::authority::MismatchField;
 use std::sync::Arc;
@@ -23,7 +23,7 @@ use ployz_core::{
     LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
     PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest, QualifiedService,
     RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget, RpcError,
-    RunRotation, RunTarget, Start, StopOptions, VolumeGen, VolumeRemoved,
+    RunRotation, RunTarget, StopOptions, VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -33,7 +33,7 @@ use ployz_core::{
 use super::super::ingress::{admit_door, admit_router, admit_unreserved};
 use super::{
     AdmittedSpec, Error, LocalMachine, Scope, SwitchGuard,
-    turns::{ExclusiveTurn, Installed, ServiceTurn},
+    turns::{Installed, ServiceTurn},
 };
 use crate::docker::{
     ClusterServices, ContainerCreated, ContainerRequest, ContainerRuntime, Handoff, ImageIngest,
@@ -41,7 +41,6 @@ use crate::docker::{
 };
 use crate::docker_image::{Credential, ImagePull};
 use crate::host_facts::{STORAGE_OBSERVATION_TIMEOUT, local_storage};
-use crate::images::DoorSpecs;
 use ployz_decide::handoff::{self, RunEffect, StopBy};
 use ployz_decide::rotation::{RotationWant, in_rotation, in_rotation_refusal};
 use ployz_decide::volume_delete::{Designated, VolumeDelete, volume_delete};
@@ -149,19 +148,6 @@ impl SettledCreations {
     }
 }
 
-/// Why the cut's Container half left the root a writer.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum CutRefusal {
-    Busy,
-    /// A newer lane raised the floor above the cut's `gen`.
-    Stale(VolumeGen),
-    /// The named Container runs on the root beside the one the cut may stop.
-    Held(String),
-    /// The one Container the cut may stop no longer runs, and no cut at this `gen`
-    /// stopped it.
-    Stopped,
-}
-
 /// This Machine's own copies of the mounted names, in name order, up to the first it
 /// couldn't read.
 struct MountInspection<'a> {
@@ -173,18 +159,64 @@ struct HeldCopy {
     copy: Option<ployz_core::VolumeCopy>,
     /// This Machine forgot a copy, so the data lives elsewhere however late the view.
     forgot: bool,
+    birth: Option<ployz_core::VolumeBirth>,
 }
 
 impl LocalMachine {
+    pub(crate) fn inventory_record(&self) -> Result<Arc<LocalMachineRecord>, Error> {
+        let record = self.record();
+        let assignments = record.assignments();
+        if record.phase() != LocalMachinePhase::Participating
+            || !assignments.iter().any(|machine| machine.id == record.id())
+            || record.conflicts().next().is_some()
+            || (assignments.len() == 1
+                && record.ever_had_peers()
+                && record.removed_members().is_empty())
+        {
+            return Err(Error::Unavailable("no undisputed active membership"));
+        }
+        if assignments.len() > 1 {
+            let view = self
+                .machines
+                .as_ref()
+                .and_then(crate::owners::MachineView::current)
+                .ok_or(Error::Unavailable("peer profiles unavailable"))?;
+            if !view.incomplete_ids.is_empty()
+                || !view.conflicts.is_empty()
+                || assignments.iter().any(|member| {
+                    view.get(&member.id).is_none_or(|profile| {
+                        profile.id != member.id || !record.accepts_machine(profile)
+                    })
+                })
+            {
+                return Err(Error::Unavailable("incomplete peer profiles"));
+            }
+        }
+        Ok(record)
+    }
+
+    pub(crate) fn check_inventory_record(&self, before: &LocalMachineRecord) -> Result<(), Error> {
+        let now = self.inventory_record()?;
+        if now.assignments() != before.assignments()
+            || now.removed_members() != before.removed_members()
+        {
+            return Err(Error::Unavailable(
+                "membership changed during peer inspection",
+            ));
+        }
+        Ok(())
+    }
+
     /// Return fresh local storage evidence for container admission and Global reconciliation.
     pub(crate) async fn observe_storage(&self) -> Option<MachineStorageObservation> {
         local_storage(&self.zpool, STORAGE_OBSERVATION_TIMEOUT).await
     }
 
-    /// Recheck the complete local placement and secure all provisioned Volumes before applications start.
+    /// Check placement and reserve pool capacity. Only an admitted Create
+    /// can ask Docker to create a writable root.
     ///
     /// Holds the switch lock, as a Forget does, from before its claims through
-    /// provisioning, so no Forget lands between the read of the forgotten record and
+    /// reservation, so no Forget lands between the read of the forgotten record and
     /// the read of the copy.
     pub async fn prepare_volumes(
         &self,
@@ -245,14 +277,10 @@ impl LocalMachine {
                 .validate_provisioned_volumes(&machine.id, &specs)
                 .await?;
             let inspection = local.inspect_mounts(containers, &mounted).await;
-            local.admit_plain_mounts(&machine.id, inspection).await?;
+            local.admit_plain_mounts(&record, inspection, None).await?;
             let names: Vec<ployz_core::DockerVolumeName> = local
                 .plugin()
                 .call(crate::volume_copy::STORAGE_PREPARE_ROUTE, &requested)
-                .await?;
-            containers
-                .volumes()
-                .ensure_provisioned_volumes(&machine.id, &specs)
                 .await?;
             Ok(ployz_core::PreparedVolumes { names })
         })
@@ -287,20 +315,28 @@ impl LocalMachine {
         volume: &ployz_core::ServiceVolume,
     ) -> Result<HeldCopy, Error> {
         let forgot = containers.lifecycle().forgot_here(volume).await?;
+        Ok(HeldCopy {
+            copy: self.local_copy(name).await?,
+            forgot,
+            birth: volume.source.birth().cloned(),
+        })
+    }
+
+    pub(super) async fn local_copy(
+        &self,
+        name: &DockerVolumeName,
+    ) -> Result<Option<ployz_core::VolumeCopy>, Error> {
         let held: ployz_core::VolumeCopyView = self
             .plugin()
             .call(
                 crate::volume_copy::VOLUME_INSPECT_ROUTE,
                 &ployz_core::InspectVolumeCopyRequest {
                     name: name.clone(),
-                    prove: false,
+                    prove: true,
                 },
             )
             .await?;
-        Ok(HeldCopy {
-            copy: held.copy,
-            forgot,
-        })
+        crate::mesh_peer::proven_copy(held)
     }
 
     /// A plain Deploy mounts each name only on its writer: this Machine's writable root,
@@ -308,54 +344,142 @@ impl LocalMachine {
     /// once, after `inspection`, and a refusal answers before a mount left unread.
     async fn admit_plain_mounts(
         &self,
-        me: &ployz_core::MachineId,
+        record: &LocalMachineRecord,
         MountInspection { held, unread }: MountInspection<'_>,
+        creation: Option<(ployz_core::Admission, &[String])>,
     ) -> Result<(), Error> {
-        use ployz_core::{CopyRole, DockerVolumeStorageObservation, KnownCopy, SwitchError};
-        let names = held.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-        if names.is_empty() {
+        use ployz_core::{CopyRole, KnownCopy, SwitchError, VolumeCopy};
+        use ployz_decide::volume_admit::{FirstWriter, InitialRoot, first_writer};
+        if held.is_empty() {
             return unread.map_or(Ok(()), Err);
         }
-        let volumes = self.replicated()?.named_volumes(&names).await?.observations;
-        let viewed = self
-            .machines
-            .as_ref()
-            .and_then(crate::corrosion::MachineView::current);
-        let machine_name =
-            |id: &ployz_core::MachineId| match viewed.as_ref().and_then(|viewed| viewed.get(id)) {
-                Some(machine) => Some(machine.name.clone()),
-                None => ployz_core::MachineName::parse(id.as_str()).ok(),
-            };
-        for (name, HeldCopy { copy, forgot }) in held {
-            let elsewhere: Vec<KnownCopy> = volumes
+        self.check_inventory_record(record)?;
+        let machine_name = |id: &ployz_core::MachineId| {
+            record
+                .assignments()
                 .iter()
-                .filter(|volume| volume.id.machine_id != *me && volume.id.name == *name)
-                .filter_map(|volume| {
-                    let DockerVolumeStorageObservation::Provisioned { role, .. } = volume.storage
-                    else {
-                        return None;
-                    };
-                    Some(KnownCopy {
-                        machine: machine_name(&volume.id.machine_id)?,
-                        role: role.unwrap_or(CopyRole::Writer),
-                    })
+                .find(|machine| machine.id == *id)
+                .map(|machine| machine.name.clone())
+                .ok_or(Error::Unavailable("unknown Volume owner"))
+        };
+        for (name, held) in held {
+            let HeldCopy {
+                copy,
+                forgot,
+                birth,
+            } = held;
+            let expected = ployz_core::VolumeOrigin::expected(birth.as_ref(), name)
+                .map_err(|_| Error::Unavailable("invalid Volume birth"))?;
+            let adopting = matches!(
+                &copy,
+                Some(VolumeCopy::Root {
+                    origin: None,
+                    readonly: false,
+                    ..
                 })
-                .collect();
-            let admitted = if forgot && copy.is_none() {
+            ) && birth.as_ref().is_some_and(|birth| {
+                first_writer(
+                    FirstWriter::of(birth),
+                    record.id(),
+                    InitialRoot::Unstamped,
+                    forgot,
+                )
+            }) && creation
+                .is_none_or(|(admission, _)| admission == ployz_core::Admission::Signed);
+            if !adopting
+                && let Some(VolumeCopy::Root { origin, .. }) = &copy
+                && origin.unwrap_or_else(|| ployz_core::VolumeOrigin::legacy(name)) != expected
+            {
+                return Err(Error::Unavailable("local Volume holds a different origin"));
+            }
+            let mut elsewhere = Vec::new();
+            for (owner, other) in self.peer_copies(name).await? {
+                let role = match other {
+                    VolumeCopy::Root {
+                        readonly: false, ..
+                    } => CopyRole::Writer,
+                    VolumeCopy::Root { readonly: true, .. } => CopyRole::Switching,
+                    VolumeCopy::Slot {
+                        readonly: true,
+                        origin,
+                        ..
+                    } if origin.unwrap_or_else(|| ployz_core::VolumeOrigin::legacy(name))
+                        == expected =>
+                    {
+                        CopyRole::Slot
+                    }
+                    VolumeCopy::Slot { readonly: true, .. } => {
+                        return Err(Error::Unavailable("a remote slot holds a different origin"));
+                    }
+                    VolumeCopy::Slot {
+                        readonly: false, ..
+                    } => return Err(Error::Unavailable("a remote slot may still be writable")),
+                };
+                elsewhere.push(KnownCopy {
+                    machine: machine_name(&owner)?,
+                    role,
+                });
+            }
+            self.check_inventory_record(record)?;
+            if matches!(
+                copy,
+                Some(VolumeCopy::Root {
+                    readonly: false,
+                    ..
+                })
+            ) && elsewhere
+                .iter()
+                .any(|other| adopting || other.role != CopyRole::Slot)
+            {
+                return Err(Error::Unavailable(
+                    "another Server may still write this Volume",
+                ));
+            }
+            let admitted = if copy.is_none() && forgot {
                 Err(SwitchError::NoWriter)
             } else {
                 ployz_core::admit_plain_mount(copy.as_ref(), &elsewhere)
             };
             match admitted {
+                Ok(()) if copy.is_none() => {
+                    let Some(birth) = birth.filter(|birth| birth.adopts.is_none()) else {
+                        return Err(Error::Unavailable(
+                            "a new Volume needs an approved fresh birth",
+                        ));
+                    };
+                    if birth.restored {
+                        return Err(Error::Unavailable(
+                            "a restored Volume begins only from the copy its Restore lands",
+                        ));
+                    }
+                    let Some((admission, exclusive)) = creation else {
+                        continue;
+                    };
+                    if admission != ployz_core::Admission::Signed {
+                        return Err(Error::Unavailable(
+                            "an initial Volume requires signed creation",
+                        ));
+                    }
+                    if exclusive.iter().any(|mount| mount == name.as_str())
+                        && !first_writer(
+                            FirstWriter::of(&birth),
+                            record.id(),
+                            InitialRoot::Missing,
+                            forgot,
+                        )
+                    {
+                        return Err(Error::Unavailable(
+                            "this Server is not the Volume's first writer",
+                        ));
+                    }
+                }
                 Ok(()) => {}
                 Err(SwitchError::NoWriter) => {
                     // This Server's own slot is a copy Restore can name, beside any elsewhere.
                     let mut copies = elsewhere;
-                    if let Some(ployz_core::VolumeCopy::Slot { .. }) = copy
-                        && let Some(machine) = machine_name(me)
-                    {
+                    if let Some(ployz_core::VolumeCopy::Slot { .. }) = copy {
                         copies.push(KnownCopy {
-                            machine,
+                            machine: machine_name(&record.id())?,
                             role: CopyRole::Slot,
                         });
                     }
@@ -494,155 +618,6 @@ impl LocalMachine {
             .identity())
     }
 
-    pub(crate) async fn place_holder_image(
-        &self,
-        spec: ResolvedServiceSpec,
-        admitted: AdmittedSpec,
-        recorded: Option<String>,
-        login: Option<ployz_core::SealedLogin>,
-    ) -> Result<PlacedHolder, Error> {
-        if !admitted.signed() {
-            return Err(crate::docker::Error::Unsigned.into());
-        }
-        self.finish_shared(move |local| async move {
-            let docker = local.docker()?;
-            let images = docker.images();
-            let (image, policy) = (&spec.container.image, spec.container.pull_policy);
-            let id = match (admitted.preview_image(), admitted.pin(), recorded) {
-                // A preview's admission pulled and inspected its image once: its checks
-                // read that ID, so the Create runs it and nothing pulls the tag again.
-                (Some(preview), _, _) => preview.id().to_owned(),
-                (None, Some(resolved), Some(recorded)) if resolved.as_str() != recorded => {
-                    return Err(crate::docker::Error::PlacedImageDisagrees {
-                        recorded,
-                        resolved: resolved.as_str().to_owned(),
-                    }
-                    .into());
-                }
-                (None, Some(resolved), _) => images.placed(resolved.as_str()).await?,
-                (None, None, Some(id)) => images.placed(&id).await?,
-                (None, None, None) => {
-                    let credential = match &login {
-                        Some(login) => Credential::Sealed {
-                            login,
-                            sealing: docker.sealing(),
-                        },
-                        None => Credential::Auth(None),
-                    };
-                    images.place(image, policy, credential).await?
-                }
-            };
-            Ok(PlacedHolder { admitted, id })
-        })
-        .await
-    }
-
-    /// A Writer's start: create its Container when absent, then start it, all under the
-    /// create lock, with the start also under its Service's claim. A floor raised above
-    /// `gen` starts nothing, since the newer lane may have started its own holder of the
-    /// Volume already. A cut takes the create lock too, so one ordered after the check
-    /// waits and sees this holder running. A Create runs the image `placed` before the
-    /// promote, and pulls nothing.
-    ///
-    /// # Errors
-    ///
-    /// Returns when the floor cannot be read, or Docker cannot create or start the
-    /// Container.
-    pub(crate) async fn start_volume_holder(
-        &self,
-        start: Start,
-        name: DockerVolumeName,
-        r#gen: VolumeGen,
-        placed: Option<PlacedHolder>,
-    ) -> Result<Result<(), VolumeGen>, Error> {
-        self.volume_holder(start, name, r#gen, placed, true).await
-    }
-
-    /// [`Self::start_volume_holder`]'s create alone: the Container is made and left
-    /// stopped. A preview's Writer start makes it before the promote, so whatever refuses
-    /// the Container refuses it with the copy as it was.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::start_volume_holder`].
-    pub(crate) async fn create_volume_holder(
-        &self,
-        start: Start,
-        name: DockerVolumeName,
-        r#gen: VolumeGen,
-        placed: Option<PlacedHolder>,
-    ) -> Result<Result<(), VolumeGen>, Error> {
-        self.volume_holder(start, name, r#gen, placed, false).await
-    }
-
-    async fn volume_holder(
-        &self,
-        start: Start,
-        name: DockerVolumeName,
-        r#gen: VolumeGen,
-        placed: Option<PlacedHolder>,
-        run: bool,
-    ) -> Result<Result<(), VolumeGen>, Error> {
-        let service = match &start {
-            Start::Kept { container_id } => self.service_of(container_id).await?,
-            Start::Create {
-                namespace,
-                resolved_spec,
-                ..
-            } => QualifiedService::new(namespace.clone(), resolved_spec.name.clone()),
-        };
-        self.finish_create(&service.clone(), move |local| async move {
-            let containers = local.docker()?;
-            if let Err(floor) = containers
-                .lifecycle()
-                .floor_turn()
-                .await
-                .admit(&name, r#gen)
-                .await?
-            {
-                return Ok(Err(floor));
-            }
-            let container_id = match start {
-                Start::Kept { container_id } => {
-                    if run {
-                        let turn = local.service_turn(&service).await?;
-                        turn.start_kept(containers, &container_id, None).await?;
-                    }
-                    return Ok(Ok(()));
-                }
-                Start::Create {
-                    namespace,
-                    resolved_spec,
-                    creation_key,
-                    r#gen: copy_gen,
-                    ..
-                } => {
-                    let PlacedHolder { admitted, id } = placed.ok_or_else(unadmitted)?;
-                    local
-                        .create_container_admitted(CreationFacts {
-                            kind: ContainerKind::ServiceContainer,
-                            namespace: &namespace,
-                            spec: &resolved_spec,
-                            creation_key: creation_key.as_str().to_owned(),
-                            deployment_id: None,
-                            r#gen: copy_gen,
-                            image: ImagePull::Placed(&id),
-                            admitted,
-                            replaces: None,
-                        })
-                        .await?
-                        .container_id
-                }
-            };
-            if run {
-                let turn = local.service_turn(&service).await?;
-                turn.start_checked(containers, &container_id, None).await?;
-            }
-            Ok(Ok(()))
-        })
-        .await
-    }
-
     /// Remove one local container while holding Machine mutation admission.
     ///
     /// # Errors
@@ -669,49 +644,6 @@ impl LocalMachine {
 }
 
 impl Installed {
-    /// Take one running managed Container out of ingress, wait `drain`, stop it.
-    ///
-    /// The helper takes the claims of work that runs alone for the Docker stop itself, so
-    /// a caller holding a claim deadlocks, and no other stop or start runs beside it.
-    ///
-    /// The stopping mark is set without a turn so replication tells every proxy and
-    /// Internal DNS during the drain. It is set under the Service's claim, so a removal
-    /// that took a replaced copy's anonymous volumes on this Container's word finished
-    /// before it. An idle copy ends its drain early, though not
-    /// before `WITHDRAWAL_PROPAGATION`, so Internal DNS has heard before the stop. A
-    /// drain shorter than that, or a proxy slower to hear, may still dial the stopped
-    /// copy and retry another. A daemon restart forgets the mark; a still-running
-    /// Container returns to ingress and the resend redoes the drain.
-    ///
-    /// With a `fence`, the Container holds that Volume and the gen is checked against
-    /// its floor once the drain ends, so a floor raised meanwhile returns the copy to
-    /// ingress without waiting for a turn, and again under the turn: a Deploy that
-    /// raised the floor meanwhile may already have answered Done on this holder, so a
-    /// raised floor drops the Withdrawal and stops nothing. The floor lock is held from
-    /// that check through the stop, so a floor raised mid-stop waits and its Deploy
-    /// reads the holder stopped, not still running. A start ordered after that check
-    /// waits for the turn, so it runs after the stop.
-    ///
-    /// Polls no proxy and reads no other Machine.
-    pub(crate) async fn stop_behind_ingress(
-        &self,
-        container: &ContainerId,
-        fence: Option<(&DockerVolumeName, VolumeGen)>,
-        drain: Drain,
-        stop: &StopOptions,
-    ) -> Result<Result<ContainerObservation, VolumeGen>, Error> {
-        let guard = Fence {
-            containers: self.docker()?,
-            container,
-            service: self.service_of(container).await?,
-            fence,
-        };
-        Ok(self
-            .stop_checked(container, drain, stop, guard)
-            .await?
-            .map(StopOutcome::observed))
-    }
-
     /// The rotation is read before the withdrawal, so a copy In is never taken out of
     /// routing, and again under the Service's claim shared: an In write that took the
     /// claim since the stop was planned keeps the copy running. Stops of other copies run
@@ -759,7 +691,7 @@ impl Installed {
             .inspect_managed(container, &machine_id)
             .await?;
         if !is_running(&observed.runtime) {
-            return Ok(Ok(StopOutcome::AlreadyStopped(observed)));
+            return Ok(Ok(StopOutcome::AlreadyStopped));
         }
         let _withdrawal = match guard.withdraw(self).await? {
             Ok(withdrawal) => withdrawal,
@@ -815,15 +747,8 @@ impl Installed {
         if let Some(run) = ended {
             containers.lifecycle().record_stop(container, &run).await?;
         }
-        self.pass_after_stop(containers, container, guard.baton_run())
-            .await;
         drop(turn);
-        Ok(Ok(StopOutcome::Stopped(
-            containers
-                .observation()
-                .inspect_managed(container, &machine_id)
-                .await?,
-        )))
+        Ok(Ok(StopOutcome::Stopped))
     }
 
     async fn fence_once_own_proxy_dropped(
@@ -862,16 +787,8 @@ impl Installed {
 }
 
 enum StopOutcome {
-    AlreadyStopped(ContainerObservation),
-    Stopped(ContainerObservation),
-}
-
-impl StopOutcome {
-    fn observed(self) -> ContainerObservation {
-        match self {
-            Self::AlreadyStopped(observed) | Self::Stopped(observed) => observed,
-        }
-    }
+    AlreadyStopped,
+    Stopped,
 }
 
 fn fences_on_stop(target: &RotationTarget, rotation: &CopyRotation) -> bool {
@@ -952,179 +869,14 @@ impl LocalMachine {
     }
 }
 
-impl SwitchGuard {
-    /// The cut's Container half: drain and stop every holder of the Volume, then run
-    /// `zfs` under the exclusive turn once no holder runs. The holders are listed again
-    /// under the turn, so one started during the drain is `Busy` too, as is one the
-    /// stop left running. A `Busy` cut leaves the root a writer.
-    ///
-    /// `gen` is checked against the floor before each holder's drain, after it (see
-    /// `stop_behind_ingress`), and again under the floor lock, held from that last
-    /// check through `zfs`, so a floor raised during the drain makes the cut `Stale` and
-    /// a floor read never sees the flip half done. A `Stale` cut leaves the root a
-    /// writer and stops no holder after the raise, since the raiser may have kept that
-    /// holder or started it.
-    ///
-    /// With `only`, another running holder, a hook's or one Ployz didn't make included,
-    /// refuses the cut `Held` before it stops anything, so a Move never interrupts a
-    /// Container it didn't count, and only `only` is stopped: a stopped holder beside it
-    /// stays as it is. When `only` also must run, a holder no longer running refuses
-    /// the cut `Stopped`, so a Move doesn't start elsewhere a Service someone stopped.
-    /// That cut records its stop before it makes it, so its resend at this `gen` goes
-    /// on, and a holder beside it then is `Busy`, not `Held`: the cut stopped something.
-    ///
-    /// Detached from the RPC with the installation held, so a caller that hangs up
-    /// does not abandon a half-stopped Container. Only a request inside the switch cuts,
-    /// with its caller checked when it took the switch and again under each turn.
-    pub(crate) async fn cut_volume_copy<Z, Fut>(
-        &self,
-        name: DockerVolumeName,
-        r#gen: VolumeGen,
-        drain: Drain,
-        only: Option<(ContainerId, bool)>,
-        zfs: Z,
-    ) -> Result<Result<(), CutRefusal>, Error>
-    where
-        Z: FnOnce() -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = Result<(), Error>> + Send + 'static,
-    {
-        self.finish_installed(move |local| async move {
-            let containers = local.docker()?;
-            let stop = StopOptions::default();
-            let mut holders = containers.volumes().volume_holder_ids(&name).await?;
-            if let Some((only, must_run)) = &only {
-                // Only a cut whose holder must run keeps a record of its stop: any other
-                // cut naming a holder stops it again on a resend, as before.
-                let mut floor = if *must_run {
-                    Some(containers.lifecycle().floor_turn().await)
-                } else {
-                    None
-                };
-                let resent = match floor.as_mut() {
-                    Some(floor) => floor.cut_stopped(&name, r#gen, only).await?,
-                    None => false,
-                };
-                if let Some(other) = containers
-                    .volumes()
-                    .running_beside(&name, Some(only))
-                    .await?
-                {
-                    return Ok(Err(if resent {
-                        CutRefusal::Busy
-                    } else {
-                        CutRefusal::Held(other)
-                    }));
-                }
-                holders.retain(|holder| holder == only);
-                if let Some(floor) = floor.as_mut()
-                    && !resent
-                {
-                    let machine_id = local.record().id();
-                    let mut runs = false;
-                    for holder in &holders {
-                        let observed = containers
-                            .observation()
-                            .inspect_managed(holder, &machine_id)
-                            .await?;
-                        runs |= is_running(&observed.runtime);
-                    }
-                    if !runs {
-                        return Ok(Err(CutRefusal::Stopped));
-                    }
-                    floor.note_cut_stop(&name, r#gen, only).await?;
-                }
-            }
-            for holder in holders {
-                if let Err(floor) = containers
-                    .lifecycle()
-                    .floor_turn()
-                    .await
-                    .admit(&name, r#gen)
-                    .await?
-                {
-                    return Ok(Err(CutRefusal::Stale(floor)));
-                }
-                let observed = match local
-                    .stop_behind_ingress(&holder, Some((&name, r#gen)), drain, &stop)
-                    .await?
-                {
-                    Ok(observed) => observed,
-                    Err(floor) => return Ok(Err(CutRefusal::Stale(floor))),
-                };
-                if is_running(&observed.runtime) {
-                    return Ok(Err(CutRefusal::Busy));
-                }
-            }
-            let _turn = local.exclusive_turn().await?;
-            // Every holder, whatever made it: the cut needs the Volume idle.
-            if containers
-                .volumes()
-                .running_beside(&name, None)
-                .await?
-                .is_some()
-            {
-                return Ok(Err(CutRefusal::Busy));
-            }
-            let mut floor = containers.lifecycle().floor_turn().await;
-            if let Err(floor) = floor.admit(&name, r#gen).await? {
-                return Ok(Err(CutRefusal::Stale(floor)));
-            }
-            zfs().await.map(Ok)
-        })
-        .await
-    }
-}
-
 impl LocalMachine {
-    /// The Machine this one accepts whose management address is `address`. Volume sends
-    /// and pulls go only to and from one, so a Mirror holds only data another Machine of
-    /// this Cluster sent.
-    ///
-    /// # Errors
-    /// Returns a store error when the Machines cannot be read.
-    pub async fn machine_at(
+    /// The assigned Machine at this address, if unambiguous.
+    #[must_use]
+    pub fn machine_at(
         &self,
         address: &ployz_core::ManagementAddress,
-    ) -> Result<Option<ployz_core::MachineId>, Error> {
-        let replicated = self.replicated()?;
-        if let Some(hint) = self.record().pin_hint_at(address)
-            && let Some(member) = replicated.pinned_row(&hint).await?
-            && member.management_address() == *address
-        {
-            replicated.refresh_removed_members().await?;
-            if replicated.trusts_member(&member) {
-                return Ok(Some(member.id));
-            }
-        }
-        let machines = replicated.machines().await?;
-        Ok(machines
-            .observations
-            .into_iter()
-            .find(|machine| machine.management_address() == *address)
-            .map(|machine| machine.id))
-    }
-
-    /// Refuse a pull whose source is not [`Self::machine_at`] a Machine this one accepts.
-    ///
-    /// # Errors
-    /// Returns [`Error::DeployRefused`] for any other address, and a store error when the
-    /// Machines cannot be read.
-    pub(crate) async fn admit_pull_source(
-        &self,
-        from: &ployz_core::ManagementAddress,
-    ) -> Result<(), Error> {
-        if self.machine_at(from).await?.is_some() {
-            return Ok(());
-        }
-        tracing::warn!(
-            "Volume pull refused: {} is no Machine of this Cluster",
-            from.0
-        );
-        Err(Error::DeployRefused(
-            ployz_core::authority::AuthorityRefusal::Mismatch {
-                field: MismatchField::SourceServer,
-            },
-        ))
+    ) -> Option<ployz_core::MachineId> {
+        self.record().member_at(address).map(|member| member.id)
     }
 
     /// Refuse to create a Service Container on a Provisioned Volume root it doesn't share
@@ -1163,14 +915,24 @@ impl LocalMachine {
         force: bool,
     ) -> Result<VolumeRemoved, Error> {
         self.finish_mutation(move |local| async move {
-            let origin = local.root_origin(&name).await;
             let volumes = local.docker()?.volumes();
             if let Err(error) = volumes.remove_volume(&name, force).await {
                 // A root restored from the Trash that no Create took up is hidden from
-                // Docker, so only the plugin can move it back to the Trash.
+                // Docker, so only the plugin can move it back to the Trash. The plugin's
+                // own remove refuses anything but a root, so this read needs no proof.
                 let orphan = volumes.absent_and_unheld(&name, &error).await
                     && matches!(
-                        local.inspect_copy(&name).await,
+                        local
+                            .plugin()
+                            .call::<ployz_core::VolumeCopyView>(
+                                crate::volume_copy::VOLUME_INSPECT_ROUTE,
+                                &ployz_core::InspectVolumeCopyRequest {
+                                    name: name.clone(),
+                                    prove: false,
+                                },
+                            )
+                            .await
+                            .map(|view| view.copy),
                         Ok(Some(ployz_core::VolumeCopy::Root { .. }))
                     );
                 if !orphan {
@@ -1181,9 +943,6 @@ impl LocalMachine {
                     .remove(&name)
                     .await
                     .map_err(Error::StoragePreparation)?;
-            }
-            if let Some(origin) = origin {
-                local.retire_deleted(origin).await;
             }
             Ok(VolumeRemoved {})
         })
@@ -1221,11 +980,7 @@ impl LocalMachine {
                 .with_details(serde_json::json!({ "reason": "volume_unreadable" }))
                 .into()),
                 VolumeDelete::Delete => {
-                    let origin = local.root_origin(&name).await;
                     volumes.remove_volume(&name, force).await?;
-                    if let Some(origin) = origin {
-                        local.retire_deleted(origin).await;
-                    }
                     Ok(VolumeRemoved {})
                 }
             }
@@ -1293,16 +1048,24 @@ impl LocalMachine {
     }
 
     async fn cluster_services(&self) -> ClusterServices {
-        if !matches!(
-            self.record().body(),
-            crate::machine::LocalMachineBody::Participating { .. }
-        ) {
-            return ClusterServices::Unknown;
-        }
-        let Ok(replicated) = self.replicated() else {
-            return ClusterServices::Unknown;
+        let names = async {
+            let record = self.inventory_record()?;
+            let local = self
+                .docker()?
+                .lifecycle()
+                .list_managed(&record.id())
+                .await?;
+            let remote = self.peer_containers(None).await?;
+            self.check_inventory_record(&record)?;
+            Ok::<_, Error>(
+                local
+                    .iter()
+                    .chain(&remote)
+                    .map(|row| row.service_name().to_string())
+                    .collect(),
+            )
         };
-        match replicated.service_names().await {
+        match names.await {
             Ok(names) => ClusterServices::Known(names),
             Err(error) => {
                 tracing::warn!(
@@ -1632,7 +1395,6 @@ impl LocalMachine {
         #[cfg(any(test, feature = "test-support"))]
         self.pause_for_test(EnsurePausePoint::BeforeWork).await;
         let ensured = match want {
-            // An older CLI deploys the Caddy spec itself. The doors route places it.
             ContainerWant::Running {
                 container: RunTarget::New(new),
                 ..
@@ -1642,7 +1404,7 @@ impl LocalMachine {
             )
             .is_ingress_door() =>
             {
-                self.translate_legacy_door(new).await
+                Err(Error::Unavailable("Ingress routing is unavailable."))
             }
             ContainerWant::Out {
                 container,
@@ -1725,89 +1487,6 @@ impl LocalMachine {
                 })
             }
             other => other,
-        }
-    }
-
-    /// A legacy Deploy of the Ingress Proxy, answered by placing the daemon's own doors.
-    /// The CLI's Caddy spec never reaches Docker: only the daemon's Caddy does, in the
-    /// holder's network, under the slot the CLI asked for.
-    async fn translate_legacy_door(&self, new: NewContainer) -> Result<EnsuredContainer, Error> {
-        let capability = Some(ployz_core::SET_INGRESS_DOORS_CAPABILITY.to_owned());
-        let locator = ContainerLocator::Key(new.slot.clone());
-        let legacy_caddy = new.slot.namespace == Namespace::system()
-            && ployz_core::validate_ingress_service_spec(&new.resolved_spec).ok()
-                == Some(ployz_core::IngressWiring::LegacyProxy);
-        if !legacy_caddy {
-            return Ok(EnsuredContainer::Refused {
-                now: self.container_now(&locator).await?,
-                refusal: ContainerRefusal {
-                    reason: ContainerRefusalReason::InvalidIngress,
-                    message: "upgrade the ployz CLI to change this Server's Ingress Proxy".into(),
-                    capability,
-                    last_in: None,
-                },
-            });
-        }
-        let record = self.record();
-        let Some(machine) = record.cluster_machine() else {
-            return Ok(EnsuredContainer::Refused {
-                now: self.container_now(&locator).await?,
-                refusal: refuse(
-                    ContainerRefusalReason::NotParticipating,
-                    "Machine is not participating",
-                ),
-            });
-        };
-        if !machine.accepts_ingress {
-            return Ok(EnsuredContainer::Refused {
-                now: self.container_now(&locator).await?,
-                refusal: refuse(
-                    ContainerRefusalReason::NotEligible,
-                    "this Server does not accept ingress",
-                ),
-            });
-        }
-        let set = self
-            .converge_doors(
-                &DoorSpecs::public(new.resolved_spec.service_id),
-                super::ingress_doors::Legacy::Caddy,
-                None,
-            )
-            .await?;
-        match (set.proxy, set.failure) {
-            (Some(proxy), None) => Ok(EnsuredContainer::Ensured {
-                now: ContainerNow::Present(proxy.now),
-                health: None,
-                verified: None,
-                rotation_written: false,
-            }),
-            (_, failure) => {
-                let message = failure.map_or_else(
-                    || "the Ingress Proxy was not placed".to_owned(),
-                    |failure| {
-                        let mut message = format!(
-                            "{:?} stage failed: {}",
-                            failure.stage, failure.error.message
-                        );
-                        for cause in &failure.error.cause {
-                            message.push_str(": ");
-                            message.push_str(cause);
-                        }
-                        message
-                    },
-                );
-                Ok(EnsuredContainer::Refused {
-                    now: self.container_now(&locator).await?,
-                    refusal: ContainerRefusal {
-                        reason: ContainerRefusalReason::InvalidIngress,
-                        message: format!(
-                            "{message}; upgrade the ployz CLI to change this Server's Ingress Proxy"
-                        ),
-                        capability,
-                        last_in: None,
-                    },
-                })
-            }
         }
     }
 
@@ -2133,8 +1812,8 @@ impl LocalMachine {
                 })
                 .await?;
             match stopped {
-                Ok(StopOutcome::AlreadyStopped(_)) => self.hold_stopped(service, id, by).await,
-                Ok(StopOutcome::Stopped(_)) => Ok(None),
+                Ok(StopOutcome::AlreadyStopped) => self.hold_stopped(service, id, by).await,
+                Ok(StopOutcome::Stopped) => Ok(None),
                 Err(refusal) => Ok(Some(refusal)),
             }
         })
@@ -2161,11 +1840,6 @@ impl LocalMachine {
                     Err(refusal) => return Ok(Some(refusal)),
                 };
                 containers.lifecycle().stop(&id, None, None).await?;
-                let run = match &by {
-                    StopBy::Run(run) => Some(run),
-                    StopBy::Person => None,
-                };
-                local.pass_after_stop(containers, &id, run).await;
                 drop(turn);
                 Ok(None)
             })
@@ -2571,16 +2245,27 @@ impl LocalMachine {
             &spec.to_requested(),
         )
         .map_err(Error::PreviewRefused)?;
-        if ployz_core::PreviewNamespace::of(namespace).is_some() {
+        let exclusive = if ployz_core::PreviewNamespace::of(namespace).is_some() {
             self.approvals
                 .open_preview(namespace)
                 .await?
                 .map_err(Error::PreviewRefused)?;
-        }
-        let keeps_name = admitted.admission() == ployz_core::Admission::Signed
-            && kind == ContainerKind::ServiceContainer
-            && *namespace != Namespace::system();
-        let by = admitted.by().clone();
+            Vec::new()
+        } else {
+            crate::docker::holder::exclusive(spec)
+        };
+        let mounted = spec
+            .volume_graph()
+            .mounted_provisioned_volumes()
+            .filter_map(|volume| Some((volume.source.docker_volume_name()?.clone(), volume)))
+            .collect();
+        let inspection = self.inspect_mounts(containers, &mounted).await;
+        Box::pin(self.admit_plain_mounts(
+            &record,
+            inspection,
+            Some((admitted.by().admission(), &exclusive)),
+        ))
+        .await?;
         let hook = admitted.hook().cloned();
         containers
             .lifecycle()
@@ -2608,7 +2293,7 @@ impl LocalMachine {
                         }
                         match identity.reserved() {
                             Some(ReservedKind::Router) => {
-                                let network = Box::pin(self.cluster_network()).await?;
+                                let network = self.cluster_network()?;
                                 admit_router(namespace, spec, network)?;
                             }
                             Some(_) => admit_door(namespace, spec)?,
@@ -2634,23 +2319,6 @@ impl LocalMachine {
                         )
                         .await?;
                         Box::pin(self.refuse_second_holder(kind, spec)).await?;
-                        // Before Docker makes it, so no signed copy exists whose name its
-                        // own replica doesn't keep, even one removed before a scan sees it.
-                        // A create that fails later leaves the name kept, and a failed write
-                        // refuses the create. A Machine with no replica attached has no
-                        // Internal DNS to keep the name for.
-                        if keeps_name && let Ok(replicated) = self.replicated() {
-                            replicated.keep_signed_service(&identity).await?;
-                        }
-                        // Read again in this turn: a signed create may have kept the name
-                        // since the request's admission read it.
-                        if self.name_refuses(&by, kind, &identity).await? {
-                            return Err(Error::DeployRefused(
-                                ployz_core::authority::AuthorityRefusal::SignedName {
-                                    service: identity,
-                                },
-                            ));
-                        }
                         // Taken last, under the turn that checked the caller, so neither an
                         // admission that never got here nor a create refused above keeps it.
                         if let Some(hook) = &hook {
@@ -2696,8 +2364,6 @@ trait StopGuard {
 
     /// Whether a stop that ended a run records it.
     fn records(&self) -> bool;
-    /// The run the stop is for, which the Baton passes to; `None` for a person.
-    fn baton_run(&self) -> Option<&DeploymentLogId>;
     fn fenced_service(&self, observed: &ContainerObservation) -> Option<&QualifiedService>;
     /// Takes the copy out of ingress, held until the stop ends.
     async fn withdraw(&self, local: &Installed)
@@ -2708,67 +2374,6 @@ trait StopGuard {
     async fn turn(&self, local: &Installed) -> Result<Self::Turn, Error>;
     /// Checked under the turn.
     async fn check(&self) -> Result<Result<Self::Held, Self::Refusal>, Error>;
-}
-
-/// A stop of a Container that holds a Volume, refused once that Volume's floor is
-/// raised above `gen`.
-struct Fence<'a> {
-    containers: &'a ContainerRuntime,
-    container: &'a ContainerId,
-    service: QualifiedService,
-    fence: Option<(&'a DockerVolumeName, VolumeGen)>,
-}
-
-impl<'a> StopGuard for Fence<'a> {
-    type Refusal = VolumeGen;
-    type Turn = ExclusiveTurn;
-    type Held = Option<crate::docker::FloorTurn<'a>>;
-
-    fn records(&self) -> bool {
-        false
-    }
-
-    fn baton_run(&self) -> Option<&DeploymentLogId> {
-        None
-    }
-
-    fn fenced_service(&self, _: &ContainerObservation) -> Option<&QualifiedService> {
-        None
-    }
-
-    /// Marked under the Service's claim shared, so a removal that took a replaced copy's
-    /// anonymous volumes on this Container's word finished first. The claim checks no
-    /// access, so a cut the floor already refuses returns its holder before queueing
-    /// behind work that runs alone.
-    async fn withdraw(&self, local: &Installed) -> Result<Result<Withdrawal, VolumeGen>, Error> {
-        let _claim = local.withdrawal_claim(&self.service).await;
-        Ok(Ok(self.containers.lifecycle().withdraw(*self.container)))
-    }
-
-    async fn drained(&self) -> Result<Result<(), VolumeGen>, Error> {
-        let Some((name, r#gen)) = self.fence else {
-            return Ok(Ok(()));
-        };
-        Ok(self
-            .containers
-            .lifecycle()
-            .floor_turn()
-            .await
-            .admit(name, r#gen)
-            .await?)
-    }
-
-    async fn turn(&self, local: &Installed) -> Result<ExclusiveTurn, Error> {
-        local.exclusive_turn().await
-    }
-
-    async fn check(&self) -> Result<Result<Self::Held, VolumeGen>, Error> {
-        let Some((name, r#gen)) = self.fence else {
-            return Ok(Ok(None));
-        };
-        let mut floor = self.containers.lifecycle().floor_turn().await;
-        Ok(floor.admit(name, r#gen).await?.map(|()| Some(floor)))
-    }
 }
 
 /// A stop of a Container taken out of routing for `target`, refused while a copy is
@@ -2838,14 +2443,6 @@ impl<'a> StopGuard for Leaving<'a> {
 
     fn records(&self) -> bool {
         matches!(self.departure, Departure::Stop(_))
-    }
-
-    fn baton_run(&self) -> Option<&DeploymentLogId> {
-        match self.departure {
-            Departure::Stop(StopBy::Run(run)) => Some(run),
-            Departure::Replaced(handoff) => Some(&handoff.run),
-            Departure::Stop(StopBy::Person) | Departure::Removal => None,
-        }
     }
 
     fn fenced_service(&self, observed: &ContainerObservation) -> Option<&QualifiedService> {
@@ -3371,8 +2968,7 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
             Docker::ExternalVolumeNotFound(_)
             | Docker::VolumeShapeMismatch { .. }
             | Docker::VolumeNotWritable(_)
-            | Docker::VolumeHeld { .. }
-            | Docker::BatonRefused(_),
+            | Docker::VolumeHeld { .. },
         ) => ContainerRefusalReason::VolumesNotPrepared,
         Error::Docker(Docker::ForeignVolume { .. }) => ContainerRefusalReason::ForeignVolume,
         Error::Docker(Docker::Sealed(open)) => match open {
@@ -3406,22 +3002,6 @@ pub fn names_content(pull: &ployz_core::PeerImagePull) -> bool {
     pull.tag().is_none_or(|tag| {
         ployz_core::retained_digest(tag).is_some_and(|kept| kept.as_str() == digest)
     })
-}
-
-/// A Writer start's Create, admitted, with the ID of the image it placed before its
-/// promote, so the Create after the promote reaches no registry.
-#[derive(Clone)]
-pub struct PlacedHolder {
-    admitted: AdmittedSpec,
-    id: String,
-}
-
-impl PlacedHolder {
-    /// The record a promote to `epoch` writes, so a resend after it at that epoch, for
-    /// the same admitted spec, takes the same image.
-    pub(crate) fn record(&self, epoch: ployz_core::WriterEpoch) -> Option<ployz_core::PlacedImage> {
-        ployz_core::PlacedImage::new(epoch, self.admitted.placement(), &self.id).ok()
-    }
 }
 
 #[path = "drain_idle.rs"]

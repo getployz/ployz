@@ -319,6 +319,8 @@ fn birth() -> VolumeBirth {
         made_at: at(1_000),
         nonce: BirthNonce::from_bytes([3; 16]),
         adopts: None,
+        first_on: Some(here()),
+        restored: true,
     }
 }
 
@@ -525,4 +527,41 @@ fn a_restore_into_unsigned_or_in_a_bundle_is_refused_by_the_server_and_the_store
         })
     );
     assert!(verify_ask(&bundled, &facts(&trusted)).is_err());
+}
+
+#[test]
+fn a_trash_restore_lands_only_a_birth_restored_onto_its_own_machine() {
+    let passkey = Authenticator::es256(4);
+    let trusted = trusted(&passkey);
+    let other = MachineId::parse("5".repeat(32)).unwrap();
+    for (first_on, restored, why) in [
+        (None, false, "a birth that names no first Server"),
+        (
+            Some(here()),
+            false,
+            "a fresh birth, which could begin empty",
+        ),
+        (Some(other), true, "a birth restored onto another Server"),
+    ] {
+        let mut body = into_approval(SignerKey::Passkey(OwnPrompt::Passkey));
+        body.birth.first_on = first_on;
+        body.birth.restored = restored;
+        let signed = into_by_passkey(&passkey, &body);
+        let into = into();
+        let asked = TrashIntoAsk {
+            id: entry(2),
+            into: &into,
+            birth: &body.birth,
+        };
+        assert_eq!(
+            verify_into(&signed, asked, &facts(&trusted)).err(),
+            mismatch(MismatchField::CopyDestination).err(),
+            "a Server lands {why}"
+        );
+        assert_eq!(
+            open_into(&signed).err(),
+            mismatch(MismatchField::CopyDestination).err(),
+            "the Store records {why}"
+        );
+    }
 }

@@ -2,6 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::{Asked, Routed};
 
+mod serving;
+
+pub use serving::{ProxyProof, ProxySeen, confirmed, proxy_proof};
+
 /// What `ployzd` tells this module about an input to compare and to attribute.
 pub trait Input {
     /// What names the Caddy that served the input.

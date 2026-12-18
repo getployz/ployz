@@ -1,6 +1,5 @@
-//! Snapshots, markers and copies shared by a Volume run and the Machines it drives.
+//! Snapshots, markers and copies shared by Volumes and the Machines that hold them.
 
-use crate::SlotRole;
 use crate::ValueError;
 use std::{fmt, str::FromStr, time::Duration};
 
@@ -10,59 +9,6 @@ use ts_rs::TS;
 use crate::{
     CodedRefusal, CopyRole, DockerVolumeName, Evidence, MachineName, RpcError, RpcErrorCode,
 };
-
-/// Which run of writes a Writer root belongs to. Cloud numbers it; the Machine stores it
-/// on the root and only ever raises it. A root without one reads as 0.
-#[derive(
-    Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS,
-)]
-#[serde(transparent)]
-pub struct WriterEpoch(u32);
-
-impl WriterEpoch {
-    #[must_use]
-    pub const fn new(epoch: u32) -> Self {
-        Self(epoch)
-    }
-
-    #[must_use]
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-}
-
-impl fmt::Display for WriterEpoch {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
-    }
-}
-
-/// Which lane Cloud opened on a Volume. The Machine keeps the newest one it accepted per
-/// Volume as its floor and refuses a lower one. A request without one reads as 0.
-#[derive(
-    Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS,
-)]
-#[serde(transparent)]
-#[ts(type = "number")]
-pub struct VolumeGen(u64);
-
-impl VolumeGen {
-    #[must_use]
-    pub const fn new(gen_: u64) -> Self {
-        Self(gen_)
-    }
-
-    #[must_use]
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-}
-
-impl fmt::Display for VolumeGen {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
-    }
-}
 
 /// How long a Machine waits on one call to its volume plugin, such as the call that
 /// mounts a handed-over Volume and starts its Container.
@@ -257,31 +203,10 @@ pub enum VolumeCopy {
     Root {
         readonly: bool,
         newest: Option<Snapshot>,
-        /// The run of writes this root belongs to; 0 until `SetVolumeCopy` numbers it.
-        #[serde(default)]
-        epoch: WriterEpoch,
-        /// A root `Volume.Seed` landed that Docker has not adopted yet: it carries both
-        /// `ployz:seed` and `ployz:promote`. Older daemons never report it.
-        #[serde(default)]
-        seed: bool,
-        /// On a read-only root, the `ployz:*` mark it carries: `cut` if it has `ployz:cut`,
-        /// else `promote` if it has `ployz:promote` (ployzd `RootCopy::parse` and
-        /// `RootCopy::view`). It narrows which steps can have left the root read-only and
-        /// names none; see [`RootMark`]. Absent on a writable root, on a read-only root with
-        /// neither mark, and from older daemons.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        mark: Option<RootMark>,
         /// The born origin the root carries. Absent for Legacy data and from older daemons.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         origin: Option<crate::VolumeOrigin>,
-        /// The image a Writer start placed before its promote, with the epoch it promoted
-        /// to and its admitted spec's digest, as `ployz:image` records them. Absent for a
-        /// promote with no start, for a mark that doesn't parse, and from older daemons.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        placed: Option<PlacedImage>,
     },
     /// `<pool>/ployz-mirror/<name>`: a read-only copy Docker never sees. `newest` is of
     /// its `fs` child; `resume_token` is set while a receive into `fs` is interrupted.
@@ -292,19 +217,10 @@ pub enum VolumeCopy {
         newest: Option<Snapshot>,
         #[serde(default)]
         resume_token: Option<String>,
-        /// The `SetVolumeCopy` pull in flight, from its start until its prune is done.
+        /// The pull in flight, from its start until its prune is done.
         #[serde(default)]
         pull: Option<Pull>,
-        /// What this Machine recorded the slot as. Older daemons omit it, and it stays
-        /// omitted: an unreported role is unknown, not a Mirror.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        role: Option<SlotRole>,
-        /// What attends the pull `pull` names, for the same target. Absent when there is no
-        /// pull, and from older daemons. When present it agrees with `pull`: ployzd builds both
-        /// from one read of the receive, and it is `Failed` exactly when `pull.failure` is set,
-        /// with the same text. A reader that knows this field matches on it rather than
-        /// re-deriving the state from `pull`.
+        /// What attends the pull `pull` names, for the same target.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         pull_state: Option<PullState>,
@@ -313,142 +229,10 @@ pub enum VolumeCopy {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         origin: Option<crate::VolumeOrigin>,
-        /// The slot may hold writes no other Machine has: it carries a departure's
-        /// snapshot or a seed, promote, cut or epoch mark, or no pull is known to have
-        /// received its newest snapshot. A Forget without `discard` refuses it. A daemon
-        /// without [`crate::VOLUME_KEEP_WRITTEN_CAPABILITY`] never reports it.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        #[ts(optional, as = "Option<bool>")]
-        written_here: bool,
     },
 }
 
-/// The image a Writer start placed on this Machine before the promote it asked for: the
-/// epoch that promote wrote, the digest of the admitted spec (its namespace and whole
-/// spec, as ployzd's admission hashes them), and the image ID Docker named then. The
-/// promote records it in the same step as the epoch, so a resend of that same admitted
-/// spec at that epoch creates its holder from this ID, pulling nothing and reading no
-/// tag. Another spec, or another epoch, never matches it.
-///
-/// On the wire and on disk it is one string, `<epoch> <spec digest> <image ID>`: a decimal
-/// epoch, 64 lowercase hex digits, and `sha256:` with 64 more. Nothing else parses.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(try_from = "String", into = "String")]
-#[ts(type = "string")]
-pub struct PlacedImage {
-    epoch: WriterEpoch,
-    spec: [u8; 32],
-    id: [u8; 32],
-}
-
-impl PlacedImage {
-    /// The record of image `id` placed for the spec whose digest is `spec`, promoted at
-    /// `epoch`.
-    ///
-    /// # Errors
-    ///
-    /// When `id` is not `sha256:` and 64 lowercase hex digits.
-    pub fn new(epoch: WriterEpoch, spec: [u8; 32], id: &str) -> Result<Self, String> {
-        Ok(Self {
-            epoch,
-            spec,
-            id: image_id(id)?,
-        })
-    }
-
-    #[must_use]
-    pub const fn epoch(&self) -> WriterEpoch {
-        self.epoch
-    }
-
-    #[must_use]
-    pub const fn spec(&self) -> &[u8; 32] {
-        &self.spec
-    }
-
-    /// The image ID, as Docker names it.
-    #[must_use]
-    pub fn id(&self) -> String {
-        format!("sha256:{}", crate::hex::encode(&self.id))
-    }
-}
-
-impl fmt::Display for PlacedImage {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "{} {} {}",
-            self.epoch.get(),
-            crate::hex::encode(&self.spec),
-            self.id()
-        )
-    }
-}
-
-impl FromStr for PlacedImage {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let invalid = || format!("{value:?} is not `<epoch> <spec digest> <image ID>`");
-        let mut fields = value.split(' ');
-        let (Some(epoch), Some(spec), Some(id), None) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
-        else {
-            return Err(invalid());
-        };
-        if epoch.is_empty() || !epoch.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Err(invalid());
-        }
-        let epoch = epoch.parse().map_err(|_| invalid())?;
-        Ok(Self {
-            epoch: WriterEpoch::new(epoch),
-            spec: crate::hex::decode(spec).ok_or_else(invalid)?,
-            id: image_id(id).map_err(|_| invalid())?,
-        })
-    }
-}
-
-impl TryFrom<String> for PlacedImage {
-    type Error = String;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        value.parse()
-    }
-}
-
-impl From<PlacedImage> for String {
-    fn from(placed: PlacedImage) -> Self {
-        placed.to_string()
-    }
-}
-
-fn image_id(id: &str) -> Result<[u8; 32], String> {
-    id.strip_prefix("sha256:")
-        .and_then(crate::hex::decode)
-        .ok_or_else(|| format!("{id:?} is not an image ID"))
-}
-
-/// The `ployz:*` mark on a read-only root, named after the mark and claiming no more.
-/// Open: a mark this build does not know reads as `Unrecognized`, so a newer daemon's
-/// value never breaks an older reader's whole reply.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum RootMark {
-    /// `ployz:cut`. A cut leaves it from setting the mark until its rename into the slot,
-    /// and a promote of a cut copy from its rename back until `readonly=off`. The marks do
-    /// not tell those two apart.
-    Cut,
-    /// `ployz:promote` without `ployz:cut`. A promote of a pulled copy, or a Seed landing,
-    /// leaves it from its rename until `readonly=off`. So does a cut of a root Docker has
-    /// not registered, from `readonly=on` until it sets `ployz:cut`.
-    Promote,
-    /// A mark introduced after this build. This daemon never sends it: ployzd
-    /// `RootCopy::view` answers only `Cut` and `Promote`.
-    #[serde(other)]
-    Unrecognized,
-}
-
-/// A `SetVolumeCopy` pull into a slot: which snapshot it fetches and, once its receive task
+/// A pull into a slot: which snapshot it fetches and, once its receive task
 /// ended with a failure, possibly after the snapshot arrived, why.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct Pull {
@@ -601,11 +385,6 @@ pub struct SeedVolumeRequest {
     pub name: DockerVolumeName,
     pub into: DockerVolumeName,
     pub guid: SnapshotGuid,
-    /// The seed run's gen. The Machine refuses it Stale below `into`'s floor and leaves
-    /// the floor where it is. `None` skips the check, as a Machine that predates it does.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub r#gen: Option<VolumeGen>,
 }
 
 /// Which stream a mirror asks its writer Machine for over the mesh.
@@ -686,6 +465,8 @@ impl SendStream {
 
 /// The managed root under a Pool: `<pool>/ployz/<name>` holds a Volume's writer.
 pub const DATASET_ROOT: &str = "ployz";
+/// The fenced root under a Pool: `<pool>/ployz-fenced/<name>` holds a fenced Volume (`readonly=on`, `mountpoint=none`).
+pub const FENCED_ROOT: &str = "ployz-fenced";
 /// The mirror root under a Pool: `<pool>/ployz-mirror/<name>` holds a Volume's slot.
 pub const MIRROR_ROOT: &str = "ployz-mirror";
 
@@ -984,31 +765,6 @@ mod tests {
     }
 
     #[test]
-    fn a_root_mark_this_build_does_not_know_reads_as_unrecognized() {
-        for (wire, mark) in [
-            ("\"cut\"", RootMark::Cut),
-            ("\"promote\"", RootMark::Promote),
-            ("\"demote\"", RootMark::Unrecognized),
-        ] {
-            assert_eq!(serde_json::from_str::<RootMark>(wire).unwrap(), mark);
-        }
-        let copy: VolumeCopy = serde_json::from_value(serde_json::json!({
-            "kind": "root",
-            "readonly": true,
-            "newest": null,
-            "mark": "demote",
-        }))
-        .unwrap();
-        assert!(matches!(
-            copy,
-            VolumeCopy::Root {
-                mark: Some(RootMark::Unrecognized),
-                ..
-            }
-        ));
-    }
-
-    #[test]
     fn a_pull_state_this_build_does_not_know_reads_as_unrecognized() {
         let copy: VolumeCopy = serde_json::from_value(serde_json::json!({
             "kind": "slot",
@@ -1026,37 +782,6 @@ mod tests {
                 ..
             }
         ));
-    }
-
-    /// `ployz:image` parses only as the three fields a promote writes, so no caller's
-    /// string can make a root's mark unreadable to the next start.
-    #[test]
-    fn a_placed_image_parses_only_as_epoch_digest_and_id() {
-        let (spec, id) = ("ab".repeat(32), format!("sha256:{}", "cd".repeat(32)));
-        let mark = format!("7 {spec} {id}");
-        let placed: PlacedImage = mark.parse().unwrap();
-        assert_eq!(placed.epoch(), WriterEpoch::new(7));
-        assert_eq!(placed.id(), id);
-        assert_eq!(placed.to_string(), mark);
-        assert_eq!(
-            serde_json::from_value::<PlacedImage>(serde_json::json!(mark)).unwrap(),
-            placed
-        );
-        for bad in [
-            String::new(),
-            "\n\n".to_owned(),
-            format!("{id} \n\n"),
-            format!("{id} move-1"),
-            format!("7 {spec}"),
-            format!("7 {spec} {id} extra"),
-            format!("+7 {spec} {id}"),
-            format!("7 {} {id}", spec.to_uppercase()),
-            format!("7 {spec} sha256:{}", "cd".repeat(31)),
-            format!("7  {spec} {id}"),
-            format!("4294967296 {spec} {id}"),
-        ] {
-            assert!(bad.parse::<PlacedImage>().is_err(), "{bad:?} parsed");
-        }
     }
 
     #[test]
@@ -1087,11 +812,7 @@ mod tests {
         let root = |readonly| VolumeCopy::Root {
             readonly,
             newest: None,
-            epoch: WriterEpoch::default(),
-            seed: false,
-            mark: None,
             origin: None,
-            placed: None,
         };
         let slot = VolumeCopy::Slot {
             slot: SlotId::new(1),
@@ -1099,10 +820,8 @@ mod tests {
             newest: None,
             resume_token: None,
             pull: None,
-            role: Some(SlotRole::Mirror),
             pull_state: None,
             origin: None,
-            written_here: false,
         };
         let known = |role| {
             vec![KnownCopy {

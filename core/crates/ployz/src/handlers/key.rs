@@ -372,9 +372,8 @@ pub(super) fn make(
         (roster.trusted()?, cluster),
         &mut |asked| {
             runtime
-                .block_on(client.admitted_at(vec![asked]))
-                .pop()
-                .flatten()
+                .block_on(client.admitted(vec![asked]))
+                .unwrap_or_default()
         },
     )?;
     let seed = device::key::generate();
@@ -505,9 +504,8 @@ pub(crate) fn scope(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
                 let wanted =
                     wanted::wanted(&store, typed, places.clone(), trusted, &mut |asked| {
                         runtime
-                            .block_on(client.admitted_at(vec![asked]))
-                            .pop()
-                            .flatten()
+                            .block_on(client.admitted(vec![asked]))
+                            .unwrap_or_default()
                     })?;
                 resolved = Some(places);
                 wanted
@@ -520,9 +518,8 @@ pub(crate) fn scope(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
                 trusted,
                 &mut |asked| {
                     runtime
-                        .block_on(client.admitted_at(vec![asked]))
-                        .pop()
-                        .flatten()
+                        .block_on(client.admitted(vec![asked]))
+                        .unwrap_or_default()
                 },
             )?,
         };

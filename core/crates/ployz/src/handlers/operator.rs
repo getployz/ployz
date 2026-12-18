@@ -763,18 +763,29 @@ fn history_logs(
             if let Ok(id) = ployz_core::MachineId::parse(wanted.as_str()) {
                 return Ok(id);
             }
-            servers
+            let named = servers
                 .iter()
-                .find(|server| server.name.as_str() == wanted.as_str())
-                .map(|server| server.machine)
-                .ok_or_else(|| {
+                .filter(|server| server.name.as_str() == wanted.as_str())
+                .collect();
+            match ployz_core::NameMatches::from_matches(named) {
+                ployz_core::NameMatches::One(server) => Ok(server.machine),
+                ployz_core::NameMatches::None => {
                     let known = servers
                         .iter()
                         .map(|server| server.name.as_str())
                         .collect::<Vec<_>>()
                         .join(", ");
-                    Error::usage(format!("No Server named {wanted}; valid: {known}"))
-                })
+                    Err(Error::usage(format!(
+                        "No Server named {wanted}; valid: {known}"
+                    )))
+                }
+                several @ ployz_core::NameMatches::Ambiguous { .. } => {
+                    Err(crate::volume::mirror::ambiguous(
+                        wanted,
+                        several.iter().map(|server| server.machine),
+                    ))
+                }
+            }
         })
         .collect::<Result<Vec<_>, Error>>()?;
     let stored = super::cloud_read::stored_logs(
@@ -1246,6 +1257,8 @@ async fn run_port_forward(
         ))
     })?;
     let remote = SocketAddr::new(IpAddr::V4(address.0), ports.remote);
+    // The address is on the owner's Docker network: only the owner's connection reaches it.
+    let owner = container.machine_id;
     let listener = listen(ports.local).await?;
     let local = listener.local_addr()?;
     if crate::ui::json() {
@@ -1270,7 +1283,7 @@ async fn run_port_forward(
                 let client = client.clone();
                 let remote = remote.to_string();
                 connections.spawn(async move {
-                    match client.dial_proxy("tcp", &remote).await {
+                    match client.dial_proxy(&owner, "tcp", &remote).await {
                         Ok(mut upstream) => {
                             if let Err(error) = copy_bidirectional(&mut local, &mut upstream).await {
                                 crate::ui::warn_cause(format_args!("port-forward connection to {remote} failed"), &error);

@@ -20,7 +20,6 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{REVOKED, refusal, revoked};
-use ipnet::Ipv4Net;
 
 use crate::machine::{Call, Caller, LocalMachine, LocalMachineError, LocalMachineRecord};
 
@@ -49,7 +48,6 @@ pub(super) async fn serve(
         return;
     }
     let bound = match local
-        .clone()
         .at(Call::new(
             Caller::Management(remote),
             ManagementScope::Full,
@@ -71,7 +69,6 @@ pub(super) async fn serve(
     relay(
         connection,
         (send, recv),
-        &local,
         records,
         remote,
         &record,
@@ -85,14 +82,9 @@ pub(super) async fn serve(
 
 /// Open the tunnel `bound` ties to `remote` and relay it until either side ends it, the key
 /// is revoked or its work ended, or `shutdown`, closing `connection` with why.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one admitted tunnel's parts, borrowed from `serve`"
-)]
 async fn relay(
     connection: Connection,
     (send, recv): (iroh::endpoint::SendStream, iroh::endpoint::RecvStream),
-    local: &LocalMachine,
     records: watch::Receiver<Arc<LocalMachineRecord>>,
     remote: ployz_core::ClientKey,
     record: &LocalMachineRecord,
@@ -105,7 +97,7 @@ async fn relay(
         () = &mut revoked => return connection.close(REVOKED, b"revoked"),
         () = bound.ended() => return connection.close(REVOKED, b"revoked"),
         () = shutdown.cancelled() => return connection.close(VarInt::from_u32(0), b"shutdown"),
-        opened = tokio::time::timeout(OPEN_TIMEOUT, open(send, recv, record, local)) => opened
+        opened = tokio::time::timeout(OPEN_TIMEOUT, open(send, recv, record)) => opened
             .unwrap_or(Err(TunnelError::Timeout)),
     };
     let (target, mut tcp, mut stream) = match opened {
@@ -131,26 +123,13 @@ async fn relay(
     }
 }
 
-/// Only the founder records the Cluster network locally; a joined Machine reads it from
-/// the replicated Cluster record once it participates. `None` until it has replicated.
-async fn cluster_network(record: &LocalMachineRecord, local: &LocalMachine) -> Option<Ipv4Net> {
-    if record.cluster_network().is_none()
-        && record.phase() != ployz_core::LocalMachinePhase::Participating
-    {
-        return None;
-    }
-    match local.cluster_network().await {
-        Ok(network) => Some(network),
-        Err(error) => {
-            tracing::debug!(error = %ployz_core::error_chain::inline(&error), "tunnel could not read the Cluster network");
-            None
-        }
-    }
+fn cluster_network(record: &LocalMachineRecord) -> Option<ipnet::Ipv4Net> {
+    record.require_participating().ok()?;
+    record.roster_network()
 }
 
 type TunnelStream = tokio::io::Join<iroh::endpoint::RecvStream, iroh::endpoint::SendStream>;
 
-/// Why a tunnel didn't open; the client reads it as the close reason.
 #[derive(Debug, thiserror::Error)]
 enum TunnelError {
     #[error("the tunnel did not open in time")]
@@ -177,7 +156,6 @@ async fn open(
     mut send: iroh::endpoint::SendStream,
     mut recv: iroh::endpoint::RecvStream,
     record: &LocalMachineRecord,
-    local: &LocalMachine,
 ) -> Result<(SocketAddr, TcpStream, TunnelStream), TunnelError> {
     let length = recv.read_u8().await.map_err(TunnelError::Header)?;
     let mut target = vec![0; usize::from(length)];
@@ -188,9 +166,7 @@ async fn open(
         .ok()
         .and_then(|target| target.parse::<SocketAddr>().ok())
         .ok_or(TunnelError::Target)?;
-    let network = cluster_network(record, local)
-        .await
-        .ok_or(TunnelError::NoCluster)?;
+    let network = cluster_network(record).ok_or(TunnelError::NoCluster)?;
     if !matches!(target, SocketAddr::V4(address) if network.contains(address.ip())) {
         return Err(TunnelError::Outside {
             target,

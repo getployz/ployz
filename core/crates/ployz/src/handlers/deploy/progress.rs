@@ -1491,7 +1491,7 @@ mod tests {
         view.deployment.outcome = Some(
             serde_json::from_value(json!({
                 "type": "executed", "summary": {}, "cause": [],
-                "waiting": [{"service": "db", "reason": "its Volume pg-data is in syd. Move it with ployz volume move pg-data --to <a server in fsn>, or run it in syd"}]
+                "waiting": [{"service": "db", "reason": "its Volume pg-data is in syd. Move it with ployz volume mirror pg-data --to <a server in fsn>, then ployz service move to that server, or run it in syd"}]
             }))
             .unwrap(),
         );
@@ -1511,7 +1511,7 @@ mod tests {
                 "namespace": "shop-production", "warnings": [], "operations": [],
                 "blocked": [{
                     "service": "shop-db",
-                    "error": {"code": "conflict", "message": "its Volume pg-data is in syd. Move it with ployz volume move pg-data --to <a server in fsn>, or run it in syd", "details": details}
+                    "error": {"code": "conflict", "message": "its Volume pg-data is in syd. Move it with ployz volume mirror pg-data --to <a server in fsn>, then ployz service move to that server, or run it in syd", "details": details}
                 }]
             }))
             .unwrap()
@@ -1523,13 +1523,13 @@ mod tests {
 
         let text = crate::ui::progress::settled_text(&frame(&view));
         assert!(
-            text.contains("db: not started (its Volume pg-data is in syd. Move it with ployz volume move pg-data --to <a server in fsn>, or run it in syd)"),
+            text.contains("db: not started (its Volume pg-data is in syd. Move it with ployz volume mirror pg-data --to <a server in fsn>, then ployz service move to that server, or run it in syd)"),
             "{text}"
         );
         assert_eq!(
             waiting(&view),
             [
-                "db is waiting: its Volume pg-data is in syd. Move it with ployz volume move pg-data --to <a server in fsn>, or run it in syd"
+                "db is waiting: its Volume pg-data is in syd. Move it with ployz volume mirror pg-data --to <a server in fsn>, then ployz service move to that server, or run it in syd"
             ]
         );
         assert_eq!(beside_volumes(&view, command), beside);
@@ -1540,7 +1540,7 @@ mod tests {
         view.deployment.outcome = Some(
             serde_json::from_value(json!({
                 "type": "executed", "summary": {}, "reason": "web: CreateContainer failed", "cause": [],
-                "waiting": [{"service": "db", "reason": "its Volume pg-data is in syd. Move it with ployz volume move pg-data --to <a server in fsn>, or run it in syd"}]
+                "waiting": [{"service": "db", "reason": "its Volume pg-data is in syd. Move it with ployz volume mirror pg-data --to <a server in fsn>, then ployz service move to that server, or run it in syd"}]
             }))
             .unwrap(),
         );

@@ -4,8 +4,6 @@ import { Schema } from "effect";
 import { prefetchStoreResource } from "#/modules/config-store/store.route-data";
 import { canvasQuery, requireView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
-import { parseMirrorResourceId } from "#/modules/volume-placement/volume-placement";
-import { volumePlacementsQueryOptions } from "#/modules/volume-placement/volume-placement.queries";
 import {
   CanvasInspectorError,
   CanvasInspectorPending,
@@ -25,7 +23,6 @@ export const Route = createFileRoute(
     params.organizationSlug,
     { project: params.projectSlug, environment: params.environmentSlug },
     params.resourceId,
-    volumePlacementsQueryOptions(params.organizationSlug),
     organizationMembersQueryOptions(params.organizationSlug),
   ),
   remountDeps: ({ params }) => ({
@@ -48,6 +45,5 @@ function RouteComponent() {
       <StoreConfigDrawer params={params} config={config} />
     </Suspense>
   );
-  const mirror = parseMirrorResourceId(params.resourceId);
-  return mirror ? <StoreVolumeDrawer params={params} volumeId={mirror.volumeId} copy={mirror.server} /> : <StoreVolumeDrawer params={params} />;
+  return <StoreVolumeDrawer params={params} />;
 }

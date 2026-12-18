@@ -5,7 +5,6 @@ import type { JsonValue } from "#/db/tables";
 import { operationProposals } from "#/modules/proposals/tables";
 import { machineRemoveAttempt, namespaceCleanup, serverDrainAttempt } from "#/modules/machines/tables";
 import { serverUpgradeAttempt } from "#/modules/server-upgrade/tables";
-import { volumeRun } from "#/modules/volume-run/tables";
 import { Database } from "#/server/database.server";
 import { ENVIRONMENTS, type EnvironmentName, environmentRef, ORGANIZATION } from "./fixture";
 import { type LedgerEntry, MACHINES_BY_NAME } from "./fleet";
@@ -34,7 +33,7 @@ export type Snapshot = {
   readonly approvals: number;
   /**
    * What Cloud started: `event <name> <id>` for each Inngest event, `attempt drain|upgrade|remove <server>`,
-   * `attempt cleanup <namespace>` and `volume-run <kind> <volume>`.
+   * and `attempt cleanup <namespace>`.
    */
   readonly actions: Multiset;
   /** Each request that changes a Machine, as `<server> <command> <subject>`, from the fake fleet's ledger. */
@@ -107,7 +106,6 @@ export const snapshot = Effect.fn("Eval.snapshot")(function* (store: ConfigStore
     .from(serverUpgradeAttempt).where(eq(serverUpgradeAttempt.organizationId, ORGANIZATION));
   const removals = yield* drizzle.select({ machine: machineRemoveAttempt.machineId }).from(machineRemoveAttempt).where(eq(machineRemoveAttempt.organizationId, ORGANIZATION));
   const cleanups = yield* drizzle.select({ namespace: namespaceCleanup.namespace }).from(namespaceCleanup).where(eq(namespaceCleanup.organizationId, ORGANIZATION));
-  const runs = yield* drizzle.select({ kind: volumeRun.kind, volume: volumeRun.volumeName }).from(volumeRun).where(eq(volumeRun.organizationId, ORGANIZATION));
   return {
     // SAFETY: `environments` holds one entry for each of ENVIRONMENTS.
     environments: Object.fromEntries(environments) as Record<EnvironmentName, EnvironmentState>,
@@ -119,7 +117,6 @@ export const snapshot = Effect.fn("Eval.snapshot")(function* (store: ConfigStore
       ...upgrades.map(({ machine, attempt }) => `attempt upgrade ${name(machine)} ${attempt}`),
       ...removals.map(({ machine }) => `attempt remove ${name(machine)}`),
       ...cleanups.map(({ namespace }) => `attempt cleanup ${namespace}`),
-      ...runs.map(({ kind, volume }) => `volume-run ${kind} ${volume}`),
     ]),
     machine: effects(sources.ledger),
   } satisfies Snapshot;

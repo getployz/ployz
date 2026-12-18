@@ -611,10 +611,7 @@ async fn plan_gathered(
     machines: Vec<MachineObservation>,
     intent: &DeployIntent,
 ) -> Result<(DeployPlan, CensusTail), DeployError> {
-    let old = crate::failover::old_copies(client, &machines, intent);
-    let (old, holds) = Box::pin(old).await;
-    let (mut plan, tail) = Box::pin(planned(client, machines, intent, &holds)).await?;
-    plan.prepend_warnings(old);
+    let (plan, tail) = Box::pin(planned(client, machines, intent)).await?;
     Ok((plan.with_chosen_ssh(client.ssh_named()), tail))
 }
 
@@ -622,7 +619,6 @@ async fn planned(
     client: &mut Client,
     machines: Vec<MachineObservation>,
     intent: &DeployIntent,
-    holds: &BTreeMap<ployz_core::ServiceName, super::FailoverHold>,
 ) -> Result<(DeployPlan, CensusTail), DeployError> {
     let widened = |widen: &planning::Widen| {
         tracing::debug!(namespace = %intent.namespace, reason = %widen, "planning from every Server's listing");
@@ -638,14 +634,7 @@ async fn planned(
         Ok(entry) => {
             let rows = Box::pin(read_rows(client)).await;
             let pruning_through = intent.prune_refusal(true).is_none().then_some(entry);
-            let scoped = plan_scoped(
-                client,
-                &machines,
-                (intent, holds),
-                None,
-                pruning_through,
-                &rows,
-            );
+            let scoped = plan_scoped(client, &machines, intent, None, pruning_through, &rows);
             match Box::pin(scoped).await {
                 Ok(plan) => {
                     tracing::debug!(namespace = %intent.namespace, "planned from the Servers the Deploy touches");
@@ -662,7 +651,7 @@ async fn planned(
         Some(Rows::Read(view)) => crate::image::ImageHints::of(view),
         Some(Rows::Unsupported | Rows::Unread(_)) | None => crate::image::ImageHints::unread(),
     };
-    let mut snapshot = Box::pin(gather_deploy_snapshot(
+    let snapshot = Box::pin(gather_deploy_snapshot(
         client,
         machines,
         intent,
@@ -670,7 +659,6 @@ async fn planned(
         pruning_through,
     ))
     .await?;
-    snapshot.failover_holds.clone_from(holds);
     hints.extend_live_containers(&snapshot.containers);
     let mut plan = Box::pin(preview_gathered(&snapshot, intent)).await?;
     plan.hint_images(hints);
@@ -680,10 +668,7 @@ async fn planned(
 async fn plan_scoped(
     client: &mut Client,
     machines: &[MachineObservation],
-    (intent, holds): (
-        &DeployIntent,
-        &BTreeMap<ployz_core::ServiceName, super::FailoverHold>,
-    ),
+    intent: &DeployIntent,
     census: Option<CensusLane>,
     pruning_through: Option<MachineId>,
     rows: &Rows,
@@ -703,7 +688,6 @@ async fn plan_scoped(
         CensusLane::start(client, &unasked, &intent.namespace)
     });
     let mut snapshot = read_scope(client, machines, &scope, intent).await?;
-    snapshot.failover_holds.clone_from(holds);
     let read = |machines| {
         let client = client.clone();
         async move { client.deploy_snapshot(machines).await }
@@ -916,7 +900,10 @@ fn roster_in(rows: &Rows, pruning_through: Option<MachineId>) -> Roster {
 fn unsampled(roster: &[MachineObservation], entry: MachineId) -> bool {
     let mut peers = roster
         .iter()
-        .filter(|machine| machine.machine.id != entry && !machine.unarrived())
+        .filter(|machine| {
+            machine.machine.id != entry
+                && machine.membership != ployz_core::MembershipObservation::Conflict
+        })
         .peekable();
     peers.peek().is_some()
         && peers.all(|peer| peer.membership == ployz_core::MembershipObservation::Unknown)

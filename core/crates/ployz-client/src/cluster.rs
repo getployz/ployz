@@ -366,6 +366,20 @@ impl ClientExt for Client {
     }
 }
 
+/// The ID of the one Machine the entry lists that `target` names, its Machine ID or else
+/// its name. A call routes by that ID alone, so a name two Machines share never picks one.
+///
+/// # Errors
+/// Returns the listing's error, or NotFound or Ambiguous when `target` names no single
+/// listed Machine.
+pub async fn exact_machine(
+    client: &Client,
+    target: &ployz_core::MachineTarget,
+) -> Result<MachineId, RpcError> {
+    let machines = client.clone().machines().await?;
+    Ok(visible_machine(target, &machines)?.machine.id)
+}
+
 pub fn snapshot_from_partial(
     machines: Vec<MachineObservation>,
     containers: PartialResult<Vec<ContainerObservation>, RpcError>,
@@ -393,7 +407,6 @@ pub fn snapshot_from_partial(
         census: None,
         prune_unread: BTreeMap::new(),
         down_with_full_disk: BTreeSet::new(),
-        failover_holds: BTreeMap::new(),
     })
 }
 

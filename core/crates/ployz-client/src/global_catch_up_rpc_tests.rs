@@ -57,18 +57,20 @@ async fn catch_up_beside_doors(role: bool, busy: bool) -> BesideDoors {
         ensured.clone(),
         joiner.clone(),
         founder.clone(),
-        busy.then_some(quiet),
+        busy.then_some(quiet.clone()),
     );
-    let (mut client, server) =
-        crate::connect::test_support::rpc_client(move |rpc: Request<OpaquePayload>| {
+    // The client enters the joiner and holds a route to each other Server.
+    let fleet: Vec<_> = [Some(joiner.id), Some(founder.id), busy.then_some(quiet.id)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut client = crate::connect::test_support::fleet_client(
+        crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap()),
+        &fleet,
+        move |selected: MachineId, rpc: Request<OpaquePayload>| {
             let (target, founder, peers) = (target.clone(), peer_machine.clone(), peers.clone());
             let busy = busy_machine.clone();
             let (asked, created) = (asked.clone(), created.clone());
-            let selected = rpc
-                .metadata()
-                .get(ployz_core::ONE_TARGET_HEADER)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned);
             async move {
                 #[expect(
                     clippy::wildcard_enum_match_arm,
@@ -86,39 +88,40 @@ async fn catch_up_beside_doors(role: bool, busy: bool) -> BesideDoors {
                             .collect(),
                     }),
                     RpcRequestBody::ListContainers(_)
-                        if busy.as_ref().map(|busy| busy.id.as_str()) == selected.as_deref() =>
+                        if busy.as_ref().is_some_and(|busy| busy.id == selected) =>
                     {
                         std::future::pending::<()>().await;
                         unreachable!("a busy Server never answers")
                     }
                     RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
-                        containers: if selected.as_deref() == Some(founder.id.as_str()) {
+                        containers: if selected == founder.id {
                             peers
                         } else {
                             Vec::new()
                         },
                     }),
-                    RpcRequestBody::Inspect(_) => RpcResponse::from(MachineDetails {
-                        devices: Vec::new(),
-                        removed_keys: Vec::new(),
-                        removed_grants: Vec::new(),
-                        id: target.id,
-                        public_key: target.public_key,
-                        machine: Some(target.clone()),
-                        phase: LocalMachinePhase::Participating,
-                        advertised_endpoints: Vec::new(),
-                        store_version: Default::default(),
-                        rtts: Vec::new(),
-                        management_clients: Vec::new(),
-                        passkeys: Vec::new(),
-                        storage: None,
-                        upgrade: None,
-                        telemetry: None,
-                        token: None,
-                        sealing: None,
-                        founding: Default::default(),
-                        grants: Vec::new(),
-                    }),
+                    RpcRequestBody::Inspect(_) if selected == target.id => {
+                        RpcResponse::from(MachineDetails {
+                            devices: Vec::new(),
+                            removed_keys: Vec::new(),
+                            removed_grants: Vec::new(),
+                            id: target.id,
+                            public_key: target.public_key,
+                            machine: Some(target.clone()),
+                            phase: LocalMachinePhase::Participating,
+                            advertised_endpoints: Vec::new(),
+                            rtts: Vec::new(),
+                            management_clients: Vec::new(),
+                            passkeys: Vec::new(),
+                            storage: None,
+                            upgrade: None,
+                            telemetry: None,
+                            token: None,
+                            sealing: None,
+                            founding: Default::default(),
+                            grants: Vec::new(),
+                        })
+                    }
                     RpcRequestBody::SetIngressDoors(request) => {
                         asked.lock().unwrap().push(request);
                         let created = |hex| DoorOutcome {
@@ -139,8 +142,9 @@ async fn catch_up_beside_doors(role: bool, busy: bool) -> BesideDoors {
                 };
                 Ok(Response::new(response.encode().unwrap()))
             }
-        })
-        .await;
+        },
+    )
+    .await;
     let result = catch_up_globals(
         &mut client,
         &joiner,
@@ -148,7 +152,6 @@ async fn catch_up_beside_doors(role: bool, busy: bool) -> BesideDoors {
         |_| {},
     )
     .await;
-    server.abort();
     let doors = doors.lock().unwrap().clone();
     let ensured = ensured.lock().unwrap().clone();
     BesideDoors {
@@ -215,15 +218,12 @@ async fn a_target_that_does_not_answer_its_listing_is_named_in_the_refusal() {
     let target = machine('1', "target");
     let peer = machine('2', "peer");
     let (answering, silent) = (target.clone(), peer.clone());
-    let (client, server) =
-        crate::connect::test_support::rpc_client(move |rpc: Request<OpaquePayload>| {
+    // The client enters the peer and holds a route to the target.
+    let client = crate::connect::test_support::fleet_client(
+        crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap()),
+        &[peer.id, target.id],
+        move |selected: MachineId, rpc: Request<OpaquePayload>| {
             let (target, peer) = (answering.clone(), silent.clone());
-            let selected = rpc
-                .metadata()
-                .get(ployz_core::ONE_TARGET_HEADER)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("")
-                .to_owned();
             async move {
                 let body = rpc.into_inner().decode_request().unwrap().body;
                 let response = if matches!(body, RpcRequestBody::ListMachines(_)) {
@@ -241,20 +241,20 @@ async fn a_target_that_does_not_answer_its_listing_is_named_in_the_refusal() {
                         matches!(body, RpcRequestBody::ListContainers(_)),
                         "unexpected {body:?}"
                     );
-                    if selected == target.id.as_str() {
+                    if selected == target.id {
                         std::future::pending::<()>().await;
                     }
                     RpcResponse::from(ContainerList { containers: vec![] })
                 };
                 Ok(Response::new(response.encode().unwrap()))
             }
-        })
-        .await;
+        },
+    )
+    .await;
     let refusal = client
         .target_copies(&target.id, &qualified("app", "api"))
         .await
         .unwrap_err();
-    server.abort();
     assert!(refusal.target_unanswered(), "{refusal:?}");
     assert!(
         refusal

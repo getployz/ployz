@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use clap::ArgMatches;
 use ployz_core::authority::{
-    Against, Approved, ApprovedChange, AutoDeployRule, Before, Births, Held, Mounts,
-    ReviewedSource, RuleBodyDigest, RuleId, RuleSummary, RuleTerms, SelectedCommit, ServiceVersion,
-    SessionAdmission, Signed, SignedSource, SignerKey, Timestamp, Unknown, birth,
+    Against, Approved, ApprovedChange, AutoDeployRule, Before, Births, Held, Mounts, ReceiptProof,
+    ReceiptTrust, ReviewedSource, RuleBodyDigest, RuleId, RuleSummary, RuleTerms, SelectedCommit,
+    ServiceVersion, SessionAdmission, Signed, SignedSource, SignerKey, Timestamp, Unknown, birth,
     deploy::{ChangeError, content_addressed},
     rule::Builder,
     rule_draft::{RuleSourceView, renewed_platform},
@@ -67,6 +67,32 @@ pub(in crate::handlers) struct Enforcing {
     /// Each Server that can't be shown to check a signed version.
     pub(in crate::handlers) behind: Behind,
     pub(in crate::handlers) cannot_check_picks: Vec<String>,
+}
+
+fn first_server(
+    inventory: &[MachineObservation],
+    namespace: &Namespace,
+    spec: &RequestedServiceSpec,
+) -> Option<MachineId> {
+    let preferred = spec
+        .preferences
+        .as_ref()
+        .and_then(|prefs| prefs.prefer.as_ref())
+        .filter(|pick| pick.servers.len() == 1)
+        .and_then(|pick| pick.servers.first());
+    inventory
+        .iter()
+        .filter(|server| server.invites_rpc())
+        .filter(|server| {
+            ployz_core::requested_placement_eligibility(
+                spec,
+                namespace,
+                &server.machine,
+                server.storage.as_ref(),
+            ) == ployz_core::ServicePlacementEligibility::Eligible
+        })
+        .min_by_key(|server| Some(&server.machine.name) != preferred)
+        .map(|server| server.machine.id)
 }
 
 /// Servers that can't be shown to check what this Device signs, by name.
@@ -323,6 +349,9 @@ fn sign_asking(
     let parents = parents(store, environment, &target);
     let _ = decide.send(Asked {
         mounts,
+        provisioned: target
+            .iter()
+            .any(|spec| spec.volume_graph().has_mounted_provisioned_volume()),
         admissions: (parents.values())
             .filter_map(|parent| match parent {
                 Parent::Signed { statement, .. } => SessionAdmission::of(statement),
@@ -350,6 +379,19 @@ fn sign_asking(
         (&namespace, &plan.volumes, Some(&before)),
         now,
         |name| birth::nonce(&seed, name),
+        |spec, name| {
+            ruled
+                .drafted
+                .as_ref()
+                .and_then(|draft| draft.births.get(name))
+                .map_or_else(
+                    || {
+                        let listing = evidence.as_ref()?.listing.as_ref()?;
+                        first_server(&listing.inventory, &namespace, spec)
+                    },
+                    |birth| birth.first_on,
+                )
+        },
     ) {
         Ok(minted) => minted,
         Err(_) if unweighed && form.is_some() => return Ok(Outcome::AskWithServersEvidence),
@@ -1827,12 +1869,16 @@ pub(in crate::handlers) fn ask_data(
 
 struct Asked {
     mounts: bool,
+    provisioned: bool,
     admissions: Vec<SessionAdmission>,
 }
 
 struct Evidence {
     entry: Member,
-    admitted: Vec<(SessionAdmission, Timestamp)>,
+    /// The entry's receipt for each version a session got admitted there, and the
+    /// Members whose receipts it takes. Cloud vouches for neither.
+    admitted: Vec<(SessionAdmission, ReceiptProof)>,
+    receipts: Option<ReceiptTrust>,
     answers_for_itself: bool,
     /// Each Server this route knew of, by the name it reports.
     names: BTreeMap<MachineId, String>,
@@ -1840,6 +1886,7 @@ struct Evidence {
 }
 
 struct Listing {
+    inventory: Vec<MachineObservation>,
     /// The Servers whose listing came back.
     answered: BTreeSet<MachineId>,
     unheard: BTreeMap<MachineId, ployz_core::Unheard>,
@@ -1853,7 +1900,7 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<Asked>) ->
         .flatten()
         .map(String::as_str);
     let runtime = super::super::runtime().ok()?;
-    let (mut client, machines, details, answers_for_itself) = runtime.block_on(async {
+    let (mut client, mut machines, details, answers_for_itself) = runtime.block_on(async {
         tokio::time::timeout(PROBE_TIMEOUT, async {
             let mut client = route::connect_full(matches, context).await.ok()?;
             // The entry the dial confirmed, which every read below goes through.
@@ -1883,16 +1930,19 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<Asked>) ->
         .map(|seen| seen.machine.id)
         .collect();
     let asked = decided.recv().ok();
-    let admitted = match &asked {
+    let (admitted, receipts) = match &asked {
         Some(asked) if !asked.admissions.is_empty() => {
-            let at = runtime.block_on(client.admitted_at(asked.admissions.clone()));
-            (asked.admissions.iter().copied().zip(at))
-                .filter_map(|(admission, at)| Some((admission, at?)))
-                .collect()
+            let answer = runtime
+                .block_on(client.admitted(asked.admissions.clone()))
+                .unwrap_or_default();
+            let admitted = (asked.admissions.iter().copied().zip(answer.admitted))
+                .filter_map(|(admission, held)| Some((admission, held?.receipt)))
+                .collect();
+            (admitted, answer.trust)
         }
-        Some(_) | None => Vec::new(),
+        Some(_) | None => (Vec::new(), None),
     };
-    let listing = if asked.is_some_and(|asked| asked.mounts) {
+    let listing = if let Some(asked) = asked.filter(|asked| asked.mounts) {
         let (live, down_with_full_disk) = runtime.block_on(async {
             tokio::join!(
                 client.live_services_from(&machines, EnvironmentValues::Redacted),
@@ -1900,7 +1950,13 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<Asked>) ->
             )
         });
         let live = live.ok()?.containers;
+        if asked.provisioned {
+            runtime.block_on(client.observe_machine_storage(&mut machines));
+            let entry = client.entry_machine();
+            machines.sort_by_key(|server| (Some(server.machine.id) != entry, server.machine.id));
+        }
         Some(Listing {
+            inventory: machines,
             answered: (live.successes.iter())
                 .map(|success| success.machine_id)
                 .collect(),
@@ -1928,6 +1984,7 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<Asked>) ->
     Some(Evidence {
         entry: Member::of(details),
         admitted,
+        receipts,
         answers_for_itself,
         names,
         listing,
@@ -1965,17 +2022,23 @@ fn bases(
                 } => match evidence {
                     None => Before::Claimed(Unknown::Unread, spec),
                     Some(evidence) => {
-                        let admitted = SessionAdmission::of(&statement).and_then(|asked| {
-                            (evidence.admitted.iter())
-                                .find(|(admission, _)| *admission == asked)
-                                .map(|(_, at)| *at)
-                        });
+                        let mut statement = statement;
+                        // A receipt the version already carries stands: the entry may
+                        // no longer hold one, or not answer.
+                        if statement.admission.is_none() {
+                            statement.admission =
+                                SessionAdmission::of(&statement).and_then(|asked| {
+                                    (evidence.admitted.iter())
+                                        .find(|(admission, _)| *admission == asked)
+                                        .map(|(_, receipt)| Box::new(*receipt))
+                                });
+                        }
                         Approved::verify(
                             &statement,
                             (*spec).clone(),
                             (&evidence.entry.trusted, cluster),
                             (namespace, &service),
-                            admitted,
+                            evidence.receipts.as_ref(),
                         )
                         .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved)
                     }
@@ -2221,7 +2284,7 @@ pub(in crate::handlers) fn probe(matches: &ArgMatches) -> Probe {
 fn unclaimed(observed: &[MachineObservation]) -> BTreeSet<MachineId> {
     observed
         .iter()
-        .filter(|observed| observed.can_be_asked())
+        .filter(|observed| observed.invites_rpc())
         .map(|observed| &observed.machine)
         .filter(|machine| machine.runtime.claim(SIGNED_VERSION_CAPABILITY) == Claim::Unclaimed)
         .map(|machine| machine.id)

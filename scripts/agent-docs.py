@@ -22,8 +22,6 @@ GRANDFATHERED_DESCRIPTION_CEILINGS = {
     "verify-runner-standing": 1430,
     "verify-upgrade-attempt": 1565,
     "verify-volume-delete": 1035,
-    "verify-volume-marks": 2156,
-    "verify-volume-runs": 1731,
 }
 DOC_GLOBS = ["AGENTS.md", "**/AGENTS.md", "**/CLAUDE.md", "**/CODING_STANDARDS.md", "**/DESIGN.md",
              ".agents/**/*.md", ".claude/**/*.md"]

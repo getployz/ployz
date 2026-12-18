@@ -7,7 +7,6 @@ import type { Actor, Caller } from "#/modules/identity/actor";
 import { sendInngestEvent } from "#/modules/inngest/client";
 import { type ServerPolicyChangeRequestedEventData, createKeyedServerPolicyChangeRequestedEvent, serverPolicyChangeRequested } from "#/modules/machines/machines.events";
 import { drainActiveOn } from "#/modules/machines/server-drain.server";
-import { targetedMessage, volumeRunTargeting } from "#/modules/machines/server-drain-volumes.server";
 import {
   isEmptyPolicyChange,
   machineUpdateForPolicyChange,
@@ -36,22 +35,10 @@ const DRAINING = "A drain is running on this server. Wait for it to finish.";
 const undoesDrain = (organizationId: string, machineId: MachineId, change: ServerPolicyChange) =>
   change.acceptsServices === true ? drainActiveOn(organizationId, machineId) : Effect.succeed(false);
 
-/**
- * A Volume moving onto the Server starts its Service there once it lands, and that start doesn't ask whether the
- * Server takes services, so turning them off waits until no Volume Run targets it.
- */
-const strandsMove = Effect.fn("ServerPolicy.strandsMove")(function* (organizationId: string, machineId: MachineId, change: ServerPolicyChange) {
-  if (change.acceptsServices !== false) return null;
-  const targeted = yield* volumeRunTargeting(organizationId, machineId);
-  return targeted === null ? null : targetedMessage(targeted);
-});
-
-/** Why the change can't apply now: it would undo a Drain, or turn services off under a Volume moving there. */
 const changeRefusal = Effect.fn("ServerPolicy.changeRefusal")(function* (
   organizationId: string, machineId: MachineId, change: ServerPolicyChange,
 ) {
-  if (yield* undoesDrain(organizationId, machineId, change)) return DRAINING;
-  return yield* strandsMove(organizationId, machineId, change);
+  return (yield* undoesDrain(organizationId, machineId, change)) ? DRAINING : null;
 });
 
 const refuseWhileDraining = Effect.fn("ServerPolicy.refuseWhileDraining")(function* (

@@ -11,17 +11,12 @@ import type {
   CliReadSealingRecoveryInput,
   CliRotateSealingRecoveryInput,
 } from "#/modules/sealing/sealing-key";
-import { clusterSealingKey, clusterSealingKeyGenerator, organizationSealingKey, sealingKeyOwner } from "#/modules/machines/tables";
+import { clusterSealingKey, organizationSealingKey, sealingKeyOwner } from "#/modules/machines/tables";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
 import { organizationRecoveryCopy } from "#/modules/passkeys/tables";
 import { requireAccessById } from "#/modules/organization/access.server";
 import { Database } from "#/server/database.server";
 import { Conflict, NotFound } from "#/server/public-error";
-
-const generatorOf = (organizationId: string, clusterKey: string) => and(
-  eq(clusterSealingKeyGenerator.organizationId, organizationId),
-  eq(clusterSealingKeyGenerator.clusterKey, clusterKey),
-);
 
 /** A Server reported a Sealing Key that another Organization's Cluster already recorded. Nothing was recorded. */
 export class SealingKeyHeldElsewhere extends Data.TaggedError("SealingKeyHeldElsewhere")<{
@@ -160,9 +155,11 @@ export const hasRecoveryCopy = Effect.fn("SealingKey.hasRecoveryCopy")(function*
   return row !== undefined;
 });
 
-export const forgetRecoveryCopies = Effect.fn("SealingKey.forgetRecoveryCopies")(function* (organizationId: string) {
+export const forgetRecoveryCopies = Effect.fn("SealingKey.forgetRecoveryCopies")(function* (organizationId: string, sealingPublicKey: string) {
   const { drizzle } = yield* Database;
-  yield* drizzle.delete(organizationRecoveryCopy).where(eq(organizationRecoveryCopy.organizationId, organizationId));
+  yield* drizzle.delete(organizationRecoveryCopy).where(and(
+    eq(organizationRecoveryCopy.organizationId, organizationId), eq(organizationRecoveryCopy.sealingPublicKey, sealingPublicKey),
+  ));
 });
 
 export const forgetClusterSealingKey = Effect.fn("SealingKey.forgetClusterKey")(function* (
@@ -173,7 +170,6 @@ export const forgetClusterSealingKey = Effect.fn("SealingKey.forgetClusterKey")(
     eq(clusterSealingKey.organizationId, organizationId), eq(clusterSealingKey.clusterKey, clusterKey),
     eq(clusterSealingKey.publicKey, publicKey),
   ));
-  yield* drizzle.delete(clusterSealingKeyGenerator).where(generatorOf(organizationId, clusterKey));
 });
 
 /**
@@ -279,27 +275,4 @@ export const rotateCliSealingRecovery = Effect.fn("SealingKey.rotateRecoveryForC
 ) {
   yield* requireAccessById(actor, input.organizationId, "servers:operate");
   return yield* rotateRecoveryBackup(input.organizationId, input.publicKey, input.currentDigest, input.backup);
-});
-
-export const readSealingKeyGenerator = Effect.fn("SealingKey.readGenerator")(function* (organizationId: string, clusterKey: string) {
-  const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select({ machineId: clusterSealingKeyGenerator.machineId }).from(clusterSealingKeyGenerator)
-    .where(generatorOf(organizationId, clusterKey));
-  return row?.machineId;
-});
-
-export const chooseSealingKeyGenerator = Effect.fn("SealingKey.chooseGenerator")(function* (
-  organizationId: string, clusterKey: string, candidate: MachineId,
-) {
-  const { drizzle } = yield* Database;
-  yield* drizzle.insert(clusterSealingKeyGenerator).values({ organizationId, clusterKey, machineId: candidate }).onConflictDoNothing();
-  return (yield* readSealingKeyGenerator(organizationId, clusterKey)) ?? candidate;
-});
-
-export const forgetSealingKeyGenerator = Effect.fn("SealingKey.forgetGenerator")(function* (
-  organizationId: string, clusterKey: string, generator: MachineId,
-) {
-  const { drizzle } = yield* Database;
-  yield* drizzle.delete(clusterSealingKeyGenerator)
-    .where(and(generatorOf(organizationId, clusterKey), eq(clusterSealingKeyGenerator.machineId, generator)));
 });

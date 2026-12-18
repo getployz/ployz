@@ -111,7 +111,7 @@ async fn destroy_cluster_resets_machines_destroys_namespaces() {
 async fn node_destroy_cluster_covers_teardown_and_unconfirmed_missing_names() {
     let (description, loss, worker, _down, service) = cluster_fixture();
     let session = UnixSession::start().await;
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     session
         .assert_sdk_script(
             "node_destroy_cluster.js",
@@ -137,7 +137,7 @@ async fn cluster_session() -> (
     let (description, loss, worker, down, service) = cluster_fixture();
     let session = UnixSession::start().await;
     let spawned = session
-        .spawn_machine(description.machine_id, service.clone())
+        .spawn_fleet(description.machine_id, service.clone())
         .await;
     let client = timeout(
         Duration::from_secs(5),
