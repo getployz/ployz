@@ -196,8 +196,11 @@ fetch_asset_or_fall_back() {
         [67]:[67]) unreachable ;;
         *:0) ;;
         *)
-            network_failure "$code" &&
-                error "Couldn't reach GitHub or ployz.sh. Run the command again"
+            if network_failure "$code"; then
+                echo "ERROR: Couldn't reach GitHub or ployz.sh. Run the command again" >&2
+                echo "  $1 from $PLOYZ_GITHUB_URL and $PLOYZ_FALLBACK_URL (curl exit $primary_code, $code)" >&2
+                exit 1
+            fi
             status=
             ;;
     esac

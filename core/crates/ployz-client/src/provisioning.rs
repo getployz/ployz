@@ -139,7 +139,7 @@ pub enum ProvisionError {
     /// The shared Machine installer exited unsuccessfully.
     #[error("Ployz installer exited with {status}")]
     InstallFailed { status: std::process::ExitStatus },
-    /// The local installer exited unsuccessfully, and this was the last line it wrote.
+    /// The local installer exited unsuccessfully, and this was the last message it wrote, with its indented causes below.
     #[error("{reason}")]
     InstallRefused { reason: String },
     /// The Server's First Key could not be armed with this computer's key.
@@ -1182,7 +1182,7 @@ async fn run_installer(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(ProvisionError::Install)?;
-    let mut held_reason: Option<String> = None;
+    let mut held: Vec<String> = Vec::new();
     if let Some(stderr) = child.stderr.take() {
         let mut reader = tokio::io::BufReader::new(stderr);
         let mut bytes = Vec::new();
@@ -1193,21 +1193,34 @@ async fn run_installer(
             != 0
         {
             let line = String::from_utf8_lossy(&bytes);
-            if line.trim().is_empty() {
+            let text = line.trim_end();
+            if text.trim().is_empty() {
                 crate::ui::note_inline(&line);
-            } else if let Some(held) = held_reason.replace(line.trim_end().to_owned()) {
-                crate::ui::note_inline(format!("{held}\n"));
+            } else if line.starts_with(char::is_whitespace) && !held.is_empty() {
+                held.push(text.to_owned());
+            } else if line.starts_with(char::is_whitespace) {
+                crate::ui::note_inline(&line);
+            } else {
+                let earlier = std::mem::replace(&mut held, vec![text.to_owned()]);
+                if !earlier.is_empty() {
+                    crate::ui::note_inline(format!("{}\n", earlier.join("\n")));
+                }
             }
             bytes.clear();
         }
     }
-    match (installer_status(child.wait().await), held_reason) {
-        (Err(ProvisionError::InstallFailed { .. }), Some(reason)) => {
+    match installer_status(child.wait().await) {
+        Err(ProvisionError::InstallFailed { .. }) if !held.is_empty() => {
+            let reason = held
+                .iter()
+                .map(|line| line.trim())
+                .collect::<Vec<_>>()
+                .join("\n");
             Err(ProvisionError::InstallRefused { reason })
         }
-        (result, held) => {
-            if let Some(held) = held {
-                crate::ui::note_inline(format!("{held}\n"));
+        result => {
+            if !held.is_empty() {
+                crate::ui::note_inline(format!("{}\n", held.join("\n")));
             }
             result
         }
@@ -1262,6 +1275,21 @@ mod tests {
         .unwrap();
         assert!(
             matches!(result, Err(ProvisionError::InstallRefused { reason }) if reason == "Storage refused by this host")
+        );
+    }
+
+    #[tokio::test]
+    async fn installer_reason_keeps_the_headline_first_with_its_causes_below() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = dir.path().join("installer");
+        super::setup_tests::write_executable(&daemon, b"#!/bin/sh\necho 'Downloading ployzd' >&2\necho \"Couldn't reach GitHub. Run the command again (it resumes)\" >&2\necho '  cause: download v1.2.3/ployzd from github.com, 4 attempts' >&2\necho '  cause: operation timed out' >&2\nexit 1\n");
+        let result = run_installer(&daemon, None, "1.2.3", Preparation::SoftwareOnly).await;
+        let Err(ProvisionError::InstallRefused { reason }) = result else {
+            panic!("expected a refusal, got {result:?}");
+        };
+        assert_eq!(
+            reason,
+            "Couldn't reach GitHub. Run the command again (it resumes)\ncause: download v1.2.3/ployzd from github.com, 4 attempts\ncause: operation timed out"
         );
     }
 

@@ -130,6 +130,8 @@ if PATH="$TMP/bin:$PATH" FAKE_OS=Linux FAKE_ARCH=x86_64 FAKE_RELEASE="$TMP/relea
 fi
 grep -Fqx "ERROR: Couldn't reach GitHub or ployz.sh. Run the command again" "$TMP/error" \
     || { cat "$TMP/error" >&2; exit 1; }
+grep -Fq "from https://example.invalid and https://fallback.invalid (curl exit" "$TMP/error" \
+    || { cat "$TMP/error" >&2; exit 1; }
 
 printf '#!/bin/sh\nexec "$@"\n' > "$TMP/bin/sudo"
 chmod 0755 "$TMP/bin/sudo"
