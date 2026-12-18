@@ -1,6 +1,16 @@
 ---
 name: verify-retired-fence
 description: Model-check the reset fence on removed Containers' bridge addresses (Gone's arm at drain floor before stop, Held stop never arming and its restore, Retired's arm before Docker remove, disarm after failed remove, hand_out before create, rebuild from kernel PLOYZ-RETIRED at daemon start, keeper re-apply after external flush, reboot) and proxy carried route dropping deleted rows, via core/crates/ployz-verify/src/retired_fence.rs (ployz_decide::retired_fence, ployz_core::carried_in_view). Use when a change touches core/crates/ployz-decide/src/retired_fence.rs, core/crates/ployzd-core/src/network/linux/bridge/retired.rs, stop_checked, Leaving or StopThenRemove in core/crates/ployzd-core/src/machine/local_machine/container.rs, Lifecycle::retire, create_container or join_bridge in core/crates/ployzd-core/src/docker/lifecycle.rs, install, Installed::reapply, write_retired or rebuild_retired in core/crates/ployzd-core/src/network/firewall.rs, carried_in_view or proxy_routes in core/crates/ployz-core/src/service/serving.rs, or Reach::pass in core/crates/ployzd-core/src/reach.rs.
+covers:
+  - core/crates/ployz-core/src/service/serving.rs
+  - core/crates/ployz-decide/src/retired_fence.rs
+  - core/crates/ployzd-core/src/docker/lifecycle.rs
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs
+  - core/crates/ployzd-core/src/network/firewall.rs
+  - core/crates/ployzd-core/src/network/linux/bridge/retired.rs
+  - core/crates/ployzd-core/src/network/linux/firewall_keeper.rs
+  - core/crates/ployzd-core/src/reach.rs
+sync: 771d89ad57e49826c211f0614ad041ad2ddfd1e2
 ---
 
 # Verify the retired fence
@@ -85,4 +95,4 @@ These are out of scope:
 
 A green model says nothing about any of these.
 
-Sync commit: `771d89ad57`, the re-apply that rewrites PLOYZ-RETIRED from the set. Code in the description's list that changed after it has not been rechecked.
+The header's `sync:` commit is the re-apply that rewrites PLOYZ-RETIRED from the set. Code in the description's list that changed after it has not been rechecked.

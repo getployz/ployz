@@ -1,6 +1,12 @@
 ---
 name: verify-runtime-rows
 description: Model-check `ployz.runtime.changes.v1` end to end (a replicated table taking inserts, updates, deletes and undecodable writes; the Corrosion subscription on the entry delivering a snapshot then change events and dropping, mid-snapshot included; the entry's RuntimeRows, re-snapshot sweep and per-subscriber RuntimeOutbox; a reader that connects, lags, drops and reconnects keeping its fold, and the mirror of the ops it returns) with the Stateright model in core/crates/ployz-verify/src/runtime_rows.rs, which calls the real reducer. Use when a change touches core/crates/ployz-core/src/runtime_rows.rs (RuntimeRows::apply, ready, view; RuntimeView::snapshot_ops, unlisted, keys, incomplete, diff; RuntimeOutbox::push, take), ployzd's runtime changes producer (the typed Corrosion events, the table sources and their re-snapshot sweep, the route that registers an outbox and reads view() under one lock), or the Cloud hub's fold of the changes stream.
+covers:
+  - core/crates/ployz-core/src/runtime_rows.rs
+  - core/crates/ployzd-api/src/machine_api/local.rs
+  - core/crates/ployzd-core/src/runtime_changes.rs
+  - dashboard/src/modules/runtime/runtime-hub.server.ts
+sync: 0921effc6fdc99454b9b5b8a28708335c4d3dc28
 ---
 
 # Verify runtime rows
@@ -70,4 +76,4 @@ Bounds: one row kind (certificates), two or three keys, two decodable values, tw
 - `core/crates/ployz-core/src/runtime_rows.rs`: called, not copied.
 - The producer and the route as PLOY-96 designs them; when ployzd's producer and the Cloud hub land, reread them against `step` and add their files here.
 
-Sync commit: `0921effc6f`, the `runtime_rows.rs` this model was checked against.
+The header's `sync:` commit holds the `runtime_rows.rs` this model was checked against.

@@ -1,6 +1,31 @@
 ---
 name: verify-volume-marks
 description: Model-check a Volume.Seed request against the ZFS ployz:* marks (seed, promote, cut, pulled) on one Machine, while Docker's Create adopts the seeded root, a later Move cuts it away, and a mirror pull brings it back as a Mirror, via core/crates/ployz-verify. Use when a change touches core/crates/ployzd-volplugin/src/volume_plugin/seed.rs (seed_volume, seed_progress, SeedProgress, seeded, Copied::land, Renamed::finish_landing, Stale::replace), inspect.rs (root_marks, answering, receiving), ployz-decide volume_root.rs (RootCopy::parse), copy.rs (copy_cut, copy_pull, mark_pulled, copy_writer's ployz:seed clear), departure.rs (written_here, marked_written_here), marks.rs (Mark, Marks::holds_alone, Marks::received, Marks::clear_provenance, Marks::landed, Marks::promote_slot, Marks::pulled_local), storage.rs (create_volume's adoption, admit_mutation), slot.rs (park_root_in_slot), transfer.rs (Receives::take_failure, Receives::seed_failure, Receives::admit_seed, Status::busy), the Volume.Seed route in machine_api/local.rs, `LocalMachine::lock_switch` in machine/local_machine/switch.rs, admit_gen or check_gen in machine/local_machine/volume_copy.rs, FloorTurn in docker/spec_store.rs, SeedVolumeRequest or VolumeCopy::Root's mark in ployz-core's volume_switch.rs, or Cloud's seedVolume and sendSwitch in dashboard/src/modules/volume-run/. Also when a change touches a seed a Copy step admits: `CopyBinding` or `StartWindow` in volume_copy.rs, the `seed_copy` route, `bury`, `buried`, `Stale::restart`, `receive_point` and `may_start` in volume_plugin/seed.rs, the `destroy` hook in `VolumeStorage::zfs` (storage.rs), `create_marked_slot` in slot.rs, `Mark::CopyStep` in marks.rs, `seed_copy` and `plugin_closes` in machine/local_machine/volume_copy.rs, or `take_copy` in machine/local_machine/consumption.rs. Also when a change touches a preview's Close: machine/local_machine/preview_close.rs, volume_plugin/close.rs, `open_preview`, `preview_runs`, `begin_close`, `finish_close` or `previews` in consumption.rs, `remove_namespace` in docker/lifecycle.rs, or `admit_preview_arrival` in machine/local_machine/volume_copy.rs.
+covers:
+  - core/crates/ployz-decide/src/volume_root.rs
+  - core/crates/ployz-model/src/volume_switch.rs
+  - core/crates/ployzd-api/src/machine_api/local.rs
+  - core/crates/ployzd-core/src/docker/lifecycle.rs
+  - core/crates/ployzd-core/src/docker/spec_store.rs
+  - core/crates/ployzd-core/src/machine/local_machine/consumption.rs
+  - core/crates/ployzd-core/src/machine/local_machine/preview_close.rs
+  - core/crates/ployzd-core/src/machine/local_machine/switch.rs
+  - core/crates/ployzd-core/src/machine/local_machine/volume_copy.rs
+  - core/crates/ployzd-volplugin/src/volume_copy.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/close.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/copy.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/departure.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/inspect.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/marks.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/seed.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/slot.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/storage.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/transfer.rs
+  - dashboard/src/modules/volume-copies/mirror-sync/mirror-sync.server.ts
+  - dashboard/src/modules/volume-run/tables.ts
+  - dashboard/src/modules/volume-run/volume-run.cluster.server.ts
+  - dashboard/src/modules/volume-run/volume-run.inngest.ts
+sync: 48582970f957293b4e37d63c7620a5d620b4a24b
 ---
 
 # Verify Volume marks
@@ -58,7 +83,7 @@ A counterexample is a **lead**, not a verdict. Confirm each step of the story ag
 - If a step does something the code cannot, fix the model and say so. Three places are the usual suspects. `actions` decides when the later run's steps may run. `seed` holds the order of the reads in `seed_progress` (`core/crates/ployzd-volplugin/src/volume_plugin/seed.rs:217-280`) and of `seed_volume`'s arms (`core/crates/ployzd-volplugin/src/volume_plugin/seed.rs:168-210`). `Received` and `MarkPulled` decide what a pull leaves on the slot.
 - If every step matches the code, it is a finding. Report it in plain words with the path. Keep the property and the model as they are, because weakening either to go green hides the bug.
 
-The finding this model was built on, confirmed step by step at `0928c565975b97f0446d60298f30a3a5267f1a97`, before the fix, has a path of 15 rows. Step 7's citations of `core/crates/ployzd-api/src/machine_api/local.rs` hold at that commit, not at the sync commit below.
+The finding this model was built on, confirmed step by step at `0928c565975b97f0446d60298f30a3a5267f1a97`, before the fix, has a path of 15 rows. Step 7's citations of `core/crates/ployzd-api/src/machine_api/local.rs` hold at that commit, not at the header's `sync:` commit.
 
 1. The seed run sends Seed, and the attempt fails short of an answer, so the request stays in transit while the step resends (`dashboard/src/modules/volume-run/volume-run.cluster.server.ts:1207`).
 2. The resend finds no slot (`SeedProgress::Absent`), makes one, and starts `copy_snapshot` (`core/crates/ployzd-volplugin/src/volume_plugin/seed.rs:198-208`, `copy_point` in the same file). Another resend, after the copy completes, lands it (`SeedProgress::Copied`, `core/crates/ployzd-volplugin/src/volume_plugin/seed.rs:258-274`, `Copied::land` in the same file). The root carries `ployz:seed` and `ployz:promote` (`core/crates/ployzd-volplugin/src/volume_plugin/seed.rs:106-110`, the marks listed by `Marks::landed` in `core/crates/ployzd-volplugin/src/volume_plugin/marks.rs`). Cloud reads the root and ends the run done (`dashboard/src/modules/volume-run/volume-run.inngest.ts:816`, `821`).
@@ -98,7 +123,7 @@ When a change intentionally alters the Seed or the marks (a new guard, a new bra
 3. Keep `a_seed_needs_the_floor_of_into`. Its printed path is the record of what the floor keeps out, and the path a Seed without a gen still takes.
 4. If a property's meaning changes, change its text and say why in the PR body. Narrow a property only when the code is right and the property was wrong about the design.
 5. If the change adds a branch, add a `COVERAGE` row naming it, with the `omit` that takes it out.
-6. Move the sync commit below forward only after you confirmed each covered function still reads as the model says.
+6. Move the header's `sync:` forward only after you confirmed each covered function still reads as the model says.
 
 ## Bounds and blind spots
 
@@ -243,4 +268,4 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `dashboard/src/modules/volume-run/tables.ts`: the `gen` identity column.
 - `core/crates/ployzd-volplugin/src/volume_plugin/tests/seed_tests.rs`: `a_seed_replaces_a_slot_a_mirror_pull_marked_or_that_holds_no_point`, the designed replacement the model must keep.
 
-Sync commit: `48582970f957293b4e37d63c7620a5d620b4a24b`, the commit this model was checked against, and every line cited above is at it except step 7's citations of `core/crates/ployzd-api/src/machine_api/local.rs`, which are at `0928c565975b97f0446d60298f30a3a5267f1a97`. Code in the list above that changed after it has not been rechecked.
+The header's `sync:` commit is the commit this model was checked against, and every line cited above is at it except step 7's citations of `core/crates/ployzd-api/src/machine_api/local.rs`, which are at `0928c565975b97f0446d60298f30a3a5267f1a97`. Code in the list above that changed after it has not been rechecked.

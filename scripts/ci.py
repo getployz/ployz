@@ -23,7 +23,7 @@ CONTRACT_SCRIPTS = {
     "check-release-tag.sh", "release-tag.sh", "promote-release.sh",
     "publish-github-release.sh",
     "agent-docs.py", "test-agent-docs.py", "membership-lint.py", "test-membership-lint.py",
-    "quorum-lint.py",
+    "quorum-lint.py", "verify-drift.py", "test-verify-drift.py",
 }
 
 
@@ -238,6 +238,8 @@ def main():
         command.add_argument("head", nargs="?", default="HEAD")
     commands.add_parser("ready")
     commands.add_parser("nightly")
+    commands.add_parser("report-issue").add_argument("title")
+    commands.add_parser("close-issue").add_argument("title")
     args = parser.parse_args()
     if args.command == "after-merge":
         # A push whose before is unknown (a new branch, or a force push) gets every after-merge check.
@@ -267,6 +269,10 @@ def main():
                 file.write("| Check | Selection |\n|---|---|\n")
                 for job in sorted(JOBS):
                     file.write(f"| {job} | {'Run' if job in selected else 'Skipped: inputs unchanged'} |\n")
+    elif args.command == "report-issue":
+        report_issue(args.title, sys.stdin.read())
+    elif args.command == "close-issue":
+        close_issue(args.title)
     elif args.command == "nightly":
         needs = json.loads(os.environ["CI_NEEDS"])
         failed = failed_jobs(needs)
