@@ -291,14 +291,20 @@ impl Embedded {
             targets.push(None);
         }
         let targets = &targets;
+        let pass = Mutex::new(RefreshPass::Steady);
+        let pass_ref = &pass;
         stream::iter(record.journal_active.iter().zip(reviewed))
-            .map(|(row, hint)| async move {
+            .for_each_concurrent(8, |(row, hint)| async move {
                 if row.id == record.id() {
-                    return RefreshPass::Steady;
+                    return;
                 }
                 let source = Member::from(row);
                 let Some(pin) = binding(&source) else {
-                    return RefreshPass::Incomplete;
+                    let mut guard = pass_ref
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    *guard = guard.combine(RefreshPass::Incomplete);
+                    return;
                 };
                 let mut address = EndpointAddr::new(pin);
                 if active {
@@ -335,14 +341,14 @@ impl Embedded {
                     };
                     outcome = outcome.combine(step);
                 }
-                outcome
+                let mut guard = pass_ref
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                *guard = guard.combine(outcome);
             })
-            .buffer_unordered(8)
-            .fold(
-                RefreshPass::Steady,
-                |acc, next| async move { acc.combine(next) },
-            )
-            .await
+            .await;
+        pass.into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// # Errors
