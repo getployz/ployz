@@ -1,4 +1,5 @@
 import type { DnsRecord, DomainRow } from "@ployz/sdk";
+import { getSubdomain } from "tldts";
 import { type CloudflareSetup, type ClusterIngressObservation, type MovedHostname, unservedMoves } from "#/modules/ingress/doors";
 import { tunnelTarget } from "#/modules/ingress/cloudflare.zone";
 import type { DoorsWant } from "#/modules/ingress/doors.states";
@@ -70,10 +71,7 @@ export type SwitchPlan = {
   readonly partial: boolean;
 };
 
-const recordName = (hostname: string) => {
-  const labels = hostname.split(".");
-  return labels.length > 2 ? labels.slice(0, -2).join(".") : "@";
-};
+const recordName = (hostname: string) => getSubdomain(hostname, { allowPrivateDomains: true }) || "@";
 
 const depthUnder = (hostname: string, zone: string) => {
   if (!hostname.endsWith(`.${zone}`)) return null;
