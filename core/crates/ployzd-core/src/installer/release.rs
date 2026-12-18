@@ -78,7 +78,7 @@ impl ReleaseSource {
     ) -> Result<Option<Vec<u8>>, Error> {
         match self {
             Self::Published => {
-                let downloads = published()?;
+                let downloads = shared_downloads()?;
                 downloads
                     .get(&format!("v{target}/{file}"))
                     .await
@@ -95,8 +95,6 @@ impl ReleaseSource {
         }
     }
 
-    /// `file` from release `target` once its sha256 is `sha256`. A published one is kept in the
-    /// host's [`ReleaseCache`], so a rerun or an interrupted download reuses what it has.
     async fn archive(
         &self,
         target: &MachineVersion,
@@ -106,7 +104,7 @@ impl ReleaseSource {
     ) -> Result<Vec<u8>, Error> {
         let path = match self {
             Self::Published => {
-                let downloads = published()?;
+                let downloads = shared_downloads()?;
                 let path = ReleaseCache::on_host().archive(target, sha256, file);
                 downloads
                     .archive(&format!("v{target}/{file}"), &path, sha256)
@@ -226,9 +224,7 @@ fn download_client() -> Result<reqwest::Client, Error> {
         .map_err(|error| download_error("build download client", &error))
 }
 
-/// This process's downloads from the release mirrors, shared so a mirror that was slow for one
-/// asset isn't tried first for the next.
-fn published() -> Result<&'static ReleaseDownloads, Error> {
+fn shared_downloads() -> Result<&'static ReleaseDownloads, Error> {
     static DOWNLOADS: OnceLock<ReleaseDownloads> = OnceLock::new();
     if let Some(downloads) = DOWNLOADS.get() {
         return Ok(downloads);

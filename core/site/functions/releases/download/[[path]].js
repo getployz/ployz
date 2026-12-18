@@ -1,7 +1,6 @@
 // Serves Ployz's GitHub release assets from ployz.sh, which has an IPv6 address; github.com and its
 // asset hosts don't. The assets are passed through unchanged, so installers verify the signed
-// checksums exactly as they do from GitHub. A release's assets don't change once published, so
-// each data center keeps what it fetched and answers Range requests from it.
+// checksums exactly as they do from GitHub.
 const RELEASES = "https://github.com/getployz/ployz/releases/download/";
 const ASSET = /^v[0-9A-Za-z.+-]+\/[0-9A-Za-z][0-9A-Za-z._+-]*$/;
 const PASSED = ["content-type", "content-length", "content-range", "etag", "last-modified"];

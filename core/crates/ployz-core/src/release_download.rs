@@ -1,8 +1,3 @@
-//! Downloads release assets from the [`release_mirrors`]. Each asset gets a few attempts; a
-//! mirror that times out or can't be reached hands over to the other, and an archive resumes
-//! from the bytes an earlier attempt or run kept. The signed checksums decide what installs, so
-//! which mirror served the bytes never matters.
-
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Read, Write},
@@ -62,8 +57,7 @@ pub enum Fetched {
 pub struct ReleaseDownloads {
     client: reqwest::Client,
     mirrors: [String; 2],
-    /// The mirror the next asset starts on: the last one that answered.
-    current: AtomicUsize,
+    last_answered: AtomicUsize,
     said: AtomicBool,
     say: Box<dyn Fn(&str) + Send + Sync>,
     backoff: Duration,
@@ -97,7 +91,7 @@ impl ReleaseDownloads {
         Self {
             client,
             mirrors,
-            current: AtomicUsize::new(0),
+            last_answered: AtomicUsize::new(0),
             said: AtomicBool::new(false),
             say: Box::new(say),
             backoff: FIRST_BACKOFF,
@@ -189,8 +183,6 @@ impl ReleaseDownloads {
         }
     }
 
-    /// Append what `url` serves past `part`'s length to `part`, or write it whole when the
-    /// mirror ignores the Range.
     async fn fetch_into(
         &self,
         url: String,
@@ -247,20 +239,17 @@ impl ReleaseDownloads {
         file.sync_all().map_err(failed)
     }
 
-    /// Fetch `asset` from the mirror that last answered, handing over to the other when it
-    /// times out or can't be reached, and trying again on a server error. A 404, a TLS
-    /// failure or a client error is the answer.
     async fn across_mirrors<T>(
         &self,
         asset: &str,
         mut fetch: impl AsyncFnMut(String) -> Result<T, ReleaseDownloadError>,
     ) -> Result<T, ReleaseDownloadError> {
-        let mut mirror = self.current.load(Ordering::Relaxed);
+        let mut mirror = self.last_answered.load(Ordering::Relaxed);
         let mut attempt = 1;
         loop {
             let error = match fetch(format!("{}/{asset}", self.mirror(mirror))).await {
                 Ok(fetched) => {
-                    self.current.store(mirror, Ordering::Relaxed);
+                    self.last_answered.store(mirror, Ordering::Relaxed);
                     return Ok(fetched);
                 }
                 Err(error) => error,
@@ -315,14 +304,10 @@ impl ReleaseDownloads {
     }
 }
 
-/// How a failed attempt bears on the next one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Trouble {
-    /// Nothing answered: the other mirror is tried at once.
     Unreachable,
-    /// A timeout, or a transfer cut off: the other mirror is tried after a pause.
     Slow,
-    /// A 5xx or 429: the same mirror is tried after a pause.
     Busy,
     Final,
 }
@@ -357,8 +342,6 @@ impl Trouble {
     }
 }
 
-/// Whether the connection dropped while it was set up, as a flaky link does; a TLS refusal
-/// says nothing about the link and stays an answer.
 fn cut_off(error: &(dyn std::error::Error + 'static)) -> bool {
     let mut link = Some(error);
     while let Some(error) = link {

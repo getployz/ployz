@@ -1056,7 +1056,7 @@ pub async fn provision_target(
             .install_installed(&host, version, storage, docker)
             .await;
     }
-    let release = Release::verify(&host.architecture).await?;
+    let release = Release::verify_for_remote(&host.architecture).await?;
     remote
         .install_release(&host, &release, version, storage, docker)
         .await
@@ -1162,7 +1162,6 @@ async fn install_local(
     run_installer(bootstrap.daemon(), staged.as_deref(), version, preparation).await
 }
 
-/// Run `daemon`'s installer, on the release staged in `release_dir` when there is one.
 async fn run_installer(
     daemon: &Path,
     release_dir: Option<&Path>,

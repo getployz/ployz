@@ -31,7 +31,6 @@ pub(super) struct Release {
 
 /// Where a [`Release`]'s archive is downloaded from.
 enum Mirrors {
-    /// The [`release_mirrors`], keeping what downloads in `kept`.
     Published {
         downloads: ReleaseDownloads,
         kept: Kept,
@@ -41,8 +40,6 @@ enum Mirrors {
     Local(PathBuf),
 }
 
-/// Where downloads are kept so a rerun reuses them: the host's [`ReleaseCache`] when this CLI
-/// sets up the host it runs on, else this user's cache directory.
 struct Kept {
     cache: ReleaseCache,
 }
@@ -55,9 +52,7 @@ fn this_version() -> Result<MachineVersion, ProvisionError> {
 }
 
 impl Release {
-    /// Verify this release's `checksums.txt` and its signature for another host, downloading
-    /// them from the [`release_mirrors`], without the archive itself.
-    pub(super) async fn verify(architecture: &str) -> Result<Self, ProvisionError> {
+    pub(super) async fn verify_for_remote(architecture: &str) -> Result<Self, ProvisionError> {
         let cache = std::env::var_os("XDG_CACHE_HOME")
             .filter(|directory| !directory.is_empty())
             .map(PathBuf::from)
@@ -71,7 +66,6 @@ impl Release {
         Self::published(architecture, kept).await
     }
 
-    /// [`Release::verify`] for the host this runs on, as root, reusing what an earlier run kept.
     pub(super) async fn verify_here() -> Result<Self, ProvisionError> {
         let kept = Kept {
             cache: ReleaseCache::on_host(),
@@ -90,7 +84,7 @@ impl Release {
             source: io::Error::other(error),
         })?;
         if let Some(earlier) = kept.cache.signed_checksums(&version) {
-            match verified(
+            match signed_archive_sha256(
                 &RELEASE_PUBLIC_KEYS,
                 archive,
                 &earlier.checksums,
@@ -121,7 +115,7 @@ impl Release {
             .get(&format!("{RELEASE}/{RELEASE_SIGNATURE_ASSET}"))
             .await
             .map_err(download_failed(&downloads))?;
-        let sha256 = verified(
+        let sha256 = signed_archive_sha256(
             &RELEASE_PUBLIC_KEYS,
             archive,
             &checksums,
@@ -165,7 +159,7 @@ impl Release {
         })?;
         let archive = daemon_archive(architecture)?;
         let signature = read_if_present(RELEASE_SIGNATURE_ASSET)?;
-        let sha256 = verified(
+        let sha256 = signed_archive_sha256(
             &[&ployz_testkit::release_key::release_public_key()],
             archive,
             &checksums,
@@ -212,8 +206,6 @@ impl Release {
         }
     }
 
-    /// Download the archive, or reuse the one an earlier run kept, and extract its daemon once
-    /// its sha256 matches.
     pub(super) async fn download(&self) -> Result<Bootstrap, ProvisionError> {
         let path = match &self.mirrors {
             Mirrors::Published { downloads, kept } => {
@@ -264,8 +256,6 @@ fn download_failed(
     }
 }
 
-/// The daemon that sets up the host this runs on: the installed one when it already is this
-/// CLI's release, so a rerun downloads nothing, else a verified download.
 pub(super) enum Installer {
     Installed(PathBuf),
     Downloaded(Bootstrap),
@@ -388,8 +378,7 @@ pub(super) async fn verify_command_version(
     }
 }
 
-/// The archive's sha256 from `checksums`, once `signature` verifies them.
-fn verified(
+fn signed_archive_sha256(
     public_keys: &[&str],
     archive: &str,
     checksums: &[u8],

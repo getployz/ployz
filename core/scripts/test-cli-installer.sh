@@ -88,8 +88,6 @@ for platform in Linux:x86_64:linux:amd64 Linux:aarch64:linux:arm64 Darwin:x86_64
     [ "$("$TMP/install/ployz" --version)" = 1.2.3 ]
 done
 
-# The release comes from github.com, and through ployz.sh when github.com can't be reached, as on
-# a server with only IPv6, or times out.
 for reach in github unreachable slow; do
     rm -f "$TMP/urls" "$TMP/install/ployz"
     env -u PLOYZ_GITHUB_URL -u PLOYZ_FALLBACK_URL PATH="$TMP/bin:$PATH" FAKE_OS=Linux FAKE_ARCH=x86_64 \
@@ -115,17 +113,14 @@ for reach in github unreachable slow; do
     fi
 done
 
-# Once github.com timed out, every later asset comes from ployz.sh without trying github.com again.
 [ "$(grep -c github.com "$TMP/urls")" = 1 ] || { cat "$TMP/urls" >&2; exit 1; }
 
-# A rerun with this release already installed downloads nothing.
 : > "$TMP/urls"
 PATH="$TMP/bin:$PATH" FAKE_OS=Linux FAKE_ARCH=x86_64 FAKE_RELEASE="$TMP/release" FAKE_CURL_LOG="$TMP/urls" \
     INSTALL_BIN_DIR="$TMP/install" PLOYZ_GITHUB_URL=https://example.invalid sh "$ROOT/install.sh" 1.2.3 > "$TMP/out"
 grep -Fqx "ployz 1.2.3 is already installed" "$TMP/out"
 [ ! -s "$TMP/urls" ] || { cat "$TMP/urls" >&2; exit 1; }
 
-# Both mirrors timing out says to run it again.
 rm -f "$TMP/install/ployz"
 if PATH="$TMP/bin:$PATH" FAKE_OS=Linux FAKE_ARCH=x86_64 FAKE_RELEASE="$TMP/release" FAKE_SLOW_HOST=.invalid \
     INSTALL_BIN_DIR="$TMP/install" PLOYZ_GITHUB_URL=https://example.invalid PLOYZ_FALLBACK_URL=https://fallback.invalid \

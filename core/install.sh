@@ -32,7 +32,6 @@ error() {
     exit 1
 }
 
-# A stalled transfer fails after 30 seconds without a byte, and each request is tried 4 times.
 download() {
     curl -sSL --retry 3 --connect-timeout 10 --speed-time 30 --speed-limit 1 "$@"
 }
@@ -177,9 +176,7 @@ unreachable() {
     error "Can't reach $host, which serves Ployz releases. Check this server's outbound internet access."
 }
 
-# Download release asset $1 into $tmp_dir and set status to its HTTP status. A network failure on
-# the primary mirror moves this and every later download to the fallback.
-fetch_asset() {
+fetch_asset_or_fall_back() {
     code=0
     status=$(download -w '%{http_code}' -o "$tmp_dir/$1" "$base_url/$1" 2> "$tmp_dir/curl.err") || code=$?
     primary_code=$code
@@ -225,18 +222,18 @@ install_cli() {
 
     # Every release has checksums.txt, so a 404 for it means the release doesn't exist.
     # A file:// mirror, as verify-release.sh uses, answers 000 when curl succeeds.
-    fetch_asset checksums.txt
+    fetch_asset_or_fall_back checksums.txt
     case "$status" in
         2??|000) ;;
         404) error "There's no Ployz release $version. Releases: $PLOYZ_GITHUB_URL/releases" ;;
         *) error "Failed to download checksums.txt${status:+ (HTTP $status)}" ;;
     esac
-    fetch_asset "$archive"
+    fetch_asset_or_fall_back "$archive"
     case "$status" in
         2??|000) ;;
         *) error "Failed to download $archive" ;;
     esac
-    fetch_asset checksums.txt.minisig
+    fetch_asset_or_fall_back checksums.txt.minisig
     case "$status" in
         2??|000) ;;
         *) error "Failed to download checksums.txt.minisig; ployz $version may predate signed releases" ;;

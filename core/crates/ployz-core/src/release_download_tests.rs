@@ -8,29 +8,21 @@ use tokio::{
 use super::*;
 
 enum Reply {
-    /// Read the request and never answer.
     Hang,
     Status(&'static str),
-    /// 200 with the whole body.
     Body(Vec<u8>),
-    /// 200 claiming the whole body, then the connection drops after `sent` bytes.
-    Cut {
-        body: Vec<u8>,
-        sent: usize,
-    },
-    /// 206 from the requested offset to the end.
-    Rest(Vec<u8>),
+    Cut { body: Vec<u8>, sent: usize },
+    PartialFromOffset(Vec<u8>),
 }
 
-/// The Range header each request carried, in order.
-type Seen = Arc<Mutex<Vec<Option<String>>>>;
+type RangeHeaders = Arc<Mutex<Vec<Option<String>>>>;
 
 async fn serve(
     reply: impl Fn(usize, Option<u64>) -> Reply + Send + Sync + 'static,
-) -> (String, Seen) {
+) -> (String, RangeHeaders) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let seen: Seen = Arc::default();
+    let seen: RangeHeaders = Arc::default();
     let recorded = seen.clone();
     let reply = Arc::new(reply);
     tokio::spawn(async move {
@@ -78,7 +70,7 @@ async fn serve(
                     body.get(..sent).unwrap().to_vec(),
                 ]
                 .concat(),
-                Reply::Rest(body) => {
+                Reply::PartialFromOffset(body) => {
                     let from = usize::try_from(offset.unwrap_or(0)).unwrap();
                     let rest = body.get(from..).unwrap().to_vec();
                     let range = format!(
@@ -131,7 +123,6 @@ async fn a_timeout_falls_back_and_says_so_once() {
 
     let fetched = downloads.get("v1.2.3/checksums.txt").await.unwrap();
     assert_eq!(fetched.as_deref(), Some(b"fallback".as_slice()));
-    // The next asset starts on the mirror that answered.
     downloads.get("v1.2.3/checksums.txt.minisig").await.unwrap();
     assert_eq!(primary_seen.lock().unwrap().len(), 1);
     let host = |url: &str| url.trim_start_matches("http://").to_owned();
@@ -230,7 +221,7 @@ async fn a_cut_off_download_resumes_with_a_range() {
                 sent: 70_000,
             }
         } else {
-            Reply::Rest(served.clone())
+            Reply::PartialFromOffset(served.clone())
         }
     })
     .await;
@@ -260,7 +251,7 @@ async fn a_cut_off_download_resumes_with_a_range() {
 async fn a_rerun_resumes_what_an_earlier_run_left() {
     let body = archive_bytes();
     let served = body.clone();
-    let (mirror, seen) = serve(move |_, _| Reply::Rest(served.clone())).await;
+    let (mirror, seen) = serve(move |_, _| Reply::PartialFromOffset(served.clone())).await;
     let (downloads, _) = downloads([&mirror, &mirror]);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("v1.2.3").join("archive.tar.gz");
@@ -317,7 +308,6 @@ async fn a_download_that_does_not_match_is_removed() {
     let (downloads, _) = downloads([&mirror, &mirror]);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("archive.tar.gz");
-    // A stale part from another build resumes first, then the download starts over once.
     fs::write(part_path(&path), b"stale").unwrap();
 
     let error = downloads

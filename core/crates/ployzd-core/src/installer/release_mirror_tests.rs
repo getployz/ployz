@@ -1,6 +1,3 @@
-//! Each failure class against real local sockets: a mirror that was never reached or timed out
-//! hands over to the next; a TLS failure or an HTTP status is the answer.
-
 use std::{
     net::SocketAddr,
     sync::{
@@ -190,7 +187,6 @@ async fn an_untrusted_certificate_never_falls_back() {
     assert!(chain.contains("certificate"), "{chain}");
 }
 
-/// The signed checksums decide what installs, so a slow GitHub hands over to ployz.sh.
 #[tokio::test]
 async fn a_timeout_falls_back() {
     let primary = "https://github.test";
