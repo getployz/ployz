@@ -96,7 +96,7 @@ async fn register_whose_reply_is_lost_keeps_its_uncertain_outcome_message() {
     .await;
     assert_eq!(
         wire(&error),
-        r#"{"code":"internal","details":{"machine_id":"0123456789abcdef0123456789abcdef","reply_lost":true},"message":"Register response lost; outcome may be uncertain: transport error"}"#
+        r#"{"code":"unavailable","details":{"machine_id":"0123456789abcdef0123456789abcdef","reason":"interrupted_call","reply_lost":true},"message":"Register response lost; outcome may be uncertain: transport error"}"#
     );
 }
 
@@ -107,7 +107,7 @@ async fn clear_management_client_whose_reply_is_lost_answers_with_the_transport_
         lost(|session| Box::pin(async move { session.clear_management_client(label).await })).await;
     assert_eq!(
         wire(&error),
-        r#"{"code":"internal","details":{"machine_id":"0123456789abcdef0123456789abcdef","reply_lost":true},"message":"transport error"}"#
+        r#"{"code":"unavailable","details":{"machine_id":"0123456789abcdef0123456789abcdef","reason":"interrupted_call","reply_lost":true},"message":"transport error"}"#
     );
 }
 
@@ -118,7 +118,7 @@ async fn set_management_client_whose_reply_is_lost_answers_with_the_transport_er
         lost(|session| Box::pin(async move { session.set_management_client(label).await })).await;
     assert_eq!(
         wire(&failure.error),
-        r#"{"code":"internal","details":{"machine_id":"0123456789abcdef0123456789abcdef","reply_lost":true},"message":"transport error"}"#
+        r#"{"code":"unavailable","details":{"machine_id":"0123456789abcdef0123456789abcdef","reason":"interrupted_call","reply_lost":true},"message":"transport error"}"#
     );
     assert!(failure.unanswered, "{failure:?}");
 }
@@ -140,6 +140,6 @@ async fn mint_build_grant_whose_reply_is_lost_answers_with_the_transport_error()
     .await;
     assert_eq!(
         wire(&error),
-        r#"{"code":"internal","details":{"machine_id":"0123456789abcdef0123456789abcdef","reply_lost":true},"message":"transport error"}"#
+        r#"{"code":"unavailable","details":{"machine_id":"0123456789abcdef0123456789abcdef","reason":"interrupted_call","reply_lost":true},"message":"transport error"}"#
     );
 }

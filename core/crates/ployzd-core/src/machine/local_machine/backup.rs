@@ -553,6 +553,9 @@ impl LocalMachine {
     /// held here never stands in for the current setting. It only keeps that exact
     /// setting counting once the Device that approved it is removed.
     pub(super) async fn raise_held_bucket(&self) -> Result<(Opened, SealingKey), Error> {
+        // A Machine with no Sealing Key has no bucket to open: answer before taking a turn,
+        // so the hourly loop on a Machine in no Cluster touches no lock.
+        self.sealing_for_backups()?;
         self.finish_mutation(move |local| async move {
             let installed = read_held(local.owner.data_dir())?.map(|held| held.digest);
             let setting = local.record().bucket_approval(installed)?;
