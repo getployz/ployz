@@ -17,9 +17,7 @@
 //! - the Store's record of the Deploy: each Service's node outcome (`node_outcomes` in
 //!   ployz-store deployment/outcomes.rs), the Deployment's end (a Refusal fails it, `record`
 //!   in deployment/record.rs), `all_waiting` (deployment/mod.rs), and `live`
-//!   (deployment/history.rs), which names the newest Deployment `record` stamped
-//!   `live_at`: one whose every operation completed, with at least one, and that left no
-//!   Service waiting.
+//!   (deployment/history.rs).
 //!
 //! Out of scope: execution failures, health checks and rollbacks; Bridge endpoint capacity
 //! and host ports (unbounded and none); Global Services; dependencies; a Server that
@@ -1232,8 +1230,6 @@ impl Verdict<'_> {
             .then(|| self.state.config.clone())
     }
 
-    /// Whether the Store reads the Deployment as having applied something: it ended
-    /// Applied and not `all_waiting`.
     fn reads_applied(&self) -> bool {
         self.applied() && !self.all_waiting()
     }
@@ -2094,8 +2090,6 @@ mod tests {
         assert!(broke(&path, WAITS_WHILE_SHORT));
     }
 
-    /// The Store's `all_waiting` before R5 read only blocked Services, so a Deploy that
-    /// left replicas waiting in one region and advanced nothing read applied.
     #[test]
     fn nothing_applied_needs_the_partial_wait() {
         let model = RegionPlacement {

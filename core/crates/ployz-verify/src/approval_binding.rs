@@ -14,15 +14,9 @@
 //! - **The asker** is folded into the start: the person saw `Plan::Asked` in an agent's
 //!   Proposal and approved it in the dashboard (`decideProposal`,
 //!   `dashboard/src/modules/proposals/proposals.server.ts`), so the Proposal's step carries
-//!   that plan's digest (`runCall`). `Signer` says whose yes it is: a person's, an agent's
-//!   (`approvals:answer` is in `PERSON_ONLY`, so `decideProposal` refuses it), or Cloud's
-//!   own. Cloud says its own yes in `writeDecided`
-//!   (`dashboard/src/modules/config-store/store-asks.ts`): when the Organization's rules ask
-//!   about an agent's write only if it destroys something, and the Store asks about a plan
-//!   Cloud's `destroys` reads as destroying nothing, Cloud calls again with the digest the
-//!   Store named. A person acting for themselves carries no digest: the Config API ignores
-//!   `x-ployz-approval` and runs their call (bbde8c6334), the dashboard confirms in its own
-//!   dialog, and no rule asks before a Drain.
+//!   that plan's digest (`runCall`). `Signer` says whose yes it is: a person's, an agent's,
+//!   or Cloud's own, which it says in `writeDecided`
+//!   (`dashboard/src/modules/config-store/store-asks.ts`).
 //! - **The editor** changes the plan once, at any step before the request ends: a
 //!   collaborator edits or discards the draft, a Deployment lands so a retry, a cancel or a
 //!   Deploy latest reads another version, every Server leaves, or the drained Server's
@@ -60,26 +54,12 @@
 //!   and check under them (`finish_admitted`, `checked_under`); `finish_installed` checks
 //!   when the call arrives and again under each turn its work takes later
 //!   (`Installed::service_turn`, `Installed::stop_turn` and `Installed::free_turn`, the
-//!   gate shared, or `Installed::exclusive_turn`) (`Command::Machine`). The key change holds
-//!   the gate exclusive, so every check under the gate shared sees the keys before it or
-//!   after it.
+//!   gate shared, or `Installed::exclusive_turn`) (`Command::Machine`).
 //!
 //! Open paths, which `open_paths` adds and the shipped check leaves out: a Cancel's digest
 //! binds the Deployment and the review version, which stay put when its runner claims it,
 //! so a yes to taking a queued Deployment out of the queue stops one already running
-//! (#4555, closed as not planned). No rule asks before a cancel, so no Proposal carries
-//! one today.
-//!
-//! No rule asks a person before a Drain (`decide`'s `NEVER_CONFIRMED`,
-//! `dashboard/src/modules/policy/decide.ts`), and `drainPlan` names no effects, so every
-//! Drain destroys nothing in its digest's terms: the digest binds its preview, the Services
-//! it moves and the ones it leaves. A Drain carries a yes only in an approved Proposal's
-//! step (`callCloud`'s `act`, as the dashboard), which `gateOperation` compares exactly and
-//! `drainServer` records `approved`, so `stillCovered` runs only that preview. Nothing makes
-//! such a Proposal today; the model keeps the path because the code still binds it. A
-//! caller outside the dashboard that carries a digest anyway is not weighed at the gate:
-//! the row is `approved` only when it matches, and otherwise the Drain runs as one nobody
-//! was asked about, as the same call without a digest does.
+//! (#4555, closed as not planned).
 //!
 //! A Drain retires no Global. Up to #4567 it retired each user Global's copy on the drained
 //! Server past `last_in`, which counts a crash-looping copy elsewhere In, so it could take
@@ -135,8 +115,7 @@ enum Write {
 
 impl Write {
     /// Whether Cloud says its own yes to this write: `writeDecided` resends only a write
-    /// whose rule asks when it destroys something, `decide`'s `agent:destroys`, which
-    /// covers no cancel or Sync. A Deploy latest destroys nothing, so the Store never asks.
+    /// whose rule asks when it destroys something, `decide`'s `agent:destroys`.
     const fn cloud_resends(self) -> bool {
         matches!(
             self,
@@ -213,7 +192,6 @@ impl Command {
                 &[Plan::Other, Plan::Harmless, Plan::Forgets]
             }
             Self::Store(Write::Cancel | Write::Move | Write::Latest) => &[Plan::Other],
-            // Every Drain plan destroys nothing: `drainPlan` names no effects.
             Self::Drain => &[Plan::Other, Plan::Gone],
             Self::Machine(_) => &[],
         }
@@ -299,11 +277,10 @@ struct Facts {
 impl Facts {
     /// Whether the write asks on every Deploy and retry (`Asks::EveryDeploy`): a
     /// Proposal's step does (`writeCall`), and `writeDecided` resends with `destroys`, as
-    /// its first call asked. Before f06d2a6351 a person's yes came from their own `ployz`
-    /// through the Config API, which asked as for anyone.
+    /// its first call asked.
     const fn every(self, broken: Broken) -> bool {
         match self.signer {
-            Signer::Person => !broken.cloud_calls_twice,
+            Signer::Person => !broken.person_yes_through_config_api,
             Signer::Agent => true,
             Signer::Cloud => false,
         }
@@ -311,8 +288,7 @@ impl Facts {
 }
 
 /// What the Store's gate holds from Cloud (`ployz_store::trusted::Approval`, without
-/// `NotRequired`, which carries no yes: Cloud sends it for a write no rule asks about, or
-/// in an Organization with no approver).
+/// `NotRequired`).
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Approval {
     Required,
@@ -361,8 +337,7 @@ enum Why {
 enum Exec {
     Ready,
     /// Cloud's first Store call carried no yes, and the Store asked for the digest Cloud
-    /// says its own yes to (`writeDecided`), or, for a person's yes before f06d2a6351, the
-    /// digest that yes names: its second call carries it.
+    /// says its own yes to (`writeDecided`): its second call carries it.
     Resending,
     /// The Drain's row holds the digest its gate weighed, or the Machine admitted the call,
     /// and its run is still to come.
@@ -391,8 +366,7 @@ struct Wrote {
     /// The yes behind it counts: a person's, Cloud's own, or a Device's key the Machine
     /// still accepts.
     valid: bool,
-    /// A yes stood behind it. Cloud's first call carries none, so what it writes is a
-    /// write no one said yes to, outside the property.
+    /// A yes stood behind it.
     yes: bool,
 }
 
@@ -479,9 +453,10 @@ impl State {
 /// A guard taken out, to replay the code before the commit that added it.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 struct Broken {
-    /// f06d2a6351: Cloud's first Store call carries no yes, and only after an ask naming
-    /// the yes's digest does a second call carry it.
-    cloud_calls_twice: bool,
+    /// f06d2a6351: a person's yes comes from their own `ployz` through the Config API,
+    /// which asks as for anyone, and whose first Store call carries no yes: only after an
+    /// ask naming the yes's digest does a second call carry it.
+    person_yes_through_config_api: bool,
     /// f06d2a6351: `review::approve`'s shortcut for a Save or Deploy that destroys nothing
     /// lets it through without weighing a carried yes.
     approve_skips_yes: bool,
@@ -506,7 +481,6 @@ struct Broken {
     /// 8836d08f2f: `move_asks` answered nothing without weighing a carried yes.
     move_skips_yes: bool,
     /// 1c93248b9b: an agent's yes counts as a person's, as the Config API took one then.
-    /// Now the Config API reads no yes, and `decideProposal` refuses an agent's.
     agent_yes_unrefused: bool,
     /// 1c93248b9b: `gateOperation` lets a plan with no effects through before it compares a
     /// carried digest.
@@ -710,7 +684,6 @@ impl ApprovalBinding {
         }
     }
 
-    /// The effect runs on the plan as it stands; `yes` when a yes stood behind the call.
     fn run(&self, state: &mut State, yes: bool) {
         state.wrote = Some(Wrote {
             plan: state.live,
@@ -720,17 +693,27 @@ impl ApprovalBinding {
         state.exec = Exec::Ran;
     }
 
+    /// `writeDecided`'s resend of a plan `destroys` reads as destroying nothing, or
+    /// `named === asked` under `person_yes_through_config_api`.
+    const fn resends(ask: Ask) -> bool {
+        matches!(ask.digest, Plan::Asked)
+    }
+
+    /// Whether `plan` names an effect for this command: `drainPlan` names none.
+    fn names_effects(&self, plan: Plan) -> bool {
+        self.command != Command::Drain && plan.destroys()
+    }
+
     /// The Store write or writes a yes is sent in: an approved Proposal's step
     /// (`runCall`, `writeCall`), one call carrying the yes, or `handleConfigRequest`'s
     /// `writeDecided`, whose first call carries none and whose second carries Cloud's own.
     fn send_store(&self, state: &mut State, write: Write) {
         let broken = self.broken;
-        // `decideProposal` takes `approvals:answer`, which `PERSON_ONLY` keeps from an agent.
         if state.facts.signer == Signer::Agent && !broken.agent_yes_unrefused {
             state.refuse(Why::Agent);
             return;
         }
-        let first = if state.facts.signer == Signer::Cloud || broken.cloud_calls_twice {
+        let first = if state.facts.signer == Signer::Cloud || broken.person_yes_through_config_api {
             Approval::Required
         } else {
             Approval::Approved(Plan::Asked)
@@ -738,10 +721,7 @@ impl ApprovalBinding {
         match self.store_gate(write, state.facts, state.live, first) {
             Ok(()) => self.run(state, state.facts.signer != Signer::Cloud),
             Err(_) if first.carried() => state.refuse(Why::Asked),
-            // `writeDecided`: Cloud reads the asked plan as destroying nothing a person must
-            // see, so it calls again with that digest (and before f06d2a6351, `named ===
-            // asked`). A plan that moved on destroys something else, which asks a person.
-            Err(ask) if ask.digest == Plan::Asked => state.exec = Exec::Resending,
+            Err(ask) if Self::resends(ask) => state.exec = Exec::Resending,
             Err(_) => state.refuse(Why::Asked),
         }
     }
@@ -778,9 +758,8 @@ impl ApprovalBinding {
         }
         let agent = state.facts.signer == Signer::Agent;
         let digest = plan.digest(self.broken);
-        // Before 1c93248b9b a plan with no effects passed before anything else, and
-        // `drainPlan` names none.
-        let admitted = self.broken.gate_skips_yes || (!agent && digest == Plan::Asked);
+        let admitted = (self.broken.gate_skips_yes && !self.names_effects(plan))
+            || (!agent && digest == Plan::Asked);
         match (admitted, agent) {
             (true, _) => state.exec = Exec::Waiting { digest },
             (false, true) => state.refuse(Why::Agent),
@@ -806,10 +785,9 @@ impl ApprovalBinding {
             return;
         }
         let matches = present && seen.plan.digest(broken) == digest;
-        // `drainPlan` names no effects, so covering a plan with no effects whether or not
-        // its row is `approved` covers every Drain; before bad55e1aed, `plan === null`
-        // covered one whose Server left the frame.
-        let covered = broken.drain_runs_harmless || (broken.drain_runs_gone && !present) || matches;
+        let covered = (broken.drain_runs_harmless && (!present || !self.names_effects(seen.plan)))
+            || (broken.drain_runs_gone && !present)
+            || matches;
         if covered {
             state.exec = Exec::Covered { digest };
         } else {
@@ -1314,7 +1292,7 @@ fn reads_as(model: &ApprovalBinding, action: Action, after: &State) -> String {
                 "executor: writeDecided's first Store call carries no yes, {} weighs `required`, {outcome}",
                 gate_words(write)
             ),
-            Command::Store(write) if broken.cloud_calls_twice => format!(
+            Command::Store(write) if broken.person_yes_through_config_api => format!(
                 "executor: handleConfigRequest's first Store call carries no yes (under Broken), {} weighs `required`, {outcome}",
                 gate_words(write)
             ),
@@ -1487,7 +1465,6 @@ mod tests {
         breaks_where(model, BOUND, move |path| ends(&last(path)))
     }
 
-    /// The first break that runs `plan` under a yes that counts: a person's, or Cloud's own.
     fn yes_runs(model: ApprovalBinding, plan: Plan) -> State {
         last(&breaks_ending(model, move |state| {
             state.wrote
@@ -1515,7 +1492,7 @@ mod tests {
     fn a_save_needs_its_yes_in_the_write() {
         for write in [Write::Save, Write::Deploy] {
             let broken = Broken {
-                cloud_calls_twice: true,
+                person_yes_through_config_api: true,
                 ..Broken::default()
             };
             let ran = yes_runs(without(Command::Store(write), broken), Plan::Harmless);
@@ -1654,9 +1631,6 @@ mod tests {
         });
     }
 
-    /// 1c93248b9b: the Config API took an agent's yes. With the yes in the write, the Store
-    /// runs an agent's echo of the digest an ask showed it. Today the Config API reads no
-    /// yes, and `decideProposal` refuses an agent's answer (`PERSON_ONLY`).
     #[test]
     fn the_config_api_refuses_an_agent_s_yes() {
         let broken = Broken {
@@ -1679,7 +1653,7 @@ mod tests {
     #[test]
     fn the_two_call_handler_ran_an_agent_s_yes() {
         let broken = Broken {
-            cloud_calls_twice: true,
+            person_yes_through_config_api: true,
             agent_yes_unrefused: true,
             ..Broken::default()
         };
@@ -1693,10 +1667,6 @@ mod tests {
         );
     }
 
-    /// 1c93248b9b: `gateOperation` let a Drain with no effects through before comparing a
-    /// carried digest, and recorded that plan's digest, so the fixed `stillCovered` then
-    /// matched it. `drainPlan` names no effects, so every Drain whose preview moved since
-    /// the yes ran.
     #[test]
     fn a_drain_s_gate_weighs_its_yes_before_its_shortcut() {
         let broken = Broken {
@@ -1706,8 +1676,6 @@ mod tests {
         yes_runs(without(Command::Drain, broken), Plan::Other);
     }
 
-    /// 1c93248b9b: `stillCovered` covered any plan with no effects, so a Drain a person
-    /// said yes to ran once its preview moved after its gate.
     #[test]
     fn a_drain_runs_only_its_exact_plan() {
         let broken = Broken {

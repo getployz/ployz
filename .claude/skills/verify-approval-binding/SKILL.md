@@ -70,7 +70,7 @@ Green is 22 passing tests, in three groups:
 
 | Fix | `Broken` flag | Command |
 |---|---|---|
-| f06d2a6351 | `cloud_calls_twice` (a person's yes sent only on a second call), `approve_skips_yes` | Save, Deploy |
+| f06d2a6351 | `person_yes_through_config_api` (a person's yes sent only on a second call), `approve_skips_yes` | Save, Deploy |
 | 0f29e0d3f3 | `empty_save_skips_yes`, `forget_unbound`, `cancel_skips_unless_theirs` | Save, ShutDown, RemovalRetry, Cancel |
 | 8836d08f2f | `retry_skips_yes`, `forget_skips_yes`, `shutdown_skips_yes`, `remove_skips_yes`, `cancel_skips_yes`, `move_skips_yes` | Retry, ShutDown, RemovalRetry, Remove, Cancel, Move |
 | 1c93248b9b | `agent_yes_unrefused` (now `decideProposal`'s refusal), `gate_skips_yes`, `drain_runs_harmless` | Save, Drain |
