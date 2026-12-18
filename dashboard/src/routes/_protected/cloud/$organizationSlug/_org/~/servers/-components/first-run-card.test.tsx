@@ -80,7 +80,7 @@ it("makes a code once your role allows it, without a click", async () => {
   expect(create).not.toHaveBeenCalled();
   await act(async () => resolve({ members: [{ you: true, role: "owner", name: "Ada", email: "ada@example.com", joined_at: "2026-10-01T00:00:00Z" }], invites: [], mail: false, support: false }));
   expect(await screen.findByText(LINE, { exact: false })).toBeTruthy();
-  expect(create).toHaveBeenLastCalledWith({ data: { organizationSlug: "ada", servers: 1 } });
+  expect(create).toHaveBeenLastCalledWith({ data: { organizationSlug: "ada", servers: 1, resume: true } });
   expect(screen.getByText("Works for one server, for 24 hours")).toBeTruthy();
 });
 
@@ -109,7 +109,7 @@ it("makes a new code for as many servers as Options asks", async () => {
   fireEvent.change(screen.getByLabelText("Servers"), { target: { value: "5" } });
   fireEvent.blur(screen.getByLabelText("Servers"));
   expect(await screen.findByText("Works for 5 servers, for 24 hours")).toBeTruthy();
-  expect(create).toHaveBeenLastCalledWith({ data: { organizationSlug: "ada", servers: 5 } });
+  expect(create).toHaveBeenLastCalledWith({ data: { organizationSlug: "ada", servers: 5, resume: false } });
   fireEvent.change(screen.getByLabelText("Servers"), { target: { value: "101" } });
   fireEvent.blur(screen.getByLabelText("Servers"));
   expect(create).toHaveBeenCalledTimes(2);
@@ -129,7 +129,7 @@ it("keeps a copied code, and founds with public ports when no plan was chosen", 
 
 it("follows the server through its steps", async () => {
   minted();
-  progress([{ connectedAt: "2026-10-23T10:00:00Z", claimedAt: "2026-10-23T10:01:00Z", joined: false, name: "web-1" }]);
+  progress([{ connectedAt: "2026-10-23T10:00:00Z", claimedAt: "2026-10-23T10:01:00Z", joined: false, name: "web-1", failure: null }]);
   render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
   expect(await screen.findByText("Server connected")).toBeTruthy();
   expect(screen.getByText("Installing Ployz")).toBeTruthy();
@@ -137,9 +137,61 @@ it("follows the server through its steps", async () => {
   expect(starting?.querySelector('[data-slot="spinner"]')).not.toBeNull();
 });
 
+const failedAt = (failure: Partial<NonNullable<InstallCodeServer["failure"]>>) => ({
+  connectedAt: "2026-10-23T10:00:00Z", claimedAt: null, joined: false, name: null,
+  failure: { at: "2026-10-23T10:02:00Z", step: "install" as const, error: "Docker 26.1.5 is too old", blockers: [], fix: null, ...failure },
+});
+
+it("turns the step that failed into the error and the way out, with the fix line when the server names it", async () => {
+  minted();
+  progress([failedAt({
+    error: "2 things to fix before this server can join\nDocker 26.1.5 is too old\nBuildx 0.13.1 is too old",
+    blockers: [{ code: "docker_too_old", message: "Docker 26.1.5 is too old" }, { code: "buildx_too_old", message: "Buildx 0.13.1 is too old" }],
+    fix: "replace_docker",
+  })]);
+  const copy = vi.fn().mockResolvedValue(undefined);
+  Object.assign(navigator, { clipboard: { writeText: copy } });
+  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
+  await screen.findByText("Run the command again on the server.");
+  const installing = screen.getByText("Installing Ployz").closest("li");
+  expect(installing?.querySelector('[data-slot="spinner"]')).toBeNull();
+  expect(installing?.textContent).toContain("2 things to fix before this server can join");
+  expect(installing?.textContent).toContain("Run the command again on the server.");
+  expect(screen.getByText("Buildx 0.13.1 is too old")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(installing?.querySelector("pre")?.textContent).toBe("2 things to fix before this server can join\nDocker 26.1.5 is too old\nBuildx 0.13.1 is too old");
+  fireEvent.click(screen.getByRole("button", { name: "Copy command to replace Docker" }));
+  await waitFor(() => expect(copy).toHaveBeenCalledWith(`${LINE} --replace-docker`));
+});
+
+it("offers no fix line for a failure without one, and no expand for a short one", async () => {
+  minted();
+  progress([failedAt({ step: "storage", error: "Could not download bootstrap release checksums." })]);
+  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
+  await screen.findByText("Run the command again on the server.");
+  const starting = screen.getByText("Starting your cluster").closest("li");
+  expect(starting?.textContent).toContain("Could not download bootstrap release checksums.");
+  expect(screen.queryByRole("button", { name: /replace Docker/u })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+});
+
+it("asks for the code a server is still running only when the card opens", async () => {
+  const create = minted();
+  progress();
+  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Options" }));
+  fireEvent.change(screen.getByLabelText("Servers"), { target: { value: "2" } });
+  fireEvent.blur(screen.getByLabelText("Servers"));
+  await screen.findByText("Works for 2 servers, for 24 hours");
+  expect(create.mock.calls.map(([call]) => call.data)).toEqual([
+    { organizationSlug: "ada", servers: 1, resume: true },
+    { organizationSlug: "ada", servers: 2, resume: false },
+  ]);
+});
+
 it("offers Approve for the server that waits, told apart from another with its name", async () => {
   minted();
-  const claimed = { connectedAt: "2026-10-23T10:00:00Z", claimedAt: "2026-10-23T10:01:00Z", joined: false, name: "web-1" };
+  const claimed = { connectedAt: "2026-10-23T10:00:00Z", claimedAt: "2026-10-23T10:01:00Z", joined: false, name: "web-1", failure: null };
   progress([claimed, claimed], ["a011a011a011a011a011a011a011a011", "b022b022b022b022b022b022b022b022"]);
   waitingFor({ id: "c033c033c033c033c033c033c033c033", name: "web-1" }, { id: "a011a011a011a011a011a011a011a011", name: "web-1" });
   render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);

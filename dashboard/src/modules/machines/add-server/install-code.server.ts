@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import crypto from "node:crypto";
-import { and, asc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { checkedNow } from "#/db/tables";
 import { BASE32 } from "#/lib/base32";
@@ -19,6 +19,7 @@ import { ployzVersion } from "#/modules/runtime/ployz.server";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { NotFound, RateLimited, Unauthorized } from "#/server/public-error";
+import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { rateLimitWait, recordRateEvent } from "#/server/rate-limit.server";
 
 const TOKEN_DIGITS = 8;
@@ -48,6 +49,38 @@ const failureKey = (organizationId: string) => `install-code-failure:${organizat
 
 const live = () => and(isNull(machineInstallCode.revokedAt), gt(machineInstallCode.expiresAt, checkedNow()));
 
+/** A Server traded the code and hasn't joined yet, while its token lasts. */
+const serverInFlight = () => sql<boolean>`exists (select 1 from ${machineEnrollmentToken}
+  where ${machineEnrollmentToken.installCodeId} = ${machineInstallCode.id}
+  and ${machineEnrollmentToken.joinedMachineId} is null and ${machineEnrollmentToken.expiresAt} > ${checkedNow()})`;
+
+/**
+ * The person's newest live code that a Server is still running, or that they copied and still has room, so a reopened
+ * card keeps showing its line and how its Server is doing instead of leaving it behind.
+ */
+export const resumableInstallCode = Effect.fn("InstallCode.resumable")(function* (organizationId: string, userId: string, ingressClosed: boolean) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select({
+    id: machineInstallCode.id,
+    encryptedCode: machineInstallCode.encryptedCode,
+    servers: machineInstallCode.servers,
+    expiresAt: machineInstallCode.expiresAt,
+  })
+    .from(machineInstallCode)
+    .where(and(
+      eq(machineInstallCode.organizationId, organizationId),
+      eq(machineInstallCode.createdByUserId, userId),
+      eq(machineInstallCode.ingressClosed, ingressClosed),
+      isNotNull(machineInstallCode.encryptedCode),
+      live(),
+      or(serverInFlight(), and(isNotNull(machineInstallCode.copiedAt), lt(machineInstallCode.claimed, machineInstallCode.servers))),
+    ))
+    .orderBy(desc(machineInstallCode.createdAt))
+    .limit(1);
+  if (row?.encryptedCode == null) return null;
+  return { ...row, code: (yield* SecretEncryption).decrypt(row.encryptedCode) };
+});
+
 /**
  * A code for the card that just opened, carrying the key the dashboard's line would carry. The person's earlier codes
  * that no Server used and no one copied go, so a code left on screen stops working.
@@ -58,6 +91,17 @@ export const mintInstallCode = Effect.fn("InstallCode.mint")(function* (actor: A
   const key: InstallKey = yield* readInstallKey(actor, input.organizationSlug);
   if (key.kind !== "key") return key;
   const ingressClosed = (yield* readTrafficPlan(organization.id))?.kind === "tunnel";
+  const shown = {
+    kind: "code",
+    account: key.account,
+    ingressClosed,
+    cloudOrigin: (yield* AppConfig).app.url.origin,
+    ployzVersion: ployzVersion(),
+  } as const;
+  const resumed = input.resume === true ? yield* resumableInstallCode(organization.id, actor.userId, ingressClosed) : null;
+  if (resumed !== null) {
+    return { ...shown, id: resumed.id, code: resumed.code, servers: resumed.servers, expiresAt: resumed.expiresAt.toISOString() } satisfies InstallCode & { readonly kind: "code" };
+  }
   const digits = randomDigits(TOKEN_DIGITS) + keyFingerprint(key.key);
   const { drizzle } = yield* Database;
   yield* drizzle.update(machineInstallCode)
@@ -73,6 +117,7 @@ export const mintInstallCode = Effect.fn("InstallCode.mint")(function* (actor: A
     organizationId: organization.id,
     createdByUserId: actor.userId,
     codeHash: sha256Hex(digits),
+    encryptedCode: (yield* SecretEncryption).encrypt(grouped(digits)),
     keyFingerprint: keyFingerprint(key.key),
     lineKey: key.key,
     servers: input.servers,
@@ -87,15 +132,11 @@ export const mintInstallCode = Effect.fn("InstallCode.mint")(function* (actor: A
     properties: { source: "dashboard", servers: input.servers },
   });
   return {
-    kind: "code",
+    ...shown,
     id: minted.id,
     code: grouped(digits),
     servers: input.servers,
     expiresAt: minted.expiresAt.toISOString(),
-    account: key.account,
-    ingressClosed,
-    cloudOrigin: (yield* AppConfig).app.url.origin,
-    ployzVersion: ployzVersion(),
   } satisfies InstallCode & { readonly kind: "code" };
 });
 
@@ -180,6 +221,7 @@ export const readInstallCodeProgress = Effect.fn("InstallCode.progress")(functio
     joinedMachineId: machineEnrollmentToken.joinedMachineId,
     name: machineEnrollmentToken.claimedName,
     machineId: machineEnrollmentToken.claimedMachineId,
+    failure: machineEnrollmentToken.setupFailure,
   })
     .from(machineEnrollmentToken)
     .where(eq(machineEnrollmentToken.installCodeId, input.id))
@@ -192,6 +234,7 @@ export const readInstallCodeProgress = Effect.fn("InstallCode.progress")(functio
       joined: server.joinedMachineId !== null,
       name: server.name,
       machineId: server.machineId,
+      failure: server.joinedMachineId === null ? server.failure : null,
     })),
   } satisfies InstallCodeProgress;
 });

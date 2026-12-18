@@ -256,6 +256,18 @@ async fn access(matches: &ArgMatches, context: Option<&str>) -> Result<Access, E
     }
 }
 
+/// The Cloud sign-in a command reaches the Cluster through; `None` when it names a Cluster to
+/// dial, is signed out, or its sign-in is broken.
+pub(super) async fn cloud_sign_in(
+    matches: &ArgMatches,
+    context: Option<&str>,
+) -> Option<Credential> {
+    match access(matches, context).await {
+        Ok(Access::Cloud(credential)) => Some(credential),
+        Ok(Access::Direct { .. }) | Err(_) => None,
+    }
+}
+
 /// [`connect`], or `None` when Cloud says this Organization has no Servers yet.
 pub(super) async fn connect_or_none(
     matches: &ArgMatches,

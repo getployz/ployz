@@ -5,6 +5,7 @@ import { createdAt, type EncryptedSecretValue, sqlStringLiterals, updatedAt } fr
 import { MACHINE_ID_SQL } from "#/lib/schema";
 import { user } from "#/modules/identity/tables";
 
+import type { SetupFailure } from "#/modules/machines/add-server/setup-failure";
 import { MACHINE_REMOVE_ATTEMPT_STATES, type MachineRemoveAttemptState, type MachineRemoveResult } from "#/modules/machines/machine-removal-states";
 
 import { CLEANUP_END_CODES, CLEANUP_STATES, type CleanupEndCode, type CleanupState } from "#/modules/machines/namespace-cleanup-states";
@@ -392,6 +393,10 @@ export const machineEnrollmentToken = pgTable(
     /** Minted with Cloudflare Tunnel chosen: a Server that founds with it starts the Cluster with ports 80 and 443 closed. */
     ingressClosed: boolean("ingress_closed").default(false).notNull(),
     installCodeId: uuid("install_code_id").references(() => machineInstallCode.id, { onDelete: "cascade" }),
+    /** When the install line last started a run with this token. */
+    setupStartedAt: timestamp("setup_started_at", { mode: "date", withTimezone: true }),
+    /** The latest run's failure; a later run, a success or a join puts it behind. */
+    setupFailure: jsonb("setup_failure").$type<SetupFailure>(),
     createdAt,
     updatedAt,
   },
@@ -412,7 +417,8 @@ export const machineEnrollmentToken = pgTable(
 
 /**
  * The code an Install Line's `join` carries: a short token, then the fingerprint of the `pk1_` key the Server trusts. A
- * Server trades it for its own enrollment token, up to `servers` times until it expires. Only its hash is stored.
+ * Server trades it for its own enrollment token, up to `servers` times until it expires. Its hash finds it, and the
+ * encrypted copy lets a reopened card show the same line while a Server is still running it.
  */
 export const machineInstallCode = pgTable(
   "machine_install_code",
@@ -421,6 +427,7 @@ export const machineInstallCode = pgTable(
     organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
     createdByUserId: uuid("created_by_user_id").notNull().references(() => user.id, { onDelete: "restrict" }),
     codeHash: text("code_hash").notNull(),
+    encryptedCode: jsonb("encrypted_code").$type<EncryptedSecretValue>(),
     /** The code's second half: the first 80 bits of the SHA-256 of `lineKey`, as 16 base32 digits. */
     keyFingerprint: text("key_fingerprint").notNull(),
     lineKey: text("line_key").notNull(),

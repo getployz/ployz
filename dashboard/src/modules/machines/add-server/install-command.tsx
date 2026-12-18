@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, XIcon } from "lucide-react";
 import { CopyButton } from "#/components/copy-button";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
@@ -22,6 +22,7 @@ import { MissingKey } from "./copy-block";
 import { pendingJoinsQueryOptions } from "./passkey-join.queries";
 import { JoinApprovalAction } from "./join-approval";
 import type { PendingJoin } from "./join-refusal";
+import { REPLACE_DOCKER, type SetupFailure } from "./setup-failure";
 import { ADD_SERVERS_REFUSED, useKeepInstallCode, useMintInstallCode } from "./use-install-line";
 
 export function InstallCommand({ organizationSlug, cluster }: {
@@ -41,11 +42,12 @@ export function InstallCommand({ organizationSlug, cluster }: {
   const [cloudInit, setCloudInit] = useState(false);
   const [hostDefaults, setHostDefaults] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
-  const remint = useCallback((count: number) => mutate(count, { onSuccess: setMinted }), [mutate]);
+  const remint = useCallback((count: number, resume = false) => mutate({ servers: count, resume }, { onSuccess: setMinted }), [mutate]);
+  const [resume, setResume] = useState(true);
 
   useEffect(() => {
-    if (allowed) remint(servers);
-  }, [allowed, remint, servers]);
+    if (allowed) remint(servers, resume);
+  }, [allowed, remint, servers, resume]);
 
   const remintOnceSaved = (saving: Promise<void>) => saving.then(() => remint(servers));
   const picking = cluster === null ? null : {
@@ -63,7 +65,7 @@ export function InstallCommand({ organizationSlug, cluster }: {
 
   if (gate.reason === ADD_SERVERS_REFUSED) return <p className="text-sm text-muted-foreground">{ADD_SERVERS_REFUSED}</p>;
   const options = (
-    <Options organizationSlug={organizationSlug} cluster={picking} servers={servers} onServers={setServers} />
+    <Options organizationSlug={organizationSlug} cluster={picking} servers={servers} onServers={(count) => { setResume(false); setServers(count); }} />
   );
   if (tokenMissing) {
     return (
@@ -74,7 +76,7 @@ export function InstallCommand({ organizationSlug, cluster }: {
     );
   }
   if (minted === undefined || mint.isError) {
-    return mint.isError ? <Button variant="outline" className="w-fit" onClick={() => remint(servers)}>Try again</Button> : <Skeleton className="h-11 w-full" />;
+    return mint.isError ? <Button variant="outline" className="w-fit" onClick={() => remint(servers, true)}>Try again</Button> : <Skeleton className="h-11 w-full" />;
   }
   if (minted.kind !== "code") return <MissingKey organizationSlug={organizationSlug} installKey={minted} />;
   return (
@@ -111,6 +113,7 @@ function MintedCode({ organizationSlug, code, stale, founding, cloudInit, onClou
   const progress = useQuery(installCodeProgressQueryOptions(organizationSlug, code.id)).data;
   const id = useId();
   const lines = installCodeLines(code, { hostDefaults });
+  const fixed = installCodeLines(code, { hostDefaults, replaceDocker: true });
   const kept = () => {
     keep.mutate(code.id);
     onCopied();
@@ -133,7 +136,7 @@ function MintedCode({ organizationSlug, code, stale, founding, cloudInit, onClou
       </div>
       {options}
       <Separator />
-      <Timeline organizationSlug={organizationSlug} progress={progress} founding={founding} />
+      <Timeline organizationSlug={organizationSlug} progress={progress} founding={founding} replaceDocker={cloudInit ? fixed.cloudInit : fixed.shell} />
       {founding && code.ingressClosed ? <p className="text-sm text-muted-foreground">Keep this tab open until your server joins.</p> : null}
     </div>
   );
@@ -213,16 +216,23 @@ const PENDING_JOIN_POLL_MS = 5_000;
 
 const STALL_MS = 3 * 60_000;
 
-function Timeline({ organizationSlug, progress, founding }: { organizationSlug: string; progress: InstallCodeProgress | undefined; founding: boolean }) {
+function Timeline({ organizationSlug, progress, founding, replaceDocker }: {
+  organizationSlug: string;
+  progress: InstallCodeProgress | undefined;
+  founding: boolean;
+  /** The line again with `--replace-docker`, for a failure that names it as the fix. */
+  replaceDocker: string;
+}) {
   const all = progress?.servers ?? [];
   const claimed = all.filter((candidate) => !candidate.joined && candidate.machineId !== null);
   const waiting = useWaitingJoin(organizationSlug, claimed.map((candidate) => candidate.machineId));
   const server = all.find((candidate) => waiting !== null && candidate.machineId === waiting.join.machine.id)
     ?? [...all].reverse().find((candidate) => !candidate.joined) ?? all.at(-1);
-  const at = installStep(server);
+  const failure = waiting === null ? server?.failure ?? null : null;
+  const at = failure === null ? installStep(server) : failure.step === "install" ? "installing" : "cluster";
   const current = at === null ? 0 : STEPS.findIndex(({ step }) => step === at);
   const joined = all.filter((candidate) => candidate.joined).length;
-  const stalled = useStalled(at === null);
+  const stalled = useStalled(failure !== null || waiting !== null || at === "online" ? null : at ?? "waiting");
   return (
     <div className="flex flex-col gap-2">
       {all.length > 1 ? <p className="text-sm text-muted-foreground">{joined} of {all.length} joined</p> : null}
@@ -232,6 +242,9 @@ function Timeline({ organizationSlug, progress, founding }: { organizationSlug: 
           const active = index === current && !done;
           if (step === "cluster" && active && waiting !== null) return <ApproveStep key={waiting.join.machine.id} organizationSlug={organizationSlug} pending={waiting} />;
           const shown = step === "cluster" && !founding ? "Joining your cluster" : active && idle !== undefined ? idle : label;
+          if (active && failure !== null) {
+            return <FailedStep key={`${step}-${failure.at}`} label={shown} failure={failure} replaceDocker={failure.fix === REPLACE_DOCKER ? replaceDocker : null} />;
+          }
           return (
             <li key={step} className="flex items-center gap-3 py-1 text-sm">
               <span className="flex size-4 items-center justify-center" aria-hidden>
@@ -252,15 +265,59 @@ function Timeline({ organizationSlug, progress, founding }: { organizationSlug: 
   );
 }
 
-function useStalled(waiting: boolean) {
+/** Whether `step` has stood still for a while; null for a step that isn't waiting on the server. */
+function useStalled(step: string | null) {
   const [stalled, setStalled] = useState(false);
   useEffect(() => {
     setStalled(false);
-    if (!waiting) return;
+    if (step === null) return;
     const timer = setTimeout(() => setStalled(true), STALL_MS);
     return () => clearTimeout(timer);
-  }, [waiting]);
+  }, [step]);
   return stalled;
+}
+
+const HEADLINE_MAX = 160;
+
+function headline(error: string) {
+  const first = error.trim().split("\n", 1)[0] ?? "";
+  return first.length > HEADLINE_MAX ? `${first.slice(0, HEADLINE_MAX).trimEnd()}…` : first;
+}
+
+function FailedStep({ label, failure, replaceDocker }: { label: string; failure: SetupFailure; replaceDocker: string | null }) {
+  const [expanded, setExpanded] = useState(false);
+  const shown = headline(failure.error);
+  const more = shown !== failure.error.trim();
+  return (
+    <li className="flex flex-col gap-1 py-1 text-sm">
+      <span className="flex items-center gap-3">
+        <span className="flex size-4 items-center justify-center" aria-hidden>
+          <XIcon className="size-3.5 text-destructive" />
+        </span>
+        <span>{label}</span>
+      </span>
+      <div className="ph-no-capture flex min-w-0 flex-col gap-1 pl-7">
+        <p className="break-words">{shown}</p>
+        {failure.blockers.length > 1 ? (
+          <ul className="flex flex-col text-muted-foreground">
+            {failure.blockers.map((blocker) => <li key={blocker.code} className="break-words">{blocker.message}</li>)}
+          </ul>
+        ) : null}
+        {more && expanded ? <pre className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">{failure.error}</pre> : null}
+        <div className="flex flex-wrap items-center gap-x-2">
+          <span className="text-muted-foreground">Run the command again on the server.</span>
+          {more ? (
+            <Button variant="link" size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+              {expanded ? "Show less" : "Show more"}
+            </Button>
+          ) : null}
+        </div>
+        {replaceDocker === null ? null : (
+          <CopyButton value={replaceDocker} variant="outline" size="sm" className="w-fit" label="Copy command to replace Docker" showLabel />
+        )}
+      </div>
+    </li>
+  );
 }
 
 function ApproveStep({ organizationSlug, pending }: { organizationSlug: string; pending: PendingJoin }) {

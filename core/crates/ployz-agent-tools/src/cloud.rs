@@ -32,6 +32,59 @@ pub struct ServersAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub new_environment_region: Option<Region>,
+    /// Servers still being added, newest first. Absent from an older answerer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub adding: Option<Vec<AddingServer>>,
+}
+
+/// A Server running the install line that hasn't joined yet.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct AddingServer {
+    /// Its enrollment, for `ployz server add --wait`.
+    pub enrollment: String,
+    /// The name it asked to join with, once it got that far.
+    pub name: Option<String>,
+    pub since: Timestamp,
+    pub step: AddingStep,
+    pub failure: Option<SetupFailure>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AddingStep {
+    Installing,
+    Joining,
+    #[serde(other)]
+    Unrecognized,
+}
+
+/// How the latest run of the install line failed on a Server, as it reported.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct SetupFailure {
+    pub at: Timestamp,
+    /// `install`, `enroll`, `storage` or `join`.
+    pub step: String,
+    pub error: String,
+    /// Every problem a preflight found, by its code.
+    pub blockers: Vec<SetupBlocker>,
+    /// `replace_docker`: rerunning the same command with `--replace-docker` fixes every
+    /// blocker.
+    pub fix: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct SetupBlocker {
+    pub code: String,
+    pub message: String,
+}
+
+impl SetupFailure {
+    /// The flag a rerun adds to fix every blocker, when the Server named one this CLI knows.
+    #[must_use]
+    pub fn fix_flag(&self) -> Option<&'static str> {
+        (self.fix.as_deref() == Some("replace_docker")).then_some("--replace-docker")
+    }
 }
 
 /// One Server as it last reported.

@@ -254,3 +254,38 @@ describe("setup report error", () => {
     expect(report.outcome === "failed" && report.error).toBe(`${"x".repeat(990)} <ip>`);
   });
 });
+
+describe("setup report blockers and fix", () => {
+  const decode = Schema.decodeUnknownSync(setupReportSchema);
+  const failed = { outcome: "failed", profile: {}, steps: [], totalSeconds: 1, failedStep: "install", failedStepSeconds: 1, error: "Docker is too old" };
+
+  it("decodes a report from a CLI that sends neither", () => {
+    const report = decode(failed);
+    expect(report.outcome === "failed" && [report.blockers, report.fix]).toEqual([undefined, undefined]);
+  });
+
+  it("keeps every blocker, codes it doesn't know included, and the fix", () => {
+    const report = decode({
+      ...failed,
+      blockers: [
+        { code: "docker_too_old", message: "Docker 26.1.5 is too old" },
+        { code: "buildx_too_old", message: "Buildx 0.13.1 is too old", since: "0.5" },
+        { code: "some_future_check", message: "on 203.0.113.10" },
+      ],
+      fix: "replace_docker",
+    });
+    expect(report.outcome === "failed" && [report.blockers, report.fix]).toEqual([
+      [
+        { code: "docker_too_old", message: "Docker 26.1.5 is too old" },
+        { code: "buildx_too_old", message: "Buildx 0.13.1 is too old" },
+        { code: "some_future_check", message: "on <ip>" },
+      ],
+      "replace_docker",
+    ]);
+  });
+
+  it("cuts a long blocker list rather than losing the report", () => {
+    const report = decode({ ...failed, blockers: Array.from({ length: 50 }, (_, index) => ({ code: `c${index}`, message: "m" })) });
+    expect(report.outcome === "failed" && report.blockers?.length).toBe(20);
+  });
+});

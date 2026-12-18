@@ -692,6 +692,9 @@ fn pasted_command(cloud: &str, shape: &[String], key: &ployz_core::first_key::Li
 #[serde(tag = "status", rename_all = "snake_case")]
 enum Enrollment {
     Pending,
+    Failed {
+        failure: ployz_agent_tools::cloud::SetupFailure,
+    },
     Expired,
     Joined {
         #[serde(rename = "machineId")]
@@ -711,6 +714,7 @@ async fn wait_joined(
     another: Rerun,
 ) -> Result<crate::ui::Done, Error> {
     crate::ui::note("Waiting for the Server to join...");
+    let mut shown = None;
     loop {
         let read = acting
             .post("servers/enrollment", json!({ "id": enrollment }))
@@ -725,6 +729,13 @@ async fn wait_joined(
             }
             read => match read? {
                 Enrollment::Pending => tokio::time::sleep(JOIN_POLL).await,
+                Enrollment::Failed { failure } => {
+                    if shown != Some(failure.at) {
+                        crate::ui::note(failed_run(&failure));
+                        shown = Some(failure.at);
+                    }
+                    tokio::time::sleep(JOIN_POLL).await;
+                }
                 Enrollment::Expired => {
                     return Err(Error::coded(
                         RpcErrorCode::Conflict,
@@ -741,6 +752,26 @@ async fn wait_joined(
                 }
             },
         }
+    }
+}
+
+/// How the Server's latest run failed, and what to run on it next, while the wait goes on.
+fn failed_run(failure: &ployz_agent_tools::cloud::SetupFailure) -> String {
+    format!(
+        "The Server's {} step failed: {}\n{} Still waiting...",
+        failure.step,
+        failure.error,
+        run_again(failure)
+    )
+}
+
+/// What to run on a Server whose run of the install command failed.
+pub(super) fn run_again(failure: &ployz_agent_tools::cloud::SetupFailure) -> String {
+    match failure.fix_flag() {
+        Some(flag) => {
+            format!("Run the command again on the Server, adding {flag} to replace its Docker.")
+        }
+        None => "Run the command again on the Server.".to_owned(),
     }
 }
 
@@ -902,6 +933,55 @@ mod tests {
             error.hints(),
             [crate::cli::retry_hint("ployz server add --command")]
         );
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_keeps_the_wait_going_until_the_server_joins() {
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = reads.clone();
+        let cloud = crate::cloud::account::testing::fake_cloud(move |route, _| match route {
+            "POST /api/cli/servers/enrollment" => {
+                if counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    (
+                        200,
+                        json!({ "status": "failed", "failure": {
+                            "at": 1_766_000_000, "step": "install", "error": "Docker 26.1.5 is too old",
+                            "blockers": [{ "code": "docker_too_old", "message": "Docker 26.1.5 is too old" }],
+                            "fix": "replace_docker",
+                        } }),
+                    )
+                } else {
+                    (
+                        200,
+                        json!({ "status": "joined", "machineId": "a".repeat(32) }),
+                    )
+                }
+            }
+            _ => (500, json!({})),
+        });
+        let acting = Acting {
+            credential: Credential::Token {
+                cloud,
+                token: crate::cloud::login::Secret::new("ployz_secret".to_owned()),
+                from: crate::cloud::account::TokenFrom::Env,
+            },
+            organization: Organization {
+                id: "o1".to_owned(),
+                slug: "acme".to_owned(),
+            },
+        };
+        let waiting = crate::cli::command()
+            .try_get_matches_from(["ployz", "server", "add", "--wait", "e1"])
+            .unwrap();
+        wait_joined(
+            crate::ui::Follow::granted(),
+            &acting,
+            "e1",
+            another(&waiting),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     /// The Device key a `--command` line carries in these tests.

@@ -37,6 +37,7 @@ import {
 } from "#/modules/machines/enrollment.server";
 import { PostHog, type PostHogService } from "#/modules/analytics/posthog.server";
 import type { SetupReport } from "#/modules/machines/enrollment";
+import { recordSetupStarted } from "#/modules/machines/add-server/setup-failure.server";
 import { disableOrganizationPairing, revokeOrganizationPairing } from "#/modules/machines/pairing-removal.server";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { asTestDouble } from "#/lib/test-double";
@@ -756,12 +757,36 @@ describe("organization enrollment coordinator", () => {
     `);
     expect(await fake.coordinator.read(minted.id, plainMember)).toMatchObject({ success: { status: "pending" } });
 
+    const report = (body: SetupReport | null) => Effect.runPromise((body === null ? recordSetupStarted(minted.token) : recordMachineSetupReport({ token: minted.token, report: body })).pipe(
+      Effect.provideService(Database, harness.database),
+      Effect.provideService(PostHog, asTestDouble<PostHogService>()({ capture: () => Effect.void })),
+    ));
+    const failed = (error: string, more: Partial<Extract<SetupReport, { outcome: "failed" }>> = {}): SetupReport => ({
+      outcome: "failed", profile: {}, steps: [], totalSeconds: 1, failedStep: "install", failedStepSeconds: 1, error, ...more,
+    });
+    await report(failed("Docker 26.1.5 is too old"));
+    await report(failed("2 things to fix", {
+      blockers: [{ code: "buildx_too_old", message: "Buildx 0.13.1 is too old" }, { code: "docker_containerd_store_off", message: "Image store off" }],
+      fix: "replace_docker",
+    }));
+    expect(await fake.coordinator.read(minted.id, plainMember)).toMatchObject({ success: { status: "failed", failure: {
+      step: "install",
+      error: "2 things to fix",
+      blockers: [{ code: "buildx_too_old", message: "Buildx 0.13.1 is too old" }, { code: "docker_containerd_store_off", message: "Image store off" }],
+      fix: "replace_docker",
+    } } });
+    await report(null);
+    expect(await fake.coordinator.read(minted.id)).toMatchObject({ success: { status: "pending" } });
+    await report(failed("timed out", { failedStep: "storage" }));
+    expect(await fake.coordinator.read(minted.id)).toMatchObject({ success: { status: "failed", failure: { step: "storage", blockers: [], fix: null } } });
+
     const attempt = await pendingFounder(fake, minted.token);
     const founder = attempt;
     await fake.coordinator.publish({ ...attempt, capability });
     expect(await fake.coordinator.completeFounding(attempt)).toMatchObject({ success: { machineId: founder.machineId } });
     expect(await fake.coordinator.read(minted.id)).toMatchObject({ success: { status: "joined", machineId: founder.machineId } });
     expect(await fake.coordinator.read(minted.id, plainMember)).toMatchObject({ success: { status: "joined", machineId: founder.machineId } });
+    expect(await Effect.runPromise(Effect.result(recordSetupStarted(minted.token)).pipe(Effect.provideService(Database, harness.database)))).toMatchObject({ failure: { _tag: "NotFound" } });
 
     await harness.pool.query("update machine_enrollment_token set joined_machine_id = null, expires_at = $2 where id = $1", [minted.id, new Date(Date.now() - 1000)]);
     expect(await fake.coordinator.read(minted.id)).toMatchObject({ success: { status: "expired" } });

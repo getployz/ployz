@@ -249,6 +249,9 @@ const setupReportFields = {
   totalSeconds: Seconds,
 };
 
+const ServerText = cleaned(Schema.String, (value) => redactIpAddresses(value).slice(0, 1_000));
+const SETUP_BLOCKERS_MAX = 20;
+
 /** What token enrollment reports about its Server and how setup went. */
 export const setupReportSchema = Schema.Union([
   Schema.Struct({ outcome: Schema.Literal("succeeded"), ...setupReportFields }),
@@ -257,11 +260,22 @@ export const setupReportSchema = Schema.Union([
     ...setupReportFields,
     failedStep: SetupStep,
     failedStepSeconds: Seconds,
-    error: cleaned(Schema.String, (value) => redactIpAddresses(value).slice(0, 1_000)),
+    error: ServerText,
+    blockers: Schema.optionalKey(Schema.Array(Schema.Struct({
+      code: cleaned(Schema.String, (value) => value.slice(0, 64)),
+      message: ServerText,
+    })).pipe(Schema.decodeTo(Schema.Array(Schema.Struct({ code: Schema.String, message: Schema.String })), {
+      decode: SchemaGetter.transform((blockers) => blockers.slice(0, SETUP_BLOCKERS_MAX)),
+      encode: SchemaGetter.transform((blockers) => blockers),
+    }))),
+    fix: Schema.optionalKey(cleaned(Schema.String, (value) => value.slice(0, 64))),
   }),
 ]);
 
 export type SetupReport = typeof setupReportSchema.Type;
+
+/** A run of the install line began, so the failure an earlier run reported is behind it. */
+export const setupStartedSchema = Schema.Struct({ outcome: Schema.Literal("started") });
 
 /** The Cloud Enroll Token a setup report is for: who made it, and whether it joined or expired. */
 export type EnrollmentTokenRow = {
