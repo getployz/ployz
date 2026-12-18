@@ -27,16 +27,10 @@ use crate::filesystem::atomic_write;
 const ACCOUNT_FILE: &str = "account.json";
 const CHALLENGE_POLL: Duration = Duration::from_millis(200);
 
-/// What the ACME client trusts beyond the system roots: a local test authority's root.
 #[derive(Clone, Default)]
 pub(crate) struct AcmeRoots(Vec<reqwest::Certificate>);
 
 impl AcmeRoots {
-    /// Roots from PEM, one or more certificates.
-    ///
-    /// # Errors
-    ///
-    /// Returns when the PEM holds no certificate.
     pub(crate) fn from_pem(pem: &[u8]) -> Result<Self, Error> {
         let roots = reqwest::Certificate::from_pem_bundle(pem)?;
         if roots.is_empty() {
@@ -46,8 +40,6 @@ impl AcmeRoots {
     }
 }
 
-/// `owed` reads a fresh `current` before the authority validates and before the result is
-/// returned for adoption.
 pub(super) async fn order<H: Hooks>(
     account_dir: &Path,
     roots: &AcmeRoots,
@@ -90,8 +82,6 @@ pub(super) async fn order<H: Hooks>(
     issued(host, chain, &key, SystemTime::now())
 }
 
-/// Present every pending authorization, and tell the authority to validate one only once the
-/// answer is published and served through every endpoint.
 async fn validate<H: Hooks>(
     order: &mut instant_acme::Order,
     policy: &CertificatePolicy,
@@ -136,8 +126,6 @@ async fn validate<H: Hooks>(
     Ok(())
 }
 
-/// Waits until every endpoint answers the challenge path for `host` with the exact key
-/// authorization. No endpoint is no proof.
 async fn served(
     host: &IngressHost,
     challenge: &Challenge,
@@ -203,8 +191,6 @@ fn generate_key(key_type: &CertificateKeyType) -> Result<rcgen::KeyPair, Error> 
     Ok(rcgen::KeyPair::generate_for(algorithm)?)
 }
 
-/// The authority's chain with the key it was requested for, once the leaf names exactly
-/// `host`, carries that key, and is valid at `now`.
 pub(super) fn issued(
     host: &IngressHost,
     chain: String,
@@ -250,7 +236,6 @@ fn system_time(time: x509_parser::time::ASN1Time) -> Option<SystemTime> {
     }
 }
 
-/// The local account for the policy's directory, created once and kept in `account_dir`.
 async fn account(
     account_dir: &Path,
     roots: &AcmeRoots,

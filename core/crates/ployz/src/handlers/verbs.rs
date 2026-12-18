@@ -1137,21 +1137,6 @@ pub(crate) const VOLUME_INSPECT: Verb = Verb::cloud(
     Run::Result(volume::inspect),
 )
 .docs("services/volumes.md");
-pub(crate) const VOLUME_LEFTOVERS: Verb = Verb::cloud(
-    "volume leftovers",
-    Never,
-    volume::leftovers::list_command,
-    Run::Result(volume::leftovers::list),
-)
-.docs("services/volumes.md");
-pub(crate) const VOLUME_LEFTOVERS_RM: Verb = Verb::cloud(
-    "volume leftovers rm",
-    Always,
-    volume::leftovers::remove_command,
-    Run::Result(volume::leftovers::remove),
-)
-.keeps_running(KeepsRunning::With("--wait"))
-.docs("services/volumes.md");
 pub(crate) const VOLUME_LS: Verb = Verb::cloud(
     "volume ls",
     Never,
@@ -1162,8 +1147,8 @@ pub(crate) const VOLUME_LS: Verb = Verb::cloud(
 pub(crate) const VOLUME_MIRROR: Verb = Verb::cloud(
     "volume mirror",
     Never,
-    volume::run::mirror_command,
-    Run::Result(volume::run::mirror),
+    volume::mirror::add_command,
+    Run::Result(volume::mirror::add_verb),
 )
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("services/mirror-a-volume.md");
@@ -1177,27 +1162,10 @@ pub(crate) const VOLUME_MIRROR_LS: Verb = Verb::cloud(
 pub(crate) const VOLUME_MIRROR_RM: Verb = Verb::cloud(
     "volume mirror rm",
     Always,
-    volume::run::remove_mirror_command,
-    Run::Result(volume::run::remove_mirror),
+    volume::mirror::remove_command,
+    Run::Result(volume::mirror::remove_verb),
 )
-.keeps_running(KeepsRunning::With("--wait"))
 .docs("services/mirror-a-volume.md");
-pub(crate) const VOLUME_MOVE: Verb = Verb::cloud(
-    "volume move",
-    Depends,
-    volume::run::move_command,
-    Run::Result(volume::run::move_volume),
-)
-.keeps_running(KeepsRunning::With("--wait"))
-.docs("services/move-a-volume.md");
-pub(crate) const VOLUME_RELEASE: Verb = Verb::cloud(
-    "volume release",
-    Always,
-    volume::run::release_command,
-    Run::Result(volume::run::release),
-)
-.keeps_running(KeepsRunning::With("--wait"))
-.docs("services/move-a-volume.md");
 pub(crate) const VOLUME_RENAME: Verb = Verb::cloud(
     "volume rename",
     Never,
@@ -1206,19 +1174,11 @@ pub(crate) const VOLUME_RENAME: Verb = Verb::cloud(
 );
 pub(crate) const VOLUME_RESTORE: Verb = Verb::cloud(
     "volume restore",
-    Always,
-    volume::run::restore_command,
-    Run::Result(volume::run::restore),
+    Never,
+    volume::backup::restore_command,
+    Run::Result(volume::backup::restore),
 )
-.keeps_running(KeepsRunning::With("--wait"))
 .docs("services/restore-a-volume.md");
-pub(crate) const VOLUME_RETIRE: Verb = Verb::cloud(
-    "volume retire",
-    Always,
-    volume::retire::retire_command,
-    Run::Result(volume::retire::retire),
-)
-.docs("services/volumes.md");
 pub(crate) const VOLUME_RM: Verb = Verb::cloud(
     "volume rm",
     Never,
@@ -1277,13 +1237,6 @@ pub(crate) const TRASH_RM: Verb = Verb::cloud(
 )
 .docs("environments/environments.md")
 .needs(Permission::TrashDelete);
-pub(crate) const VOLUME_RUNS: Verb = Verb::cloud(
-    "volume runs",
-    Never,
-    volume::run::runs_command,
-    Run::Result(volume::run::runs),
-)
-.docs("services/move-a-volume.md");
 pub(crate) const VOLUME_ROLLBACK: Verb = Verb::cloud(
     "volume rollback",
     Always,
@@ -1332,16 +1285,7 @@ pub(crate) const VOLUME_SET: Verb = Verb::cloud(
     volume::set_command,
     Run::Result(volume::set),
 )
-.keeps_running(KeepsRunning::With("--wait"))
 .docs("services/volumes.md");
-pub(crate) const VOLUME_SYNC: Verb = Verb::cloud(
-    "volume sync",
-    Never,
-    volume::run::sync_command,
-    Run::Result(volume::run::sync),
-)
-.keeps_running(KeepsRunning::With("--wait"))
-.docs("services/mirror-a-volume.md");
 
 pub(crate) const VERBS: &[Verb] = &[
     APPLY,
@@ -1497,24 +1441,17 @@ pub(crate) const VERBS: &[Verb] = &[
     UPDATE,
     VOLUME_ADD,
     VOLUME_INSPECT,
-    VOLUME_LEFTOVERS,
-    VOLUME_LEFTOVERS_RM,
     VOLUME_LS,
     VOLUME_MIRROR,
     VOLUME_MIRROR_LS,
     VOLUME_MIRROR_RM,
-    VOLUME_MOVE,
-    VOLUME_RELEASE,
     VOLUME_RENAME,
     VOLUME_RESTORE,
-    VOLUME_RETIRE,
     VOLUME_RM,
     VOLUME_ROLLBACK,
-    VOLUME_RUNS,
     VOLUME_SET,
     VOLUME_SNAPSHOT,
     VOLUME_SNAPSHOTS,
-    VOLUME_SYNC,
     VOLUME_TRASH_EMPTY,
     VOLUME_TRASH_LS,
     VOLUME_TRASH_RESTORE,

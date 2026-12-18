@@ -1,10 +1,10 @@
 ---
 title: Restore a volume
-description: Restore a snapshot into a new volume, or make a copy the volume again when its server is gone.
+description: Restore a snapshot or a backup into a new volume.
 ---
 
-A volume's [mirror](mirror-a-volume.md) holds the volume's files as of its latest refresh, taken on
-each deploy and every 15 minutes. An old copy keeps the last point it held.
+A volume's [mirror](mirror-a-volume.md) holds the volume's files as of its latest pull, every 15
+minutes. An old copy keeps the last point it held.
 
 ## Restore a snapshot into a new volume
 
@@ -25,40 +25,16 @@ A restore runs only on the server that writes the volume. A snapshot on another 
 with `This Server doesn't write data, so it can't restore it.` Restore on the server that writes
 it, or move the service there first with `ployz service move`.
 
-## Restore a volume in place
+## When the server that wrote a volume is gone
 
-> [!WARNING]
-> The steps below for replacing a missing writer apply to 0.4. In the private
-> 0.5 preview, keep the old copies intact. Reconnect the writer to finish a
-> [move](move-a-volume.md) or [restore a backup to a new volume](backups.md#restore-a-backup).
-> Removing the writer from the cluster can't stop it from writing while isolated.
-
-When the server that wrote a volume is gone, make a copy on another server the volume again. For a
-mirror of a service's volume, fail over with `ployz volume failover`, see
-[When its server goes down](volumes.md#when-its-server-goes-down). For any copy, run:
+Bring that server back if you can. Otherwise restore a backup into a new volume:
 
 ```sh
-ployz volume restore data --from web-2
+ployz volume restore data --backup <digest> --into data-restored
 ```
 
-Restore needs `web-2` to hold the only copy of the volume. If other servers hold copies, it is
-refused and names them. Remove them with `ployz volume mirror rm`, or remove their server, first.
-A mirror holds the data as of its last refresh, so restoring one loses the writes after it. The
-run says when that was: `data restored on web-2 from <time>; writes after that time are lost`.
-
-Restore doesn't start your service, so deploy it next. A service whose one container writes the
-volume doesn't start on a copy made the writer this way: the deploy is refused with
-`db doesn't start on …: its data was copied to this Server outside a move. To start it from a mirror, run ployz volume failover.` The [agent](../account/agent-sidebar.md)
-can run the same restore. A restore is destructive, so an
-agent's waits for a person unless the environment's
-[**Destructive deploys**](../account/permissions.md#choose-what-asks-first) is **Allow**.
-
-Without Ployz Cloud, the CLI runs the restore itself, with the same checks. It refuses while any
-server doesn't answer, and while another server holds a copy. Without Cloud, `ployz server rm` is
-the way to drop another copy. It prints
-`Restored data on web-2 from <time>; writes after that time are lost.` and exits once the copy is
-the writer. Run again, it says the writer is already there. See
-[When a volume has no writer](volumes.md#when-a-volume-has-no-writer).
+See [Restore a backup](backups.md#restore-a-backup). A backup holds the data as of when it was
+taken, so writes after it are lost.
 
 ## Good to know
 

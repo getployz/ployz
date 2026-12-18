@@ -33,8 +33,6 @@ import type {
   InspectVolumeCopyRequest,
   SeedCopyRequest,
   SeedVolumeRequest,
-  SetVolumeCopyReply,
-  SetVolumeCopyRequest,
   SetVolumeSizeReply,
   SetVolumeSizeRequest,
   VolumeCopyView,
@@ -65,15 +63,12 @@ export type VolumeSwitchRequest =
   | { command: "inspect_volume_copy"; payload: InspectVolumeCopyRequest }
   | { command: "seed_volume"; payload: SeedVolumeRequest }
   | { command: "seed_copy"; payload: SeedCopyRequest }
-  | { command: "set_volume_copy"; payload: SetVolumeCopyRequest }
   | { command: "set_volume_size"; payload: SetVolumeSizeRequest };
 
 /** The reply payload of one Volume copy verb. */
-export type VolumeSwitchReply<C extends VolumeSwitchRequest["command"]> = C extends "set_volume_copy"
-  ? SetVolumeCopyReply
-  : C extends "set_volume_size"
-    ? SetVolumeSizeReply
-    : VolumeCopyView;
+export type VolumeSwitchReply<C extends VolumeSwitchRequest["command"]> = C extends "set_volume_size"
+  ? SetVolumeSizeReply
+  : VolumeCopyView;
 
 /** Same serialized descriptors as CLI contexts. Backend only: Management is an admin capability. */
 export type Connection = (
@@ -244,8 +239,6 @@ export type RunningDeploy = AsyncIterable<DeployEvent> & {
 };
 
 export declare function connect(options: ConnectOptions): Promise<Client>;
-/** The `SetVolumeCopyRefused` a `volumeSwitch` rejection carries in its `details`, or null for any other error. */
-export declare function setVolumeCopyRefusal(error: unknown): import("./generated/payloads").SetVolumeCopyRefused | null;
 /** A call's state between steps. Keep it and hand it back unchanged; only the step machine reads it. */
 export type AgentState = { readonly __brand: "AgentState" };
 export type AgentTurn = { step: import("./generated/payloads").Step; state: AgentState };
@@ -293,8 +286,7 @@ export interface Client extends Omit<native.Client, WrappedClientMethods> {
   previewNamespaceRemoval(namespace: Namespace, destroy_volumes: boolean): Promise<PreparedDeploy>;
   run(intent: DeployIntent, options?: RunOptions): Promise<DeployOutcome<ExecutionError>>;
   /**
-   * A `set_volume_copy` refusal rejects with an `RpcError` whose `details` is a `SetVolumeCopyRefused`. A rejection no
-   * Machine sent is `unanswered`: the Machine may have taken the request. One whose entry Machine could not dial `machine`
+   * A rejection no Machine sent is `unanswered`: the Machine may have taken the request. One whose entry Machine could not dial `machine`
    * is `targetUnreached` and not `unanswered`, since `machine` never got it.
    */
   volumeSwitch<R extends VolumeSwitchRequest>(machine: MachineTarget, request: R): Promise<VolumeSwitchReply<R["command"]>>;

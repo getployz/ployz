@@ -4,16 +4,12 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RowId } from "@ployz/sdk";
 import type { ChangeGroup, ChangeRow } from "#/modules/config-store/store-deployments";
-import { member } from "#/modules/volume-run/volume-run.test-fixture";
-import { placementChanges } from "#/modules/volume-placement/volume-placement";
-import { placementGroup } from "#/modules/volume-placement/volume-placement.review";
 import { EnvironmentChangesReview, type EnvironmentChangesReviewProps } from "./EnvironmentChangesReview";
 
 const nginx: ChangeGroup = {
   nodeType: "service",
   nodeId: "00000000-0000-4000-8000-000000000001",
   nodeName: "nginx",
-  owner: "store",
   discardPath: "nginx",
   changeCount: 1,
   restarts: [],
@@ -54,59 +50,6 @@ async function menuOf(label: string) {
 afterEach(cleanup);
 
 describe("Details", () => {
-  it("shows a staged move as the primary's Server before and after, and undoes just that change", async () => {
-    const volume = { id: "v1", name: "pg-data" };
-    const id = (server: string) => member(server, "empty").machine.id;
-    const changes = placementChanges(volume, [member("web-1", "writer"), member("web-3", "empty")], {
-      volumeId: "v1", environmentId: "e1", mirrors: [], staged: { primary: id("web-3"), mirrors: [], deletes: [] }, unreached: false, deploymentId: null,
-    });
-    const handlers = review({ groups: [placementGroup(volume, changes, new Date())] });
-    expect(lineOf("Primary").getByTitle("web-3").textContent).toBe("web-1web-3");
-    fireEvent.click((await menuOf("pg-data Primary")).getByRole("menuitem", { name: "Discard" }));
-    expect(handlers.onDiscardRow).toHaveBeenCalledWith(expect.objectContaining({ owner: "placement", nodeId: "v1" }), "0");
-  });
-
-  it("lists a copy change's steps, and marks changes a failed Deploy never reached", () => {
-    const volume = { id: "v1", name: "pg-data" };
-    const id = (server: string) => member(server, "empty").machine.id;
-    const changes = placementChanges(volume, [member("web-1", "writer"), member("web-3", "empty")], {
-      volumeId: "v1", environmentId: "e1", mirrors: [], staged: { primary: id("web-3"), mirrors: [], deletes: [] }, unreached: false, deploymentId: null,
-    });
-    review({ groups: [placementGroup(volume, changes, new Date())] });
-    expect(lineOf("Primary").getByText("Seed · Stop · Final sync · Start")).toBeTruthy();
-    expect(lineOf("Primary").queryByText("Not reached")).toBeNull();
-    cleanup();
-    review({ groups: [placementGroup(volume, changes, new Date(), true)] });
-    expect(lineOf("Primary").getByText("Not reached")).toBeTruthy();
-  });
-
-  describe("restore points", () => {
-    const volume = { id: "v1", name: "pg-data" };
-    const now = new Date(2026, 9, 13, 12, 0);
-    const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
-    const dated = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-    const seeded = (at: Date) => placementChanges(volume, [], {
-      volumeId: "v1", environmentId: "e1", mirrors: [], unreached: false, deploymentId: null,
-      staged: { primary: member("web-1", "empty").machine.id, mirrors: [], deletes: [], seed: {
-        sourceVolumeId: "src", sourceName: "data", dockerVolume: "ns_vol-v1", point: { guid: "11", name: "ployz-1", at: at.getTime() / 1000 },
-      } },
-    });
-
-    it("dates a restore point from another day, so an older point reads apart from today's", () => {
-      const at = new Date(2026, 9, 10, 9, 27);
-      review({ groups: [placementGroup(volume, seeded(at), now)] });
-      expect(screen.getByText(`Changes after ${dated.format(at)} are not in pg-data`)).toBeTruthy();
-      expect(screen.getByTitle(`data · ${dated.format(at)}`)).toBeTruthy();
-    });
-
-    it("gives a restore point from today the time alone", () => {
-      const at = new Date(2026, 9, 13, 9, 27);
-      review({ groups: [placementGroup(volume, seeded(at), now)] });
-      expect(screen.getByText(`Changes after ${clock.format(at)} are not in pg-data`)).toBeTruthy();
-      expect(screen.getByTitle(`data · ${clock.format(at)}`)).toBeTruthy();
-    });
-  });
-
   it("shows complete file text and metadata, distinguishing an empty file from a missing one", () => {
     const before = { content: "first line\nlast line\n", mode: "0444", uid: 0, gid: 0 };
     const after = { content: "new first line\nnew last line\n", mode: "0555", uid: 1000, gid: 1001 };
@@ -149,11 +92,11 @@ describe("Details", () => {
 
   it("names each Service the Deploy refuses or leaves waiting and why, before the changes", () => {
     review({ groups: [api([row("api.env.A")])], waits: [
-      { service: "postgres", why: "its Volume pg-data is in fsn. Move it with ployz volume move pg-data --to <a server in syd>, or run it in fsn", refused: false },
+      { service: "postgres", why: "its Volume pg-data is in fsn. Move it with ployz volume mirror pg-data --to <a server in syd> --wait, then ployz service move postgres --to that server, or run it in fsn", refused: false },
       { service: "reader", why: "reader and postgres share the Volume pg-data, so they have to run in the same region. pg-data is in fsn and reader is set to syd. Set reader to fsn", refused: true },
     ] });
     const waits = within(screen.getByRole("list", { name: "Waiting" }));
-    expect(waits.getByText("postgres waits: its Volume pg-data is in fsn. Move it with ployz volume move pg-data --to <a server in syd>, or run it in fsn")).toBeTruthy();
+    expect(waits.getByText("postgres waits: its Volume pg-data is in fsn. Move it with ployz volume mirror pg-data --to <a server in syd> --wait, then ployz service move postgres --to that server, or run it in fsn")).toBeTruthy();
     expect(waits.queryByText(/reader/)).toBeNull();
     const refused = within(screen.getByRole("list", { name: "Refused" }));
     expect(refused.getByText("reader: reader and postgres share the Volume pg-data, so they have to run in the same region. pg-data is in fsn and reader is set to syd. Set reader to fsn")).toBeTruthy();

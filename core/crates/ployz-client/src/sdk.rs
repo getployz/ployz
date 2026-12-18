@@ -34,7 +34,6 @@ pub use payloads::{generated_files, template_spec_declarations};
 pub mod agent;
 mod build;
 mod deploy;
-mod failover;
 mod github_build;
 mod keys;
 mod logs;
@@ -200,7 +199,7 @@ pub struct ObservedCopy {
     pub role: ployz_core::CopyRole,
 }
 
-/// The gRPC path of `body` when it is one of the Volume switch verbs a Volume run sends.
+/// The gRPC path of `body` when it is one of the Volume switch verbs.
 ///
 /// # Errors
 /// Returns `invalid_argument` for every other command.
@@ -214,7 +213,6 @@ fn volume_switch_path(body: &RpcRequestBody) -> Result<&'static str, RpcError> {
         Body::InspectVolumeCopy(_)
         | Body::SeedVolume(_)
         | Body::SeedCopy(_)
-        | Body::SetVolumeCopy(_)
         | Body::SetVolumeSize(_) => body.answered_once_path().ok_or_else(|| {
             RpcError::invalid_argument(format!("{} is not a unary RPC", body.command()))
         }),
@@ -233,7 +231,6 @@ fn volume_switch_path(body: &RpcRequestBody) -> Result<&'static str, RpcError> {
 fn volume_switch_payload(command: &str, body: RpcResponseBody) -> Result<Value, RpcError> {
     let payload = match body {
         RpcResponseBody::VolumeCopyView(view) => serde_json::to_value(view),
-        RpcResponseBody::SetVolumeCopyReply(reply) => serde_json::to_value(reply),
         RpcResponseBody::SetVolumeSizeReply(reply) => serde_json::to_value(reply),
         RpcResponseBody::Error(error) => return Err(error),
         other => {
@@ -1273,7 +1270,7 @@ impl Session {
                         &client,
                         &rows,
                         &volume.name,
-                        (&volume.docker_volume, volume.moved_from.as_ref()),
+                        &volume.docker_volume,
                     )
                     .await,
                 );
@@ -1342,8 +1339,8 @@ impl Session {
     pub async fn snapshot_volume(
         &self,
         machine: &str,
-        request: ployz_core::baton::SnapshotVolumeRequest,
-    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
+        request: ployz_core::mirror::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::mirror::VolumeSnapshotTaken, RpcError> {
         let client = self.client()?;
         let target = exact_target(&client, machine).await?;
         self.until_closed(async {
@@ -1450,13 +1447,13 @@ impl Session {
         &self,
         machine: &str,
         name: ployz_core::DockerVolumeName,
-    ) -> Result<ployz_core::baton::VolumeSnapshots, RpcError> {
+    ) -> Result<ployz_core::mirror::VolumeSnapshots, RpcError> {
         let client = self.client()?;
         let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::ListSnapshots>(
-                    ployz_core::baton::ListSnapshotsRequest { name },
+                    ployz_core::mirror::ListSnapshotsRequest { name },
                     Call::once()
                         .to(&target)
                         .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
@@ -1475,8 +1472,7 @@ impl Session {
     ///
     /// Returns `invalid_argument` when `request` is not one of the Volume switch
     /// commands or `machine` is not a Machine Target, and the Machine's [`RpcError`]
-    /// otherwise, its `details` a `SwitchError` when the fence refused or a
-    /// `SetVolumeCopyRefused` when SetVolumeCopy refused. A failure no Machine sent is
+    /// otherwise, its `details` a `SwitchError` when the fence refused. A failure no Machine sent is
     /// `unanswered`: the Machine may have taken the request. One whose entry Machine
     /// could not dial `machine` is not, since `machine` never got it.
     pub async fn volume_switch(&self, machine: &str, request: Value) -> Result<Value, CallError> {
@@ -2300,10 +2296,6 @@ mod test_support;
 #[cfg(test)]
 #[path = "sdk_tests.rs"]
 mod preparation_tests;
-
-#[cfg(test)]
-#[path = "sdk/volume_switch_tests.rs"]
-mod volume_switch_tests;
 
 #[cfg(test)]
 #[path = "sdk/certificate_tests.rs"]

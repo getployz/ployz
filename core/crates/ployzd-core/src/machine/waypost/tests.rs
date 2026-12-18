@@ -684,7 +684,7 @@ async fn resume_membership_succeeds_while_an_installation_or_upgrade_is_active()
     gate.mark_active("upgrade-restart-check").unwrap();
 
     machine
-        .resume_membership()
+        .resume_membership(super::BootRecovery(()))
         .await
         .expect("daemon startup must succeed while the installer or upgrade worker holds the lock");
 }

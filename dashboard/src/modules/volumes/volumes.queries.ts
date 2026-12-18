@@ -7,11 +7,10 @@ import { approvedMirrorRemoval } from "./mirror-approval";
 import { dockerVolumeName } from "#/modules/runtime/naming";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
-import { approvedRetire } from "./retire";
 import type { Approval } from "#/modules/passkeys/browser-session";
 import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import {
-  addMirrorServerFn, readEnvironmentPlacesServerFn, readSnapshotsServerFn, removeMirrorServerFn, retireOldCopyServerFn, runRestoreServerFn, takeSnapshotServerFn,
+  addMirrorServerFn, readEnvironmentPlacesServerFn, readSnapshotsServerFn, removeMirrorServerFn, runRestoreServerFn, takeSnapshotServerFn,
 } from "./volumes.functions";
 
 const placesKey = (organizationSlug: string, environment: EnvironmentRef) => ["volume-places", organizationSlug, environment.project, environment.environment] as const;
@@ -29,15 +28,6 @@ export const snapshotsQuery = (organizationSlug: string, environment: Environmen
   queryFn: () => readSnapshotsServerFn({ data: { organizationSlug, environment, volumeId, server } }),
   staleTime: 30_000,
 });
-
-export function useRetireOldCopy(organizationSlug: string) {
-  const queryClient = useQueryClient();
-  const owner = useSessionOwner(organizationSlug);
-  return {
-    approve: (old: Parameters<typeof approvedRetire>[3]) => approvedRetire(queryClient, organizationSlug, owner, old),
-    send: (approval: string) => retireOldCopyServerFn({ data: { organizationSlug, approval } }),
-  };
-}
 
 export function useVolumeActions(organizationSlug: string, environment: EnvironmentRef, volumeId: string) {
   const queryClient = useQueryClient();

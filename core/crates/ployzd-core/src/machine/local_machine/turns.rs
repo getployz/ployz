@@ -229,7 +229,10 @@ impl LocalMachine {
     /// Boot-only membership recovery before the daemon serves requests. Takes the in-process
     /// membership claims without `MutationGate`, because `ployzd install` and `upgrade-worker`
     /// hold the installation lock while restarting the daemon.
-    pub(super) async fn boot_members_claim(&self) -> Claimed {
+    pub(super) async fn boot_members_claim(
+        &self,
+        _boot: &crate::machine::waypost::BootRecovery,
+    ) -> Claimed {
         self.claim_all(&Work::Members).await
     }
 

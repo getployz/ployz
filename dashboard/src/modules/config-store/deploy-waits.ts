@@ -124,7 +124,7 @@ export function deployWaits(lens: Lens): DeployWait[] {
         });
         const [holder] = holders;
         if (holder === undefined || holders.some((server) => rows.every((row) => admits(row, server)))) continue;
-        return [{ service: name, why: `its Volume ${volume.name} is on ${holder.name}, which its row of replicas doesn't match. Move it with ployz volume move ${volume.name} --to <a server the row matches>, or set the row to match ${holder.name}`, refused: false }];
+        return [{ service: name, why: `its Volume ${volume.name} is on ${holder.name}, which its row of replicas doesn't match. Move it with ployz volume mirror ${volume.name} --to <a server the row matches> --wait, then ployz service move ${name} --to that server, or set the row to match ${holder.name}`, refused: false }];
       }
     }
     if (region !== undefined && others.length === 0) {
@@ -145,7 +145,7 @@ export function deployWaits(lens: Lens): DeployWait[] {
       const server = placedById.get(writers[0]?.machineId ?? "");
       if (server === undefined) continue;
       const at = regionOf.get(server.id);
-      return [{ service: name, why: `its Volume ${volume.name} is in ${at}. Move it with ployz volume move ${volume.name} --to <a server in ${region}>, or run it in ${at}`, refused: false }];
+      return [{ service: name, why: `its Volume ${volume.name} is in ${at}. Move it with ployz volume mirror ${volume.name} --to <a server in ${region}> --wait, then ployz service move ${name} --to that server, or run it in ${at}`, refused: false }];
     }
     return [];
   });

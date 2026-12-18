@@ -244,7 +244,6 @@ fn existing_device_pool(device: &Path, sys_block: &Path) -> Result<bool, Error> 
     }
 }
 
-/// Why the installer leaves a device Pool without this line's comment where it is.
 fn earlier_line() -> Error {
     refuse(
         STAGE,

@@ -1,6 +1,10 @@
 ---
 name: verify-server
 description: Verify a Ployz feature on disposable real Machines. Use when a change alters what a Machine does (daemon, Docker, WireGuard, systemd, ZFS, service and volume moves, deploys, and CLI commands that change a Machine such as enroll, checkin, server rm or forget, and token revoke) and the question needs a real Cluster to answer. Skip it when the code never reaches a Machine (CLI output, parsing or copy, store, settings, docs, agent-tool or snapshot changes); focused tests and CI cover those.
+covers:
+  - core/crates/ployzd-core/src/images.rs
+  - core/crates/ployzd-volplugin/src/faults.rs
+sync:
 ---
 
 # Verify a server feature
@@ -118,7 +122,7 @@ On a `--cloud` run, `update` also rebuilds the dashboard's native SDK when a cor
 
 ## Roll one Server
 
-A genuine roll replaces the daemon on one Machine while every other daemon keeps running, as a user upgrading Servers one at a time does. It is the install step of `verify-cluster` run on that Machine alone. `server upgrade` can't do it for a checkout build, since daemons verify upgrades with the release key. The checkout daemon is in `artifacts/ployzd` and `artifacts/ployz-uninstall` beside the manifest whenever the run built one; a `--cloud` run on a release builds it to enroll, unless the checkout is that release's tag.
+A genuine roll replaces the daemon on one Machine while every other daemon keeps running, as a user upgrading Servers one at a time does. It is the install step of `verify-cluster` run on that Machine alone. `server upgrade` can't do it for a plain checkout build, since daemons verify upgrades with the release key; to prove the upgrade worker itself, see [Self-upgrade through a local mirror](#self-upgrade-through-a-local-mirror). The checkout daemon is in `artifacts/ployzd` and `artifacts/ployz-uninstall` beside the manifest whenever the run built one; a `--cloud` run on a release builds it to enroll, unless the checkout is that release's tag.
 
 ```bash
 dir=$(dirname "$run") m=machine-1
@@ -158,6 +162,10 @@ A release CLI, such as N-1's, reaches a `--cloud` run's Cloud by signing in with
 ## Fault builds
 
 A fault build reads its armed fault from `/run/ployz/fault` on every check, so a check arms one by writing that file on a Machine and disarms it by removing the file, with no restart. A daemon refuses to start when the file holds something that is not a fault point. `leak-memory` is read only at start.
+
+## Self-upgrade through a local mirror
+
+A `verify-faults` daemon also trusts `ployz_testkit::release_key`, whose secret (`[7; 32]`) is public, so `ployz server upgrade` runs its real worker (download, minisign and checksum checks, swap, restart) against a release this host serves. Boot with `PLOYZ_VERIFY_CARGO_ARGS="--features ployzd/verify-faults"` and `--provider incus`. Build the target by bumping `version` in `Cargo.toml` and `Cargo.lock` to a later version on the same line, then `cargo build --locked -p ployzd -p ployz --features ployzd/verify-faults`, and revert the bump. Lay the mirror out as `releases/download/v<version>/` holding `ployzd_v1_linux_amd64.tar.gz` (`ployzd` and `scripts/uninstall.sh` as `ployz-uninstall`), `ployz_linux_amd64.tar.gz`, `checksums.txt` and `checksums.txt.minisig`, plus `<line>/beta` (for example `v0.5/beta`) containing `v<version>`. Sign it as `ployz_testkit::release_key::sign_release` does: a legacy `Ed` minisign signature with key ID `ployztst` and trusted comment `ployz v<version>`. Release downloads are HTTPS-only. Serve the mirror over TLS on the run's bridge address (`sudo incus network get pv<run> ipv4.address`), using a throwaway CA that each Machine trusts through `/usr/local/share/ca-certificates`. Point the daemon at it with a `ployz.service.d` drop-in that sets `PLOYZ_GITHUB_URL`, `PLOYZ_FALLBACK_URL` and `PLOYZ_CHANNEL_URL`, then restart. The worker inherits them. Upgrade one Server per `server upgrade` call. Record each Machine's `/proc/<pid>/exe` hash and `NRestarts`, plus each Entry's `server ls`. `doctor` then refuses, as after [Roll one Server](#roll-one-server).
 
 ## Fault scripts
 

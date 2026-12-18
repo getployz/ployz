@@ -21,7 +21,6 @@ pub mod dns;
 pub mod drain;
 pub mod enrollment;
 pub mod env;
-pub mod failover;
 pub mod failure;
 pub mod first_key_line;
 pub mod global_catch_up;

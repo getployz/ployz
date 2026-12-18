@@ -154,9 +154,12 @@ an error, Cloud-style consistency imported into mesh behavior.
 
 **Bet.** A command calculates against a snapshot, executes, reports, and
 stops. Nothing places, moves or reconciles Services in the background. A
-Volume Run is the one durable workflow, a fixed list of steps a user asked for
-that ends and never restarts itself. A removal mark is the one persisted
-intent, finished by later admissions, never by a timer.
+Volume moves inside the Deploy that moves its Service, and a resize is one
+direct call to the Server that writes it; neither leaves a workflow behind.
+Before the final pull, the source renames its copy aside, bound to the one
+destination, so a Deploy that dies mid-move leaves a fence, not a second
+writer, and the next Deploy finishes it. A removal mark is the one
+persisted intent, finished by later admissions, never by a timer.
 
 **Why.** Imperative errors reach the caller that can act on them. Reconcilers
 hide failures behind "it will fix itself later."
@@ -244,7 +247,7 @@ were unreachable?
 
 ## 7. Cloud drives, never owns
 
-**Bet.** Cloud hosts the Config Store and drives Deploys and Volume Runs, but
+**Bet.** Cloud hosts the Config Store and drives Deploys, but
 holds no runtime truth. Its rows are an operator's bookkeeping. It reaches
 Machines over the same Machine RPC seam as SSH. Cloud may store the observe
 data Machines send it, but holds no runtime truth a Cluster needs: Clusters

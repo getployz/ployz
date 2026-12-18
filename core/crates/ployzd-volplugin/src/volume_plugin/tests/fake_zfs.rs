@@ -2,8 +2,8 @@
 //!
 //! Marker files in the fixture directory stand for datasets; `props/<dataset>/<property>`
 //! files stand for properties, and `props/<dataset>/snapshots` for a dataset's snapshots
-//! (`name<TAB>guid<TAB>creation` per line, newest first). A stream is a BEGIN record, as
-//! [`begun`] writes it, then one line of text. A `zfs receive` skips the record and reads
+//! (`name<TAB>guid<TAB>creation` per line, newest first). A stream is a substream BEGIN
+//! record, then one line of text. A `zfs receive` skips the record and reads
 //! the line: `snapshot <name> <guid>` lands that snapshot; `break` leaves a resume
 //! token behind and fails like an interrupted stream. The `readonly-lost` marker stands for
 //! a ZFS that does not keep `readonly=on` on the received copy, however it is set, and
@@ -16,6 +16,10 @@
 //! `trash/<id>` directory for one entry, with a `trash/<id>/fs` marker when the entry is a
 //! slot holding a copy. A rename into the Trash moves a dataset's marker and its `props`
 //! there; a rename out of it moves them back.
+//!
+//! The `fenced-root` marker stands for `tank/ployz-fenced` and `fenced` for
+//! `tank/ployz-fenced/data`, the Volume's fenced copy. A rename of `tank/ployz/data` there
+//! takes its props along, and refuses while `props/busy-mount` stands for an open file.
 
 use std::{
     fs,
@@ -28,18 +32,6 @@ pub(super) const USABLE_POOL: &str = "tank\t4294967296\t0\t4294967296\tONLINE\to
 
 /// The `slot` marker's mirror slot bound: 3 GiB of the 4 GiB [`USABLE_POOL`].
 pub(super) const SLOT_BOUND_BYTES: u64 = 3 * 1024 * 1024 * 1024;
-
-/// A stream as `zfs send` writes it: a substream BEGIN record naming `guid`, then `text`.
-pub(super) fn begun(guid: u64, text: &str) -> Vec<u8> {
-    let mut stream = vec![0; 8];
-    stream.extend(0x2_F5BA_CBAC_u64.to_le_bytes());
-    stream.extend(1_u64.to_le_bytes());
-    stream.extend([0; 16]);
-    stream.extend(guid.to_le_bytes());
-    stream.resize(crate::volume_send::begin::RECORD_BYTES, 0);
-    stream.extend_from_slice(text.as_bytes());
-    stream
-}
 
 /// Creates fake `zpool` and `zfs` programs backed by marker files in `directory`.
 pub(super) fn fake_zfs(directory: &Path, pools: &str) -> (PathBuf, PathBuf) {
@@ -71,6 +63,8 @@ pub(super) fn fake_zfs_seeding(directory: &Path, pools: &str, seed: &str) -> (Pa
     let mirror = directory.join("mirror");
     let mirror_fs = directory.join("mirror-fs");
     let readonly_lost = directory.join("readonly-lost");
+    let fenced_root = directory.join("fenced-root");
+    let fenced = directory.join("fenced");
     let seed_slot = directory.join("seed-slot");
     let seed_fs = directory.join("seed-fs");
     let seed_volume = directory.join("seed-volume");
@@ -151,6 +145,8 @@ exists() {{
     tank/ployz-mirror/{seed}) [ -e '{seed_slot}' ] ;;
     tank/ployz-mirror/{seed}/fs) [ -e '{seed_slot}' ] && [ -e '{seed_fs}' ] ;;
     tank/ployz-mirror/{seed}/other) [ -e '{seed_slot}' ] && [ -e '{seed_slot_child}' ] ;;
+    tank/ployz-fenced) [ -e '{fenced_root}' ] ;;
+    tank/ployz-fenced/data) [ -e '{fenced}' ] ;;
     *) false ;;
   esac
 }}
@@ -182,7 +178,7 @@ move_props() {{
 keep() {{
   [ -e '{props}'/"$1/$2" ] || put '{props}'/"$1/$2" "$3"
 }}
-# Writes a substream BEGIN record naming guid $1, as [`begun`] does.
+# Writes a substream BEGIN record naming guid $1.
 begin() {{
   head -c 8 /dev/zero
   printf '\254\313\272\365\002\000\000\000\001\000\000\000\000\000\000\000'
@@ -222,7 +218,7 @@ case "$*" in
     if [ -e '{props}/list-cut' ]; then
       printf 'tank\ntank/ployz\n'; echo 'cannot iterate filesystems: I/O error' >&2; exit 0
     fi
-    for d in tank tank/ployz tank/ployz/data tank/ployz/data/child tank/ployz/sibling tank/ployz/{seed} tank/ployz-mirror tank/ployz-mirror/copy tank/ployz-mirror/copy/fs tank/ployz-mirror/data tank/ployz-mirror/data/fs tank/ployz-mirror/{seed} tank/ployz-mirror/{seed}/fs; do
+    for d in tank tank/ployz tank/ployz/data tank/ployz/data/child tank/ployz/sibling tank/ployz/{seed} tank/ployz-mirror tank/ployz-mirror/copy tank/ployz-mirror/copy/fs tank/ployz-mirror/data tank/ployz-mirror/data/fs tank/ployz-mirror/{seed} tank/ployz-mirror/{seed}/fs tank/ployz-fenced tank/ployz-fenced/data; do
       ! exists "$d" || printf '%s\n' "$d"
     done
     trash_datasets
@@ -250,6 +246,12 @@ case "$*" in
         done || true
       fi
     done
+    ;;
+  'hold '*)
+    require "$3"
+    h='{props}'/"${{3%%@*}}/holds"
+    if [ -e "$h" ] && grep -q "^$3	$2$" "$h"; then echo "cannot hold snapshot '$3': tag already exists on this dataset" >&2; exit 1; fi
+    printf '%s\t%s\n' "$3" "$2" >> "$h"
     ;;
   'release '*)
     require "$3"
@@ -330,6 +332,12 @@ case "$*" in
       if [ -e '{seed_slot_child}' ]; then
         printf 'tank/ployz-mirror/{seed}/other\t0\t0\t0\t0\t/var/lib/ployz-mirror/{seed}/other\tno\ton\n'
       fi
+    fi
+    if [ -e '{fenced_root}' ]; then
+      printf 'tank/ployz-fenced\t0\t0\t0\t0\tnone\tno\ton\n'
+    fi
+    if [ -e '{fenced}' ]; then
+      printf 'tank/ployz-fenced/data\t%s\t%s\t%s\t%s\tnone\tno\ton\n' "$(prop tank/ployz-fenced/data refquota 1073741824)" "$(prop tank/ployz-fenced/data used 966367642)" "$(prop tank/ployz-fenced/data usedbydataset 966367642)" "$(prop tank/ployz-fenced/data referenced 966367642)"
     fi
     for d in $(trash_datasets); do
       if [ "$d" = tank/ployz-trash ]; then printf 'tank/ployz-trash\t0\t0\t0\t0\tnone\tno\toff\n'; continue; fi
@@ -511,7 +519,7 @@ case "$*" in
     {{ printf '%s\t%s\t%s\n' "$2" "$((1000 + count))" "$((1700000000 + count))"; [ ! -e "$f" ] || cat "$f"; }} > "$f.new"
     mv "$f.new" "$f"
     ;;
-  'create -o canmount=off -o mountpoint=/var/lib/ployz-volumes tank/ployz') touch '{root}' ;;
+  'create -o canmount=off -o readonly=off -o mountpoint=/var/lib/ployz-volumes tank/ployz') touch '{root}' ;;
   'create -o refquota=1 tank/ployz/data') touch '{volume}' ;;
   'create -o refquota=1073741824 tank/ployz/data') touch '{volume}' ;;
   'create -o refquota=1073741824 -o ployz:origin='*' tank/ployz/data')
@@ -521,13 +529,12 @@ case "$*" in
     if exists tank/ployz-mirror; then echo "cannot create 'tank/ployz-mirror': dataset already exists" >&2; exit 1; fi
     touch '{mirror_root}'
     ;;
-  'create -o canmount=off -o readonly=on -o refquota='*' -o ployz:role='*' -o ployz:trash-restoring='*' tank/ployz-mirror/data')
+  'create -o canmount=off -o readonly=on -o refquota='*' -o ployz:trash-restoring='*' tank/ployz-mirror/data')
     if [ -e '{mirror}' ]; then echo "cannot create 'tank/ployz-mirror/data': dataset already exists" >&2; exit 1; fi
     touch '{mirror}'
     mkdir -p '{props}/tank/ployz-mirror/data'
     printf '%s\n' "${{7#refquota=}}" > '{props}/tank/ployz-mirror/data/refquota'
-    printf '%s\n' "${{9#ployz:role=}}" > '{props}/tank/ployz-mirror/data/ployz:role'
-    printf '%s\n' "${{11#ployz:trash-restoring=}}" > '{props}/tank/ployz-mirror/data/ployz:trash-restoring'
+    printf '%s\n' "${{9#ployz:trash-restoring=}}" > '{props}/tank/ployz-mirror/data/ployz:trash-restoring'
     ;;
   'create -o canmount=off -o readonly=on -o refquota='*' tank/ployz-mirror/data')
     if [ -e '{mirror}' ]; then echo "cannot create 'tank/ployz-mirror/data': dataset already exists" >&2; exit 1; fi
@@ -555,6 +562,21 @@ case "$*" in
     printf '%s\n' "${{7#refquota=}}" > '{props}/tank/ployz-mirror/{seed}/refquota'
     new_guid
     printf '%s\n' "$guid" > '{props}/tank/ployz-mirror/{seed}/guid'
+    ;;
+  'create -o canmount=off -o mountpoint=none -o readonly=on tank/ployz-fenced')
+    if exists tank/ployz-fenced; then echo "cannot create 'tank/ployz-fenced': dataset already exists" >&2; exit 1; fi
+    touch '{fenced_root}'
+    ;;
+  'rename tank/ployz/data tank/ployz-fenced/data')
+    if [ -e '{rename_fails}' ]; then echo 'rename interrupted' >&2; exit 1; fi
+    require tank/ployz/data
+    exists tank/ployz-fenced || {{ echo "cannot rename to 'tank/ployz-fenced/data': parent does not exist" >&2; exit 1; }}
+    ! exists tank/ployz-fenced/data || {{ echo "cannot rename to 'tank/ployz-fenced/data': dataset already exists" >&2; exit 1; }}
+    if [ -e '{mounted}' ] && [ -e '{props}/busy-mount' ]; then echo "cannot unmount '/var/lib/ployz-volumes/data': pool or dataset is busy" >&2; exit 1; fi
+    keep tank/ployz/data refquota 1073741824
+    move_props tank/ployz/data tank/ployz-fenced/data
+    rm -f '{volume}' '{mounted}' '{readonly_volume}'
+    touch '{fenced}'
     ;;
   'create -o mountpoint=none -o canmount=off tank/ployz-trash')
     if exists tank/ployz-trash; then echo "cannot create 'tank/ployz-trash': dataset already exists" >&2; exit 1; fi
@@ -792,7 +814,7 @@ case "$*" in
       rm -rf '{mirror_fs}' '{props}/tank/ployz-mirror/data/fs'
     fi
     ;;
-  'receive -u -s -o readonly=on -o refquota='*)
+  'receive -u -s -o refquota='*)
     # Written first, so a pull's stall watchdog never kills a receive whose pid a test cannot
     # read; in one rename, so a test that sees the file reads the whole pid.
     put '{props}/receive-pid' $$
@@ -835,7 +857,7 @@ case "$*" in
         mv "$d/snapshots.new" "$d/snapshots"
         # A first receive lands the stream's properties; a lost connection loses them.
         if [ -e '{readonly_lost}' ]; then put "$d/readonly" off; else put "$d/readonly" on; fi
-        put "$d/refquota" "${{7#refquota=}}"
+        put "$d/refquota" "${{5#refquota=}}"
         ;;
       break)
         cat >/dev/null
@@ -876,6 +898,8 @@ esac
         mirror = mirror.display(),
         mirror_fs = mirror_fs.display(),
         readonly_lost = readonly_lost.display(),
+        fenced_root = fenced_root.display(),
+        fenced = fenced.display(),
         seed_slot = seed_slot.display(),
         seed_fs = seed_fs.display(),
         seed_volume = seed_volume.display(),

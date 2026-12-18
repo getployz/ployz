@@ -177,11 +177,10 @@ Which commands ask:
   off the servers. `ployz org rm`, `ployz server forget` with no server named and
   `ployz cluster rename` always ask. So do removing a member and changing a member's role.
 - `ployz server rm` and `ployz server forget SERVER` always ask. `ployz server clean` asks when it
-  would stop a service or delete volume data. `ployz volume mirror rm`, `ployz volume release`,
-  `ployz volume restore` and `ployz volume leftovers rm` always ask.
-- `ployz server drain`, `ployz server upgrade`, `ployz volume move`, `ployz volume resize`,
-  `ployz volume mirror`, `ployz volume sync`, `ployz volume seed`, and starting, stopping or
-  restarting a service never ask.
+  would stop a service or delete volume data. `ployz volume mirror rm` and
+  `ployz volume restore` always ask.
+- `ployz server drain`, `ployz server upgrade`, `ployz volume set --size`, `ployz volume mirror`,
+  and starting, stopping or restarting a service never ask.
 
 Your yes covers exactly what the command showed. A deploy you said yes to deletes only the volumes
 it listed. If what it would destroy changes before it runs, such as when another deploy lands

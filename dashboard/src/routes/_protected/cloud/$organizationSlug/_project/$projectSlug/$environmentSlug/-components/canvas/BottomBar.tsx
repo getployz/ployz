@@ -69,8 +69,6 @@ type BottomBarProps = {
    * number, so a burst of them never hides it.
    */
   latest?: DeploymentSummary | null;
-  /** A running Deploy's storage step, in words, while it moves or copies a Volume before its Services. */
-  storage?: (deploymentId: string) => string | null;
   progress?: (deploymentId: string) => string | null;
   /** Listed in Details after the changes: the broken references. */
   after?: ReactNode;
@@ -114,7 +112,6 @@ export function BottomBar({
   onDiscardRow,
   active: newestFirst,
   latest: newest,
-  storage = () => null,
   progress = () => null,
   after,
   noServers = false,
@@ -298,12 +295,12 @@ export function BottomBar({
         </DropdownMenuContent>
       </DropdownMenu>
     </Row>
-  ) : shown ? <AttemptState deployment={shown} storage={storage(shown.id)} progress={progress(shown.id)} /> : null;
+  ) : shown ? <AttemptState deployment={shown} progress={progress(shown.id)} /> : null;
   // A failed Deploy hands its unreached changes back: how it ended stays above them until dismissed.
   const bar = staged || outcome ? (
     <div role="group" aria-label="Bottom bar" className="bottom-bar" data-docked={dock ? true : undefined}>
       {grown}
-      {outcome && !queued ? <AttemptState deployment={outcome} storage={null} progress={null} onDismiss={() => dismiss(outcome)} /> : null}
+      {outcome && !queued ? <AttemptState deployment={outcome} progress={null} onDismiss={() => dismiss(outcome)} /> : null}
       {staged}
     </div>
   ) : null;
@@ -376,11 +373,11 @@ function useAltHeld() {
   return held;
 }
 
-function AttemptState({ deployment, storage, progress, onDismiss }: { deployment: DeploymentSummary; storage: string | null; progress: string | null; onDismiss?: () => void }) {
+function AttemptState({ deployment, progress, onDismiss }: { deployment: DeploymentSummary; progress: string | null; onDismiss?: () => void }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const deploys = deploysLabel(deployment);
   const upload = uploadLabel(deployment);
-  const detail = storage ?? (deploys && upload ? `${deploys} · ${upload}` : deploys);
+  const detail = deploys && upload ? `${deploys} · ${upload}` : deploys;
   const status = deploymentStatusLabel(deployment);
   return (
     <Row icon={<DeploymentStatusIcon status={deploymentLight(deployment)} />}

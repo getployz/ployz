@@ -10,14 +10,6 @@ mod assignment;
 #[cfg(test)]
 mod backup_chain;
 #[cfg(test)]
-mod baton_local;
-#[cfg(test)]
-mod baton_mesh;
-#[cfg(test)]
-mod baton_passed_over;
-#[cfg(test)]
-mod baton_past;
-#[cfg(test)]
 mod bound_work;
 #[cfg(test)]
 mod bridge_notes;
@@ -30,8 +22,6 @@ mod caddy_load;
 #[cfg(test)]
 mod certificate_transfer;
 #[cfg(test)]
-mod copy_order;
-#[cfg(test)]
 mod drain_copy;
 #[cfg(test)]
 mod first_placement;
@@ -43,8 +33,6 @@ mod join_consumption;
 mod machine_order;
 #[cfg(test)]
 mod member_removal;
-#[cfg(test)]
-mod pass_land;
 #[cfg(test)]
 mod pool_ownership;
 #[cfg(test)]
@@ -86,10 +74,8 @@ mod upgrade_attempt;
 #[cfg(test)]
 mod volume_delete;
 #[cfg(test)]
+mod volume_fence;
+#[cfg(test)]
 mod volume_keep;
-#[cfg(test)]
-mod volume_marks;
-#[cfg(test)]
-mod volume_runs;
 #[cfg(test)]
 mod watch_gap;

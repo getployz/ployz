@@ -1,6 +1,17 @@
 ---
 name: verify-upgrade-attempt
 description: Model-check one Machine upgrade attempt (request_locked's Accepted receipt, .upgrade-active marker, worker launch and work, settling readers settle/reconcile_locked/reconcile_for_install) and MutationGate::try_mutation for daemon RPCs and volume plugin, against daemon/worker/ployzd install kills, lock holds while daemon start settles, and clear_active Io before/after removing the marker, via core/crates/ployz-verify. Use when a change touches core/crates/ployzd-core/src/installer/upgrade.rs (request, request_locked, replay, latest, settle, work, reconcile, reconcile_for_install, reconcile_locked, launch_worker, worker_state), core/crates/ployzd-volplugin/src/mutation.rs (MutationGate, try_mutation, try_installation, lock_installation, active, mark_active, clear_active), core/crates/ployzd-core/src/machine/local_machine.rs (inspect, admit_installation, finish_mutation, finish_installed, update's fast path, depart), core/crates/ployzd-core/src/machine/local_machine/upgrade.rs (request_machine_upgrade), core/crates/ployzd-api/src/daemon.rs (start-up reconcile), core/crates/ployzd-core/src/installer/mod.rs (install_at), core/crates/ployzd-core/src/installer/host.rs (daemon and volume plugin units), core/crates/ployzd-volplugin/src/volume_plugin/storage.rs (creation_gate), or MachineUpgradeOutcome::is_terminal (MachineUpgradeAttempt::is_terminal) in core/crates/ployz-core/src/rpc/upgrade.rs.
+covers:
+  - core/crates/ployz-core/src/rpc/upgrade.rs
+  - core/crates/ployzd-api/src/daemon.rs
+  - core/crates/ployzd-core/src/installer/host.rs
+  - core/crates/ployzd-core/src/installer/mod.rs
+  - core/crates/ployzd-core/src/installer/upgrade.rs
+  - core/crates/ployzd-core/src/machine/local_machine.rs
+  - core/crates/ployzd-core/src/machine/local_machine/upgrade.rs
+  - core/crates/ployzd-volplugin/src/mutation.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/storage.rs
+sync: 48582970f957293b4e37d63c7620a5d620b4a24b
 ---
 
 # Verify the Machine upgrade attempt
@@ -57,11 +68,11 @@ The model has three askers:
 - **`Asker::Daemon`**, for a daemon RPC. It runs only while the daemon serves.
   - `admit_installation` (`LocalMachine::admit_installation` in `machine/local_machine.rs`), and through it:
     - `finish_mutation` and `finish_admitted`, which calls `admit_installation`, for enroll, register, update, forget and Leave;
-    - `finish_installed`, for a Deploy's container step (the `EnsureContainer` handler `ensure_container` in `machine_api/local.rs`, `ensure_container` and `converge_now` in `machine/local_machine/container.rs`) volume copy cuts (`cut_volume_copy`), and Private Access and the Ingress doors (`set_private_access` and `restore_private_access` in `machine/local_machine/private_access.rs`, `set_ingress_doors` and `restore_doors` in `machine/local_machine/ingress_doors.rs`), whose restores also run from daemon start, after `reconcile` (`LocalMachine::restore_held_at_boot`);
+    - `finish_installed`, for a Deploy's container step (the `EnsureContainer` handler `ensure_container` in `machine_api/local.rs`, `ensure_container` and `converge_now` in `machine/local_machine/container.rs`), and Private Access and the Ingress doors (`set_private_access` and `restore_private_access` in `machine/local_machine/private_access.rs`, `set_ingress_doors` and `restore_doors` in `machine/local_machine/ingress_doors.rs`), whose restores also run from daemon start, after `reconcile` (`LocalMachine::restore_held_at_boot`);
     - image ingest (`ensure_image_ingest` in `machine/local_machine/container.rs`);
     - a Build's admission (`build.rs:196-201`).
   - The Update fast path (`LocalMachine::update` in `machine/local_machine.rs`, which calls `try_mutation` itself). It takes every update that leaves the name, the public IP and the advertised endpoints unchanged. That includes labels and the policy fields: `accepts_builds`, `accepts_services`, `accepts_ingress` and build concurrency (`MachineUpdate::is_policy_edit` in `core/crates/ployz-model/src/domain/machine.rs`). Other updates go through `finish_mutation`.
-- **`Asker::Plugin`**, for the volume plugin, at any time. Its `creation_gate` gates only the first Machine Pool's creation: a Volume create (`pool_or_gate` in `VolumeStorage::create`, `volume_plugin/pool.rs`), a copy's `first_pool` (`volume_plugin/copy.rs`) and capacity's prepare (`volume_plugin/capacity.rs`). Every other plugin route takes only the plugin's own mutation lock (`admit_mutation`), so an upgrade never waits on storage; the upgrade restarts the plugin, and each of those routes is crash-ordered.
+- **`Asker::Plugin`**, for the volume plugin, at any time. Its `creation_gate` gates only the first Machine Pool's creation: a Volume create (`pool_or_gate` in `VolumeStorage::create`, `volume_plugin/pool.rs`), a mirror's or backup restore's `first_pool` (`volume_plugin/mirror.rs`) and capacity's prepare (`volume_plugin/capacity.rs`). Every other plugin route takes only the plugin's own mutation lock (`admit_mutation`), so an upgrade never waits on storage; the upgrade restarts the plugin, and each of those routes is crash-ordered.
 - **`Asker::Older`**, under the fix only. It stands for a release before the fix.
 
 **The settling readers.** `settle` (`installer/upgrade.rs:313-338`) repairs what a stopped writer left:
@@ -116,7 +127,7 @@ A daemon start that loses the lock needs a second rare event after the daemon's 
   - The CLI returns the `RpcError` (`core/crates/ployz/src/handlers/server.rs:1057`) as `Failure::command` (`core/crates/ployz-client/src/failure.rs`, its `Display` impl prints the message, and `report` builds the `--json` error).
   - `ployz server set --accepts-ingress=true` sends Inspect first (`ingress_off`, `core/crates/ployz/src/handlers/server.rs:1178-1190`), and that clears the marker before the update.
 - **Enroll, register, forget and Leave.** Leave runs its own `settle` first, which clears the marker unless its `try_installation` loses to another lock holder.
-- **Builds and Deploys.** A Build on the Machine fails at its Admission stage (`build.rs:196-201`). A Deploy to this Machine fails its container step (`ensure_container` and `converge_now` in `machine/local_machine/container.rs`). Image ingest (`ensure_image_ingest`) and volume copy cuts (`cut_volume_copy`) fail too.
+- **Builds and Deploys.** A Build on the Machine fails at its Admission stage (`build.rs:196-201`). A Deploy to this Machine fails its container step (`ensure_container` and `converge_now` in `machine/local_machine/container.rs`). Image ingest (`ensure_image_ingest`) fails too.
 - **The volume plugin.** Every plugin path listed under Admission fails, such as `docker volume create`.
 - **A Cloud policy change** gets Conflict, and the function retries 3 times (`dashboard/src/modules/machines/server-policy.inngest.ts:50`). Any settling reader between two attempts ends the window, and the next attempt applies. If every attempt gets Conflict, the Servers page reads the policy back unchanged from Runtime observation (`:20-23`), and shows no error.
 - **Not refused, and no error shown:**
@@ -348,7 +359,7 @@ Examples:
 2. If the change adds a guard, add a `Broken` flag that removes it, and a test naming the property it keeps.
 3. If the change ships the fix, model it as the code writes it and make it the default. Then turn the finding tests into a `Broken` flag that restores the old admission, and keep the tests, since their printed paths are the record of what the fix keeps out.
 4. If the change adds a branch, add a `COVERAGE` row whose predicate requires the branch it names (`took`), and, for a clear, the caller that removed the marker (`cleared`). Add the pair to `each_clearing_row_is_its_callers`.
-5. Move the sync commit below forward only after you confirmed each covered function still reads as the model says.
+5. Move the header's `sync:` forward only after you confirmed each covered function still reads as the model says.
 
 ## Bounds and blind spots
 
@@ -411,4 +422,4 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployzd-volplugin/src/volume_plugin/storage.rs`: `creation_gate`.
 - `core/crates/ployz-core/src/rpc/upgrade.rs`: `MachineUpgradeOutcome::is_terminal`, which the model calls on one outcome per variant.
 
-Sync commit: `48582970f957293b4e37d63c7620a5d620b4a24b`. Every function in the list above was reread at it, and every line cited in `ployzd`, `ployz-core` and `ployz-verify` points at it. The CLI-side citations (`core/crates/ployz/...`) and the dashboard ones were not rechecked. Code in the list above that changed after it has not been rechecked.
+Every function in the list above was reread at the header's `sync:` commit, and every line cited in `ployzd`, `ployz-core` and `ployz-verify` points at it. The CLI-side citations (`core/crates/ployz/...`) and the dashboard ones were not rechecked. Code in the list above that changed after it has not been rechecked.

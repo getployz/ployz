@@ -33,9 +33,6 @@ export type {
   RemovalApproval,
   RemovalTerms,
   RegistrySource,
-  RetireDraft,
-  RetireStep,
-  RetireTerms,
   RuleDraft,
   RuleImageView,
   RuleServiceSummary,
@@ -93,8 +90,6 @@ import type {
   RegistryAuth,
   RegistrySource,
   RemovalTerms,
-  RetireDraft,
-  RetireTerms,
   RuleDraft,
   RuleImageView,
   RuleSourceView,
@@ -192,13 +187,6 @@ export function endSessionBody(grant: Signed): string;
  */
 export function mirrorStopStep(terms: MirrorStopTerms, signer?: "passkey" | "session"): MirrorStopDraft;
 
-/**
- * A Retire of `terms.machine`, a Server a confirmation went past, for `terms.birth` at Baton `terms.number`, as the one
- * step of a bundle `signer` answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
- * the epoch): the bundle to answer and the step body the Server is handed with it. What runs there on the Service's
- * volumes stops for good. Throws an Error for malformed terms.
- */
-export function retireStep(terms: RetireTerms, signer?: "passkey" | "session"): RetireDraft;
 
 /**
  * A restore of the point `terms.point` of `terms.source` into the new Volume `terms.into` on `terms.machine`, as the one

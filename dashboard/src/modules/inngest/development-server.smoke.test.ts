@@ -8,9 +8,7 @@ import { Inngest } from "inngest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DRAIN_SLOT } from "#/modules/machines/drain-slot";
 import { serverDrainRequested, serverPolicyChangeRequested } from "#/modules/machines/machines.events";
-import { volumeRunTaken } from "#/modules/volume-run/volume-run.events";
 import type { ServerPolicyChange } from "#/modules/machines/server-policy";
-import { createVolumeRunFunctions } from "#/modules/volume-run/volume-run.inngest";
 
 type SmokeRow = {
   readonly operationId: string;
@@ -114,18 +112,6 @@ function waitForRow(
     if (row && predicate(row)) return row;
     throw new Error(`Inngest smoke row ${operationId} did not reach its target.`);
   }, { timeout: 30_000, interval: 100 });
-}
-
-// The statuses of the runs an event started, from the development server's GraphQL API: its REST API caches each
-// answer for 15 seconds.
-async function runStatuses(devPort: number, { ids: [eventId] }: { readonly ids: ReadonlyArray<string> }) {
-  const response = await fetch(`http://127.0.0.1:${devPort}/v0/gql`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ query: `{ event(query: { eventId: ${JSON.stringify(eventId)} }) { functionRuns { status } } }` }),
-  });
-  const { data }: { data?: { event?: { functionRuns: ReadonlyArray<{ status: string }> | null } | null } } = await response.json();
-  return data?.event?.functionRuns?.map((run) => run.status) ?? [];
 }
 
 describe("Inngest development server durable smoke", () => {
@@ -384,40 +370,6 @@ describe("Inngest development server durable smoke", () => {
 
     release();
     await expect.poll(() => running.has("policy m3"), { timeout: 10_000 }).toBe(true);
-  }, 60_000);
-
-  it("run_volume_taken_cancels: a taken event cancels the run of its row and leaves another row's run alone", async () => {
-    const started = await startDevServer();
-    devServer = started.process;
-    const inngest = new Inngest({
-      id: "ployz-volume-taken-smoke",
-      eventKey: "local",
-      baseUrl: `http://127.0.0.1:${started.devPort}`,
-      isDev: true,
-    });
-    const { cancelOn } = createVolumeRunFunctions(new Inngest({ id: "test" }))[0].opts;
-    const sleeping = new Set<string>();
-    const finished = new Set<string>();
-    const run = inngest.createFunction(
-      { id: "volume-taken-smoke", retries: 0, triggers: [{ event: "smoke/volume-run" }], cancelOn },
-      async ({ event, step }) => {
-        const runId = String(event.data["runId"]);
-        await step.run("claim", () => { sleeping.add(runId); });
-        await step.sleep("hold", "3s");
-        await step.run("finish", () => { finished.add(runId); });
-      },
-    );
-    worker = await connect({ apps: [{ client: inngest, functions: [run] }],
-      gatewayUrl: `ws://127.0.0.1:${started.gatewayPort}/v0/connect`, handleShutdownSignals: [] });
-
-    const taken = await inngest.send({ name: "smoke/volume-run", data: { volumeId: "vol-1", runId: "taken" } });
-    await inngest.send({ name: "smoke/volume-run", data: { volumeId: "vol-2", runId: "kept" } });
-    await expect.poll(() => sleeping.size, { timeout: 10_000 }).toBe(2);
-    await inngest.send({ name: volumeRunTaken.name, data: { runId: "taken" } });
-    await expect.poll(() => finished.has("kept"), { timeout: 20_000 }).toBe(true);
-    await vi.waitFor(async () => expect(await runStatuses(started.devPort, taken)).toEqual(["CANCELLED"]), { timeout: 10_000 });
-
-    expect([...finished]).toEqual(["kept"]);
   }, 60_000);
 });
 

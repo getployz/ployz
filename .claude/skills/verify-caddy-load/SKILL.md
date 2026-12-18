@@ -1,6 +1,18 @@
 ---
 name: verify-caddy-load
 description: Check the Caddy load, its restart file, DNS confirmation and live route answers on a Server. Use after changing Publisher, Serving, CaddyLoad, RouteEvidence, proxy_proof or confirmed.
+covers:
+  - core/crates/ployz-core/src/private_fs.rs
+  - core/crates/ployz-decide/src/caddy_load.rs
+  - core/crates/ployz-decide/src/caddy_load/serving.rs
+  - core/crates/ployz-model/src/domain/ingress.rs
+  - core/crates/ployzd-core/src/dns/service.rs
+  - core/crates/ployzd-core/src/docker/mod.rs
+  - core/crates/ployzd-core/src/ingress.rs
+  - core/crates/ployzd-core/src/ingress/caddy.rs
+  - core/crates/ployzd-core/src/serving.rs
+  - core/crates/ployzd-volplugin/src/filesystem.rs
+sync:
 ---
 
 # Verify a serving change

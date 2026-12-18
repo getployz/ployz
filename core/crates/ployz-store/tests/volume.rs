@@ -3089,26 +3089,33 @@ fn trash_machine() -> MachineId {
     MachineId::parse("d".repeat(32)).unwrap()
 }
 
+fn stage_trash(
+    store: &ConfigStore,
+    who: &Actor,
+    trusted: &Trusted,
+) -> Result<ployz_store::RestoreStaged, RpcError> {
+    use ployz_core::authority::Timestamp;
+    store.write_trusted(
+        who,
+        &ployz_store::RestoreTrash {
+            id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
+            environment: EnvironmentRef::default(),
+            name: VolumeName::parse("restored").unwrap(),
+            trash_id: TRASH_ENTRY.parse().unwrap(),
+            machine: trash_machine(),
+            source_name: "old-shop_vol-data".into(),
+            bound: 2_000_000_000.try_into().unwrap(),
+            at: Timestamp::from_millis(1_765_000_000_000).unwrap(),
+            made_at: Timestamp::from_millis(1_765_000_100_000).unwrap(),
+            nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
+        },
+        trusted,
+    )
+}
+
 /// Stage a restore of Trash entry `TRASH_ENTRY` into Volume `restored`, mounted by `web`.
 fn restore_trash(store: &ConfigStore, who: &Actor) -> ployz_store::RestoreStaged {
-    use ployz_core::authority::Timestamp;
-    let staged = store
-        .write(
-            who,
-            &ployz_store::RestoreTrash {
-                id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
-                environment: EnvironmentRef::default(),
-                name: VolumeName::parse("restored").unwrap(),
-                trash_id: TRASH_ENTRY.parse().unwrap(),
-                machine: trash_machine(),
-                source_name: "old-shop_vol-data".into(),
-                bound: 2_000_000_000.try_into().unwrap(),
-                at: Timestamp::from_millis(1_765_000_000_000).unwrap(),
-                made_at: Timestamp::from_millis(1_765_000_100_000).unwrap(),
-                nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
-            },
-        )
-        .unwrap();
+    let staged = stage_trash(store, who, &Trusted::default()).unwrap();
     store
         .write(
             who,
@@ -3218,6 +3225,40 @@ fn a_trash_restore_names_its_entry_and_blocks_a_deploy_until_its_server_made_the
     assert_eq!(
         refused.message,
         "restored hasn't been restored yet. Restore it again, or discard it."
+    );
+}
+
+#[test]
+fn an_agent_stages_no_trash_restore_only_a_person_can_finish() {
+    let (store, who) = shop();
+    for via in [ployz_store::AgentVia::RemoteMcp, ployz_store::AgentVia::Ci] {
+        let refused = stage_trash(
+            &store,
+            &who,
+            &Trusted {
+                agent: Some(ployz_store::StagingAgent {
+                    client: "Claude Code".into(),
+                    via,
+                }),
+                ..Trusted::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(refused.code, RpcErrorCode::from(ployz_core::FORBIDDEN_CODE));
+    }
+    let volumes = store
+        .read(
+            &who,
+            &VolumesQuery {
+                environment: EnvironmentRef::default(),
+            },
+        )
+        .unwrap();
+    assert!(
+        !serde_json::to_string(&volumes)
+            .unwrap()
+            .contains("\"restored\""),
+        "a refused restore leaves no draft Volume: {volumes:?}"
     );
 }
 

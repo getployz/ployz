@@ -248,6 +248,7 @@ pub(super) async fn run(
         peers,
         heard_tx,
         runtime_probe::PROBE_INTERVAL,
+        runtime_probe::PATH_INTERVAL,
         |address| dialer.answers(address),
         crate::network::service_paths,
     );
@@ -336,7 +337,6 @@ impl ViewedMachines {
         }
     }
 
-    /// `machine`'s live report, carrying `certificates`.
     pub(crate) fn announce_for_test(
         &mut self,
         machine: &Machine,

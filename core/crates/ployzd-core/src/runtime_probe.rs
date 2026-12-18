@@ -8,8 +8,8 @@ use ployz_core::{MachineId, MachineRpcClient, ManagementAddress, ReadClusterName
 use tokio::{sync::watch, time::Instant};
 use tonic::transport::{Channel, Endpoint};
 
-/// How often each peer is asked.
 pub(crate) const PROBE_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const PATH_INTERVAL: Duration = Duration::from_secs(1);
 /// How long one probe waits for an answer.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Probes in a row a peer must miss before it is named.
@@ -105,34 +105,38 @@ impl Misses {
     }
 }
 
-/// Probe the peers `peers` names every `PROBE_INTERVAL`, publishing what the probes heard
-/// on `heard` each round. Runs until dropped.
 pub(crate) async fn probe_peers<P, F>(
-    mut peers: watch::Receiver<Vec<Peer>>,
+    peers: watch::Receiver<Vec<Peer>>,
     heard: watch::Sender<Heard>,
     interval: Duration,
+    path_interval: Duration,
     answers: P,
     paths: impl AsyncFn(Vec<(MachineId, Ipv4Addr)>) -> Vec<(MachineId, bool)>,
 ) where
     P: Fn(ManagementAddress) -> F,
     F: Future<Output = bool>,
 {
+    tokio::join!(
+        probe_daemons(peers.clone(), &heard, interval, answers),
+        probe_paths(peers, &heard, path_interval, paths),
+    );
+}
+
+async fn probe_daemons<P, F>(
+    mut peers: watch::Receiver<Vec<Peer>>,
+    heard: &watch::Sender<Heard>,
+    interval: Duration,
+    answers: P,
+) where
+    P: Fn(ManagementAddress) -> F,
+    F: Future<Output = bool>,
+{
     let mut misses = Misses::default();
-    let mut ticks = tokio::time::interval(interval);
-    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut ticks = ticker(interval);
     loop {
-        // A new peer list is probed at once, so a stream's first answer needn't wait a tick.
-        let at = tokio::select! {
-            at = ticks.tick() => at,
-            Ok(()) = peers.changed() => {
-                let at = Instant::now();
-                ticks.reset();
-                at
-            }
-        };
-        let round = peers.borrow_and_update().clone();
+        let (at, round) = next_round(&mut ticks, &mut peers).await;
         let peers_in_round = u32::try_from(round.len()).unwrap_or(u32::MAX);
-        let management =
+        let replies =
             futures_util::future::join_all(round.iter().zip(0_u32..).map(|(peer, place)| {
                 let start = STAGGER * place / peers_in_round;
                 let reply = answers(peer.management);
@@ -140,17 +144,60 @@ pub(crate) async fn probe_peers<P, F>(
                     tokio::time::sleep(start).await;
                     (peer.id, peer.management, reply.await)
                 }
-            }));
-        let services = paths(round.iter().map(|peer| (peer.id, peer.gateway)).collect());
-        let (replies, service_paths) = tokio::join!(management, services);
+            }))
+            .await;
         if peers.has_changed().unwrap_or(true) {
             misses = Misses::default();
             continue;
         }
-        let mut now = misses.round(&replies, at, interval);
-        now.service_paths = service_paths.into_iter().collect();
-        heard.send_replace(now);
+        let now = misses.round(&replies, at, interval);
+        heard.send_modify(|heard| {
+            heard.answered = now.answered;
+            heard.unanswered = now.unanswered;
+        });
     }
+}
+
+async fn probe_paths(
+    mut peers: watch::Receiver<Vec<Peer>>,
+    heard: &watch::Sender<Heard>,
+    interval: Duration,
+    paths: impl AsyncFn(Vec<(MachineId, Ipv4Addr)>) -> Vec<(MachineId, bool)>,
+) {
+    let mut ticks = ticker(interval);
+    loop {
+        let (_, round) = next_round(&mut ticks, &mut peers).await;
+        let found = paths(round.iter().map(|peer| (peer.id, peer.gateway)).collect()).await;
+        if peers.has_changed().unwrap_or(true) {
+            continue;
+        }
+        let found: BTreeMap<_, _> = found.into_iter().collect();
+        heard.send_if_modified(|heard| {
+            let changed = heard.service_paths != found;
+            heard.service_paths = found;
+            changed
+        });
+    }
+}
+
+fn ticker(interval: Duration) -> tokio::time::Interval {
+    let mut ticks = tokio::time::interval(interval);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ticks
+}
+
+async fn next_round(
+    ticks: &mut tokio::time::Interval,
+    peers: &mut watch::Receiver<Vec<Peer>>,
+) -> (Instant, Vec<Peer>) {
+    let at = tokio::select! {
+        at = ticks.tick() => at,
+        Ok(()) = peers.changed() => {
+            ticks.reset();
+            Instant::now()
+        }
+    };
+    (at, peers.borrow_and_update().clone())
 }
 
 /// Dials peers' Machine APIs over the mesh, keeping one lazy channel per address until a

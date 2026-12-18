@@ -483,13 +483,26 @@ async fn reconcile_locked(
     Ok(())
 }
 
-fn resolve_worker_executable(current: PathBuf, installed: PathBuf) -> PathBuf {
+/// The executable that runs the worker. A daemon whose binary was replaced on disk sees
+/// `/proc/self/exe` as `... (deleted)`; it then runs the installed daemon instead, but only
+/// once that binary reports a version on this release line, so a binary from another line
+/// never drives this Machine's upgrade.
+async fn resolve_worker_executable(
+    current: PathBuf,
+    paths: &InstallPaths,
+) -> Result<PathBuf, Error> {
     if current.is_file() {
-        current
-    } else if installed.is_file() {
-        installed
-    } else {
-        current
+        return Ok(current);
+    }
+    let installed = paths.daemon();
+    match super::release::installed_release(paths).await {
+        Ok(Some(_)) => Ok(installed),
+        Ok(None) => Ok(current),
+        Err(error) => Err(Error::Launch(format!(
+            "this daemon's executable was replaced, and {} cannot run the upgrade: {}",
+            installed.display(),
+            ployz_core::error_chain::inline(&error)
+        ))),
     }
 }
 
@@ -500,7 +513,7 @@ async fn launch_worker(
 ) -> Result<(), Error> {
     let current = env::current_exe().map_err(Error::InspectWorker)?;
     let executable =
-        resolve_worker_executable(current, InstallPaths::system(data_dir, run_dir).daemon());
+        resolve_worker_executable(current, &InstallPaths::system(data_dir, run_dir)).await?;
     let unit = unit_name(attempt_id);
     let writable = format!(
         "ReadWritePaths=/usr/local/bin /etc/systemd/system {} {}",

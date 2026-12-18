@@ -41,42 +41,29 @@ pub mod test_support {
     use std::{
         collections::BTreeMap,
         path::Path,
-        sync::{
-            Arc, Mutex,
-            atomic::{AtomicBool, Ordering},
-        },
+        sync::{Arc, Mutex},
     };
 
     use axum::{Router, extract::State, http::Uri, response::IntoResponse};
     use serde_json::Value;
 
     use super::Plugin;
-    use crate::volume_copy::{INSPECT_ROUTE, WRITER_ROUTE};
 
     type Effect = Arc<dyn Fn() + Send + Sync>;
 
     /// A plugin that answers each route with a canned reply and records every call. A
-    /// route without a reply answers an internal error. Like the plugin, its Writer
-    /// route records the request's start image on the root it answers, and Inspect
-    /// answers it from then on.
+    /// route without a reply answers an internal error.
     #[derive(Clone, Default)]
     pub struct FakePlugin {
         pub calls: Arc<Mutex<Vec<(String, Value)>>>,
         pub replies: Arc<Mutex<BTreeMap<String, Value>>>,
         effects: Arc<Mutex<BTreeMap<String, Effect>>>,
         gates: Arc<Mutex<BTreeMap<String, Arc<tokio::sync::RwLock<()>>>>>,
-        records_no_image: Arc<AtomicBool>,
     }
 
     impl FakePlugin {
         pub fn reply(&self, route: &str, reply: Value) {
             self.replies.lock().unwrap().insert(route.to_owned(), reply);
-        }
-
-        /// Answers the Writer route without the start image, as a plugin from before
-        /// `ployz:image` does.
-        pub fn records_no_image(&self) {
-            self.records_no_image.store(true, Ordering::SeqCst);
         }
 
         /// Runs `effect` each time `route` is called, before the canned reply.
@@ -123,27 +110,6 @@ pub mod test_support {
         }
     }
 
-    impl FakePlugin {
-        /// Sets `placed` on the root the Writer route and Inspect answer, or clears it.
-        fn record_image(&self, image: Option<&Value>) {
-            let mut replies = self.replies.lock().unwrap();
-            for route in [WRITER_ROUTE, INSPECT_ROUTE] {
-                let Some(root) = replies
-                    .get_mut(route)
-                    .and_then(|reply| reply.get_mut("Ok"))
-                    .and_then(Value::as_object_mut)
-                    .filter(|root| root.get("kind").and_then(Value::as_str) == Some("root"))
-                else {
-                    continue;
-                };
-                match image {
-                    Some(image) => root.insert("placed".to_owned(), image.clone()),
-                    None => root.remove("placed"),
-                };
-            }
-        }
-    }
-
     async fn answer(
         State(fake): State<FakePlugin>,
         uri: Uri,
@@ -162,13 +128,7 @@ pub mod test_support {
         if let Some(effect) = effect {
             effect();
         }
-        if route == WRITER_ROUTE && !fake.records_no_image.load(Ordering::SeqCst) {
-            fake.record_image(request.get("image"));
-        }
         let reply = fake.replies.lock().unwrap().get(&route).cloned();
-        let reply = reply.or_else(|| {
-            (route == crate::volume_copy::ARRIVED_ROUTE).then(|| serde_json::json!({"Ok": false}))
-        });
         match reply {
             Some(reply) => axum::Json(reply).into_response(),
             None => axum::Json(serde_json::json!({"Err": {

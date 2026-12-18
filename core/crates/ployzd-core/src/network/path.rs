@@ -67,8 +67,8 @@ pub(super) const RAISE_EVERY: Duration = Duration::from_secs(10 * 60);
 pub(super) const MIN_MTU: u32 = 1280;
 /// Echoes sent at one size before it counts as lost.
 const ATTEMPTS: usize = 3;
-/// How long one echo waits for its reply.
-const REPLY_WAIT: Duration = Duration::from_secs(1);
+const MTU_REPLY_WAIT: Duration = Duration::from_secs(1);
+const SERVICE_REPLY_WAIT: Duration = Duration::from_millis(250);
 /// The search stops once the carried and lost sizes are this close.
 const SEARCH_STEP: u32 = 8;
 /// An echo small enough to cross any path that carries anything.
@@ -497,6 +497,7 @@ pub(super) async fn probe_paths(
 struct Prober {
     socket: AsyncFd<Socket>,
     family: Family,
+    reply_wait: Duration,
     identifier: u16,
     sequence: AtomicU16,
     /// Each echo awaiting its reply, by sequence, with the peer it was sent to.
@@ -600,7 +601,7 @@ impl Prober {
         let socket = Socket::new(Domain::IPV6, Type::RAW, Some(Protocol::ICMPV6))?;
         socket.bind_device(Some(WIREGUARD_INTERFACE_NAME.as_bytes()))?;
         rustix::net::sockopt::set_ipv6_mtu_discover(&socket, Ipv6PathMtuDiscovery::PROBE)?;
-        Self::new(socket, Family::V6)
+        Self::new(socket, Family::V6, MTU_REPLY_WAIT)
     }
 
     /// Small echoes only, so no MTU option: the gateway the mesh interface routes to
@@ -608,14 +609,15 @@ impl Prober {
     fn open_v4() -> io::Result<Self> {
         let socket = Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::ICMPV4))?;
         socket.bind_device(Some(WIREGUARD_INTERFACE_NAME.as_bytes()))?;
-        Self::new(socket, Family::V4)
+        Self::new(socket, Family::V4, SERVICE_REPLY_WAIT)
     }
 
-    fn new(socket: Socket, family: Family) -> io::Result<Self> {
+    fn new(socket: Socket, family: Family, reply_wait: Duration) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
         Ok(Self {
             socket: AsyncFd::new(socket)?,
             family,
+            reply_wait,
             identifier: fastrand::u16(..),
             sequence: AtomicU16::new(fastrand::u16(..)),
             waiting: Mutex::default(),
@@ -701,7 +703,7 @@ impl Prober {
         // Before the send: a task descheduled after it would start the clock after the reply.
         let sent = std::time::Instant::now();
         let outcome = match self.send(&request, address).await {
-            Ok(()) => Ok(tokio::time::timeout(REPLY_WAIT, reply)
+            Ok(()) => Ok(tokio::time::timeout(self.reply_wait, reply)
                 .await
                 .ok()
                 .and_then(Result::ok)

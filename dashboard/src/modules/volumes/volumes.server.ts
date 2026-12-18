@@ -1,13 +1,13 @@
 import "@tanstack/react-start/server-only";
-import type { BatchCommand, ConfigCommand, EnvironmentRef, MachineId, PlacedMirror, ServerRef, Signed, SnapshotsAnswer } from "@ployz/sdk";
+import type { BatchCommand, SetVolumeSizeRequest, ConfigCommand, EnvironmentRef, MachineId, PlacedMirror, ServerRef, Signed, SnapshotsAnswer } from "@ployz/sdk";
 import { Effect, Option, Schedule, Schema } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
-import { callStore, readStore } from "#/modules/config-store/config-store.server";
+import { callStore, callStoreBy, readStore, storeSystem } from "#/modules/config-store/config-store.server";
+import { gigabytes } from "#/modules/config-store/store-volumes";
 import { mountPath, volumeNodePath } from "#/modules/config-store/setting-paths";
 import type { Actor } from "#/modules/identity/actor";
 import { refusalWords } from "#/modules/machines/server-web-traffic.server";
 import { type Access, requireAccess } from "#/modules/organization/access.server";
-import { callStoreBy } from "#/modules/volume-placement/volume-placement.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { dockerVolumeName } from "#/modules/runtime/naming";
 import type { PloyzSdkError, PloyzSession } from "#/modules/runtime/ployz.server";
@@ -33,10 +33,15 @@ const connected = Effect.fn("Volumes.session")(function* (organizationId: string
 });
 
 const withSession = <A, R>(organizationId: string, work: (session: PloyzSession) => Effect.Effect<A, PloyzSdkError, R>) =>
+  withSessionOrFail(organizationId, (session) =>
+    work(session).pipe(Effect.mapError((error) => refuse(refusalWords(error)))),
+  );
+
+const withSessionOrFail = <A, R>(organizationId: string, work: (session: PloyzSession) => Effect.Effect<A, Validation, R>) =>
   Effect.gen(function* () {
     const session = yield* connected(organizationId);
     if (session === null) return yield* refuse(SERVERS_UNANSWERED_MESSAGE);
-    return yield* work(session).pipe(Effect.mapError((error) => refuse(refusalWords(error))));
+    return yield* work(session);
   }).pipe(Effect.scoped);
 
 const storeVolumes = Effect.fn("Volumes.store")(function* (organizationId: string, environment: EnvironmentRef) {
@@ -108,15 +113,6 @@ export const readSnapshots = Effect.fn("Volumes.snapshots")(function* (
     Effect.catch((error) => Effect.succeed<VolumeSnapshots>({ kind: "unread", message: refusalWords(error) })),
   );
 }, Effect.scoped);
-
-export const retireOldCopy = Effect.fn("Volumes.retire")(function* (
-  actor: Actor,
-  input: { readonly organizationSlug: string; readonly approval: Signed },
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
-  if ((yield* verifying) !== null) return { number: 0 };
-  return yield* withSession(organization.id, (session) => session.retire(input.approval));
-});
 
 export const addMirror = Effect.fn("Volumes.addMirror")(function* (
   actor: Actor,
@@ -350,4 +346,56 @@ export const runRestore = Effect.fn("Volumes.runRestore")(function* (
   if (Option.isNone(landed)) return { copy: "copying" as const };
   yield* recordRestore(organization.id, restore);
   return { copy: "landed" as const };
+});
+
+const SizeRefused = Schema.decodeUnknownOption(Schema.Struct({
+  details: Schema.Struct({ reason: Schema.String, floor_bytes: Schema.optional(Schema.Number) }),
+}));
+
+/** The writer's refusal of a size in the dashboard's words, or the SDK's when it carries no refusal. */
+function sizeRefusal(volume: string, server: string, to: number, error: PloyzSdkError) {
+  const refused = SizeRefused("cause" in error ? error.cause : undefined);
+  if (Option.isNone(refused)) return refusalWords(error);
+  const { reason, floor_bytes: floor } = refused.value.details;
+  switch (reason) {
+    case "below_floor": return `${server} can't shrink ${volume} to ${gigabytes(to)} GB${floor === undefined ? "" : `; its data needs at least ${Math.ceil(floor / 1e9)} GB`}.`;
+    case "no_capacity": return `${server} has no room to grow ${volume} to ${gigabytes(to)} GB.`;
+    case "switching": return `${server} is busy with ${volume}. Try again in a moment.`;
+    default: return refusalWords(error);
+  }
+}
+
+/**
+ * Set a deployed Managed Volume's size on the Server that writes it, and record it in the Store. The record is Cloud's
+ * own system event, which only matches the size the Store holds now. A shrink records first and takes the record back
+ * if the Server refuses, so the Store never names a size above what the copy holds; a grow records after.
+ */
+export const resizeVolume = Effect.fn("Volumes.resize")(function* (
+  organizationId: string, environment: EnvironmentRef, volumeId: string, to: number,
+) {
+  const { environment: { id: environmentId }, volumes } = yield* readStore(organizationId, { query: "volumes", environment });
+  const found = volumes.find((volume) => volume.id === volumeId);
+  if (found === undefined || !found.deployed) return yield* new NotFound({ message: "That volume isn't deployed.", userFacing: true });
+  if (found.storage.kind !== "provisioned" || found.recorded_storage === undefined) {
+    return yield* refuse(`${found.name} uses Docker storage, which has no size to change.`);
+  }
+  const from = found.recorded_storage;
+  if ((yield* verifying) !== null) return { bound_bytes: to };
+  const volume = yield* volumeNamed(organizationId, environment, volumeId);
+  const record = (before: number, after: number) =>
+    storeSystem(organizationId, { event: "volume_resized", environment: environmentId, volume: volumeId, from: before, to: after }).pipe(
+      Effect.catchTag("StoreRefused", (refused) => Effect.fail(refuse(refused.refusal.message))));
+  const shrink = to < from;
+  if (shrink) yield* record(from, to);
+  const held = yield* withSessionOrFail(organizationId, (session) => Effect.gen(function* () {
+    const [place] = yield* session.volumePlaces([placesQuery(volume)]).pipe(Effect.mapError((error) => refuse(refusalWords(error))));
+    if (place === undefined || place.server === null || place.machine === null) return yield* refuse(`No server holds ${volume.name}'s writable copy right now.`);
+    const server = place.server;
+    const payload: SetVolumeSizeRequest = { name: volume.dockerVolume, maximum_bytes: to };
+    if (to <= from) payload.allow_shrink = true;
+    return yield* session.volumeSwitch(place.machine, { command: "set_volume_size", payload }).pipe(
+      Effect.mapError((error) => refuse(sizeRefusal(volume.name, server, to, error))));
+  })).pipe(Effect.tapError(() => shrink ? record(to, from).pipe(Effect.ignore) : Effect.void));
+  if (!shrink && to !== from) yield* record(from, to);
+  return held;
 });

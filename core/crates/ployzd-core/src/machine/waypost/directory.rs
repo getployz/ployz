@@ -34,7 +34,7 @@ pub(in crate::machine) fn invalid() -> io::Error {
     )
 }
 
-pub(in crate::machine) fn binding(member: &Member) -> Option<EndpointId> {
+pub(crate) fn binding(member: &Member) -> Option<EndpointId> {
     let id = EndpointId::from_bytes(&member.waypost_key.0).ok()?;
     (!id.as_verifying_key().is_weak() && member.public_key.0 != [0; 32]).then_some(id)
 }
@@ -295,7 +295,6 @@ impl Directory {
         crate::filesystem::atomic_write(&data.join(FILE), &bytes, 0o600)
     }
 
-    /// Whether `extra` still fits this history's item and byte limits.
     pub(in crate::machine) fn fits(&self, extra: &[Fact]) -> io::Result<bool> {
         let mut bytes = serde_json::to_vec(&self.facts)?.len() + 1024;
         for fact in extra {

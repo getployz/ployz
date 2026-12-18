@@ -54,19 +54,16 @@ pub fn no_writer_message(
             )
         }
         (NoWriterCase::WriterElsewhere(_), _, _) => observed,
-        (NoWriterCase::MidMove, Operator::Cloud, _) => {
-            format!("{observed}; ployz volume release {name} stops it")
-        }
-        (NoWriterCase::MidMove, Operator::Cli, _) => {
-            format!("{observed}; stopping it needs Ployz Cloud")
+        (NoWriterCase::MidMove, _, _) => {
+            format!("{observed}; deploy again once both Servers answer to finish the move")
         }
         (NoWriterCase::NoCopy, _, _) => format!(
-            "{observed}. If a Server you removed still holds its data, add that Server back, then run ployz volume restore {name} --from <server>. Otherwise {RESTORE_BACKUP}. If no backup holds it either, run ployz volume rm {name} --env <environment> to delete the Volume's record, then add it back with ployz volume add {name} --env <environment> --mount <service>:<path> and deploy"
+            "{observed}. If a Server you removed still holds its data, add that Server back and deploy again. Otherwise {RESTORE_BACKUP}. If no backup holds it either, run ployz volume rm {name} --env <environment> to delete the Volume's record, then add it back with ployz volume add {name} --env <environment> --mount <service>:<path> and deploy"
         ),
-        // The Server holding the copy decides whether it may write: only when it wrote the
-        // Volume itself or its writer handed the Volume over. This crate can't tell which.
+        // A copy that is not the writer stays read-only: no command makes a Mirror or a
+        // fenced copy the writer, because only its Server could tell whether another writes.
         (NoWriterCase::OneCopy(only), _, None) => format!(
-            "{observed}. Make it the writer: ployz volume restore {name} --from {0}. {0} accepts that only if it wrote {name} itself or its writer handed it over; if it refuses, keep its copy and {1}",
+            "{observed}. Keep {0}'s copy and {1}",
             only.machine,
             way_back(name)
         ),
@@ -78,8 +75,7 @@ pub fn no_writer_message(
     }
 }
 
-/// The way back when no copy here can show it may write, which deletes no data. `ployz volume
-/// restore` names it too when it refuses beside another copy.
+/// The way back when no copy here can show it may write, which deletes no data.
 #[must_use]
 pub fn way_back(name: &str) -> String {
     format!("reconnect the Server that wrote {name}, or {RESTORE_BACKUP}")
@@ -119,15 +115,12 @@ mod tests {
     fn no_writer_message_tries_the_only_copy_and_falls_back_to_a_backup() {
         for operator in [Operator::Cloud, Operator::Cli] {
             let one = no_writer_message("data", &[copy("fsn-2", CopyRole::Slot)], operator, None);
-            assert!(
-                one.contains("ployz volume restore data --from fsn-2"),
-                "{one}"
-            );
+            assert!(one.contains("Keep fsn-2's copy"), "{one}");
             assert!(one.contains(RESTORE_A_BACKUP), "{one}");
 
             let none = no_writer_message("data", &[], operator, None);
             assert!(
-                none.contains("ployz volume restore data --from <server>"),
+                none.contains("add that Server back and deploy again"),
                 "{none}"
             );
             assert!(none.contains(RESTORE_A_BACKUP), "{none}");
@@ -194,24 +187,6 @@ mod tests {
     }
 
     #[test]
-    fn no_writer_message_stops_a_move_only_through_cloud() {
-        assert_eq!(
-            no_writer_message(
-                "data",
-                &[copy("hel-1", CopyRole::Switching)],
-                Operator::Cli,
-                None
-            ),
-            "Volume data is mid-Move; it is held as hel-1 (switching); stopping it needs Ployz Cloud"
-        );
-        let writer_elsewhere = [copy("hel-1", CopyRole::Writer)];
-        assert_eq!(
-            no_writer_message("data", &writer_elsewhere, Operator::Cli, None),
-            no_writer_message("data", &writer_elsewhere, Operator::Cloud, None)
-        );
-    }
-
-    #[test]
     fn no_writer_message_sends_a_mid_move_volume_to_its_move_not_to_restore() {
         for copies in [
             vec![copy("hel-1", CopyRole::Switching)],
@@ -221,13 +196,17 @@ mod tests {
             ],
         ] {
             let message = no_writer_message("data", &copies, Operator::Cloud, None);
+            assert_eq!(
+                message,
+                no_writer_message("data", &copies, Operator::Cli, None)
+            );
             assert!(
                 message.starts_with("Volume data is mid-Move; it is held as "),
                 "{message}"
             );
             assert!(message.contains("hel-1 (switching)"), "{message}");
             assert!(
-                message.ends_with("; ployz volume release data stops it"),
+                message.ends_with("; deploy again once both Servers answer to finish the move"),
                 "{message}"
             );
             assert!(!message.contains("restore"), "{message}");

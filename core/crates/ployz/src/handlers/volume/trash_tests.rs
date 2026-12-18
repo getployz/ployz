@@ -1,7 +1,7 @@
 use ployz_core::{
     DockerVolumeName, MachineId, MachineRow, MembershipObservation, PoolBy, PoolRead, Row, RowOp,
-    RpcErrorCode, RuntimeChange, RuntimeRows, RuntimeView, SlotId, SlotRole, TrashEntry, TrashId,
-    TrashPlace, VolumeCopy,
+    RpcErrorCode, RuntimeChange, RuntimeRows, RuntimeView, SlotId, TrashEntry, TrashId, TrashPlace,
+    VolumeCopy,
 };
 
 use super::{empty_request, empty_retry, named, proven, restore_into_next, restore_trash_bound};
@@ -72,10 +72,8 @@ fn old_copy() -> VolumeCopy {
         newest: None,
         resume_token: None,
         pull: None,
-        role: Some(SlotRole::Mirror),
         pull_state: None,
         origin: None,
-        written_here: false,
     }
 }
 

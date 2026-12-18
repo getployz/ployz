@@ -3,20 +3,22 @@
 //! `volume add --mount` or `set SERVICE.mounts.VOLUME=/PATH`; `unset` detaches it and
 //! keeps its data. Only a Deploy of a removed, deployed Volume deletes data, and it
 //! asks a person first.
-//!
-//! Mirror, Sync and Mirror removal are Volume runs in Ployz Cloud; see [`run`].
 
 use clap::{ArgAction, ArgMatches, Command};
 use ployz_core::cloud_contract::MIN_MANAGED_VOLUME_BYTES;
 use ployz_core::config::VolumeKind;
 use ployz_core::{
-    DockerVolumeName, MachineObservation, MachineStorageObservation, ProvisionedVolumeMaximumBytes,
-    ServiceName,
+    DockerVolumeName, MachineObservation, MachineStorageObservation, MachineTarget,
+    ProvisionedVolumeMaximumBytes, ServiceName, SetVolumeSizeReply, SetVolumeSizeRequest, op,
 };
 use ployz_store::{
-    CreateVolume, Mount, RemoveVolume, SetVolumeSharedWrites, SetVolumeStorage, VolumeId,
-    VolumeListing, VolumeName, VolumeQuery, VolumeStaged, VolumesQuery,
+    CreateVolume, Mount, RemoveVolume, SetVolumeSharedWrites, SetVolumeStorage, SystemEvent,
+    Trusted, VolumeId, VolumeListing, VolumeName, VolumeQuery, VolumeResized, VolumeStaged,
+    VolumeView, VolumesQuery,
 };
+
+use crate::cluster::{Call, Deadline};
+use crate::connect::TARGET_RPC_TIMEOUT;
 
 use super::shared::staged::{StagedReport, Then};
 use super::store;
@@ -25,11 +27,8 @@ use crate::cli::{base, positional, switch, value};
 use crate::ui::{Cell, Fields, Table, Tone};
 
 pub(super) mod backup;
-pub(super) mod leftovers;
 pub(crate) mod mirror;
 pub(crate) mod restore;
-pub(super) mod retire;
-pub(super) mod run;
 pub(super) mod snapshot;
 pub(crate) mod trash;
 
@@ -53,11 +52,10 @@ pub(super) fn add_command(command: Command) -> Command {
 
 pub(super) fn set_command(command: Command) -> Command {
     storage_flags(store::scoped(command.about(
-        "Change a Volume's storage before its first deployment, resize a deployed one (Ployz Cloud), or whether it allows shared writes",
+        "Change a Volume's storage before its first deployment, resize a deployed one, or whether it allows shared writes",
     )))
     .arg(positional("volume", true).help("Volume name"))
     .arg(shared_writes_flag())
-    .arg(run::wait_flag().conflicts_with_all(["docker", "shared-writes"]))
     .group(
         clap::ArgGroup::new("volume-change")
             .args(["size", "docker", "shared-writes"])
@@ -129,7 +127,6 @@ const NO_MANAGED_HOST: &str = "No Server here can host Managed volumes yet, so a
 
 /// Why `--docker` is not recommended; said when a command asks for one.
 const DOCKER_VOLUME: &str = "Docker volume (not recommended): no size limit, and it stays out of backups and Server moves as they arrive.";
-const STAGED_NOT_WAITED: &str = "Nothing to wait for: this size is staged for the next Deploy, and only a deployed Volume resizes live.";
 
 /// Best effort, bounded: whether every Server this reaches reports it can't host
 /// managed Volumes. Unreachable or unknown answers `false`; the Deploy still checks.
@@ -235,12 +232,14 @@ enum StorageChange {
     /// A staged `SetVolumeStorage`: before the first Deploy, or a change of kind, which the
     /// Store refuses on a deployed Volume with its own message.
     Stage(VolumeKind),
-    /// A deployed Managed Volume asked for a Managed size: a resize run on Ployz Cloud. A
-    /// smaller size shrinks it, and a Server refuses one below its floor. The size it already
-    /// has runs a settle on Ployz Cloud, which asks every copy to hold it, so a copy a refused
-    /// or interrupted shrink left larger is shrunk to it; over a restore of an older size, the
-    /// size the Servers hold stages back.
-    Resize(ProvisionedVolumeMaximumBytes),
+    /// A deployed Managed Volume asked for a Managed size: the Server that writes it takes
+    /// the size, from the one the Store records. A smaller size shrinks it, and the Server
+    /// refuses one below its floor. The size it already has asks the Server to hold it again,
+    /// so a copy an interrupted shrink left larger comes back to it.
+    Resize {
+        from: ProvisionedVolumeMaximumBytes,
+        to: ProvisionedVolumeMaximumBytes,
+    },
 }
 
 fn storage_change(listing: &VolumeListing, asked: VolumeKind) -> StorageChange {
@@ -257,9 +256,10 @@ fn storage_change(listing: &VolumeListing, asked: VolumeKind) -> StorageChange {
             },
             VolumeKind::Provisioned { maximum_bytes },
             Some(recorded),
-        ) if maximum_bytes != recorded || current == recorded => {
-            StorageChange::Resize(maximum_bytes)
-        }
+        ) if maximum_bytes != recorded || current == recorded => StorageChange::Resize {
+            from: recorded,
+            to: maximum_bytes,
+        },
         _ => StorageChange::Stage(asked),
     }
 }
@@ -279,18 +279,13 @@ fn set_storage(
     })?;
     let storage = match storage_change(&view.volume, asked) {
         StorageChange::Stage(storage) => storage,
-        StorageChange::Resize(maximum_bytes) => {
-            return run::resize(root, out, store, &view, maximum_bytes);
-        }
+        StorageChange::Resize { from, to } => return resize(root, out, store, &view, from, to),
     };
     let changed = store.write(&SetVolumeStorage {
         environment,
         volume,
         storage,
     })?;
-    if matches.get_flag("wait") {
-        crate::ui::warn(STAGED_NOT_WAITED);
-    }
     warn_docker(storage);
     staged(
         matches,
@@ -300,6 +295,98 @@ fn set_storage(
         "already has that storage",
         true,
     )
+}
+
+/// `volume set NAME --size N` on a deployed Volume. With Ployz Cloud, Cloud sends
+/// `SetVolumeSize` to the Server that writes it and records the size. Without it, this CLI
+/// does both. A shrink records before the Server shrinks, so a Deploy never claims more
+/// than the copy holds, and puts the old size back if the Server refuses.
+fn resize(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+    store: &store::Store<'_>,
+    view: &VolumeView,
+    from: ProvisionedVolumeMaximumBytes,
+    to: ProvisionedVolumeMaximumBytes,
+) -> Result<crate::ui::Done, Error> {
+    let volume = &view.volume.volume;
+    let resized = match store.backend() {
+        store::Backend::Cloud(runtime, credential) => {
+            let body = serde_json::json!({
+                "environment": { "project": view.environment.project, "environment": view.environment.name },
+                "maximum_bytes": to,
+            });
+            let path = format!("volumes/{}/resize", volume.id);
+            runtime
+                .block_on(crate::cloud::account::refusable_operation::<
+                    SetVolumeSizeReply,
+                >(
+                    credential, reqwest::Method::POST, &path, Some(&body)
+                ))
+                .map_err(|error| store.fail(error))?
+        }
+        store::Backend::Local(config, who) => {
+            let record = |from, to| {
+                let event = SystemEvent::VolumeResized(VolumeResized {
+                    environment: view.environment.id.clone(),
+                    volume: volume.id.clone(),
+                    from,
+                    to,
+                    unheld: None,
+                });
+                config.system(&who.organization, &event, &Trusted::default())
+            };
+            let shrink = to < from;
+            if shrink {
+                record(from, to)?;
+            }
+            let held = set_size(root, store, view, to, to <= from);
+            if held.is_err() && shrink {
+                record(to, from)?;
+            }
+            let held = held?;
+            if !shrink {
+                record(from, to)?;
+            }
+            held
+        }
+    };
+    out.reply(&resized, || {
+        crate::ui::stream(format_args!(
+            "Volume {} now holds {}.",
+            volume.name, resized.bound_bytes
+        ));
+    })
+    .map_err(Into::into)
+}
+
+fn set_size(
+    root: &ArgMatches,
+    store: &store::Store<'_>,
+    view: &VolumeView,
+    maximum_bytes: ProvisionedVolumeMaximumBytes,
+    allow_shrink: bool,
+) -> Result<SetVolumeSizeReply, Error> {
+    let volume = &view.volume.volume;
+    let (_, docker) = restore::docker_volume(store, &volume.name, &volume.id, &view.environment)?;
+    let matches = leaf_matches(root);
+    super::runtime()?.block_on(async {
+        let writer = snapshot::writer(matches, &volume.name, &docker).await?;
+        writer
+            .client
+            .call_shared::<op::SetVolumeSize>(
+                SetVolumeSizeRequest {
+                    name: docker,
+                    maximum_bytes,
+                    allow_shrink,
+                },
+                Call::once()
+                    .to(&MachineTarget::from(&writer.id))
+                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+            )
+            .await
+            .map_err(|error| crate::connect::rpc_error(error).into())
+    })
 }
 
 /// Said once the store took a Docker volume, so a refused change stays quiet.
@@ -710,21 +797,30 @@ mod tests {
                 managed,
                 Some(gb("10")),
                 twenty,
-                StorageChange::Resize(gb("20")),
+                StorageChange::Resize {
+                    from: gb("10"),
+                    to: gb("20"),
+                },
             ),
             (
                 true,
                 managed,
                 Some(gb("10")),
                 managed,
-                StorageChange::Resize(gb("10")),
+                StorageChange::Resize {
+                    from: gb("10"),
+                    to: gb("10"),
+                },
             ),
             (
                 true,
                 managed,
                 Some(gb("20")),
                 managed,
-                StorageChange::Resize(gb("10")),
+                StorageChange::Resize {
+                    from: gb("20"),
+                    to: gb("10"),
+                },
             ),
             (
                 true,
@@ -738,7 +834,10 @@ mod tests {
                 twenty,
                 Some(gb("20")),
                 managed,
-                StorageChange::Resize(gb("10")),
+                StorageChange::Resize {
+                    from: gb("20"),
+                    to: gb("10"),
+                },
             ),
             (true, docker, None, twenty, StorageChange::Stage(twenty)),
             // A restore staged the older size: the size the Servers hold stages back,
@@ -755,7 +854,10 @@ mod tests {
                 managed,
                 Some(gb("20")),
                 thirty,
-                StorageChange::Resize(gb("30")),
+                StorageChange::Resize {
+                    from: gb("20"),
+                    to: gb("30"),
+                },
             ),
         ] {
             assert_eq!(

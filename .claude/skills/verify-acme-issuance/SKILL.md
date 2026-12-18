@@ -1,6 +1,12 @@
 ---
 name: verify-acme-issuance
 description: Model-check when holders of a hostname's role order a certificate over their local ACME accounts, the rank stagger, renewal turns, the attempt budget and backoff kept on disk across kills, the recheck before the authority validates and before adoption, exact challenge withdrawal, late or missing peer offers, partitions and the hostname leaving and coming back, with the Stateright model in core/crates/ployz-verify/src/acme_issuance.rs. Use when a change touches core/crates/ployz-decide/src/issuance.rs (ranked, begin, decide, still_owed, Attempts, settle, renewal_window, issuance_step, ATTEMPT_BUDGET) or the issuer in core/crates/ployzd-core/src/certificates/issuer.rs and issuer/ (Issuer::attempt, order, validate, attempts load and save).
+covers:
+  - core/crates/ployz-decide/src/issuance.rs
+  - core/crates/ployzd-core/src/certificates/issuer.rs
+  - core/crates/ployzd-core/src/certificates/issuer/attempts.rs
+  - core/crates/ployzd-core/src/certificates/issuer/order.rs
+sync:
 ---
 
 # Verify ACME issuance

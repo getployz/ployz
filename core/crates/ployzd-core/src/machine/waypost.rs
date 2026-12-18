@@ -3,6 +3,7 @@
 pub(super) mod directory;
 mod grant;
 pub(crate) mod setting;
+pub(crate) use directory::binding;
 pub(super) use grant::Grant;
 
 use super::{LocalMachineBody, LocalMachineRecord};
@@ -19,12 +20,8 @@ use std::{
     path::Path,
 };
 
-pub(super) fn key(record: &LocalMachineRecord) -> SecretKey {
+pub(crate) fn key(record: &LocalMachineRecord) -> SecretKey {
     SecretKey::from_bytes(&record.waypost_secret.0)
-}
-#[cfg(test)]
-pub(crate) fn endpoint_key(record: &LocalMachineRecord) -> SecretKey {
-    key(record)
 }
 pub(super) fn owner(record: &LocalMachineRecord) -> Option<Member> {
     let machine = match &record.body {
@@ -66,7 +63,7 @@ mod visit;
 
 use super::LocalMachine;
 use crate::certificates::peer::{self, Exchange};
-use directory::{binding, invalid};
+use directory::invalid;
 use futures_util::{StreamExt, stream};
 use iroh::{
     Endpoint, EndpointAddr,
@@ -118,6 +115,11 @@ impl PeerUpdates {
     }
 }
 
+/// Proof that membership recovery runs at boot, from [`Embedded::start`], before any
+/// listener binds. Only this module can make one, so no request handler can take the
+/// membership claims past the installation lock that `ployzd install` and the upgrade
+/// worker hold while they restart the daemon.
+pub(in crate::machine) struct BootRecovery(());
 /// The endpoint, the one public observation and direct Ployz visits have the
 /// same lifetime. No other process owns a directory or decides membership.
 pub struct Embedded {
@@ -142,7 +144,10 @@ impl Embedded {
         if !Self::eligible(&record) {
             return Ok(None);
         }
-        local.resume_membership().await.map_err(io::Error::other)?;
+        local
+            .resume_membership(BootRecovery(()))
+            .await
+            .map_err(io::Error::other)?;
         let ep = Endpoint::builder(presets::Minimal)
             .secret_key(key(&record))
             .clear_ip_transports()

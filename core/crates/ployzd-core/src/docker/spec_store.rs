@@ -13,7 +13,7 @@ use hex::encode as hex_encode;
 use ployz_core::{
     Admission, ConfigMount, ConfigSpec, ContainerId, ContainerKind, ContainerRun, CopyRotation,
     DeploymentLogId, DockerVolumeName, KeptVolume, Namespace, QualifiedService,
-    ResolvedServiceSpec, SlotKey, VolumeGen,
+    ResolvedServiceSpec, SlotKey,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -21,21 +21,10 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
-mod batons;
-
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS containers (
     id           TEXT NOT NULL PRIMARY KEY,
     service_spec TEXT NOT NULL CHECK (json_valid(service_spec))
-);
-CREATE TABLE IF NOT EXISTS volume_floors (
-    name  TEXT NOT NULL PRIMARY KEY,
-    floor INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS volume_cut_stops (
-    name   TEXT NOT NULL PRIMARY KEY,
-    floor  INTEGER NOT NULL,
-    holder TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS volume_forgotten (
     name   TEXT NOT NULL,
@@ -72,20 +61,6 @@ CREATE TABLE IF NOT EXISTS refused_runs (
     run     TEXT NOT NULL CHECK (json_valid(run)),
     service TEXT NOT NULL CHECK (json_valid(service)),
     PRIMARY KEY (run, service)
-);
-CREATE TABLE IF NOT EXISTS batons (
-    birth  TEXT NOT NULL PRIMARY KEY CHECK (json_valid(birth)),
-    record TEXT NOT NULL CHECK (json_valid(record))
-);
-CREATE TABLE IF NOT EXISTS passed_over (
-    birth TEXT NOT NULL CHECK (json_valid(birth)),
-    line  TEXT NOT NULL CHECK (json_valid(line)),
-    mark  TEXT NOT NULL CHECK (json_valid(mark)),
-    PRIMARY KEY (birth, line)
-);
-CREATE TABLE IF NOT EXISTS births (
-    origin TEXT NOT NULL PRIMARY KEY,
-    entry  TEXT NOT NULL CHECK (json_valid(entry))
 );
 CREATE TABLE IF NOT EXISTS kept_volumes (
     name      TEXT NOT NULL PRIMARY KEY,
@@ -224,7 +199,6 @@ pub(super) type SlotClaim = OwnedMutexGuard<()>;
 #[derive(Clone)]
 pub struct MachineSpecStore {
     path: PathBuf,
-    floors: Arc<Mutex<()>>,
     /// Held by an in-place update of a running Container (its limits or placement) from
     /// its read of the stored spec through Docker's update and the spec's write, so two
     /// updates never act on the same stale read.
@@ -242,23 +216,9 @@ pub struct MachineSpecStore {
     /// finds it held leaves the slot's Container and records alone. A slot's claim lives
     /// while someone holds or waits for it.
     slots: Arc<std::sync::Mutex<BTreeMap<CreationSlot, Weak<Mutex<()>>>>>,
-    /// How many reads and writes under the floor lock have begun on a blocking thread.
-    #[cfg(any(test, feature = "test-support"))]
-    floor_writes: watch::Sender<usize>,
     /// Never used: keeps SQLite from checkpointing the WAL each time a call's own
     /// connection closes as the last one.
     _open: Arc<std::sync::Mutex<Connection>>,
-}
-
-/// The floor lock, held. Each Volume's floor is the newest lane `gen` this Machine
-/// accepted; it is read and raised only through this.
-///
-/// A read or write under it holds the lock too until its blocking thread ends, so a caller
-/// that stops waiting frees the lock only once the database has the write: a key change
-/// that takes the lock next never returns before a raise it admitted lands.
-pub struct FloorTurn<'a> {
-    store: &'a MachineSpecStore,
-    held: Arc<OwnedMutexGuard<()>>,
 }
 
 impl MachineSpecStore {
@@ -271,14 +231,11 @@ impl MachineSpecStore {
         let open = blocking(move || initialize(&init_path)).await?;
         Ok(Self {
             path,
-            floors: Arc::new(Mutex::new(())),
             updates: Arc::default(),
             writes: Arc::new(Mutex::new(())),
             rotations: watch::Sender::new(()),
             pins: Arc::default(),
             slots: Arc::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            floor_writes: watch::Sender::new(0),
             _open: Arc::new(std::sync::Mutex::new(open)),
         })
     }
@@ -596,28 +553,6 @@ impl MachineSpecStore {
     #[must_use]
     pub fn subscribe_rotations(&self) -> watch::Receiver<()> {
         self.rotations.subscribe()
-    }
-
-    /// Take the floor lock. It comes after the switch lock and the admission turn, and
-    /// nothing waits on either of those while holding it. A holder may wait on Docker
-    /// or the volume plugin: a fenced stop holds it through the Docker stop, a cut
-    /// through `zfs`, and a key change while it writes the keys.
-    pub async fn floor_turn(&self) -> FloorTurn<'_> {
-        FloorTurn {
-            store: self,
-            held: Arc::new(Arc::clone(&self.floors).lock_owned().await),
-        }
-    }
-
-    /// Forget every floor, for a Machine leaving its cluster.
-    pub async fn clear_floors(&self) -> Result<(), Error> {
-        self.floor_turn()
-            .await
-            .run(move |connection| {
-                connection.execute("DELETE FROM volume_floors", [])?;
-                Ok(())
-            })
-            .await
     }
 
     /// Record that this Machine forgot its copy of `name`, which carried `origin`.
@@ -1067,34 +1002,6 @@ impl MachineSpecStore {
         .await
     }
 
-    pub(crate) async fn restored_unjudged(
-        &self,
-        id: &ContainerId,
-    ) -> Result<Option<ContainerId>, Error> {
-        let id = id.to_string();
-        let old = self
-            .run(move |connection| {
-                Ok(connection
-                    .query_row(
-                        "SELECT old FROM restored_copies WHERE id = ?1",
-                        [id],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()?)
-            })
-            .await?;
-        Ok(old.and_then(|old| ContainerId::parse(&old).ok()))
-    }
-
-    pub(crate) async fn judged_restored(&self, id: &ContainerId) -> Result<(), Error> {
-        let id = id.to_string();
-        self.write(move |connection| {
-            connection.execute("DELETE FROM restored_copies WHERE id = ?1", [id])?;
-            Ok(())
-        })
-        .await
-    }
-
     /// The Kept Volume `name`, as this Machine recorded it.
     pub(super) async fn kept_volume(
         &self,
@@ -1264,133 +1171,6 @@ impl MachineSpecStore {
     pub fn path_for_test(&self) -> &std::path::Path {
         &self.path
     }
-
-    /// How many floor writes have begun on a blocking thread so far.
-    #[must_use]
-    pub fn floor_writes_for_test(&self) -> watch::Receiver<usize> {
-        self.floor_writes.subscribe()
-    }
-}
-
-impl FloorTurn<'_> {
-    /// Runs `work` as [`MachineSpecStore::write`] does, holding the floor lock until it ends.
-    async fn run<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&mut Connection) -> Result<T, Error> + Send + 'static,
-    ) -> Result<T, Error> {
-        let held = Arc::clone(&self.held);
-        #[cfg(any(test, feature = "test-support"))]
-        let begun = self.store.floor_writes.clone();
-        self.store
-            .write(move |connection| {
-                let _held = held;
-                #[cfg(any(test, feature = "test-support"))]
-                begun.send_modify(|begun| *begun += 1);
-                work(connection)
-            })
-            .await
-    }
-
-    /// Refuse a `gen` below the floor of `name` with that floor; otherwise raise the
-    /// floor to `gen`. A Volume with no floor yet has floor 0.
-    pub async fn admit(
-        &mut self,
-        name: &DockerVolumeName,
-        r#gen: VolumeGen,
-    ) -> Result<Result<(), VolumeGen>, super::Error> {
-        let name = name.to_string();
-        self.run(move |connection| {
-            let raised = match ployz_decide::volume_floor::admit(volume_floor(connection, &name)?, r#gen) {
-                Ok(raised) => raised,
-                Err(floor) => return Ok(Err(floor)),
-            };
-            connection.execute(
-                "INSERT INTO volume_floors (name, floor) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET floor = max(floor, excluded.floor)",
-                // SQLite integers are signed. Cloud's gen is a Postgres bigint, so it
-                // fits; saturating keeps the order if one ever does not.
-                params![name, i64::try_from(raised.get()).unwrap_or(i64::MAX)],
-            )?;
-            Ok(Ok(()))
-        })
-        .await
-        .map_err(super::Error::from)
-    }
-
-    /// Record that a cut of `name` at `gen` may stop `holder`, before it does, so a
-    /// resent cut at that `gen` knows the stop as its own.
-    pub async fn note_cut_stop(
-        &mut self,
-        name: &DockerVolumeName,
-        r#gen: VolumeGen,
-        holder: &ContainerId,
-    ) -> Result<(), super::Error> {
-        let (name, holder) = (name.to_string(), holder.to_string());
-        self.run(move |connection| {
-            connection.execute(
-                "INSERT INTO volume_cut_stops (name, floor, holder) VALUES (?1, ?2, ?3) ON CONFLICT (name) DO UPDATE SET floor = excluded.floor, holder = excluded.holder",
-                params![name, i64::try_from(r#gen.get()).unwrap_or(i64::MAX), holder],
-            )?;
-            Ok(())
-        })
-        .await
-        .map_err(super::Error::from)
-    }
-
-    /// Whether the last cut of `name` [`Self::note_cut_stop`] recorded was at `gen`
-    /// for `holder`.
-    pub async fn cut_stopped(
-        &mut self,
-        name: &DockerVolumeName,
-        r#gen: VolumeGen,
-        holder: &ContainerId,
-    ) -> Result<bool, super::Error> {
-        let (name, holder) = (name.to_string(), holder.to_string());
-        let floor = i64::try_from(r#gen.get()).unwrap_or(i64::MAX);
-        self.run(move |connection| {
-            Ok(connection
-                .query_row(
-                    "SELECT 1 FROM volume_cut_stops WHERE name = ?1 AND floor = ?2 AND holder = ?3",
-                    params![name, floor, holder],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some())
-        })
-        .await
-        .map_err(super::Error::from)
-    }
-
-    /// Refuse a `gen` below the floor of `name` with that floor, as [`Self::admit`] does,
-    /// but leave the floor where it is.
-    pub async fn check(
-        &mut self,
-        name: &DockerVolumeName,
-        r#gen: VolumeGen,
-    ) -> Result<Result<(), VolumeGen>, super::Error> {
-        let name = name.to_string();
-        self.run(move |connection| {
-            Ok(ployz_decide::volume_floor::check(
-                volume_floor(connection, &name)?,
-                r#gen,
-            ))
-        })
-        .await
-        .map_err(super::Error::from)
-    }
-}
-
-/// The floor of the Volume `name`; 0 when it has none yet.
-fn volume_floor(connection: &Connection, name: &str) -> Result<VolumeGen, rusqlite::Error> {
-    let floor = connection
-        .query_row(
-            "SELECT floor FROM volume_floors WHERE name = ?1",
-            [name],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()?;
-    Ok(floor.map_or(VolumeGen::default(), |floor| {
-        VolumeGen::new(u64::try_from(floor).unwrap_or_default())
-    }))
 }
 
 fn materialize_config(
@@ -1756,53 +1536,11 @@ mod tests {
         os::unix::fs::{MetadataExt, PermissionsExt},
     };
 
-    use ployz_core::{ContainerId, DockerVolumeName, ResolvedServiceSpec, VolumeGen};
+    use ployz_core::{ContainerId, ResolvedServiceSpec};
     use rusqlite::{Connection, params};
     use serde_json::json;
 
     use super::{MachineSpecStore, connect};
-
-    #[tokio::test]
-    async fn a_floor_starts_at_zero_only_rises_and_survives_a_reopen() {
-        let root = std::env::temp_dir().join(format!(
-            "ployzd-machine-db-{}",
-            ployz_core::MachineId::random()
-        ));
-        let store = MachineSpecStore::open(root.join("machine.db"))
-            .await
-            .unwrap();
-        let data: DockerVolumeName = "data".parse().unwrap();
-        let other: DockerVolumeName = "other".parse().unwrap();
-        let mut turn = store.floor_turn().await;
-
-        assert_eq!(turn.admit(&data, VolumeGen::new(0)).await.unwrap(), Ok(()));
-        assert_eq!(turn.admit(&data, VolumeGen::new(7)).await.unwrap(), Ok(()));
-        assert_eq!(turn.admit(&data, VolumeGen::new(7)).await.unwrap(), Ok(()));
-        assert_eq!(
-            turn.admit(&data, VolumeGen::new(6)).await.unwrap(),
-            Err(VolumeGen::new(7))
-        );
-        assert_eq!(
-            turn.admit(&data, VolumeGen::new(0)).await.unwrap(),
-            Err(VolumeGen::new(7))
-        );
-        assert_eq!(turn.admit(&other, VolumeGen::new(1)).await.unwrap(), Ok(()));
-        drop(turn);
-
-        let reopened = MachineSpecStore::open(root.join("machine.db"))
-            .await
-            .unwrap();
-        assert_eq!(
-            reopened
-                .floor_turn()
-                .await
-                .admit(&data, VolumeGen::new(6))
-                .await
-                .unwrap(),
-            Err(VolumeGen::new(7))
-        );
-        let _ = fs::remove_dir_all(root);
-    }
 
     #[tokio::test]
     async fn resolved_spec_round_trips_and_removal_reclaims_unreferenced_configs() {
@@ -2513,81 +2251,6 @@ mod tests {
                 .unwrap(),
             vec![(live.to_string(), restored)]
         );
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[tokio::test]
-    async fn a_restored_copy_is_marked_with_the_id_it_replaced_and_leaves_the_record_to_its_judge()
-    {
-        use ployz_core::baton::{Held, Kind, Mount, Number, Record, ServiceBirth, Started};
-
-        let root = std::env::temp_dir().join(format!(
-            "ployzd-machine-db-{}",
-            ployz_core::MachineId::random()
-        ));
-        let store = MachineSpecStore::open(root.join("machine.db"))
-            .await
-            .unwrap();
-        let spec = crate::docker::test_support::spec_with_sources(Vec::new());
-        let slot = super::CreationSlot::new(
-            &ployz_core::Namespace::parse("app").unwrap(),
-            ployz_core::ContainerKind::ServiceContainer,
-            "restore-1",
-        );
-        let old = ContainerId::parse("a".repeat(64)).unwrap();
-        let other = ContainerId::parse("b".repeat(64)).unwrap();
-        let restored = ContainerId::parse("c".repeat(64)).unwrap();
-        store.put(&old, Some(&slot), &spec, None).await.unwrap();
-        let held = |nonce: char, container: ContainerId| {
-            (
-                ServiceBirth {
-                    namespace: ployz_core::Namespace::parse("app").unwrap(),
-                    made_at: ployz_core::authority::Timestamp::from_millis(1).unwrap(),
-                    nonce: ployz_core::BirthNonce::parse(&nonce.to_string().repeat(32)).unwrap(),
-                },
-                Record::Held(Held {
-                    number: Number::FIRST,
-                    branch: None,
-                    owner: ployz_core::DeploymentLogId::parse("run-1").unwrap(),
-                    volumes: vec![Mount {
-                        volume: ployz_core::VolumeOrigin::parse(&"d".repeat(64)).unwrap(),
-                        point: None,
-                    }],
-                    started: vec![Started {
-                        container,
-                        kind: Kind::Service,
-                    }],
-                    skipped: Vec::new(),
-                    fault: None,
-                    served: false,
-                    service: None,
-                    moved: false,
-                    never_started: false,
-                }),
-            )
-        };
-        let (named, record) = held('0', old);
-        let (beside, untouched) = held('1', other);
-        store.keep_baton(&named, &record).await.unwrap();
-        store.keep_baton(&beside, &untouched).await.unwrap();
-
-        store
-            .adopt_restored(vec![(restored, Some(slot))])
-            .await
-            .unwrap();
-
-        let records: Vec<_> = store
-            .batons()
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|kept| (kept.birth, kept.record))
-            .collect();
-        assert_eq!(records, vec![(named, record), (beside, untouched)]);
-        assert_eq!(store.restored_unjudged(&restored).await.unwrap(), Some(old));
-        assert_eq!(store.restored_unjudged(&other).await.unwrap(), None);
-        store.judged_restored(&restored).await.unwrap();
-        assert_eq!(store.restored_unjudged(&restored).await.unwrap(), None);
         let _ = fs::remove_dir_all(root);
     }
 

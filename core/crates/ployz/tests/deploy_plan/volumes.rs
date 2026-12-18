@@ -1,10 +1,9 @@
 use super::support::*;
 use ployz_core::{
-    BlockedKind, ContainerKind, CopyRole, DependencyCondition, DockerVolume,
-    DockerVolumeStorageObservation, HttpProtocol, IngressHost, MachineFailure,
-    MachineStorageObservation, PortPublication, PreDeployHook, PreservedVolume,
-    ProvisionedVolumeMaximumBytes, PruneRefusal, RpcError, RpcErrorCode, ServiceAttempt,
-    ServiceDependency, ServiceName, VolumeObservationFailure,
+    ContainerKind, CopyRole, DependencyCondition, DockerVolume, DockerVolumeStorageObservation,
+    HttpProtocol, IngressHost, MachineFailure, MachineStorageObservation, PortPublication,
+    PreDeployHook, PreservedVolume, ProvisionedVolumeMaximumBytes, PruneRefusal, RpcError,
+    RpcErrorCode, ServiceAttempt, ServiceDependency, ServiceName, VolumeObservationFailure,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -1072,14 +1071,17 @@ fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
             automatic_provisioned_intent(),
             vec![('2', CopyRole::Slot)],
             vec![],
-            vec!["ployz volume restore data --from second", backup],
+            vec![
+                "Keep second's copy and reconnect the Server that wrote data",
+                backup,
+            ],
         ),
         (
             "a switching root",
             automatic_provisioned_intent(),
             vec![('1', CopyRole::Switching)],
             vec![provisioned_row('1')],
-            vec!["ployz volume release data"],
+            vec!["deploy again once both Servers answer to finish the move"],
         ),
         (
             "slots on both",
@@ -1093,7 +1095,10 @@ fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
             placed().with_deployed_volumes([app_volume("data")].into()),
             vec![('2', CopyRole::Slot)],
             vec![],
-            vec!["ployz volume restore data --from second", backup],
+            vec![
+                "Keep second's copy and reconnect the Server that wrote data",
+                backup,
+            ],
         ),
         (
             "a slot beside a restored volume's trash",
@@ -1120,8 +1125,8 @@ fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
 /// Server it was moving to, while its source writes again. Releasing that copy would make a
 /// stale root writable, and reusing its name lands on other data, so the retry stages a new
 /// move. The move staged the Service and the new Volume's creation, so both are discarded,
-/// in that order, and the source never. Only while the source has no writer is it a move to
-/// finish with a release.
+/// in that order, and the source never. Only while the source has no writer is it a move a
+/// Deploy finishes.
 #[test]
 fn a_failed_move_handed_back_to_its_writer_stages_a_new_move_and_keeps_the_leftover() {
     let mut intent = automatic_provisioned_intent();
@@ -1157,13 +1162,13 @@ fn a_failed_move_handed_back_to_its_writer_stages_a_new_move_and_keeps_the_lefto
         (
             "its source handed over",
             Some(CopyRole::Switching),
-            vec!["ployz volume release data"],
+            vec!["deploy again once both Servers answer to finish the move"],
             vec!["discard"],
         ),
         (
             "no source copy",
             None,
-            vec!["ployz volume release data"],
+            vec!["deploy again once both Servers answer to finish the move"],
             vec!["discard"],
         ),
     ] {
@@ -1362,7 +1367,7 @@ fn a_volume_outside_the_region_stops_its_service_and_stays_where_it_is() {
     let rpc = &blocked.error;
     assert_eq!(
         rpc.message,
-        "its Volume data is in syd. Move it with ployz volume move data --to <a server in fsn>, or run it in syd"
+        "its Volume data is in syd. Move it with ployz volume mirror data --to <a server in fsn>, then ployz service move to that server, or run it in syd"
     );
     assert_eq!(
         rpc.details.get("reason"),
@@ -1483,7 +1488,7 @@ fn a_volume_only_one_region_mounts_keeps_its_service_waiting_beside_a_shared_one
     assert_eq!(blocked.service, worker.name);
     assert_eq!(
         blocked.error.message,
-        "its Volume scratch is in syd. Move it with ployz volume move scratch --to <a server in fsn>, or run it in syd"
+        "its Volume scratch is in syd. Move it with ployz volume mirror scratch --to <a server in fsn>, then ployz service move to that server, or run it in syd"
     );
     assert_eq!(
         blocked.error.details.get("reason"),
@@ -1849,13 +1854,13 @@ fn a_service_naming_no_region_leaves_a_shared_volume_to_wait_on_labels_alone() {
             "holder with no region label, in default",
             ["syd", "fsn"],
             false,
-            "its Volume data is in default. Move it with ployz volume move data --to <a server in fsn>, or run it in default",
+            "its Volume data is in default. Move it with ployz volume mirror data --to <a server in fsn>, then ployz service move to that server, or run it in default",
         ),
         (
             "holder in syd",
             ["fsn", "syd"],
             true,
-            "its Volume data is in syd. Move it with ployz volume move data --to <a server in fsn>, or run it in syd",
+            "its Volume data is in syd. Move it with ployz volume mirror data --to <a server in fsn>, then ployz service move to that server, or run it in syd",
         ),
     ] {
         let mut snapshot = shared_data_snapshot();
@@ -2166,7 +2171,7 @@ fn a_cloud_volume_without_a_writer_is_named_as_authored() {
 
     assert_eq!(
         only_blocked(&preview).message,
-        "Volume echo is mid-Move; it is held as first (switching); ployz volume release echo stops it"
+        "Volume echo is mid-Move; it is held as first (switching); deploy again once both Servers answer to finish the move"
     );
 }
 
@@ -2521,7 +2526,7 @@ fn a_deployed_volume_no_member_holds_refuses_instead_of_starting_empty() {
 
     let rpc = only_blocked(&preview);
     for command in [
-        "ployz volume restore echo --from <server>",
+        "add that Server back and deploy again",
         "ployz volume restore --backup <digest> --into <new name>",
     ] {
         assert!(rpc.message.contains(command), "{}", rpc.message);
@@ -2850,85 +2855,6 @@ fn a_full_deploy_blocks_only_the_service_whose_volume_has_no_writer() {
     );
     assert_eq!(preview.depths.keys().collect::<Vec<_>>(), [&web.name]);
     assert_eq!(preview.placed_on.keys().collect::<Vec<_>>(), [&web.name]);
-}
-
-#[test]
-fn a_failover_that_never_started_waits_while_the_server_it_went_past_runs_its_service() {
-    let (web, db) = web_and_db();
-    let intent = DeployIntent::apply_all(
-        Namespace::parse("app").unwrap(),
-        [&web, &db],
-        PlanOptions::default(),
-    );
-    let staged =
-        ployz_core::VolumeOrigin::legacy(&ployz_core::DockerVolumeName::parse("app_data").unwrap());
-    let another = ployz_core::VolumeOrigin::legacy(
-        &ployz_core::DockerVolumeName::parse("app_other").unwrap(),
-    );
-    let hold = |dropped, running, origin| FailoverHold {
-        writer: "first".to_owned(),
-        on: "second".to_owned(),
-        on_id: machine_id('2'),
-        running,
-        dropped,
-        origins: vec![origin],
-    };
-    let never_started = "db still runs on first, and its failover to second never started, so this deploy leaves db on first. Keep it there with ployz volume retire data --on second, which drops the failover and discards it; nothing is lost.";
-    let dropped_running = "db still runs on first, and its dropped failover to second is still staged, so this deploy leaves db on first. Discard it with ployz volume retire data --on second; nothing is lost.";
-    let dropped_stopped = "db's dropped failover to second is still staged, so this deploy doesn't start db there. Discard it with ployz volume retire data --on second, then deploy to start db on first again.";
-    for (case, held, refusal) in [
-        (
-            "never started",
-            Some(hold(false, true, staged)),
-            Some(never_started),
-        ),
-        (
-            "dropped, still staged",
-            Some(hold(true, true, staged)),
-            Some(dropped_running),
-        ),
-        (
-            "dropped, writer stopped",
-            Some(hold(true, false, staged)),
-            Some(dropped_stopped),
-        ),
-        (
-            "dropped, mounts another volume",
-            Some(hold(true, true, another)),
-            None,
-        ),
-        ("no failover", None, None),
-    ] {
-        let mut snapshot = copies_snapshot(&[('2', CopyRole::Writer)], vec![provisioned_row('2')]);
-        snapshot.failover_holds = held
-            .map(|hold| BTreeMap::from([(db.name.clone(), hold)]))
-            .unwrap_or_default();
-        let preview = runner_preview(&intent, &snapshot).unwrap();
-        let planned: Vec<_> = operations(&preview)
-            .iter()
-            .filter_map(|operation| operation.service_name().cloned())
-            .collect();
-        match refusal {
-            Some(refusal) => {
-                assert_eq!(planned, std::slice::from_ref(&web.name), "{case}");
-                let [blocked] = preview.blocked.as_slice() else {
-                    panic!("{case}: {:?}", preview.blocked)
-                };
-                assert_eq!(blocked.service, db.name, "{case}");
-                assert_eq!(blocked.kind, BlockedKind::Wait, "{case}");
-                assert_eq!(
-                    blocked.error.details.get("reason").unwrap(),
-                    "failover_never_started",
-                    "{case}"
-                );
-                assert_eq!(blocked.error.message, refusal, "{case}");
-            }
-            None => {
-                assert!(preview.blocked.is_empty(), "{case}: {:?}", preview.blocked);
-                assert!(planned.contains(&db.name), "{case}: {planned:?}");
-            }
-        }
-    }
 }
 
 /// db runs on `second`, which holds its Volume and no longer accepts services, as after

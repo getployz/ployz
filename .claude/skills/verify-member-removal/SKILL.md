@@ -1,6 +1,17 @@
 ---
 name: verify-member-removal
 description: Model-check how a Member keeps a removed Server C out (an approved Forget, a denial a surviving publisher streams or snapshots, a prompted pull, a disconnect, a resent Register, a WireGuard peer plan, a grant in flight and a restart), and how a withdrawal stops a Volume pull from a removed source, with the Stateright models in core/crates/ployz-verify/src/member_removal.rs. Use when a change touches removes_member, permits_grant or standings in core/crates/ployz-decide/src/member_removal.rs, volume_source_disconnect in core/crates/ployzd-core/src/machine/record_watch.rs, or Stop::watch_source in core/crates/ployzd-volplugin/src/volume_plugin/transfer.rs.
+covers:
+  - core/crates/ployz-decide/src/member_removal.rs
+  - core/crates/ployzd-core/src/machine/local_machine/departure.rs
+  - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs
+  - core/crates/ployzd-core/src/machine/local_machine/register.rs
+  - core/crates/ployzd-core/src/machine/mod.rs
+  - core/crates/ployzd-core/src/machine/record_owner.rs
+  - core/crates/ployzd-core/src/machine/record_watch.rs
+  - core/crates/ployzd-core/src/machine/store.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/transfer.rs
+sync:
 ---
 
 # Verify member removal

@@ -113,7 +113,6 @@ pub(crate) enum Declared<T> {
     Set(T),
 }
 
-/// One hostname's manual certificate policy as this replica holds it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CertificatePolicy {
     pub state: Declared<CertificateFingerprint>,
@@ -224,7 +223,6 @@ fn witness(item: &Setting) -> bool {
     named(item).is_some()
 }
 
-/// The changes a witness names.
 fn named(item: &Setting) -> Option<&BTreeSet<Id>> {
     match &item.value {
         Value::Witness { settings, .. } => Some(settings),
@@ -342,8 +340,6 @@ impl LocalMachineRecord {
         }
     }
 
-    /// Whether `item` may vouch for the changes it names: its author is active,
-    /// or it is a clear by an author `history` holds an exact withdrawal of.
     fn speaks(&self, item: &Setting, history: &Directory) -> bool {
         self.active(&item.author) || (item.value.clears() && departed(history, &item.author))
     }
@@ -354,9 +350,6 @@ impl LocalMachineRecord {
         !self.active(&item.author) && !item.value.clears() && !witness(item)
     }
 
-    /// The changes `candidates` that [`Self::speaks`] allows and active Members'
-    /// witnesses name, with everything they name in turn among `history` and
-    /// `candidates`.
     pub(in crate::machine) fn vouched<'a>(
         &self,
         history: &'a Directory,
@@ -588,12 +581,9 @@ impl LocalMachineRecord {
     }
 }
 
-/// Which held changes a read may use.
 struct Counts<'r> {
     record: &'r LocalMachineRecord,
-    /// Changes an active Member's witness names.
     witnessed: BTreeSet<Id>,
-    /// The bucket record this Server took when its signer was trusted.
     installed: Option<RecordDigest>,
 }
 

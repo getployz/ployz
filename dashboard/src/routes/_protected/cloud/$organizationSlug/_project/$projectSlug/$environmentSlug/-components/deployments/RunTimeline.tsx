@@ -1,25 +1,15 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useParams } from "@tanstack/react-router";
 import type { DeploymentView, NodeOutcome } from "@ployz/sdk";
 import { ArrowLeftIcon, ChevronRightIcon, GlobeIcon, Maximize2Icon, Minimize2Icon, ServerIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
-import { Spinner } from "#/components/ui/spinner";
-import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
-import { useMemberGate } from "#/modules/organization/members.queries";
-import { refusalFor } from "#/modules/organization/permissions";
-import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
-import type { Problem } from "#/modules/passkeys/passkey-trouble";
-import { useKeptApproval, volumeProblem } from "#/modules/volumes/approval";
-import { useRetireOldCopy } from "#/modules/volumes/volumes.queries";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { cn } from "#/lib/utils";
 import { rowLabel, rowLight, type RunGraph, type RunNode } from "#/modules/config-store/deployments/run-graph";
 import {
   formatTook, makeRunTimeline, runTicks, spanNames, stepNames, waits, type RunTimeline as Timeline, type Step,
 } from "#/modules/config-store/deployments/run-steps";
-import { makeRunWaterfall, runGroups, type OldCopy, type RunGroup, type RunRow } from "#/modules/config-store/deployments/run-waterfall";
+import { makeRunWaterfall, runGroups, type RunGroup, type RunRow } from "#/modules/config-store/deployments/run-waterfall";
 import { RunNodeBody, ServiceLogs, runNodeIcons, runNodeKinds, runNodeStatus } from "./RunPanel";
 
 const groupNames = { problems: "Problems", running: "Running", queued: "Queued", done: "Done", other: "Didn't run" } satisfies Record<RunGroup, string>;
@@ -200,8 +190,7 @@ function RowIcon({ row }: { row: RunRow }) {
 function Row({ row, timeline, selected, onSelect }: { row: RunRow; timeline: Timeline; selected: boolean; onSelect: () => void }) {
   const spans = timeline.work.get(row.id)?.spans ?? [];
   const failed = row.kind === "node" && row.node.light === "failed";
-  const old = row.oldCopies[0]?.text;
-  const line = failed ? row.label : old ?? row.warnings[0];
+  const line = failed ? row.label : row.warnings[0];
   const Kind = row.kind === "node" && row.node.type !== "service" ? runNodeIcons[row.node.type] : null;
   return (
     <li className="border-b">
@@ -214,7 +203,7 @@ function Row({ row, timeline, selected, onSelect }: { row: RunRow; timeline: Tim
         <Track timeline={timeline}>{spans.map((span) => <Bar key={span.start} {...span} timeline={timeline} failed={failed} />)}</Track>
         {row.kind === "node" && spans.length ? <Took seconds={work(timeline, row)} open={spans.some((span) => span.open)} muted /> : <span />}
       </button>
-      {line ? <p className={cn("truncate px-3 pb-1.5 pl-8 text-xs", failed || old !== undefined ? "text-destructive" : "text-warning")}>{line}</p> : null}
+      {line ? <p className={cn("truncate px-3 pb-1.5 pl-8 text-xs", failed ? "text-destructive" : "text-warning")}>{line}</p> : null}
     </li>
   );
 }
@@ -242,11 +231,6 @@ function Panel({ deployment, row, timeline, full, onFull, onClose }: {
           {full ? null : <Button variant="ghost" size="icon" className="canvas-inspector-close" aria-label="Close" onClick={onClose}><XIcon /></Button>}
         </div>
       </div>
-      {row.oldCopies.length ? (
-        <div className="flex shrink-0 flex-col gap-2 border-b px-4 py-3">
-          {row.oldCopies.map((old) => <OldCopyRetire key={`${old.copy.machine_id}:${old.copy.number}`} old={old} />)}
-        </div>
-      ) : null}
       {row.warnings.length ? (
         <div className="flex shrink-0 flex-col gap-1 border-b px-4 py-3">
           {row.warnings.map((warning) => (
@@ -275,40 +259,6 @@ function Panel({ deployment, row, timeline, full, onFull, onClose }: {
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto"><RunNodeBody deployment={deployment} node={node} /></div>
       ) : null}
     </div>
-  );
-}
-
-function OldCopyRetire({ old }: { old: OldCopy }) {
-  const { organizationSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
-  const gate = useMemberGate(organizationSlug, "servers:operate", refusalFor("servers:operate"));
-  const retire = useRetireOldCopy(organizationSlug);
-  const approval = useKeptApproval<string>();
-  const [state, setState] = useState<{ retired: boolean; busy: boolean; problem: Problem | null }>({ retired: false, busy: false, problem: null });
-  const { machine_id: machine, birth, number, branch, old_writer } = old.copy;
-  async function run() {
-    setState({ retired: false, busy: true, problem: null });
-    try {
-      await approval.run(`${machine}/${number}`, { approve: () => retire.approve({ machine, birth, number, branch, never_started: old_writer != null }), send: retire.send });
-      setState({ retired: true, busy: false, problem: null });
-    } catch (error) {
-      setState({ retired: false, busy: false, problem: volumeProblem(error, "Couldn't retire it. Try again.") });
-    }
-  }
-  return (
-    <Alert variant={state.retired ? "default" : "destructive"}>
-      <AlertTitle>{state.retired ? `Retired on ${old.copy.on}` : `${old.text}.`}</AlertTitle>
-      {state.problem === null || state.problem.cancelled === true ? null : (
-        <AlertDescription><ProblemAlert problem={state.problem} organizationSlug={organizationSlug} from="volume" /></AlertDescription>
-      )}
-      {state.retired ? null : (
-        <AlertAction>
-          <Button variant="outline" size="sm" disabled={state.busy || !gate.allowed} title={gate.reason} onClick={() => void run()}>
-            {state.busy ? <Spinner data-icon="inline-start" /> : null}
-            {approval.sending ? "Retiring…" : approval.retrying ? "Try again" : "Retire"}
-          </Button>
-        </AlertAction>
-      )}
-    </Alert>
   );
 }
 

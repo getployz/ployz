@@ -648,6 +648,13 @@ pub(crate) fn stage_trash_restore(
     restore: &RestoreTrash,
     trusted: &Trusted,
 ) -> Result<RestoreStaged, RpcError> {
+    // Only a person's Device approves the Server's half, so an agent's draft would stay behind.
+    if trusted.agent.is_some() {
+        return Err(error::forbidden(
+            "A Trash restore needs a person. Do it in Ployz Cloud (or with ployz).",
+            json!({}),
+        ));
+    }
     let environment = scope::lock(tx, who, &restore.environment)?;
     crate::removal::unless_trashed(tx, &environment)?;
     let summary = environment.summary.clone();

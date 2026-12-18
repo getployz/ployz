@@ -7,14 +7,11 @@ import { eventData } from "#/modules/inngest/define-event";
 import {
   cancelMachineRemoveAttemptActivity,
   failOwnedMachineRemoveAttemptActivity,
-  observeLeavingServerActivity,
   prepareMachineRemoveAttemptActivity,
-  releaseLeavingLanesActivity,
   releaseServerActivity,
   removeMachineActivity,
 } from "#/modules/machines/machine-removal.server";
 import { completeMachineRemoveAttempt } from "#/modules/machines/machine-removal.repository";
-import { observeOrganization } from "#/modules/volume-run/volume-run.orphans.server";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
 
 export const MACHINE_REMOVE_RETRIES = 5;
@@ -27,7 +24,7 @@ export async function executeProcessMachineRemove({
   event: { data: unknown };
   step: StepTools<"run" | "sendEvent">;
   runId: string;
-}, runEffect: EffectRunner, observe: typeof observeOrganization) {
+}, runEffect: EffectRunner) {
   const requested = eventData(machineRemoveRequested)(event);
   if (Option.isNone(requested)) {
     return { attemptId: null, status: "invalid", skipped: true };
@@ -55,13 +52,6 @@ export async function executeProcessMachineRemove({
   }
 
   const attempt = prepared.attempt;
-  // Read before the removal: once the Server is gone the Cluster no longer names it or lists its copies.
-  const leaving = await step.run("observe-leaving-server", () =>
-    runEffect(observeLeavingServerActivity({
-      organizationId: attempt.organizationId,
-      machineId: attempt.machineId,
-    }, observe)),
-  );
   const removed = await step.run("remove-machine", () =>
     runEffect(Effect.scoped(removeMachineActivity({ ...attempt, inngestRunId: runId }))),
   );
@@ -102,14 +92,6 @@ export async function executeProcessMachineRemove({
     );
     return { attemptId, status: "missing_identities" as const };
   }
-  await step.run("release-volume-lanes", () =>
-    runEffect(releaseLeavingLanesActivity({
-      organizationId: attempt.organizationId,
-      machineId: attempt.machineId,
-      name: leaving.machine.name,
-      writes: leaving.writes,
-    })),
-  );
   // Its own step: a retry after the Forget releases again, never forgets a Server twice.
   const release = await step.run("release-server", () =>
     runEffect(
@@ -142,13 +124,13 @@ export async function executeProcessMachineRemove({
   return { attemptId, status: "succeeded" as const };
 }
 
-const machineRemoveLifecycle = (observe: typeof observeOrganization) => attemptRunLifecycle({
+const machineRemoveLifecycle = attemptRunLifecycle({
   run: {
     id: "process-machine-remove",
     retries: MACHINE_REMOVE_RETRIES,
     triggers: [{ event: machineRemoveRequested.eventType }],
     concurrency: [{ key: "event.data.attemptId", limit: 1 }],
-    handler: (ctx, runEffect) => executeProcessMachineRemove(ctx, runEffect, observe),
+    handler: (ctx, runEffect) => executeProcessMachineRemove(ctx, runEffect),
   },
   cancelId: "cancel-machine-remove",
   // Runs in flight have memoized these steps, so they keep their ids.
@@ -169,7 +151,6 @@ const closedCount = ({ state }: { readonly state: "skipped" | "failed" | "cancel
 export const createProcessMachineRemove = (
   inngest: PloyzInngest,
   runEffect: EffectRunner = runInngestEffect,
-  observe: typeof observeOrganization = observeOrganization,
-) => machineRemoveLifecycle(observe).createRun(inngest, runEffect);
+) => machineRemoveLifecycle.createRun(inngest, runEffect);
 
-export const createCancelMachineRemove = (inngest: PloyzInngest) => machineRemoveLifecycle(observeOrganization).createCancel(inngest);
+export const createCancelMachineRemove = (inngest: PloyzInngest) => machineRemoveLifecycle.createCancel(inngest);

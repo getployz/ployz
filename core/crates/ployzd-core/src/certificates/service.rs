@@ -58,16 +58,13 @@ use crate::{
 /// certificates and its ACME directory. Unset trusts only the public roots.
 pub const ROOTS_ENV: &str = "PLOYZ_ACME_ROOTS";
 
-/// Longest a pull from one holder may take.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a holder whose offered pair failed its checks is passed over.
 const REFUSED_FOR: Duration = Duration::from_secs(60);
 /// How long a holder that refused the pull or could not be reached is passed over. It may
 /// only not have learned this Server's role yet, which takes moments.
 const UNANSWERED_FOR: Duration = Duration::from_secs(5);
-/// The next look when nothing else names a time.
 const RECHECK: Duration = Duration::from_secs(60 * 60);
-/// How often an index that cannot be read is read again.
 const INDEX_RETRY: Duration = Duration::from_secs(60);
 
 /// `PLOYZ_ACME_DIRECTORY`: empty turns ACME off, unset uses Let's Encrypt production.
@@ -117,7 +114,6 @@ struct Seen {
     tunnel: bool,
     /// Servers with the Public Door closed, which an authority cannot reach.
     closed: BTreeSet<MachineId>,
-    /// Addresses a direct challenge must be served on.
     challenge_ips: BTreeSet<IpAddr>,
     cluster: Vec<IpAddr>,
     ordering: Vec<MachineId>,
@@ -262,7 +258,6 @@ struct Keep {
     reply: oneshot::Sender<Result<Digest, PublishError>>,
 }
 
-/// What a task reports back. Each carries the round it started in.
 enum Event {
     Challenge {
         host: IngressHost,
@@ -278,7 +273,6 @@ enum Event {
     },
     Ordered {
         host: IngressHost,
-        /// The round and held material the turn started on.
         round: Ordering,
         outcome: Outcome,
     },
@@ -286,21 +280,16 @@ enum Event {
         name: CertificateHost,
         from: MachineId,
         fingerprint: Digest,
-        /// How long `from` is passed over for this pair.
         passed_over: Duration,
     },
 }
 
-/// What a turn decided.
 struct Outcome {
-    /// When the next turn is due.
     next: SystemTime,
-    /// How the hostname reached this Cluster, when the turn probed it.
     route: Option<ClusterRoute>,
     failing: Option<Failing>,
 }
 
-/// Failures that hold a hostname's next order back.
 #[derive(Clone, Debug)]
 struct Failing {
     held: Held,
@@ -308,25 +297,21 @@ struct Failing {
     words: Option<String>,
 }
 
-/// One hostname's last word for status.
 #[derive(Clone, Debug, Default)]
 struct Note {
     route: Option<ClusterRoute>,
     failing: Option<Failing>,
     next: Option<SystemTime>,
-    /// The round and held material `next` was decided on.
-    on: Option<Ordering>,
+    decided_on: Option<Ordering>,
 }
 
 impl Note {
-    /// When the next turn is due in `current`. A time decided on another round or other held
-    /// material schedules nothing, so the turn is due now.
     fn due(&self, current: &Ordering) -> Option<SystemTime> {
-        self.next.filter(|_| self.on.as_ref() == Some(current))
+        self.next
+            .filter(|_| self.decided_on.as_ref() == Some(current))
     }
 }
 
-/// What ACME hooks read about one hostname: the round and what is usable in it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Ordering {
     target: Target,
@@ -336,12 +321,9 @@ struct Ordering {
 pub struct Service {
     dir: PathBuf,
     policy: CertificatePolicy,
-    /// Reads pairs back for this coordinator and for transfers, with the roots it trusts.
     pairs: Arc<Pairs>,
     acme_dir: PathBuf,
     roots: issuer::AcmeRoots,
-    /// Set when [`Service::run`] learns this Machine's id.
-    issuer: Option<Arc<Issuer>>,
     seen: watch::Receiver<Seen>,
     https: watch::Sender<Admitted>,
     status: watch::Sender<Vec<CertificateObservation>>,
@@ -395,7 +377,6 @@ impl Service {
                 }),
                 acme_dir: config.data_dir.join("acme"),
                 roots,
-                issuer: None,
                 seen: seen_rx,
                 https,
                 status,
@@ -422,11 +403,11 @@ impl Service {
     }
 
     pub async fn run(mut self, mut inputs: Inputs, shutdown: CancellationToken) {
-        self.issuer = Some(Arc::new(Issuer::new(
+        let issuer = Arc::new(Issuer::new(
             inputs.records.borrow().id(),
             self.acme_dir.clone(),
             self.roots.clone(),
-        )));
+        ));
         let Some(index) = self.load_index(&shutdown).await else {
             return;
         };
@@ -434,7 +415,7 @@ impl Service {
         self.reread();
         let (events_tx, mut events) = mpsc::channel(64);
         loop {
-            let due = self.pass(&mut inputs, &events_tx);
+            let due = self.pass(&mut inputs, &issuer, &events_tx);
             let wait = due
                 .duration_since(SystemTime::now())
                 .unwrap_or_default()
@@ -504,7 +485,6 @@ impl Service {
         }
     }
 
-    /// Read every indexed pair back once, so a restart serves only files that still check.
     fn reread(&mut self) {
         let now = SystemTime::now();
         let mut broken = Vec::new();
@@ -655,7 +635,7 @@ impl Service {
                     return;
                 }
                 let note = self.notes.entry(host).or_default();
-                note.on = Some(round);
+                note.decided_on = Some(round);
                 note.next = Some(outcome.next);
                 note.route = outcome.route.or(note.route);
                 let before = note.failing.take();
@@ -683,8 +663,6 @@ impl Service {
         }
     }
 
-    /// Keep material a task brought back, only while this Machine holds the role and its
-    /// round is still the current round of a name it wants or that an upload holds.
     fn adopt(
         &mut self,
         record: &LocalMachineRecord,
@@ -695,8 +673,6 @@ impl Service {
             return Err("this Server no longer holds certificate keys".to_owned());
         }
         let current = round(record, &target.name).map_err(|error| error.to_string())?;
-        // The pair is kept under the target's binding, in the target's round, and only
-        // while that round is still the name's current one.
         let belongs = |round: Policy| {
             round.admits(
                 material.source() == Source::Manual,
@@ -716,8 +692,12 @@ impl Service {
             .map_err(|error| error.to_string())
     }
 
-    /// One full look. Returns when the next look is due.
-    fn pass(&mut self, inputs: &mut Inputs, events: &mpsc::Sender<Event>) -> SystemTime {
+    fn pass(
+        &mut self,
+        inputs: &mut Inputs,
+        issuer: &Arc<Issuer>,
+        events: &mpsc::Sender<Event>,
+    ) -> SystemTime {
         let now = SystemTime::now();
         let record = inputs.records.borrow().clone();
         let seen = self.seen.borrow().clone();
@@ -763,7 +743,6 @@ impl Service {
             BTreeMap::new()
         };
 
-        // Stop work for a round that is no longer current, before anything is served.
         let ordering: BTreeMap<_, _> = targets
             .iter()
             .filter(|(_, target)| target.manual.is_none())
@@ -811,13 +790,10 @@ impl Service {
             changed
         });
 
-        // A pin Caddy does not confirm may have lost its files: read it back once and drop
-        // it if it no longer checks, so the next look serves another pair or none.
         if let Some(served) = &served {
             self.recheck(&targets, served, now);
         }
 
-        // What Caddy loads.
         let mut https = Https::default();
         for (host, target) in &targets {
             if let Some((kept, tag)) = plan::best(self.index.held(&target.name), target, now)
@@ -877,7 +853,6 @@ impl Service {
             inputs.served.mark_unchanged();
         }
 
-        // What holders may pull: only pairs of the current round Caddy confirmed serving.
         let mut public = Public {
             offers: BTreeMap::new(),
             challenges: self
@@ -915,7 +890,6 @@ impl Service {
             .exchange
             .publish(eligible, names, public, installed, Arc::clone(&self.pairs));
 
-        // Pull the current round from the first holder offering it.
         for target in targets.values() {
             if self.pulls.contains_key(&target.name) {
                 continue;
@@ -956,12 +930,9 @@ impl Service {
                 .insert(target.name.clone(), (target.clone(), task));
         }
 
-        // Order exact names in ACME rounds when the issuer's last word says it is time.
         let mut due = now + RECHECK;
-        if let Some(issuer) = &self.issuer {
-            issuer.forget(|host| ordering.contains_key(host));
-        }
-        if acme && let Some(issuer) = &self.issuer {
+        issuer.forget(|host| ordering.contains_key(host));
+        if acme {
             for (host, target) in &targets {
                 if target.manual.is_some() || self.orders.contains_key(host) {
                     continue;
@@ -1082,7 +1053,6 @@ fn pinned_files(https: &Https) -> BTreeSet<String> {
         .collect()
 }
 
-/// The pin for an installed pair, by file names under the certificate directory.
 fn pinned(tag: &str, fingerprint: Digest) -> Option<Pinned> {
     let installed = Installed::from_tag(tag)?;
     Some(Pinned {

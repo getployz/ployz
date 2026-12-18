@@ -7,9 +7,9 @@ use ployz_core::authority::{
     AutoDeployRule, CommitApproval, CopyStep, CopyTerms, EndSession, GrantDigest, JoinApproval,
     KeyMember, KeyRef, KeyStep, LoginApproval, LoginTerms, MirrorStopStep, MirrorStopTerms,
     OwnSession, Passkey, PasskeyPublicKey, PreviewBasis, PrivateAccessApproval, PrivateAccessTerms,
-    Recover, RecoveryDeclaration, RemovalApproval, RemovalTerms, RetireStep, RetireTerms,
-    RuleBasis, RuleTerms, SessionGrant, SessionTerms, Signed, SignerKey, Timestamp, TrashApproval,
-    TrashIntoApproval, TrashIntoTerms, TrashTerms, version_draft, version_draft::VersionsAsked,
+    Recover, RecoveryDeclaration, RemovalApproval, RemovalTerms, RuleBasis, RuleTerms,
+    SessionGrant, SessionTerms, Signed, SignerKey, Timestamp, TrashApproval, TrashIntoApproval,
+    TrashIntoTerms, TrashTerms, version_draft, version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -319,15 +319,6 @@ pub fn mirror_stop_step(input: &str, signer: &str) -> Result<String, JsError> {
     let terms: MirrorStopTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
     let draft = MirrorStopStep::step(&terms, signer_key(signer)?)
-        .map_err(|error| JsError::new(&error.to_string()))?;
-    serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
-}
-
-#[wasm_bindgen]
-pub fn retire_step(input: &str, signer: &str) -> Result<String, JsError> {
-    let terms: RetireTerms =
-        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let draft = RetireStep::step(&terms, signer_key(signer)?)
         .map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }

@@ -953,22 +953,50 @@ async fn a_channel_that_fails_to_resolve_does_not_hide_the_other() {
     );
 }
 
-#[test]
-fn worker_executable_falls_back_when_current_exe_was_unlinked() {
-    let root = tempfile::tempdir().unwrap();
-    let installed = root.path().join("ployzd");
+#[tokio::test]
+async fn worker_executable_falls_back_only_to_a_daemon_on_this_line() {
+    let root = fixture("worker-executable");
+    let paths = InstallPaths::at(root.path());
+    let installed = paths.daemon();
     let deleted = root.path().join("ployzd (deleted)");
-    fs::write(&installed, b"installed").unwrap();
 
+    write_existing_daemon(&paths, &super::super::release::on_this_line("7"));
     assert_eq!(
-        resolve_worker_executable(deleted.clone(), installed.clone()),
+        resolve_worker_executable(deleted.clone(), &paths)
+            .await
+            .unwrap(),
         installed
     );
 
     let live = root.path().join("live-ployzd");
     fs::write(&live, b"live").unwrap();
-    assert_eq!(resolve_worker_executable(live.clone(), installed), live);
+    assert_eq!(
+        resolve_worker_executable(live.clone(), &paths)
+            .await
+            .unwrap(),
+        live
+    );
 
-    let absent = root.path().join("missing-ployzd");
-    assert_eq!(resolve_worker_executable(deleted.clone(), absent), deleted);
+    write_existing_daemon(&paths, "0.4.5");
+    let refused = resolve_worker_executable(deleted.clone(), &paths).await;
+    assert!(
+        matches!(&refused, Err(Error::Launch(detail)) if detail.contains("another release line")),
+        "a daemon from another line ran the upgrade: {refused:?}"
+    );
+
+    write_existing_daemon(&paths, "garbage");
+    assert!(
+        resolve_worker_executable(deleted.clone(), &paths)
+            .await
+            .is_err(),
+        "a daemon reporting no version ran the upgrade"
+    );
+
+    fs::remove_file(&installed).unwrap();
+    assert_eq!(
+        resolve_worker_executable(deleted.clone(), &paths)
+            .await
+            .unwrap(),
+        deleted
+    );
 }
