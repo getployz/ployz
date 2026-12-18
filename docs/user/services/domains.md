@@ -172,6 +172,11 @@ member's keys locks them out on their next request.
   Other services on your servers can still reach the app directly and send this header
   themselves, so the app should trust it only if you trust everything else you run.
 
+Behind the login, a browser can send a change, like a form post or a `DELETE`, only from the
+app's own pages. The same request sent from any other address, another of your own domains
+included, gets **This request came from another site**. Requests from scripts and API clients,
+which send no `Origin`, and open paths are unaffected.
+
 It works the same behind a [Cloudflare Tunnel](cloudflare-tunnel.md).
 
 ### New domains start behind the login
