@@ -1,5 +1,3 @@
-//! What stops Ployz on a host, from its facts alone.
-
 use std::{convert::Infallible, path::Path};
 
 use ployz_build::{MINIMUM_BUILDX, MINIMUM_DOCKER_API, MINIMUM_DOCKER_RELEASE};
@@ -16,7 +14,6 @@ const GIB: u64 = 1024 * 1024 * 1024;
 const MINIMUM_DISK_BYTES: u64 = 7 * GIB;
 pub const ZFS_SMOKE_BYTES: u64 = 128 * 1024 * 1024;
 
-/// The Docker blockers `--replace-docker` clears when Docker came from a package.
 const REPLACEABLE: [BlockerCode; 3] = [
     BlockerCode::DockerTooOld,
     BlockerCode::BuildxTooOld,
@@ -89,7 +86,6 @@ pub fn docker_blockers(docker: &DockerFacts, os: &OsRelease) -> Vec<Blocker> {
         ..
     } = docker
     else {
-        // Install starts a socket-activated Docker with its first command.
         return match docker {
             DockerFacts::Stopped => vec![Blocker::new(
                 BlockerCode::DockerStopped,

@@ -98,14 +98,12 @@ enum Outcome {
     },
 }
 
-/// What rerunning the same command with a flag fixes: every blocker listed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Fix {
     ReplaceDocker,
 }
 
-/// The failed outcome of `error`, with the blockers it stopped on.
 fn failed(step: Step, seconds: f64, error: &(dyn std::error::Error + 'static)) -> Outcome {
     let blocked = std::iter::successors(Some(error), |link| link.source())
         .find_map(|link| link.downcast_ref::<crate::provisioning::ProvisionError>())
@@ -328,8 +326,6 @@ mod tests {
         }
     }
 
-    /// Cloud's `setupReportSchema` reads these keys: `blockers` with the probe's codes, and
-    /// `fix` only when `--replace-docker` clears every one.
     #[test]
     fn a_blocked_failure_reports_every_blocker_and_its_fix() {
         use crate::failure::Failure;

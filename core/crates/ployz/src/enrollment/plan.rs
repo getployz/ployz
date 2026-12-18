@@ -344,7 +344,6 @@ pub(crate) fn remote_target(root: &ArgMatches) -> RemoteTarget {
     )
 }
 
-/// `--replace-docker`, and this command line again with it.
 pub(crate) fn docker_consent(root: &ArgMatches) -> DockerConsent {
     let matches = leaf_matches(root);
     DockerConsent {

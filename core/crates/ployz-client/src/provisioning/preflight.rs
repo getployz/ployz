@@ -1,5 +1,3 @@
-//! What stops Ployz on the host it installs on, settled before anything is downloaded there.
-
 use ployz_core::StoragePreparation;
 use ployz_core::probe_document::{
     Blocker, BlockerCode, DockerFacts, DockerStep, ProbeDocument, ZfsEligibility,
@@ -14,11 +12,9 @@ pub struct DockerConsent {
     pub rerun: String,
 }
 
-/// What a host's probe stops, and what `--replace-docker` does about it.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Verdict {
     Clear,
-    /// `--replace-docker` clears every blocker with `steps`.
     Fixable {
         blockers: Vec<Blocker>,
         steps: Vec<DockerStep>,
@@ -26,7 +22,6 @@ pub(super) enum Verdict {
     Blocked(Vec<Blocker>),
 }
 
-/// Every blocker in `document` that stops installing with `storage`.
 pub(super) fn verdict(document: &ProbeDocument, storage: &StoragePreparation) -> Verdict {
     let mut blockers = document.assessment.blockers.clone();
     if let (StoragePreparation::Zfs { device: None }, ZfsEligibility::Ineligible { reason }) =
@@ -57,8 +52,6 @@ pub(super) fn verdict(document: &ProbeDocument, storage: &StoragePreparation) ->
     }
 }
 
-/// Whether the installer may replace Docker: refuses a host with blockers, unless
-/// `--replace-docker` clears them all and the person agreed, with the flag or at the prompt.
 pub(super) fn settle(
     document: &ProbeDocument,
     storage: &StoragePreparation,
@@ -100,7 +93,6 @@ pub(super) fn settle(
     Ok(true)
 }
 
-/// What `steps` do to Docker and what runs on it, for the person to agree to.
 pub(super) fn what_happens(steps: &[DockerStep], docker: &DockerFacts) -> String {
     let mut said = Vec::new();
     let mut restarts = false;

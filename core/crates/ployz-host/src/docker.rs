@@ -1,5 +1,3 @@
-//! What Docker on the host is: its versions, its image store, and where it came from.
-
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -52,7 +50,6 @@ pub const DISTRO_DOCKER_RPM: [&str; 17] = [
 pub const DISTRO_BUILDX_DEB: [&str; 1] = ["docker-buildx"];
 pub const DISTRO_BUILDX_RPM: [&str; 1] = ["moby-buildx"];
 
-/// The packages of a distribution's own Docker Engine, rather than parts split out of it.
 const DISTRO_ENGINES: [&str; 5] = [
     "docker.io",
     "docker",
@@ -84,10 +81,9 @@ pub fn read_docker() -> (DockerFacts, Option<Error>) {
         return (DockerFacts::Stopped, None);
     };
     let (version, api) = output.split_once(' ').unwrap_or((&output, ""));
-    // An Engine too old is replaced whole, so what else it can't answer is no blocker of its own.
     let current = at_least(api, MINIMUM_DOCKER_API);
     let mut unread = None;
-    let mut keep = |error: Error| {
+    let mut record_unless_engine_replaced = |error: Error| {
         if current && unread.is_none() {
             unread = Some(error);
         }
@@ -101,7 +97,7 @@ pub fn read_docker() -> (DockerFacts, Option<Error>) {
                 .unwrap_or(&output)
                 .to_owned()
         })
-        .map_err(&mut keep)
+        .map_err(&mut record_unless_engine_replaced)
         .ok();
     // e.g. `true 2 14 [[driver-type io.containerd.snapshotter.v1]]`
     let info = docker_output([
@@ -109,7 +105,7 @@ pub fn read_docker() -> (DockerFacts, Option<Error>) {
         "-f",
         "{{.LiveRestoreEnabled}} {{.ContainersRunning}} {{.Images}} {{.DriverStatus}}",
     ])
-    .map_err(&mut keep)
+    .map_err(&mut record_unless_engine_replaced)
     .ok();
     let mut fields = info.as_deref().unwrap_or_default().splitn(4, ' ');
     let live_restore = fields.next().and_then(|field| field.parse().ok());
@@ -244,7 +240,6 @@ pub fn installed(system: PackageSystem, names: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// The package a `${Package} ${Status}` line names, when dpkg leaves its files on the host.
 fn deb_installed(line: &str) -> Option<&str> {
     match line.split_whitespace().collect::<Vec<_>>()[..] {
         [package, _, _, state] if !matches!(state, "not-installed" | "config-files") => {
@@ -337,8 +332,6 @@ fn rpm_name(nevra: &str) -> Option<&str> {
     Some(name)
 }
 
-/// Whether `distro` holds a distribution's own Docker Engine, rather than only parts of one
-/// beside Docker's own packages.
 pub(crate) fn has_distro_engine(distro: &[String]) -> bool {
     distro
         .iter()

@@ -12,7 +12,6 @@ pub fn command_exists(name: &str) -> bool {
     on_path(name).is_some()
 }
 
-/// The first executable file named `name` on `PATH`.
 pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
@@ -41,7 +40,6 @@ pub(crate) fn run_command(
     }
 }
 
-/// What a failed host command said: its stderr, or its exit status when it printed nothing.
 pub(crate) fn failure(output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
     if stderr.is_empty() {
@@ -72,7 +70,6 @@ pub(crate) fn unreadable(stage: &str, message: impl Into<String>) -> Error {
     }
 }
 
-/// A failure to start `program` named after it, rather than run_command's shared stage.
 pub(crate) fn naming_program(error: Error, stage: &'static str) -> Error {
     if let Error::Spawn { source } = error {
         return Error::Io { stage, source };
@@ -80,7 +77,6 @@ pub(crate) fn naming_program(error: Error, stage: &'static str) -> Error {
     error
 }
 
-/// An error with every cause, as `ployzd` prints the installer's refusals.
 pub(crate) fn error_text(error: &Error) -> String {
     ployz_core::error_chain::inline(error)
 }

@@ -63,8 +63,6 @@ fn consent(given: bool) -> DockerConsent {
     }
 }
 
-/// Without a terminal, a host `--replace-docker` would fix is refused with every problem and the
-/// line that fixes them, before anything is downloaded.
 #[test]
 fn without_a_terminal_a_fixable_host_is_refused_with_the_flagged_line() {
     let error = settle(
@@ -118,8 +116,6 @@ fn the_flag_is_the_consent() {
     );
 }
 
-/// A problem the flag doesn't fix, such as ZFS this host can't run, takes the fix away: the flag
-/// would leave the install refused.
 #[test]
 fn a_problem_the_flag_cannot_fix_offers_no_flag() {
     let mut unfixable = document(debian_docker());

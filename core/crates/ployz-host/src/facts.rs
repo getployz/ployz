@@ -1,5 +1,3 @@
-//! Reading the host: each fact, and why one couldn't be read.
-
 use std::{
     fs, io,
     os::unix::fs::FileTypeExt,
@@ -89,7 +87,6 @@ pub fn read_facts(paths: &HostPaths) -> Result<HostFacts, Error> {
     let mut keep = |error: Option<Error>| unread.extend(error.as_ref().map(error_text));
     let (virt, error) = read_virtualization(&paths.proc_dir);
     keep(error);
-    // Install reads only this variable, so the probe agrees with it rather than asking mokutil.
     let secure_boot = match read_secure_boot_variable(&paths.secure_boot) {
         Ok(enabled) => Some(enabled),
         Err(error) => {
@@ -104,7 +101,6 @@ pub fn read_facts(paths: &HostPaths) -> Result<HostFacts, Error> {
     for error in errors {
         keep(Some(error));
     }
-    // The Docker error lives in `docker.error` and becomes a blocker there.
     let docker = match docker::behind_its_socket() {
         Some(reason) => {
             keep(Some(unreadable("read Docker version", reason)));
@@ -324,8 +320,6 @@ pub fn read_disks(root: Filesystem) -> (Option<Vec<Disk>>, Vec<Error>) {
     (Some(disks), errors)
 }
 
-/// The root disk and every empty whole disk, and an error for each such disk whose size didn't
-/// parse.
 pub(crate) fn disks_from_lsblk(
     listing: &Value,
     root: Filesystem,

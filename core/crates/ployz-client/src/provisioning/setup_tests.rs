@@ -96,7 +96,6 @@ fn remote(root: &Path, destination: &str, log: &Path, ssh_script: &str) -> Remot
     remote
 }
 
-/// What `ployzd install --probe --json` prints on a host that Docker `docker` is in.
 fn probe_document(docker: &str) -> String {
     format!(
         r#"{{"facts": {{"os": {{"id": "debian", "name": "Debian", "version_id": "13"}},
@@ -107,7 +106,6 @@ fn probe_document(docker: &str) -> String {
     )
 }
 
-/// `case` arm for a fake ssh that answers the probe with `document`, written beside it.
 fn probe_arm(root: &Path, document: &str) -> String {
     let path = root.join("probe.json");
     fs::write(&path, document).unwrap();
@@ -530,8 +528,6 @@ esac
     );
 }
 
-/// Over SSH, the host's own probe refuses a Docker Ployz can't use before the installer runs,
-/// and names the line with `--replace-docker`; with that flag the installer gets it.
 #[tokio::test]
 async fn the_hosts_probe_refuses_before_installing_and_the_flag_reaches_the_installer() {
     let fixture = tempfile::tempdir().unwrap();

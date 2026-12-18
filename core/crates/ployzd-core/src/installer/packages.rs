@@ -16,7 +16,6 @@ pub(super) enum PackageManager {
     Dnf,
 }
 
-/// The package manager a ZFS route installs with.
 pub(super) trait RouteManager {
     fn package_manager(self) -> PackageManager;
 }

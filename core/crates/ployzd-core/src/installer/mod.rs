@@ -231,7 +231,6 @@ impl InstallPaths {
         self.layout.socket()
     }
 
-    /// Where the host's facts are read from.
     fn host(&self) -> ployz_host::HostPaths {
         ployz_host::HostPaths {
             os_release: self.os_release.clone(),

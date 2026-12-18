@@ -1159,8 +1159,6 @@ fn deb(packages: &[&str]) -> Option<DockerOrigin> {
     })
 }
 
-/// Debian 13's own Docker fails all three checks, and the probe names each at once rather than
-/// stopping at the first.
 #[test]
 fn debian_13s_docker_lists_every_problem_and_names_its_packages() {
     let mut facts = host();
@@ -1228,13 +1226,10 @@ fn debian_13s_docker_lists_every_problem_and_names_its_packages() {
     );
 }
 
-/// `--replace-docker` makes the smallest change that clears what Docker failed, and offers
-/// nothing where it can't clear it all.
 #[test]
 fn the_docker_fix_is_the_smallest_change_for_each_state() {
     let ce = || deb(&[]);
     let cases = [
-        // Docker's own Engine with Debian's Buildx left behind: swap only the Buildx.
         (
             docker(
                 "29.10.2",
@@ -1247,7 +1242,6 @@ fn the_docker_fix_is_the_smallest_change_for_each_state() {
                 remove: vec!["docker-buildx".into()],
             }]),
         ),
-        // The same after an upgrade over overlay2: swap Buildx and turn the store on.
         (
             docker(
                 "29.10.2",
@@ -1263,12 +1257,10 @@ fn the_docker_fix_is_the_smallest_change_for_each_state() {
                 DockerStep::TurnOnImageStore,
             ]),
         ),
-        // Only the store is off: turn it on, install nothing.
         (
             docker("29.2.0", "1.53", "v0.37.1", false, ce()),
             Some(vec![DockerStep::TurnOnImageStore]),
         ),
-        // The distribution's own Engine with an old Buildx is replaced whole.
         (
             docker(
                 "29.2.0",
@@ -1282,7 +1274,6 @@ fn the_docker_fix_is_the_smallest_change_for_each_state() {
                 takes: Vec::new(),
             }]),
         ),
-        // Removing it would take another package that needs it: that's named to go too.
         (
             docker(
                 "26.1.5",
@@ -1300,7 +1291,6 @@ fn the_docker_fix_is_the_smallest_change_for_each_state() {
                 takes: vec!["podman".into()],
             }]),
         ),
-        // Docker CE too old upgrades from Docker's packages, removing nothing.
         (
             docker("25.0.3", "1.44", "v0.12.1", true, ce()),
             Some(vec![DockerStep::Replace {
@@ -1308,7 +1298,6 @@ fn the_docker_fix_is_the_smallest_change_for_each_state() {
                 takes: Vec::new(),
             }]),
         ),
-        // A snap, or a Docker no package owns, is never replaced.
         (
             docker("26.1.5", "1.45", "v0.13.1", false, Some(DockerOrigin::Snap)),
             None,
@@ -1324,7 +1313,6 @@ fn the_docker_fix_is_the_smallest_change_for_each_state() {
             None,
         ),
         (docker("26.1.5", "1.45", "v0.13.1", false, None), None),
-        // Nothing to fix.
         (docker("29.2.0", "1.53", "v0.37.1", true, ce()), None),
     ];
     for (docker, expected) in cases {
@@ -1335,7 +1323,6 @@ fn the_docker_fix_is_the_smallest_change_for_each_state() {
     }
 }
 
-/// A Docker that can't answer a check gets no fix: what replacing it would do isn't known.
 #[test]
 fn an_unreadable_docker_gets_no_fix() {
     let mut facts = host();

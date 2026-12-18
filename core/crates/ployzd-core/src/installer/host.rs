@@ -409,7 +409,6 @@ pub(super) fn write_file_atomically(
 }
 
 pub(super) async fn install_docker(paths: &InstallPaths, replace: bool) -> Result<(), Error> {
-    // A retained Docker passed `check_docker` before the install changed anything.
     if ployz_host::dockerd().is_some() {
         return enable_live_restore(paths);
     }
@@ -441,8 +440,6 @@ fn remove_leftovers(replace: bool) -> Result<(), Error> {
     remove_packages(&[leftovers, takes].concat())
 }
 
-/// What removing `leftovers` says, or the refusal when it would also remove `takes`, packages
-/// that aren't Docker's, and `replace` didn't agree.
 fn leftover_note(leftovers: &[String], takes: &[String], replace: bool) -> Result<String, Error> {
     let left = format!("{}, left from an earlier Docker", leftovers.join(", "));
     if takes.is_empty() {
@@ -484,7 +481,6 @@ fn remove_packages(packages: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Docker's own packages: from its RHEL repository on Amazon Linux, and get.docker.com elsewhere.
 async fn install_docker_packages(paths: &InstallPaths) -> Result<(), Error> {
     if os_release::read(&paths.os_release)?.is_amazon_linux() {
         write_file_atomically(
@@ -512,7 +508,6 @@ async fn install_docker_packages(paths: &InstallPaths) -> Result<(), Error> {
     }
 }
 
-/// Writes Ployz's Docker settings into daemon.json and restarts Docker under them.
 fn configure_and_restart(paths: &InstallPaths) -> Result<(), Error> {
     write_docker_config(&paths.docker_config)?;
     // A Docker removed just before (`apt-get remove docker.io`) leaves docker.socket
@@ -529,9 +524,6 @@ fn configure_and_restart(paths: &InstallPaths) -> Result<(), Error> {
     verify_docker(paths)
 }
 
-/// Refuses a Docker Ployz can't use, listing every reason, unless `replace` agrees to the fix
-/// that clears them all. The fix is what's left to do; a Docker Ployz can use, or none, needs
-/// none.
 pub(super) fn check_docker(
     paths: &InstallPaths,
     replace: bool,
@@ -550,7 +542,6 @@ pub(super) fn check_docker(
     }
 }
 
-/// Makes `steps`, which `check_docker` chose and the person agreed to.
 pub(super) async fn fix_docker(paths: &InstallPaths, steps: &[DockerStep]) -> Result<(), Error> {
     let started = std::time::Instant::now();
     install_prerequisites()?;
@@ -596,8 +587,6 @@ pub(super) async fn fix_docker(paths: &InstallPaths, steps: &[DockerStep]) -> Re
     Ok(())
 }
 
-/// Ployz's settings merged into the daemon.json at `path`: the containerd image store,
-/// live-restore, and log rotation unless logging is already set.
 fn write_docker_config(path: &Path) -> Result<(), Error> {
     let mut config = read_docker_config(path)?;
     let features = config
@@ -663,10 +652,6 @@ fn write_docker_config_map(
     )
 }
 
-/// Turns on live-restore in a retained Docker, keeping the rest of its daemon.json. Without
-/// it, a dockerd that crashes stops every container, and Docker counts that as a stop by hand,
-/// so an `unless-stopped` Service stays down when dockerd comes back. A reload applies it and
-/// keeps running containers up.
 fn enable_live_restore(paths: &InstallPaths) -> Result<(), Error> {
     if !live_restore_off()? {
         return Ok(());
@@ -705,7 +690,6 @@ fn live_restore_off() -> Result<bool, Error> {
 
 const STAGE: &str = "checking Docker";
 
-/// Refuses a Docker Ployz can't use, listing every reason. A Machine without Docker passes.
 pub(super) fn verify_docker(paths: &InstallPaths) -> Result<(), Error> {
     let (docker, unread) = read_docker();
     if let Some(error) = unread {
@@ -890,7 +874,6 @@ fn require_running_version(observed: &str, target: &MachineVersion) -> Result<()
 mod tests {
     use super::*;
 
-    /// Leftovers go with a note; other packages that need them go only with --replace-docker.
     #[test]
     fn leftovers_take_other_packages_only_when_agreed() {
         let names = |names: &[&str]| {

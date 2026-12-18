@@ -177,10 +177,8 @@ pub enum ProvisionError {
         blockers: Vec<ployz_core::probe_document::Blocker>,
         fix: Option<String>,
     },
-    /// This host's facts couldn't be read.
     #[error("Could not check this Server before installing.")]
     Probe(#[source] ployz_host::Error),
-    /// The Server's own probe failed, and this is what it said.
     #[error("Could not check the Server before installing: {0}")]
     RemoteProbe(String),
     #[error(transparent)]
@@ -670,8 +668,6 @@ impl Remote {
         }
     }
 
-    /// Probe the host with `daemon` and settle what stops installing there, before anything
-    /// changes on it.
     async fn settle(
         &self,
         daemon: &str,
@@ -1126,7 +1122,6 @@ pub async fn provision_local(
     if env::consts::OS != "linux" {
         return Err(ProvisionError::UnsupportedOs);
     }
-    // Before anything is downloaded: a host Ployz can't install on says so at once.
     let document =
         ployz_host::probe(&ployz_host::HostPaths::system()).map_err(ProvisionError::Probe)?;
     let replace_docker = preflight::settle(&document, storage, docker)?;
@@ -1198,9 +1193,7 @@ async fn run_installer(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(ProvisionError::Install)?;
-    // The last line is held back until the installer exits: when it fails, that line is its
-    // reason, which the error prints once.
-    let mut last: Option<String> = None;
+    let mut held_reason: Option<String> = None;
     if let Some(stderr) = child.stderr.take() {
         let mut reader = tokio::io::BufReader::new(stderr);
         let mut bytes = Vec::new();
@@ -1213,13 +1206,13 @@ async fn run_installer(
             let line = String::from_utf8_lossy(&bytes);
             if line.trim().is_empty() {
                 crate::ui::note_inline(&line);
-            } else if let Some(held) = last.replace(line.trim_end().to_owned()) {
+            } else if let Some(held) = held_reason.replace(line.trim_end().to_owned()) {
                 crate::ui::note_inline(format!("{held}\n"));
             }
             bytes.clear();
         }
     }
-    match (installer_status(child.wait().await), last) {
+    match (installer_status(child.wait().await), held_reason) {
         (Err(ProvisionError::InstallFailed { .. }), Some(reason)) => {
             Err(ProvisionError::InstallRefused { reason })
         }

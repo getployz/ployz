@@ -1,5 +1,3 @@
-//! Fixtures for contract tests that re-run the test binary against fake host commands.
-
 use std::{
     env,
     ffi::OsString,
@@ -11,8 +9,6 @@ use std::{
 
 use tempfile::TempDir;
 
-/// Re-runs `test` (its full path, e.g. `assess::tests::x`) with `PATH` set to `root/commands`
-/// and `key=value` naming the case, then checks the child wrote `completion`.
 pub(crate) fn run_contract_child(
     test: &str,
     root: &Path,
