@@ -6,6 +6,7 @@ import {
   enrollmentCallbackBodySchema,
   enrollmentIdentitySchema,
   setupReportSchema,
+  setupStartedSchema,
 } from "#/modules/machines/enrollment";
 import {
   completeMachineEnrollment,
@@ -13,6 +14,7 @@ import {
   recordMachineSetupReport,
 } from "#/modules/machines/enrollment.server";
 import { serveInstallKey, tradeInstallCode } from "#/modules/machines/add-server/install-code.server";
+import { recordSetupStarted } from "#/modules/machines/add-server/setup-failure.server";
 import { bearerToken } from "#/server/bearer";
 import { machineErrorResponse, machineRefusal, Unauthorized, Validation } from "#/server/public-error";
 
@@ -84,10 +86,12 @@ export const handleMachineSetupReport = Effect.fn("Enrollment.setupReport")(func
   const token = bearerToken(request.headers);
   if (!token) return invalidTokenResponse();
 
-  const parsed = Schema.decodeUnknownOption(setupReportSchema)(Option.getOrNull(yield* readJson(request)));
-  if (Option.isNone(parsed)) return errorResponse(new Validation({ message: "Invalid setup report." }));
+  const body = Option.getOrNull(yield* readJson(request));
+  const started = Schema.is(setupStartedSchema)(body);
+  const parsed = Schema.decodeUnknownOption(setupReportSchema)(body);
+  if (!started && Option.isNone(parsed)) return errorResponse(new Validation({ message: "Invalid setup report." }));
 
-  const recorded = yield* Effect.result(recordMachineSetupReport({ token, report: parsed.value }));
+  const recorded = yield* Effect.result(Option.isSome(parsed) ? recordMachineSetupReport({ token, report: parsed.value }) : recordSetupStarted(token));
   return Result.isFailure(recorded)
     ? failureResponse(recorded.failure, "setup report")
     : new Response(null, { status: 204, headers: noStore });

@@ -77,7 +77,6 @@ reported_errors! {
         PushError,
         TransportError,
         CodecError,
-        ProvisionError,
         RpcError,
         NamespaceError,
         cloud::enroll::Error,
@@ -86,5 +85,5 @@ reported_errors! {
         UnconfirmedDataLoss,
         InputError,
     ],
-    by_hand: [ConnectError, OperatorError, LoginError, PublishError, Message],
+    by_hand: [ConnectError, OperatorError, LoginError, PublishError, ProvisionError, Message],
 }

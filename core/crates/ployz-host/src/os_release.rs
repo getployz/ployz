@@ -4,14 +4,14 @@ use std::{fs, path::Path};
 
 use ployz_core::probe_document::OsRelease;
 
-use super::{Error, refuse};
+use super::Error;
 
 const STAGE: &str = "identify Linux distribution";
 
 /// # Errors
 ///
 /// Fails when `path` can't be read or names no distribution `ID`.
-pub(super) fn read(path: &Path) -> Result<OsRelease, Error> {
+pub fn read(path: &Path) -> Result<OsRelease, Error> {
     let value = fs::read_to_string(path).map_err(|source| Error::Io {
         stage: STAGE,
         source,
@@ -24,7 +24,10 @@ pub(super) fn read(path: &Path) -> Result<OsRelease, Error> {
             .filter(|field| !field.is_empty())
     };
     let Some(id) = field("ID") else {
-        return Err(refuse(STAGE, "Could not identify the Linux distribution"));
+        return Err(Error::Refused {
+            stage: STAGE.into(),
+            message: "Could not identify the Linux distribution".into(),
+        });
     };
     Ok(OsRelease {
         // Debian's NAME is "Debian GNU/Linux"; messages say "Debian 13".

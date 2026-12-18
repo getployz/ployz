@@ -12,6 +12,8 @@ import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { clusterExpectation, countOrganizationMachines, loadOrganizationConnections, logForeignServers } from "#/modules/runtime/connections.server";
 
 import type { ServerPolicyChange } from "#/modules/machines/server-policy";
+import { asRecord } from "#/lib/json";
+import { readServersBeingAdded } from "#/modules/machines/add-server/setup-failure.server";
 import { answerMetrics } from "#/modules/metrics/agent-metrics.server";
 import { OBSERVE_NOT_CONFIGURED } from "#/modules/observe-store/clickhouse.server";
 import { answerStoredLogs } from "#/modules/runtime/agent-stored-logs.server";
@@ -285,8 +287,12 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
       // An Organization with no Servers yet lists none, as any empty list does; the agent's tool says how to add one.
       const lacking = refusedFor(caller, "servers:read", "store");
       if (lacking !== null) return lacking;
-      if ((yield* countOrganizationMachines(organizationId)) === 0) return answer<ServersAnswer>(noServers());
-      return yield* runtimeRead(caller, query, "servers:read", null);
+      const read = (yield* countOrganizationMachines(organizationId)) === 0
+        ? answer<ServersAnswer>(noServers())
+        : yield* runtimeRead(caller, query, "servers:read", null);
+      const servers = read.ok ? asRecord(read.value) : null;
+      if (query.only != null || servers == null) return read;
+      return answer({ ...servers, adding: yield* readServersBeingAdded(organizationId) });
     }
     case "containers":
       return yield* runtimeRead(caller, query, "servers:read", query.namespace);

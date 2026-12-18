@@ -32,6 +32,92 @@ pub struct ServersAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub new_environment_region: Option<Region>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub adding: Option<Vec<AddingServer>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct AddingServer {
+    /// Its enrollment, for `ployz server add --wait`.
+    pub enrollment: String,
+    /// The name it asked to join with, once it got that far.
+    pub name: Option<String>,
+    pub since: Timestamp,
+    pub step: AddingStep,
+    pub failure: Option<SetupFailure>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AddingStep {
+    Installing,
+    Joining,
+    #[serde(other)]
+    Unrecognized,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct SetupFailure {
+    pub at: Timestamp,
+    pub step: SetupStep,
+    #[serde(default)]
+    pub headline: Option<String>,
+    pub error: String,
+    pub blockers: Vec<SetupBlocker>,
+    pub fix: Option<SetupFix>,
+    #[serde(default)]
+    pub fix_note: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupStep {
+    Install,
+    Enroll,
+    Storage,
+    Join,
+    #[serde(other)]
+    Unrecognized,
+}
+
+impl SetupStep {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Install => "install",
+            Self::Enroll => "enroll",
+            Self::Storage => "storage",
+            Self::Join => "join",
+            Self::Unrecognized => "setup",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupFix {
+    ReplaceDocker,
+    #[serde(other)]
+    Unrecognized,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct SetupBlocker {
+    pub code: String,
+    pub message: String,
+    #[serde(default)]
+    pub summary: Option<String>,
+}
+
+impl SetupFailure {
+    #[must_use]
+    pub const fn fix_flag(&self) -> Option<&'static str> {
+        match self.fix {
+            Some(SetupFix::ReplaceDocker) => Some("--replace-docker"),
+            Some(SetupFix::Unrecognized) | None => None,
+        }
+    }
 }
 
 /// One Server as it last reported.

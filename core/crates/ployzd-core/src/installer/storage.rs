@@ -19,7 +19,7 @@ use super::assess::{
     read_virtualization, root_room_blocker,
 };
 use super::packages::PackageManager;
-use super::zfs_route::{RouteStop, ZfsRoute, choose};
+use super::packages::RouteManager;
 use super::{
     Error, InstallPaths, command_exists, finished, refuse, run_apt, run_command, run_host,
 };
@@ -27,6 +27,7 @@ use super::{
     host::write_file_atomically,
     release::{staging_directory, verify_checksum, write_private},
 };
+use ployz_host::{RouteStop, ZfsRoute, choose};
 
 const POSIX_STAT_BLOCK_BYTES: u64 = 512;
 
@@ -372,7 +373,7 @@ fn prepare_zfs(paths: &InstallPaths, place: PoolPlace) -> Result<(), Error> {
 }
 
 pub(super) fn zfs_preflight(paths: &InstallPaths) -> Result<(OsRelease, ZfsRoute), Error> {
-    let os = super::os_release::read(&paths.os_release)?;
+    let os = ployz_host::os_release::read(&paths.os_release)?;
     let route = choose(
         &os,
         || read_secure_boot_variable(&paths.secure_boot).map(Some),
@@ -387,7 +388,7 @@ pub(super) fn zfs_preflight(paths: &InstallPaths) -> Result<(OsRelease, ZfsRoute
     )
     .map_err(|stop| match stop {
         RouteStop::Blocked(reason) => refuse(STAGE, reason.message),
-        RouteStop::Unread(error) => error,
+        RouteStop::Unread(error) => error.into(),
     })?;
     let package_manager = route.package_manager().command();
     if !command_exists(package_manager) {
@@ -802,7 +803,7 @@ fn require_host_root_room(place: PoolPlace) -> Result<(), Error> {
 
 fn zfs_arc_max(paths: &InstallPaths) -> Result<u64, Error> {
     let total = super::assess::read_memory_total(&paths.proc_dir).map_err(|error| {
-        if let Error::Io { source, .. } = error {
+        if let ployz_host::Error::Io { source, .. } = error {
             return Error::Io {
                 stage: "read total RAM for ZFS ARC limit",
                 source,

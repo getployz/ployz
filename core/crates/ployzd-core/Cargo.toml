@@ -41,6 +41,7 @@ p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"], opt
 ployz-build.workspace = true
 ployz-core.workspace = true
 ployz-decide.workspace = true
+ployz-host.workspace = true
 ployzd-volplugin.workspace = true
 prost = "0.13.5"
 rand_core = { version = "0.9.5", features = ["os_rng"], optional = true }

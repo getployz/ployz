@@ -123,8 +123,7 @@ pub enum DiskRole {
     Empty,
 }
 
-/// Docker as the installer sees it. Reading stops at the first check Docker fails or can't
-/// answer, so a later field stays `None` exactly when the installer never got to ask.
+/// Docker as the installer sees it. A field stays `None` when Docker couldn't answer it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum DockerFacts {
     Absent,
@@ -143,7 +142,38 @@ pub enum DockerFacts {
         live_restore: Option<bool>,
         /// The failed command that stopped reading, as the installer would refuse with it.
         error: Option<String>,
+        /// `None` when the probe came from a ployzd that didn't ask.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<DockerOrigin>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        running_containers: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        images: Option<u32>,
     },
+}
+
+/// Where the running `dockerd` came from.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DockerOrigin {
+    /// A package `system` installed. `distro` lists the installed packages Docker's own docs say
+    /// to remove before installing Docker's: the distribution's Docker and what it split out.
+    Package {
+        system: PackageSystem,
+        distro: Vec<String>,
+        /// The other installed packages removing `distro` removes with it, as `system` resolves it;
+        /// `None` when that couldn't be told.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        takes: Option<Vec<String>>,
+    },
+    Snap,
+    /// No package owns it, such as a static binary or a build from source.
+    Unpackaged,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum PackageSystem {
+    Deb,
+    Rpm,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -151,6 +181,27 @@ pub struct Assessment {
     pub blockers: Vec<Blocker>,
     pub warnings: Vec<Blocker>,
     pub zfs: ZfsEligibility,
+    /// What `--replace-docker` does to clear every Docker blocker; `None` when there are none or
+    /// it can't clear them all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_fix: Option<Vec<DockerStep>>,
+}
+
+/// One change `--replace-docker` makes.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum DockerStep {
+    /// Remove the packages in `remove`, and the others in `takes` that need them, and install
+    /// Docker's own.
+    Replace {
+        remove: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        takes: Vec<String>,
+    },
+    /// Remove the packages in `remove` and install Docker's `docker-buildx-plugin`.
+    SwapBuildx {
+        remove: Vec<String>,
+    },
+    TurnOnImageStore,
 }
 
 open_string_enum!(BlockerCode, Unknown {

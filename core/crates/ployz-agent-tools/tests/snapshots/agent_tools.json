@@ -2437,7 +2437,7 @@
       "title": "Show Servers"
     },
     {
-      "description": "The command a person runs to add a Server to a region. With no region it joins the default one. Nothing changes until they run it.",
+      "description": "The command a person runs to add a Server to a region. With no region it joins the default one. Nothing changes until they run it. server_show tracks it.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,

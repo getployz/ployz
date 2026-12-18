@@ -17,16 +17,17 @@ use ployz_core::probe_document::OsRelease;
 use super::assess::{Fact, assess, read_facts};
 use super::host::{install_docker, verify_docker};
 use super::os_release;
+use super::packages::RouteManager;
 use super::packages::{DkmsStatus, Ownership, PackageManager};
 use super::storage::{
     self, BuildFailure, OPENZFS_BUILD_DEPENDENCIES, OPENZFS_SHA256, debian_contrib_source,
     debian_kernel_flavour_step, download_openzfs, enable_debian_contrib, kernel_devel,
     make_openzfs_rpms, require_kernel_devel, uname, zfs_installed, zfs_preflight,
 };
-use super::zfs_route::ZfsRoute;
 use super::{
     Error, InstallPaths, command_exists, refuse, require_root, run_apt, run_command, run_host,
 };
+use ployz_host::ZfsRoute;
 
 const STAGE: &str = "prepare the host";
 const READ_STATE_STAGE: &str = "read the host preparation state";
@@ -133,9 +134,9 @@ async fn docker_step(paths: &InstallPaths) -> Result<(), String> {
     if let Some(blocker) = assess(&facts).blockers.into_iter().next() {
         return Err(blocker.message);
     }
-    install_docker(paths).await.map_err(message)?;
+    install_docker(paths, false).await.map_err(message)?;
     // install_docker keeps a Docker that already exists; only asking it proves it answers.
-    verify_docker().map_err(message)
+    verify_docker(paths).map_err(message)
 }
 
 fn debian_family(paths: &InstallPaths) -> bool {
@@ -759,7 +760,7 @@ pub(super) fn discard_at(paths: &InstallPaths) -> Result<(), Error> {
         .ok()
         .as_ref()
         .and_then(ZfsRoute::for_os)
-        .map_or(PackageManager::Apt, ZfsRoute::package_manager);
+        .map_or(PackageManager::Apt, RouteManager::package_manager);
     match state
         .zfs_build
         .as_ref()

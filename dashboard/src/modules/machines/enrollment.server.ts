@@ -49,6 +49,7 @@ import {
   knownAddresses, machineAddresses, withAddresses,
 } from "#/modules/runtime/connections.server";
 import { checkedNow } from "#/db/tables";
+import { keepSetupOutcome, setupFailureWire } from "#/modules/machines/add-server/setup-failure.server";
 
 const TOKEN_PREFIX = "pmet_";
 
@@ -242,6 +243,7 @@ export const readMachineEnrollment = Effect.fn("MachineEnrollment.read")(
       .select({
         joinedMachineId: schemaMachineEnrollmentToken.joinedMachineId,
         expired: sql<boolean>`${schemaMachineEnrollmentToken.expiresAt} <= ${checkedNow()}`,
+        failure: schemaMachineEnrollmentToken.setupFailure,
       })
       .from(schemaMachineEnrollmentToken)
       .where(and(
@@ -251,7 +253,8 @@ export const readMachineEnrollment = Effect.fn("MachineEnrollment.read")(
       .limit(1);
     if (!row) return yield* new NotFound({ message: "Enrollment not found." });
     if (row.joinedMachineId !== null) return { status: "joined" as const, machineId: row.joinedMachineId };
-    return { status: row.expired ? "expired" as const : "pending" as const };
+    if (row.expired) return { status: "expired" as const };
+    return row.failure === null ? { status: "pending" as const } : { status: "failed" as const, failure: setupFailureWire(row.failure) };
   },
 );
 
@@ -285,6 +288,7 @@ export const recordMachineSetupReport = Effect.fn("MachineEnrollment.recordSetup
     const { drizzle } = yield* Database;
     const [row] = yield* drizzle
       .select({
+        id: schemaMachineEnrollmentToken.id,
         userId: schemaMachineEnrollmentToken.createdByUserId,
         organizationId: schemaMachineEnrollmentToken.organizationId,
         joinedMachineId: schemaMachineEnrollmentToken.joinedMachineId,
@@ -297,6 +301,7 @@ export const recordMachineSetupReport = Effect.fn("MachineEnrollment.recordSetup
     if (row === undefined || !setupReportAccepted(row, input.report.outcome, row.now)) {
       return yield* new NotFound({ message: "Enrollment not found." });
     }
+    yield* keepSetupOutcome(row.id, input.report, row.now);
     yield* (yield* PostHog).capture({
       userId: row.userId,
       organizationId: row.organizationId,

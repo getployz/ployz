@@ -1,0 +1,116 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "5fbd6812-3fb0-40f3-8581-c4d25f4ac251",
+  "prevIds": [
+    "069f2d68-bef7-416c-b717-8dd93b244118",
+    "45e8416d-16db-4fb3-a6b8-b3fae555f9fe"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "machine_enrollment_token",
+        "setup_started_at"
+      ],
+      "writes": [
+        "s|col|public.machine_enrollment_token.setup_started_at",
+        "n|col|public.machine_enrollment_token.setup_started_at",
+        "e|col|public.machine_enrollment_token.setup_started_at"
+      ],
+      "reads": [
+        "n|tbl|public.machine_enrollment_token",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "machine_enrollment_token",
+        "setup_failure"
+      ],
+      "writes": [
+        "s|col|public.machine_enrollment_token.setup_failure",
+        "n|col|public.machine_enrollment_token.setup_failure",
+        "e|col|public.machine_enrollment_token.setup_failure"
+      ],
+      "reads": [
+        "n|tbl|public.machine_enrollment_token",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "machine_install_code",
+        "encrypted_code"
+      ],
+      "writes": [
+        "s|col|public.machine_install_code.encrypted_code",
+        "n|col|public.machine_install_code.encrypted_code",
+        "e|col|public.machine_install_code.encrypted_code"
+      ],
+      "reads": [
+        "n|tbl|public.machine_install_code",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "machine_enrollment_token",
+        "name": "setup_started_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "machine_enrollment_token",
+        "name": "setup_failure",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "machine_install_code",
+        "name": "encrypted_code",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

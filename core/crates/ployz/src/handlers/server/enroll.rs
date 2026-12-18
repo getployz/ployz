@@ -330,6 +330,7 @@ fn enroll(
         );
     }
     let layout = ployz_core::MachineLayout::production();
+    let docker = &crate::enrollment::plan::docker_consent(root);
     enroll_as_add(
         out,
         &plan,
@@ -346,8 +347,12 @@ fn enroll(
         &|installation| async move {
             match installation {
                 Installation::Host(storage) => {
-                    crate::provisioning::provision_local(env!("CARGO_PKG_VERSION"), &storage)
-                        .await?;
+                    crate::provisioning::provision_local(
+                        env!("CARGO_PKG_VERSION"),
+                        &storage,
+                        docker,
+                    )
+                    .await?;
                 }
                 Installation::Daemon => crate::provisioning::synchronize_local_daemon().await?,
             }
@@ -710,6 +715,9 @@ fn pasted_command(cloud: &str, shape: &[String], key: &ployz_core::first_key::Li
 #[serde(tag = "status", rename_all = "snake_case")]
 enum Enrollment {
     Pending,
+    Failed {
+        failure: ployz_agent_tools::cloud::SetupFailure,
+    },
     Expired,
     Joined {
         #[serde(rename = "machineId")]
@@ -729,6 +737,7 @@ async fn wait_joined(
     another: Rerun,
 ) -> Result<crate::ui::Done, Error> {
     crate::ui::note("Waiting for the Server to join...");
+    let mut shown = None;
     loop {
         let read = acting
             .post("servers/enrollment", json!({ "id": enrollment }))
@@ -743,6 +752,13 @@ async fn wait_joined(
             }
             read => match read? {
                 Enrollment::Pending => tokio::time::sleep(JOIN_POLL).await,
+                Enrollment::Failed { failure } => {
+                    if shown != Some(failure.at) {
+                        crate::ui::warn(failed_run(&failure));
+                        shown = Some(failure.at);
+                    }
+                    tokio::time::sleep(JOIN_POLL).await;
+                }
                 Enrollment::Expired => {
                     return Err(Error::coded(
                         RpcErrorCode::Conflict,
@@ -760,6 +776,49 @@ async fn wait_joined(
             },
         }
     }
+}
+
+fn failed_run(failure: &ployz_agent_tools::cloud::SetupFailure) -> String {
+    format!(
+        "The Server's {} step failed. {}\nStill waiting...",
+        failure.step.as_str(),
+        failure_lines(failure)
+    )
+}
+
+pub(super) fn failure_lines(failure: &ployz_agent_tools::cloud::SetupFailure) -> String {
+    let error = failure.error.trim();
+    let (headline, detail) = match failure.headline.as_deref() {
+        Some(headline) => (headline, error),
+        None => error.split_once('\n').unwrap_or((error, "")),
+    };
+    let mut lines = vec![headline.to_owned()];
+    lines.extend(
+        failure
+            .blockers
+            .iter()
+            .filter_map(|blocker| blocker.summary.as_deref())
+            .map(|summary| format!("  {summary}")),
+    );
+    match (failure.fix_flag(), failure.fix_note.as_deref()) {
+        (Some(flag), Some(note)) => lines.push(format!(
+            "Run the command again on the Server, adding {flag}. {}.",
+            note.trim_end_matches('.')
+        )),
+        (Some(flag), None) => lines.push(format!(
+            "Run the command again on the Server, adding {flag} to replace its Docker."
+        )),
+        (None, _) if failure.headline.is_none() => {
+            lines.push("Run the command again on the Server.".to_owned());
+        }
+        (None, _) => {}
+    }
+    let detail = detail.trim();
+    if !detail.is_empty() {
+        lines.push(String::new());
+        lines.push(detail.to_owned());
+    }
+    lines.join("\n")
 }
 
 /// Without Cloud: found a new context's Cluster, or join the selected context's.
@@ -921,6 +980,56 @@ mod tests {
             error.hints(),
             [crate::cli::retry_hint("ployz server add --command")]
         );
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_keeps_the_wait_going_until_the_server_joins() {
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = reads.clone();
+        let cloud = crate::cloud::account::testing::fake_cloud(move |route, _| match route {
+            "POST /api/cli/servers/enrollment" => {
+                if counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    (
+                        200,
+                        json!({ "status": "failed", "failure": {
+                            "at": 1_766_000_000, "step": "install", "headline": "Docker on this server is too old",
+                            "error": "Docker 26.1.5 is too old",
+                            "blockers": [{ "code": "docker_too_old", "message": "Docker 26.1.5 is too old", "summary": "Docker 26.1 (needs 29.2+)" }],
+                            "fix": "replace_docker", "fix_note": "Replaces Debian's Docker packages with Docker's own",
+                        } }),
+                    )
+                } else {
+                    (
+                        200,
+                        json!({ "status": "joined", "machineId": "a".repeat(32) }),
+                    )
+                }
+            }
+            _ => (500, json!({})),
+        });
+        let acting = Acting {
+            credential: Credential::Token {
+                cloud,
+                token: crate::cloud::login::Secret::new("ployz_secret".to_owned()),
+                from: crate::cloud::account::TokenFrom::Env,
+            },
+            organization: Organization {
+                id: "o1".to_owned(),
+                slug: "acme".to_owned(),
+            },
+        };
+        let waiting = crate::cli::command()
+            .try_get_matches_from(["ployz", "server", "add", "--wait", "e1"])
+            .unwrap();
+        wait_joined(
+            crate::ui::Follow::granted(),
+            &acting,
+            "e1",
+            another(&waiting),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     /// The Device key a `--command` line carries in these tests.
