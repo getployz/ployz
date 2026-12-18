@@ -102,9 +102,9 @@ Down observation is evidence from that Entry, not proof that somebody stopped th
 Server. Missing telemetry and unknown membership values alone do not establish Down.
 A Server whose membership the Entry doesn't recognize (`server ls` shows a state such as
 `Left`) isn't asked either, so the CLI reports it as an incomplete observation, not as Down:
-`this Entry doesn't recognize its membership, so it wasn't asked`. From 0.3.10 that counts as a
+`this Entry doesn't recognize its membership, so it wasn't asked`. That counts as a
 Server observation gap, so an otherwise successful deploy exits 3 when that Server is relevant,
-as for a Down one. Before 0.3.10 it printed the Server's ID and exited 0.
+as for a Down one.
 
 When the CLI says `Server machine-2: deployment observations are incomplete`, it includes
 distinct failure causes in that Server's line and does not repeat its container or volume
@@ -194,8 +194,8 @@ or a command's exit code and output.
   [This app didn't respond](app-not-reachable.md#this-app-didnt-respond).
 - **Answer with a 2xx status, not a redirect** to `https://` or `/login`. See
   [Deploy without downtime](../deploy/zero-downtime.md#keep-your-app-serving-through-a-deploy).
-- **Give it time to boot.** If you lowered **Healthcheck timeout** under **Settings → Deploy**,
-  raise it. Otherwise make your app start faster.
+- **Give it time to boot.** Raise the healthcheck's **Timeout** under **Settings → Deploy**,
+  300 seconds by default and up to 3600 for a slow first boot, or make your app start faster.
 
 If the server doesn't answer while Ployz stops the new replica, Ployz keeps trying for up to a
 minute. If it still can't stop it, the deploy names the replica, with why in parentheses, for
@@ -225,7 +225,7 @@ up to the most **memLimit** allows, 1024 GB; set the size your app needs. A serv
 with the server's reason as the cause, and `retry: ployz deploy …`
 
 A deploy that only changes the CPU limit or raises the Memory limit applies it to the running
-replica in place (see [Changing a limit](../services/settings.md#changing-a-limit)). Here the
+replica in place (see [Run more replicas](../services/scaling.md#run-more-replicas)). Here the
 server refused before changing anything, so the replica keeps its old limits. The
 usual cause is a Container changed on the server outside Ployz, for example with `docker update`:
 the server refuses a Memory limit below the one the Container runs with, since lowering it could
@@ -295,7 +295,7 @@ starts, Ployz runs its pre-deploy command, and when it fails the deploy stops.
 - `This image has no shell` means the command ran in `sh -c` on an image without one. Pick
   **Direct** in the menu before the command, or set it as a list in the CLI.
 - `timed out` means it ran longer than its timeout, 5 minutes by default. Raise the service's
-  [Pre-deploy timeout](../services/settings.md#pre-deploy-timeout) up to an hour, make it faster,
+  [Pre-deploy timeout](../reference/service-settings.md#pre-deploy-timeout) up to an hour, make it faster,
   or run the slow part outside the deploy.
 - To try the command in a running replica, use the CLI (CLI-only for now):
 
@@ -528,8 +528,7 @@ ployz deploy
 ```
 
 A server on Ployz 0.3.1 or earlier reports this as **The Container exited with code 0**, with
-your app's shutdown lines as the cause. A client on 0.3.1 or earlier reads a newer server's
-answer the same way.
+your app's shutdown lines as the cause.
 
 ## My upload or log stream fails on a slow connection
 
@@ -608,7 +607,7 @@ A `read` or `deploy` token without server access doesn't show this line yet.
 Another deploy that started after yours brought its version of `web` online while yours ran.
 Yours fails and exits 1.
 It removed the replicas it had started for `web`, and the newer version keeps serving. When the
-service deploys **Stop first** ([Service settings](../services/settings.md)), yours also removes
+service deploys **Stop first** ([Update order](../reference/service-settings.md#update-order)), yours also removes
 the old replica it stopped, and says
 `A newer deploy is already serving; the old Container will not serve again.` A deploy that loses
 this way shows no log tail, because nothing failed to start. `ployz deployment show` lists the
@@ -679,7 +678,7 @@ ployz deploy
 ```
 
 Do it right away when the service deploys **Stop first**, the default for a single replica with a
-volume ([Service settings](../services/settings.md)): the failed deploy may already have stopped the
+volume ([Update order](../reference/service-settings.md#update-order)): the failed deploy may already have stopped the
 old replica, so the service is down until the next deploy. Otherwise a replica that was serving
 before the deploy keeps serving, sometimes beside a new one. A service's first deploy has no old
 replica: it serves only if its new replica was already taking traffic before the failure; otherwise deploy again.

@@ -17,21 +17,21 @@ Your app keeps serving the whole time.
 
 - **Set a health check.** Under **Settings → Deploy**, set **Healthcheck** to an HTTP path like
   `/up` or a command like `pg_isready -h 127.0.0.1`. A new replica is ready when the path answers
-  with a 2xx status or the command exits 0. A redirect, to `https://` or `/login` for example,
-  fails the check. Without a health check, the old replica stops about a second after the new one
-  starts, ready or not. A new replica that crashes after that second doesn't fail the deploy, and
-  `ployz status` names it. The databases Ployz creates come with one.
+  with a 2xx status or the command exits 0. A redirect, to `https://` or `/login`, fails the
+  check. Without a health check, the old replica stops about a second after the new one
+  starts, ready or not. A new replica that crashes after that second doesn't fail the deploy;
+  `ployz status` names it. Databases Ployz creates come with one.
 - **A service with a [volume](../services/volumes.md) has a short gap.** Its old replica stops
-  first, so two never write the same files. To change that, see
+  first, so two never write the same files. To change it, see
   [Choose how a deploy replaces replicas](#choose-how-a-deploy-replaces-replicas).
 - **Migrations run first.** A **Pre-deploy command**, like `npm run migrate`, runs once with the
   new code before any replica is replaced. If it fails or runs past its
-  [timeout](../services/settings.md#pre-deploy-timeout), 5 minutes by default, the deployment
+  [timeout](../reference/service-settings.md#pre-deploy-timeout), 5 minutes by default, the deploy
   fails and the old version keeps running.
 - **Services that depend on each other start in order.** If `web`'s
   [variables](../services/variables.md) reference `${{ postgres.DATABASE_URL }}`, `postgres`
-  switches first, and passes its health check first if it has one. Services that don't depend on
-  each other deploy at the same time.
+  switches first, and passes its health check first if it has one. Name a dependency no variable
+  shows, like a worker's queue, under **Start after**.
 
 ## Choose how a deploy replaces replicas
 

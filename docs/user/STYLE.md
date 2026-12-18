@@ -91,11 +91,10 @@ gets 16 KB. Lower a page's ceiling when you shrink it.
 
 ## Settings reference
 
-[Service settings](services/settings.md) is the reference for every settings field.
-One H3 per field, and the heading is the field's **exact dashboard label**, so links to it stay
-stable (`services/settings.md#watch-paths`). Under it, one to three sentences: what it does,
-its default, when you'd change it, and a link to the feature page for more. Never rename one
-of these headings without updating the links to it, including the `ployz docs` map in
+[Service settings](reference/service-settings.md) is generated from the settings catalog; don't
+edit it by hand. Each field's heading is its dashboard label, so links to it stay stable
+(`reference/service-settings.md#watch-paths`). To change an entry, change the catalog, and never
+rename a label without updating the links to it, including the `ployz docs` map in
 `core/crates/ployz-agent-tools/src/docs.rs`.
 
 ## The CLI

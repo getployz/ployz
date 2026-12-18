@@ -405,10 +405,10 @@ To set the root directory, open **Settings → Source**, click **Root directory*
 folder, starting with `/`. The build sees nothing outside that folder, and a Dockerfile path is
 relative to it.
 
-If an app imports code from elsewhere in the repository, like a shared package in a pnpm or npm
+If an app imports code from elsewhere in the repository, like a shared package in a
 workspace, leave the root directory at `/`. Set a
 [build command](../builds/railpack-and-dockerfiles.md#change-the-build-and-start-commands) and
-[**Start command**](../services/settings.md#start-command) for that app instead, such as
+[**Start command**](../reference/service-settings.md#start-command) for that app instead, such as
 `pnpm --filter web build`, and add the shared folder to its watch paths.
 
 ## Who owns the connection

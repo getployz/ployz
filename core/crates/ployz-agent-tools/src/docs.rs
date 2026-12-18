@@ -218,7 +218,7 @@ mod tests {
             "healthcheck failing",
             &[
                 "troubleshooting/deployments.md#my-running-service-fails-its-healthcheck",
-                "services/settings.md#healthcheck",
+                "reference/service-settings.md#healthcheck",
             ],
         ),
         (
@@ -229,7 +229,7 @@ mod tests {
             "private docker registry image",
             &[
                 "deploy/docker-image.md#use-a-private-image",
-                "services/settings.md#registry-credentials",
+                "reference/service-settings.md#registry-credentials",
             ],
         ),
         (
