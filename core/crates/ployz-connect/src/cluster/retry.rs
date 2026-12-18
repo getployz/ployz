@@ -11,7 +11,7 @@ use std::{
 use ployz_core::{
     ContractDescription, DockerVolumeName, ListMachinesRequest, MachineId, MachineList,
     OpaquePayload, RpcRequestBody, RpcResponse, SnapshotGuid,
-    baton::{SnapshotAsk, SnapshotVolumeRequest, VolumeSnapshotTaken},
+    mirror::{SnapshotAsk, SnapshotVolumeRequest, VolumeSnapshotTaken},
     op, resend,
 };
 use tokio::time::Instant;
