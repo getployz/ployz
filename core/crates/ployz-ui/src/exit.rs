@@ -136,15 +136,13 @@ pub fn render<W: io::Write, E: ExitError>(
         let _ = stdout.write(&error, false);
     } else {
         let causes = failure.causes();
-        let _ = error::write(
-            stderr,
-            &failure.message(),
-            causes.last().map(String::as_str),
-            &[],
-        );
+        let message = failure.message();
+        let _ = error::write(stderr, &message, causes.last().map(String::as_str), &[]);
         let _ = failure.write_diagnostic(stderr);
         for hint in failure.hints() {
-            let _ = error::write_hint(stderr, &hint);
+            if !error::already_shown(&message, &hint) {
+                let _ = error::write_hint(stderr, &hint);
+            }
         }
     }
     if failure.is_interrupted() {

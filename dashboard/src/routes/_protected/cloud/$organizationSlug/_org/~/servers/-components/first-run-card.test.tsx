@@ -143,7 +143,7 @@ const failedAt = (failure: Partial<NonNullable<InstallCodeServer["failure"]>>) =
   failure: { at: "2026-10-23T10:02:00Z", step: "install" as const, error: "Docker 26.1.5 is too old", blockers: [], fix: null, ...failure },
 });
 
-it("leads a failed step with the headline and short lines, the fix first, and the full text under Details", async () => {
+it("leads a failed step with the headline and short lines, the fix first, and only the full blocker messages under Details", async () => {
   minted();
   progress([failedAt({
     headline: "Docker on this server is too old",
@@ -167,7 +167,7 @@ it("leads a failed step with the headline and short lines, the fix first, and th
   expect(installing?.textContent).not.toContain("Run the command again");
   fireEvent.click(screen.getByRole("button", { name: "Details" }));
   expect(await screen.findByText(/from the docker-buildx package is too old/u)).toBeTruthy();
-  expect(installing?.querySelector("pre")?.textContent).toContain("cause: docker.io 26.1.5+dfsg1");
+  expect(installing?.querySelector("pre")?.textContent).not.toContain("Ployz can't install on this Server");
   fireEvent.click(screen.getByRole("button", { name: "Copy fix command" }));
   await waitFor(() => expect(copy).toHaveBeenCalledWith(`${LINE} --replace-docker`));
 });

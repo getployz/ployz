@@ -101,6 +101,9 @@ fn without_a_terminal_a_fixable_host_is_refused_with_the_flagged_line() {
             "sudo ployz server add --code abc --replace-docker".into()
         )]
     );
+    let printed = ployz_ui::exit::plain(&failure);
+    assert_eq!(printed.matches("--replace-docker").count(), 1, "{printed}");
+    assert!(!printed.contains("next:"), "{printed}");
 }
 
 #[test]

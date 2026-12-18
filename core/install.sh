@@ -164,8 +164,6 @@ has_default_route() {
     ip "$1" route show 2>/dev/null | grep -q '^default'
 }
 
-# Neither release host answered: the headline first, then what was tried and why. github.com has
-# no IPv6 address, so a server with only an IPv6 route can never reach it.
 unreachable() {
     echo "ERROR: Couldn't reach GitHub or ployz.sh. Run the command again" >&2
     echo "  $1 from $PLOYZ_GITHUB_URL and $PLOYZ_FALLBACK_URL (curl exit $primary_code, $code)" >&2

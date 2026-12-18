@@ -85,6 +85,18 @@ fn shown_line(text: &str) -> String {
     ployz_core::error_chain::joined(text.split('\n').map(|line| line.trim_matches(blank)))
 }
 
+/// A `next:` command the message already offers on a line of its own, as a refusal's `Fix:`.
+#[must_use]
+pub fn already_shown(message: &str, hint: &Hint) -> bool {
+    let Hint::Next(command) = hint else {
+        return false;
+    };
+    message
+        .lines()
+        .map(str::trim)
+        .any(|line| line == command || line.strip_prefix("Fix: ") == Some(command.as_str()))
+}
+
 /// Write the human error: `error:` with our sentence, one `cause:` line with the
 /// deepest source, then the hints. Each line is [`escaped`] so a name from the Store reads
 /// as stored, and a command hint is [`pasteable`]. `--json` keeps every cause, and the raw text.
@@ -117,10 +129,9 @@ pub fn write(
         )?;
     }
     for hint in hints {
-        if matches!(hint, Hint::Next(command) if message.contains(command.as_str())) {
-            continue;
+        if !already_shown(message, hint) {
+            write_hint(out, hint)?;
         }
-        write_hint(out, hint)?;
     }
     Ok(())
 }
@@ -146,22 +157,6 @@ mod tests {
         assert_eq!(
             String::from_utf8(out.into_inner()).unwrap(),
             "error: Could not create the Container.\n  cause: error from registry: denied; denied\n"
-        );
-    }
-
-    #[test]
-    fn a_next_command_the_message_already_shows_is_not_repeated() {
-        let mut out = anstream::StripStream::new(Vec::new());
-        write(
-            &mut out,
-            "Docker on this server is too old\nFix: sudo ployz server add --code c --replace-docker",
-            None,
-            &[Hint::Next("sudo ployz server add --code c --replace-docker".into())],
-        )
-        .unwrap();
-        assert_eq!(
-            String::from_utf8(out.into_inner()).unwrap(),
-            "error: Docker on this server is too old\nFix: sudo ployz server add --code c --replace-docker\n"
         );
     }
 
