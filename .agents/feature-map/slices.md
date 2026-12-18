@@ -193,7 +193,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 
 ## S7
 
-**Volumes on one Cluster: storage, Trash, writers, upgrade.** Setup: `verify-cluster up --daemon checkout --machines 3` (Standalone). Drive: verify-server; verify-volume-marks, verify-pool-ownership.
+**Volumes on one Cluster: storage, Trash, writers, upgrade.** Setup: `verify-cluster up --daemon checkout --machines 3` (Standalone). Drive: verify-server; verify-pool-ownership.
 
 - [VOL-02](volumes.md#vol-02-add-a-volume-from-the-cli) Add a Volume from the CLI
 - [VOL-04](volumes.md#vol-04-list-an-environments-volumes-and-what-the-next-deploy-does) List an Environment's Volumes and what the next deploy does
@@ -528,7 +528,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 
 ## C10
 
-**Volume runs: resize, Move, mirror, restore, leftovers.** Setup: `verify-cluster up --cloud --machines 3 --daemon checkout` with `probe` on a Postgres Service. Drive: verify-server; verify-volume-runs, verify-drain-copy, verify-volume-marks.
+**Volume runs: resize, Move, mirror, restore, leftovers.** Setup: `verify-cluster up --cloud --machines 3 --daemon checkout` with `probe` on a Postgres Service. Drive: verify-server; verify-drain-copy.
 
 - [VOL-08](volumes.md#vol-08-grow-a-deployed-volume-while-its-service-runs) Grow a deployed Volume while its Service runs
 - [VOL-09](volumes.md#vol-09-shrink-a-deployed-volume) Shrink a deployed Volume

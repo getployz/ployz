@@ -142,4 +142,5 @@ with `ployz volume mirror rm`.
   your servers. For a copy off your servers, [back up your volumes](backups.md).
 - **A mirror that fell behind for good gets a full copy.** When the volume's server no longer
   holds any point the mirror has, the next refresh or move sends the whole volume.
-- **With Ployz Cloud, deleting a volume deletes its mirror.** So does deleting its environment.
+- **Deleting a volume leaves its mirrors.** With Ployz Cloud too, and when you delete its
+  environment. Remove each with **Remove mirror** or `ployz volume mirror rm`.

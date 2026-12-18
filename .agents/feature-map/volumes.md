@@ -70,7 +70,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Reach:** `ployz volume set data --size 20 --wait` signed in to Cloud. Also: dashboard Settings → **Space**, **Storage limit** → **Grow**; MCP `volume_update` with a size.
 - **Proof:** `zfs get quota` on every copy reads 20G, mirrors first; `ployz volume runs data` shows the resize done; `ployz diff` shows nothing and the container's ID is unchanged; a Server with no room fails the whole resize by name; Standalone (`--connect`) it refuses and says a deployed Volume keeps its limit
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
-- **Drive:** verify-server (`verify-cluster up --cloud`); verify-volume-runs for resize against moves and restarts
+- **Drive:** verify-server (`verify-cluster up --cloud`)
 - **Compat:** Cloud→Server: a Server whose Ployz is too old to grow is refused by name before confirm
 - **Docs:** services/volumes.md#choose-the-storage-limit
 
@@ -79,7 +79,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Reach:** write 3 GB, then `ployz volume set data --size 3 --wait`, `--size 8 --wait`; run the same size again to finish an interrupted shrink
 - **Proof:** the 3 GB shrink is refused naming the Server and the smallest size it accepts (rounded up, holding 10% or 1 GB headroom); the 8 GB shrink lands writer first then the mirror (`zfs get quota`); a shrink during a deploy names that deployment and changes nothing
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
-- **Drive:** verify-server; verify-volume-runs
+- **Drive:** verify-server
 - **Compat:** Cloud→Server: a Server too old to shrink is named
 - **Docs:** services/volumes.md#choose-the-storage-limit
 
@@ -187,7 +187,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Reach:** a Volume on web-1 with a mirror on web-2; `power off` web-1; open the Volume's **Copies**; forget web-1 (**Forget server**, or `ployz server forget web-1`); **Use mirror**; Deploy and confirm **Data loss**
 - **Proof:** nothing moves on its own; Copies says `web-1 is not answering`, `Changes after <time> lost`, and **Live** reads **Not answering**; **Use mirror** shows only after the forget and only while the mirror is the last copy; after deploy the Service runs on web-2 and `md5sum` matches the mirror's last refresh; a CLI or Cloud move is refused while web-1 is down
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
-- **Drive:** verify-dashboard SERVERS=2 with verify-server `power off`; verify-volume-runs for Machines away
+- **Drive:** verify-dashboard SERVERS=2 with verify-server `power off`
 - **Compat:** none
 - **Docs:** services/volumes.md#when-its-server-goes-down
 
@@ -214,7 +214,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Reach:** `ployz volume restore data --from web-2` with `--context`/`--connect`, run twice; repeat with a third Server down or holding a copy
 - **Proof:** prints `Restored data on web-2 from <UTC time>; writes after that time are lost.` and `next: ployz deploy`; the second run prints `data's writer is already on web-2; nothing to restore.` and exits 0; it refuses while any Server doesn't answer, while another Server holds a copy, or while a copy-holding Server runs a too-old Ployz
 - **Needs:** 3 Machines · Volumes: Managed (ZFS) · Cloud: no (Standalone)
-- **Drive:** verify-server; verify-volume-runs
+- **Drive:** verify-server
 - **Compat:** CLI→daemon: 0.3.19's `volume restore` against 0.4 daemons
 - **Docs:** services/restore-a-volume.md#restore-a-volume-in-place
 
@@ -223,7 +223,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Reach:** signed in, `ployz volume restore data --from web-2 --wait`. Also: MCP `volume_restore`; **Use mirror** in Copies (VOL-20).
 - **Proof:** it prints a run id; `ployz volume runs data` ends done with `data restored on web-2 from <time>; writes after that time are lost`; it refuses naming the other copies when web-2 isn't the only one; an agent's restore asks a person while **Destructive deploys** is **Ask first**
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
-- **Drive:** verify-server (`verify-cluster up --cloud`); verify-volume-runs
+- **Drive:** verify-server (`verify-cluster up --cloud`)
 - **Compat:** Cloud→Server: check a 0.3.19 Server holding the copy is refused by capability
 - **Docs:** services/restore-a-volume.md#restore-a-volume-in-place
 
@@ -241,7 +241,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Reach:** `ployz volume move data --to web-2 --wait` under the ack probe. Also: MCP `volume_move`. The dashboard has no Move button.
 - **Proof:** it prints the run id; `ployz volume runs data` ends done; `ployz exec web -- md5sum /data/f` matches before and after and the container runs on web-2; the probe's longest gap covers only the final copy; Copies lists `data-web-1` under **Elsewhere** as an old copy that never refreshes; `ployz volume move data --to web-3` then stops with `error: data already has a copy on web-1, data-web-1` and `next: ployz volume mirror rm data-web-1 --if-old-copy`
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
-- **Drive:** verify-server (`verify-cluster up --cloud`, `probe`); verify-volume-runs; verify-volume-marks for seed, promote and cut
+- **Drive:** verify-server (`verify-cluster up --cloud`, `probe`)
 - **Compat:** Cloud→Server: Cloud refuses a Move onto an older Server by capability (`Upgrade machine-1 to move pgdata`, `Volume move needs a newer Ployz on web-2`)
 - **Docs:** services/move-a-volume.md
 
@@ -259,7 +259,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Reach:** kill the Cloud runner or power off web-2 at each stage of a Move (before stop, after stop, after handover); then `ployz volume release data --wait`. Also: MCP `volume_release`.
 - **Proof:** before stop the Service keeps running on web-1; after stop and before handover web-2's copy is deleted and the Service restarts on web-1; after handover `runs` shows the release that finishes on web-2; a silent Server gets `waiting for web-1 to answer (check 1 of 8)` for up to 15 minutes; a lost run cleans up on its own within about an hour; a move that never snapshotted prints `data on web-1 stopped before its first snapshot; ployz volume move data --to web-2`
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
-- **Drive:** verify-server (`runner kill`, `power off/on`); verify-volume-runs for late steps from a dead run and restarts
+- **Drive:** verify-server (`runner kill`, `power off/on`)
 - **Compat:** Cloud→Server: a release keeps copies on a ≤0.4.0-beta.2 Server and names them
 - **Docs:** troubleshooting/volumes.md#a-move-failed-partway
 
@@ -268,7 +268,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Reach:** start a mirror, then `ployz volume move data --to web-3`; start a deploy in the Environment, then a volume command; start a Move and deploy before handover; deploy after handover with a volume change staged
 - **Proof:** `data is busy with a mirror; ployz volume runs data <id> follows it, and ployz volume release data stops it`; `data is deploying; the Deploy ends its run`; the overtaken run reads `a Deploy took this run over` and the Service deploys on web-1; after handover the deploy fails with `data is starting on web-2; it finishes there`
 - **Needs:** 3 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
-- **Drive:** verify-server; verify-volume-runs
+- **Drive:** verify-server
 - **Compat:** none
 - **Docs:** troubleshooting/volumes.md#a-volume-command-says-the-volume-is-busy
 
@@ -295,7 +295,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Reach:** `ployz volume mirror data --to web-2 --wait`. Also: MCP `volume_mirror`.
 - **Proof:** it runs at once without a deploy and prints a run id; Copies lists `data-web-2` as a mirror; onto an older Server it is refused with `Upgrade web-2 first. uploads needs a newer Ployz on every Server that holds it.`; a mirror onto a copy that may hold unique writes stops and keeps it
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
-- **Drive:** verify-server; verify-volume-marks for the pull's marks
+- **Drive:** verify-server
 - **Compat:** Cloud→Server: as VOL-31
 - **Docs:** services/mirror-a-volume.md#mirror-from-the-cli
 
@@ -358,7 +358,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Reach:** make an old copy by a Move, then try to delete it by every path except `mirror rm`/a confirmed Deletes data: a deploy's cleanup, a release, a mirror pull onto it
 - **Proof:** each stops with `data's copy on web-1 may hold writes no other Server has; only ployz volume mirror rm deletes it` and `zfs list` still shows it; a release ends done naming `kept data-web-1, …`; a delete whose copy changed since it was confirmed says `… changed since its delete was confirmed, so nothing was deleted`
 - **Needs:** 3 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
-- **Drive:** verify-server; verify-volume-marks for the `ployz:*` marks behind the decision
+- **Drive:** verify-server
 - **Compat:** Cloud→Server: a ≤0.4.0-beta.2 Server would delete or replace it, so Cloud refuses with `Upgrade web-1 first. …, so nothing was changed`; a pre-keep-written self-host Cloud shows `web-1 is busy with data`
 - **Docs:** troubleshooting/volumes.md#ployz-keeps-a-copy-that-may-hold-writes-no-other-server-has
 
@@ -385,7 +385,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Reach:** leave data under the name `data` on web-1 from an earlier Volume, then deploy a new `data` Volume there; mount a provisioned Volume as an external mount; stop Docker during a Move
 - **Proof:** the deploy fails with `Volume 'data' holds another Volume's data under the same name, not the data this Service was approved for` and nothing is deleted; the external mount fails with `… an External mount opens only a Volume made outside Ployz`; with Docker down `Docker is not answering on this Machine, so Volume data keeps its copies as they are until it does`
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: no (Standalone)
-- **Drive:** verify-server; verify-volume-marks
+- **Drive:** verify-server
 - **Compat:** none
 - **Docs:** troubleshooting/volumes.md#a-deploy-says-the-volume-holds-another-volumes-data
 
@@ -394,7 +394,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Reach:** deploy a new Volume, kill the deploy before it is made, then change labels so that Server can't run the Service and deploy again; run two deploys at once
 - **Proof:** `Volume data was placed on web-1, which can't run this service. Let web-1 run it, or remove data and add it again. It holds no data yet.`; the race reads `Another deploy placed volume data on a different server first. Deploy again.`
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: no (Standalone)
-- **Drive:** verify-server; verify-volume-runs (first placement)
+- **Drive:** verify-server
 - **Compat:** none
 - **Docs:** troubleshooting/volumes.md#a-deploy-says-the-volume-was-placed-on-another-server
 
