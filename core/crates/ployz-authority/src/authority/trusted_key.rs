@@ -618,8 +618,6 @@ impl TrustedKeys {
         self.devices()
             .any(|device| ClientKey::from(device) == *remote)
     }
-
-    /// The trusted key that approved as `by`.
     #[must_use]
     pub fn of(&self, by: &Approver) -> Option<&TrustedKey> {
         self.keys.iter().find(|key| key.approves_as(by))
