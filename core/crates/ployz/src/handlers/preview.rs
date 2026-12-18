@@ -226,7 +226,11 @@ pub(super) fn ls(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
 }
 
 fn cells(row: &PreviewRow, start_from: Option<&EnvironmentName>) -> (Cell, String, String, String) {
-    let head = row.head.as_ref().map(short).unwrap_or_default();
+    let head = row
+        .head
+        .as_ref()
+        .map(|head| head.short().to_owned())
+        .unwrap_or_default();
     match &row.preview {
         PreviewOutcome::Live {
             address,
