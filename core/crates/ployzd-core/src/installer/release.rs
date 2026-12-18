@@ -82,7 +82,7 @@ impl ReleaseSource {
                 downloads
                     .get(&format!("v{target}/{file}"))
                     .await
-                    .map_err(|error| mirror_error(stage, downloads, &error))
+                    .map_err(|error| mirror_error(stage, error))
             }
             Self::Local(directory) => match fs::read(directory.join(file)) {
                 Ok(bytes) => Ok(Some(bytes)),
@@ -109,7 +109,7 @@ impl ReleaseSource {
                 downloads
                     .archive(&format!("v{target}/{file}"), &path, sha256)
                     .await
-                    .map_err(|error| mirror_error(stage, downloads, &error))?;
+                    .map_err(|error| mirror_error(stage, error))?;
                 path
             }
             Self::Local(directory) => directory.join(file),
@@ -234,19 +234,20 @@ fn shared_downloads() -> Result<&'static ReleaseDownloads, Error> {
     Ok(DOWNLOADS.get_or_init(|| downloads))
 }
 
-fn mirror_error(stage: &str, downloads: &ReleaseDownloads, error: &ReleaseDownloadError) -> Error {
+fn mirror_error(stage: &str, error: ReleaseDownloadError) -> Error {
     match error {
-        ReleaseDownloadError::Network { .. } | ReleaseDownloadError::NotFound { .. } => {
-            Error::ReleaseSelection(format!(
-                "{stage} from {}: {}. Run it again: what downloaded so far is kept.",
-                downloads.hosts(),
-                ployz_core::error_chain::inline(error),
-            ))
-        }
+        ReleaseDownloadError::Unreachable(unreachable) => Error::Download {
+            headline: unreachable.headline(),
+            source: Box::new(unreachable),
+        },
+        ReleaseDownloadError::NotFound { .. } => Error::ReleaseSelection(format!(
+            "{stage}: {}",
+            ployz_core::error_chain::inline(&error)
+        )),
         ReleaseDownloadError::Io { .. } | ReleaseDownloadError::Mismatch { .. } => {
             Error::Verification(format!(
                 "{stage}: {}",
-                ployz_core::error_chain::inline(error)
+                ployz_core::error_chain::inline(&error)
             ))
         }
     }

@@ -113,11 +113,11 @@ impl Release {
                     asset: format!("{RELEASE}/checksums.txt"),
                 })
             })
-            .map_err(download_failed(&downloads))?;
+            .map_err(download_failed)?;
         let signature = downloads
             .get(&format!("{RELEASE}/{RELEASE_SIGNATURE_ASSET}"))
             .await
-            .map_err(download_failed(&downloads))?;
+            .map_err(download_failed)?;
         let sha256 = signed_archive_sha256(
             &RELEASE_PUBLIC_KEYS,
             archive,
@@ -218,7 +218,7 @@ impl Release {
                 let fetched = downloads
                     .archive(&format!("{RELEASE}/{}", self.archive), &path, &self.sha256)
                     .await
-                    .map_err(download_failed(downloads))?;
+                    .map_err(download_failed)?;
                 if fetched == Fetched::Kept {
                     crate::ui::note(format!(
                         "Using Ployz {} downloaded earlier",
@@ -238,24 +238,19 @@ impl Release {
     }
 }
 
-fn download_failed(
-    downloads: &ReleaseDownloads,
-) -> impl Fn(ReleaseDownloadError) -> ProvisionError {
-    let hosts = downloads.hosts();
-    move |error| match error {
+fn download_failed(error: ReleaseDownloadError) -> ProvisionError {
+    match error {
         ReleaseDownloadError::Io { source, .. } => ProvisionError::BootstrapIo {
             stage: "keep the downloaded release",
             source,
         },
-        ReleaseDownloadError::Mismatch { .. } => {
+        ReleaseDownloadError::Mismatch { .. } | ReleaseDownloadError::NotFound { .. } => {
             ProvisionError::BootstrapVerification(error.to_string())
         }
-        ReleaseDownloadError::NotFound { .. } | ReleaseDownloadError::Network { .. } => {
-            ProvisionError::BootstrapDownload {
-                hosts: hosts.clone(),
-                source: error,
-            }
-        }
+        ReleaseDownloadError::Unreachable(source) => ProvisionError::BootstrapDownload {
+            headline: source.headline(),
+            source,
+        },
     }
 }
 

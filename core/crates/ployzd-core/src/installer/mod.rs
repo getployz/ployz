@@ -112,6 +112,12 @@ pub enum Error {
     ReleaseSelection(String),
     #[error("artifact verification: {0}")]
     Verification(String),
+    #[error("{headline}")]
+    Download {
+        headline: &'static str,
+        #[source]
+        source: Box<ployz_core::MirrorsUnreachable>,
+    },
     #[error("artifact verification")]
     Signature(#[source] ployz_core::ReleaseSignatureError),
     #[error("Release {0} is not signed, and Ployz installs only signed releases.")]

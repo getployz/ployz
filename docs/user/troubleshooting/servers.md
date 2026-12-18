@@ -44,15 +44,14 @@ You'll see `Unsupported platform`, `Ployz requires systemd`, `unsupported Machin
 
 Use an amd64 (x86_64) or arm64 (aarch64) server running a Linux distribution with systemd.
 
-## The download times out
+## The server couldn't reach GitHub
 
-You'll see `Could not download Ployz 0.4.6 from github.com or ployz.sh.`, or `Couldn't download
-checksums.txt` from the install line. Ployz tries each download a few times and switches to
-ployz.sh when GitHub is slow or out of reach, so both were down from the server.
+You'll see `Couldn't reach GitHub or ployz.sh. Run the command again (it resumes)`. Ployz retries
+each download and switches to ployz.sh when GitHub is slow, so neither answered from the server.
 
-Run the same command again. What already downloaded is kept, and a server that has the Ployz
-release installed skips the download. If it keeps failing, check that the server can reach
-`https://github.com` or `https://ployz.sh` with `curl -I https://ployz.sh`.
+Run the same command again. It picks up the download where it stopped, and a server that already
+has this release skips it. If it keeps failing, check the server's outbound access with
+`curl -I https://ployz.sh`.
 
 ## The install stops while preparing ZFS
 

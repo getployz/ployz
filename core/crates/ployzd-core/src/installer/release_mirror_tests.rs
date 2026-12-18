@@ -149,13 +149,19 @@ fn fell_back((requests, result): Through) {
     assert_eq!(requests, 1);
 }
 
-fn stayed((requests, result): Through) -> reqwest::Error {
+fn stayed((requests, result): Through) -> ployz_core::MirrorsUnreachable {
     assert_eq!(requests, 0, "the fallback mirror was tried");
     let error = result.unwrap_err();
-    let ReleaseDownloadError::Network { source, .. } = error else {
+    let ReleaseDownloadError::Unreachable(unreachable) = error else {
         panic!("{error:?}");
     };
-    source
+    unreachable
+}
+
+fn status(error: &ployz_core::MirrorsUnreachable) -> Option<reqwest::StatusCode> {
+    std::error::Error::source(error)
+        .and_then(|source| source.downcast_ref::<reqwest::Error>())
+        .and_then(reqwest::Error::status)
 }
 
 #[tokio::test]
@@ -200,7 +206,7 @@ async fn a_server_error_never_falls_back() {
     let (primary, _) = http("500 Internal Server Error", String::new(), "broken").await;
     let error = stayed(through(&client(None), &primary, fallback().await).await);
     assert_eq!(
-        error.status(),
+        status(&error),
         Some(reqwest::StatusCode::INTERNAL_SERVER_ERROR)
     );
 }

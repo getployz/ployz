@@ -26,12 +26,8 @@ const FIRST_BACKOFF: Duration = Duration::from_secs(1);
 pub enum ReleaseDownloadError {
     #[error("{asset} is not published")]
     NotFound { asset: String },
-    #[error("download {asset}")]
-    Network {
-        asset: String,
-        #[source]
-        source: reqwest::Error,
-    },
+    #[error(transparent)]
+    Unreachable(MirrorsUnreachable),
     #[error("keep {}", path.display())]
     Io {
         path: PathBuf,
@@ -44,6 +40,40 @@ pub enum ReleaseDownloadError {
         actual: String,
         expected: String,
     },
+}
+
+/// Every attempt at an asset failed on the network, or a mirror refused it outright.
+#[derive(Debug, Error)]
+#[error("download {asset} from {}, {attempts} attempts", tried.join(" and "))]
+pub struct MirrorsUnreachable {
+    asset: String,
+    tried: Vec<String>,
+    attempts: u32,
+    #[source]
+    source: reqwest::Error,
+}
+
+impl MirrorsUnreachable {
+    /// What a person reads first: which mirrors failed, and that a rerun resumes.
+    #[must_use]
+    pub fn headline(&self) -> &'static str {
+        if self.tried.len() > 1 {
+            "Couldn't reach GitHub or ployz.sh. Run the command again (it resumes)"
+        } else {
+            "Couldn't reach GitHub. Run the command again (it resumes)"
+        }
+    }
+}
+
+enum Failed {
+    Network(reqwest::Error),
+    Other(ReleaseDownloadError),
+}
+
+impl From<ReleaseDownloadError> for Failed {
+    fn from(error: ReleaseDownloadError) -> Self {
+        Self::Other(error)
+    }
 }
 
 /// Where an archive [`ReleaseDownloads::archive`] returned came from.
@@ -105,13 +135,6 @@ impl ReleaseDownloads {
         self
     }
 
-    /// The mirrors' hosts, for a person: `github.com or ployz.sh`.
-    #[must_use]
-    pub fn hosts(&self) -> String {
-        let [primary, fallback] = &self.mirrors;
-        format!("{} or {}", host(primary), host(fallback))
-    }
-
     /// Download `asset`, a path under a release download base such as `v0.4.6/checksums.txt`,
     /// or `None` when the release doesn't publish it.
     ///
@@ -119,17 +142,15 @@ impl ReleaseDownloads {
     ///
     /// Returns the last attempt's failure.
     pub async fn get(&self, asset: &str) -> Result<Option<Vec<u8>>, ReleaseDownloadError> {
-        let network = |source| ReleaseDownloadError::Network {
-            asset: asset.to_owned(),
-            source,
-        };
         self.across_mirrors(asset, async |url| {
-            let response = self.client.get(url).send().await.map_err(network)?;
+            let response = self.client.get(url).send().await.map_err(Failed::Network)?;
             if response.status() == StatusCode::NOT_FOUND {
                 return Ok(None);
             }
-            let response = response.error_for_status().map_err(network)?;
-            Ok(Some(response.bytes().await.map_err(network)?.to_vec()))
+            let response = response.error_for_status().map_err(Failed::Network)?;
+            Ok(Some(
+                response.bytes().await.map_err(Failed::Network)?.to_vec(),
+            ))
         })
         .await
     }
@@ -183,19 +204,13 @@ impl ReleaseDownloads {
         }
     }
 
-    async fn fetch_into(
-        &self,
-        url: String,
-        part: &Path,
-        asset: &str,
-    ) -> Result<(), ReleaseDownloadError> {
-        let network = |source| ReleaseDownloadError::Network {
-            asset: asset.to_owned(),
-            source,
-        };
-        let failed = |source| ReleaseDownloadError::Io {
-            path: part.to_owned(),
-            source,
+    async fn fetch_into(&self, url: String, part: &Path, asset: &str) -> Result<(), Failed> {
+        let network = Failed::Network;
+        let failed = |source| {
+            Failed::Other(ReleaseDownloadError::Io {
+                path: part.to_owned(),
+                source,
+            })
         };
         let mut restarted = false;
         let (response, offset) = loop {
@@ -207,9 +222,9 @@ impl ReleaseDownloads {
             let response = request.send().await.map_err(network)?;
             let status = response.status();
             if status == StatusCode::NOT_FOUND {
-                return Err(ReleaseDownloadError::NotFound {
+                return Err(Failed::Other(ReleaseDownloadError::NotFound {
                     asset: asset.to_owned(),
-                });
+                }));
             }
             let resumes = status == StatusCode::PARTIAL_CONTENT
                 && content_range_start(&response) == Some(offset);
@@ -242,29 +257,36 @@ impl ReleaseDownloads {
     async fn across_mirrors<T>(
         &self,
         asset: &str,
-        mut fetch: impl AsyncFnMut(String) -> Result<T, ReleaseDownloadError>,
+        mut fetch: impl AsyncFnMut(String) -> Result<T, Failed>,
     ) -> Result<T, ReleaseDownloadError> {
         let mut mirror = self.last_answered.load(Ordering::Relaxed);
         let mut attempt = 1;
+        let mut tried: Vec<String> = Vec::new();
         loop {
-            let error = match fetch(format!("{}/{asset}", self.mirror(mirror))).await {
+            let host_tried = host(self.mirror(mirror)).to_owned();
+            if !tried.contains(&host_tried) {
+                tried.push(host_tried);
+            }
+            let source = match fetch(format!("{}/{asset}", self.mirror(mirror))).await {
                 Ok(fetched) => {
                     self.last_answered.store(mirror, Ordering::Relaxed);
                     return Ok(fetched);
                 }
-                Err(error) => error,
+                Err(Failed::Other(error)) => return Err(error),
+                Err(Failed::Network(source)) => source,
             };
-            let ReleaseDownloadError::Network { source, .. } = &error else {
-                return Err(error);
-            };
-            let trouble = Trouble::of(source);
+            let trouble = Trouble::of(&source);
             let next = match trouble {
-                Trouble::Final => return Err(error),
-                Trouble::Busy => mirror,
+                Trouble::Final | Trouble::Busy => mirror,
                 Trouble::Unreachable | Trouble::Slow => 1 - mirror,
             };
-            if attempt == ATTEMPTS {
-                return Err(error);
+            if trouble == Trouble::Final || attempt == ATTEMPTS {
+                return Err(ReleaseDownloadError::Unreachable(MirrorsUnreachable {
+                    asset: asset.to_owned(),
+                    tried,
+                    attempts: attempt,
+                    source,
+                }));
             }
             self.say_once(&match trouble {
                 Trouble::Unreachable => format!(

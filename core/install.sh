@@ -197,7 +197,7 @@ fetch_asset_or_fall_back() {
         *:0) ;;
         *)
             network_failure "$code" &&
-                error "Couldn't download $1 from $PLOYZ_GITHUB_URL or $PLOYZ_FALLBACK_URL. Run the same command again."
+                error "Couldn't reach GitHub or ployz.sh. Run the command again"
             status=
             ;;
     esac

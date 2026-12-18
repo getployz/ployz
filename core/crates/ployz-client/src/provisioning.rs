@@ -121,14 +121,11 @@ pub enum ProvisionError {
     #[error("bootstrap verification")]
     BootstrapSignature(#[source] ployz_core::ReleaseSignatureError),
     /// A published bootstrap release could not be downloaded.
-    #[error(
-        "Could not download Ployz {} from {hosts}. Run the same command again: what downloaded so far is kept.",
-        env!("CARGO_PKG_VERSION")
-    )]
+    #[error("{headline}")]
     BootstrapDownload {
-        hosts: String,
+        headline: &'static str,
         #[source]
-        source: ployz_core::ReleaseDownloadError,
+        source: ployz_core::MirrorsUnreachable,
     },
     /// The bootstrap or its local release files could not be copied to the Machine.
     #[error("Could not transfer the bootstrap release to the Machine.")]
