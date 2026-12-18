@@ -456,9 +456,8 @@ async fn bound(programs: &Programs, name: &DockerVolumeName) -> Result<String, R
     }
 }
 
-/// The dataset holding this Machine's copy of `name`. A stopped writer parks its root in
-/// the slot until the target promotes, and the target still pulls the final increment
-/// from there.
+/// The dataset holding this Machine's copy of `name`: its writer root, the root a Move
+/// fenced, which still sends the Move's final point, or its Mirror slot's copy.
 async fn resolve_root(programs: &Programs, name: &DockerVolumeName) -> Result<String, Refusal> {
     let pools = lines(&programs.zpool, &machine_pool::ZPOOL_LIST, Exit::Status).await?;
     let pool = machine_pool::one_usable(&pools.join("\n"))
@@ -473,7 +472,7 @@ async fn resolve_root(programs: &Programs, name: &DockerVolumeName) -> Result<St
     )
     .await?;
     let layout = DatasetLayout::new(pool.name());
-    [layout.root(name), layout.slot_fs(name)]
+    [layout.root(name), layout.fenced(name), layout.slot_fs(name)]
         .into_iter()
         .find(|dataset| filesystems.contains(dataset))
         .ok_or_else(|| Refusal::Unknown(format!("Volume {name} has no writer on this Machine")))

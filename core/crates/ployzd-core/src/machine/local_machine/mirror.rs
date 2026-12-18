@@ -127,7 +127,7 @@ impl LocalMachine {
             MirrorAsk::Start { .. }
             | MirrorAsk::Pull { .. }
             | MirrorAsk::List
-            | MirrorAsk::Fence
+            | MirrorAsk::Fence { .. }
             | MirrorAsk::Land { .. } => None,
         };
         if let Some(end) = end {
@@ -213,8 +213,8 @@ impl LocalMachine {
                     left: Vec::new(),
                 })
             }
-            MirrorAsk::Fence => {
-                self.fence_volume(name).await?;
+            MirrorAsk::Fence { to } => {
+                self.fence_volume(name, to).await?;
                 Ok(VolumeMirrors::Fenced)
             }
             MirrorAsk::Land {
@@ -231,9 +231,10 @@ impl LocalMachine {
         }
     }
 
-    /// D3 Fence on source A: confirm no active Docker container mounts `name`, then
-    /// run ONE atomic ZFS rename `<pool>/ployz/<name>` -> `<pool>/ployz-fenced/<name>`.
-    async fn fence_volume(&self, name: DockerVolumeName) -> Result<(), Error> {
+    /// Fences `name` for the Move to `to`, once no running Container mounts it: the plugin
+    /// stamps `ployz:fenced-for` and renames `<pool>/ployz/<name>` into
+    /// `<pool>/ployz-fenced/<name>` in one ZFS op.
+    async fn fence_volume(&self, name: DockerVolumeName, to: MachineId) -> Result<(), Error> {
         let switch = self.lock_switch().await?;
         if let Some(container) = switch
             .docker()?
@@ -246,7 +247,11 @@ impl LocalMachine {
             )));
         }
         switch
-            .volume_verb::<()>("FenceVolume", VOLUME_FENCE_ROUTE, &FenceRequest { name })
+            .volume_verb::<()>(
+                "FenceVolume",
+                VOLUME_FENCE_ROUTE,
+                &FenceRequest { name, to },
+            )
             .await
     }
 
@@ -604,13 +609,11 @@ impl LocalMachine {
         let asks = holds
             .into_iter()
             .map(|(slot, to)| self.mirror_seen(name, slot, to));
-        let mut mirrors = Vec::new();
-        for seen in futures_util::future::join_all(asks).await {
-            if let Some(mirror) = seen {
-                mirrors.push(mirror);
-            }
-        }
-        Ok(mirrors)
+        Ok(futures_util::future::join_all(asks)
+            .await
+            .into_iter()
+            .flatten()
+            .collect())
     }
 
     async fn mirror_seen(

@@ -43,9 +43,6 @@ pub(crate) enum ImagePull<'auth> {
     /// A deploy's pull phase already placed the image; creation uses it as is.
     Prepared,
     Pinned(&'auth ployz_core::ImageDigest),
-    /// The image a Volume start placed here before its promote, by the ID it read then:
-    /// creation runs that ID and reaches no registry, wherever the tag points since.
-    Placed(&'auth str),
 }
 
 /// Make an image the daemon runs for itself present as `policy` asks, pulling with `auth`

@@ -14,7 +14,7 @@ use std::{
 
 use crate::faults::Point;
 use futures_util::{FutureExt as _, StreamExt as _};
-use ployz_core::{ManagementAddress, SendStream, SnapshotGuid, SnapshotName, error_chain::inline};
+use ployz_core::{ManagementAddress, SendStream, SnapshotName, error_chain::inline};
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     process::{Child, Command},
@@ -126,14 +126,6 @@ impl Status {
     pub(super) fn busy(&self) -> bool {
         matches!(self, Self::Receiving | Self::Failed { settled: false, .. })
     }
-
-    #[cfg(test)]
-    pub(super) fn failure(self) -> Option<String> {
-        match self {
-            Self::Failed { failure, .. } => Some(failure),
-            Self::Idle | Self::Receiving => None,
-        }
-    }
 }
 
 /// The receive's task, or a child it dropped, is still alive.
@@ -152,16 +144,6 @@ pub(super) struct Stop {
 }
 
 impl Stop {
-    /// A stop no receive task waits on.
-    #[cfg(test)]
-    pub(super) fn unowned() -> Self {
-        Self {
-            token: CancellationToken::new(),
-            heeded: Arc::default(),
-            finish: Arc::new(CancellationToken::new().drop_guard()),
-        }
-    }
-
     /// Fires once [`Receives::stop_all`] stops the task. A task that acts on it returns
     /// an error, which the receive records as stopped rather than failed. A caller returns
     /// as soon as it fires, or a failure of its own after that would be recorded as stopped.
@@ -456,14 +438,6 @@ pub(super) struct OpenedStream {
     response: reqwest::Response,
 }
 
-/// A writer's answer to [`VolumeStorage::sends_as`].
-pub(super) enum Proof {
-    /// It sends the target as the snapshot this Machine holds.
-    Sent,
-    /// It has no such snapshot, or sends another under its name.
-    Refuted(String),
-}
-
 /// Why a receive did not land its stream.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ReceiveFailure {
@@ -555,36 +529,6 @@ impl VolumeStorage {
                 stream.shown()
             ))),
             opened = self.request_stream(from, stream) => opened,
-        }
-    }
-
-    /// Whether `from` sends `stream`'s target as the snapshot `guid`. A send opens with a
-    /// BEGIN record naming the snapshot it builds, and a receive keeps the sender's guid,
-    /// so a match proves `from` holds the point this Machine holds as `guid`. Only that
-    /// record is read: dropping the response stops the send. An error is no answer either
-    /// way, such as a writer that can't be reached.
-    pub(super) async fn sends_as(
-        &self,
-        from: ManagementAddress,
-        stream: &SendStream,
-        guid: SnapshotGuid,
-    ) -> Result<Proof, ReceiveFailure> {
-        let OpenedStream { shown, response } = match self.request_stream(from, stream).await {
-            Ok(opened) => opened,
-            Err(ReceiveFailure::NoStream(failure)) => return Ok(Proof::Refuted(failure)),
-            Err(failure) => return Err(failure),
-        };
-        let mut body = tokio_util::io::StreamReader::new(
-            response
-                .bytes_stream()
-                .map(|chunk| chunk.map_err(std::io::Error::other)),
-        );
-        match crate::volume_send::begin::read(&mut body, guid.get(), self.receive_stall).await {
-            Ok(_) => Ok(Proof::Sent),
-            Err(error @ crate::volume_send::begin::BeginError::OtherSnapshot { .. }) => {
-                Ok(Proof::Refuted(format!("{shown}: {error}")))
-            }
-            Err(error) => Err(ReceiveFailure::Failed(format!("{shown}: {error}"))),
         }
     }
 
@@ -740,10 +684,6 @@ pub(super) struct ZfsChild {
     finish: Arc<DropGuard>,
     #[cfg(test)]
     spared: bool,
-    #[cfg(test)]
-    kill_fails: bool,
-    #[cfg(test)]
-    wait_fails: bool,
 }
 
 impl ZfsChild {
@@ -755,10 +695,6 @@ impl ZfsChild {
             finish: Arc::clone(&stop.finish),
             #[cfg(test)]
             spared: false,
-            #[cfg(test)]
-            kill_fails: false,
-            #[cfg(test)]
-            wait_fails: false,
         })
     }
 
@@ -768,28 +704,11 @@ impl ZfsChild {
             .expect("a zfs child is held until reaped")
     }
 
-    #[cfg(test)]
-    pub(super) fn id(&self) -> Option<u32> {
-        self.child.as_ref().and_then(Child::id)
-    }
-
     /// Leaves the child to exit on its own clock when dropped. No process a test can
     /// start outlives SIGKILL; a `zfs` blocked in the kernel does, and this stands in.
     #[cfg(test)]
     pub(super) fn spare_from_kill(&mut self) {
         self.spared = true;
-    }
-
-    /// Makes the kill on a reap or a drop fail, as one refused by the kernel does.
-    #[cfg(test)]
-    pub(super) fn fail_kill(&mut self) {
-        self.kill_fails = true;
-    }
-
-    /// Makes the first wait for the child's exit fail, as a `waitpid` error does.
-    #[cfg(test)]
-    pub(super) fn fail_wait(&mut self) {
-        self.wait_fails = true;
     }
 
     /// Kills the process unless it already exited, and waits for it. A failed kill still
@@ -798,7 +717,7 @@ impl ZfsChild {
         let Some(mut exit) = self.exit() else {
             return;
         };
-        if let Err(error) = self.start_kill(&mut exit.child) {
+        if let Err(error) = Self::start_kill(&mut exit.child) {
             tracing::warn!(%error, "could not kill a zfs process");
         }
         exit.held().await;
@@ -808,16 +727,10 @@ impl ZfsChild {
         Some(Exit {
             child: self.child.take()?,
             finish: Arc::clone(&self.finish),
-            #[cfg(test)]
-            wait_fails: self.wait_fails,
         })
     }
 
-    fn start_kill(&self, child: &mut Child) -> std::io::Result<()> {
-        #[cfg(test)]
-        if self.kill_fails {
-            return Err(std::io::Error::other("injected kill failure"));
-        }
+    fn start_kill(child: &mut Child) -> std::io::Result<()> {
         match child.start_kill() {
             // Already waited for.
             Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => Ok(()),
@@ -837,7 +750,7 @@ impl Drop for ZfsChild {
         let spared = self.spared;
         #[cfg(not(test))]
         let spared = false;
-        if !spared && let Err(error) = self.start_kill(&mut exit.child) {
+        if !spared && let Err(error) = Self::start_kill(&mut exit.child) {
             tracing::warn!(%error, "could not kill a zfs process");
         }
         tokio::spawn(exit.held());
@@ -848,8 +761,6 @@ impl Drop for ZfsChild {
 struct Exit {
     child: Child,
     finish: Arc<DropGuard>,
-    #[cfg(test)]
-    wait_fails: bool,
 }
 
 impl Exit {
@@ -858,13 +769,6 @@ impl Exit {
     async fn held(mut self) {
         let mut warned = false;
         loop {
-            #[cfg(test)]
-            let waited = if std::mem::take(&mut self.wait_fails) {
-                Err(std::io::Error::other("injected wait failure"))
-            } else {
-                self.child.wait().await
-            };
-            #[cfg(not(test))]
             let waited = self.child.wait().await;
             match waited {
                 Ok(_) => break,

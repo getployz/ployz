@@ -258,6 +258,14 @@ impl VolumeStorage {
                 "Volume {name} is held in slot {slot}; promote or restore it before creating it again"
             )));
         }
+        // A fenced copy's data moved on; a fresh root under its name here would be a second
+        // writer of that Volume.
+        let fenced = layout.fenced(name);
+        if datasets.iter().any(|dataset| dataset.name == fenced) {
+            return Err(PluginError::from(format!(
+                "Volume {name} was fenced on this Server for a move ({fenced}); it isn't made again here"
+            )));
+        }
 
         // A Container kept from an earlier Volume of this name may still mount it. A fresh
         // root goes under the name only if every such Container expects its origin.

@@ -691,7 +691,7 @@ impl Installed {
             .inspect_managed(container, &machine_id)
             .await?;
         if !is_running(&observed.runtime) {
-            return Ok(Ok(StopOutcome::AlreadyStopped(observed)));
+            return Ok(Ok(StopOutcome::AlreadyStopped));
         }
         let _withdrawal = match guard.withdraw(self).await? {
             Ok(withdrawal) => withdrawal,
@@ -748,12 +748,7 @@ impl Installed {
             containers.lifecycle().record_stop(container, &run).await?;
         }
         drop(turn);
-        Ok(Ok(StopOutcome::Stopped(
-            containers
-                .observation()
-                .inspect_managed(container, &machine_id)
-                .await?,
-        )))
+        Ok(Ok(StopOutcome::Stopped))
     }
 
     async fn fence_once_own_proxy_dropped(
@@ -792,16 +787,8 @@ impl Installed {
 }
 
 enum StopOutcome {
-    AlreadyStopped(ContainerObservation),
-    Stopped(ContainerObservation),
-}
-
-impl StopOutcome {
-    fn observed(self) -> ContainerObservation {
-        match self {
-            Self::AlreadyStopped(observed) | Self::Stopped(observed) => observed,
-        }
-    }
+    AlreadyStopped,
+    Stopped,
 }
 
 fn fences_on_stop(target: &RotationTarget, rotation: &CopyRotation) -> bool {
@@ -890,28 +877,6 @@ impl LocalMachine {
         address: &ployz_core::ManagementAddress,
     ) -> Option<ployz_core::MachineId> {
         self.record().member_at(address).map(|member| member.id)
-    }
-
-    /// Refuse a pull whose source is not [`Self::machine_at`] a Machine this one accepts.
-    ///
-    /// # Errors
-    /// Returns [`Error::DeployRefused`] for any other address.
-    pub(crate) fn admit_pull_source(
-        &self,
-        from: &ployz_core::ManagementAddress,
-    ) -> Result<(), Error> {
-        if self.machine_at(from).is_some() {
-            return Ok(());
-        }
-        tracing::warn!(
-            "Volume pull refused: {} is no Machine of this Cluster",
-            from.0
-        );
-        Err(Error::DeployRefused(
-            ployz_core::authority::AuthorityRefusal::Mismatch {
-                field: MismatchField::SourceServer,
-            },
-        ))
     }
 
     /// Refuse to create a Service Container on a Provisioned Volume root it doesn't share
@@ -1836,8 +1801,8 @@ impl LocalMachine {
                 })
                 .await?;
             match stopped {
-                Ok(StopOutcome::AlreadyStopped(_)) => self.hold_stopped(service, id, by).await,
-                Ok(StopOutcome::Stopped(_)) => Ok(None),
+                Ok(StopOutcome::AlreadyStopped) => self.hold_stopped(service, id, by).await,
+                Ok(StopOutcome::Stopped) => Ok(None),
                 Err(refusal) => Ok(Some(refusal)),
             }
         })

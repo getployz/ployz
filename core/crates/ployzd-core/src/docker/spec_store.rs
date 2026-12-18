@@ -1002,34 +1002,6 @@ impl MachineSpecStore {
         .await
     }
 
-    pub(crate) async fn restored_unjudged(
-        &self,
-        id: &ContainerId,
-    ) -> Result<Option<ContainerId>, Error> {
-        let id = id.to_string();
-        let old = self
-            .run(move |connection| {
-                Ok(connection
-                    .query_row(
-                        "SELECT old FROM restored_copies WHERE id = ?1",
-                        [id],
-                        |row| row.get::<_, String>(0),
-                    )
-                    .optional()?)
-            })
-            .await?;
-        Ok(old.and_then(|old| ContainerId::parse(&old).ok()))
-    }
-
-    pub(crate) async fn judged_restored(&self, id: &ContainerId) -> Result<(), Error> {
-        let id = id.to_string();
-        self.write(move |connection| {
-            connection.execute("DELETE FROM restored_copies WHERE id = ?1", [id])?;
-            Ok(())
-        })
-        .await
-    }
-
     /// The Kept Volume `name`, as this Machine recorded it.
     pub(super) async fn kept_volume(
         &self,

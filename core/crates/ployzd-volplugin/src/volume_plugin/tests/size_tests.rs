@@ -1,12 +1,9 @@
 //! SetVolumeSize over fake ZFS: `data` holds a 1 GiB bound on its root, or a 3 GiB bound
 //! on its mirror slot and its landed copy, and grows in place or shrinks when allowed.
 
-use super::copy_tests::{
-    SLOT, SLOT_FS, Source, eventually, granting, landed, poll, pull, pulled_from_here, puller,
-    set_snapshots,
-};
 use super::first_pool_tests::start_pool_with_data;
-use super::inspect_tests::{set_property, start};
+use super::harness::{SLOT, SLOT_FS};
+use super::harness::{set_property, start};
 use super::*;
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -20,21 +17,6 @@ fn mirror(test: &TestDir, pool: &str) -> (PathBuf, tokio::task::JoinHandle<io::R
     let started = start(test, pool, &["root", "mirror", "mirror-fs"]);
     set_property(test, SLOT_FS, "refquota", "3221225472");
     started
-}
-
-/// [`mirror`], pulled from a Server that hands its point over.
-fn handed_mirror(test: &TestDir, pool: &str) -> (PathBuf, tokio::task::JoinHandle<io::Result<()>>) {
-    fs::write(test.0.join("root"), "").unwrap();
-    fs::write(test.0.join("mirror"), "").unwrap();
-    fs::write(test.0.join("mirror-fs"), "").unwrap();
-    let (zpool, zfs) = fake_zfs(&test.0, pool);
-    let socket = test.0.join("plugin.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let mut storage = VolumeStorage::with_programs(zpool, zfs);
-    storage.send_port = granting();
-    set_property(test, SLOT_FS, "refquota", "3221225472");
-    pulled_from_here(test);
-    (socket, tokio::spawn(serve(listener, storage)))
 }
 
 fn grow(maximum_bytes: u64) -> Value {
@@ -134,36 +116,6 @@ async fn a_resend_raises_a_copy_a_grow_left_behind_without_committing_again() {
     );
 }
 
-#[tokio::test]
-async fn a_grown_mirror_promoted_to_writer_holds_the_new_bound() {
-    let test = test_dir();
-    let (socket, server) = handed_mirror(&test, ROOMY_POOL);
-    set_snapshots(&test, SLOT_FS, &[("w-1-1", 11)]);
-
-    let grown = post(&socket, "/Volume.Size.Set", grow(4 * GIB)).await;
-    assert_eq!(grown, json!({"Ok": {"bound_bytes": 4 * GIB}}));
-    let promoted = post(
-        &socket,
-        "/Volume.Copy.Writer",
-        json!({"name": "data", "at": "11", "epoch": 1}),
-    )
-    .await;
-    assert_eq!(
-        promoted.pointer("/Ok/kind"),
-        Some(&json!("root")),
-        "{promoted}"
-    );
-
-    let again = post(&socket, "/Volume.Size.Set", grow(4 * GIB)).await;
-    server.abort();
-
-    assert_eq!(
-        property(&test, ROOT, "refquota").as_deref(),
-        Some("4294967296")
-    );
-    assert_eq!(again, json!({"Ok": {"bound_bytes": 4 * GIB}}));
-}
-
 /// A pull mark stays on a slot until a later pull settles, and a cut mark on its copy
 /// until a pull or a promote clears it; neither says a step is in progress.
 #[tokio::test]
@@ -188,64 +140,6 @@ async fn a_slot_with_a_leftover_mark_accepts_a_grow() {
             "{mark}"
         );
     }
-}
-
-#[tokio::test]
-async fn a_slot_receiving_is_refused_until_the_receive_lands() {
-    let source = Source::start(Some(GIB), "snapshot w-1-1 77\n").await;
-    let test = test_dir();
-    let (socket, server) = puller(&test, &["root"], source.port);
-    fs::create_dir_all(test.0.join("props")).unwrap();
-    fs::write(test.0.join("props/stall-read"), "").unwrap();
-    let started = post(&socket, "/Volume.Copy.Pull", pull("w-1-1")).await;
-    assert_eq!(
-        started.pointer("/Ok/pull/target"),
-        Some(&json!("w-1-1")),
-        "{started}"
-    );
-
-    let shrink_refused = post(&socket, "/Volume.Size.Set", grow(GIB / 2)).await;
-    assert_eq!(refusal(&shrink_refused), "shrink", "{shrink_refused}");
-    let shrink_receiving = post(&socket, "/Volume.Size.Set", shrink(GIB / 2)).await;
-    assert_eq!(
-        refusal(&shrink_receiving),
-        "switching",
-        "{shrink_receiving}"
-    );
-    let refused = post(&socket, "/Volume.Size.Set", grow(2 * GIB)).await;
-    assert_eq!(refusal(&refused), "switching", "{refused}");
-    assert_eq!(refused.pointer("/Err/details/bound_bytes").unwrap(), GIB);
-    let held = post(&socket, "/Volume.Size.Set", grow(GIB)).await;
-    assert_eq!(held, json!({"Ok": {"bound_bytes": GIB}}));
-    assert!(
-        !commands(&test).contains("zfs set refquota="),
-        "{}",
-        commands(&test)
-    );
-
-    fs::remove_file(test.0.join("props/stall-read")).unwrap();
-    landed(&socket, "w-1-1").await;
-    let reply = poll(async || {
-        let reply = post(&socket, "/Volume.Size.Set", grow(2 * GIB)).await;
-        reply.get("Ok").is_some().then_some(reply)
-    })
-    .await
-    .expect("the grow never answered Ok");
-    server.abort();
-
-    assert_eq!(reply, json!({"Ok": {"bound_bytes": 2 * GIB}}));
-    assert_eq!(
-        property(&test, SLOT, "ployz:pull").as_deref(),
-        Some("w-1-1")
-    );
-    assert_eq!(
-        property(&test, SLOT, "refquota").as_deref(),
-        Some("2147483648")
-    );
-    assert_eq!(
-        property(&test, SLOT_FS, "refquota").as_deref(),
-        Some("2147483648")
-    );
 }
 
 #[tokio::test]
@@ -355,90 +249,6 @@ async fn a_grow_a_fixed_pool_cannot_hold_is_refused_before_any_write() {
     );
     assert_eq!(reply.pointer("/Err/details/bound_bytes").unwrap(), GIB);
     assert!(!commands(&test).contains("zfs set "), "{}", commands(&test));
-}
-
-/// Wraps `zfs` so a first receive waits before it makes the slot's copy while
-/// `<test>/receive-gate` exists, and the Pool listing waits after its read while
-/// `<test>/list-gate` exists, touching `<test>/list-reached`.
-fn gated_zfs(test: &TestDir, zfs: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
-    let wrapper = test.0.join("gated-zfs");
-    fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\n\
-             case \"$*\" in\n\
-             \t'receive -u -s '*) while [ -e '{root}/receive-gate' ]; do sleep 0.01; done ;;\n\
-             \t'list -Hp -o name,refquota,used,usedbydataset,referenced,mountpoint,mounted,readonly -r tank')\n\
-             \t\tif [ -e '{root}/list-gate' ]; then\n\
-             \t\t\tout=$('{zfs}' \"$@\") || exit $?\n\
-             \t\t\ttouch '{root}/list-reached'\n\
-             \t\t\twhile [ -e '{root}/list-gate' ]; do sleep 0.01; done\n\
-             \t\t\tprintf '%s\\n' \"$out\"\n\
-             \t\t\texit 0\n\
-             \t\tfi ;;\n\
-             esac\n\
-             exec '{zfs}' \"$@\"\n",
-            root = test.0.display(),
-            zfs = zfs.display(),
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
-    wrapper
-}
-
-#[tokio::test]
-async fn a_grow_a_first_receive_lands_during_raises_the_copy_it_landed() {
-    let source = Source::start(Some(GIB), "snapshot w-1-1 77\n").await;
-    let test = test_dir();
-    fs::write(test.0.join("root"), "").unwrap();
-    let (zpool, zfs) = fake_zfs(&test.0, ROOMY_POOL);
-    let mut storage = VolumeStorage::with_programs(zpool, gated_zfs(&test, &zfs));
-    storage.send_port = source.port;
-    let receives = storage.receives.clone();
-    let socket = test.0.join("plugin.sock");
-    let server = tokio::spawn(serve(UnixListener::bind(&socket).unwrap(), storage));
-    let name: VolumeName = "data".parse().unwrap();
-
-    fs::write(test.0.join("receive-gate"), "").unwrap();
-    let started = post(&socket, "/Volume.Copy.Pull", pull("w-1-1")).await;
-    assert_eq!(
-        started.pointer("/Ok/pull/target"),
-        Some(&json!("w-1-1")),
-        "{started}"
-    );
-    assert!(receives.status(&name).busy());
-
-    fs::write(test.0.join("list-gate"), "").unwrap();
-    let grow_during = tokio::spawn({
-        let socket = socket.clone();
-        async move { post(&socket, "/Volume.Size.Set", grow(2 * GIB)).await }
-    });
-    eventually("the grow's list of the Pool", || {
-        test.0.join("list-reached").exists()
-    })
-    .await;
-    fs::remove_file(test.0.join("receive-gate")).unwrap();
-    eventually("the receive's finish", || !receives.status(&name).busy()).await;
-    fs::remove_file(test.0.join("list-gate")).unwrap();
-    let reply = grow_during.await.unwrap();
-    server.abort();
-
-    assert_eq!(
-        reply,
-        json!({"Ok": {"bound_bytes": 2 * GIB}}),
-        "{}",
-        commands(&test)
-    );
-    assert_eq!(
-        property(&test, SLOT, "refquota").as_deref(),
-        Some("2147483648")
-    );
-    assert_eq!(
-        property(&test, SLOT_FS, "refquota").as_deref(),
-        Some("2147483648")
-    );
 }
 
 /// `data` holds 2 GiB beside a 1 GiB `sibling` on the fixed 4 GiB Pool, which leaves no

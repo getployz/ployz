@@ -446,24 +446,26 @@ mod tests {
     #[path = "fake_zfs.rs"]
     mod fake_zfs;
 
+    #[path = "harness.rs"]
+    mod harness;
+
     #[path = "dataset_safety_tests.rs"]
     mod dataset_safety_tests;
-
-    #[path = "inspect_race_tests.rs"]
-    mod inspect_race_tests;
 
     #[path = "slot_tests.rs"]
     mod slot_tests;
 
     #[path = "adopt_tests.rs"]
     mod adopt_tests;
+    #[path = "fence_tests.rs"]
+    mod fence_tests;
     #[path = "holders_tests.rs"]
     mod holders_tests;
     mod seed_tests;
     mod size_tests;
     mod trash_tests;
 
-    use fake_zfs::{USABLE_POOL, begun, fake_zfs, fake_zfs_seeding};
+    use fake_zfs::{USABLE_POOL, fake_zfs, fake_zfs_seeding};
 
     #[tokio::test]
     async fn docker_can_create_and_mount_a_bounded_volume() {
@@ -494,7 +496,7 @@ mod tests {
 
         let log = fs::read_to_string(test.0.join("commands")).unwrap();
         assert!(log.contains(
-            "zfs create -o canmount=off -o mountpoint=/var/lib/ployz-volumes tank/ployz"
+            "zfs create -o canmount=off -o readonly=off -o mountpoint=/var/lib/ployz-volumes tank/ployz"
         ));
         assert!(log.contains("zfs create -o refquota=1073741824 tank/ployz/data"));
         assert!(log.contains("zfs mount tank/ployz/data"));

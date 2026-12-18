@@ -12,9 +12,8 @@ use ployz_core::{RpcError, Snapshot};
 use tokio::process::Command;
 
 use super::{
-    Dataset, VolumeName, VolumeStorage,
-    marks::{Mark, Write},
-    storage::HeldMutation,
+    Dataset, VolumeStorage,
+    marks::Mark,
     transfer::{Stop, ZfsChild},
 };
 
@@ -122,46 +121,6 @@ impl VolumeStorage {
         }
         args.push(parent.to_owned());
         self.zfs(&args.iter().map(String::as_str).collect::<Vec<_>>())
-            .await?;
-        Ok(())
-    }
-
-    /// Renames the unmounted writer root `root` into `name`'s slot, in the order a crash
-    /// can be read back from: the mirror root, the slot parent (bounded like the root,
-    /// unless `datasets` already hold one), the parent's `OldCopy` role, then the rename.
-    ///
-    /// A parent that already exists may hold another pull's target and record, which
-    /// would read as the root's own once it lands there. Under admission, with no receive
-    /// running and no copy in the slot, both go before the rename.
-    pub(super) async fn park_root_in_slot(
-        &self,
-        _held: &HeldMutation,
-        pool: &MachinePool,
-        datasets: &[Dataset],
-        name: &VolumeName,
-        root: &Dataset,
-    ) -> super::Result<()> {
-        let layout = DatasetLayout::of(pool);
-        self.ensure_mirror_root(pool, datasets).await?;
-        let parent = layout.slot_parent(name);
-        if Self::slot(datasets, pool, name).is_none() {
-            self.create_slot(&parent, root.refquota).await?;
-        } else {
-            if self.receives.status(name).busy() {
-                return Err(format!("Volume {name} is still receiving into its slot").into());
-            }
-            if Self::slot_fs(datasets, pool, name).is_some() {
-                return Err(format!("Volume {name}'s slot already holds a copy").into());
-            }
-            self.marks(&parent)
-                .apply(&[
-                    Write::Inherit(Mark::Pull),
-                    Write::Inherit(Mark::PullOrigin),
-                    Write::Inherit(Mark::CopyStep),
-                ])
-                .await?;
-        }
-        self.zfs(&["rename", &root.name, &layout.slot_fs(name)])
             .await?;
         Ok(())
     }

@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use futures_util::future::join_all;
-use ployz_core::{ExecutionError, HandoffOutcome, PartwayService, ServiceName};
+use ployz_core::{
+    DeployOperation, ExecutionError, HandoffOutcome, MachineId, PartwayService, ServiceName,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::{MachineOperations, Progress, Shared};
@@ -28,10 +30,11 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
         .facts
         .handed_off
         .iter()
-        .filter(|(_, service, run)| {
+        .filter(|(machine_id, service, run)| {
             run != shared.plan.run()
                 && service.namespace == *shared.plan.namespace
                 && first.contains_key(&service.name)
+                && !moves_from(shared, machine_id, &service.name)
         })
         .collect::<Vec<_>>();
     let operation = held
@@ -88,5 +91,22 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
     Some(StopAt {
         operation,
         error: ExecutionError::StoppedPartway { services },
+    })
+}
+
+/// Whether this Deploy moves `service` off `machine_id`. A Move cut short after it stopped
+/// the old copy may have fenced its Volume there, so the copy is never started again; the
+/// Move takes it over and finishes.
+fn moves_from(shared: &Shared<'_>, machine_id: &MachineId, service: &ServiceName) -> bool {
+    shared.plan.operations.iter().any(|operation| {
+        matches!(
+            operation,
+            DeployOperation::ReplaceContainer(replacement)
+                if replacement.spec.name == *service
+                    && replacement
+                        .hand_over
+                        .as_ref()
+                        .is_some_and(|hand_over| hand_over.from == *machine_id)
+        )
     })
 }

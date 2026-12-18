@@ -24,9 +24,12 @@ pub enum MirrorAsk {
     },
     /// To the Volume's own Server: its Mirrors of the Volume.
     List,
-    /// To the source Server: fence the Volume by atomically renaming `<pool>/ployz/<name>`
-    /// into `<pool>/ployz-fenced/<name>` (`readonly=on`, `mountpoint=none`).
-    Fence,
+    /// To the Volume's own Server, once no Container runs on it: fence the Volume for the
+    /// one Server `to` a Move lands it on. It stamps `ployz:fenced-for = to` and atomically
+    /// renames `<pool>/ployz/<name>` into `<pool>/ployz-fenced/<name>` (`readonly=on`,
+    /// `mountpoint=none`). A resend for `to` answers the fence made; a fence for any other
+    /// Server is refused.
+    Fence { to: crate::MachineId },
     /// To the destination Server: verify `signed` (`admit_spec` + `new_birth.continues(&slot_origin)`),
     /// stamp `ployz:origin = origin`, and atomically rename `<pool>/ployz-mirror/<name>/fs`
     /// into `<pool>/ployz/<into>`.

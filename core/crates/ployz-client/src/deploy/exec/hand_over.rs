@@ -1,6 +1,8 @@
-//! D3 volume move: one atomic ZFS rename on source A (`ployz/<old>` -> `ployz-fenced/<old>`)
-//! and one atomic ZFS rename on target B (`ployz-mirror/<old>/fs` -> `ployz/<new>`) is the sole
-//! writer fence. No Baton, no plugin peer handoff, no SetVolumeCopy state machine.
+//! A Volume's Move from A to B. A's old copy stops, then A fences its Volume for B alone
+//! (`ployz:fenced-for = B` and one `zfs rename ployz/<old> ployz-fenced/<old>`), then B pulls
+//! the final point from the fenced copy and lands it (`zfs rename ployz-mirror/<old>/fs
+//! ployz/<new>`). A fence names one destination, so a second Move to another Server is
+//! refused before it pulls or lands anything.
 
 use std::time::{Duration, Instant};
 
@@ -9,7 +11,7 @@ use ployz_core::mirror::{VolumeMirror, VolumeMirrors};
 use ployz_core::{
     ContainerObservation, DeployWarning, EnsureContainerRequest, ExecutionError, HandOver,
     MachineAction, MachineId, MirrorAsk, MirrorVolumeRequest, QualifiedService,
-    ReplacementOperation, RpcError, ServiceName, SlotId, SnapshotGuid, VolumeOrigin,
+    ReplacementOperation, RpcError, ServiceName, SlotId, SnapshotGuid, SwitchError, VolumeOrigin,
 };
 use ployz_decide::move_budget::{Catch, catch};
 use tokio_util::sync::CancellationToken;
@@ -23,9 +25,20 @@ use crate::deploy::progress::Progress;
 const POLL: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct CaughtUp {
-    pub(super) slot: SlotId,
-    pub(super) estimated: Duration,
+pub(super) enum CaughtUp {
+    /// B's Mirror in `slot` is near enough that the final pull fits the downtime budget.
+    Mirror { slot: SlotId, estimated: Duration },
+    /// An earlier run of this Move already landed the Volume on B, so only its start is left.
+    Landed,
+}
+
+impl CaughtUp {
+    fn estimated(self) -> Duration {
+        match self {
+            Self::Mirror { estimated, .. } => estimated,
+            Self::Landed => Duration::ZERO,
+        }
+    }
 }
 
 fn failed(service: &ServiceName, failure: String) -> ExecutionError {
@@ -74,6 +87,10 @@ pub(super) async fn catch_up<C: MachineOperations>(
         | VolumeMirrors::Landed => Vec::new(),
     };
     let Some(mirror) = mirrors.into_iter().find(|mirror| mirror.to == to) else {
+        if landed(client, hand_over, to).await {
+            step.done();
+            return Ok(CaughtUp::Landed);
+        }
         return Err(failed(
             service,
             format!(
@@ -114,7 +131,7 @@ pub(super) async fn catch_up<C: MachineOperations>(
             Catch::Pull => {}
             Catch::Go { estimated } => {
                 step.done();
-                return Ok(CaughtUp {
+                return Ok(CaughtUp::Mirror {
                     slot: mirror.slot,
                     estimated,
                 });
@@ -131,6 +148,24 @@ pub(super) async fn catch_up<C: MachineOperations>(
             }
         }
     }
+}
+
+/// Whether `to` already writes the Move's new Volume, as a landing an earlier run of this
+/// Move cut short before the start leaves it. Its origin is checked when it starts.
+async fn landed<C: MachineOperations>(client: &C, hand_over: &HandOver, to: MachineId) -> bool {
+    matches!(
+        client
+            .mirror_volume(
+                &to,
+                MirrorVolumeRequest {
+                    name: hand_over.new_volume.clone(),
+                    ask: MirrorAsk::List,
+                    approval: None,
+                },
+            )
+            .await,
+        Ok(VolumeMirrors::Mirrors { usage: Some(_), .. })
+    )
 }
 
 enum Pulled {
@@ -250,10 +285,11 @@ pub(super) async fn replace<C: MachineOperations>(
     let Some(old) = old else {
         return Err(refuse(format!("{service} has no copy left to move from")));
     };
-    let slot = caught_up.slot;
 
-    // Step 1 (pre-stop catch-up pull).
-    if let Err(error) = pull(client, hand_over, (to, slot), cancellation).await {
+    // A pull while the old copy still serves, so the final pull after the stop is short.
+    if let CaughtUp::Mirror { slot, .. } = caught_up
+        && let Err(error) = pull(client, hand_over, (to, slot), cancellation).await
+    {
         return Err(
             Unstarted::before_any_container(error.into_execution(&service, &to_name)).into(),
         );
@@ -262,7 +298,6 @@ pub(super) async fn replace<C: MachineOperations>(
     let moving = progress.step(StepName::Moving, Some(&service));
     let down = Instant::now();
 
-    // Step 2: Stop old container on source A.
     let stopped = stop_old_copy(
         client,
         (index, progress),
@@ -275,13 +310,10 @@ pub(super) async fn replace<C: MachineOperations>(
     let stopped_in = down.elapsed();
     let held_old = Some((old.resolved_spec.clone(), stopped));
 
-    // Step 3: Final pull of quiesced snapshot `point` into B's mirror.
-    // Step 4: Fence A with ONE ZFS op (`zfs rename <pool>/ployz/<old> <pool>/ployz-fenced/<old>`).
-    // Step 5: Land B with ONE ZFS op (`zfs rename <pool>/ployz-mirror/<old>/fs <pool>/ployz/<new>`).
     let carried = carry(
         client,
         (operation, hand_over),
-        (new_origin, slot),
+        (new_origin, caught_up),
         (&run, shared),
         cancellation,
     )
@@ -295,7 +327,6 @@ pub(super) async fn replace<C: MachineOperations>(
     };
     match carried {
         Ok(()) => {
-            // Step 6: Start signed container on B.
             let starting = progress.step(StepName::Starting, Some(&service));
             match start(&attempt, run, FailedStart::Leave).await {
                 Ok(new_copy) => {
@@ -305,7 +336,7 @@ pub(super) async fn replace<C: MachineOperations>(
                         stop_ms = stopped_in.as_millis(),
                         carry_ms = carried_in.saturating_sub(stopped_in).as_millis(),
                         start_ms = down.saturating_sub(carried_in).as_millis(),
-                        estimated_ms = caught_up.estimated.as_millis(),
+                        estimated_ms = caught_up.estimated().as_millis(),
                         "moved"
                     );
                     starting.done();
@@ -322,7 +353,7 @@ pub(super) async fn replace<C: MachineOperations>(
                         service: service.clone(),
                         to: to_name.clone(),
                         down_ms: u64::try_from(down.as_millis()).unwrap_or(u64::MAX),
-                        estimated_ms: u64::try_from(caught_up.estimated.as_millis())
+                        estimated_ms: u64::try_from(caught_up.estimated().as_millis())
                             .unwrap_or(u64::MAX),
                         mirror_on,
                     });
@@ -331,20 +362,18 @@ pub(super) async fn replace<C: MachineOperations>(
                         held_old: held_old.map(Box::new),
                     })
                 }
-                Err(unstarted) => {
-                    // A is already fenced into `<pool>/ployz-fenced/` and B's dataset is
-                    // landed; do not restart A automatically.
-                    Err(compensate(
-                        client,
-                        row,
-                        operation,
-                        None,
-                        shared,
-                        cancellation,
-                        unstarted,
-                    )
-                    .await)
-                }
+                // A's copy is fenced for B and B holds the data, so A never starts again; a
+                // retried Deploy starts B.
+                Err(unstarted) => Err(compensate(
+                    client,
+                    row,
+                    operation,
+                    None,
+                    shared,
+                    cancellation,
+                    unstarted,
+                )
+                .await),
             }
         }
         Err(Carry::BeforeFence(error)) => Err(compensate(
@@ -371,16 +400,21 @@ pub(super) async fn replace<C: MachineOperations>(
 }
 
 enum Carry {
-    /// Failed before A's ZFS rename ran, so A's volume is still in `<pool>/ployz/`.
+    /// A refused the fence because a Container still runs there, so A's Volume is still its
+    /// writer root and A's old copy starts again.
     BeforeFence(ExecutionError),
-    /// A's ZFS rename ran or its outcome is unknown; A must not be restarted automatically.
+    /// A's fence ran, was refused for another reason, or its outcome is unknown, so A's old
+    /// copy never starts again automatically; a retried Deploy finishes the Move.
     AfterFence(ExecutionError),
 }
 
+/// Fence A for B, pull the final point from A's fenced copy, land it on B, then ready B's
+/// Volumes. Every step answers a resend the same, so a retried Deploy goes on from where
+/// an earlier one stopped.
 async fn carry<C: MachineOperations>(
     client: &C,
     (operation, hand_over): (&ReplacementOperation, &HandOver),
-    (new_origin, slot): (VolumeOrigin, SlotId),
+    (new_origin, caught_up): (VolumeOrigin, CaughtUp),
     (run, shared): (&SlotRun<'_>, &Shared<'_>),
     cancellation: &CancellationToken,
 ) -> Result<(), Carry> {
@@ -389,64 +423,63 @@ async fn carry<C: MachineOperations>(
     let to_name = name_of(shared, to);
     let from_name = name_of(shared, hand_over.from);
 
-    // Step 3: Final pull of quiesced snapshot `point` into B's mirror.
-    let point = match pull(client, hand_over, (to, slot), cancellation).await {
-        Ok((_, Some(point))) => point,
-        Ok((_, None)) => {
-            return Err(Carry::BeforeFence(failed(
-                service,
-                format!("{to_name} holds no point of {service}'s data to move"),
-            )));
-        }
-        Err(error) => {
-            return Err(Carry::BeforeFence(error.into_execution(service, &to_name)));
-        }
-    };
-
-    // Step 4: Fence A with ONE ZFS op (`zfs rename <pool>/ployz/<old> <pool>/ployz-fenced/<old>`).
     if let Err(error) = client
         .mirror_volume(
             &hand_over.from,
             MirrorVolumeRequest {
                 name: hand_over.old_volume.clone(),
-                ask: MirrorAsk::Fence,
+                ask: MirrorAsk::Fence { to },
                 approval: None,
             },
         )
         .await
     {
+        let busy = matches!(error.evidence::<SwitchError>(), Some(SwitchError::Busy));
         let failure = failed(
             service,
             format!(
-                "{from_name} did not confirm fencing {service}'s volume: {}",
+                "{from_name} didn't fence {service}'s volume for {to_name}: {}",
                 ployz_core::error_chain::row(&error)
             ),
         );
-        return if error.target_unanswered() || error.timed_out() {
-            Err(Carry::AfterFence(failure))
+        return Err(if busy {
+            Carry::BeforeFence(failure)
         } else {
-            Err(Carry::BeforeFence(failure))
-        };
+            Carry::AfterFence(failure)
+        });
     }
 
-    // Step 5: Land B with ONE ZFS op (`zfs rename <pool>/ployz-mirror/<old>/fs <pool>/ployz/<new>`).
-    let land = MirrorVolumeRequest {
-        name: hand_over.old_volume.clone(),
-        ask: MirrorAsk::Land {
-            slot,
-            into: hand_over.new_volume.clone(),
-            origin: new_origin,
-            point,
-            signed: Box::new(EnsureContainerRequest {
-                want: super::start::new_want(run),
-                rule: None,
-                versions: Vec::new(),
-            }),
-        },
-        approval: None,
-    };
-    if let Err(error) = client.mirror_volume(&to, land).await {
-        return Err(Carry::AfterFence(call(error)));
+    if let CaughtUp::Mirror { slot, .. } = caught_up {
+        let point = match pull(client, hand_over, (to, slot), cancellation).await {
+            Ok((_, Some(point))) => point,
+            Ok((_, None)) => {
+                return Err(Carry::AfterFence(failed(
+                    service,
+                    format!("{to_name} holds no point of {service}'s data to move"),
+                )));
+            }
+            Err(error) => {
+                return Err(Carry::AfterFence(error.into_execution(service, &to_name)));
+            }
+        };
+        let land = MirrorVolumeRequest {
+            name: hand_over.old_volume.clone(),
+            ask: MirrorAsk::Land {
+                slot,
+                into: hand_over.new_volume.clone(),
+                origin: new_origin,
+                point,
+                signed: Box::new(EnsureContainerRequest {
+                    want: super::start::new_want(run),
+                    rule: None,
+                    versions: Vec::new(),
+                }),
+            },
+            approval: None,
+        };
+        if let Err(error) = client.mirror_volume(&to, land).await {
+            return Err(Carry::AfterFence(call(error)));
+        }
     }
     if let Some(prepare) = &hand_over.prepare
         && let Err(error) = client

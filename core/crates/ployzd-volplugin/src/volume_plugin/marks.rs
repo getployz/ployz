@@ -38,6 +38,9 @@ pub(super) enum Mark {
     TrashRestoring,
     TrashPin,
     TrashRestored,
+    /// On a root about to be fenced, and so on its fenced copy: the one Server a Move
+    /// fenced it for. A fence for any other Server is refused.
+    FencedFor,
     /// Mirror metadata marks.
     MirrorRequest,
     MirrorHome,
@@ -64,6 +67,7 @@ impl Mark {
             Self::TrashRestoring => "ployz:trash-restoring",
             Self::TrashPin => "ployz:trash-pin",
             Self::TrashRestored => "ployz:trash-restored",
+            Self::FencedFor => "ployz:fenced-for",
             Self::MirrorRequest => "ployz:mirror-request",
             Self::MirrorHome => "ployz:mirror-home",
             Self::MirrorLag => "ployz:mirror-lag",

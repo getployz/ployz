@@ -166,11 +166,6 @@ impl<'a> ReusedImage<'a> {
 }
 
 impl PreviewImage {
-    /// The image's ID, which its checks read and its Container runs.
-    pub(crate) fn id(&self) -> &str {
-        &self.id
-    }
-
     pub(crate) fn tmpfs_mounts(
         &self,
         namespace: &Namespace,
@@ -500,7 +495,7 @@ impl Lifecycle {
             .await
             .map_err(E::from)?
         {
-            return self.adopt(existing, image).await.map_err(E::from);
+            return Ok(existing);
         }
         tracing::info!(
             namespace = namespace.as_str(),
@@ -555,9 +550,7 @@ impl Lifecycle {
         if !creating.admitted.signed() {
             return Err(Error::Unsigned);
         }
-        if let ImagePull::Placed(id) = creating.image {
-            body.image = Some(id.to_owned());
-        } else if let ImagePull::Policy(credential) = creating.image
+        if let ImagePull::Policy(credential) = creating.image
             && let Err(error) = crate::docker_image::prepare(
                 &self.docker.client,
                 &self.docker.flights,
@@ -599,7 +592,7 @@ impl Lifecycle {
             )
             .await?
         {
-            return self.adopt(existing, creating.image).await;
+            return Ok(existing);
         }
         // A key that admitted the spec may have been removed, or a newer generation of
         // its rule may have arrived, while the image pulled.
@@ -665,50 +658,6 @@ impl Lifecycle {
                 .and_then(|config| config.volumes)
                 .unwrap_or_default(),
         }))
-    }
-
-    /// Place `spec`'s image as its create would, then inspect it once, for a Writer's start
-    /// in `namespace` checked before anything is promoted. An image a registry rule's
-    /// admission already pulled by digest, `pin`, is inspected with no second pull. Any
-    /// other pull its policy asks for presents `login`, which opens only if that pull runs.
-    /// `None` outside a preview.
-    ///
-    /// # Errors
-    /// As [`Self::preview_image`], and the login's or the pull's failure.
-    pub(crate) async fn prepare_preview_image(
-        &self,
-        namespace: &Namespace,
-        spec: &ResolvedServiceSpec,
-        (pin, login): (
-            Option<&ployz_core::ImageDigest>,
-            Option<&ployz_core::SealedLogin>,
-        ),
-    ) -> Result<Option<PreviewImage>, Error> {
-        if ployz_core::PreviewNamespace::of(namespace).is_none() {
-            return Ok(None);
-        }
-        if let Some(pin) = pin {
-            return self.preview_image(namespace, pin.as_str()).await;
-        }
-        let credential = match login {
-            Some(login) => crate::docker_image::Credential::Sealed {
-                login,
-                sealing: self.observation.sealing(),
-            },
-            None => crate::docker_image::Credential::Auth(None),
-        };
-        if let Err(error) = crate::docker_image::prepare(
-            &self.docker.client,
-            &self.docker.flights,
-            &spec.container.image,
-            spec.container.pull_policy,
-            credential,
-        )
-        .await
-        {
-            return Err(self.images.pull_failure(error).await);
-        }
-        self.preview_image(namespace, &spec.container.image).await
     }
 
     /// The create body for Docker: the network it joins, the sysctls only the Ingress
@@ -882,30 +831,6 @@ impl Lifecycle {
         Ok(self.docker.inspect(container_id).await?.image)
     }
 
-    /// The Container an earlier create under `key` left behind, so a resend adopts it
-    /// instead of making a second one.
-    pub(crate) async fn find_creation(
-        &self,
-        machine: &Machine,
-        namespace: &Namespace,
-        kind: ContainerKind,
-        spec: &ResolvedServiceSpec,
-        key: &str,
-    ) -> Result<Option<ContainerCreated>, Error> {
-        // Wait for an in-flight create to persist its spec, as a create does before comparing.
-        let _slot = self
-            .specs
-            .claim_slot(&CreationSlot::new(namespace, kind, key))
-            .await;
-        self.matching_creation(
-            machine,
-            (namespace, kind, spec),
-            key,
-            (ployz_core::Admission::Free, ReusedImage::Any),
-        )
-        .await
-    }
-
     /// The Container an earlier create under `key` made. Every caller holds the slot's
     /// claim, so no other create of it is between Docker's create and its spec's write.
     /// A create `wanted` signed refuses a copy this Machine didn't admit signed rather
@@ -946,24 +871,6 @@ impl Lifecycle {
             container_id: existing.container_id,
             display_name: existing.into_parts().display_name,
         }))
-    }
-
-    /// `existing`, the Container an earlier create under the key made, for a create that
-    /// asks for `image`. A create by a placed ID adopts only a Container Docker made from
-    /// that ID: [`same_creation`] reads the spec, whose tag can name another image since.
-    async fn adopt(
-        &self,
-        existing: ContainerCreated,
-        image: ImagePull<'_>,
-    ) -> Result<ContainerCreated, Error> {
-        let ImagePull::Placed(id) = image else {
-            return Ok(existing);
-        };
-        if self.image_of(&existing.container_id).await?.as_deref() == Some(id) {
-            Ok(existing)
-        } else {
-            Err(Error::SlotNameOccupied(existing.display_name))
-        }
     }
 
     /// Removes a Container a daemon killed between Docker's create and the spec's write
@@ -1736,7 +1643,6 @@ mod tests {
             FakeDocker, container_request, fake_runtime_with, machine, spec_with_sources,
         },
     };
-    use ployz_core::PullPolicy;
 
     #[tokio::test]
     async fn a_second_forgotten_origin_does_not_authorize_recreating_the_first_after_restart() {
@@ -1777,38 +1683,6 @@ mod tests {
             "NetworkSettings": { "Networks": networks },
         }))
         .unwrap()
-    }
-
-    // Catches a preview Writer's start pulling again the image its registry rule's
-    // admission already pulled by digest.
-    #[tokio::test]
-    async fn a_preview_start_inspects_the_image_its_admission_pulled_and_pulls_nothing() {
-        let (runtime, fake) = fake_runtime_with(FakeDocker {
-            pulls_left: std::sync::Arc::new(std::sync::Mutex::new(Some(0))),
-            ..Default::default()
-        })
-        .await;
-        let digest = format!("sha256:{}", "d".repeat(64));
-        let pin = ployz_core::ImageDigest::parse(digest.clone()).unwrap();
-        let mut spec = spec_with_sources(Vec::new());
-        spec.container.image = format!("ghcr.io/acme/web@{digest}");
-        spec.container.pull_policy = ployz_core::PullPolicy::Always;
-        let namespace = Namespace::parse("pv-0123456789abcdef-00000000-00c0ffee").unwrap();
-
-        let prepared = runtime
-            .lifecycle()
-            .prepare_preview_image(&namespace, &spec, (Some(&pin), None))
-            .await;
-
-        assert!(prepared.as_ref().is_ok_and(Option::is_some), "{prepared:?}");
-        let pulls = fake
-            .requests
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(_, path)| path.contains("/images/create"))
-            .count();
-        assert_eq!(pulls, 0);
     }
 
     #[test]
@@ -1891,54 +1765,6 @@ mod tests {
     /// A resend under a creation's key that asks for the image by another placed ID gets
     /// no Container: the spec's tag matches, but the Container runs what Docker made it
     /// from. The same ID, under another pull policy, adopts it.
-    #[tokio::test]
-    async fn a_create_by_placed_id_adopts_only_a_container_made_from_that_id() {
-        let namespace = Namespace::parse("app").unwrap();
-        let containers = std::sync::Arc::default();
-        let (runtime, _fake) = fake_runtime_with(FakeDocker {
-            named_containers: Some(std::sync::Arc::clone(&containers)),
-            ..FakeDocker::default()
-        })
-        .await;
-        let mut spec = spec_with_sources(Vec::new());
-        let (made, other) = (
-            format!("sha256:{}", "a".repeat(64)),
-            format!("sha256:{}", "b".repeat(64)),
-        );
-        let machine = machine();
-        let create = |spec: ResolvedServiceSpec, id: String| {
-            let (lifecycle, machine, namespace) =
-                (runtime.lifecycle(), machine.clone(), namespace.clone());
-            async move {
-                lifecycle
-                    .create_with_admission::<_, _, Error>(
-                        &machine,
-                        ContainerRequest {
-                            image: ImagePull::Placed(&id),
-                            ..container_request(
-                                ContainerKind::ServiceContainer,
-                                &namespace,
-                                &spec,
-                                std::future::ready(None),
-                            )
-                        },
-                    )
-                    .await
-            }
-        };
-        spec.container.pull_policy = PullPolicy::Never;
-        let first = create(spec.clone(), made.clone()).await.unwrap();
-
-        spec.container.pull_policy = PullPolicy::Missing;
-        let refused = create(spec.clone(), other).await;
-        assert!(
-            matches!(refused, Err(Error::SlotNameOccupied(_))),
-            "{refused:?}"
-        );
-        let adopted = create(spec, made).await.unwrap();
-        assert_eq!(adopted.container_id, first.container_id);
-    }
-
     async fn stamped_labels(
         kind: ContainerKind,
         creation_key: &str,

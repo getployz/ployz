@@ -18,7 +18,7 @@ use ployz_decide::volume_delete::Designated;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Error, LocalDocker, MachineSpecStore, Status, classify, some_map};
+use super::{Error, LocalDocker, Status, classify, some_map};
 use crate::VolumePluginStatus;
 
 const VOLUME_INSPECTION_CONCURRENCY: usize = 8;
@@ -54,15 +54,13 @@ impl CreateVolumeReport {
 #[derive(Clone)]
 pub struct Volumes {
     docker: LocalDocker,
-    specs: MachineSpecStore,
     plugin: crate::storage::Plugin,
 }
 
 impl Volumes {
-    pub(super) fn new(docker: LocalDocker, specs: MachineSpecStore) -> Self {
+    pub(super) fn new(docker: LocalDocker) -> Self {
         Self {
             docker,
-            specs,
             plugin: crate::storage::Plugin::default(),
         }
     }
@@ -599,23 +597,6 @@ impl Volumes {
         super::holder::refuse_beside(&self.docker.client, None, name).await
     }
 
-    /// [`Self::refuse_beside`], but `me`, when given, doesn't count.
-    ///
-    /// # Errors
-    /// [`Error::VolumeHeld`] naming the running holder, or the error of a read that failed.
-    pub(crate) async fn refuse_beside_except(
-        &self,
-        name: &DockerVolumeName,
-        me: Option<&ContainerId>,
-    ) -> Result<(), Error> {
-        super::holder::refuse_beside(
-            &self.docker.client,
-            me.map(ContainerId::as_str),
-            name.as_str(),
-        )
-        .await
-    }
-
     /// The Docker name of a Container, other than `me` when given, that runs on the
     /// Docker Volume `name`, whatever made it, or `None`.
     pub(crate) async fn running_beside(
@@ -627,23 +608,6 @@ impl Volumes {
             &self.docker.client,
             me.map(ContainerId::as_str),
             name.as_str(),
-        )
-        .await
-    }
-
-    /// Whether a Service Container of `service` other than `me` runs on the Docker
-    /// Volume `name`. See [`super::holder::service_beside`].
-    pub(crate) async fn service_beside(
-        &self,
-        name: &DockerVolumeName,
-        me: Option<&ContainerId>,
-        service: Option<&QualifiedService>,
-    ) -> Result<bool, Error> {
-        super::holder::service_beside(
-            &self.docker.client,
-            me.map(ContainerId::as_str),
-            name.as_str(),
-            service,
         )
         .await
     }

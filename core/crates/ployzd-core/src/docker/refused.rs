@@ -60,16 +60,6 @@ impl Lifecycle {
         failed
     }
 
-    /// Whether its Volume's storage refused `container_id`'s last start, whatever its restart
-    /// policy.
-    pub(crate) async fn storage_refused(
-        &self,
-        container_id: &ContainerId,
-    ) -> Result<bool, super::Error> {
-        let inspected = self.observation.ensure_managed(container_id).await?;
-        Ok(storage_refused(&inspected))
-    }
-
     pub(crate) async fn managed_at_rest(&self) -> Result<Vec<ContainerId>, super::Error> {
         Ok(self
             .docker

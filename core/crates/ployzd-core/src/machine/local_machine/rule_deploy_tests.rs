@@ -788,19 +788,6 @@ async fn a_new_builds_token_is_charged_to_the_same_budget_as_the_rule() {
         .unwrap();
 }
 
-/// `web` from the rule's image, mounting the Provisioned Volume `data` born in `app`.
-fn mounting_data() -> Value {
-    json!({
-        "name": "web",
-        "mode": {"mode": "replicated", "replicas": 1},
-        "container": {"image": format!("ployz-build/web@sha256:{IMAGE}"), "pull_policy": "missing"},
-        "volumes": [{"reference": "data", "source": {"kind": "provisioned", "name": "data",
-            "maximum_bytes": 1_073_741_824_u64, "birth": {"namespace": "app", "name": "data",
-            "made_at": 1_762_178_640_000_u64, "nonce": "00112233445566778899aabbccddeeff"}}}],
-        "mounts": [{"volume": "data", "target": "/data"}],
-    })
-}
-
 /// A rule deploy through this Server's own socket is admitted under the rule, as from
 /// anywhere else, so its copy keeps its name and the next deploy under the rule finds it
 /// signed instead of replacing it again.

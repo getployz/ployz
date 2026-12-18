@@ -10,8 +10,8 @@ use std::{
 };
 
 use super::super::transfer::{Receives, Status};
-use super::copy_tests::{BORN, eventually, held_child, mutation, poll, receive_ready, target};
-use super::inspect_tests::{set_property, start};
+use super::harness::{BORN, eventually, held_child, mutation, poll, receive_ready, target};
+use super::harness::{set_property, start};
 use super::*;
 
 const POINT: &str = "tank/ployz/data@w-1-1\t77\t1700000000";
@@ -127,76 +127,6 @@ async fn a_seed_landed_over_a_pulled_mirror_leaves_its_root_unmarked() {
     let landed = settled(&socket).await;
     assert_eq!(landed.pointer("/Ok/copy/kind").unwrap(), "root", "{landed}");
     assert_eq!(property(&test, "tank/ployz/seed", "ployz:pulled"), None);
-}
-
-#[tokio::test]
-async fn destroy_drops_a_landed_seed_docker_never_adopted() {
-    let test = test_dir();
-    let (socket, _server) = start(&test, USABLE_POOL, &["root", "volume"]);
-    set_property(&test, "tank/ployz/data", "snapshots", POINT);
-    let landed = settled(&socket).await;
-    assert_eq!(
-        landed.pointer("/Ok/copy/seed"),
-        Some(&json!(true)),
-        "{landed}"
-    );
-    let log = commands(&test);
-
-    let reply = post(&socket, "/Volume.Copy.Destroy", json!({"name": "seed"})).await;
-
-    assert_eq!(reply, json!({"Ok": null}));
-    assert!(
-        !test.0.join("seed-volume").exists(),
-        "the seed root is gone"
-    );
-    assert!(test.0.join("volume").exists(), "the source stays");
-    assert!(
-        !effects_since(&test, &log)
-            .iter()
-            .any(|effect| effect.contains("destroy"))
-    );
-    let entry = trashed_one(&test, "root");
-    assert_eq!(
-        property(&test, &entry, "ployz:trash-name").as_deref(),
-        Some("seed")
-    );
-    assert_eq!(
-        post(&socket, "/Volume.Copy.Destroy", json!({"name": "seed"})).await,
-        reply,
-        "a resend finds nothing left"
-    );
-}
-
-#[tokio::test]
-async fn destroy_drops_a_seed_and_the_slot_parent_a_crashed_landing_left() {
-    let test = test_dir();
-    let (socket, _server) = start(&test, USABLE_POOL, &["root", "volume"]);
-    set_property(&test, "tank/ployz/data", "snapshots", POINT);
-    settled(&socket).await;
-    std::fs::write(test.0.join("seed-slot"), "").unwrap();
-    let log = commands(&test);
-
-    let reply = post(&socket, "/Volume.Copy.Destroy", json!({"name": "seed"})).await;
-
-    assert_eq!(reply, json!({"Ok": null}));
-    assert!(
-        !test.0.join("seed-volume").exists(),
-        "the seed root is gone"
-    );
-    assert!(
-        !test.0.join("seed-slot").exists(),
-        "the slot parent is gone"
-    );
-    assert!(test.0.join("volume").exists(), "the source stays");
-    trashed_one(&test, "root");
-    assert_eq!(
-        effects_since(&test, &log)
-            .iter()
-            .filter(|effect| effect.contains("destroy"))
-            .collect::<Vec<_>>(),
-        ["zfs destroy tank/ployz-mirror/seed"],
-        "the empty slot parent goes outright"
-    );
 }
 
 fn effects_since(test: &TestDir, log: &str) -> Vec<String> {
@@ -927,106 +857,6 @@ async fn a_seed_replaces_a_slot_a_mirror_pull_marked_or_that_holds_no_point() {
     }
 }
 
-/// Docker adopts a landed seed, a departure parks its root as an old copy, and a Writer
-/// promotes that copy back. The result is a writer root, not a seed Docker never adopted.
-async fn promoted_back_seed(test: &TestDir, socket: &Path) -> Value {
-    set_property(test, "tank/ployz/data", "snapshots", POINT);
-    settled(socket).await;
-    let created = post(
-        socket,
-        "/VolumeDriver.Create",
-        json!({"Name": "seed", "Opts": {"size": "1g"}}),
-    )
-    .await;
-    assert_eq!(created, json!({"Err": ""}));
-    assert_eq!(
-        property(test, "tank/ployz/seed", "ployz:promote"),
-        None,
-        "Docker adopted the root"
-    );
-    let demoted = post(socket, "/Storage.Demote", json!(null)).await;
-    assert_eq!(
-        demoted,
-        json!({"Ok": {"demoted": ["data", "seed"], "stuck": [], "failed": []}})
-    );
-    let parked = post(socket, "/Volume.Copy.Inspect", json!({"name": "seed"})).await;
-    let guid = parked
-        .pointer("/Ok/newest/guid")
-        .cloned()
-        .unwrap_or_else(|| panic!("{parked}"));
-    json!({"name": "seed", "at": guid, "epoch": 1})
-}
-
-#[tokio::test]
-async fn a_seeded_volume_promoted_back_after_a_departure_is_a_writer() {
-    let test = test_dir();
-    let (socket, _server) = start(&test, USABLE_POOL, &["root", "volume"]);
-    let writer = promoted_back_seed(&test, &socket).await;
-
-    let reply = post(&socket, "/Volume.Copy.Writer", writer).await;
-
-    assert_eq!(reply.pointer("/Ok/kind"), Some(&json!("root")), "{reply}");
-    assert_eq!(reply.pointer("/Ok/seed"), Some(&json!(false)), "{reply}");
-    assert_eq!(property(&test, "tank/ployz/seed", "ployz:seed"), None);
-    let destroyed = post(&socket, "/Volume.Copy.Destroy", json!({"name": "seed"})).await;
-    assert_eq!(
-        destroyed.pointer("/Err/details/reason"),
-        Some(&json!("no_transition")),
-        "{destroyed}"
-    );
-    assert!(test.0.join("seed-volume").exists(), "the writer root stays");
-}
-
-#[tokio::test]
-async fn a_seed_resent_to_a_volume_promoted_back_after_a_departure_is_refused() {
-    let test = test_dir();
-    let (socket, _server) = start(&test, USABLE_POOL, &["root", "volume"]);
-    let writer = promoted_back_seed(&test, &socket).await;
-    let promoted = post(&socket, "/Volume.Copy.Writer", writer).await;
-    assert_eq!(
-        promoted.pointer("/Ok/kind"),
-        Some(&json!("root")),
-        "{promoted}"
-    );
-    let log = commands(&test);
-
-    let resent = post(&socket, "/Volume.Seed", seed(77)).await;
-
-    assert_eq!(
-        resent.pointer("/Err/details/reason"),
-        Some(&json!("precondition")),
-        "{resent}"
-    );
-    assert_eq!(
-        resent.pointer("/Err/message"),
-        Some(&json!("Volume seed already exists on this Machine")),
-        "{resent}"
-    );
-    assert_eq!(effects_since(&test, &log), Vec::<String>::new());
-}
-
-#[tokio::test]
-async fn a_writer_whose_seed_mark_clear_failed_promotes_a_writer_on_resend() {
-    let test = test_dir();
-    let (socket, _server) = start(&test, USABLE_POOL, &["root", "volume"]);
-    let writer = promoted_back_seed(&test, &socket).await;
-    fs::write(
-        test.0.join("props/fail-command"),
-        "inherit ployz:seed tank/ployz-mirror/seed/fs",
-    )
-    .unwrap();
-
-    let failed = post(&socket, "/Volume.Copy.Writer", writer.clone()).await;
-    assert!(failed.get("Err").is_some(), "{failed}");
-    let parked = post(&socket, "/Volume.Copy.Inspect", json!({"name": "seed"})).await;
-    assert_eq!(parked.pointer("/Ok/kind"), Some(&json!("slot")), "{parked}");
-
-    let resent = post(&socket, "/Volume.Copy.Writer", writer).await;
-    assert_eq!(resent.pointer("/Ok/kind"), Some(&json!("root")), "{resent}");
-    assert_eq!(resent.pointer("/Ok/seed"), Some(&json!(false)), "{resent}");
-    assert_eq!(property(&test, "tank/ployz/seed", "ployz:seed"), None);
-}
-
 /// `land` marks the slot's `fs` and then renames it. A stop between leaves a whole copy
 /// that carries both marks, and the resend lands it.
 #[tokio::test]
@@ -1203,7 +1033,7 @@ async fn a_seed_answers_once_a_failed_copy_whose_receive_already_ended() {
     receive_ready(&test).await;
     fs::remove_file(test.0.join("props").join("stall-read")).unwrap();
     let ended = poll(async || {
-        let copy = post(&socket, "/Volume.Copy.Inspect", json!({"name": "seed"})).await;
+        let copy = post(&socket, "/Volume.Inspect", json!({"name": "seed"})).await;
         (copy.pointer("/Ok/pull_state/kind") == Some(&json!("failed"))).then_some(copy)
     })
     .await;
@@ -1477,61 +1307,6 @@ async fn a_closed_window_finishes_a_copy_underway_and_starts_none() {
     assert_copy_landed(&underway);
 }
 
-/// However the new Volume is deleted, a resend of the same Copy inside its window to a
-/// restarted plugin is refused, makes nothing, and the Volume stays gone.
-#[tokio::test]
-async fn a_copy_never_makes_its_deleted_volume_again() {
-    for delete in [
-        "forget the landed root",
-        "docker rm",
-        "docker rm stopped before its tombstone",
-        "forget the slot",
-    ] {
-        let test = if delete == "forget the slot" {
-            killed_copy()
-        } else {
-            fixture(&[])
-        };
-        let (socket, server) = plugin(&test, None);
-        if delete != "forget the slot" {
-            copy_settled(&socket, &copy(open(OPEN))).await;
-        }
-        let deleted = if delete.starts_with("docker rm") {
-            let created = post(
-                &socket,
-                "/VolumeDriver.Create",
-                json!({"Name": "seed", "Opts": {"size": "1g"}}),
-            )
-            .await;
-            assert_eq!(created, json!({"Err": ""}), "{delete}");
-            post(&socket, "/VolumeDriver.Remove", json!({"Name": "seed"})).await
-        } else {
-            post(&socket, "/Volume.Copy.Destroy", json!({"name": "seed"})).await
-        };
-        assert!(
-            deleted.get("Err").is_none_or(|error| error == ""),
-            "{delete}: {deleted}"
-        );
-        if delete == "docker rm stopped before its tombstone" {
-            // The move's rename committed and the plugin stopped before it wrote the
-            // tombstone: the step's Volume waits in the Trash, carrying the step.
-            fs::remove_dir_all(test.0.join("admission-data/seed-copies")).unwrap();
-            assert_eq!(trashed(&test).len(), 1);
-        }
-        stop(server).await;
-        let (socket, _server) = plugin(&test, None);
-        let log = commands(&test);
-
-        let reply = post(&socket, "/Volume.SeedCopy", copy(open(OPEN))).await;
-
-        refused(&reply, "precondition");
-        assert_eq!(effects_since(&test, &log), Vec::<String>::new(), "{delete}");
-        for gone in ["seed-volume", "seed-slot", "seed-fs"] {
-            assert!(!test.0.join(gone).exists(), "{delete}: {gone}");
-        }
-    }
-}
-
 #[tokio::test]
 async fn a_copy_refused_before_any_effect_begins_on_resend() {
     let test = fixture(&[]);
@@ -1745,33 +1520,6 @@ async fn a_copy_started_over_keeps_its_slot_bound_though_the_source_grew() {
         property(&test, "tank/ployz/seed", "refquota").as_deref(),
         Some("1073741824")
     );
-}
-
-/// An empty slot parent of `seed`, such as an interrupted mirror pull leaves, is no copy
-/// this step made: whether or not the step's Volume was made and then deleted, a resend
-/// refuses it and leaves it as it is.
-#[tokio::test]
-async fn a_copy_never_clears_an_empty_slot_parent_it_did_not_make() {
-    for made in [false, true] {
-        let test = fixture(&[]);
-        let (socket, _server) = plugin(&test, None);
-        if made {
-            copy_settled(&socket, &copy(open(OPEN))).await;
-            post(&socket, "/Volume.Copy.Destroy", json!({"name": "seed"})).await;
-        }
-        fs::write(test.0.join("seed-slot"), "").unwrap();
-        let log = commands(&test);
-
-        let reply = post(&socket, "/Volume.SeedCopy", copy(open(OPEN))).await;
-
-        refused(&reply, "precondition");
-        assert_eq!(
-            effects_since(&test, &log),
-            Vec::<String>::new(),
-            "made {made}"
-        );
-        assert!(test.0.join("seed-slot").exists(), "made {made}");
-    }
 }
 
 /// A slot holding the point under another origin, and a root holding it under another

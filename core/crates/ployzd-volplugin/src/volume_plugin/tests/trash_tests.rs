@@ -7,8 +7,8 @@ use std::sync::{
 };
 
 use super::super::holders::{Holder, Holders};
-use super::copy_tests::{BORN, pull};
-use super::inspect_tests::set_property;
+use super::harness::BORN;
+use super::harness::set_property;
 use super::*;
 
 const ROOT: &str = "tank/ployz/data";
@@ -503,42 +503,6 @@ async fn an_old_copy_of_a_seed_born_volume_restores_as_an_old_copy() {
     assert_eq!(trashed(&test), Vec::<String>::new());
 }
 
-#[tokio::test]
-async fn a_mirror_removed_then_restored_takes_a_pull_from_its_old_writer() {
-    let test = test_dir();
-    let plugin = Plugin::start(
-        &test,
-        &["root"],
-        Ok(vec![Holder {
-            busy: false,
-            origins: Some(format!(r#"{{"data":"{BORN}"}}"#)),
-        }]),
-    );
-    let entry = plant_trash(&test, &trash_id(1), "data", "slot", 0, true);
-    set_property(&test, &entry, "ployz:pull-origin", BORN);
-    set_property(&test, &entry, "ployz:mirror-home", "::1");
-    set_property(&test, &entry, "ployz:mirror-request", "r-1");
-    set_property(
-        &test,
-        &format!("{entry}/fs"),
-        "snapshots",
-        &format!("{entry}/fs@w-1-1\t11\t1690000000"),
-    );
-    let restored = plugin.restore(&entry).await;
-    assert_eq!(
-        restored.pointer("/Ok/place"),
-        Some(&json!("slot")),
-        "{restored}"
-    );
-
-    let pulled = plugin.post("/Volume.Copy.Pull", pull("w-1-2")).await;
-    assert_ne!(
-        pulled.pointer("/Err/details/reason"),
-        Some(&json!("followed")),
-        "{pulled}"
-    );
-}
-
 /// A delete stopped before its rename leaves the Volume where it was and mountable, with
 /// only inert marks on it, and a delete after takes it whole.
 #[tokio::test]
@@ -948,7 +912,7 @@ async fn the_sweep_moves_a_restore_that_never_landed_to_the_trash_after_a_day() 
     let parent = "tank/ployz-mirror/seed";
     set_property(&test, parent, "ployz:copy-step", &"7".repeat(64));
     set_property(&test, parent, "creation", &made);
-    super::copy_tests::set_snapshots(&test, &format!("{parent}/fs"), &[("w-1-1", 42)]);
+    super::harness::set_snapshots(&test, &format!("{parent}/fs"), &[("w-1-1", 42)]);
     set_property(&test, "tank/ployz-mirror/copy", "creation", &made);
 
     plugin.sweep().await;

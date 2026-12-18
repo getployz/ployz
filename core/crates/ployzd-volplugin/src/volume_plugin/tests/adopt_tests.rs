@@ -1,5 +1,5 @@
-use super::copy_tests::BORN;
-use super::inspect_tests::{set_property, start};
+use super::harness::BORN;
+use super::harness::{set_property, start};
 use super::*;
 
 const ROOT: &str = "tank/ployz/data";

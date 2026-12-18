@@ -336,6 +336,16 @@ impl VolumeStorage {
         datasets.iter().find(|dataset| dataset.name == fs)
     }
 
+    /// The fenced root `<pool>/ployz-fenced/<name>` a Move left behind.
+    pub(super) fn fenced<'datasets>(
+        datasets: &'datasets [Dataset],
+        pool: &MachinePool,
+        name: &VolumeName,
+    ) -> Option<&'datasets Dataset> {
+        let fenced = DatasetLayout::of(pool).fenced(name);
+        datasets.iter().find(|dataset| dataset.name == fenced)
+    }
+
     /// The copy as one moment saw it. A receive task finishing between the reads would
     /// mix the slot before and after it, so those reads are taken again; a finished task
     /// and its children change nothing more, and the caller's mutation keeps every route

@@ -177,31 +177,6 @@ pub(crate) async fn running_beside(
         }))
 }
 
-/// Whether a Service Container of `service`, other than `me`, runs on Docker Volume
-/// `volume`. Only Docker's `running` counts: a paused or restarting replacement serves
-/// nothing. With no `service`, a Service Container of any Service but the Ingress
-/// Proxy. A hook, or a Container Ployz didn't make, is no Service.
-///
-/// # Errors
-/// The error of a read that failed.
-pub(crate) async fn service_beside(
-    client: &Docker,
-    me: Option<&str>,
-    volume: &str,
-    service: Option<&QualifiedService>,
-) -> Result<bool, Error> {
-    Ok(active_beside(client, me, volume)
-        .await?
-        .iter()
-        .filter(|(_, holder)| holder.is_running())
-        .filter_map(|(_, holder)| holder.labels().map(ServiceLabels::parse)?.ok())
-        .any(|labels| {
-            labels.kind == ContainerKind::ServiceContainer
-                && labels.identity != QualifiedService::system_ingress()
-                && service.is_none_or(|service| *service == labels.identity)
-        }))
-}
-
 /// Each Container other than `me` on Docker Volume `volume` that is running,
 /// restarting or paused, each of which can write again without a start, with its ID.
 /// A holder gone between the list and its inspect is not one.

@@ -28,9 +28,6 @@ const LIST_BOUND: Duration = Duration::from_secs(3);
 pub(super) enum Holders {
     /// The local Docker daemon, reached afresh by each list.
     Docker,
-    /// A Docker a test serves on this Unix socket.
-    #[cfg(test)]
-    Socket(std::path::PathBuf),
     /// A list a test sets: the Containers each name has, or Docker's failure.
     #[cfg(test)]
     Fixed(std::sync::Arc<std::sync::Mutex<std::result::Result<Vec<Holder>, String>>>),
@@ -57,12 +54,6 @@ impl Holders {
     async fn list(&self, name: &DockerVolumeName) -> std::result::Result<Vec<Holder>, String> {
         let docker = match self {
             Self::Docker => bollard::Docker::connect_with_defaults(),
-            #[cfg(test)]
-            Self::Socket(path) => bollard::Docker::connect_with_unix(
-                &path.to_string_lossy(),
-                LIST_BOUND.as_secs(),
-                bollard::API_DEFAULT_VERSION,
-            ),
             #[cfg(test)]
             Self::Fixed(listed) => {
                 return listed
@@ -122,7 +113,7 @@ impl Holders {
     pub(super) fn set(&self, listed: std::result::Result<Vec<Holder>, String>) {
         match self {
             Self::Fixed(fixed) => *fixed.lock().expect("the fixed list is never poisoned") = listed,
-            Self::Docker | Self::Socket(_) => panic!("only a fixed list is set"),
+            Self::Docker => panic!("only a fixed list is set"),
         }
     }
 }

@@ -290,6 +290,20 @@ impl<'name> Place<'name> {
         }
     }
 
+    /// The named Volume when this dataset is its writer root or its fenced copy: the
+    /// datasets a Mirror pulls from.
+    #[must_use]
+    pub fn sending_root(self) -> Option<&'name str> {
+        match self {
+            Self::Root(name) | Self::Fenced(name) if !name.contains('/') => Some(name),
+            Self::Root(_)
+            | Self::Fenced(_)
+            | Self::Slot { .. }
+            | Self::Trash(_)
+            | Self::Outside => None,
+        }
+    }
+
     /// Whether the Pool's commitment counts this dataset's occupancy.
     #[must_use]
     pub fn commits(self) -> bool {

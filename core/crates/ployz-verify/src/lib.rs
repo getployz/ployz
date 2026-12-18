@@ -22,8 +22,6 @@ mod caddy_load;
 #[cfg(test)]
 mod certificate_transfer;
 #[cfg(test)]
-mod cp4_d3_zfs_only_fence;
-#[cfg(test)]
 mod drain_copy;
 #[cfg(test)]
 mod first_placement;
@@ -75,6 +73,8 @@ mod trash_restore;
 mod upgrade_attempt;
 #[cfg(test)]
 mod volume_delete;
+#[cfg(test)]
+mod volume_fence;
 #[cfg(test)]
 mod volume_keep;
 #[cfg(test)]

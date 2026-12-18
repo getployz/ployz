@@ -284,11 +284,6 @@ fn fresh_data(first_on: Option<MachineId>) -> ployz_core::VolumeSource {
     born_data(first_on, false)
 }
 
-/// Data only a Restore lands, on `on`.
-fn restored_data(on: MachineId) -> ployz_core::VolumeSource {
-    born_data(Some(on), true)
-}
-
 fn born_data(first_on: Option<MachineId>, restored: bool) -> ployz_core::VolumeSource {
     ployz_core::RawVolumeSource::Provisioned {
         name: "data".parse().unwrap(),

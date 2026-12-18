@@ -1,7 +1,7 @@
 //! Docker Volume removal and lookup behavior through plugin routes.
 
-use super::copy_tests::{eventually, let_requests_act};
-use super::inspect_tests::set_property;
+use super::harness::set_property;
+use super::harness::{eventually, let_requests_act};
 use super::*;
 
 const ROOT: &str = "tank/ployz/data";
@@ -19,7 +19,7 @@ async fn docker_remove_moves_the_data_to_the_trash_and_a_create_after_makes_a_fr
         post(
             &socket,
             "/VolumeDriver.Create",
-            create(super::copy_tests::BORN)
+            create(super::harness::BORN)
         )
         .await,
         json!({"Err":""})
@@ -47,7 +47,7 @@ async fn docker_remove_moves_the_data_to_the_trash_and_a_create_after_makes_a_fr
     );
     assert_eq!(
         property(&test, entry, "ployz:origin").as_deref(),
-        Some(super::copy_tests::BORN)
+        Some(super::harness::BORN)
     );
     assert_eq!(property(&test, entry, "canmount").as_deref(), Some("off"));
 
@@ -609,38 +609,6 @@ async fn get_answers_absent_without_a_pool_and_hangs_up_while_one_is_not_importe
     fs::remove_dir(test.0.join("ployz-volumes")).unwrap();
     fs::write(test.0.join("machine-pool"), "").unwrap();
     assert_hangs_up(&socket, "/VolumeDriver.Get", br#"{"Name":"data"}"#).await;
-    server.abort();
-}
-
-#[tokio::test]
-async fn copy_routes_refuse_while_a_held_pool_is_not_imported() {
-    let test = test_dir();
-    let (zpool, zfs) = fake_zfs(&test.0, "");
-    let socket = test.0.join("plugin.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let server = tokio::spawn(serve(listener, VolumeStorage::with_programs(zpool, zfs)));
-    let routes = [
-        "/Volume.Copy.Inspect",
-        "/Volume.Copy.Forget",
-        "/Volume.Copy.Destroy",
-    ];
-
-    for route in routes {
-        assert_eq!(
-            post(&socket, route, json!({"name": "data"})).await,
-            json!({"Ok": null}),
-            "{route}"
-        );
-    }
-    fs::write(test.0.join("machine-pool"), "").unwrap();
-    for route in routes {
-        let response = post(&socket, route, json!({"name": "data"})).await;
-        assert_eq!(
-            response.pointer("/Err/code"),
-            Some(&json!("unavailable")),
-            "{route}: {response}"
-        );
-    }
     server.abort();
 }
 

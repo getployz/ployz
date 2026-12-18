@@ -51,13 +51,16 @@ pub const BACKUP_KEEP_ROUTE: &str = "Ployz.Backup.Keep";
 pub const BACKUP_RECEIVE_ROUTE: &str = "Ployz.Backup.Receive";
 pub const BACKUP_RECEIVE_HEADER: &str = "x-ployz-backup-receive";
 
-/// Atomically fence `<pool>/ployz/<name>` by renaming it to `<pool>/ployz-fenced/<name>`
-/// (`readonly=on`, `mountpoint=none`).
+/// Atomically fence `<pool>/ployz/<name>` for one destination Server by stamping
+/// `ployz:fenced-for` and renaming it to `<pool>/ployz-fenced/<name>` (`readonly=on`,
+/// `mountpoint=none`).
 pub const VOLUME_FENCE_ROUTE: &str = "Ployz.Volume.Fence";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct FenceRequest {
     pub name: DockerVolumeName,
+    pub to: ployz_core::MachineId,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

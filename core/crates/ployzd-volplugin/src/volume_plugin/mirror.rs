@@ -126,6 +126,10 @@ impl Scope {
     pub(super) fn fs(&self) -> Option<&Dataset> {
         VolumeStorage::slot_fs(&self.datasets, &self.pool, &self.name)
     }
+
+    fn fenced(&self) -> Option<&Dataset> {
+        VolumeStorage::fenced(&self.datasets, &self.pool, &self.name)
+    }
 }
 
 fn refused(message: String) -> RpcError {
@@ -233,36 +237,63 @@ impl VolumeStorage {
         Ok(bytes > 0)
     }
 
-    /// D3 Fence: one atomic ZFS rename from `<pool>/ployz/<name>` into
-    /// `<pool>/ployz-fenced/<name>` (`readonly=on`, `mountpoint=none`).
-    /// Idempotent when already fenced.
+    /// Fences the Volume for `request.to`: stamps `ployz:fenced-for` on the root, then one
+    /// atomic `zfs rename` into `<pool>/ployz-fenced/`, so the fenced copy carries its one
+    /// destination from the moment it exists. A resend for the same Server answers the fence
+    /// already made; one for any other Server, or a fenced copy naming none, is refused.
     async fn volume_fence(&self, request: &FenceRequest) -> std::result::Result<(), RpcError> {
         let scope = self.scope(&request.name).await?.ok_or_else(|| {
             RpcError::from(PluginError::from(
                 "this Server has no Machine Pool".to_owned(),
             ))
         })?;
+        let to = request.to.to_string();
         let layout = DatasetLayout::of(&scope.pool);
-        let root = layout.root(&scope.name);
-        let fenced_parent = layout.fenced_parent();
-        let fenced = layout.fenced(&scope.name);
-        if scope.root()?.is_none() {
-            if scope.datasets.iter().any(|dataset| dataset.name == fenced) {
-                return Ok(());
+        if let Some(root) = scope.root()? {
+            let root = root.name.clone();
+            let fenced = layout.fenced(&scope.name);
+            // The daemon checked before it asked, but a start may have come since. Docker
+            // mounts through this plugin under the lock `scope` holds, so a start after this
+            // check finds no root to mount.
+            let running = self.mount_busy(&request.name).await.map_err(|unheld| {
+                SwitchError::Busy.rpc_error(format!(
+                    "Volume {} isn't fenced: Docker didn't say which Containers run with it ({unheld:?})",
+                    scope.name
+                ))
+            })?;
+            if running {
+                return Err(SwitchError::Busy.rpc_error(format!(
+                    "Volume {} isn't fenced: a Container on this Server still runs with it",
+                    scope.name
+                )));
             }
+            self.ensure_fenced_parent(&scope.datasets, &layout.fenced_parent())
+                .await?;
+            self.set_verified(&root, Mark::FencedFor.name(), &to)
+                .await?;
+            // Inherits readonly=on and mountpoint=none from `<pool>/ployz-fenced`, unmounts,
+            // and refuses while any process still holds a file open.
+            self.zfs(&["rename", &root, &fenced]).await?;
+            crate::faults::kill_inside(crate::faults::Point::Verb("Volume.Fenced"));
+            return Ok(());
+        }
+        let Some(fenced) = scope.fenced() else {
             return Err(SwitchError::NoWriter.rpc_error(format!(
                 "Volume {} has no writer root on this Server to fence",
                 scope.name
             )));
+        };
+        match self.marks(&fenced.name).local(Mark::FencedFor).await? {
+            Some(fenced_for) if fenced_for == to => Ok(()),
+            Some(fenced_for) => Err(refused(format!(
+                "Volume {} is already fenced on this Server for a move to {fenced_for}, not {to}",
+                scope.name
+            ))),
+            None => Err(refused(format!(
+                "Volume {} is fenced on this Server for no named move, so it moves nowhere",
+                scope.name
+            ))),
         }
-        self.ensure_fenced_parent(&scope.datasets, &fenced_parent)
-            .await?;
-        // Single atomic ZFS op: inherits readonly=on and mountpoint=none from `<pool>/ployz-fenced`,
-        // unmounts if mounted (refusing if any process still has open files), and removes `<name>`
-        // from `<pool>/ployz/` so Docker cannot mount it even across reboots.
-        self.zfs(&["rename", &root, &fenced]).await?;
-        crate::faults::kill_inside(crate::faults::Point::Verb("Volume.Fenced"));
-        Ok(())
     }
 
     async fn mirror_start(
@@ -876,13 +907,18 @@ impl VolumeStorage {
         })
     }
 
+    /// The dataset Mirrors of `wire` send from: its writer root, or the root a Move fenced,
+    /// which sends the Move's final point.
     async fn mirror_root(&self, wire: &DockerVolumeName) -> std::result::Result<String, RpcError> {
         let scope = self.scope(wire).await?.ok_or_else(|| {
             RpcError::from(PluginError::from(
                 "this Server has no Machine Pool".to_owned(),
             ))
         })?;
-        let root = scope.root()?.map(|root| root.name.clone());
+        let root = match scope.root()? {
+            Some(root) => Some(root.name.clone()),
+            None => scope.fenced().map(|fenced| fenced.name.clone()),
+        };
         root.ok_or_else(|| {
             refused(format!(
                 "Volume {} has no writer on this Server, so it sends no Mirror",
@@ -970,7 +1006,7 @@ impl VolumeStorage {
         let layout = DatasetLayout::of(&pool);
         let mut roots = BTreeMap::new();
         for dataset in self.datasets(&pool).await? {
-            let Some(name) = layout.place(&dataset.name).writer_root() else {
+            let Some(name) = layout.place(&dataset.name).sending_root() else {
                 continue;
             };
             let Ok(wire) = DockerVolumeName::parse(name) else {
@@ -986,22 +1022,26 @@ impl VolumeStorage {
         if roots.is_empty() {
             return Ok(Vec::new());
         }
-        let listed = HeldSnapshot::parse(
-            &self
-                .zfs_listing(&[
-                    "list",
-                    "-Hp",
-                    "-t",
-                    "snapshot",
-                    "-o",
-                    "name,guid,creation,userrefs",
-                    "-S",
-                    "createtxg",
-                    "-r",
-                    &layout.root_parent(),
-                ])
-                .await?,
-        )?;
+        let mut parents = Vec::new();
+        for parent in [layout.root_parent(), layout.fenced_parent()] {
+            let under = format!("{parent}/");
+            if roots.keys().any(|root| root.starts_with(&under)) {
+                parents.push(parent);
+            }
+        }
+        let mut args = vec![
+            "list",
+            "-Hp",
+            "-t",
+            "snapshot",
+            "-o",
+            "name,guid,creation,userrefs",
+            "-S",
+            "createtxg",
+            "-r",
+        ];
+        args.extend(parents.iter().map(String::as_str));
+        let listed = HeldSnapshot::parse(&self.zfs_listing(&args).await?)?;
         let held: Vec<String> = listed
             .iter()
             .filter(|listed| listed.held && roots.contains_key(&listed.dataset))

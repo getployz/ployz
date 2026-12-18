@@ -23,34 +23,6 @@ use crate::{
 
 pub(crate) const BOOT_PASS_WAIT: Duration = ployz_core::ACK_WAIT;
 
-pub struct BootPassGuard(watch::Sender<bool>);
-
-pub struct BootPassWait(watch::Receiver<bool>);
-
-#[must_use]
-pub fn boot_pass_signal() -> (BootPassGuard, BootPassWait) {
-    let (sender, receiver) = watch::channel(false);
-    (BootPassGuard(sender), BootPassWait(receiver))
-}
-
-impl BootPassGuard {
-    pub fn pass(&self) {
-        self.0.send_replace(true);
-    }
-}
-
-impl Drop for BootPassGuard {
-    fn drop(&mut self) {
-        self.pass();
-    }
-}
-
-impl BootPassWait {
-    pub(crate) async fn passed(&self) {
-        let mut passed = self.0.clone();
-        let _ = passed.wait_for(|passed| *passed).await;
-    }
-}
 const PEER_RETRY: Duration = Duration::from_secs(1);
 /// Retries end this long before the deadline, so the Outs they decide still go.
 const OUT_MARGIN: Duration = Duration::from_secs(30);

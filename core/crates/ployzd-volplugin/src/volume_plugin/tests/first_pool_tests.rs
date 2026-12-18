@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::super::pool::{POOL_BACKING_FILE, PoolStorage};
-use super::copy_tests::{eventually, let_requests_act};
+use super::harness::{eventually, let_requests_act};
 use super::*;
 
 #[tokio::test]
@@ -27,7 +27,7 @@ async fn first_create_builds_the_pool_and_bounded_volume_in_one_request() {
     ));
     assert!(!log.contains("zfs set org.debian:periodic-trim"), "{log}");
     assert_eq!(
-        log.matches("zfs create -o canmount=off -o mountpoint=/var/lib/ployz-volumes ployz/ployz")
+        log.matches("zfs create -o canmount=off -o readonly=off -o mountpoint=/var/lib/ployz-volumes ployz/ployz")
             .count(),
         1
     );
@@ -628,7 +628,7 @@ async fn concurrent_and_retried_first_creates_converge_on_one_pool() {
     assert_eq!(log.matches("zpool create ").count(), 1);
     assert_eq!(log.matches("zpool online -e ployz ").count(), 1);
     assert_eq!(
-        log.matches("zfs create -o canmount=off -o mountpoint=/var/lib/ployz-volumes ployz/ployz")
+        log.matches("zfs create -o canmount=off -o readonly=off -o mountpoint=/var/lib/ployz-volumes ployz/ployz")
             .count(),
         1
     );
@@ -1120,7 +1120,7 @@ case "$name" in
           printf 'ployz/ployz-trash/%s\t0\t%s\t%s\t0\tnone\tno\toff\n' "$id" "$used" "$used"
         fi
         ;;
-      'create -o canmount=off -o mountpoint=/var/lib/ployz-volumes ployz/ployz') touch '{root}' ;;
+      'create -o canmount=off -o readonly=off -o mountpoint=/var/lib/ployz-volumes ployz/ployz') touch '{root}' ;;
       'create -o mountpoint=none -o canmount=off ployz/ployz-trash') touch '{other}.trash' ;;
       'create -o refquota='*' ployz/ployz/data')
         if [ -e '{pause_failed_volume}' ]; then

@@ -1198,7 +1198,7 @@ impl Fleet {
                     }
                     .into(),
                 ),
-                MirrorAsk::Fence => unary(VolumeMirrors::Fenced.into()),
+                MirrorAsk::Fence { .. } => unary(VolumeMirrors::Fenced.into()),
                 MirrorAsk::Land { .. } => unary(VolumeMirrors::Landed.into()),
                 MirrorAsk::List => Err(unimplemented("mirror_volume")),
             },
