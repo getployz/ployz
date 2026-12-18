@@ -124,7 +124,7 @@ struct State {
     floor: u8,
     /// `DnsService`'s `previous`: the kept publication's sources, read back by a restarted
     /// daemon while it is the highest generation, until a publication replaces them.
-    previous: bool,
+    kept_sources_read_back: bool,
     /// The input index the last applied pass derived from.
     loaded: Option<u8>,
     dirty: bool,
@@ -156,6 +156,20 @@ struct Budget {
 }
 
 impl State {
+    /// `DnsService::floor`.
+    fn read_floor(&self) -> (u8, bool) {
+        let floor = [self.helper, self.kept]
+            .into_iter()
+            .flatten()
+            .map(|publication| publication.generation)
+            .max()
+            .unwrap_or(0);
+        (
+            floor,
+            self.kept.is_some_and(|kept| kept.generation == floor),
+        )
+    }
+
     fn current(&self) -> Inputs {
         inputs(self.inputs)
     }
@@ -255,7 +269,7 @@ impl ServingBound {
             };
             state.kept = Some(publication);
             state.published = Some(publication);
-            state.previous = false;
+            state.kept_sources_read_back = false;
         }
         let config = inputs.config();
         if let Some(caddy) = &mut state.caddy {
@@ -351,15 +365,7 @@ impl ServingBound {
                 }
                 // `converge` reads the floor back from the helper and the kept file, and
                 // the kept sources while the kept file holds the floor.
-                state.floor = [state.helper, state.kept]
-                    .into_iter()
-                    .flatten()
-                    .map(|publication| publication.generation)
-                    .max()
-                    .unwrap_or(0);
-                state.previous = state
-                    .kept
-                    .is_some_and(|kept| kept.generation == state.floor);
+                (state.floor, state.kept_sources_read_back) = state.read_floor();
             }
             Action::HelperDown => {
                 budget.helper_downs -= 1;
@@ -454,7 +460,7 @@ impl Model for ServingBound {
             kept: None,
             published: None,
             floor: 0,
-            previous: false,
+            kept_sources_read_back: false,
             loaded: None,
             dirty: true,
             check: None,
@@ -542,7 +548,7 @@ impl Model for ServingBound {
                     caddy_started: true,
                 });
             }
-            if state.previous {
+            if state.kept_sources_read_back {
                 actions.push(Action::WaitForOwner);
             }
         } else if state.loaded.is_some() {
