@@ -215,6 +215,7 @@ const STEPS: readonly { readonly step: InstallStep; readonly label: string; read
 const PENDING_JOIN_POLL_MS = 5_000;
 
 const STALL_MS = 3 * 60_000;
+const STALL_CONNECTED_MS = 20 * 60_000;
 
 function Timeline({ organizationSlug, progress, founding, replaceDockerLine }: {
   organizationSlug: string;
@@ -270,7 +271,7 @@ function useStalled(awaitingServer: boolean, step: InstallStep | null) {
   useEffect(() => {
     setStalled(false);
     if (!awaitingServer) return;
-    const timer = setTimeout(() => setStalled(true), STALL_MS);
+    const timer = setTimeout(() => setStalled(true), step === null ? STALL_MS : STALL_CONNECTED_MS);
     return () => clearTimeout(timer);
   }, [awaitingServer, step]);
   return stalled;
