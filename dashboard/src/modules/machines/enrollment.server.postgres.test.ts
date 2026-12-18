@@ -3,7 +3,7 @@ import { inspect } from "node:util";
 import { testConfigEnvironment } from "#/test/config-environment";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
 import type { Client, ConfigCommand, ConfigStore, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, MachineRow, Row } from "@ployz/sdk";
-import { registerRequestFromEnrollmentIdentity } from "./enrollment";
+import { enrollmentIdentitySchema, registerRequestFromEnrollmentIdentity } from "./enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { ConfigProvider, Effect, Exit, Layer, ManagedRuntime, Result, Schema } from "effect";
 import { Inngest } from "inngest";
@@ -1999,6 +1999,26 @@ describe("organization enrollment coordinator", () => {
     expect(await fake.coordinator.publish({ ...attempt, capability: keyed(index) })).toMatchObject({ success: {} });
     return attempt;
   }
+
+  it("routes an approved join only to its admitting Server and lets the joiner retry when it is missing", async () => {
+    const fake = fakeSession(harness.database);
+    fake.cluster.joins = true;
+    const founder = await readyFounder(fake);
+    const token = await issueToken();
+    const admittingMachineId = identity(1).machineId;
+    const approved = Schema.decodeUnknownSync(enrollmentIdentitySchema)({ ...identity(2), admittingMachineId });
+    const missing = await fake.coordinator.enroll({ token, identity: approved });
+    if (Result.isSuccess(missing)) throw new Error("Registered through a different Server");
+    expect(statusForPublicError(encodePublicError(missing.failure))).toBe(503);
+
+    const admitting = await joinedServer(fake, founder, 1);
+    expect(await fake.coordinator.completeFounding(admitting)).toMatchObject({ success: { machineId: admittingMachineId } });
+    fake.connection.error = new Error("Candidate unreachable");
+    expect(await fake.coordinator.enroll({ token, identity: approved })).toMatchObject({ failure: { _tag: "Unavailable" } });
+    fake.connection.error = null;
+    expect(await fake.coordinator.enroll({ token, identity: approved })).toMatchObject({ success: { kind: "join" } });
+    expect(fake.connected.at(-1)?.connections).toMatchObject([{ machine_id: admittingMachineId }]);
+  });
 
   it("spends a token for good once its Machine completes enrollment, keeping only the completion retry", async () => {
     const fake = fakeSession(harness.database);

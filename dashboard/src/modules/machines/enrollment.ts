@@ -125,6 +125,8 @@ export const enrollmentIdentitySchema = Schema.Struct({
   memoryTotalBytes: Schema.optionalKey(Schema.NullOr(NonnegativeSafeInteger)),
   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonnegativeSafeInteger)),
   diskAvailableBytes: Schema.optionalKey(Schema.NullOr(NonnegativeSafeInteger)),
+  /** Route the join to this Server only. The Server verifies the approval. */
+  admittingMachineId: Schema.optionalKey(rustMachineIdSchema),
   /** The joiner's proof that it opened its approved capsule. Cloud relays it in Register; it opens nothing. */
   joinConfirmation: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u))),
   /** What the client that runs this joiner's catch-up honors, as capability names. Absent claims nothing. Cloud relays it in Register. */
