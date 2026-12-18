@@ -129,7 +129,6 @@ function drift(): string[] {
   return problems;
 }
 
-/** Each surface of an operation held under a request scope that carries no key its caller mints, nor says why it needs none. */
 function unkeyed(): string[] {
   const problems: string[] = [];
   const scopes = new Set<unknown>(REQUEST_SCOPES);

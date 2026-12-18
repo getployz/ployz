@@ -19,7 +19,6 @@ type Refused = Extract<Admission, { ok: false }>;
 declare const ledgered: unique symbol;
 /** Marks the attempt the request-key ledger admitted or answered: only `admitOperation` and `replayed` make one. */
 export type Ledgered = { readonly ok: true; readonly id: string; readonly [ledgered]: true };
-/** The ledger's answer to one ask: the attempt its key holds, or why nothing was admitted. */
 export type Admitted = Ledgered | Refused;
 /** Writes the attempt under `attemptId` with its outbox event, or answers the active attempt it joins. */
 export type Admit<E, R> = (attemptId: string) => Effect.Effect<Admission, E, R>;

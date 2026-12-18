@@ -17,15 +17,15 @@ export const LoadMachineDataLossInput = Schema.Struct({
 
 export type LoadMachineDataLossInput = typeof LoadMachineDataLossInput.Type;
 
-export const EnqueueMachineRemoveInput = Schema.Struct({
+export const RemoveServerInput = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
   machineId: rustMachineIdSchema,
   confirmDataLoss: Schema.Array(dataLossIdentitySchema),
   requestId: Schema.String.check(Schema.isUUID()),
   approval: Schema.optional(SignedRemoval),
 });
-/** Remove one Server, losing the Volumes its dialog confirmed. `requestId` keys the request. */
-export type EnqueueMachineRemoveInput = typeof EnqueueMachineRemoveInput.Type;
+
+export type RemoveServerInput = typeof RemoveServerInput.Type;
 
 /** Forget Servers: the Organization whose every Server is gone. */
 export const ForgetServersInput = Schema.Struct({ organizationSlug: Schema.String });

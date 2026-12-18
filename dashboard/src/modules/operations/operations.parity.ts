@@ -3,7 +3,7 @@ import { ClusterName, RenameClusterInput } from "#/modules/cluster-name/cluster-
 import { SetUpCloudflareInput, SwitchDoorsInput } from "#/modules/ingress/doors";
 import { DOORS_WANTS } from "#/modules/ingress/doors.states";
 import { PRIVATE_ACCESS_WANTS, SetPrivateAccessInput } from "#/modules/private-access/private-access";
-import { EnqueueMachineRemoveInput, ForgetServerInput, ForgetServersInput } from "#/modules/machines/machine-removal";
+import { RemoveServerInput, ForgetServerInput, ForgetServersInput } from "#/modules/machines/machine-removal";
 import { RemoveNamespaceInput } from "#/modules/machines/namespace-cleanup";
 import { RequestServerDrainInput } from "#/modules/machines/server-drain";
 import { RegionSchema } from "#/modules/machines/server-region-rules";
@@ -27,10 +27,6 @@ type Surfaces<O extends string> = {
   /** `ployz` through `/api/cli`: `:id` is the route's id segment, the rest are body fields. */
   readonly cli: { readonly route: string; readonly body: Struct | null; readonly options: Carries<O> } | Absent;
   readonly agent: { readonly tool: string; readonly selects?: string; readonly options: Carries<O> } | Absent;
-  /**
-   * The dashboard's server fn and the input it validates. `ungated` says why it skips the approval gate, and `unkeyed`
-   * why it carries no request key under the operation's request scope.
-   */
   readonly ui: { readonly fn: string; readonly input: Struct; readonly ungated?: string; readonly unkeyed?: string; readonly options: Carries<O> } | Absent;
 };
 
@@ -115,8 +111,8 @@ export const OPERATION_PARITY = {
       },
       agent: { tool: "server_remove", options: { server: { via: "server" }, acceptLoss: AGENT_LOSS } },
       ui: {
-        fn: "enqueueMachineRemoveServerFn",
-        input: EnqueueMachineRemoveInput,
+        fn: "removeServerServerFn",
+        input: RemoveServerInput,
         ungated: "The human confirms in the page's own dialog.",
         options: { server: { via: "machineId" }, acceptLoss: { via: "confirmDataLoss" } },
       },

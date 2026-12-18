@@ -12,7 +12,7 @@ import { ForgetServersDialog } from "../../../-components/forget-servers-dialog"
 import { AskedForApproval } from "#/components/asked-for-approval";
 import {
   askServerRemovalServerFn,
-  enqueueMachineRemoveServerFn,
+  removeServerServerFn,
   forgetServerServerFn,
   loadMachineDataLossServerFn,
 } from "#/modules/machines/machine-removal.functions";
@@ -133,7 +133,7 @@ export function RemoveServerSection({ machine, organizationSlug, last, offline, 
               // not the mount: this section unmounts once the Server leaves the runtime, and that user should still land on Servers.
               const stillHere = markHere();
               const result = await sendRemoval(signed, async (approval) => {
-                const queued = await enqueueMachineRemoveServerFn({ data: { organizationSlug, machineId: machine.id, confirmDataLoss: identities, requestId: crypto.randomUUID(), approval: approvalText(approval) } });
+                const queued = await removeServerServerFn({ data: { organizationSlug, machineId: machine.id, confirmDataLoss: identities, requestId: crypto.randomUUID(), approval: approvalText(approval) } });
                 return waitForMachineRemoveAttempt(queryClient, organizationSlug, queued.id,
                   () => abort.signal.aborted || !stillHere()).catch((error) => { throw serverDistrust(error); });
               });

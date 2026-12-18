@@ -93,7 +93,6 @@ export const refusedFor = (caller: Caller, requires: Permission, lands: Lands) =
     : refused({ code: "forbidden", message: decision.reason, details: { permission: requires } });
 };
 
-/** What a run of `K` may answer: one declaring a request scope succeeds only with the attempt the ledger admitted. */
 type Answer<K extends keyof typeof OPERATIONS> = (typeof OPERATIONS)[K]["idempotency"] extends RequestScope
   ? Admitted | null
   : unknown;
@@ -149,7 +148,6 @@ export const upgradeBehind = (caller: Caller, channel: string | undefined, call:
     return { ...admission, value: { channel: plan.value.channel, servers: yield* rolloutServers(caller.organization.id, admission.id) } };
   }));
 
-/** The dashboard's Upgrade of Server `machineId`, or of every Server behind when it is null, keyed by `requestId`. */
 export const requestServerUpgrade = (caller: Caller, input: { readonly machineId: MachineId | null; readonly requestId: string }) =>
   Effect.gen(function* () {
     const refusal = refusedFor(caller, OPERATIONS["server.upgrade"].requires, "organization");

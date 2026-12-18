@@ -103,7 +103,6 @@ const withCard = (outcome: ToolOutcome, url: string): ToolOutcome => {
   return { ...outcome, value: { ...value, message, url } };
 };
 
-/** A keyed tool's call without a request key: a resend of it couldn't be told from a new request, so nothing runs. */
 const UNKEYED = {
   code: "invalid_argument",
   message: "Send request_key: a key you make up once for this request (8 to 64 letters, digits, '-' or '_'), and send the same key if you retry it. Nothing ran.",

@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { Effect } from "effect";
 import {
   AskServerRemovalInput,
-  EnqueueMachineRemoveInput,
+  RemoveServerInput,
   ForgetServerInput,
   GetMachineRemoveAttemptInput,
   LoadMachineDataLossInput,
@@ -29,11 +29,10 @@ export const loadMachineDataLossServerFn = createServerFn({
     runActor(context, Effect.scoped(loadMachineDataLoss(context.actor, data))),
   );
 
-/** Removes a Server: the removal it started. */
-export const enqueueMachineRemoveServerFn = createServerFn({
+export const removeServerServerFn = createServerFn({
   method: "POST",
 })
-  .middleware([callerMiddleware(EnqueueMachineRemoveInput)])
+  .middleware([callerMiddleware(RemoveServerInput)])
   .handler(({ context, data }) =>
     runActor(context, Effect.flatMap(signedRemoval(data.approval), (removal) =>
       removeServerFromDashboard(context.caller, data.machineId, data.confirmDataLoss, data.requestId, removal ?? undefined))),
