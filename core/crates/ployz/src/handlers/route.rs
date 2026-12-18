@@ -1,7 +1,11 @@
 //! Where a command that reaches a Cluster goes: the credential read once, the order its
 //! routes are tried in, and why no Server could carry it.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use clap::ArgMatches;
 use ployz_core::{Hint, Machine, RpcErrorCode, op};
@@ -12,7 +16,7 @@ use crate::cloud;
 use crate::{
     cloud::account::{Credential, StoreCallError},
     cloud::login::{CredentialStore, LoginError},
-    cluster::{Call, Routes},
+    cluster::{Call, Peer, Routes},
     connect::{Client, ConnectError, Connector},
     context::{Connection, ConnectionSource, ContextError, SelectedConnections},
     failure::ConnectFailure,
@@ -83,11 +87,13 @@ pub(super) async fn connect_full(
     ) {
         Ok(mut selected) => {
             (selected.connections, _) = as_device(selected.connections, &key)?;
-            let connector = crate::cli::connector(matches);
-            let connections = selected.connections.clone();
-            crate::connect::connect_selected_with(selected, connector)
-                .await
-                .map(|client| client.with_routes(Routes::chosen(connections, direct.is_some())))
+            enter_chosen(
+                selected,
+                &config,
+                direct.is_some(),
+                crate::cli::connector(matches),
+            )
+            .await
         }
         Err(error) => Err(error),
     };
@@ -114,6 +120,114 @@ pub(super) async fn connect_full(
         .ok_or_else(no_servers)?;
     crate::recovery_copy::offer(&credential, &mut client, &config).await;
     Ok(client)
+}
+
+/// A client entering by `selected`, the connections the person chose, held as the routes to
+/// their Servers. With this computer's Device key it also routes to every Server the entry
+/// lists, each dialled directly as the Device when a call first goes to it, so one entry
+/// reaches the whole Cluster. A context remembers those Servers, and enters by them when none
+/// of its own connections answers. Without a Device key only the chosen routes are held: no
+/// other credential can enter a Server it has no connection to.
+///
+/// # Errors
+/// Fails when no connection answers.
+pub(super) async fn enter_chosen(
+    mut selected: SelectedConnections,
+    config: &Path,
+    single: bool,
+    connector: Arc<dyn Connector>,
+) -> Result<Client, ConnectError> {
+    let device = crate::device::key::load(&crate::device::key::path(config))
+        .ok()
+        .flatten();
+    let context = match &selected.source {
+        ConnectionSource::Context(name) => Some(name.clone()),
+        _ => None,
+    };
+    let chosen = Routes::chosen(selected.connections.clone(), single);
+    let remembered = context
+        .as_deref()
+        .map(|context| remembered(config, context))
+        .unwrap_or_default();
+    if let Some(device) = device {
+        let named = |peer: &Peer| {
+            selected
+                .connections
+                .iter()
+                .any(|connection| connection.machine_id() == Some(&peer.machine_id))
+        };
+        let others: Vec<Connection> = remembered
+            .iter()
+            .filter(|peer| !named(peer))
+            .map(|peer| peer.connection(device))
+            .collect();
+        selected.connections.extend(others);
+    }
+    let mut client = crate::connect::connect_selected_with(selected, connector)
+        .await?
+        .with_routes(chosen.clone());
+    let Some(device) = device else {
+        return Ok(client);
+    };
+    let peers = match client.machines().await {
+        Ok(listed) => {
+            let peers = Peer::listed(&listed);
+            if let Some(context) = &context
+                && peers != remembered
+            {
+                remember(config, context, &peers);
+            }
+            peers
+        }
+        Err(_) => remembered,
+    };
+    Ok(client.with_routes(chosen.from_directory(&peers, device)))
+}
+
+/// The Servers each context's entry last listed, beside the config. It holds no secret: a
+/// Server reached through it still checks this computer's Device key.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Remembered {
+    #[serde(default)]
+    contexts: BTreeMap<String, Vec<Peer>>,
+}
+
+fn remembered_path(config: &Path) -> PathBuf {
+    config.with_file_name("peers.json")
+}
+
+fn read_remembered(config: &Path) -> Remembered {
+    std::fs::read(remembered_path(config))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn remembered(config: &Path, context: &str) -> Vec<Peer> {
+    read_remembered(config)
+        .contexts
+        .remove(context)
+        .unwrap_or_default()
+}
+
+/// Remember `peers` for `context`. A write that fails only loses the fallback, so it is
+/// dropped: the command it serves has already entered.
+fn remember(config: &Path, context: &str, peers: &[Peer]) {
+    use ployz_core::private_fs::{Durability, Replace, TempName, replace_file};
+    let mut file = read_remembered(config);
+    file.contexts.insert(context.to_owned(), peers.to_vec());
+    let Ok(bytes) = serde_json::to_vec(&file) else {
+        return;
+    };
+    let _ = replace_file(
+        &remembered_path(config),
+        &bytes,
+        Replace {
+            mode: 0o600,
+            durability: Durability::File,
+            temp: TempName::Unique,
+        },
+    );
 }
 
 /// A client entering by the first of `connections` that holds each one as the route the
@@ -997,5 +1111,42 @@ mod tests {
             (vec![ssh], false)
         );
         assert!(as_device(context, &key).is_err());
+    }
+
+    #[test]
+    fn directory_discovery_remembers_each_contexts_servers_without_a_secret() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.yaml");
+        let written = r#"{"contexts":{"prod":[{"machine_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"machine-b","identity":"0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b","addresses":["203.0.113.2"],"later":true}]},"later":1}"#;
+        std::fs::write(remembered_path(&config), written).unwrap();
+
+        let prod = remembered(&config, "prod");
+
+        assert_eq!(
+            prod,
+            [Peer {
+                machine_id: ployz_core::MachineId::parse("b".repeat(32)).unwrap(),
+                name: ployz_core::MachineName::parse("machine-b").unwrap(),
+                identity: ployz_core::ManagementIdentity::from_bytes([0x0b; 32]),
+                addresses: vec!["203.0.113.2".parse().unwrap()],
+            }],
+            "a file a later release wrote, with fields this one doesn't know, still reads"
+        );
+        remember(&config, "staging", &prod);
+        assert_eq!(remembered(&config, "prod"), prod);
+        assert_eq!(remembered(&config, "staging"), prod);
+        assert!(remembered(&config, "dev").is_empty());
+        let device = [9; 32];
+        let on_disk = std::fs::read(remembered_path(&config)).unwrap();
+        assert!(
+            !on_disk.windows(32).any(|window| window == device),
+            "the file holds no key"
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(remembered_path(&config))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0);
     }
 }

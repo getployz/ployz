@@ -55,7 +55,7 @@ pub use call::setup_outcome;
 pub use call::{Budgeted, Call, Deadline, Once, Pacing, Repeat, Replays, Wait, Waiting, replay};
 pub use container_health::HealthWaitError;
 pub use fan_out::{fan_out, fan_out_entry_last};
-pub use routes::Routes;
+pub use routes::{Peer, Routes};
 pub use session::Refusal;
 use session::Session;
 

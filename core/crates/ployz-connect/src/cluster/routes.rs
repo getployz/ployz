@@ -4,10 +4,12 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    net::IpAddr,
     sync::Arc,
 };
 
-use ployz_core::MachineId;
+use ployz_core::{MachineId, MachineName, MachineObservation, ManagementIdentity};
+use serde::{Deserialize, Serialize};
 
 use super::Client;
 use crate::context::{Connection, Transport};
@@ -42,6 +44,77 @@ enum Origin {
     Cloud,
 }
 
+/// A Server as an entry's listing names it: enough to dial it directly as a Device, and no
+/// secret, so it can be remembered on disk. The Server's own report gives its Management
+/// Identity and public addresses, pinned to the key its signed membership names.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Peer {
+    pub machine_id: MachineId,
+    pub name: MachineName,
+    #[serde(with = "identity_hex")]
+    pub identity: ManagementIdentity,
+    #[serde(default)]
+    pub addresses: Vec<IpAddr>,
+}
+
+impl Peer {
+    /// The peers `listed` names that report a Management Identity. A Server whose daemon
+    /// reports none gets no route, so a call to it fails as unrouted rather than guessed.
+    #[must_use]
+    pub fn listed(listed: &[MachineObservation]) -> Vec<Self> {
+        listed
+            .iter()
+            .filter_map(|observed| {
+                let machine = &observed.machine;
+                let addresses = machine
+                    .public_ip
+                    .into_iter()
+                    .chain(
+                        machine
+                            .advertised_endpoints
+                            .iter()
+                            .map(|endpoint| endpoint.0.ip()),
+                    )
+                    .collect::<BTreeSet<_>>();
+                Some(Self {
+                    machine_id: machine.id,
+                    name: machine.name.clone(),
+                    identity: machine.runtime.management_identity?,
+                    addresses: addresses.into_iter().collect(),
+                })
+            })
+            .collect()
+    }
+
+    /// A Management connection to this Server, proving the Device whose key is `device`.
+    /// The Server's management ALPN checks that key like any other caller's.
+    #[must_use]
+    pub fn connection(&self, device: [u8; 32]) -> Connection {
+        Connection::device_to(self.identity, device)
+            .with_machine_id(self.machine_id)
+            .with_name(self.name.to_string())
+            .with_address_hints(self.addresses.clone())
+    }
+}
+
+mod identity_hex {
+    use ployz_core::ManagementIdentity;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub(super) fn serialize<S: Serializer>(
+        identity: &ManagementIdentity,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&identity.to_hex())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<ManagementIdentity, D::Error> {
+        ManagementIdentity::parse_hex(&String::deserialize(deserializer)?).map_err(D::Error::custom)
+    }
+}
+
 impl Routes {
     /// Routes the person chose: `--connect`, a saved context, or the local socket.
     #[must_use]
@@ -69,6 +142,20 @@ impl Routes {
             single,
             origin,
         }
+    }
+
+    /// These routes and one more for each of `peers` no route names yet, dialled as the
+    /// Device whose key is `device` only when a call first goes to it.
+    #[must_use]
+    pub fn from_directory(&self, peers: &[Peer], device: [u8; 32]) -> Self {
+        let mut connections = (*self.connections).clone();
+        connections.extend(
+            peers
+                .iter()
+                .filter(|peer| !self.held.contains_key(&peer.machine_id))
+                .map(|peer| peer.connection(device)),
+        );
+        Self::new(connections, self.single, self.origin)
     }
 
     /// These routes, every one of them dialable on its own.

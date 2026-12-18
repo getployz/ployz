@@ -10,7 +10,7 @@ use std::{
 };
 
 use ployz_core::{
-    MachineId, ManagementCapability, RpcErrorCode,
+    MachineId, ManagementCapability, ManagementIdentity, RpcErrorCode,
     private_fs::{Durability, Existing, Replace, TempName, create_private_dir, replace_file},
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
@@ -566,6 +566,18 @@ impl Connection {
             name: None,
             address_hints: Vec::new(),
         })
+    }
+
+    /// A Management connection to the Machine whose identity is `machine`, proving the
+    /// Device whose key is `device`.
+    #[must_use]
+    pub fn device_to(machine: ManagementIdentity, device: [u8; 32]) -> Self {
+        Self {
+            transport: Transport::Management(ManagementCapability::new(machine, device)),
+            machine_id: None,
+            name: None,
+            address_hints: Vec::new(),
+        }
     }
 
     #[must_use]
