@@ -221,25 +221,29 @@ pub(crate) const CONFIG_ADD: Verb = Verb::cloud(
     Never,
     config_item::create_command,
     Run::Result(config_item::create),
-);
+)
+.docs("services/configs.md");
 pub(crate) const CONFIG_INSPECT: Verb = Verb::cloud(
     "config inspect",
     Never,
     config_item::inspect_command,
     Run::Result(config_item::inspect),
-);
+)
+.docs("services/configs.md");
 pub(crate) const CONFIG_LS: Verb = Verb::cloud(
     "config ls",
     Never,
     config_item::list_command,
     Run::Result(config_item::list),
-);
+)
+.docs("services/configs.md");
 pub(crate) const CONFIG_MOUNT: Verb = Verb::cloud(
     "config mount",
     Never,
     config_item::mount_command,
     Run::Result(config_item::mount),
-);
+)
+.docs("services/configs.md");
 pub(crate) const CONFIG_PUT: Verb = Verb::cloud(
     "config put",
     Never,
@@ -253,25 +257,29 @@ pub(crate) const CONFIG_RENAME: Verb = Verb::cloud(
     Never,
     config_item::rename_command,
     Run::Result(config_item::rename),
-);
+)
+.docs("services/configs.md");
 pub(crate) const CONFIG_RM: Verb = Verb::cloud(
     "config rm",
     Never,
     config_item::delete_command,
     Run::Result(config_item::delete),
-);
+)
+.docs("services/configs.md");
 pub(crate) const CONFIG_RM_FILE: Verb = Verb::cloud(
     "config rm-file",
     Never,
     config_item::remove_file_command,
     Run::Result(config_item::remove_file),
-);
+)
+.docs("services/configs.md");
 pub(crate) const CONFIG_UNMOUNT: Verb = Verb::cloud(
     "config unmount",
     Never,
     config_item::unmount_command,
     Run::Result(config_item::unmount),
-);
+)
+.docs("services/configs.md");
 pub(crate) const CTX: Verb =
     Verb::local("ctx", Never, context::command, Run::Result(link::show)).docs("cli/overview.md");
 pub(crate) const CTX_LS: Verb = Verb::local(
@@ -1725,6 +1733,35 @@ mod tests {
                     verb.path
                 );
             }
+        }
+    }
+
+    const UNDOCUMENTED: &[&str] = &[
+        "cloud reset",
+        "ctx ls",
+        "ctx rm",
+        "deployment cancel",
+        "deployment start",
+        "domain rm",
+        "github connect",
+        "org ls",
+        "project rename",
+        "server logs",
+        "service inspect",
+        "volume rename",
+    ];
+
+    #[test]
+    fn a_verb_a_user_can_see_has_a_docs_page() {
+        for verb in VERBS {
+            let shown = verb.surface != Surface::Internal
+                && !(verb.command)(clap::Command::new(verb.path)).is_hide_set();
+            let listed = UNDOCUMENTED.contains(&verb.path);
+            assert!(
+                !shown || verb.docs.is_some() != listed,
+                "`ployz {}`: give it `.docs(..)` and leave it off UNDOCUMENTED, which only shrinks",
+                verb.path
+            );
         }
     }
 
