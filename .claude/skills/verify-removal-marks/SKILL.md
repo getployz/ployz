@@ -36,7 +36,7 @@ With Trash on (Cloud sent `Trusted.trash`, so the mark has a `deletes_at`), two 
 cd core && cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' --config 'profile.dev.package.ployz-model.opt-level=3' --config 'profile.dev.package.ployz-authority.opt-level=3' -p ployz-verify --all-features --locked -E 'test(/^removal_marks::/)' --no-capture
 ```
 
-Under a second of nextest time warm (0.27 s at the sync commit); the crate takes a few minutes cold because it builds the ployz CLI it depends on. PR CI does not run it: the workspace nextest excludes `ployz-verify`, and only the `models` job in `.github/workflows/main.yml`, on its scheduled and dispatched runs, runs the whole crate with the opt-levels above. Run it yourself before a PR that touches the covered code.
+Under a second of nextest time warm; the crate takes a few minutes cold because it builds the ployz CLI it depends on. PR CI does not run it: the workspace nextest excludes `ployz-verify`, and only the `models` job in `.github/workflows/main.yml`, on its scheduled and dispatched runs, runs the whole crate with the opt-levels above. Run it yourself before a PR that touches the covered code.
 
 The run is green when all eleven tests pass. Read them as two groups:
 
@@ -100,7 +100,7 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployz-store/src/removal/mod.rs`: `cancel_removal` and its deadline refusal, `delete_now` and its refusal of all but `trashed`, `stop`, `trash_seconds`.
 - `core/crates/ployz-store/src/scope.rs`: `environment`, `lock`, `lock_all`, `lock_project`, `lock_id`, `owned`, `load_by_id`, `purge`.
 - `core/crates/ployz-store/src/deployment/lifecycle.rs`: `cancel`.
-- `core/crates/ployz-store/src/deployment/record.rs`: `record`, its Project lock before anything else and its `Applied`/`Failed` choice, `end` and its `(Cancelling, Failed)` to `Cancelled` mapping for a run that never went live (one that went live ends `Failed`, which the model folds into `Cancelled`: both leave the Environment on the Servers).
+- `core/crates/ployz-store/src/deployment/record.rs`: `record`, its Project lock before anything else and its `Applied`/`Failed` choice (`Applied` also for a run that went live and its cancel stopped cleanly), `end` and its `(Cancelling, Failed)` to `Cancelled` mapping for a run that never went live (one that went live ends `Failed`, which the model folds into `Cancelled`: both leave the Environment on the Servers).
 - `core/crates/ployz-store/src/deployment/history.rs`: `in_flight`, `last_ran`, `on_servers`, `ran`.
 - `core/crates/ployz-store/src/deployment/status.rs`: `in_flight_sql` and `IN_FLIGHT`, which decide what `in_flight` finds.
 - `core/crates/ployz-store/src/storage/mod.rs`: `Storage::write`, one transaction per actor.
