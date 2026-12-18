@@ -565,6 +565,9 @@ all. Give it a domain instead.
   stable word for the reason in `details.reason`, such as `approval_required`,
   `attempt_replaced` or `forgotten`. An older Ployz Cloud sends no reason, and some of its
   refusals read only `enrollment rejected`.
+- **Downloads survive a slow link.** Ployz retries each download and switches to ployz.sh when
+  GitHub is slow or unreachable. A rerun keeps what already downloaded and skips the download
+  when the server already has this release.
 - **A failed add can be retried with other options.** If `ployz server add` fails after Cloud took
   the server, for example while downloading or installing the daemon, run it again on the same
   host, with the same token while it lasts or a new one. It may change options such as

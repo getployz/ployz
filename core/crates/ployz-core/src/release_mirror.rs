@@ -1,8 +1,8 @@
-//! Where release assets download from: GitHub, else ployz.sh when GitHub can't be reached,
-//! or the bases `PLOYZ_GITHUB_URL` and `PLOYZ_FALLBACK_URL` name; and where a Release
+//! Where release assets download from: GitHub, else ployz.sh when GitHub is slow or can't be
+//! reached, or the bases `PLOYZ_GITHUB_URL` and `PLOYZ_FALLBACK_URL` name; and where a Release
 //! Channel resolves: ployz.sh, or the base `PLOYZ_CHANNEL_URL` names.
 
-use std::{error::Error, future::Future, io};
+use std::{error::Error, io};
 
 /// The repository releases come from, unless `PLOYZ_GITHUB_URL` names another, as in
 /// install.sh.
@@ -74,46 +74,12 @@ fn release_mirrors_from(var: impl Fn(&str) -> Option<String>) -> [String; 2] {
     ]
 }
 
-/// Fetch `asset`, a path under a release download base such as `v0.3.4/checksums.txt`, from
-/// the primary mirror, or from the fallback when [`release_mirror_unreachable`] says the
-/// request never reached the primary. Any other failure is returned as is.
-///
-/// # Errors
-///
-/// Returns the failure of the last mirror tried. Its URL names that mirror.
-pub async fn from_release_mirrors<T, F, Fut>(
-    [primary, fallback]: [&str; 2],
-    asset: &str,
-    mut fetch: F,
-) -> Result<T, reqwest::Error>
-where
-    F: FnMut(String) -> Fut,
-    Fut: Future<Output = Result<T, reqwest::Error>>,
-{
-    match fetch(format!("{primary}/{asset}")).await {
-        Err(error) if release_mirror_unreachable(&error) => {
-            fetch(format!("{fallback}/{asset}")).await
-        }
-        result => result,
-    }
-}
-
-/// Whether a request failed while connecting, without a timeout, and [`mirror_unreachable`]
-/// says nothing answered. GitHub serves each asset through a redirect to its asset host, and
-/// reqwest follows it, so that host counts as the mirror: it is the one that must answer.
+/// Whether a failed request never reached the mirror: its name didn't resolve to an address
+/// this host can use, or no route or listener answered. GitHub serves each asset through a
+/// redirect to its asset host, and reqwest follows it, so that host counts as the mirror.
 ///
 /// hyper-util reports only the first error when a name has several addresses of one family,
-/// so a refusal from one can stand for another's timeout. GitHub's asset hosts have several,
-/// so that mix can fall back; whatever ployz.sh serves is still checked against the signed
-/// checksums.
-#[must_use]
-pub fn release_mirror_unreachable(error: &reqwest::Error) -> bool {
-    error.is_connect() && !error.is_timeout() && mirror_unreachable(error)
-}
-
-/// Whether a failed request never reached the mirror: its name didn't resolve to an address
-/// this host can use, or no route or listener answered. A timeout, a TLS failure or an HTTP
-/// status did reach something, so it never counts; trying elsewhere would hide it.
+/// so a refusal from one can stand for another's timeout; either way the other mirror is tried.
 #[must_use]
 pub fn mirror_unreachable(error: &(dyn Error + 'static)) -> bool {
     let mut link = Some(error);

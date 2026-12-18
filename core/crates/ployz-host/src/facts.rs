@@ -57,10 +57,14 @@ impl HostPaths {
 ///
 /// Fails when `statvfs` does.
 pub fn filesystem_space(path: impl AsRef<Path>) -> io::Result<(u64, u64)> {
+    fn count(value: impl Into<u64>) -> u64 {
+        value.into()
+    }
     let stat = nix::sys::statvfs::statvfs(path.as_ref()).map_err(io::Error::other)?;
+    let fragment = count(stat.fragment_size());
     Ok((
-        stat.blocks().saturating_mul(stat.fragment_size()),
-        stat.blocks_available().saturating_mul(stat.fragment_size()),
+        count(stat.blocks()).saturating_mul(fragment),
+        count(stat.blocks_available()).saturating_mul(fragment),
     ))
 }
 
