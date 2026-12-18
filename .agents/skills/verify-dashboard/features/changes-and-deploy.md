@@ -28,4 +28,4 @@ The seed leaves production with 2 api changes (Source traefik/whoami v1.10.3 →
 
 - Without `SERVERS`, **Deploy changes** is refused: the deploy reads the Servers first, and the toast says "Couldn't reach your servers. Try again. Nothing deployed." The changes stay. **Save only** still works. Driving a Deploy takes `SERVERS=1`, where it runs on the real Servers and the seed skips the queued Deploy, so the button reads **Deploy**.
 - Every role deploys: Ada, Grace and Linus (a member) all get the same deploy button.
-- Code: `dashboard/src/modules/deploy-approval/deploy-tap.server.ts` (the refusal), `ENV/-components/canvas/BottomBar.tsx`, `ENV/-components/canvas/EnvironmentChangesReview.tsx`, `ENV/-components/canvas/useStoreChangeActions.tsx`, `ENV/deployments/`, `ENV/-components/DeploymentsList.tsx`.
+- Code: `dashboard/src/modules/deploy-approval/deploy-tap.server.ts` and `deploy-link.server.ts` (the refusal), `ENV/-components/canvas/BottomBar.tsx`, `ENV/-components/canvas/EnvironmentChangesReview.tsx`, `ENV/-components/canvas/useStoreChangeActions.tsx`, `ENV/deployments/`, `ENV/-components/DeploymentsList.tsx`.

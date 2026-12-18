@@ -4,12 +4,14 @@ description: Run a seeded, signed-in Ployz Cloud dashboard for this checkout and
 covers:
   - core/scripts/artifacts.py
   - core/scripts/build-cloud-sdk.sh
+  - core/scripts/cloud-sdk-stale.sh
   - dashboard/scripts/verify/
   - dashboard/src/components/shell/DashboardAccountMenu.tsx
   - dashboard/src/components/shell/create-environment-dialog.tsx
   - dashboard/src/components/shell/dashboard-navigation-model.ts
   - dashboard/src/components/shell/environment-breadcrumbs.tsx
   - dashboard/src/modules/config-store/store-sync.ts
+  - dashboard/src/modules/deploy-approval/deploy-link.server.ts
   - dashboard/src/modules/deploy-approval/deploy-tap.server.ts
   - dashboard/src/modules/machines/add-server/pending-joins.verify-fixture.ts
   - dashboard/src/modules/metrics/metrics.verify-fixture.ts
@@ -23,10 +25,8 @@ covers:
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/project-environments.tsx
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/store-settings.tsx
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/sync/
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreConfigDrawer.tsx
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreVolumeDrawer.tsx
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/volume-pages.ts
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreServiceDrawer.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/create-menu-items.ts
   - dashboard/src/server/config.server.ts
@@ -50,7 +50,7 @@ FAKE_GITHUB=1 scripts/verify/up.sh    # Cloud talks to a fake GitHub; connecting
 MAIL=1 scripts/verify/up.sh           # Cloud sends mail into a local Mailpit inbox; nothing leaves the machine
 ```
 
-With `SERVERS`, `up.sh` also starts an Inngest dev server and the worker for this checkout, then runs `../core/scripts/verify-cluster` (see [verify-server](../verify-server/SKILL.md)). That command enrolls the Machines through this dashboard from a CLI signed in as Ada. Deploys and enrollment follow-ups then really run. `.verify/run/info` adds the Inngest UI URL for function runs and the `verify-cluster cli` line for the cluster. `DAEMON` is a space-separated list of `[machine-N=]SOURCE` choices passed to `verify-cluster up --daemon`, so `DAEMON="checkout machine-2=0.2.3"` runs machine-1 on this checkout and machine-2 on the 0.2.3 release. Every choice enrolls. A release Machine that cannot enroll with this checkout's CLI enrolls on the checkout daemon first and then gets its release, so `stable` off a release commit compiles the daemon. The Machines are Boat sandboxes by default; the first run of a new recipe bakes their snapshot, which takes a few minutes. `stable` and `beta` resolve on the checkout's release line (`ployz.sh/v0.5/stable` for 0.5.x); until that line has a release, they fail, so pass an exact version such as `DAEMON=0.4.6` or `checkout`.
+With `SERVERS`, `up.sh` also starts an Inngest dev server and the worker for this checkout, then runs `../core/scripts/verify-cluster` (see [verify-server](../verify-server/SKILL.md)). That command enrolls the Machines through this dashboard from a CLI signed in as Ada. Deploys and enrollment follow-ups then really run. `.verify/run/info` adds the Inngest UI URL for function runs and the `verify-cluster cli` line for the cluster. `DAEMON` is a space-separated list of `[machine-N=]SOURCE` choices passed to `verify-cluster up --daemon`, so `DAEMON="checkout machine-2=0.2.3"` runs machine-1 on this checkout and machine-2 on the 0.2.3 release. Every choice enrolls. A release Machine that cannot enroll with this checkout's CLI enrolls on the checkout daemon first and then gets its release, so `stable` off a release commit compiles the daemon. The Machines are Boat sandboxes by default; the first run of a new recipe bakes their snapshot, which takes a few minutes. `stable` and `beta` resolve on the checkout's release line (`ployz.sh/v0.5/stable` for 0.5.x); until that line has a release, they fail, so pass `DAEMON=checkout`.
 
 A fresh worktree is fine: `up.sh` installs `node_modules` and builds the native SDK when either is missing or stale. The SDK build is shared across worktrees through `~/.cache/ployz/artifacts`, keyed by the Rust sources (edits included), so only the first checkout of given sources compiles it (about 2 minutes). Without `SERVERS` the default is `SDK=stale`: when the SDK interface is unchanged, up.sh takes main's build and `sdk.log` says `stale main@…`. After a Rust change the UI must see, run `SDK=exact scripts/verify/up.sh`; `SERVERS` always builds exact. A warm run takes about 40 seconds on a busy host. Rerunning it in the same mode reseeds in place, except with `SERVERS`, `FAKE_GITHUB` or `MAIL` (anything that runs Inngest), or a pending SDK rebuild, which always restart: it empties the tables and seeds again while vite keeps running. Every cookie keeps its value, but an open page that asks for its session while the tables are empty, as an Environment page does, gets the cookie deleted, and its next load lands on `/auth`. Run the `cookies set` line again (or `as.sh`) to sign the browser back in. `--fresh`, a different mode (`BILLING`, `FAKE_SERVERS`, `FAKE_GITHUB`, `MAIL`, `SERVERS`), a different port, new dependencies, an SDK rebuild, an edited `up.sh` or a dead Hosted DNS restart vite and Postgres. It prints the URLs, the two `agent-browser` lines to run and an `as.sh` line, and saves them to `.verify/run/info`. It never prints a secret: the cookie sits in `.verify/run/cookie` (mode 600, as are `seed.json` and `env`, in a mode-700 `.verify/run`), and the `cookies set` line reads it with `$(cat …)`.
 
