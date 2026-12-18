@@ -7514,7 +7514,7 @@ fn signed_in_an_upgrade_runs_in_cloud_along_the_release_channel() {
         "{mismatch}"
     );
 
-    let exact = error(&target, &["server", "upgrade", "1.3.1", CLOUD_SERVER]);
+    let exact = error(&target, &["server", "upgrade", "0.5.1", CLOUD_SERVER]);
     assert_eq!(exact["code"], json!("invalid_argument"), "{exact}");
     assert_eq!(seen.runs().len(), 3, "an exact version never reaches Cloud");
 }
