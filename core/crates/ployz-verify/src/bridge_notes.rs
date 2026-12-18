@@ -6,7 +6,7 @@
 //! What hosts each step. One `ployzd` process runs on the Machine. Each daemon start runs
 //! `NetworkPlane::start` (called from `start_planes` in core/crates/ployzd-api/src/daemon.rs), whose `ensure_docker_network`
 //! loads both notes, readdresses the bridge when its IPv6 shape is wrong
-//! (`ployzd::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`), pins its members and starts the members written down. The Machine
+//! (`ployzd_core::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`), pins its members and starts the members written down. The Machine
 //! API is built and served only after `NetworkPlane::start` returns
 //! (`MachineApi::builder` and the `machine_api` serve arm in `start_planes`, core/crates/ployzd-api/src/daemon.rs), so the operator's own steps on a
 //! Container (`ContainerStep::Start`, `Stop` and `Hold`,
@@ -17,7 +17,7 @@
 //! calls `replace_file` in core/crates/ployz-core/src/private_fs.rs).
 //!
 //! The first finding: a member Docker refused to start stays in `bridge-stopped-members.json`
-//! (`ployzd::network::linux::stopped::Stopped::start`). The operator stops it between daemon starts, and nothing touches the note
+//! (`ployzd_core::network::linux::bridge::stopped::Stopped::start`). The operator stops it between daemon starts, and nothing touches the note
 //! (`Lifecycle::stop`, core/crates/ployzd-core/src/docker/lifecycle.rs). The next daemon
 //! start's `Stopped::start` starts it again. A failed rewrite of the
 //! note after a start that Docker accepted keeps the member written down the same way.
@@ -79,7 +79,7 @@ const STARTS: u8 = 2;
 const CRASHES: u8 = 1;
 /// Starts Docker refuses, with a 500 or the netless 404.
 const REFUSED_STARTS: u8 = 1;
-/// Container listings that fail, in the readdress (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`) or the pin pass (`ployzd::network::linux::bridge::NetworkPlane::pin_members`).
+/// Container listings that fail, in the readdress (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`) or the pin pass (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`).
 const FAILED_LISTINGS: u8 = 1;
 /// Pinned connects Docker refuses.
 const REFUSED_CONNECTS: u8 = 1;
@@ -210,7 +210,7 @@ impl Addrs {
     }
 }
 
-/// `ployzd::network::linux::bridge::address::next`: the first
+/// `ployzd_core::network::linux::bridge::address::next`: the first
 /// free host after `after`, wrapping, and without `after` past the highest taken address.
 fn next(hosts: &[Addr], taken: Addrs, after: Option<Addr>) -> Option<Addr> {
     let after = after.or_else(|| taken.last());
@@ -246,7 +246,7 @@ enum Run {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Endpoint {
     Detached,
-    /// Attached with no `ipam_config.ipv4_address` (`pinned` false, `ployzd::network::linux::bridge::bridge_members`).
+    /// Attached with no `ipam_config.ipv4_address` (`pinned` false, `ployzd_core::network::linux::bridge::bridge_members`).
     Dynamic(Addr),
     /// Attached with its address pinned.
     Pinned(Addr),
@@ -276,11 +276,11 @@ struct Container {
 /// The ployz bridge.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Bridge {
-    /// It fits but its IPv6 shape is not the one the start wants (`ployzd::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`).
+    /// It fits but its IPv6 shape is not the one the start wants (`ployzd_core::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`).
     Old,
     /// It fits.
     New,
-    /// No bridge stands: `inspect_network` answers 404 (`ployzd::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`).
+    /// No bridge stands: `inspect_network` answers 404 (`ployzd_core::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`).
     None,
 }
 
@@ -302,17 +302,20 @@ impl Seen {
 /// Why a member is in `bridge-stopped-members.json`, a ghost for the rows and the story.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 enum Why {
-    /// `stop` wrote it down before stopping it (`ployzd::network::linux::bridge::NetworkPlane::stop`).
+    /// `stop` wrote it down before stopping it (`ployzd_core::network::linux::bridge::NetworkPlane::stop`).
     #[default]
     Noted,
-    /// Docker refused its start with something other than a 404 (`ployzd::network::linux::stopped::Stopped::start`).
+    /// Docker refused its start with something other than a 404 (`ployzd_core::network::linux::bridge::stopped::Stopped::start`).
     Refused,
     /// Docker answered 404 for its missing network (`ployz_decide::bridge::gone`).
     Netless,
-    /// Docker started it, and the note's update failed (`ployzd::network::linux::stopped::Stopped::start`).
+    /// Docker started it, and the note's update failed (`ployzd_core::network::linux::bridge::stopped::Stopped::start`).
     Unupdated,
     /// The fix deferred its start: Docker showed it detached.
     Deferred,
+    /// `Stopped::start` left it unstarted, out of rotation, behind an In copy that stayed
+    /// stopped (`routed_stayed`, `ployzd_core::network::linux::bridge::stopped::Stopped::start`).
+    Waited,
 }
 
 /// Which pass a step belongs to.
@@ -327,42 +330,42 @@ enum Phase {
 /// One statement of `detach`, `stop` or `rejoin_with`.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Step {
-    /// The first disconnect (`ployzd::network::linux::bridge::NetworkPlane::detach`), or the pinned connect (`ployzd::network::linux::bridge::NetworkPlane::rejoin_with`).
+    /// The first disconnect (`ployzd_core::network::linux::bridge::NetworkPlane::detach`), or the pinned connect (`ployzd_core::network::linux::bridge::NetworkPlane::rejoin_with`).
     First,
-    /// `stop`'s inspect (`ployzd::network::linux::bridge::NetworkPlane::stop`) and `ployz_decide::bridge::settle`.
+    /// `stop`'s inspect (`ployzd_core::network::linux::bridge::NetworkPlane::stop`) and `ployz_decide::bridge::settle`.
     Inspect,
-    /// `stopped.note` (`ployzd::network::linux::bridge::NetworkPlane::stop`).
+    /// `stopped.note` (`ployzd_core::network::linux::bridge::NetworkPlane::stop`).
     Note,
-    /// `stop_container` (`ployzd::network::linux::bridge::NetworkPlane::stop`), after `settle` answered `settle`.
+    /// `stop_container` (`ployzd_core::network::linux::bridge::NetworkPlane::stop`), after `settle` answered `settle`.
     Stop(Settle),
-    /// The disconnect again (`ployzd::network::linux::bridge::NetworkPlane::detach`), or the pinned connect again (`ployzd::network::linux::bridge::NetworkPlane::rejoin_with`).
+    /// The disconnect again (`ployzd_core::network::linux::bridge::NetworkPlane::detach`), or the pinned connect again (`ployzd_core::network::linux::bridge::NetworkPlane::rejoin_with`).
     Again,
 }
 
 /// The statement a daemon start runs next.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum At {
-    /// `Stopped::load` and `Pins::load` (`ployzd::network::linux::bridge::NetworkPlane::ensure_docker_network`).
+    /// `Stopped::load` and `Pins::load` (`ployzd_core::network::linux::bridge::NetworkPlane::ensure_docker_network`).
     Load,
-    /// `inspect_network` (`ployzd::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`).
+    /// `inspect_network` (`ployzd_core::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`).
     Shape,
-    /// `bridge_members` (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`), or `bridge_containers` (`ployzd::network::linux::bridge::NetworkPlane::pin_members`).
+    /// `bridge_members` (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`), or `bridge_containers` (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`).
     List(Phase),
-    /// `pins.record` (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`, `ployzd::network::linux::bridge::NetworkPlane::pin_members`).
+    /// `pins.record` (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`, `ployzd_core::network::linux::bridge::NetworkPlane::pin_members`).
     Record(Phase),
-    /// `detach` of the member at `i` in the pass's order (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`, `ployzd::network::linux::bridge::NetworkPlane::pin_members`).
+    /// `detach` of the member at `i` in the pass's order (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`, `ployzd_core::network::linux::bridge::NetworkPlane::pin_members`).
     Detach { phase: Phase, i: u8, step: Step },
     /// `replace_docker_network`'s `remove_network`.
     Remove,
-    /// `create_bridge` (`ployzd::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`, `ployzd::network::linux::bridge::NetworkPlane::replace_docker_network`).
+    /// `create_bridge` (`ployzd_core::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`, `ployzd_core::network::linux::bridge::NetworkPlane::replace_docker_network`).
     Create(Phase),
-    /// `rejoin_with` of the member at `i` (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`, `ployzd::network::linux::bridge::NetworkPlane::pin_members`).
+    /// `rejoin_with` of the member at `i` (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`, `ployzd_core::network::linux::bridge::NetworkPlane::pin_members`).
     Rejoin { phase: Phase, i: u8, step: Step },
-    /// `pins.finish` (`ployzd::network::linux::bridge::NetworkPlane::pin_members`).
+    /// `pins.finish` (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`).
     Finish,
-    /// `Stopped::start`'s `start_container` of `member` (`ployzd::network::linux::stopped::Stopped::start`).
+    /// `Stopped::start`'s `start_container` of `member` (`ployzd_core::network::linux::bridge::stopped::Stopped::start`).
     Start(Member),
-    /// `Stopped::start`'s removal or rewrite of the note (`ployzd::network::linux::stopped::Stopped::start`).
+    /// `Stopped::start`'s removal or rewrite of the note (`ployzd_core::network::linux::bridge::stopped::Stopped::start`).
     Update,
 }
 
@@ -406,22 +409,24 @@ struct Pass {
     pins: Pair<Option<Addr>>,
     /// The listing, after `Pins::restore`.
     seen: Pair<Option<Seen>>,
-    /// The loop's order: every listed member in the readdress, sorted by address (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`), and
-    /// the members that need a pin in the pin pass, by id (`ployzd::network::linux::bridge::NetworkPlane::pin_members`, `ployzd::network::linux::bridge::bridge_members`).
+    /// The loop's order: every listed member in the readdress, sorted by address (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`), and
+    /// the members that need a pin in the pin pass, by id (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`, `ployzd_core::network::linux::bridge::bridge_members`).
     order: Order,
-    /// The members this readdress detached (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`).
+    /// The members this readdress detached (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`).
     detached: Set,
-    /// The address each member rejoins at (`ployzd::network::linux::bridge::addresses`).
+    /// The address each member rejoins at (`ployzd_core::network::linux::bridge::addresses`).
     assigned: Pair<Option<Addr>>,
-    /// `recorded` (`ployzd::network::linux::bridge::NetworkPlane::pin_members`).
+    /// `recorded` (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`).
     recorded: bool,
-    /// `unjoined` (`ployzd::network::linux::bridge::NetworkPlane::pin_members`).
+    /// `unjoined` (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`).
     unjoined: Set,
-    /// The ids `Stopped::start` keeps (`ployzd::network::linux::stopped::Stopped::start`), and why.
+    /// The ids `Stopped::start` keeps (`ployzd_core::network::linux::bridge::stopped::Stopped::start`), and why.
     kept: Set,
     kept_why: Pair<Why>,
     /// Under `Retry`, the starts each kept id has been given again.
     kept_retries: Pair<u8>,
+    /// `routed_stayed`: an In copy this `Stopped::start` tried stayed stopped.
+    routed_stayed: bool,
 }
 
 /// Each budget the model has spent.
@@ -457,7 +462,7 @@ enum Disconnect {
     /// The member is detached. `address_noted`: `bridge-member-addresses.json` names the address
     /// it held.
     Detached { address_noted: bool },
-    /// 404: the member is gone (`ployzd::network::linux::bridge::NetworkPlane::detach`).
+    /// 404: the member is gone (`ployzd_core::network::linux::bridge::NetworkPlane::detach`).
     Gone,
     /// `ployz_decide::bridge::between_restarts`.
     BetweenRestarts,
@@ -490,7 +495,7 @@ enum Started {
     AlreadyRunning,
     /// 404 "No such container" (`ployz_decide::bridge::gone`).
     Gone,
-    /// 500, kept (`ployzd::network::linux::stopped::Stopped::start`).
+    /// 500, kept (`ployzd_core::network::linux::bridge::stopped::Stopped::start`).
     Refused,
     /// The netless 404, kept (`ployz_decide::bridge::gone`).
     Netless,
@@ -541,7 +546,7 @@ enum Branch {
         phase: Phase,
         member: Member,
     },
-    /// The pin pass skips an attached member: `recorded` is false (`ployzd::network::linux::bridge::NetworkPlane::pin_members`).
+    /// The pin pass skips an attached member: `recorded` is false (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`).
     Unrecorded {
         member: Member,
     },
@@ -597,6 +602,11 @@ enum Branch {
     },
     /// The old bridge's `remove_network`, with an endpoint still attached: Docker refused it.
     RemoveRefused,
+    /// `Stopped::start` kept `member`, out of rotation, unstarted behind an In copy that
+    /// stayed stopped.
+    Waited {
+        member: Member,
+    },
     Updated {
         kept: bool,
         write: Write,
@@ -621,7 +631,7 @@ struct State {
     /// Why each member the note names is there.
     why: Pair<Why>,
     /// Under `Retry`, how many later starts the note has given each member. The note's
-    /// `BTreeSet<String>` cannot hold it (`ployzd::network::linux::stopped::Stopped`): the policy changes its format.
+    /// `BTreeSet<String>` cannot hold it (`ployzd_core::network::linux::bridge::stopped::Stopped`): the policy changes its format.
     retries: Pair<u8>,
     /// `bridge-member-addresses.json`.
     pins: Pair<Option<Addr>>,
@@ -689,28 +699,28 @@ enum OnRefusal {
     reason = "each flag removes one independent guard"
 )]
 struct Broken {
-    /// `stop` stops the member before `Stopped::note`, not after it succeeded (`ployzd::network::linux::bridge::NetworkPlane::stop`).
+    /// `stop` stops the member before `Stopped::note`, not after it succeeded (`ployzd_core::network::linux::bridge::NetworkPlane::stop`).
     stop_before_note: bool,
-    /// A failed `Pins::record` neither abandons the readdress (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`) nor skips an attached
-    /// member in the pin pass (`ployzd::network::linux::bridge::NetworkPlane::pin_members`).
+    /// A failed `Pins::record` neither abandons the readdress (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`) nor skips an attached
+    /// member in the pin pass (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`).
     detach_unrecorded: bool,
-    /// The readdress replaces the bridge after a failed detach too (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`).
+    /// The readdress replaces the bridge after a failed detach too (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`).
     replace_after_failed_detach: bool,
     /// `Pins::restore` gives a detached member its noted address though another member holds
-    /// it (`ployzd::network::linux::pins::Pins::restore`).
+    /// it (`ployzd_core::network::linux::bridge::pins::Pins::restore`).
     restore_held: bool,
     /// `gone` reads the netless 404 as gone, as `is_not_found` did before 74391f71f9
     /// (`ployz_decide::bridge::gone`).
     netless_gone: bool,
     /// `Stopped::start` starts a member Docker shows detached, as the code did before it
-    /// read the member's endpoint (`ployzd::network::linux::stopped::Stopped::start`).
+    /// read the member's endpoint (`ployzd_core::network::linux::bridge::stopped::Stopped::start`).
     fix_starts_detached: bool,
     /// The fix keeps a start it cannot pay, as the code keeps a refused one.
     fix_keeps_unpaid: bool,
 }
 
 /// What the fix reads a member owes, from the two note files with their formats unchanged
-/// (`ployzd::network::linux::stopped::Stopped`, `ployzd::network::linux::pins::Pins`).
+/// (`ployzd_core::network::linux::bridge::stopped::Stopped`, `ployzd_core::network::linux::bridge::pins::Pins`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MemberDebt {
     /// `bridge-member-addresses.json` owes it an address.
@@ -770,7 +780,7 @@ impl BridgeNotes {
         })
     }
 
-    /// `bridge_members` and `ployzd::network::linux::pins::Pins::restore`.
+    /// `bridge_members` and `ployzd_core::network::linux::bridge::pins::Pins::restore`.
     fn list(&self, state: &mut State) {
         let mut seen = Pair::default();
         for member in self.members() {
@@ -785,7 +795,7 @@ impl BridgeNotes {
             });
         }
         // Pins::restore: a detached member takes the address written down for it, unless
-        // another member holds that address now (`ployzd::network::linux::pins::Pins::restore`).
+        // another member holds that address now (`ployzd_core::network::linux::bridge::pins::Pins::restore`).
         let mut held = Addrs::default();
         for member in self.members() {
             held.extend(seen.get(member).and_then(|seen| seen.ipv4));
@@ -804,7 +814,7 @@ impl BridgeNotes {
         state.pass.seen = seen;
     }
 
-    /// `ployzd::network::linux::pins::Pins::record`: the new addresses, or `None` when nothing changes.
+    /// `ployzd_core::network::linux::bridge::pins::Pins::record`: the new addresses, or `None` when nothing changes.
     fn recorded(&self, state: &State) -> Option<Pair<Option<Addr>>> {
         let mut after = state.pass.pins;
         for member in self.members() {
@@ -815,7 +825,7 @@ impl BridgeNotes {
         (after != state.pass.pins).then_some(after)
     }
 
-    /// `ployzd::network::linux::bridge::addresses` for `order`, from `taken`.
+    /// `ployzd_core::network::linux::bridge::addresses` for `order`, from `taken`.
     fn assign(&self, state: &mut State, order: Order, mut taken: Addrs) {
         let mut last = None;
         let mut assigned = Pair::default();
@@ -836,7 +846,7 @@ impl BridgeNotes {
         state.pass.assigned = assigned;
     }
 
-    /// The listed members' addresses, after `Pins::restore` (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`, `ployzd::network::linux::bridge::NetworkPlane::pin_members`).
+    /// The listed members' addresses, after `Pins::restore` (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`, `ployzd_core::network::linux::bridge::NetworkPlane::pin_members`).
     fn taken(&self, state: &State) -> Addrs {
         let mut taken = Addrs::default();
         for member in self.members() {
@@ -845,7 +855,7 @@ impl BridgeNotes {
         taken
     }
 
-    /// The readdress's next attached member from `i` on (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`), or the step after the loop.
+    /// The readdress's next attached member from `i` on (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`), or the step after the loop.
     fn next_detach(&self, state: &State, i: u8) -> At {
         let order = state.pass.order;
         for i in i..2 {
@@ -866,7 +876,7 @@ impl BridgeNotes {
         At::Remove
     }
 
-    /// The readdress's rejoin loop over the members it detached (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`).
+    /// The readdress's rejoin loop over the members it detached (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`).
     fn start_rejoins(&self, state: &mut State) -> At {
         let detached = state.pass.detached;
         let order = Order::of(
@@ -897,7 +907,7 @@ impl BridgeNotes {
         }
     }
 
-    /// The pin pass's member at `i` (`ployzd::network::linux::bridge::NetworkPlane::pin_members`), or `pins.finish`.
+    /// The pin pass's member at `i` (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`), or `pins.finish`.
     fn next_pin(state: &State, i: u8) -> At {
         let Some(member) = state.pass.order.nth(i) else {
             return At::Finish;
@@ -924,7 +934,7 @@ impl BridgeNotes {
 
     /// `Stopped::start`'s start predicate, the code's and the fix's: it pays a member's Start
     /// debt only once Docker shows the member attached (`on_bridge`,
-    /// `ployzd::network::linux::stopped::Stopped::start`). It does not check that the member
+    /// `ployzd_core::network::linux::bridge::stopped::Stopped::start`). It does not check that the member
     /// sits at the address an `AddressThenStart` debt owes: no property here needs that check.
     fn defers(&self, state: &State, member: Member) -> bool {
         !self.broken.fix_starts_detached
@@ -933,6 +943,13 @@ impl BridgeNotes {
                 Some(MemberDebt::Start | MemberDebt::AddressThenStart)
             )
             && !state.docker.get(member).endpoint.attached()
+    }
+
+    /// Whether `member` is In, as `routed_first` reads the spec store: with two members, M0
+    /// is In and M1 out of rotation, so `routed_first`'s order is the members' order. With
+    /// one, `routed_first` reads nothing and counts it In.
+    fn routed(&self, member: Member) -> bool {
+        self.members == 1 || member == Member::M0
     }
 
     fn next_start(state: &State, after: Option<Member>) -> At {
@@ -969,7 +986,7 @@ impl BridgeNotes {
         }
     }
 
-    /// One step of `ployzd::network::linux::bridge::NetworkPlane::stop` for `member`, from `step`; returns the step after it.
+    /// One step of `ployzd_core::network::linux::bridge::NetworkPlane::stop` for `member`, from `step`; returns the step after it.
     fn stop(&self, state: &mut State, member: Member, step: Step, pick: Pick) -> Step {
         match step {
             Step::Inspect => {
@@ -1001,7 +1018,7 @@ impl BridgeNotes {
                 }
             }
             Step::Note => {
-                // Stopped::note (`ployzd::network::linux::stopped::Stopped::note`): insert, then write the whole set.
+                // Stopped::note (`ployzd_core::network::linux::bridge::stopped::Stopped::note`): insert, then write the whole set.
                 let write = if state.pass.stopped.has(member) {
                     Write::Unchanged
                 } else {
@@ -1052,7 +1069,7 @@ impl BridgeNotes {
         }
     }
 
-    /// Docker's disconnect of `member` (`ployzd::network::linux::bridge::NetworkPlane::detach`).
+    /// Docker's disconnect of `member` (`ployzd_core::network::linux::bridge::NetworkPlane::detach`).
     fn disconnect(state: &mut State, member: Member) -> Disconnect {
         let container = state.docker.get_mut(member);
         match (container.run, container.endpoint) {
@@ -1129,9 +1146,9 @@ impl BridgeNotes {
                     state.used.failed_listings += 1;
                     state.took = Some(Branch::Listed { phase, ok: false });
                     match phase {
-                        // `ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`: report, and `Ok(())`, so the shape step returns.
+                        // `ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`: report, and `Ok(())`, so the shape step returns.
                         Phase::Readdress => At::List(Phase::Pin),
-                        // `ployzd::network::linux::bridge::NetworkPlane::pin_members`: return before `finish`.
+                        // `ployzd_core::network::linux::bridge::NetworkPlane::pin_members`: return before `finish`.
                         Phase::Pin => Self::next_start(state, None),
                     }
                 } else {
@@ -1167,7 +1184,7 @@ impl BridgeNotes {
                                 state.pass.pins = after;
                                 state.pins = after;
                             }
-                            // `inspect_err` rolls the memory back (`ployzd::network::linux::pins::Pins::record`).
+                            // `inspect_err` rolls the memory back (`ployzd_core::network::linux::bridge::pins::Pins::record`).
                             Write::FailedAfterRename => state.pins = after,
                             Write::Failed | Write::Unchanged => {}
                         }
@@ -1181,7 +1198,7 @@ impl BridgeNotes {
                         At::List(Phase::Pin)
                     }
                     Phase::Readdress => {
-                        // `ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`: sort by (no address, address), stably over the id order.
+                        // `ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`: sort by (no address, address), stably over the id order.
                         let mut listed = self
                             .members()
                             .filter_map(|member| {
@@ -1207,14 +1224,14 @@ impl BridgeNotes {
                             && !state.pass.recorded
                             && !self.broken.detach_unrecorded
                         {
-                            // `ployzd::network::linux::bridge::NetworkPlane::pin_members`.
+                            // `ployzd_core::network::linux::bridge::NetworkPlane::pin_members`.
                             state.took = Some(Branch::Unrecorded { member });
                             Self::next_pin(state, i + 1)
                         } else if phase == Phase::Pin
                             && step == Step::First
                             && state.docker.get(member).run == Run::Gone
                         {
-                            // `inspect_container` fails (`ployzd::network::linux::bridge::NetworkPlane::pin_members`).
+                            // `inspect_container` fails (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`).
                             state.took = Some(Branch::Inspected {
                                 member,
                                 settle: None,
@@ -1237,7 +1254,7 @@ impl BridgeNotes {
                                 (Disconnect::BetweenRestarts | Disconnect::Refused, _) => {
                                     state.took = Some(Branch::DetachFailed { phase, member });
                                     match phase {
-                                        // `ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`: `break`, and with `disconnected` an Err
+                                        // `ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`: `break`, and with `disconnected` an Err
                                         // the bridge is not replaced.
                                         Phase::Readdress
                                             if self.broken.replace_after_failed_detach =>
@@ -1245,7 +1262,7 @@ impl BridgeNotes {
                                             At::Remove
                                         }
                                         Phase::Readdress => self.start_rejoins(state),
-                                        // `ployzd::network::linux::bridge::NetworkPlane::pin_members`: `continue`.
+                                        // `ployzd_core::network::linux::bridge::NetworkPlane::pin_members`: `continue`.
                                         Phase::Pin => Self::next_pin(state, i + 1),
                                     }
                                 }
@@ -1347,7 +1364,7 @@ impl BridgeNotes {
                 }
             }
             At::Finish => {
-                // Pins::finish (`ployzd::network::linux::pins::Pins::finish`): keep only `unjoined`, then remove or rewrite.
+                // Pins::finish (`ployzd_core::network::linux::bridge::pins::Pins::finish`): keep only `unjoined`, then remove or rewrite.
                 let mut kept = Pair::default();
                 for member in state.pass.unjoined.members() {
                     *kept.get_mut(member) = *state.pass.pins.get(member);
@@ -1365,6 +1382,13 @@ impl BridgeNotes {
                     write,
                 });
                 Self::next_start(state, None)
+            }
+            At::Start(member) if state.pass.routed_stayed && !self.routed(member) => {
+                state.pass.kept = state.pass.kept.with(member);
+                *state.pass.kept_why.get_mut(member) = Why::Waited;
+                *state.pass.kept_retries.get_mut(member) = *state.retries.get(member);
+                state.took = Some(Branch::Waited { member });
+                Self::next_start(state, Some(member))
             }
             At::Start(member) => {
                 let container = *state.docker.get(member);
@@ -1420,6 +1444,9 @@ impl BridgeNotes {
                     }
                     Started::Deferred => Some(Why::Deferred),
                 };
+                // With one member nothing waits behind it, so the flag stays unset.
+                state.pass.routed_stayed |=
+                    self.members == 2 && unpaid.is_some() && self.routed(member);
                 let tries = *state.retries.get(member);
                 let kept = unpaid.is_some()
                     && match self.fix {
@@ -1465,7 +1492,7 @@ impl BridgeNotes {
                         }
                     }
                     Write::Failed => {
-                        // The old file stays, with every id it held (`ployzd::network::linux::stopped::Stopped::start`).
+                        // The old file stays, with every id it held (`ployzd_core::network::linux::bridge::stopped::Stopped::start`).
                         for member in state.stopped.members() {
                             *state.why.get_mut(member) = if kept.has(member) {
                                 *state.pass.kept_why.get(member)
@@ -1486,7 +1513,7 @@ impl BridgeNotes {
         state.process = Process::Starting(next);
     }
 
-    /// The pin pass's loop over the members that need a pin, in id order (`ployzd::network::linux::bridge::NetworkPlane::pin_members`).
+    /// The pin pass's loop over the members that need a pin, in id order (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`).
     fn start_pins(&self, state: &mut State) -> At {
         let seen = state.pass.seen;
         let order = Order::of(
@@ -1495,7 +1522,7 @@ impl BridgeNotes {
         );
         state.pass.order = order;
         let mut taken = self.taken(state);
-        // `ployzd::network::linux::bridge::address::taken`: the
+        // `ployzd_core::network::linux::bridge::address::taken`: the
         // addresses every attached endpoint holds.
         for member in self.members() {
             taken.extend(state.docker.get(member).endpoint.address());
@@ -1554,7 +1581,7 @@ impl BridgeNotes {
                 }
             }
             // No `AfterRename` for `finish` or `Stopped::start`'s update: each returns nothing and
-            // only prints on Err (`ployzd::network::linux::pins::Pins::finish`, `ployzd::network::linux::stopped::Stopped::start`), so an Err after its rename
+            // only prints on Err (`ployzd_core::network::linux::bridge::pins::Pins::finish`, `ployzd_core::network::linux::bridge::stopped::Stopped::start`), so an Err after its rename
             // leaves the files and the run a success leaves.
             At::Finish => {
                 let unchanged = state.pins == Pair::default()
@@ -1837,7 +1864,7 @@ impl Model for BridgeNotes {
 }
 
 /// `ployz_decide::bridge::Settle::StopAndNote`'s doc comment, `settle`'s, `Stopped::start`'s
-/// (`ployzd::network::linux::stopped::Stopped::start`) and the module doc (`ployzd::network::linux::stopped`) say whom the note starts: a member
+/// (`ployzd_core::network::linux::bridge::stopped::Stopped::start`) and the module doc (`ployzd_core::network::linux::bridge::stopped`) say whom the note starts: a member
 /// Docker would run again, stopped so the start could move it. The property narrows that to
 /// what the code can know: the start runs only a member Ployz stopped, and that nobody stopped
 /// after Ployz did.
@@ -1845,12 +1872,12 @@ const STARTS_ONLY_OWED: &str =
     "Stopped::start starts only a container Ployz stopped and nobody stopped since";
 const STARTS_ONLY_ON_BRIDGE: &str =
     "Stopped::start starts a member only while Docker shows it on the bridge";
-/// `Stopped::note`'s doc comment (`ployzd::network::linux::stopped::Stopped::note`): "Writes `id` down. Stop it only once this
-/// succeeds." `ployzd::network::linux::bridge::NetworkPlane::stop` and its doc say the same.
+/// `Stopped::note`'s doc comment (`ployzd_core::network::linux::bridge::stopped::Stopped::note`): "Writes `id` down. Stop it only once this
+/// succeeds." `ployzd_core::network::linux::bridge::NetworkPlane::stop` and its doc say the same.
 const NOTED_BEFORE_STOP: &str =
     "the start stops a member it must start again only once the stopped note names it";
-/// `Pins::record`'s doc comment (`ployzd::network::linux::pins::Pins::record`): "Detach a member only once this succeeds."
-/// The readdress's doc (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`) says the same.
+/// `Pins::record`'s doc comment (`ployzd_core::network::linux::bridge::pins::Pins::record`): "Detach a member only once this succeeds."
+/// The readdress's doc (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`) says the same.
 const ADDRESS_NOTED_BEFORE_DETACH: &str =
     "the start detaches a member only while the address note names an address for it";
 
@@ -2287,7 +2314,7 @@ const COVERAGE: &[Coverage] = &[
             )
         },
     },
-    // Stopped::start (`ployzd::network::linux::stopped::Stopped::start`).
+    // Stopped::start (`ployzd_core::network::linux::bridge::stopped::Stopped::start`).
     Coverage {
         name: "Stopped::start starts a member this start stopped",
         on: everywhere,
@@ -2759,7 +2786,7 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
     };
     let what = match branch {
         Branch::Loaded { stopped, pins } => format!(
-            "daemon start {}: Stopped::load and Pins::load read {} and {} (`ployzd::network::linux::bridge::NetworkPlane::ensure_docker_network`)",
+            "daemon start {}: Stopped::load and Pins::load read {} and {} (`ployzd_core::network::linux::bridge::NetworkPlane::ensure_docker_network`)",
             after.starts,
             if stopped {
                 "the stopped note"
@@ -2772,12 +2799,12 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
                 "no address note"
             }
         ),
-        Branch::Shape(Bridge::Old) => "inspect_network: the bridge fits but its IPv6 shape differs, so readdress_docker_network runs (`ployzd::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`)".to_owned(),
-        Branch::Shape(Bridge::New) => "inspect_network: the bridge fits (`ployzd::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`)".to_owned(),
-        Branch::Shape(Bridge::None) => "inspect_network answers 404, so create_bridge runs (`ployzd::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`)".to_owned(),
-        Branch::Listed { phase: Phase::Readdress, ok: true } => "readdress: bridge_members lists the members, and Pins::restore gives each detached one its noted address (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`)".to_owned(),
-        Branch::Listed { phase: Phase::Readdress, ok: false } => "readdress: the listing fails, so it reports and returns Ok (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`)".to_owned(),
-        Branch::Listed { phase: Phase::Pin, ok: true } => "pin pass: bridge_containers lists the members, and Pins::restore gives each detached one its noted address (`ployzd::network::linux::bridge::NetworkPlane::pin_members`)".to_owned(),
+        Branch::Shape(Bridge::Old) => "inspect_network: the bridge fits but its IPv6 shape differs, so readdress_docker_network runs (`ployzd_core::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`)".to_owned(),
+        Branch::Shape(Bridge::New) => "inspect_network: the bridge fits (`ployzd_core::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`)".to_owned(),
+        Branch::Shape(Bridge::None) => "inspect_network answers 404, so create_bridge runs (`ployzd_core::network::linux::bridge::NetworkPlane::ensure_docker_network_shape`)".to_owned(),
+        Branch::Listed { phase: Phase::Readdress, ok: true } => "readdress: bridge_members lists the members, and Pins::restore gives each detached one its noted address (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`)".to_owned(),
+        Branch::Listed { phase: Phase::Readdress, ok: false } => "readdress: the listing fails, so it reports and returns Ok (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`)".to_owned(),
+        Branch::Listed { phase: Phase::Pin, ok: true } => "pin pass: bridge_containers lists the members, and Pins::restore gives each detached one its noted address (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`)".to_owned(),
         Branch::Listed { phase: Phase::Pin, ok: false } => "pin pass: the listing fails, so pin_members returns before rejoining anything or calling finish".to_owned(),
         Branch::Recorded { phase, write } => format!(
             "{}: {}{}",
@@ -2786,13 +2813,13 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
             match (phase, write) {
                 (_, Write::Unchanged | Write::Written) => format!(
                     " ({})",
-                    if phase == Phase::Readdress { ":657" } else { ":770-778" }
+                    if phase == Phase::Readdress { ":712" } else { ":823-831" }
                 ),
                 (Phase::Readdress, Write::Failed | Write::FailedAfterRename) => {
-                    "; the memory rolls back (`ployzd::network::linux::pins::Pins::record`), and the readdress returns Ok (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`)".to_owned()
+                    "; the memory rolls back (`ployzd_core::network::linux::bridge::pins::Pins::record`), and the readdress returns Ok (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`)".to_owned()
                 }
                 (Phase::Pin, Write::Failed | Write::FailedAfterRename) => {
-                    "; the memory rolls back (`ployzd::network::linux::pins::Pins::record`), and attached members keep their addresses (`ployzd::network::linux::bridge::NetworkPlane::pin_members`)".to_owned()
+                    "; the memory rolls back (`ployzd_core::network::linux::bridge::pins::Pins::record`), and attached members keep their addresses (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`)".to_owned()
                 }
             }
         ),
@@ -2814,21 +2841,21 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
                         ", though the address note does not name its address"
                     }
                 ),
-                Disconnect::Gone => "404, so detach returns Ok(false) (`ployzd::network::linux::bridge::NetworkPlane::detach`)".to_owned(),
-                Disconnect::BetweenRestarts => "Docker refuses it as between restarts (`ployzd::network::linux::bridge::NetworkPlane::detach`, `ployz_decide::bridge::between_restarts`)".to_owned(),
+                Disconnect::Gone => "404, so detach returns Ok(false) (`ployzd_core::network::linux::bridge::NetworkPlane::detach`)".to_owned(),
+                Disconnect::BetweenRestarts => "Docker refuses it as between restarts (`ployzd_core::network::linux::bridge::NetworkPlane::detach`, `ployz_decide::bridge::between_restarts`)".to_owned(),
                 Disconnect::Refused => "Docker refuses it, and detach returns the error".to_owned(),
             }
         ),
         Branch::DetachFailed { phase, member } => format!(
-            "{}: disconnect {member:?} again (`ployzd::network::linux::bridge::NetworkPlane::detach`): Docker refuses it again, so detach returns Err{}",
+            "{}: disconnect {member:?} again (`ployzd_core::network::linux::bridge::NetworkPlane::detach`): Docker refuses it again, so detach returns Err{}",
             phase_name(phase),
             match phase {
-                Phase::Readdress => "; the loop breaks, and the bridge is not replaced (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`)",
+                Phase::Readdress => "; the loop breaks, and the bridge is not replaced (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`)",
                 Phase::Pin => "; pin_members reports and moves on",
             }
         ),
         Branch::Unrecorded { member } => format!(
-            "pin pass: {member:?} is attached and recorded is false, so it is skipped (`ployzd::network::linux::bridge::NetworkPlane::pin_members`)"
+            "pin pass: {member:?} is attached and recorded is false, so it is skipped (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`)"
         ),
         Branch::Inspected {
             member,
@@ -2838,7 +2865,7 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
             member,
             settle: Some(answer),
         } => format!(
-            "stop {member:?}: inspect, and settle answers {answer:?} (`ployzd::network::linux::bridge::NetworkPlane::stop`, `ployz_decide::bridge::settle`){}",
+            "stop {member:?}: inspect, and settle answers {answer:?} (`ployzd_core::network::linux::bridge::NetworkPlane::stop`, `ployz_decide::bridge::settle`){}",
             match answer {
                 Settle::Leave => "; the refused operation is retried",
                 Settle::Stop => "; it is stopped without a note",
@@ -2852,9 +2879,9 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
             "stop {member:?}: Stopped::note: {}{}",
             write_words(write, "the stopped note"),
             match write {
-                Write::Unchanged | Write::Written => " (`ployzd::network::linux::bridge::NetworkPlane::stop`, `ployzd::network::linux::stopped::Stopped::note`)",
+                Write::Unchanged | Write::Written => " (`ployzd_core::network::linux::bridge::NetworkPlane::stop`, `ployzd_core::network::linux::bridge::stopped::Stopped::note`)",
                 Write::Failed | Write::FailedAfterRename => {
-                    "; note takes the id back out (`ployzd::network::linux::stopped::Stopped::note`), and stop reports and leaves it alone (`ployzd::network::linux::bridge::NetworkPlane::stop`)"
+                    "; note takes the id back out (`ployzd_core::network::linux::bridge::stopped::Stopped::note`), and stop reports and leaves it alone (`ployzd_core::network::linux::bridge::NetworkPlane::stop`)"
                 }
             }
         ),
@@ -2863,19 +2890,22 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
             settle,
             noted,
         } => format!(
-            "stop {member:?}: stop_container (`ployzd::network::linux::bridge::NetworkPlane::stop`){}",
+            "stop {member:?}: stop_container (`ployzd_core::network::linux::bridge::NetworkPlane::stop`){}",
             match (settle, noted) {
                 (Settle::StopAndNote, true) => ", which the stopped note names",
                 (Settle::StopAndNote, false) => ", which the stopped note does not name",
                 (Settle::Stop | Settle::Leave, _) => ", for good",
             }
         ),
-        Branch::Removed { attached: true } => "readdress: replace_docker_network removes the old bridge, a member still on it, and in this answer Docker detaches the member (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`)".to_owned(),
-        Branch::Removed { attached: false } => "readdress: every detach succeeded, so replace_docker_network removes the old bridge (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`)".to_owned(),
-        Branch::RemoveRefused => "readdress: Docker refuses to remove the old bridge, a member still on it, so replace_docker_network returns Ok(Some), and the rejoins run (`ployzd::network::linux::bridge::NetworkPlane::readdress_docker_network`)".to_owned(),
+        Branch::Removed { attached: true } => "readdress: replace_docker_network removes the old bridge, a member still on it, and in this answer Docker detaches the member (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`)".to_owned(),
+        Branch::Removed { attached: false } => "readdress: every detach succeeded, so replace_docker_network removes the old bridge (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`)".to_owned(),
+        Branch::Waited { member } => format!(
+            "Stopped::start keeps {member:?}, out of rotation, unstarted: an In copy stayed stopped (`ployzd_core::network::linux::bridge::stopped::Stopped::start`, `routed_stayed`)"
+        ),
+        Branch::RemoveRefused => "readdress: Docker refuses to remove the old bridge, a member still on it, so replace_docker_network returns Ok(Some), and the rejoins run (`ployzd_core::network::linux::bridge::NetworkPlane::readdress_docker_network`)".to_owned(),
         Branch::Created { readdress } => format!(
             "create_bridge creates the bridge in its new shape ({})",
-            if readdress { ":705, `ployzd::network::linux::bridge::NetworkPlane::create_bridge`" } else { ":619" }
+            if readdress { ":765, `ployzd_core::network::linux::bridge::NetworkPlane::create_bridge`" } else { ":674" }
         ),
         Branch::Connected {
             phase,
@@ -2893,7 +2923,7 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
             };
             let answered = match answer {
                 Connect::Pinned(address) => format!("it rejoins pinned at {address:?}"),
-                Connect::BetweenRestarts => "Docker refuses it as between restarts (`ployzd::network::linux::bridge::NetworkPlane::rejoin_with`)".to_owned(),
+                Connect::BetweenRestarts => "Docker refuses it as between restarts (`ployzd_core::network::linux::bridge::NetworkPlane::rejoin_with`)".to_owned(),
                 Connect::InUse => "Docker refuses it: another endpoint holds that address".to_owned(),
                 Connect::Refused => "Docker refuses it".to_owned(),
             };
@@ -2904,15 +2934,15 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
             phase_name(phase),
             match phase {
                 Phase::Readdress => format!(", which rejoin discards; {member:?} stays detached"),
-                Phase::Pin => format!(", and {member:?} goes into unjoined (`ployzd::network::linux::bridge::NetworkPlane::pin_members`)"),
+                Phase::Pin => format!(", and {member:?} goes into unjoined (`ployzd_core::network::linux::bridge::NetworkPlane::pin_members`)"),
             }
         ),
         Branch::Finished {
             kept: false,
             write: Write::Unchanged,
-        } => "pin pass: Pins::finish keeps nothing, and no address note stands to remove (`ployzd::network::linux::pins::Pins::finish`)".to_owned(),
+        } => "pin pass: Pins::finish keeps nothing, and no address note stands to remove (`ployzd_core::network::linux::bridge::pins::Pins::finish`)".to_owned(),
         Branch::Finished { kept, write } => format!(
-            "pin pass: Pins::finish keeps {} (`ployzd::network::linux::pins::Pins::finish`): {}",
+            "pin pass: Pins::finish keeps {} (`ployzd_core::network::linux::bridge::pins::Pins::finish`): {}",
             if kept { "only unjoined" } else { "nothing" },
             write_words(write, if kept { "the rewrite" } else { "the removal" })
         ),
@@ -2930,6 +2960,7 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
                 Some(Why::Netless) => "loaded, kept after Docker answered the netless 404".to_owned(),
                 Some(Why::Unupdated) => "loaded, kept because the note's last update failed".to_owned(),
                 Some(Why::Deferred) => "loaded, kept after the fix deferred its start".to_owned(),
+                Some(Why::Waited) => "loaded, kept unstarted behind an In copy that stayed stopped".to_owned(),
             };
             let answered = match answer {
                 Started::Ran { detached: false, .. } => "Docker runs it".to_owned(),
@@ -2942,24 +2973,24 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
                     attached: Some(address),
                 } => format!("Docker runs it, though it had no ployz endpoint, and attaches it on {address:?}"),
                 Started::AlreadyRunning => "it already runs: bollard reads Docker's 304 as Ok".to_owned(),
-                Started::Gone => "404 No such container, so it is dropped (`ployzd::network::linux::stopped::Stopped::start`, `ployz_decide::bridge::gone`)".to_owned(),
-                Started::Refused if model.fix.is_shipped() => "Docker refuses it (500), so it is kept and reported (`ployzd::network::linux::stopped::Stopped::start`)".to_owned(),
+                Started::Gone => "404 No such container, so it is dropped (`ployzd_core::network::linux::bridge::stopped::Stopped::start`, `ployz_decide::bridge::gone`)".to_owned(),
+                Started::Refused if model.fix.is_shipped() => "Docker refuses it (500), so it is kept and reported (`ployzd_core::network::linux::bridge::stopped::Stopped::start`)".to_owned(),
                 Started::Netless if model.broken.netless_gone => "Docker answers 404 for its missing network, and gone reads every 404 as gone, so it is dropped".to_owned(),
-                Started::Netless if model.fix.is_shipped() => "Docker answers 404 for its missing network, so it is kept (`ployzd::network::linux::stopped::Stopped::start`, `ployz_decide::bridge::gone`)".to_owned(),
+                Started::Netless if model.fix.is_shipped() => "Docker answers 404 for its missing network, so it is kept (`ployzd_core::network::linux::bridge::stopped::Stopped::start`, `ployz_decide::bridge::gone`)".to_owned(),
                 Started::Refused | Started::Netless | Started::Deferred => format!(
                     "{}, and the fix {}",
                     match answer {
-                        Started::Netless => "Docker answers 404 for its missing network (`ployzd::network::linux::stopped::Stopped::start`, `ployz_decide::bridge::gone`)",
+                        Started::Netless => "Docker answers 404 for its missing network (`ployzd_core::network::linux::bridge::stopped::Stopped::start`, `ployz_decide::bridge::gone`)",
                         Started::Deferred => "Docker shows it with no ployz endpoint",
                         Started::Refused | Started::Ran { .. } | Started::AlreadyRunning | Started::Gone => {
-                            "Docker refuses it (500) (`ployzd::network::linux::stopped::Stopped::start`)"
+                            "Docker refuses it (500) (`ployzd_core::network::linux::bridge::stopped::Stopped::start`)"
                         }
                     },
                     if kept { "keeps it for a later daemon start" } else { "drops it" }
                 ),
             };
             format!(
-                "Stopped::start {} {member:?} ({loaded}{}) (`ployzd::network::linux::bridge::NetworkPlane::ensure_docker_network`, `ployzd::network::linux::stopped::Stopped::start`): {answered}",
+                "Stopped::start {} {member:?} ({loaded}{}) (`ployzd_core::network::linux::bridge::NetworkPlane::ensure_docker_network`, `ployzd_core::network::linux::bridge::stopped::Stopped::start`): {answered}",
                 if answer == Started::Deferred {
                     "defers its start of"
                 } else {
@@ -2975,9 +3006,9 @@ fn reads_as(model: &BridgeNotes, before: &State, action: Action, after: &State) 
         Branch::Updated {
             kept: false,
             write: Write::Unchanged,
-        } => "Stopped::start keeps nothing, and no stopped note stands to remove (`ployzd::network::linux::stopped::Stopped::start`); ensure_docker_network returns, and the Machine API serves (`MachineApi::builder` in `start_planes`, core/crates/ployzd-api/src/daemon.rs)".to_owned(),
+        } => "Stopped::start keeps nothing, and no stopped note stands to remove (`ployzd_core::network::linux::bridge::stopped::Stopped::start`); ensure_docker_network returns, and the Machine API serves (`MachineApi::builder` in `start_planes`, core/crates/ployzd-api/src/daemon.rs)".to_owned(),
         Branch::Updated { kept, write } => format!(
-            "Stopped::start {} the stopped note (`ployzd::network::linux::stopped::Stopped::start`): {}; ensure_docker_network returns, and the Machine API serves (`MachineApi::builder` in `start_planes`, core/crates/ployzd-api/src/daemon.rs)",
+            "Stopped::start {} the stopped note (`ployzd_core::network::linux::bridge::stopped::Stopped::start`): {}; ensure_docker_network returns, and the Machine API serves (`MachineApi::builder` in `start_planes`, core/crates/ployzd-api/src/daemon.rs)",
             if kept { "rewrites" } else { "removes" },
             write_words(write, if kept { "the rewrite" } else { "the removal" })
         ),
@@ -3207,7 +3238,7 @@ mod tests {
     }
 
     /// The first property's second route: no start is refused. Docker runs M0, and only the
-    /// note's update fails, so the old note keeps M0 (`ployzd::network::linux::stopped::Stopped::start`).
+    /// note's update fails, so the old note keeps M0 (`ployzd_core::network::linux::bridge::stopped::Stopped::start`).
     #[test]
     fn current_code_starts_a_member_whose_note_update_failed_after_the_operator_stopped_it() {
         let path = follow(as_is(), &the_failed_update());
@@ -3469,7 +3500,7 @@ mod tests {
         assert!(!holds_at(before(), STARTS_ONLY_ON_BRIDGE, &after));
     }
 
-    /// `Pins::record` skips a member with no address (`ployzd::network::linux::pins::Pins::record`), so none is noted.
+    /// `Pins::record` skips a member with no address (`ployzd_core::network::linux::bridge::pins::Pins::record`), so none is noted.
     #[test]
     fn second_property_fails_for_a_detached_member_with_no_address_noted() {
         let after = step(
@@ -3572,6 +3603,42 @@ mod tests {
             }
         ));
         assert!(holds_at(model, STARTS_ONLY_ON_BRIDGE, &after));
+    }
+
+    /// `Stopped::start` with both members written down: M0 is In, M1 out of rotation. M0
+    /// stays detached, so M1 waits unstarted and stays written down; with M0 on the bridge,
+    /// M1 starts too.
+    #[test]
+    fn an_out_of_rotation_member_waits_behind_an_in_copy_that_stayed_stopped() {
+        let model = BridgeNotes {
+            members: 2,
+            ..as_is()
+        };
+        let mut before = at_start(model, Endpoint::Detached, None);
+        before.docker.m1.run = Run::Exited;
+        before.docker.m1.endpoint = Endpoint::Pinned(Addr::B);
+        before.stopped = before.stopped.with(Member::M1);
+        before.pass.stopped = before.stopped;
+        let after = step(model, &before, Pick::Go);
+        assert_eq!(started(&after).0, Started::Deferred);
+        assert!(after.pass.routed_stayed);
+        let after = step(model, &after, Pick::Go);
+        assert_eq!(after.took, Some(Branch::Waited { member: Member::M1 }));
+        assert_eq!(after.docker.m1.run, Run::Exited);
+        assert!(after.pass.kept.has(Member::M1));
+
+        before.docker.m0.endpoint = Endpoint::Pinned(Addr::A);
+        let after = step(model, &before, Pick::Go);
+        assert!(!after.pass.routed_stayed);
+        let after = step(model, &after, Pick::Go);
+        assert!(matches!(
+            after.took,
+            Some(Branch::Start {
+                member: Member::M1,
+                answer: Started::Ran { .. },
+                ..
+            })
+        ));
     }
 
     #[test]
