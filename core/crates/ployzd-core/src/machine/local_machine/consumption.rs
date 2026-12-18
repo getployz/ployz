@@ -13,14 +13,15 @@ use ployz_core::{
     ServiceName,
     authority::{
         AuthorityRefusal, AutoDeployRule, BuildClaim, CopyVerified, CopyWindow, GrantDigest,
-        JoinApproval, ProposalRef, RuleId, RuleIdentity, SessionClock, Signed, Timestamp,
-        UnixSeconds, version::Forget,
+        JoinApproval, ProposalRef, ReceiptProof, Receipted, RuleId, RuleIdentity, SessionAdmission,
+        SessionClock, SessionWitness, Signed, Timestamp, UnixSeconds, validity, version::Forget,
     },
     first_key::FirstKeyHint,
 };
 use ployz_decide::{
     rule_mark::Mark,
     service_floor::{self, Raise, Refused, Signature},
+    session_version::{self, Window},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -32,7 +33,7 @@ use tokio::sync::{
     oneshot,
 };
 
-use super::{Admit, Error};
+use super::{Admit, Error, admission::floor_refusal, session_end::Issuer};
 
 const FILE_NAME: &str = "consumption.db";
 
@@ -51,7 +52,8 @@ CREATE TABLE IF NOT EXISTS joins (
     machine TEXT PRIMARY KEY,
     approval TEXT NOT NULL,
     reply TEXT NOT NULL,
-    sealed_trust INTEGER NOT NULL
+    sealed_trust INTEGER NOT NULL,
+    settled INTEGER NOT NULL DEFAULT 0 CHECK (settled IN (0, 1))
 );
 CREATE TABLE IF NOT EXISTS join_drafts (
     machine TEXT PRIMARY KEY,
@@ -111,6 +113,11 @@ CREATE TABLE IF NOT EXISTS ended_sessions (
     grant_digest TEXT PRIMARY KEY,
     expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS session_receipts (
+    subject TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    receipt TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS holder_declarations (
     holder TEXT NOT NULL,
     sealing_key TEXT NOT NULL,
@@ -151,12 +158,6 @@ pub(crate) enum PreviewState {
     Closing,
     /// The sweep finished.
     Closed,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ConfirmationTake {
-    First,
-    Resend,
 }
 
 /// Where a Copy step is kept: the operation and index its bundle lists it at.
@@ -252,6 +253,12 @@ pub(crate) struct JoinResult {
     pub sealed_trust: bool,
 }
 
+pub(crate) struct JoinReceipt {
+    pub approval: Signed<JoinApproval>,
+    pub reply: JoinReply,
+    pub settled: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", content = "result", rename_all = "snake_case")]
 pub(crate) enum JoinReply {
@@ -261,8 +268,8 @@ pub(crate) enum JoinReply {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct StoredRegistration {
+    pub first_key: Option<FirstKeyHint>,
     pub assigned_machine: ployz_core::Machine,
-    pub target_versions: std::collections::BTreeMap<String, i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sealing_key: Option<ployz_core::SealedSealingKey>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -271,15 +278,13 @@ pub(crate) struct StoredRegistration {
     pub grants: Vec<ployz_core::authority::Grant>,
 }
 
-impl StoredRegistration {
-    pub(crate) fn without_peers(self) -> ployz_core::Registered {
-        ployz_core::Registered {
-            visible_peers: Vec::new(),
-            assigned_machine: self.assigned_machine,
-            target_versions: self.target_versions,
-            sealing_key: self.sealing_key,
-            devices: self.devices,
-            grants: self.grants,
+impl From<StoredRegistration> for ployz_core::Registered {
+    fn from(stored: StoredRegistration) -> Self {
+        Self {
+            assigned_machine: stored.assigned_machine,
+            sealing_key: stored.sealing_key,
+            devices: stored.devices,
+            grants: stored.grants,
             restrictions: None,
         }
     }
@@ -295,7 +300,7 @@ pub(crate) struct Unapproved {
     pub body: JoinApproval,
     pub first_key: Option<FirstKeyHint>,
     pub adding_cli_until: Option<Timestamp>,
-    pub stored: Option<JoinResult>,
+    pub stored: Option<JoinReceipt>,
 }
 
 fn sql(error: rusqlite::Error) -> io::Error {
@@ -348,6 +353,79 @@ fn keep_floor(tx: &Transaction<'_>, at: Timestamp) -> rusqlite::Result<()> {
         [millis(at)?],
     )?;
     Ok(())
+}
+
+fn session_clock(
+    tx: &Transaction<'_>,
+    cluster: SealingPublicKey,
+    read: Timestamp,
+) -> rusqlite::Result<SessionClock> {
+    let now = floored(tx, read)?;
+    keep_floor(tx, now)?;
+    tx.execute(
+        "DELETE FROM ended_sessions WHERE expires_at < ?1",
+        [millis(now)?],
+    )?;
+    let mut statement = tx.prepare("SELECT grant_digest FROM ended_sessions")?;
+    let ended = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .map(|digest| parsed(&digest?))
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(SessionClock {
+        cluster,
+        now,
+        ended,
+        receipts: None,
+    })
+}
+
+fn kept_receipt(
+    tx: &Transaction<'_>,
+    subject: Receipted,
+) -> rusqlite::Result<Option<(Timestamp, ReceiptProof)>> {
+    tx.query_row(
+        "SELECT at, receipt FROM session_receipts WHERE subject = ?1",
+        [json(&subject)?],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+    )
+    .optional()?
+    .map(|(at, receipt)| Ok((timestamp(at)?, parsed(&receipt)?)))
+    .transpose()
+}
+
+fn save_receipt(
+    tx: &Transaction<'_>,
+    subject: Receipted,
+    at: Timestamp,
+    receipt: ReceiptProof,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT INTO session_receipts (subject, at, receipt) VALUES (?1, ?2, ?3)
+         ON CONFLICT (subject) DO NOTHING",
+        params![json(&subject)?, millis(at)?, json(&receipt)?],
+    )?;
+    Ok(())
+}
+
+/// A session signature a version admission rests on, checked again when it commits.
+pub(crate) struct SessionAdmit {
+    /// Where it sits among the admission's signatures.
+    pub index: usize,
+    pub issued_at: Timestamp,
+    pub expires_at: Timestamp,
+    pub witness: SessionWitness,
+    pub version: ployz_core::authority::VersionBodyDigest,
+    /// Whether a receipt it carries, checked against this Server's Members, holds for it.
+    pub receipted: bool,
+}
+
+impl SessionAdmit {
+    fn window(&self, clock: &SessionClock) -> Window {
+        Window::of(
+            clock.ended.contains(&self.witness.grant),
+            validity::verify_strict(self.issued_at, self.expires_at, clock.now).is_ok(),
+        )
+    }
 }
 
 fn service_floor_of(tx: &Transaction<'_>, key: &str) -> rusqlite::Result<Option<Timestamp>> {
@@ -441,9 +519,9 @@ fn raise_mark(
     Ok(())
 }
 
-fn stored_join(tx: &Transaction<'_>, machine: MachineId) -> rusqlite::Result<Option<JoinResult>> {
+fn stored_join(tx: &Transaction<'_>, machine: MachineId) -> rusqlite::Result<Option<JoinReceipt>> {
     tx.query_row(
-        "SELECT approval, reply, sealed_trust FROM joins WHERE machine = ?1",
+        "SELECT approval, reply, settled FROM joins WHERE machine = ?1",
         [machine.as_str()],
         |row| {
             Ok((
@@ -454,11 +532,11 @@ fn stored_join(tx: &Transaction<'_>, machine: MachineId) -> rusqlite::Result<Opt
         },
     )
     .optional()?
-    .map(|(approval, reply, sealed_trust)| {
-        Ok(JoinResult {
+    .map(|(approval, reply, settled)| {
+        Ok(JoinReceipt {
             approval: parsed(&approval)?,
             reply: parsed(&reply)?,
-            sealed_trust,
+            settled,
         })
     })
     .transpose()
@@ -470,11 +548,7 @@ fn write_join(
     result: &JoinResult,
 ) -> rusqlite::Result<()> {
     tx.execute(
-        "INSERT INTO joins (machine, approval, reply, sealed_trust) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (machine) DO UPDATE SET
-             approval = excluded.approval,
-             reply = excluded.reply,
-             sealed_trust = excluded.sealed_trust",
+        "INSERT INTO joins (machine, approval, reply, sealed_trust) VALUES (?1, ?2, ?3, ?4)",
         params![
             machine.as_str(),
             json(&result.approval)?,
@@ -695,7 +769,10 @@ impl ConsumptionLog {
     /// Admit `signatures` for a new Container of `service` in `cluster` at `now`, as
     /// [`service_floor::admit`] decides, and keep the floor a forget among them raised,
     /// unless `admit` only checks. The floor is read and raised in one transaction, so no
-    /// forget lands between them.
+    /// forget lands between them. Each of `sessions` is checked again in that transaction:
+    /// one whose session ended or lapsed since it was verified stands only by its receipt.
+    /// A recorded admission keeps `issuer`'s receipt for each session still live then, and
+    /// a resend keeps the first.
     ///
     /// # Errors
     /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
@@ -703,28 +780,71 @@ impl ConsumptionLog {
         &self,
         cluster: SealingPublicKey,
         service: &QualifiedService,
-        signatures: Vec<Signature<K>>,
-        now: Timestamp,
-        admit: Admit,
-    ) -> Result<Result<Vec<(K, Timestamp)>, Refused>, Error> {
+        (signatures, sessions): (Vec<Signature<K>>, Vec<SessionAdmit>),
+        read: impl FnOnce() -> Result<Timestamp, Error> + Send + 'static,
+        (admit, issuer): (Admit, Option<Issuer>),
+    ) -> Result<Result<Vec<(K, Timestamp)>, AuthorityRefusal>, Error> {
         let key = floor_key(cluster, service);
         self.run(move |log| {
             log.transact(Error::ApprovalRecord, |tx| {
+                let now = match read() {
+                    Ok(now) => now,
+                    Err(error) => return Ok(Refuse(error)),
+                };
+                let clock = session_clock(tx, cluster, now)?;
+                let lapsed: Vec<usize> = sessions
+                    .iter()
+                    .filter(|held| !session_version::stands(held.window(&clock), held.receipted))
+                    .map(|held| held.index)
+                    .collect();
+                let standing: Vec<_> = signatures
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| !lapsed.contains(index))
+                    .map(|(_, signature)| *signature)
+                    .collect();
+                if standing.is_empty() {
+                    let ended = sessions
+                        .iter()
+                        .any(|held| clock.ended.contains(&held.witness.grant));
+                    return Ok(Commit(Err(if ended {
+                        AuthorityRefusal::SessionEnded
+                    } else {
+                        AuthorityRefusal::Expired
+                    })));
+                }
                 let floor = service_floor_of(tx, &key)?;
-                Ok(Commit(
-                    match service_floor::admit(&signatures, floor, floored(tx, now)?) {
-                        Ok(admitted) => {
-                            if let Some(raised) = admitted.floor
-                                && admitted.floor != floor
-                                && admit == Admit::Record
-                            {
-                                set_service_floor(tx, &key, raised)?;
-                            }
-                            Ok(admitted.keys)
-                        }
-                        Err(refused) => Err(refused),
-                    },
-                ))
+                let admitted = match service_floor::admit(&standing, floor, clock.now) {
+                    Ok(admitted) => admitted,
+                    Err(refused) => return Ok(Commit(Err(floor_refusal(refused)))),
+                };
+                let records = admit == Admit::Record;
+                if records
+                    && let Some(raised) = admitted.floor
+                    && admitted.floor != floor
+                {
+                    set_service_floor(tx, &key, raised)?;
+                }
+                for held in sessions {
+                    if !session_version::keeps_receipt(held.window(&clock), records)
+                        || !signatures
+                            .get(held.index)
+                            .is_some_and(|sig| sig.check(admitted.floor, clock.now).is_ok())
+                    {
+                        continue;
+                    }
+                    let subject = Receipted::Admission {
+                        witness: held.witness,
+                        version: held.version,
+                    };
+                    if let Some(receipt) = issuer
+                        .as_ref()
+                        .and_then(|issuer| issuer.issue(subject, clock.now))
+                    {
+                        save_receipt(tx, subject, clock.now, receipt)?;
+                    }
+                }
+                Ok(Commit(Ok(admitted.keys)))
             })
         })
         .await?
@@ -875,9 +995,27 @@ impl ConsumptionLog {
     pub(crate) async fn join_result(
         &self,
         machine: MachineId,
-    ) -> Result<Option<JoinResult>, Error> {
+    ) -> Result<Option<JoinReceipt>, Error> {
         self.run(move |log| log.read(Error::JoinRecord, |tx| stored_join(tx, machine)))
             .await?
+    }
+
+    /// Signed approvals confirmed here, including any interrupted before publication.
+    /// The caller still checks membership restrictions before publishing.
+    ///
+    /// # Errors
+    /// Returns [`Error::JoinRecord`] if the local record cannot be read.
+    pub async fn settled_join_approvals(&self) -> Result<Vec<Signed<JoinApproval>>, Error> {
+        self.run(|log| {
+            log.read(Error::JoinRecord, |tx| {
+                let mut statement =
+                    tx.prepare("SELECT approval FROM joins WHERE settled = 1 ORDER BY machine")?;
+                statement
+                    .query_map([], |row| parsed(&row.get::<_, String>(0)?))?
+                    .collect()
+            })
+        })
+        .await?
     }
 
     pub(crate) async fn unexpired_admissions(
@@ -887,19 +1025,23 @@ impl ConsumptionLog {
         self.run(move |log| {
             log.read(Error::JoinRecord, |tx| {
                 let at = floored(tx, now)?;
-                let mut statement = tx.prepare("SELECT approval, reply FROM joins")?;
+                let mut statement = tx.prepare("SELECT approval, reply, settled FROM joins")?;
                 let rows = statement.query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, bool>(2)?,
+                    ))
                 })?;
                 let mut admitted = Vec::new();
                 for row in rows {
-                    let (approval, reply) = row?;
+                    let (approval, reply, settled) = row?;
                     if !matches!(parsed::<JoinReply>(&reply)?, JoinReply::Register(_)) {
                         continue;
                     }
                     let approval: Signed<JoinApproval> = parsed(&approval)?;
                     if let Ok(body) = approval.open()
-                        && ployz_core::authority::join::windows(&approval, at).is_ok()
+                        && (settled || ployz_core::authority::join::windows(&approval, at).is_ok())
                     {
                         admitted.push(body.machine);
                     }
@@ -957,36 +1099,16 @@ impl ConsumptionLog {
     ) -> Result<(), Error> {
         self.run(move |log| {
             log.transact(Error::JoinRecord, |tx| {
-                if stored_join(tx, machine)?.is_some_and(|stored| stored.approval != fresh) {
+                if let Some(stored) = stored_join(tx, machine)?
+                    && stored.approval != fresh
+                {
+                    if stored.settled {
+                        return Ok(Refuse(Error::JoinConsumed(machine)));
+                    }
                     keep_floor(tx, verified_at)?;
                     tx.execute("DELETE FROM joins WHERE machine = ?1", [machine.as_str()])?;
                 }
                 Ok(Commit(()))
-            })
-        })
-        .await?
-    }
-
-    /// Replace the stored answer to a join already consumed with `result`, for the same
-    /// approval: a capsule sealed again for a joiner that now opens more of it.
-    ///
-    /// # Errors
-    /// Returns [`Error::JoinRecord`] when the record cannot be read or written, and
-    /// [`Error::JoinConsumed`] when the stored answer is for another approval.
-    pub(crate) async fn replace_join_result(&self, result: JoinResult) -> Result<(), Error> {
-        self.run(move |log| {
-            log.transact(Error::JoinRecord, |tx| {
-                let machine = match result.approval.open() {
-                    Ok(approval) => approval.machine.id,
-                    Err(refusal) => return Ok(Refuse(Error::JoinRefused(refusal))),
-                };
-                match stored_join(tx, machine)? {
-                    Some(stored) if stored.approval == result.approval => {
-                        write_join(tx, machine, &result)?;
-                        Ok(Commit(()))
-                    }
-                    _ => Ok(Refuse(Error::JoinConsumed(machine))),
-                }
             })
         })
         .await?
@@ -1024,7 +1146,7 @@ impl ConsumptionLog {
         self.run(move |log| {
             log.read(Error::JoinRecord, |tx| {
                 let mut statement = tx.prepare(
-                    "SELECT d.body, d.first_key, j.approval, j.reply, j.sealed_trust, d.adding_cli_until
+                    "SELECT d.body, d.first_key, j.approval, j.reply, j.settled, d.adding_cli_until
                      FROM join_drafts d LEFT JOIN joins j ON j.machine = d.machine
                      WHERE d.approval IS NULL AND d.expires_at >= ?1
                      ORDER BY d.machine",
@@ -1041,12 +1163,12 @@ impl ConsumptionLog {
                 })?;
                 let mut unapproved = Vec::new();
                 for row in rows {
-                    let (body, first_key, approval, reply, sealed_trust, adding_cli_until) = row?;
-                    let stored = match (approval, reply, sealed_trust) {
-                        (Some(approval), Some(reply), Some(sealed_trust)) => Some(JoinResult {
+                    let (body, first_key, approval, reply, settled, adding_cli_until) = row?;
+                    let stored = match (approval, reply, settled) {
+                        (Some(approval), Some(reply), Some(settled)) => Some(JoinReceipt {
                             approval: parsed(&approval)?,
                             reply: parsed(&reply)?,
-                            sealed_trust,
+                            settled,
                         }),
                         _ => None,
                     };
@@ -1128,11 +1250,25 @@ impl ConsumptionLog {
 
     pub(crate) async fn settle_join(
         &self,
-        machine: MachineId,
+        approval: Signed<JoinApproval>,
         verified_at: Timestamp,
     ) -> Result<(), Error> {
+        let machine = approval.open().map_err(Error::JoinRefused)?.machine.id;
         self.run(move |log| {
             log.transact(Error::JoinRecord, |tx| {
+                let Some(stored) = stored_join(tx, machine)? else {
+                    return Ok(Refuse(Error::JoinConsumed(machine)));
+                };
+                if stored.approval != approval || !matches!(stored.reply, JoinReply::Register(_)) {
+                    return Ok(Refuse(Error::JoinConsumed(machine)));
+                }
+                if stored.settled {
+                    return Ok(Commit(()));
+                }
+                tx.execute(
+                    "UPDATE joins SET settled = 1 WHERE machine = ?1",
+                    [machine.as_str()],
+                )?;
                 keep_floor(tx, verified_at)?;
                 tx.execute(
                     "DELETE FROM join_drafts WHERE machine = ?1",
@@ -1221,40 +1357,6 @@ impl ConsumptionLog {
         .await?
     }
 
-    pub(crate) async fn take_confirmation(
-        &self,
-        digest: ployz_core::authority::StepDigest,
-        window: ployz_core::authority::ConfirmationWindow,
-    ) -> Result<ConfirmationTake, Error> {
-        self.run(move |log| {
-            log.transact(Error::ApprovalRecord, |tx| {
-                let digest = json(&digest)?;
-                let taken = tx
-                    .query_row(
-                        "SELECT 1 FROM confirmations WHERE digest = ?1",
-                        [&digest],
-                        |_| Ok(()),
-                    )
-                    .optional()?
-                    .is_some();
-                Ok(match (taken, window) {
-                    (true, _) => Commit(ConfirmationTake::Resend),
-                    (false, ployz_core::authority::ConfirmationWindow::Closed) => {
-                        Refuse(Error::ConfirmationRefused(AuthorityRefusal::Expired))
-                    }
-                    (false, ployz_core::authority::ConfirmationWindow::Open) => {
-                        tx.execute(
-                            "INSERT INTO confirmations (digest) VALUES (?1)",
-                            params![digest],
-                        )?;
-                        Commit(ConfirmationTake::First)
-                    }
-                })
-            })
-        })
-        .await?
-    }
-
     pub(crate) async fn floor_and_read_session_clock(
         &self,
         cluster: SealingPublicKey,
@@ -1262,23 +1364,66 @@ impl ConsumptionLog {
     ) -> Result<SessionClock, Error> {
         self.run(move |log| {
             log.transact(Error::ApprovalRecord, |tx| {
-                let now = floored(tx, read())?;
-                keep_floor(tx, now)?;
-                tx.execute(
-                    "DELETE FROM ended_sessions WHERE expires_at < ?1",
-                    [millis(now)?],
-                )?;
-                let mut statement = tx.prepare("SELECT grant_digest FROM ended_sessions")?;
-                let ended = statement
-                    .query_map([], |row| row.get::<_, String>(0))?
-                    .map(|digest| parsed(&digest?))
-                    .collect::<rusqlite::Result<_>>()?;
-                Ok(Commit(SessionClock {
-                    cluster,
-                    now,
-                    ended,
-                    witnessed: Vec::new(),
-                }))
+                Ok(Commit(session_clock(tx, cluster, read())?))
+            })
+        })
+        .await?
+    }
+
+    /// The receipt kept for `witness`, or `check`'s receipt on this Server's floored session
+    /// clock, kept in the same commit. A kept one answers without `check`, so a lost reply
+    /// gets the same time and proof back.
+    ///
+    /// # Errors
+    /// Returns [`Error::ApprovalRecord`] when the record cannot be read or written.
+    pub(crate) async fn witness_once(
+        &self,
+        cluster: SealingPublicKey,
+        witness: SessionWitness,
+        read: impl FnOnce() -> Timestamp + Send + 'static,
+        check: impl FnOnce(&SessionClock) -> Result<ReceiptProof, AuthorityRefusal> + Send + 'static,
+    ) -> Result<Result<(Timestamp, ReceiptProof), AuthorityRefusal>, Error> {
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                let subject = Receipted::Witness(witness);
+                if let Some(kept) = kept_receipt(tx, subject)? {
+                    return Ok(Commit(Ok(kept)));
+                }
+                let clock = session_clock(tx, cluster, read())?;
+                let receipt = match check(&clock) {
+                    Ok(receipt) => receipt,
+                    Err(refusal) => return Ok(Commit(Err(refusal))),
+                };
+                save_receipt(tx, subject, clock.now, receipt)?;
+                Ok(Commit(Ok((clock.now, receipt))))
+            })
+        })
+        .await?
+    }
+
+    /// The receipt kept for each of `versions` this Server admitted under a live session,
+    /// in order.
+    ///
+    /// # Errors
+    /// Returns [`Error::ApprovalRecord`] when the record cannot be read.
+    pub(crate) async fn session_admissions(
+        &self,
+        versions: Vec<SessionAdmission>,
+    ) -> Result<Vec<Option<(Timestamp, ReceiptProof)>>, Error> {
+        self.run(move |log| {
+            log.read(Error::ApprovalRecord, |tx| {
+                versions
+                    .iter()
+                    .map(|asked| {
+                        kept_receipt(
+                            tx,
+                            Receipted::Admission {
+                                witness: asked.witness,
+                                version: asked.version,
+                            },
+                        )
+                    })
+                    .collect()
             })
         })
         .await?
@@ -1696,4 +1841,4 @@ fn closed(preview: &Namespace) -> PreviewRefusal {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -11,7 +11,6 @@ use crate::ingress::{
     error_page::ErrorPage, projection::IngressEndpoint, publication_trace::PublicationTrace,
 };
 
-/// Path the trace page answers on every routed hostname.
 pub(crate) const TRACE_PATH: &str = "/.well-known/ployz/trace";
 
 /// One line of the page. Keys are only ever appended, so readers can rely on the order.
@@ -53,7 +52,6 @@ const CLOUDFLARE_FIELDS: &[(&str, &str)] = &[
     ("client_ip", "{http.vars.client_ip}"),
 ];
 
-/// What a routed hostname's trace page reports as `status`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TraceStatus {
     /// This Server's Caddy has at least one endpoint for the hostname.
@@ -72,7 +70,6 @@ impl TraceStatus {
     }
 }
 
-/// The facts one site's trace page reports.
 pub(super) struct Trace<'a> {
     machine: &'a MachineId,
     deploy: String,
@@ -81,7 +78,6 @@ pub(super) struct Trace<'a> {
 }
 
 impl<'a> Trace<'a> {
-    /// The page of a site that answers nothing published.
     pub(super) fn unpublished(machine: &'a MachineId) -> Self {
         Self {
             machine,
@@ -91,7 +87,6 @@ impl<'a> Trace<'a> {
         }
     }
 
-    /// The page of a published site proxying to `endpoints`.
     pub(super) fn published(
         machine: &'a MachineId,
         trace: &PublicationTrace,

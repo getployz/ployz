@@ -164,8 +164,11 @@ impl LocalMachine {
     pub(super) fn reserved_effect(&self, gate: Gate) -> Result<(), Error> {
         let record = self.record();
         let machine = record.cluster_machine().ok_or(Error::NotParticipating)?;
-        if gate == Gate::Ingress && !machine.accepts_ingress {
-            return Err(crate::docker::Error::WorkNotAccepted.into());
+        if gate == Gate::Ingress {
+            record.require_participating()?;
+            if !machine.accepts_ingress {
+                return Err(crate::docker::Error::WorkNotAccepted.into());
+            }
         }
         if self
             .containers

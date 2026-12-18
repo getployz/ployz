@@ -133,11 +133,17 @@ impl CopyStep {
     /// The restore `terms` names as step 0 of a bundle `signer` signs.
     ///
     /// # Errors
-    /// Returns a source birth that has no canonical form.
+    /// Returns a source birth that has no canonical form, or a new birth that isn't
+    /// restored onto `terms.machine` alone.
     pub fn drafted(
         terms: &CopyTerms,
         signer: SignerKey,
     ) -> Result<(Self, ProposalApproval), super::canonical::CanonicalError> {
+        if !terms.birth.restores_onto(terms.machine) {
+            return Err(super::canonical::CanonicalError::Parse(
+                "a restore's birth names the Server it lands on as restored".into(),
+            ));
+        }
         let body = Self {
             cluster: terms.cluster,
             namespace: terms.namespace.clone(),
@@ -242,7 +248,7 @@ impl CopyVerified {
 /// # Errors
 /// Returns the opening's refusal, a bundle window that is malformed or not yet open, or a
 /// mismatch naming the proposal, the Cluster, this Machine, the Namespace, the source,
-/// the restore point or the new Volume.
+/// the restore point or the new Volume, whose birth must be restored onto this Machine.
 pub fn verify(
     step: &Signed<CopyStep>,
     seed: &SeedVolumeRequest,
@@ -273,7 +279,9 @@ pub fn verify(
         (MismatchField::RestorePoint, body.point == seed.guid),
         (
             MismatchField::CopyDestination,
-            body.into == seed.into && body.into != body.source,
+            body.into == seed.into
+                && body.into != body.source
+                && body.birth.restores_onto(body.machine),
         ),
     ])?;
     let digest = bundle
@@ -301,7 +309,8 @@ pub fn verify(
 /// # Errors
 /// Returns [`AuthorityRefusal::Unsigned`] for a bundle with neither a signature nor a
 /// passkey's answer, and [`AuthorityRefusal::Mismatch`] naming the proposal, the signer,
-/// the step, the Cluster or the Environment, or a malformed bundle or body.
+/// the step, the Cluster, the Environment, or the new Volume for a birth not restored onto
+/// the step's Machine, or a malformed bundle or body.
 pub fn open_listed(step: &Signed<CopyStep>) -> Result<CopyStep, AuthorityRefusal> {
     let Some(bundle) = step.proposal.as_deref() else {
         return Err(AuthorityRefusal::Mismatch {
@@ -313,7 +322,13 @@ pub fn open_listed(step: &Signed<CopyStep>) -> Result<CopyStep, AuthorityRefusal
             purpose: Purpose::Workflow,
         });
     }
-    listed_step(bundle, step)
+    let body = listed_step(bundle, step)?;
+    if !body.birth.restores_onto(body.machine) {
+        return Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::CopyDestination,
+        });
+    }
+    Ok(body)
 }
 
 #[cfg(test)]

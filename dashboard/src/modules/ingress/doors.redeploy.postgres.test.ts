@@ -37,7 +37,7 @@ const applied = (id: string) => Effect.gen(function* () {
 
 /** The Servers, as serving exactly what the Store's Applied State routes, and holding whatever Doors they are told. */
 const servers = asTestDouble<PloyzSession>()({
-  observeEnrollment: () => Effect.succeed({ network: "10.42.0.0/16", machines: [], target_versions: {} }),
+  observeEnrollment: () => Effect.succeed({ network: "10.42.0.0/16", machines: [] }),
   runtimeRows: () => readStore(ORG, { query: "namespace", environment: production }).pipe(
     Effect.map((view) => ({
       machines: [], services: [], unanswered: [], incomplete: [],

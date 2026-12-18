@@ -4,7 +4,8 @@ import { enrollmentIdentitySchema, type EnrollmentTokenRow, redactIpAddresses, r
 import { rustMachineIdSchema } from "#/lib/schema";
 
 const machineId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const display = "XQhwYRG/2fpuX4+RlNuIsE5SfhGdsGpMVVvwu1y2Ak0=";
+const waypostKey = Array.from({ length: 32 }, (_, index) => 255 - index);
+const publicKey = Array.from({ length: 32 }, (_, index) => index);
 
 describe("organization enrollment server-function inputs", () => {
   it("requires exact reset confirmation", () => {
@@ -32,10 +33,11 @@ describe("versioned enrollment identity", () => {
       accepts_ingress: false,
     };
     const identity = Schema.decodeUnknownSync(enrollmentIdentitySchema)({
-      protocolVersion: 1,
+      protocolVersion: 2,
       machineId: Schema.decodeUnknownSync(rustMachineIdSchema)("c".repeat(32)),
       name: "builder",
-      publicKey: display,
+      publicKey,
+      waypostKey,
       advertisedEndpoints: ["203.0.113.10:51820"],
       requestedStorage: "none",
       initialPolicy,
@@ -45,9 +47,9 @@ describe("versioned enrollment identity", () => {
     );
   });
 
-  it("requires protocol version 1 and a rust Machine identity", () => {
+  it("requires protocol version 2 and a rust Machine identity", () => {
     const valid = {
-      protocolVersion: 1,
+      protocolVersion: 2,
       machineId: Schema.decodeUnknownSync(rustMachineIdSchema)("c".repeat(32)),
       initialPolicy: {
         labels: {},
@@ -56,18 +58,25 @@ describe("versioned enrollment identity", () => {
         accepts_ingress: true,
       },
       name: "node-1",
-      publicKey: display,
+      publicKey,
+      waypostKey,
       advertisedEndpoints: ["203.0.113.10:51820"],
       requestedStorage: "none",
     };
     expect(
       Option.isSome(Schema.decodeUnknownOption(enrollmentIdentitySchema)(valid)),
     ).toBe(true);
+    const invalidBytes = [-1, 256, 1.5, "1"].map((byte) => [byte, ...waypostKey.slice(1)]);
+    for (const invalid of [undefined, waypostKey.slice(1), [...waypostKey, 0], ...invalidBytes]) {
+      for (const field of ["publicKey", "waypostKey"]) {
+        expect(Option.isNone(Schema.decodeUnknownOption(enrollmentIdentitySchema)({ ...valid, [field]: invalid }))).toBe(true);
+      }
+    }
     expect(
       Option.isNone(
         Schema.decodeUnknownOption(enrollmentIdentitySchema)({
           ...valid,
-          protocolVersion: 2,
+          protocolVersion: 1,
         }),
       ),
     ).toBe(true);
@@ -83,7 +92,7 @@ describe("versioned enrollment identity", () => {
 
   it.each([null, "203.0.113.10"])("maps enrollment public IP %s without Cloud allocation", (publicIp) => {
     const request = registerRequestFromEnrollmentIdentity({
-      protocolVersion: 1,
+      protocolVersion: 2,
       machineId: Schema.decodeUnknownSync(rustMachineIdSchema)("c".repeat(32)),
       initialPolicy: {
         labels: {},
@@ -92,35 +101,42 @@ describe("versioned enrollment identity", () => {
         accepts_ingress: true,
       },
       name: "node-1",
-      publicKey: display,
+      publicKey,
+      waypostKey,
       advertisedEndpoints: ["203.0.113.10:51820"],
       publicIp,
       requestedStorage: "zfs",
     });
     expect(request.public_ip).toBe(publicIp ?? null);
     expect(request.storage).toBe("zfs");
-    expect(request.public_key).toHaveLength(32);
+    expect(request.public_key).toEqual(publicKey);
+    expect(request.waypost_key).toEqual(waypostKey);
     expect(JSON.stringify(request)).not.toMatch(/\/24/u);
   });
 
-  it("accepts a joiner's capability claim but leaves it out of the saved assignment's request", () => {
+  it("accepts a joiner's capability claim and a founder's abandoned key but leaves them out of the saved assignment's request", () => {
     const identity = {
-      protocolVersion: 1,
+      protocolVersion: 2,
       machineId,
       initialPolicy: { labels: {}, accepts_builds: true, accepts_services: true, accepts_ingress: true },
       name: "node-1",
-      publicKey: display,
+      publicKey,
+      waypostKey,
       advertisedEndpoints: ["203.0.113.10:51820"],
       requestedStorage: "none",
     };
-    const claiming = Schema.decodeUnknownSync(enrollmentIdentitySchema)({ ...identity, capabilities: ["ployz.cluster.doors.v1"] });
+    const abandonsSealingKey = `${"K".repeat(43)}=`;
+    const claiming = Schema.decodeUnknownSync(enrollmentIdentitySchema)({ ...identity, capabilities: ["ployz.cluster.doors.v1"], abandonsSealingKey });
+    expect(claiming.abandonsSealingKey).toBe(abandonsSealingKey);
     expect(claiming.capabilities).toEqual(["ployz.cluster.doors.v1"]);
     expect(Schema.decodeUnknownSync(enrollmentIdentitySchema)(identity).capabilities).toBeUndefined();
     expect(registerRequestFromEnrollmentIdentity(claiming)).toEqual(
       registerRequestFromEnrollmentIdentity(Schema.decodeUnknownSync(enrollmentIdentitySchema)(identity)),
     );
     expect(registerRequestFromEnrollmentIdentity(claiming)).not.toHaveProperty("capabilities");
+    expect(registerRequestFromEnrollmentIdentity(claiming)).not.toHaveProperty("abandonsSealingKey");
     expect(Option.isNone(Schema.decodeUnknownOption(enrollmentIdentitySchema)({ ...identity, capabilities: [1] }))).toBe(true);
+    expect(Option.isNone(Schema.decodeUnknownOption(enrollmentIdentitySchema)({ ...identity, abandonsSealingKey: "K" }))).toBe(true);
   });
 
 });

@@ -12,7 +12,6 @@
 pub mod admission;
 pub mod birth;
 pub mod bucket;
-pub mod confirmation;
 pub mod copy;
 pub mod coverage;
 pub mod deploy;
@@ -25,10 +24,10 @@ mod open;
 pub mod preview_draft;
 pub mod private_access;
 pub mod proposal;
+pub mod receipt;
 pub mod recovery;
 pub mod refusal;
 pub mod removal;
-pub mod retire;
 pub mod rule;
 pub mod rule_draft;
 pub mod scope;
@@ -53,10 +52,6 @@ pub use birth::{
 pub use bucket::{
     BucketApproval, BucketFacts, BucketRecord, InstalledBucket, VerifiedBucket, bucket_challenge,
 };
-pub use confirmation::{
-    ConfirmationDraft, ConfirmationFacts, ConfirmationStep, ConfirmationTerms,
-    ConfirmationVerified, ConfirmationWindow, ConfirmedMirror, ConfirmedVolume, SkippedHolder,
-};
 pub use copy::{CopyDraft, CopyFacts, CopyStep, CopyTerms, CopyVerified, CopyWindow};
 pub use deploy::{ApprovedChange, PayloadDigest};
 pub use join::{JoinApproval, Member, PasskeyJoinDraft};
@@ -79,13 +74,13 @@ pub use private_access::{
     key_approval_challenge,
 };
 pub use proposal::{ProposalApproval, ProposalRef, ProposalStep, StepKind};
+pub use receipt::{Installation, ReceiptProof, ReceiptPurpose, ReceiptTrust, Receipted};
 pub use recovery::{
     Declared, HolderRef, Recover, RecoveryDeclaration, RecoveryFacts, UnixSeconds,
     verify_declaration, verify_recover,
 };
 pub use refusal::{AuthorityRefusal, MismatchField, NamedVolume};
 pub use removal::{RemovalApproval, RemovalFacts, RemovalTerms};
-pub use retire::{RetireDraft, RetireFacts, RetireStep, RetireTerms};
 pub use rule::{
     AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest, ChargedAuthority,
     CommitApproval, CommitAuthority, CommitSha, GithubClaims, GithubSource, KeptRule,
@@ -101,8 +96,8 @@ pub use scope::{
     KeyScope, PlaceService, Reach, TrustedGrant, ValueReach,
 };
 pub use session::{
-    EndSession, Ending, GrantDigest, InSession, SessionAdmission, SessionClock, SessionGrant,
-    SessionTerms, SessionWitness, SignedBodyDigest, VersionBodyDigest, Witnessed,
+    EndSession, Ending, Evidence, GrantDigest, InSession, SessionAdmission, SessionClock,
+    SessionGrant, SessionTerms, SessionWitness, SignedBodyDigest, VersionBodyDigest,
 };
 pub use source::{
     ReviewedSource, SOURCE_IMAGE_PREFIX, SignedSource, SourceBuildMac, SourceBuilt, SourceError,

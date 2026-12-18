@@ -14,9 +14,7 @@ use tokio::time::Instant;
 use super::Client;
 use crate::{
     setup_retry::{self, Expected},
-    transport::{
-        ConnectError, TransportError, UNARY_RETRY_DELAYS, keep_lost_call, keep_target_reply,
-    },
+    transport::{ConnectError, TransportError, UNARY_RETRY_DELAYS, keep_lost_call},
 };
 
 /// What a call site lets the engine send again.
@@ -151,7 +149,7 @@ impl Repeat<'static> {
 }
 
 impl<'a> Repeat<'a> {
-    /// Send to `target`, through the entry.
+    /// Send to `target` over this client's own connection to it.
     #[must_use]
     pub const fn to<'b>(self, target: &'b MachineTarget) -> Repeat<'b> {
         self.toward(Some(target))
@@ -266,7 +264,7 @@ impl<'a> Once<'a> {
         }
     }
 
-    /// Send to `target`, through the entry.
+    /// Send to `target` over this client's own connection to it.
     #[must_use]
     pub const fn to<'b>(self, target: &'b MachineTarget) -> Once<'b> {
         self.toward(Some(target))
@@ -312,11 +310,11 @@ impl Client {
     /// Issue one unary RPC, as `call` says. The response type is derived from the RPC, so a
     /// request cannot be paired with the wrong response.
     ///
-    /// A call made once sends once. A read or keyed mutation redials the same connection and
-    /// sends again, up to three more times: transient transport drops (`Attempt`, tonic
-    /// `Unavailable` and `DeadlineExceeded`) retry, and so does a failure the entry's router
-    /// reported, on the channel it came back on. Domain `Remote` errors and other gRPC status
-    /// codes are not retried.
+    /// A call made once sends once. A read or keyed mutation redials the same connection to
+    /// the same Machine and sends again, up to three more times: transient transport drops
+    /// (`Attempt`, tonic `Unavailable` and `DeadlineExceeded`) retry. Domain `Remote` errors,
+    /// other gRPC status codes and a target with no route are not retried, and no retry
+    /// goes to another Server.
     ///
     /// # Errors
     ///
@@ -378,7 +376,7 @@ impl Client {
         let mut delays = UNARY_RETRY_DELAYS.iter().copied();
         let mut redial = false;
         // A reply on an earlier attempt means the target was not silent throughout.
-        let mut reply: Option<ConnectError> = None;
+        let mut replied = false;
         // An earlier attempt that went out and lost its answer may have been done.
         let mut lost: Option<ConnectError> = None;
         loop {
@@ -389,17 +387,12 @@ impl Client {
                 Ok(response) => return Ok(response),
                 Err(error) => error,
             };
-            // The entry's router made this failure, so the channel to the entry works.
-            let entry_answered = error.routed_by_entry();
             if error.timed_out() {
-                return Err(match (error, &reply) {
-                    (ConnectError::Rpc(timeout), Some(_)) => {
-                        ConnectError::Rpc(timeout.after_a_reply())
-                    }
-                    (error, _) => error,
-                });
+                if replied && let ConnectError::Rpc(timeout) = error {
+                    return Err(ConnectError::Rpc(timeout.after_a_reply()));
+                }
+                return Err(error);
             }
-            let error = keep_target_reply(&mut reply, error);
             if error.retry() != Retry::Now {
                 return Err(keep_lost_call(lost, error));
             }
@@ -412,21 +405,17 @@ impl Client {
                 return Err(keep_lost_call(lost, error));
             }
             tokio::time::sleep(delay).await;
-            redial = !entry_answered;
+            redial = true;
             if error.target_replied() {
                 // The target answered after the loss: that answer is the news now.
                 lost = None;
-                reply = Some(error);
+                replied = true;
             } else if error.unreplied() {
                 lost = Some(error);
             }
         }
     }
 
-    /// One attempt, after the redial it asks for. Only a deadline spent waiting on a confirmed
-    /// entry is evidence the target is silent; one spent reconnecting to the entry says nothing
-    /// about it. An entry that just reported the target silent on this channel counts as
-    /// confirmed, as one a redial checked does.
     async fn attempt(
         &mut self,
         path: &'static str,
@@ -435,11 +424,14 @@ impl Client {
         redial: bool,
         limit: Limit,
     ) -> Result<RpcResponse, ConnectError> {
-        if redial {
+        if redial && let Some(target) = target.filter(|target| !self.session.last_entry_is(target))
+        {
+            self.routes.redial(target.as_str()).await;
+        } else if redial {
             match limit {
-                Limit::Unbounded => self.session.redial().await?,
+                Limit::Unbounded => self.session.reconnect(target).await?,
                 Limit::Until(deadline, _) => {
-                    match tokio::time::timeout_at(deadline, self.session.redial()).await {
+                    match tokio::time::timeout_at(deadline, self.session.reconnect(target)).await {
                         Ok(confirmed) => confirmed?,
                         Err(_) => {
                             return Err(tonic::Status::deadline_exceeded(
@@ -475,17 +467,15 @@ impl Client {
     ) -> Result<RpcResponse, ConnectError> {
         let progress = match (wait.server, target) {
             (Some(server), _) => format!("Could not reach Server {server}"),
-            (None, Some(target)) => format!(
-                "Could not reach Server {} via {}",
-                target.as_str().escape_debug(),
-                self.connection()
-            ),
+            (None, Some(target)) => {
+                format!("Could not reach Server {}", target.as_str().escape_debug())
+            }
             (None, None) => format!("Could not reach {}", self.connection()),
         };
         let mut redial = false;
         setup_retry::run_expecting(
             self,
-            &crate::setup_retry::WaitNotices,
+            &crate::transport::WaitNotices,
             &progress,
             wait.expected,
             wait.wait,

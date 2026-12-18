@@ -1,87 +1,61 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
-    net::{IpAddr, SocketAddr},
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
 use futures_util::future::join_all;
 use ployz_core::{
     Asked, ContainerId, ContainerKind, ContainerLocator, ContainerObservation, ContainerWant,
-    CopyRotation, EnsuredContainer, Gen, MACHINE_API_PORT, Machine, MachineId, QualifiedService,
-    ResolvedServiceSpec, RouteQuestion, ServiceMode,
+    CopyRotation, EnsuredContainer, Gen, Machine, MachineId, QualifiedService, ResolvedServiceSpec,
+    ServiceMode,
 };
 use tokio::{sync::watch, time::Instant};
 
 use crate::{
-    corrosion::{
-        AdminClient, Error as CorrosionError, MachineView, ReplicatedObservations, ReplicatedStore,
-        wait_for_catch_up,
-    },
-    ingress::PublishedRoutes,
-    live_routes::{Heard, Question, READ_BOUND},
-    machine::{LocalMachine, LocalMachineError},
-    mesh_peer::{confirmed_row, deploy_input, inspect_peer, recreates, target_versions},
-    route_acks::{Ackers, Membership, sample_ackers},
+    live_routes::{Heard, Question},
+    machine::{LocalMachine, LocalMachineError, LocalMachineRecord},
+    mesh_peer::{confirmed_row, deploy_input, recreates},
+    owners::{MachineView, ViewedMachines},
+    route_acks::{Membership, required_ackers},
 };
 
 pub(crate) const BOOT_PASS_WAIT: Duration = ployz_core::ACK_WAIT;
 
-pub struct BootPassGuard(watch::Sender<bool>);
-
-pub struct BootPassWait(watch::Receiver<bool>);
-
-#[must_use]
-pub fn boot_pass_signal() -> (BootPassGuard, BootPassWait) {
-    let (sender, receiver) = watch::channel(false);
-    (BootPassGuard(sender), BootPassWait(receiver))
-}
-
-impl BootPassGuard {
-    pub fn pass(&self) {
-        self.0.send_replace(true);
-    }
-}
-
-impl Drop for BootPassGuard {
-    fn drop(&mut self) {
-        self.pass();
-    }
-}
-
-impl BootPassWait {
-    pub(crate) async fn passed(&self) {
-        let mut passed = self.0.clone();
-        let _ = passed.wait_for(|passed| *passed).await;
-    }
-}
-const PEER_TIMEOUT: Duration = Duration::from_secs(2);
-const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PEER_RETRY: Duration = Duration::from_secs(1);
 /// Retries end this long before the deadline, so the Outs they decide still go.
 const OUT_MARGIN: Duration = Duration::from_secs(30);
 const ROUND_BACKOFF: Duration = Duration::from_secs(1);
 const ROUND_BACKOFF_MAX: Duration = Duration::from_secs(8);
+/// The most the pass waits, in all, for a view it can judge. The Machine view
+/// publishes within a second, an owner's inventory fetch takes up to 3s, and a
+/// missed fetch retries 2s later, so this covers the first round and five retries
+/// of a peer still coming up. A Server away longer leaves every copy here In, and
+/// held-back restarts wait no longer for it.
+const SETTLE: Duration = Duration::from_secs(30);
 
 pub(crate) type Answers = BTreeMap<QualifiedService, BTreeMap<MachineId, Heard>>;
 
-pub trait BootHost: Send + Sync {
+/// Why a sweep has no view to judge.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Unready {
+    /// The Machine view, an inventory, the roster or the record is still changing.
+    Settling(&'static str),
+    /// Waiting cannot help.
+    Never(&'static str),
+}
+
+trait BootHost: Send + Sync {
     fn machine_id(&self) -> MachineId;
-    /// One round over the peers. The first answer wins.
-    fn peer_targets(&self) -> impl Future<Output = Peers> + Send;
-    fn local_actor(&self) -> impl Future<Output = Result<String, CorrosionError>> + Send;
-    fn catch_up(
-        &self,
-        target: &BTreeMap<String, i64>,
-    ) -> impl Future<Output = Result<(), CorrosionError>> + Send;
-    fn observe(&self) -> impl Future<Output = Result<Observed, CorrosionError>> + Send;
+    fn observe(&self) -> impl Future<Output = Result<Observed, Unready>> + Send;
     fn routes(
         &self,
         membership: &Membership,
         asked: Question,
     ) -> impl Future<Output = Answers> + Send;
     /// `container` as `machine` observes it now, with the environment and Config
-    /// content a store row drops. `None` means it did not answer.
+    /// content omitted from inventory. `None` means it did not answer.
     fn inspect(
         &self,
         machine: MachineId,
@@ -94,21 +68,12 @@ pub trait BootHost: Send + Sync {
 }
 
 #[derive(Clone)]
-pub enum Peers {
-    /// This Machine founded the Cluster, and its Machine list names no other
-    /// Machine and has no partly replicated row. An empty list counts too. A
-    /// joiner is never alone: its first read can predate its peers' rows.
-    Alone,
-    /// The Machine list is unread, or no peer answered.
-    Silent,
-    /// A peer's store versions.
-    Answered(BTreeMap<String, i64>),
-}
-
-#[derive(Clone)]
-pub struct Observed {
+struct Observed {
     pub(crate) containers: Vec<ContainerObservation>,
     pub(crate) membership: Membership,
+    /// Changes with the Machine record the view was read under. A spec confirmed
+    /// under another record decides nothing.
+    pub(crate) record: u64,
 }
 
 /// A local In copy, and the gen of the newest In siblings every live proxy routes.
@@ -135,10 +100,8 @@ impl<'a> Candidate<'a> {
     }
 }
 
-fn serving(membership: &Membership, copy: &ContainerObservation) -> bool {
-    copy.kind == ContainerKind::ServiceContainer
-        && *copy.rotation() == CopyRotation::In
-        && !membership.down.contains(&copy.machine_id)
+fn serving(copy: &ContainerObservation) -> bool {
+    copy.kind == ContainerKind::ServiceContainer && *copy.rotation() == CopyRotation::In
 }
 
 fn pre_candidates<'a>(
@@ -146,6 +109,7 @@ fn pre_candidates<'a>(
     Observed {
         containers,
         membership,
+        ..
     }: &'a Observed,
 ) -> Vec<&'a ContainerObservation> {
     if !membership.ackers.complete() {
@@ -155,10 +119,10 @@ fn pre_candidates<'a>(
         .iter()
         .filter(|copy| {
             copy.machine_id == *local
-                && serving(membership, copy)
-                && membership.ackers.must_ack(&copy.resolved_spec)
+                && serving(copy)
+                && copy.resolved_spec.publishes_hostname()
                 && containers.iter().any(|sibling| {
-                    serving(membership, sibling)
+                    serving(sibling)
                         && sibling.container_id != copy.container_id
                         && sibling.identity() == copy.identity()
                         && sibling.copy_gen() > copy.copy_gen()
@@ -167,11 +131,7 @@ fn pre_candidates<'a>(
         .collect()
 }
 
-async fn ask<H: BootHost>(
-    host: &H,
-    observed: &Observed,
-    route_publishes: &watch::Receiver<PublishedRoutes>,
-) -> Answers {
+async fn ask<H: BootHost>(host: &H, observed: &Observed) -> Answers {
     let local = host.machine_id();
     let asked: Question = pre_candidates(&local, observed)
         .into_iter()
@@ -180,9 +140,7 @@ async fn ask<H: BootHost>(
             let copies = observed
                 .containers
                 .iter()
-                .filter(|sibling| {
-                    serving(&observed.membership, sibling) && sibling.identity() == service
-                })
+                .filter(|sibling| serving(sibling) && sibling.identity() == service)
                 .map(|sibling| sibling.container_id)
                 .collect();
             (service, Asked::Copies(copies))
@@ -191,15 +149,7 @@ async fn ask<H: BootHost>(
     if asked.is_empty() {
         return Answers::new();
     }
-    let own = Heard::of(route_publishes.borrow().evidence.answer(&asked));
-    let mut heard = host.routes(&observed.membership, asked.clone()).await;
-    for service in asked.keys() {
-        heard
-            .entry(service.clone())
-            .or_default()
-            .insert(local, own.clone());
-    }
-    heard
+    host.routes(&observed.membership, asked).await
 }
 
 fn routes_in(heard: &Answers, proxy: &MachineId, copy: &ContainerObservation) -> bool {
@@ -215,13 +165,14 @@ fn candidates<'a>(
     Observed {
         containers,
         membership,
+        ..
     }: &'a Observed,
     heard: &Answers,
 ) -> Vec<Candidate<'a>> {
     if !membership.ackers.complete() {
         return Vec::new();
     }
-    let serving = |copy: &&ContainerObservation| serving(membership, copy);
+    let serving = |copy: &&ContainerObservation| serving(copy);
     containers
         .iter()
         .filter(serving)
@@ -229,7 +180,7 @@ fn candidates<'a>(
         .filter_map(|copy| {
             let service = copy.identity();
             let acked = |sibling: &ContainerObservation| {
-                if !membership.ackers.must_ack(&copy.resolved_spec) {
+                if !copy.resolved_spec.publishes_hostname() {
                     return sibling.runtime.may_serve() && sibling.address.is_some();
                 }
                 membership
@@ -386,6 +337,13 @@ async fn confirmed<H: BootHost>(
     loop {
         if let Some(answer) = host.inspect(machine, container).await {
             let serves = answer.runtime.may_serve() && answer.address.is_some();
+            if answer.container_id != container
+                || answer.identity() != row.identity()
+                || answer.resolved_spec.publishes_hostname()
+                    != row.resolved_spec.publishes_hostname()
+            {
+                return None;
+            }
             let spec = confirmed_row(row, answer).map(|spec| (spec, serves));
             if spec.is_none() {
                 tracing::info!(
@@ -403,19 +361,23 @@ async fn confirmed<H: BootHost>(
     }
 }
 
-/// Runs the whole pass under one [`BOOT_PASS_WAIT`] deadline, and stops it there.
-pub async fn run<H: BootHost>(
-    host: H,
-    first_synced: watch::Receiver<bool>,
-    route_publishes: watch::Receiver<PublishedRoutes>,
-) {
+pub async fn run(host: DaemonHost, first_synced: watch::Receiver<bool>) {
+    let round = Mutex::new((host.machine.record(), 0));
+    run_pass(Session { host, round }, first_synced).await;
+}
+
+async fn run_pass<H: BootHost>(host: H, first_synced: watch::Receiver<bool>) {
     let deadline = Instant::now() + BOOT_PASS_WAIT;
     let mut sent = 0;
-    let pass = pass(&host, first_synced, route_publishes, deadline, &mut sent);
+    let pass = pass(&host, first_synced, deadline, &mut sent);
     match tokio::time::timeout_at(deadline, pass).await {
         Ok(Ok(())) => {}
-        Ok(Err(error)) => {
-            tracing::warn!(error = %ployz_core::error_chain::inline(&error), "boot pass skipped, could not read the store");
+        Ok(Err(Unready::Never(why))) => tracing::info!("boot pass skipped: {why}"),
+        Ok(Err(Unready::Settling(why))) => {
+            tracing::warn!(
+                "boot pass left every copy here In, no view settled within {}s: {why}",
+                SETTLE.as_secs()
+            );
         }
         Err(_) => {
             // An admitted Out finishes even when the pass stops waiting for it.
@@ -427,64 +389,62 @@ pub async fn run<H: BootHost>(
     }
 }
 
-/// Waits for this Machine's first container sync, a peer's store versions,
-/// catch-up to them, and a route publish that read the store after catch-up, then
-/// decides once.
 async fn pass<H: BootHost>(
     host: &H,
     mut first_synced: watch::Receiver<bool>,
-    mut route_publishes: watch::Receiver<PublishedRoutes>,
     deadline: Instant,
     sent: &mut usize,
-) -> Result<(), CorrosionError> {
+) -> Result<(), Unready> {
     if first_synced.wait_for(|synced| *synced).await.is_err() {
         std::future::pending::<()>().await;
     }
-    let mut target = loop {
-        match host.peer_targets().await {
-            Peers::Answered(target) => break target,
-            Peers::Alone => {
-                tracing::info!(
-                    "boot pass skipped, this Machine is the only one in its Machine list"
-                );
-                return Ok(());
-            }
-            Peers::Silent => tokio::time::sleep(PEER_RETRY).await,
-        }
-    };
-    // A power cut can lose this Machine's last commits, which only its own later
-    // writes would replace, so its own actor is never a target.
-    let local = actor_key(&host.local_actor().await?);
-    target.retain(|actor, _| actor_key(actor) != local);
-    host.catch_up(&target).await?;
-    tracing::info!("boot pass caught up to the peer's store versions");
-    // The publish in flight may have read the store before catch-up, so the one
-    // after it is the first that surely read it after.
-    let after = route_publishes.borrow_and_update().count + 2;
-    if route_publishes
-        .wait_for(|published| published.count >= after)
-        .await
-        .is_err()
-    {
-        return std::future::pending().await;
-    }
-    tracing::info!("boot pass saw this Machine's routes published after catch-up");
     let local = host.machine_id();
     let retry_until = deadline.checked_sub(OUT_MARGIN).unwrap_or(deadline);
     let mut fetched = BTreeMap::new();
+    let binding = |row: &ContainerObservation| {
+        (
+            row.container_id,
+            row.machine_id,
+            row.copy_gen(),
+            row.identity(),
+        )
+    };
     let mut tried = BTreeSet::new();
     let mut outs = BTreeSet::new();
     let mut backoff = ROUND_BACKOFF;
+    let (mut settling, mut settle_backoff) = (Duration::ZERO, ROUND_BACKOFF);
+    let mut record = None;
     loop {
-        let (observed, heard) = sweep(host, &route_publishes).await?;
+        let (observed, heard) = match sweep(host).await {
+            Ok(swept) => swept,
+            Err(Unready::Settling(why)) => {
+                let wait = jittered(settle_backoff);
+                if settling + wait > SETTLE || Instant::now() + wait >= retry_until {
+                    return Err(Unready::Settling(why));
+                }
+                tracing::info!("boot pass looks again in {wait:?}: {why}");
+                tokio::time::sleep(wait).await;
+                settling += wait;
+                settle_backoff = (settle_backoff * 2).min(ROUND_BACKOFF_MAX);
+                continue;
+            }
+            Err(never) => return Err(never),
+        };
+        if record
+            .replace(observed.record)
+            .is_some_and(|was| was != observed.record)
+        {
+            fetched.clear();
+            tried.clear();
+        }
         let rows = candidates(&local, &observed, &heard)
             .iter()
             .flat_map(Candidate::rows)
-            .filter(|row| !fetched.contains_key(&row.container_id))
-            .map(|row| (row.container_id, row))
+            .filter(|row| !fetched.contains_key(&binding(row)))
+            .map(|row| (binding(row), row))
             .collect::<BTreeMap<_, _>>();
         if rows.keys().any(|container| !tried.contains(container)) {
-            tried.extend(rows.keys().copied());
+            tried.extend(rows.keys().cloned());
             fetched.extend(
                 join_all(rows.into_iter().map(|(container, row)| async move {
                     Some((container, confirmed(host, row, retry_until).await?))
@@ -495,12 +455,21 @@ async fn pass<H: BootHost>(
             );
             continue;
         }
-        decide(host, &observed, &heard, &fetched, &mut outs, sent).await;
+        let current = observed
+            .containers
+            .iter()
+            .filter_map(|row| {
+                fetched
+                    .get(&binding(row))
+                    .map(|answer| (row.container_id, answer))
+            })
+            .collect();
+        decide(host, &observed, &heard, &current, &mut outs, sent).await;
         let left = unresolved(&local, &observed, &heard, &outs);
         if left == 0 {
             return Ok(());
         }
-        let wait = backoff.mul_f64(1.0 + fastrand::f64() / 2.0);
+        let wait = jittered(backoff);
         if Instant::now() + wait >= retry_until {
             tracing::info!(
                 "boot pass left {left} In copies here, a proxy never answered for their Service"
@@ -516,12 +485,13 @@ async fn pass<H: BootHost>(
     }
 }
 
-async fn sweep<H: BootHost>(
-    host: &H,
-    route_publishes: &watch::Receiver<PublishedRoutes>,
-) -> Result<(Observed, Answers), CorrosionError> {
+fn jittered(backoff: Duration) -> Duration {
+    backoff.mul_f64(1.0 + fastrand::f64() / 2.0)
+}
+
+async fn sweep<H: BootHost>(host: &H) -> Result<(Observed, Answers), Unready> {
     let observed = host.observe().await?;
-    let heard = ask(host, &observed, route_publishes).await;
+    let heard = ask(host, &observed).await;
     Ok((observed, heard))
 }
 
@@ -529,7 +499,7 @@ async fn decide<H: BootHost>(
     host: &H,
     observed: &Observed,
     heard: &Answers,
-    fetched: &BTreeMap<ContainerId, (ResolvedServiceSpec, bool)>,
+    fetched: &BTreeMap<ContainerId, &(ResolvedServiceSpec, bool)>,
     outs: &mut BTreeSet<ContainerId>,
     sent: &mut usize,
 ) {
@@ -544,11 +514,7 @@ async fn decide<H: BootHost>(
         .collect();
     let mut judged = candidates(&host.machine_id(), observed, heard);
     for candidate in &mut judged {
-        if !observed
-            .membership
-            .ackers
-            .must_ack(&candidate.copy.resolved_spec)
-        {
+        if !candidate.copy.resolved_spec.publishes_hostname() {
             candidate
                 .newest
                 .retain(|sibling| !not_serving.contains(&sibling.container_id));
@@ -599,124 +565,142 @@ async fn decide<H: BootHost>(
     }
 }
 
-fn actor_key(actor: &str) -> String {
-    actor.replace('-', "").to_ascii_lowercase()
-}
-
-fn alone(
-    machines: &ReplicatedObservations<Machine, MachineId>,
-    local: &MachineId,
-    bootstrap: &[Machine],
-) -> bool {
-    bootstrap.is_empty()
-        && machines.incomplete_ids.is_empty()
-        && machines
-            .observations
-            .iter()
-            .all(|machine| machine.id == *local)
-}
-
 pub struct DaemonHost {
     pub machine_id: MachineId,
     pub machine: LocalMachine,
-    pub replicated: ReplicatedStore,
     pub machines: MachineView,
-    pub admin: AdminClient,
 }
 
-impl BootHost for DaemonHost {
+struct Session {
+    host: DaemonHost,
+    /// The record the latest sweep read, and how often it changed. Every fetch and
+    /// Out after that sweep runs only while the record is still this one.
+    round: Mutex<(Arc<LocalMachineRecord>, u64)>,
+}
+
+impl Session {
+    fn check_record(&self) -> Result<(), LocalMachineError> {
+        let round = self.round.lock().unwrap_or_else(PoisonError::into_inner);
+        if Arc::ptr_eq(&round.0, &self.host.machine.record()) {
+            Ok(())
+        } else {
+            Err(LocalMachineError::Unavailable(
+                "Machine assignments changed during the boot pass.",
+            ))
+        }
+    }
+
+    /// Binds this sweep to the current record.
+    fn rebind(&self) -> (Arc<LocalMachineRecord>, u64) {
+        let record = self.host.machine.record();
+        let mut round = self.round.lock().unwrap_or_else(PoisonError::into_inner);
+        if !Arc::ptr_eq(&round.0, &record) {
+            *round = (record, round.1 + 1);
+        }
+        round.clone()
+    }
+}
+
+fn has_peer(assignments: &[Machine], local: MachineId) -> bool {
+    assignments.iter().any(|machine| machine.id == local)
+        && assignments.iter().any(|machine| machine.id != local)
+}
+
+/// What this Machine's record and view show, or why they show nothing to judge
+/// yet. A Machine alone, a record of another Machine or a conflict never settles.
+fn read(
+    local: MachineId,
+    record: &LocalMachineRecord,
+    machines: Option<&ViewedMachines>,
+) -> Result<(Vec<ContainerObservation>, Membership), Unready> {
+    let assignments = record.assignments();
+    if record.id() != local || record.conflicts().next().is_some() || !has_peer(assignments, local)
+    {
+        return Err(Unready::Never(
+            "Boot cleanup needs undisputed assignments for this Machine and a peer.",
+        ));
+    }
+    let machines = machines.ok_or(Unready::Settling("The Machine view is unavailable."))?;
+    if !machines.conflicts.is_empty() {
+        return Err(Unready::Never(
+            "The Machine view holds conflicting Machines.",
+        ));
+    }
+    let membership = required_ackers(machines);
+    if !membership.ackers.complete()
+        || assignments.len() != machines.observations.len()
+        || assignments.iter().any(|assigned| {
+            !machines.get(&assigned.id).is_some_and(|peer| {
+                peer.subnet == assigned.subnet
+                    && peer.public_key == assigned.public_key
+                    && peer.waypost_key == assigned.waypost_key
+            })
+        })
+    {
+        return Err(Unready::Settling(
+            "The Machine view does not match the current assignments yet.",
+        ));
+    }
+    let mut containers = Vec::new();
+    for assigned in assignments {
+        let (copies, current) = machines.containers(assigned);
+        if !current {
+            return Err(Unready::Settling(
+                "An owner's inventory is not current yet.",
+            ));
+        }
+        containers.extend_from_slice(copies);
+    }
+    let mut ids = BTreeSet::new();
+    if containers.iter().any(|copy| !ids.insert(copy.container_id)) {
+        return Err(Unready::Never(
+            "More than one copy has the same Container ID.",
+        ));
+    }
+    Ok((containers, membership))
+}
+
+impl BootHost for Session {
     fn machine_id(&self) -> MachineId {
-        self.machine_id
+        self.host.machine_id
     }
 
-    async fn peer_targets(&self) -> Peers {
-        let Some(machines) = self.machines.current() else {
-            return Peers::Silent;
-        };
-        if alone(
-            &machines,
-            &self.machine_id,
-            &self.machine.record().bootstrap(),
-        ) {
-            return Peers::Alone;
+    async fn observe(&self) -> Result<Observed, Unready> {
+        let (record, epoch) = self.rebind();
+        let machines = self.host.machines.current();
+        let (containers, membership) = read(self.machine_id(), &record, machines.as_deref())?;
+        if self.check_record().is_err() {
+            return Err(Unready::Settling(
+                "Machine assignments changed while the boot pass read them.",
+            ));
         }
-        for peer in machines
-            .observations
-            .iter()
-            .filter(|peer| peer.id != self.machine_id)
-        {
-            let address =
-                SocketAddr::new(IpAddr::V6(peer.management_address().0), MACHINE_API_PORT);
-            match tokio::time::timeout(PEER_TIMEOUT, target_versions(address)).await {
-                Ok(Ok(target)) => {
-                    tracing::info!("boot pass read store versions from {}", peer.name);
-                    return Peers::Answered(target);
-                }
-                Ok(Err(error)) => {
-                    tracing::debug!(error = %ployz_core::error_chain::inline(&error), "boot pass could not ask {}", peer.name);
-                }
-                Err(_) => tracing::debug!("boot pass timed out asking {}", peer.name),
-            }
-        }
-        Peers::Silent
-    }
-
-    async fn local_actor(&self) -> Result<String, CorrosionError> {
-        self.replicated.local_actor().await
-    }
-
-    async fn catch_up(&self, target: &BTreeMap<String, i64>) -> Result<(), CorrosionError> {
-        wait_for_catch_up(&self.replicated, target).await
-    }
-
-    async fn observe(&self) -> Result<Observed, CorrosionError> {
-        let (containers, disabled) = tokio::try_join!(
-            self.replicated.containers(),
-            self.replicated.disabled_proxies()
-        )?;
-        let membership = match self.machines.current() {
-            Some(machines) => {
-                sample_ackers(&machines, &disabled, &self.machine_id, &self.admin).await
-            }
-            None => Membership {
-                ackers: Ackers::Unread,
-                down: Default::default(),
-                addresses: Default::default(),
-            },
-        };
         Ok(Observed {
-            containers: containers.observations,
+            containers,
             membership,
+            record: epoch,
         })
     }
 
     async fn routes(&self, membership: &Membership, asked: Question) -> Answers {
-        let Some(waits) = self.machine.route_waits() else {
+        let Some(waits) = self.host.machine.route_waits() else {
             return Answers::new();
         };
-        let proxies = membership
-            .proxies()
-            .into_iter()
-            .filter(|proxy| proxy.id != self.machine_id)
-            .collect::<Vec<_>>();
-        let services = asked.keys().cloned().collect::<Vec<_>>();
+        let within = crate::live_routes::READ_BOUND;
         let questions = asked
-            .into_iter()
-            .map(|(service, asked)| RouteQuestion {
+            .iter()
+            .map(|(service, copies)| ployz_core::RouteQuestion {
                 token: None,
-                service,
-                asked,
+                service: service.clone(),
+                asked: copies.clone(),
                 satisfied: BTreeSet::new(),
-                budget_ms: crate::live_routes::millis(READ_BOUND),
+                budget_ms: crate::live_routes::millis(within),
                 proxies: BTreeSet::new(),
             })
             .collect();
-        waits
-            .read(questions, &proxies, READ_BOUND)
-            .await
-            .into_iter()
-            .zip(services)
-            .map(|((_, heard), service)| (service, heard))
+        let replies = waits.read(questions, &membership.proxies(), within).await;
+        asked
+            .into_keys()
+            .zip(replies.into_iter().map(|(_, heard)| heard))
             .collect()
     }
 
@@ -725,8 +709,8 @@ impl BootHost for DaemonHost {
         machine: MachineId,
         container: ContainerId,
     ) -> Option<ContainerObservation> {
-        if machine == self.machine_id {
-            return self
+        if machine == self.machine_id() {
+            return self.host
                 .machine
                 .containers()?
                 .observation().inspect_managed(&container, &machine)
@@ -736,18 +720,15 @@ impl BootHost for DaemonHost {
                 })
                 .ok();
         }
-        let (name, address) = {
-            let machines = self.machines.current()?;
-            let peer = machines.get(&machine)?;
-            (peer.name.clone(), peer.management_address())
-        };
-        inspect_peer(&name, address, container, INSPECT_TIMEOUT)
-            .await
-            .map(|details| details.container)
+        self.check_record().ok()?;
+        let answer = self.host.machine.inspect_peer(machine, container).await?;
+        self.check_record().ok()?;
+        Some(answer.container)
     }
 
     async fn ensure(&self, want: ContainerWant) -> Result<EnsuredContainer, LocalMachineError> {
-        self.machine.ensure_container(want, None).await
+        self.check_record()?;
+        self.host.machine.ensure_container(want, None).await
     }
 }
 

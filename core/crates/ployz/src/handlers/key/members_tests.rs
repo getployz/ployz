@@ -19,8 +19,20 @@ fn fleet(sockets: &std::path::Path, web_predates_key_steps: bool) -> FakeFleet {
     FakeFleet::start(file, Scenario::default(), sockets, None).unwrap()
 }
 
+/// A client entering at `edge` and holding a route to every Server's own socket, as a CLI
+/// holds one per Server.
 async fn client(fleet: &FakeFleet) -> crate::connect::Client {
     let socket = fleet.socket(&MachineName::parse("edge").unwrap()).unwrap();
+    let routes = fleet
+        .sockets()
+        .unwrap()
+        .into_iter()
+        .map(|(id, socket)| {
+            crate::context::Connection::unix(socket)
+                .unwrap()
+                .with_machine_id(id)
+        })
+        .collect();
     crate::connect::connect_selected_with(
         crate::context::SelectedConnections {
             source: ConnectionSource::Direct,
@@ -30,6 +42,7 @@ async fn client(fleet: &FakeFleet) -> crate::connect::Client {
     )
     .await
     .unwrap()
+    .with_routes(crate::cluster::Routes::chosen(routes, false))
 }
 
 #[tokio::test]

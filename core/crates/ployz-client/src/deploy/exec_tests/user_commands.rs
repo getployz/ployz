@@ -109,40 +109,22 @@ impl CopyLifecycle for Recording {
             .read_live_routes(observer, questions, within)
             .await
     }
-
-    async fn push_route_hints(&self, proxies: &[MachineId], observations: &[ContainerObservation]) {
-        self.fake.push_route_hints(proxies, observations).await;
-    }
 }
 
 impl DeployOperations for Recording {
-    async fn baton_status(
-        &self,
-        machine_id: &MachineId,
-    ) -> Result<ployz_core::baton::BatonStatus, RpcError> {
-        self.fake.baton_status(machine_id).await
-    }
-
     async fn mirror_volume(
         &self,
         machine_id: &MachineId,
         request: ployz_core::MirrorVolumeRequest,
-    ) -> Result<ployz_core::baton::VolumeMirrors, RpcError> {
+    ) -> Result<ployz_core::mirror::VolumeMirrors, RpcError> {
         self.fake.mirror_volume(machine_id, request).await
     }
 
-    async fn baton_hand(
-        &self,
-        machine_id: &MachineId,
-        request: ployz_core::BatonHandRequest,
-    ) -> Result<ployz_core::baton::BatonHanded, RpcError> {
-        self.fake.baton_hand(machine_id, request).await
-    }
     async fn snapshot_volume(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::baton::SnapshotVolumeRequest,
-    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
+        request: ployz_core::mirror::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::mirror::VolumeSnapshotTaken, RpcError> {
         self.fake.snapshot_volume(machine_id, request).await
     }
 

@@ -7,9 +7,9 @@ import { type AdmitDeploy, admitDeploy } from "#/modules/config-store/admit-depl
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { keepSessionsIn } from "#/modules/passkeys/browser-session";
 import { memorySessions, passkeyPrompts } from "#/modules/passkeys/browser-session.test-fixture";
-import { admission, type Answer, type Ask, type DeploySteps, deployWith, type PlannedPick, prepareDeploy, sendAnswer, signVersions, withAnswer } from "./deploy-tap";
+import { admission, type Answer, type Ask, type DeploySteps, deployWith, draftFor, type PlannedPick, prepareDeploy, sendAnswer, signPlanned, signVersions, withAnswer } from "./deploy-tap";
 import { type DeploySource, type DeployTap, outdated, SIGNS_PICK } from "./deploy-tap.server";
-import { kept, ready, ruleOf, view } from "./rule-view.test-fixture";
+import { kept, placed, ready, ruleOf, view } from "./rule-view.test-fixture";
 
 const here = { project: "shop", environment: "production" };
 
@@ -76,6 +76,61 @@ describe("prepareDeploy", () => {
     expect(await prepareDeploy(command, read, async () => ({ problem: "Couldn't read acme/web on GitHub." }))).toEqual({
       kind: "admit", command: { ...command, version: "v1" }, held: { reason: "Couldn't read acme/web on GitHub.", unchecked: false },
     });
+  });
+});
+
+describe("the first Server for an exclusive volume", () => {
+  const east = "1".repeat(32);
+  const west = "2".repeat(32);
+  const tap = { ...ready, members: [east, west] };
+  const service = (name: string, constraints: string[]) => ({
+    ...placed(), name, placement: { constraints },
+    container: { image: `postgres:17@sha256:${"a".repeat(64)}`, pull_policy: "missing" },
+    volumes: [{ reference: "data", source: { kind: "provisioned", name: `${name}-data`, maximum_bytes: 1024 } }],
+  });
+  const planned = (...target: ReturnType<typeof service>[]) => asTestDouble<PlanView>()({
+    version: "v1", namespace: "app", target,
+    volumes: Object.fromEntries(target.map(({ name }) => [`${name}-data`, { name, unborn: true }])),
+    unsigned: target.map(({ name }) => ({ service: name, needs: "version" })),
+  });
+  const prepare = (plan: PlanView) => prepareDeploy(admitDeploy(here, "first"), async () => ({ kind: "plan", plan, tap }));
+
+  it("binds the selected member to the birth on deploy, session signing and ingress switch", async () => {
+    const plan = planned(service("web", [`node.id==${west}`]));
+    const prepared = await prepare(plan);
+    if (prepared.kind !== "ask" || prepared.ask.draft === null) throw new Error("expected a version to sign");
+    const { draft, asked } = prepared.ask;
+    const birth = { births: { "web-data": { first_on: west } } };
+    expect(draft.steps[0]).toMatchObject(birth);
+    expect((await draftFor("session", draft, asked)).steps[0]).toMatchObject(birth);
+    passkeyPrompts();
+    expect((await signPlanned(plan, tap, null))[0]).toMatchObject(birth);
+  });
+
+  it("uses the only member when no Server is pinned", async () => {
+    const plan = planned(service("web", []));
+    const prepared = await prepareDeploy(admitDeploy(here, "single"), async () => ({ kind: "plan", plan, tap: ready }));
+    expect(prepared).toMatchObject({ kind: "ask", ask: { draft: { steps: [{ births: { "web-data": { first_on: east } } }] } } });
+  });
+
+  it("refuses an absent, ambiguous or conflicting target before signing", async () => {
+    for (const plan of [
+      planned(service("web", [`node.id==${"3".repeat(32)}`])),
+      planned(service("web", [])),
+      planned(service("web", [`node.id==${west}`]), service("db", [`node.id==${east}`])),
+    ]) {
+      expect(await prepare(plan)).toMatchObject({ kind: "refused" });
+      await expect(signPlanned(plan, tap, null)).rejects.toThrow(/Server/u);
+    }
+  });
+
+  it("keeps a carried birth even when the plan lists the volume as unborn", async () => {
+    const web = service("web", []);
+    const birth = { namespace: "app", name: "web", made_at: 1_000, nonce: "a".repeat(32), first_on: west };
+    const volumes = web.volumes.map(({ reference, source }) => ({ reference, source: { ...source, birth } }));
+    const prepared = await prepare(planned({ ...web, volumes }));
+    if (prepared.kind !== "ask") throw new Error("expected a version to sign");
+    expect(prepared.ask.draft?.steps[0]?.births).toEqual({});
   });
 });
 

@@ -9,6 +9,7 @@ fn identified(
 ) -> Identified {
     let machine_token = MachineToken {
         id: machine.id,
+        waypost_key: machine.waypost_key,
         public_key: machine.public_key,
         public_ip: None,
         advertised_endpoints: Vec::new(),
@@ -36,8 +37,6 @@ fn identified(
 fn registered(machine: Machine) -> ployz_core::Registered {
     ployz_core::Registered {
         assigned_machine: machine,
-        visible_peers: Vec::new(),
-        target_versions: Default::default(),
         sealing_key: None,
         devices: Vec::new(),
         grants: Vec::new(),
@@ -133,7 +132,6 @@ async fn readiness_refuses_another_machine_of_the_selection() {
         public_key: fallback.public_key,
         advertised_endpoints: Vec::new(),
         machine: Some(fallback.clone()),
-        store_version: Default::default(),
         rtts: Vec::new(),
         passkeys: Vec::new(),
         management_clients: Vec::new(),
@@ -202,7 +200,6 @@ async fn readiness_waits_through_the_enrollment_connection() {
             public_key: machine.public_key,
             advertised_endpoints: Vec::new(),
             machine: Some(machine.clone()),
-            store_version: Default::default(),
             rtts: Vec::new(),
             passkeys: Vec::new(),
             management_clients: Vec::new(),
@@ -300,7 +297,7 @@ async fn readiness_ends_at_a_startup_refusal() {
 }
 
 async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
-    use crate::connect::test_support::{unix_client, unix_daemon};
+    use crate::connect::test_support::{unix_client, unix_daemon_describing};
     use ployz_core::{
         MachineList, MachineObservation, MembershipObservation, RpcRequestBody, RpcResponse,
     };
@@ -311,7 +308,7 @@ async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
 
     let mut machine = crate::global_fixtures::machine('a', "web-3");
     machine.accepts_ingress = true;
-    machine.runtime.daemon_version = "fixture".into();
+    machine.runtime.daemon_version = env!("CARGO_PKG_VERSION").into();
     let details = MachineDetails {
         devices: Vec::new(),
         removed_keys: Vec::new(),
@@ -321,7 +318,6 @@ async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
         public_key: machine.public_key,
         advertised_endpoints: Vec::new(),
         machine: Some(machine.clone()),
-        store_version: Default::default(),
         rtts: Vec::new(),
         passkeys: Vec::new(),
         management_clients: Vec::new(),
@@ -348,7 +344,15 @@ async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
         let inspecting = Arc::clone(&inspecting);
         let publish = Arc::clone(&publish);
         let following = Arc::clone(&following);
-        unix_daemon(&path, move |body| {
+        let contract = ployz_core::ContractDescription {
+            attest: None,
+            machine_id: machine.id,
+            protocol_major: ployz_core::PROTOCOL_MAJOR,
+            daemon_version: machine.runtime.daemon_version.clone(),
+            capabilities: Default::default(),
+            sealing: None,
+        };
+        unix_daemon_describing(&path, contract, move |body| {
             let machine = machine.clone();
             let details = details.clone();
             let listed = Arc::clone(&listed);
@@ -485,7 +489,6 @@ async fn unacknowledged_enroll_never_reports_committed_joining() {
             public_key: machine.public_key,
             advertised_endpoints: Vec::new(),
             machine: None,
-            store_version: Default::default(),
             rtts: Vec::new(),
             passkeys: Vec::new(),
             management_clients: Vec::new(),
@@ -611,12 +614,8 @@ async fn unacknowledged_enroll_never_reports_committed_joining() {
 
 #[test]
 fn a_forgotten_server_rejoining_through_cloud_is_reset_first() {
-    let listed = {
-        let mut machine = crate::global_fixtures::machine('a', "web-3");
-        machine.runtime.daemon_version = "0.3.0".into();
-        machine
-    };
-    let registered = crate::global_fixtures::machine('a', "web-3");
+    let listed = crate::global_fixtures::machine('a', "web-3");
+    let mut registration = registered(listed.clone());
     let details = |phase| MachineDetails {
         devices: Vec::new(),
         removed_keys: Vec::new(),
@@ -626,7 +625,6 @@ fn a_forgotten_server_rejoining_through_cloud_is_reset_first() {
         public_key: listed.public_key,
         advertised_endpoints: Vec::new(),
         machine: Some(listed.clone()),
-        store_version: Default::default(),
         rtts: Vec::new(),
         passkeys: Vec::new(),
         management_clients: Vec::new(),
@@ -639,21 +637,17 @@ fn a_forgotten_server_rejoining_through_cloud_is_reset_first() {
         grants: Vec::new(),
     };
     assert_eq!(
-        already_assigned(&details(LocalMachinePhase::Participating), &listed),
+        already_assigned(&details(LocalMachinePhase::Participating), &registration).unwrap(),
         Some(&listed),
-        "the Cluster lists the Machine as it published itself"
+        "a directory member can lack a profile"
     );
+    registration.sealing_key = Some(ployz_core::SealedSealingKey::from_bytes(vec![7; 80]));
     assert_eq!(
-        already_assigned(&details(LocalMachinePhase::Participating), &registered),
-        None,
-        "Cloud registered it afresh, so its participation predates this enrollment"
-    );
-    assert_eq!(
-        already_assigned(&details(LocalMachinePhase::Joining), &registered),
+        already_assigned(&details(LocalMachinePhase::Joining), &registration).unwrap(),
         Some(&listed),
-        "a join under way hasn't published itself yet"
+        "a join under way can replay its confirmation"
     );
-    let refusal = unlisted_participation(&details(LocalMachinePhase::Participating), &registered)
+    let refusal = already_assigned(&details(LocalMachinePhase::Participating), &registration)
         .unwrap_err()
         .to_string();
     assert!(
@@ -665,7 +659,9 @@ fn a_forgotten_server_rejoining_through_cloud_is_reset_first() {
         "this token now belongs to the forgotten identity, which --reset replaces: {refusal}"
     );
     assert!(
-        unlisted_participation(&details(LocalMachinePhase::Uninitialized), &registered).is_ok()
+        already_assigned(&details(LocalMachinePhase::Uninitialized), &registration)
+            .unwrap()
+            .is_none()
     );
 }
 
@@ -677,25 +673,18 @@ async fn an_add_on_another_cluster_is_refused_only_with_different_observed_keys(
     let awaits = |byte| ployz_core::Sealing::AwaitsRecovery {
         public_key: ployz_core::SealingPublicKey::from_bytes([byte; 32]),
     };
-    for (local_key, peer_keys, another) in [
-        (Some(held(1)), vec![Some(held(2))], true),
-        (Some(awaits(1)), vec![Some(awaits(2)), None], true),
-        (Some(held(1)), vec![Some(held(1))], false),
-        (Some(awaits(1)), vec![Some(held(1))], false),
-        (Some(held(1)), vec![Some(held(2)), Some(held(3))], false),
-        (
-            Some(ployz_core::Sealing::NeedsAccess),
-            vec![Some(held(2))],
-            false,
-        ),
-        (None, vec![Some(held(2))], false),
-        (
-            Some(held(1)),
-            vec![None, Some(ployz_core::Sealing::NeedsAccess)],
-            false,
-        ),
+    for (local_key, target, another) in [
+        (Some(held(1)), Some(held(2)), true),
+        (Some(awaits(1)), Some(awaits(2)), true),
+        (Some(held(1)), Some(held(1)), false),
+        (Some(awaits(1)), Some(held(1)), false),
+        (Some(ployz_core::Sealing::NeedsAccess), Some(held(2)), false),
+        (None, Some(held(2)), false),
+        (Some(held(1)), Some(ployz_core::Sealing::NeedsAccess), false),
+        (Some(held(1)), None, false),
     ] {
-        let assigned = crate::global_fixtures::machine('a', "my-server");
+        let mut assigned = crate::global_fixtures::machine('a', "my-server");
+        assigned.runtime.sealing = target;
         let details = MachineDetails {
             devices: Vec::new(),
             removed_keys: Vec::new(),
@@ -705,7 +694,6 @@ async fn an_add_on_another_cluster_is_refused_only_with_different_observed_keys(
             machine: Some(assigned.clone()),
             public_key: assigned.public_key,
             advertised_endpoints: Vec::new(),
-            store_version: Default::default(),
             rtts: Vec::new(),
             passkeys: Vec::new(),
             management_clients: Vec::new(),
@@ -717,15 +705,6 @@ async fn an_add_on_another_cluster_is_refused_only_with_different_observed_keys(
             sealing: local_key,
             grants: Vec::new(),
         };
-        let peers = peer_keys
-            .into_iter()
-            .zip(['b', 'c'])
-            .map(|(sealing, id)| {
-                let mut peer = crate::global_fixtures::machine(id, "other-server");
-                peer.runtime.sealing = sealing;
-                peer
-            })
-            .collect();
         let join = Join {
             pairing: CloudPairing {
                 secret: cloud::enroll::PairingCredential::parse("ppair_fake").unwrap(),
@@ -733,8 +712,6 @@ async fn an_add_on_another_cluster_is_refused_only_with_different_observed_keys(
             storage: StorageChoice::None.into(),
             registration: ployz_core::Registered {
                 assigned_machine: assigned,
-                visible_peers: peers,
-                target_versions: Default::default(),
                 devices: Vec::new(),
                 sealing_key: Some(ployz_core::SealedSealingKey::from_bytes(vec![7; 80])),
                 grants: Vec::new(),
@@ -811,7 +788,6 @@ fn a_rerun_resumes_a_join_already_under_way_for_the_assigned_machine() {
         public_key: assigned.public_key,
         advertised_endpoints: Vec::new(),
         machine: machine.cloned(),
-        store_version: Default::default(),
         rtts: Vec::new(),
         passkeys: Vec::new(),
         management_clients: Vec::new(),
@@ -823,26 +799,41 @@ fn a_rerun_resumes_a_join_already_under_way_for_the_assigned_machine() {
         founding: Default::default(),
         grants: Vec::new(),
     };
+    let mut changed = assigned.clone();
+    changed.waypost_key = ployz_core::WaypostPublicKey([9; 32]);
+    let registration = registered(assigned.clone());
+    let mut moved = assigned.clone();
+    moved.subnet = "10.210.55.0/24".parse().unwrap();
     for phase in [LocalMachinePhase::Joining, LocalMachinePhase::Participating] {
         assert_eq!(
-            already_assigned(&details(phase.clone(), Some(&assigned)), &assigned),
+            already_assigned(&details(phase.clone(), Some(&assigned)), &registration).unwrap(),
             Some(&assigned),
             "{phase:?}"
         );
-        assert_eq!(
-            already_assigned(&details(phase, Some(&other)), &assigned),
-            None
-        );
+        for mismatch in [&changed, &other, &moved] {
+            let observed = details(phase.clone(), Some(mismatch));
+            let result = already_assigned(&observed, &registration);
+            if phase == LocalMachinePhase::Participating {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap(), None);
+            }
+        }
     }
     assert_eq!(
-        already_assigned(&details(LocalMachinePhase::Uninitialized, None), &assigned),
+        already_assigned(
+            &details(LocalMachinePhase::Uninitialized, None),
+            &registration
+        )
+        .unwrap(),
         None
     );
     assert_eq!(
         already_assigned(
             &details(LocalMachinePhase::Resetting, Some(&assigned)),
-            &assigned
-        ),
+            &registration
+        )
+        .unwrap(),
         None
     );
 }
@@ -920,7 +911,6 @@ async fn a_reset_line_arms_its_key_after_the_reset_not_before() {
         public_key: machine.public_key,
         advertised_endpoints: Vec::new(),
         machine: None,
-        store_version: Default::default(),
         rtts: Vec::new(),
         passkeys: Vec::new(),
         management_clients: Vec::new(),
@@ -1020,4 +1010,74 @@ async fn a_reset_line_arms_its_key_after_the_reset_not_before() {
         "the reset Server asks to replace its spent key with the line's: {refused}"
     );
     assert!(matches!(file.peek().unwrap(), Some(FirstKey::Spent { .. })));
+}
+
+/// Global catch-up runs on the joiner's own connection, so each other Server answers over
+/// the exact route Cloud's Server Access holds to it, as Cloud's and not the person's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn catch_up_reads_every_other_server_over_its_server_access_route() {
+    use crate::cluster::Routes;
+    use crate::connect::{SystemConnector, connect_selected_with};
+    use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, Scenario};
+    use std::sync::Arc;
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../dashboard/evals/agent/machines.json");
+    let machines: FleetFile =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let sockets = tempfile::tempdir().unwrap();
+    let fleet = FakeFleet::start(machines, Scenario::default(), sockets.path(), None).unwrap();
+    let name = |name: &str| MachineName::parse(name).unwrap();
+    fleet.online(&name("web-3")).unwrap();
+    let ids: Vec<_> = fleet.sockets().unwrap();
+    let (joined, rest) = ids.split_first().unwrap();
+    let dial = |source, connections| {
+        connect_selected_with(
+            SelectedConnections {
+                source,
+                connections,
+            },
+            Arc::new(SystemConnector::default()),
+        )
+    };
+    let route = |(id, socket): &(ployz_core::MachineId, PathBuf)| {
+        Connection::unix(socket.clone())
+            .unwrap()
+            .with_machine_id(*id)
+    };
+    let joiner = dial(ConnectionSource::Direct, vec![route(joined)])
+        .await
+        .unwrap();
+    let others: Vec<_> = rest.iter().map(route).collect();
+    let access = dial(ConnectionSource::Cloud, others.clone())
+        .await
+        .unwrap()
+        .with_routes(Routes::from_cloud(others, false));
+
+    let mut client = with_server_access(joiner, Ok(access));
+    let machines = client.machines().await.unwrap();
+    let live = client
+        .live_services_from(&machines, ployz_core::EnvironmentValues::Redacted)
+        .await
+        .unwrap();
+
+    let failures: Vec<_> = live
+        .containers
+        .failures
+        .iter()
+        .map(|failure| format!("{}: {}", failure.machine_id, failure.error))
+        .collect();
+    assert!(failures.is_empty(), "{failures:?}");
+    let mut answered: Vec<_> = live
+        .containers
+        .successes
+        .iter()
+        .map(|success| success.machine_id)
+        .collect();
+    answered.sort();
+    assert_eq!(answered, ids.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+    assert_eq!(client.entry_machine(), Some(joined.0));
+    for (other, _) in rest {
+        assert!(!client.answers_for_itself(other));
+    }
 }

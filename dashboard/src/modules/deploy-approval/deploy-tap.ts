@@ -13,7 +13,6 @@ import { environmentKey } from "#/modules/config-store/environment-ref";
 import { type Approval, approve, type SessionOwner, type Signer } from "#/modules/passkeys/browser-session";
 import type { IdentityCard, OnlyPasskey } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
-import { LOSS_MARK } from "#/modules/volume-placement/volume-placement.review";
 import type { DeployPlan, DeploySource, DeployTap } from "./deploy-tap.server";
 import { draftSource, type OwnerOf, priorFor, type VersionsAsked, withdrawalsOf } from "./source-step";
 
@@ -100,6 +99,9 @@ export function reviewed(prepared: Prepared, planned: DeployPlan): Prepared {
     },
   };
 }
+
+/** What the Store reads after a version as the loss its review was bound to. */
+const LOSS_MARK = "#loss-";
 
 /** How long a bundle stays open after the browser drafts it. */
 const WINDOW_MS = 10 * 60_000;
@@ -203,6 +205,31 @@ export type Prepared =
   | ({ readonly kind: "refused" } & Problem)
   | { readonly kind: "ask"; readonly ask: Ask };
 
+/** One bundle can name only one first Server. A rule mints its own births independently. */
+export function firstServer(plan: PlanView, services: VersionsAsked["services"], members: readonly string[]): string | undefined {
+  // Preview births derive from the namespace and never take a first Server.
+  if (/^pv-[0-9a-f]{16}-[0-9a-f]{8}-[0-9a-f]{8}$/u.test(plan.namespace)) return undefined;
+  let first: string | undefined;
+  for (const spec of services) {
+    const fresh = spec.volumes?.some(({ source, reference }) => {
+      if (source.kind !== "provisioned" || source.birth !== undefined) return false;
+      const volume = plan.volumes?.[source.name];
+      return volume?.unborn && !volume.moved && !spec.container.shared_writes?.includes(reference)
+        && spec.mounts.some((mount) => mount.volume === reference);
+    });
+    if (!fresh) continue;
+    const constraints = spec.placement?.constraints ?? [];
+    const candidates = members.filter((id) => constraints.every((selector) =>
+      (!selector.startsWith("node.id==") || selector === `node.id==${id}`) && selector !== `node.id!=${id}`));
+    const [server] = candidates;
+    if (server === undefined) throw new Error(`No Server matches the first start of ${spec.name}'s volume.`);
+    if (candidates.length > 1) throw new Error(`More than one Server matches the first start of ${spec.name}'s volume.`);
+    if (first !== undefined && first !== server) throw new Error("These volumes need different first Servers. Deploy their services separately.");
+    first = server;
+  }
+  return first;
+}
+
 /**
  * What `command` needs before it is admitted: nothing, a passkey's answer to the drafted versions and rule, or a reason
  * it can't ask. Nothing prompts here, and a reason is given before any prompt. A rule the tap can't sign never stops
@@ -240,16 +267,18 @@ export async function prepareDeploy(
   }
   const names = new Set([...unsigned.map((entry) => entry.service), ...built]);
   const specs = (plan.target ?? []).filter((spec) => names.has(spec.name));
-  const asked = {
-    cluster: gate.cluster, namespace: plan.namespace, volumes: plan.volumes, services: specs, pins: gate.pins,
-    operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
-    seed: [...crypto.getRandomValues(new Uint8Array(16))], against: gate.against, commits,
-  };
   const selecting = (chosen: readonly PlannedPick[]) =>
     chosen.map(({ commit, builder_service, run_services }) => ({ commit, builder_service, run_services }));
   let draft: VersionsDraft | null = null;
-  let draftedFrom: VersionsAsked = asked;
+  let draftedFrom: VersionsAsked;
   try {
+    const asked: VersionsAsked = {
+      cluster: gate.cluster, namespace: plan.namespace, volumes: plan.volumes, services: specs, pins: gate.pins,
+      first_on: firstServer(plan, specs, gate.members),
+      operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
+      seed: [...crypto.getRandomValues(new Uint8Array(16))], against: gate.against, commits,
+    };
+    draftedFrom = asked;
     const draftWith = (chosen: readonly PlannedPick[]) => rule === null || ownerOf === undefined ? Promise.resolve(null)
       : draftSource(chosen.length === 0 ? asked : { ...asked, selected: selecting(chosen) }, rule.view, gate.members, ownerOf, rule.on);
     let drafted = await draftWith(signing);
@@ -405,6 +434,7 @@ export async function signPlanned(plan: PlanView, tap: Extract<DeployTap, { kind
   for (const { services, pins } of groups) {
     const asked: VersionsAsked = {
       cluster: tap.cluster, namespace: plan.namespace, volumes: plan.volumes, services, pins,
+      first_on: firstServer(plan, services, tap.members),
       operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
       seed: [...crypto.getRandomValues(new Uint8Array(16))], against: tap.against, commits: [],
     };

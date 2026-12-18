@@ -146,36 +146,6 @@ impl FirstKey {
     }
 }
 
-/// Whether the Local Machine record in `data_dir` says this disk enrolled, read without
-/// ployzd: it names an enrollment, or a joining or participating body, also inside a reset.
-///
-/// # Errors
-/// Returns an I/O error other than a missing record.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn disk_enrolled(data_dir: &std::path::Path) -> std::io::Result<bool> {
-    let bytes = match std::fs::read(data_dir.join("machine.json")) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    let record: serde_json::Value = serde_json::from_slice(&bytes)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    let enrolled_phase = |body: &serde_json::Value| {
-        matches!(
-            body.get("phase").and_then(serde_json::Value::as_str),
-            Some("joining" | "participating")
-        )
-    };
-    let body = record.get("body");
-    Ok(record
-        .get("enrollment")
-        .is_some_and(|enrollment| !enrollment.is_null())
-        || body.is_some_and(enrolled_phase)
-        || body
-            .and_then(|body| body.get("prior"))
-            .is_some_and(enrolled_phase))
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub use file::{Armed, FirstKeyError, FirstKeyFile, HeldFirstKey};
 

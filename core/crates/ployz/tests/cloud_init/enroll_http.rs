@@ -8,7 +8,6 @@ use std::{
     },
 };
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -31,7 +30,7 @@ enum EnrollReplies {
     Script(VecDeque<Vec<u8>>),
     Occupy {
         join: serde_json::Value,
-        claimed: Option<String>,
+        claimed: Option<serde_json::Value>,
     },
 }
 
@@ -341,12 +340,11 @@ impl EnrollReplies {
 
 fn occupy_join(
     join: &serde_json::Value,
-    claimed: &mut Option<String>,
+    claimed: &mut Option<serde_json::Value>,
     post: &serde_json::Value,
 ) -> Vec<u8> {
     let posted = post
         .get("publicKey")
-        .and_then(serde_json::Value::as_str)
         .expect("enroll POST carries publicKey");
     if let Some(existing) = claimed.as_ref()
         && existing != posted
@@ -359,10 +357,9 @@ fn occupy_join(
     }
     *claimed = Some(posted.to_owned());
     let mut body = join.clone();
-    let key = STANDARD.decode(posted).expect("enroll publicKey is base64");
     *body
         .pointer_mut("/registration/assigned_machine/public_key")
-        .expect("join registration has public_key") = serde_json::to_value(key).unwrap();
+        .expect("join registration has public_key") = posted.clone();
     serde_json::to_vec(&body).unwrap()
 }
 

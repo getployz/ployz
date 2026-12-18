@@ -7,10 +7,11 @@ const join = (id: string, name: string, seed: number): JoinApproval => {
   const now = Date.now();
   const publicKey = Array.from({ length: 32 }, () => seed);
   return {
-    cluster: "verify-cluster",
+    cluster: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
     machine: {
       id: machineFixture(id, name).id,
-      name, subnet: `10.210.${seed}.0/24`, public_key: publicKey, advertised_endpoints: [],
+      name, subnet: `10.210.${seed}.0/24`, advertised_endpoints: [],
+      public_key: publicKey, waypost_key: Array.from({ length: 32 }, () => seed + 32),
       policy: { labels: {}, accepts_builds: true, accepts_services: true, accepts_ingress: true },
     },
     network: "10.210.0.0/16",
@@ -20,12 +21,12 @@ const join = (id: string, name: string, seed: number): JoinApproval => {
     bootstrap: [],
     issued_at: now,
     expires_at: now + 15 * 60_000,
-    signer: "verify-device",
+    signer: "passkey",
   };
 };
 
 const pending = (approval: JoinApproval, rest: Omit<PendingJoin, "join" | "code">): PendingJoin =>
-  ({ join: approval, code: joinCode(approval.machine.id, approval.machine.public_key), ...rest });
+  ({ join: approval, code: joinCode(approval.machine.id, approval.machine.public_key, approval.machine.waypost_key), ...rest });
 
 const DEVICE = { kind: "device", code: "fqbdglu2gu" } as const;
 

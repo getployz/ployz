@@ -356,7 +356,6 @@ gamma    default   -      [32m✔ up[0m         Docker only   203.0.113.10   1
           "ployz.rpc.describe-contract.v1",
           "ployz.rule.passkey.v1",
           "ployz.runtime.changes.v1",
-          "ployz.sealing.generate.v1",
           "ployz.sealing.install.v1",
           "ployz.sealing.passkey-recover.v1",
           "ployz.sealing.passkey-wrap.v1",

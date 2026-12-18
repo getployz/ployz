@@ -5,8 +5,8 @@ import { asSdkFailure, PloyzProviderError, sdkFailureMessage } from "./ployz.ser
 describe("serverSupports", () => {
   it("reads the Server's record, and claims nothing when the record lists no capabilities", () => {
     expect(serverSupports({ capabilities: [requirements.liveLogs.capability] }, requirements.liveLogs)).toBe(true);
-    expect(serverSupports({ capabilities: [requirements.liveLogs.capability] }, requirements.volumeMove)).toBe(false);
-    expect(serverSupports({ capabilities: [] }, requirements.volumeMove)).toBe("unknown");
+    expect(serverSupports({ capabilities: [requirements.liveLogs.capability] }, requirements.volumeSize)).toBe(false);
+    expect(serverSupports({ capabilities: [] }, requirements.volumeSize)).toBe("unknown");
   });
 
   it("names only the Servers whose records lack the capability, attempting those that list none", () => {
@@ -54,7 +54,7 @@ describe("sdkFailureMessage", () => {
   it("names the lacking Server and agrees with a plural feature", () => {
     const servers = [{ id: "machine-1", name: "fsn-1" }, { id: "machine-2", name: "hel-1" }];
     expect(sdkFailureMessage(new ServerLacks({ machineId: "machine-2", capability: requirements.liveLogs.capability }), servers)).toBe("Logs need a newer Ployz on hel-1.");
-    expect(sdkFailureMessage(new ServerLacks({ machineId: "machine-1", capability: requirements.volumeMove.capability }), servers)).toBe("Volume move needs a newer Ployz on fsn-1.");
+    expect(sdkFailureMessage(new ServerLacks({ machineId: "machine-1", capability: requirements.volumeSize.capability }), servers)).toBe("Volume resize needs a newer Ployz on fsn-1.");
     expect(sdkFailureMessage(new ServerLacks({ machineId: "machine-9", capability: "ployz.something.v9" }))).toBe("This step needs a newer Ployz on one of your Servers.");
   });
 });

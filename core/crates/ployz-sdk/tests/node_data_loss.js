@@ -3,11 +3,11 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const fleetConnections = require("./fleet-connections");
 
 const addon = process.env.PLOYZ_SDK_ADDON;
 const pkg = process.env.PLOYZ_SDK_PACKAGE;
 const socketDirectory = process.env.PLOYZ_SOCKET_DIRECTORY;
-const connectionsFor = (id) => [{ unix: path.join(socketDirectory, `${id}.sock`) }];
 const machineId = process.env.PLOYZ_MACHINE_ID;
 const loadedMachine = process.env.PLOYZ_LOADED_MACHINE;
 const loadedMachineId = process.env.PLOYZ_LOADED_MACHINE_ID;
@@ -43,7 +43,7 @@ function dockerVolume(loss) {
 }
 
 (async () => {
-  const client = await sdk.connect({ connections: connectionsFor(machineId) });
+  const client = await sdk.connect({ connections: fleetConnections(socketDirectory, machineId) });
 
   const loaded = await client.dataLossIfMachineRemoved(loadedMachine);
   if (!Array.isArray(loaded.data_loss)) {

@@ -274,11 +274,11 @@ impl Backend<'_> {
         }
     }
 
-    async fn asks(&self, asks: &[Ask]) -> Vec<Result<Value, RpcError>> {
-        join_all(asks.iter().map(|each| self.ask(each))).await
+    async fn asks(&self, asks: &[Ask], templates: Templates) -> Vec<Result<Value, RpcError>> {
+        join_all(asks.iter().map(|each| self.ask(each, templates))).await
     }
 
-    async fn ask(&self, ask: &Ask) -> Result<Value, RpcError> {
+    async fn ask(&self, ask: &Ask, templates: Templates) -> Result<Value, RpcError> {
         match (self, ask) {
             (_, Ask::Store(query)) => called(self.client().read_json(query).await),
             (Self::Local(..), Ask::Cloud(_)) => Err(cloud_only()),
@@ -287,7 +287,7 @@ impl Backend<'_> {
             ),
             (Self::Local(..), Ask::Command(_)) => Err(cloud_only()),
             (Self::Cloud(cloud), Ask::Command(run)) => called(cloud.run(run).await),
-            (_, Ask::Catalog(query)) => catalog(query).await,
+            (_, Ask::Catalog(query)) => catalog(query, templates).await,
         }
     }
 
@@ -316,9 +316,10 @@ impl Cloud {
     }
 }
 
-/// The template catalog's answer, read from this computer whichever Store the call reaches.
-async fn catalog(query: &tools::CatalogQuery) -> Result<Value, RpcError> {
-    let catalog = crate::template_catalog::Catalog::from_env()?;
+type Templates = fn() -> Result<crate::template_catalog::Catalog, RpcError>;
+
+async fn catalog(query: &tools::CatalogQuery, templates: Templates) -> Result<Value, RpcError> {
+    let catalog = templates()?;
     let answer = match query {
         tools::CatalogQuery::Index => serde_json::to_value(catalog.index().await?),
         tools::CatalogQuery::Template { id, variant } => {
@@ -383,6 +384,7 @@ struct Server {
     deadline: Duration,
     session: String,
     keys: fn(&str, &RequestId, &str) -> String,
+    templates: Templates,
     /// The Cloud whose published commands are listed, when there is no `local` Store.
     setup: Option<Setup>,
     /// The published commands as last read, replaced when a reply names a newer revision.
@@ -459,6 +461,7 @@ impl Server {
             deadline: CALL_DEADLINE,
             session: uuid::Uuid::new_v4().to_string(),
             keys: call_key,
+            templates: crate::template_catalog::Catalog::from_env,
             setup: None,
             published: Mutex::new(None),
             unread: Mutex::new(BTreeSet::new()),
@@ -1161,10 +1164,10 @@ impl Server {
         loop {
             let answers = match step {
                 Step::Done { result } => return Ok(Settled { result, wrote }),
-                Step::Read { asks } => call.backend.asks(&asks).await,
+                Step::Read { asks } => call.backend.asks(&asks, self.templates).await,
                 Step::Wait { ms, then } => {
                     tokio::time::sleep(Duration::from_millis(ms.into())).await;
-                    call.backend.asks(&then).await
+                    call.backend.asks(&then, self.templates).await
                 }
                 Step::Write { write } => {
                     let (write, by) = match self.signed(call, &write).await {

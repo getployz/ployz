@@ -17,8 +17,7 @@ import { SupportStaff, supportStaffOf } from "#/modules/organization/access.serv
 import { forgetServerFromDashboard } from "#/modules/operations/operations.server";
 import { provideServerAccess } from "#/modules/machines/server-access.server";
 import { requestServerUpgrade } from "#/modules/server-upgrade/server-upgrade.server";
-import { OrganizationRuntime, type ConnectedRuntimeClient, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
-import { deleteCopy } from "#/modules/volume-placement/volume-placement.deploy.server";
+import { OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import { testConfigLayer } from "#/test/config-environment";
 import { startPostgresTestHarness, type PostgresTestHarness } from "#/test/postgres";
 import { withRows } from "#/test/organization-runtime";
@@ -37,12 +36,6 @@ const inngest = asTestDouble<Inngest>()({
     return { ids: [] };
   },
 });
-
-/** A Cluster whose first report never arrives. */
-const silentCluster = asTestDouble<OrganizationRuntimeService>()(withRows({
-  cancel: () => Effect.void,
-  open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({ runtimeRows: () => Effect.succeed(null) }) }),
-}));
 
 /** A Cluster Cloud holds no connection to. */
 const offlineCluster = asTestDouble<OrganizationRuntimeService>()(withRows({
@@ -74,9 +67,6 @@ const gates: ReadonlyArray<readonly [string, Gated, string | RegExp, ReadonlyArr
   ["forgetServerFromDashboard", (actor) => forgetServerFromDashboard(caller(actor.userId), MACHINE as never, "forget", undefined) as never, "Error: Service not found: ployz/OrganizationRuntime", []],
   ["mintMachineEnrollment", (actor) => mintMachineEnrollment(actor, { organizationSlug: SLUG }).pipe(
     Effect.provideService(OrganizationRuntime, offlineCluster)) as never, /^\{"token":"pmet_[\w-]+","expiresAt":"[^"]+","ingressClosed":false\}$/, []],
-  ["deleteCopy", (actor) =>
-    deleteCopy(actor, { organizationSlug: SLUG, volumeId: "v", environment: { project: "shop", environment: "production" }, server: MACHINE, copy: null }).pipe(
-      Effect.provideService(OrganizationRuntime, silentCluster)) as never, JSON.stringify({ ok: false, refusal: { code: "unanswered", message: "Your servers aren't answering. Try again once they are.", details: null } }), []],
   ["server_upgrade_policy_set", (actor) => runCommand(caller(actor.userId), "server_upgrade_policy_set", { automatic: true }, { approved: null, key: null }) as never, JSON.stringify({ ok: true, output: { channel: "stable", automatic: true } }), ["server/upgrade.requested"]],
 ];
 

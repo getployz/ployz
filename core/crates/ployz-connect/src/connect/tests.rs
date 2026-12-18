@@ -9,7 +9,7 @@ use std::{fs, os::unix::fs::symlink, process::Command as StdCommand, time::Durat
 
 use super::*;
 use crate::context::SshDestination;
-use ployz_core::{ONE_TARGET_BINARY_HEADER, ONE_TARGET_HEADER, Rpc};
+use ployz_core::Rpc;
 use tokio::io::AsyncWriteExt;
 
 #[test]
@@ -94,23 +94,6 @@ async fn target_timeout_becomes_a_typed_partial_failure() {
 
     assert_eq!(error.code, RpcErrorCode::Unavailable);
     assert_eq!(error.message, "target Machine RPC timed out");
-}
-
-#[test]
-fn non_ascii_machine_targets_use_binary_metadata() {
-    let target = MachineTarget::parse("München edge").unwrap();
-    let request = target_request(ployz_core::OpaquePayload::new(Vec::new()), Some(&target));
-
-    assert!(request.metadata().get(ONE_TARGET_HEADER).is_none());
-    assert_eq!(
-        request
-            .metadata()
-            .get_bin(ONE_TARGET_BINARY_HEADER)
-            .unwrap()
-            .to_bytes()
-            .unwrap(),
-        target.as_str()
-    );
 }
 
 /// ssh takes an IPv6 host bare and its port from `-p`; scp still needs the brackets (#3437).
@@ -319,55 +302,168 @@ fn deadline_exceeded_is_retryable_not_unreachable() {
     assert!(!error.is_unreachable());
 }
 
+/// What a direct call observed, as the client's own error says it and as a caller reads it
+/// back: who answered, whether the call went out, and whether a dial failed first.
 #[test]
-fn only_a_status_the_router_sent_says_the_target_was_never_reached() {
-    let reset = || io::Error::new(io::ErrorKind::ConnectionReset, "stream reset");
-    let mut marked_then_reset = ployz_core::target_unreached_status(&reset());
-    marked_then_reset.set_source(std::sync::Arc::new(reset()));
-    let lost = crate::connect::CallError::from(ConnectError::from(marked_then_reset));
-    assert!(lost.unanswered, "{lost}");
-    assert!(!lost.target_unreached, "{lost}");
-
-    let undialed =
-        crate::connect::CallError::from(ConnectError::from(ployz_core::target_unreached_status(
-            &io::Error::new(io::ErrorKind::ConnectionRefused, "tcp connect error"),
-        )));
-    assert!(!undialed.unanswered, "{undialed}");
-    assert!(undialed.target_unreached, "{undialed}");
-}
-
-#[test]
-fn only_a_router_status_on_a_working_channel_says_the_entry_answered() {
-    let silent = || io::Error::new(io::ErrorKind::TimedOut, "deadline has elapsed");
-    let routed = ConnectError::from(ployz_core::target_unanswered_status(&silent()));
-    assert!(routed.routed_by_entry());
-    let undialed = ConnectError::from(ployz_core::target_unreached_status(&silent()));
-    assert!(undialed.routed_by_entry());
-
-    let mut marked_then_reset = ployz_core::target_unanswered_status(&silent());
-    marked_then_reset.set_source(std::sync::Arc::new(io::Error::new(
-        io::ErrorKind::ConnectionReset,
-        "stream reset",
+fn a_direct_call_tells_each_outcome_apart() {
+    #[derive(Debug, PartialEq)]
+    struct Seen {
+        unanswered: bool,
+        target_unreached: bool,
+        replied: bool,
+        timed_out: bool,
+        undialed: bool,
+        never_reached: bool,
+    }
+    let seen = |error: ConnectError| {
+        let replied = error.target_replied();
+        let call = crate::connect::CallError::from(error);
+        Seen {
+            unanswered: call.unanswered,
+            target_unreached: call.target_unreached,
+            replied,
+            timed_out: call.error.timed_out(),
+            undialed: call.error.undialed(),
+            never_reached: call.error.never_reached(),
+        }
+    };
+    let none = Seen {
+        unanswered: false,
+        target_unreached: false,
+        replied: false,
+        timed_out: false,
+        undialed: false,
+        never_reached: false,
+    };
+    // A status that carries an old router's mark is the target's own reply now.
+    let mut marked = tonic::Status::with_details(
+        tonic::Code::Unavailable,
+        "Machine did not answer",
+        bytes::Bytes::from_static(br#"{"reason":"target_unanswered"}"#),
+    );
+    for key in ["ployz-target-unanswered", "ployz-target-unreached"] {
+        marked
+            .metadata_mut()
+            .insert(key, tonic::metadata::MetadataValue::from_static("1"));
+    }
+    let lost = tonic::Status::from_error(Box::new(io::Error::new(
+        io::ErrorKind::BrokenPipe,
+        "connection closed",
     )));
-    assert!(!ConnectError::from(marked_then_reset).routed_by_entry());
-    assert!(!ConnectError::from(tonic::Status::unavailable("restarting")).routed_by_entry());
+    for (name, error, expected) in [
+        (
+            "reply",
+            ConnectError::from(tonic::Status::unavailable("Cluster is not available")),
+            Seen {
+                replied: true,
+                ..none
+            },
+        ),
+        (
+            "refusal",
+            ConnectError::from(tonic::Status::permission_denied("not for Operators")),
+            Seen {
+                replied: true,
+                ..none
+            },
+        ),
+        (
+            "marked reply",
+            ConnectError::from(marked),
+            Seen {
+                replied: true,
+                ..none
+            },
+        ),
+        (
+            "lost reply",
+            ConnectError::from(lost),
+            Seen {
+                unanswered: true,
+                ..none
+            },
+        ),
+        (
+            "failed dial",
+            ConnectError::Io(io::Error::new(io::ErrorKind::ConnectionRefused, "refused")),
+            Seen {
+                target_unreached: true,
+                undialed: true,
+                never_reached: true,
+                ..none
+            },
+        ),
+        (
+            "timed out",
+            ConnectError::Rpc(TransportError::budget_expired(
+                "target Machine RPC timed out",
+            )),
+            Seen {
+                unanswered: true,
+                timed_out: true,
+                ..none
+            },
+        ),
+        (
+            "missing route",
+            ConnectError::NoRoute { target: None },
+            Seen {
+                unanswered: true,
+                never_reached: true,
+                ..none
+            },
+        ),
+        (
+            "connection attempt",
+            ConnectError::Attempt("management stream: closed".into()),
+            Seen {
+                unanswered: true,
+                ..none
+            },
+        ),
+    ] {
+        assert_eq!(seen(error), expected, "{name}");
+    }
+}
+
+/// A setup wait that runs out may have sent on an earlier attempt, so it never says the
+/// target missed the call. When the target answered last, its answer stands.
+#[test]
+fn a_spent_setup_wait_is_never_an_undialed_target() {
+    let spent = |last: Option<ConnectError>, in_flight| {
+        crate::transport::rpc_error(ConnectError::Exhausted(Box::new(
+            crate::setup_retry::Error::Exhausted {
+                operation: "Could not reach Server machine-2".into(),
+                wait: std::time::Duration::from_secs(60),
+                last,
+                in_flight,
+            },
+        )))
+    };
+    let dial = || ConnectError::Io(io::Error::new(io::ErrorKind::ConnectionRefused, "refused"));
+    for error in [spent(Some(dial()), false), spent(None, false)] {
+        assert!(error.target_unanswered(), "{error:?}");
+        assert!(!error.undialed() && !error.never_reached(), "{error:?}");
+    }
+    let docker = || ConnectError::Remote(RpcError::docker_down());
+    let answered = spent(Some(docker()), false);
+    assert!(answered.is_docker_down(), "{answered:?}");
+    assert!(!answered.target_unanswered(), "{answered:?}");
+    let pending = spent(Some(docker()), true);
+    assert!(
+        pending.target_unanswered() && !pending.undialed(),
+        "{pending:?}"
+    );
 }
 
 #[test]
-fn only_a_spent_budget_or_the_router_reports_the_target_unanswered() {
+fn only_a_spent_budget_reports_the_target_unanswered() {
     let dropped = io::Error::new(io::ErrorKind::BrokenPipe, "connection closed");
     for (error, unanswered) in [
         (
             ConnectError::Rpc(TransportError::budget_expired(
                 "target Machine RPC timed out",
             )),
-            true,
-        ),
-        (
-            ConnectError::from(ployz_core::target_unanswered_status(&io::Error::new(
-                io::ErrorKind::TimedOut,
-                "operation timed out",
-            ))),
             true,
         ),
         // A daemon sent these: something answered.
@@ -379,7 +475,7 @@ fn only_a_spent_budget_or_the_router_reports_the_target_unanswered() {
             ConnectError::from(tonic::Status::unavailable("Machine is not participating")),
             false,
         ),
-        // The client made this status: the entry dropped, not the target.
+        // The client made this status: the connection dropped, not the target.
         (
             ConnectError::from(tonic::Status::from_error(Box::new(dropped))),
             false,
@@ -402,13 +498,6 @@ fn only_a_call_that_got_no_status_back_is_unreplied() {
             ConnectError::Rpc(TransportError::budget_expired(
                 "target Machine RPC timed out",
             )),
-            true,
-        ),
-        (
-            ConnectError::from(ployz_core::target_unanswered_status(&io::Error::new(
-                io::ErrorKind::TimedOut,
-                "operation timed out",
-            ))),
             true,
         ),
         (
@@ -1183,8 +1272,10 @@ fn a_dropped_connection_keeps_the_network_reason_as_the_deepest_cause() {
     assert_eq!(error_chain::causes(&error), ["connection reset by peer"]);
 }
 
+const MACHINE_2: &str = "22222222222222222222222222222222";
+
 async fn prepare_volumes_answered_with(answer: Result<RpcError, tonic::Status>) -> RpcError {
-    let (client, server) = crate::connect::test_support::rpc_client(move |_| {
+    let (mut client, server) = crate::connect::test_support::rpc_client(move |_| {
         let answer = answer.clone();
         async move {
             let error = answer?;
@@ -1194,10 +1285,11 @@ async fn prepare_volumes_answered_with(answer: Result<RpcError, tonic::Status>) 
         }
     })
     .await;
+    client.enter_at(ployz_core::MachineId::parse(MACHINE_2).unwrap());
     let error = client
         .call_shared::<ployz_core::op::PrepareVolumes>(
             ployz_core::PrepareVolumesRequest { specs: Vec::new() },
-            Call::once().to(&MachineTarget::parse("machine-2").unwrap()),
+            Call::once().to(&MachineTarget::parse(MACHINE_2).unwrap()),
         )
         .await
         .map_err(crate::connect::rpc_error)
@@ -1212,7 +1304,7 @@ async fn a_bare_unimplemented_status_names_the_capability_and_the_target() {
     assert_eq!(error.code, RpcErrorCode::Unsupported);
     assert_eq!(
         error.details,
-        json!({ "capability": "ployz.storage.prepare.v1", "target": "machine-2" })
+        json!({ "capability": "ployz.storage.prepare.v1", "target": MACHINE_2 })
     );
 
     let tail = TransportError::from(tonic::Status::unimplemented("")).name_refusal(
@@ -1266,30 +1358,6 @@ async fn the_transport_child_leaves_the_terminal_process_group() {
 }
 
 #[test]
-fn only_a_target_reply_outlasts_a_later_silence() {
-    let silent = || {
-        ConnectError::Rpc(TransportError::budget_expired(
-            "target Machine RPC timed out",
-        ))
-    };
-    let dropped = || ConnectError::Io(io::Error::new(io::ErrorKind::BrokenPipe, "closed"));
-
-    // The entry dropped, then the target stayed silent: that is silence.
-    let mut reply = None;
-    let error = keep_target_reply(&mut reply, dropped());
-    assert!(!error.target_replied());
-    assert!(keep_target_reply(&mut reply, silent()).target_unanswered());
-
-    // The target replied, the entry dropped, then silence: the reply stands.
-    let mut reply = Some(ConnectError::from(tonic::Status::unavailable(
-        "Machine is not participating",
-    )));
-    assert!(!keep_target_reply(&mut reply, dropped()).target_unanswered());
-    let error = keep_target_reply(&mut reply, silent());
-    assert!(error.target_replied(), "{error}");
-}
-
-#[test]
 fn a_call_that_lost_its_answer_outlasts_a_retry_that_never_reached_the_target() {
     let lost = || {
         ConnectError::from(tonic::Status::from_error(Box::new(io::Error::new(
@@ -1332,39 +1400,25 @@ fn a_closed_session_does_not_outlast_a_later_silence() {
             ..TransportError::from(tonic::Status::unavailable("transport error"))
         })
     };
-    let budget_spent = || {
-        ConnectError::Rpc(TransportError::budget_expired(
-            "target Machine RPC timed out",
-        ))
-    };
-    let routed_silence = || {
-        ConnectError::from(ployz_core::target_unanswered_status(&io::Error::from(
-            io::ErrorKind::TimedOut,
-        )))
-    };
     let machine = MachineId::parse("b".repeat(32)).unwrap();
-    for silence in [budget_spent(), routed_silence()] {
-        // As `Client::repeat`: the closed session first, then the redialled target is silent.
-        let mut reply = None;
-        let error = keep_target_reply(&mut reply, closed());
-        assert!(!error.target_replied(), "no daemon sent it");
-        assert!(
-            !error.unreplied(),
-            "it never left, so it cannot have landed"
-        );
-        if error.target_replied() {
-            reply = Some(error);
-        }
-        let kept = keep_target_reply(&mut reply, silence);
-        assert!(kept.target_unanswered(), "{kept}");
-        let error = crate::cluster::answered_by(&machine, kept);
-        assert!(!on_closed_session(&error), "{error:?}");
-        assert_eq!(
-            error.code.retry(),
-            Retry::Now,
-            "the Deploy waits out the target"
-        );
-    }
+    // As `Client::repeat`: the closed session first, then the redialled target is silent.
+    let error = closed();
+    assert!(!error.target_replied(), "no daemon sent it");
+    assert!(
+        !error.unreplied(),
+        "it never left, so it cannot have landed"
+    );
+    let kept = ConnectError::Rpc(TransportError::budget_expired(
+        "target Machine RPC timed out",
+    ));
+    assert!(kept.target_unanswered(), "{kept}");
+    let error = crate::cluster::answered_by(&machine, kept);
+    assert!(!on_closed_session(&error), "{error:?}");
+    assert_eq!(
+        error.code.retry(),
+        Retry::Now,
+        "the Deploy waits out the target"
+    );
 }
 
 #[test]
@@ -1455,14 +1509,12 @@ fn a_broken_pipe_is_not_a_closed_session() {
 }
 
 #[test]
-fn a_restarting_target_behind_a_live_entry_is_still_resent() {
-    let refused = io::Error::from(io::ErrorKind::ConnectionRefused);
-    for status in [
-        ployz_core::target_unanswered_status(&refused),
-        ployz_core::target_unreached_status(&refused),
-        tonic::Status::unavailable("daemon is restarting"),
+fn a_restarting_target_is_still_resent() {
+    for error in [
+        ConnectError::Io(io::Error::from(io::ErrorKind::ConnectionRefused)),
+        ConnectError::from(tonic::Status::unavailable("daemon is restarting")),
     ] {
-        let error = rpc_error(ConnectError::from(status));
+        let error = rpc_error(error);
         assert_eq!(error.code.retry(), Retry::Now, "{error:?}");
     }
 }
@@ -1741,7 +1793,7 @@ async fn an_ssh_session_that_fails_names_what_it_said_on_stderr() {
     assert_ne!(refused.retry(), Retry::Never, "{text}");
     let waited = crate::setup_retry::run(
         &mut (),
-        &crate::setup_retry::WaitNotices,
+        &crate::transport::WaitNotices,
         "Waiting for the participating phase",
         Duration::from_secs(5),
         ConnectError::is_start_retryable,
@@ -2383,15 +2435,12 @@ struct OldFlags {
     unanswered: bool,
     local: bool,
     budget_expired: bool,
-    routed_unanswered: bool,
-    routed_unreached: bool,
     session_closed: bool,
 }
 
 impl OldFlags {
     fn producible(self) -> bool {
-        (!self.session_closed || self.local)
-            && (!self.routed_unreached || (self.routed_unanswered && !self.local))
+        !self.session_closed || self.local
     }
 
     fn transport(self, code: tonic::Code) -> TransportError {
@@ -2404,20 +2453,13 @@ impl OldFlags {
             } else {
                 Origin::Remote
             },
-            routed: if self.routed_unreached {
-                Some(Routed::Unreached)
-            } else if self.routed_unanswered {
-                Some(Routed::Unanswered)
-            } else {
-                None
-            },
             budget_expired: self.budget_expired,
             ..TransportError::from(tonic::Status::new(code, "call failed"))
         }
     }
 
     fn unreplied(self) -> bool {
-        self.unanswered || self.budget_expired || self.routed_unanswered
+        self.unanswered || self.budget_expired
     }
 
     fn facts(self, code: tonic::Code) -> Facts {
@@ -2430,11 +2472,10 @@ impl OldFlags {
             },
             unreachable: code == tonic::Code::Unavailable,
             unreached: self.local || self.budget_expired,
-            routed_by_entry: self.routed_unanswered && !self.local && !self.session_closed,
-            target_unanswered: self.budget_expired || self.routed_unanswered,
+            target_unanswered: self.budget_expired,
             target_replied: !self.session_closed && !self.unreplied(),
             unreplied: self.unreplied(),
-            target_unreached: self.routed_unreached,
+            target_unreached: false,
         }
     }
 }
@@ -2442,15 +2483,13 @@ impl OldFlags {
 #[test]
 fn a_transport_errors_facts_match_the_flags_they_replaced() {
     let mut checked = 0;
-    for bits in 0..64_u8 {
+    for bits in 0..16_u8 {
         let flag = |bit: u8| bits & (1 << bit) != 0;
         let flags = OldFlags {
             unanswered: flag(0),
             local: flag(1),
             budget_expired: flag(2),
-            routed_unanswered: flag(3),
-            routed_unreached: flag(4),
-            session_closed: flag(5),
+            session_closed: flag(3),
         };
         if !flags.producible() {
             continue;
@@ -2467,34 +2506,7 @@ fn a_transport_errors_facts_match_the_flags_they_replaced() {
             checked += 1;
         }
     }
-    assert!(checked > 100, "{checked}");
-}
-
-#[test]
-fn a_status_decodes_to_the_origin_and_routing_it_carried() {
-    let marked = |keys: &[&'static str]| {
-        let mut status = tonic::Status::unavailable("target did not answer");
-        for key in keys {
-            status
-                .metadata_mut()
-                .insert(*key, tonic::metadata::MetadataValue::from_static("1"));
-        }
-        TransportError::from(status)
-    };
-    let unanswered = marked(&[ployz_core::TARGET_UNANSWERED_KEY]);
-    assert_eq!(
-        (unanswered.origin, unanswered.routed),
-        (Origin::Remote, Some(Routed::Unanswered))
-    );
-    let unreached = marked(&[
-        ployz_core::TARGET_UNANSWERED_KEY,
-        ployz_core::TARGET_UNREACHED_KEY,
-    ]);
-    assert_eq!(
-        (unreached.origin, unreached.routed),
-        (Origin::Remote, Some(Routed::Unreached))
-    );
-    assert_eq!(marked(&[]).routed, None);
+    assert!(checked > 50, "{checked}");
 }
 
 #[test]
@@ -2560,17 +2572,18 @@ fn every_other_connect_error_keeps_its_facts() {
             false,
         ),
     ] {
+        // Only a dial that failed before the call went out says the target never got it.
+        let dial = matches!(error, ConnectError::Io(_) | ConnectError::EntryNotReady);
         assert_eq!(
             error.facts(),
             Facts {
                 retry,
                 unreachable,
                 unreached,
-                routed_by_entry: false,
                 target_unanswered: false,
                 target_replied: false,
                 unreplied: false,
-                target_unreached: false,
+                target_unreached: dial,
             },
             "{error:?}"
         );

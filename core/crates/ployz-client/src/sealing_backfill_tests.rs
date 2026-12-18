@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use futures_util::FutureExt;
 use ployz_core::{
-    Evidence, LocalMachinePhase, MachineId, RpcError, RpcErrorCode, SealedSealingKey, Sealing,
-    SealingPublicKey, SealingRefusal, WireGuardPublicKey,
+    LocalMachinePhase, MachineId, RpcError, RpcErrorCode, SealedSealingKey, Sealing,
+    SealingPublicKey, WireGuardPublicKey,
 };
 use serde_json::json;
 
@@ -25,7 +25,6 @@ fn wg(n: u8) -> WireGuardPublicKey {
 }
 
 const ALL: Can = Can {
-    generate: true,
     share: true,
     install: true,
 };
@@ -72,16 +71,10 @@ fn sights(entries: Vec<(u8, Sight)>) -> BTreeMap<MachineId, Sight> {
         .collect()
 }
 
-fn request(expected: Option<u8>, generator: Option<u8>) -> BackfillSealingKeyRequest {
+fn request(expected: Option<u8>) -> BackfillSealingKeyRequest {
     BackfillSealingKeyRequest {
         expected: expected.map(key),
-        generator: generator.map(id),
-        replaces: None,
     }
-}
-
-fn refusal(refusal: SealingRefusal) -> RpcError {
-    RpcError::conflict("refused").with_details(refusal.to_details())
 }
 
 fn failure(message: &str) -> RpcError {
@@ -92,7 +85,7 @@ fn failure(message: &str) -> RpcError {
 fn expected_key_holders_are_the_sources() {
     let sights = sights(vec![(1, holds(1, 7)), (2, holds(2, 9)), (3, needs(3))]);
     assert_eq!(
-        plan(&request(Some(7), None), &sights),
+        plan(&request(Some(7)), &sights),
         Plan::Distribute {
             public_key: key(7),
             sources: vec![id(1)],
@@ -104,7 +97,7 @@ fn expected_key_holders_are_the_sources() {
 fn expected_key_nobody_holds_stops() {
     let sights = sights(vec![(1, holds(1, 9)), (2, needs(2))]);
     assert_eq!(
-        plan(&request(Some(7), None), &sights),
+        plan(&request(Some(7)), &sights),
         Plan::Stop(BackfillSealingKeyReport::NoHolder { expected: key(7) })
     );
 }
@@ -117,7 +110,7 @@ fn agreeing_holders_settle_the_key_and_only_sharers_are_sources() {
         (3, needs(3)),
     ]);
     assert_eq!(
-        plan(&request(None, None), &sights),
+        plan(&request(None), &sights),
         Plan::Distribute {
             public_key: key(7),
             sources: vec![id(1)],
@@ -129,7 +122,7 @@ fn agreeing_holders_settle_the_key_and_only_sharers_are_sources() {
 fn disagreeing_holders_stop_with_their_keys_in_machine_order() {
     let sights = sights(vec![(1, holds(1, 9)), (2, holds(2, 7)), (3, holds(3, 9))]);
     assert_eq!(
-        plan(&request(None, None), &sights),
+        plan(&request(None), &sights),
         Plan::Stop(BackfillSealingKeyReport::Conflicting {
             keys: vec![key(9), key(7)],
         })
@@ -137,70 +130,34 @@ fn disagreeing_holders_stop_with_their_keys_in_machine_order() {
 }
 
 #[test]
-fn no_holder_names_the_lowest_capable_candidate() {
-    let sights = sights(vec![
-        (1, with(needs(1), |seen| seen.can.generate = false)),
-        (
-            2,
-            with(needs(2), |seen| {
-                seen.phase = LocalMachinePhase::Joining;
-            }),
-        ),
-        (3, unknown()),
-        (4, needs(4)),
-        (5, needs(5)),
-    ]);
-    assert_eq!(
-        plan(&request(None, None), &sights),
-        Plan::Stop(BackfillSealingKeyReport::NeedsGenerator { candidate: id(4) })
-    );
-}
-
-#[test]
-fn no_holder_and_no_capable_machine_stops() {
-    let sights = sights(vec![
-        (1, with(needs(1), |seen| seen.can.generate = false)),
-        (2, unknown()),
-    ]);
-    assert_eq!(
-        plan(&request(None, None), &sights),
-        Plan::Stop(BackfillSealingKeyReport::NoCandidate)
-    );
-}
-
-#[test]
-fn unlisted_generator_is_gone() {
-    let sights = sights(vec![(1, needs(1))]);
-    assert_eq!(
-        plan(&request(None, Some(2)), &sights),
-        Plan::Stop(BackfillSealingKeyReport::GeneratorGone { generator: id(2) })
-    );
-}
-
-#[test]
-fn generator_not_ready_waits() {
-    for sight in [
-        unknown(),
-        with(needs(2), |seen| seen.can.generate = false),
-        with(needs(2), |seen| seen.phase = LocalMachinePhase::Joining),
+fn no_holder_seen_stops_without_naming_anyone_to_make_a_key() {
+    for machines in [
+        vec![(1, needs(1)), (2, needs(2))],
+        vec![(1, unknown()), (2, needs(2))],
+        vec![],
     ] {
-        let sights = sights(vec![(1, needs(1)), (2, sight)]);
         assert_eq!(
-            plan(&request(None, Some(2)), &sights),
-            Plan::Stop(BackfillSealingKeyReport::Waiting { generator: id(2) })
+            plan(&request(None), &sights(machines)),
+            Plan::Stop(BackfillSealingKeyReport::NoneHeld)
         );
     }
 }
 
 #[test]
-fn a_holder_outranks_the_chosen_generator() {
-    let sights = sights(vec![(1, holds(1, 7)), (2, needs(2))]);
+fn a_machine_awaiting_recovery_with_no_holder_seen_reports_it() {
+    let sights = sights(vec![(1, needs(1)), (2, awaits(2, 7)), (3, needs(3))]);
     assert_eq!(
-        plan(&request(None, Some(2)), &sights),
-        Plan::Distribute {
-            public_key: key(7),
-            sources: vec![id(1)],
-        }
+        plan(&request(None), &sights),
+        Plan::Stop(BackfillSealingKeyReport::AwaitsRecovery { machine: id(2) })
+    );
+}
+
+#[test]
+fn a_machine_awaiting_another_key_than_expected_still_has_no_holder() {
+    let sights = sights(vec![(1, awaits(1, 7)), (2, needs(2))]);
+    assert_eq!(
+        plan(&request(Some(9)), &sights),
+        Plan::Stop(BackfillSealingKeyReport::NoHolder { expected: key(9) })
     );
 }
 
@@ -216,14 +173,13 @@ fn distribution_sorts_every_machine_against_the_key() {
         ),
         (5, with(needs(5), |seen| seen.can.install = false)),
         (6, needs(6)),
-        (7, needs(7)),
     ]);
     let row = |n, outcome| MachineBackfill {
         machine: id(n),
         outcome,
     };
     assert_eq!(
-        distribution(key(7), &sights, Some(id(7))),
+        distribution(key(7), &sights),
         Distribution {
             recipients: vec![(id(6), wg(6))],
             settled: vec![
@@ -247,7 +203,6 @@ fn distribution_sorts_every_machine_against_the_key() {
                         reason: SkipReason::CannotInstall,
                     }
                 ),
-                row(7, MachineOutcome::Generated),
             ],
         }
     );
@@ -255,7 +210,6 @@ fn distribution_sorts_every_machine_against_the_key() {
 
 #[derive(Debug, PartialEq)]
 enum Call {
-    Generate(MachineId, Option<SealingPublicKey>),
     Share {
         holder: MachineId,
         recipient: MachineId,
@@ -266,64 +220,25 @@ enum Call {
         from: MachineId,
         sealed: SealedSealingKey,
         public_key: SealingPublicKey,
-        replaces: Option<SealingPublicKey>,
     },
-}
-
-#[test]
-fn a_machine_awaiting_recovery_stops_generation_before_any_generator() {
-    let sights = sights(vec![(1, needs(1)), (2, awaits(2, 7)), (3, needs(3))]);
-    for generator in [None, Some(1)] {
-        assert_eq!(
-            plan(&request(None, generator), &sights),
-            Plan::Stop(BackfillSealingKeyReport::AwaitsRecovery { machine: id(2) })
-        );
-    }
 }
 
 #[test]
 fn a_holder_outranks_a_machine_awaiting_recovery() {
     let sights = sights(vec![(1, holds(1, 7)), (2, awaits(2, 7))]);
-    let Plan::Distribute { public_key, .. } = plan(&request(None, None), &sights) else {
+    let Plan::Distribute { public_key, .. } = plan(&request(None), &sights) else {
         panic!("a seen holder settles the key");
     };
     assert_eq!(public_key, key(7));
     assert_eq!(
-        distribution(public_key, &sights, None).recipients,
+        distribution(public_key, &sights).recipients,
         vec![(id(2), wg(2))]
-    );
-}
-
-#[test]
-fn replacing_the_awaited_key_lets_the_generator_go_on() {
-    let sights = sights(vec![(1, awaits(1, 7)), (2, awaits(2, 7)), (3, needs(3))]);
-    let replacing = BackfillSealingKeyRequest {
-        replaces: Some(key(7)),
-        ..request(None, Some(1))
-    };
-    assert_eq!(
-        plan(&replacing, &sights),
-        Plan::Generate { generator: id(1) }
-    );
-}
-
-#[test]
-fn replacing_one_key_still_stops_on_a_machine_awaiting_another() {
-    let sights = sights(vec![(1, awaits(1, 7)), (2, awaits(2, 8))]);
-    let replacing = BackfillSealingKeyRequest {
-        replaces: Some(key(7)),
-        ..request(None, Some(1))
-    };
-    assert_eq!(
-        plan(&replacing, &sights),
-        Plan::Stop(BackfillSealingKeyReport::AwaitsRecovery { machine: id(2) })
     );
 }
 
 #[derive(Default)]
 struct Fake {
     sights: BTreeMap<MachineId, Sight>,
-    generate: Option<Result<SealingPublicKey, RpcError>>,
     share_fails: Vec<MachineId>,
     install_fails_from: Vec<MachineId>,
     calls: Vec<Call>,
@@ -350,15 +265,6 @@ impl BackfillClient for Fake {
         self.sights.clone()
     }
 
-    async fn generate(
-        &mut self,
-        generator: MachineId,
-        replaces: Option<SealingPublicKey>,
-    ) -> Result<SealingPublicKey, RpcError> {
-        self.calls.push(Call::Generate(generator, replaces));
-        self.generate.clone().expect("test set a generate outcome")
-    }
-
     async fn share(
         &mut self,
         holder: MachineId,
@@ -382,14 +288,12 @@ impl BackfillClient for Fake {
         from: MachineId,
         sealed: SealedSealingKey,
         public_key: SealingPublicKey,
-        replaces: Option<SealingPublicKey>,
     ) -> Result<(), RpcError> {
         self.calls.push(Call::Install {
             recipient,
             from,
             sealed,
             public_key,
-            replaces,
         });
         if self.install_fails_from.contains(&from) {
             return Err(failure("install refused"));
@@ -417,127 +321,78 @@ fn distributed(report: BackfillSealingKeyReport) -> (SealingPublicKey, Vec<Machi
 }
 
 #[test]
-fn generates_then_carries_the_key_sealed_to_each_recipient() {
+fn carries_the_held_key_sealed_to_each_recipient() {
     let mut fake = Fake {
         sights: sights(vec![
             (1, needs(1)),
-            (2, needs(2)),
+            (2, holds(2, 7)),
             (3, with(needs(3), |seen| seen.can.install = false)),
+            (4, awaits(4, 7)),
         ]),
-        generate: Some(Ok(key(7))),
         ..Fake::default()
     };
-    let (public_key, machines) = distributed(run(&mut fake, request(None, Some(2))));
+    let (public_key, machines) = distributed(run(&mut fake, request(None)));
     assert_eq!(public_key, key(7));
+    let row = |n, outcome| MachineBackfill {
+        machine: id(n),
+        outcome,
+    };
     assert_eq!(
         machines,
         vec![
-            MachineBackfill {
-                machine: id(1),
-                outcome: MachineOutcome::Installed { from: id(2) },
-            },
-            MachineBackfill {
-                machine: id(2),
-                outcome: MachineOutcome::Generated,
-            },
-            MachineBackfill {
-                machine: id(3),
-                outcome: MachineOutcome::Skipped {
+            row(1, MachineOutcome::Installed { from: id(2) }),
+            row(2, MachineOutcome::Held),
+            row(
+                3,
+                MachineOutcome::Skipped {
                     reason: SkipReason::CannotInstall,
-                },
-            },
+                }
+            ),
+            row(4, MachineOutcome::Installed { from: id(2) }),
         ]
     );
-    assert_eq!(
-        fake.calls,
-        vec![
-            Call::Generate(id(2), None),
+    let carried = |n| {
+        [
             Call::Share {
                 holder: id(2),
-                recipient: id(1),
-                public_key: wg(1),
+                recipient: id(n),
+                public_key: wg(n),
             },
             Call::Install {
-                recipient: id(1),
+                recipient: id(n),
                 from: id(2),
                 sealed: sealed_by(id(2)),
                 public_key: key(7),
-                replaces: None,
             },
         ]
-    );
-}
-
-#[test]
-fn replacing_generates_then_installs_on_the_machines_that_awaited_the_old_key() {
-    let mut fake = Fake {
-        sights: sights(vec![(1, awaits(1, 7)), (2, awaits(2, 7)), (3, needs(3))]),
-        generate: Some(Ok(key(9))),
-        ..Fake::default()
-    };
-    let replacing = BackfillSealingKeyRequest {
-        replaces: Some(key(7)),
-        ..request(None, Some(1))
-    };
-    let (public_key, machines) = distributed(run(&mut fake, replacing));
-    assert_eq!(public_key, key(9));
-    assert_eq!(
-        machines,
-        vec![
-            MachineBackfill {
-                machine: id(1),
-                outcome: MachineOutcome::Generated,
-            },
-            MachineBackfill {
-                machine: id(2),
-                outcome: MachineOutcome::Installed { from: id(1) },
-            },
-            MachineBackfill {
-                machine: id(3),
-                outcome: MachineOutcome::Installed { from: id(1) },
-            },
-        ]
-    );
-    let install = |n| Call::Install {
-        recipient: id(n),
-        from: id(1),
-        sealed: sealed_by(id(1)),
-        public_key: key(9),
-        replaces: Some(key(7)),
-    };
-    let share = |n| Call::Share {
-        holder: id(1),
-        recipient: id(n),
-        public_key: wg(n),
     };
     assert_eq!(
         fake.calls,
-        vec![
-            Call::Generate(id(1), Some(key(7))),
-            share(2),
-            install(2),
-            share(3),
-            install(3),
-        ]
+        carried(1).into_iter().chain(carried(4)).collect::<Vec<_>>()
     );
 }
 
 #[test]
-fn replacing_with_a_key_the_generator_already_holds_asks_it_to_publish_first() {
-    let mut fake = Fake {
-        sights: sights(vec![(1, holds(1, 9))]),
-        generate: Some(Ok(key(9))),
-        ..Fake::default()
-    };
-    let replacing = BackfillSealingKeyRequest {
-        replaces: Some(key(7)),
-        ..request(None, Some(1))
-    };
-
-    let (public_key, _) = distributed(run(&mut fake, replacing));
-
-    assert_eq!(public_key, key(9));
-    assert_eq!(fake.calls, vec![Call::Generate(id(1), Some(key(7)))]);
+fn no_holder_seen_makes_no_call() {
+    for machines in [
+        vec![(1, needs(1)), (2, needs(2))],
+        vec![(1, needs(1)), (2, awaits(2, 7))],
+    ] {
+        let mut fake = Fake {
+            sights: sights(machines),
+            ..Fake::default()
+        };
+        let report = run(&mut fake, request(None));
+        assert!(
+            matches!(
+                report,
+                BackfillSealingKeyReport::NoneHeld
+                    | BackfillSealingKeyReport::AwaitsRecovery { .. }
+            ),
+            "{report:?}"
+        );
+        assert!(fake.calls.is_empty());
+    }
 }
 
 #[test]
@@ -547,7 +402,7 @@ fn a_failing_source_hands_over_to_the_next() {
         share_fails: vec![id(1)],
         ..Fake::default()
     };
-    let (_, machines) = distributed(run(&mut fake, request(None, None)));
+    let (_, machines) = distributed(run(&mut fake, request(None)));
     assert_eq!(
         machines.last().map(|row| &row.outcome),
         Some(&MachineOutcome::Installed { from: id(2) })
@@ -567,7 +422,7 @@ fn every_source_failing_reports_the_last_refusal() {
         install_fails_from: vec![id(2)],
         ..Fake::default()
     };
-    let (_, machines) = distributed(run(&mut fake, request(None, None)));
+    let (_, machines) = distributed(run(&mut fake, request(None)));
     assert_eq!(
         machines.last().map(|row| &row.outcome),
         Some(&MachineOutcome::Failed {
@@ -585,7 +440,7 @@ fn no_sharing_holder_fails_each_recipient_without_an_rpc() {
         ]),
         ..Fake::default()
     };
-    let (_, machines) = distributed(run(&mut fake, request(None, None)));
+    let (_, machines) = distributed(run(&mut fake, request(None)));
     let Some(MachineOutcome::Failed { error }) = machines.last().map(|row| &row.outcome) else {
         panic!("not failed: {machines:?}");
     };
@@ -594,53 +449,23 @@ fn no_sharing_holder_fails_each_recipient_without_an_rpc() {
 }
 
 #[test]
-fn generator_awaiting_recovery_is_reported_as_such() {
-    let mut fake = Fake {
-        sights: sights(vec![(1, needs(1))]),
-        generate: Some(Err(refusal(SealingRefusal::AwaitsRecovery))),
-        ..Fake::default()
-    };
-    assert_eq!(
-        run(&mut fake, request(None, Some(1))),
-        BackfillSealingKeyReport::AwaitsRecovery { machine: id(1) }
-    );
-}
-
-#[test]
-fn a_named_generator_is_never_asked_while_another_machine_awaits_recovery() {
-    let mut fake = Fake {
-        sights: sights(vec![(1, needs(1)), (2, awaits(2, 7))]),
-        generate: Some(Ok(key(9))),
-        ..Fake::default()
-    };
-    assert_eq!(
-        run(&mut fake, request(None, Some(1))),
-        BackfillSealingKeyReport::AwaitsRecovery { machine: id(2) }
-    );
-    assert!(fake.calls.is_empty());
-}
-
-#[test]
-fn any_other_generation_error_is_carried_in_the_report() {
-    let error = refusal(SealingRefusal::Published);
-    let mut fake = Fake {
-        sights: sights(vec![(1, needs(1))]),
-        generate: Some(Err(error.clone())),
-        ..Fake::default()
-    };
-    assert_eq!(
-        run(&mut fake, request(None, Some(1))),
-        BackfillSealingKeyReport::GenerationFailed {
-            generator: id(1),
-            error,
-        }
-    );
-}
-
-#[test]
-fn empty_request_means_nothing_expected_and_no_generator() {
+fn empty_request_means_nothing_expected() {
     let request: BackfillSealingKeyRequest = serde_json::from_value(json!({})).unwrap();
     assert_eq!(request, BackfillSealingKeyRequest::default());
+}
+
+#[test]
+fn a_request_still_asking_for_a_new_key_is_refused() {
+    for stale in [
+        json!({ "generator": id(1).to_string() }),
+        json!({ "expected": null, "generator": null }),
+        json!({ "replaces": key(7).to_string() }),
+    ] {
+        assert!(
+            serde_json::from_value::<BackfillSealingKeyRequest>(stale.clone()).is_err(),
+            "{stale}"
+        );
+    }
 }
 
 #[test]
@@ -672,8 +497,7 @@ fn report_and_machine_rows_are_flat_on_result() {
         })
     );
     assert_eq!(
-        serde_json::to_value(BackfillSealingKeyReport::NeedsGenerator { candidate: id(4) })
-            .unwrap(),
-        json!({ "result": "needs_generator", "candidate": id(4).to_string() })
+        serde_json::to_value(BackfillSealingKeyReport::NoneHeld).unwrap(),
+        json!({ "result": "none_held" })
     );
 }

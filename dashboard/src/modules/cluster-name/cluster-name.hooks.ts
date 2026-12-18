@@ -12,7 +12,7 @@ import { renameClusterServerFn } from "./cluster-name.functions";
 
 export type ClusterNameControl = ReturnType<typeof useClusterName>;
 
-const CORROSION_REFRESH_INTERVAL_MS = 30_000;
+const RENAME_SETTLING_MS = 30_000;
 
 /** The Organization's Cluster Name. A rename shows at once, saves in the background, and rolls back with a toast. */
 export function useClusterName(organizationSlug: string) {
@@ -48,7 +48,7 @@ function useApplyingUntilDnsRefresh(view: ClusterNameView): ClusterNameView {
     was.current = view.state;
     if (!confirmed) return;
     setSettling(true);
-    const timer = setTimeout(() => setSettling(false), CORROSION_REFRESH_INTERVAL_MS);
+    const timer = setTimeout(() => setSettling(false), RENAME_SETTLING_MS);
     return () => {
       clearTimeout(timer);
       setSettling(false);

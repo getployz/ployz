@@ -16,7 +16,9 @@ use super::{
     scope::Grant,
     trusted_key::TrustedKeys,
 };
-use crate::{DeviceKey, MachineId, SealingPublicKey, WireGuardPublicKey, separation};
+use crate::{
+    DeviceKey, MachineId, SealingPublicKey, WaypostPublicKey, WireGuardPublicKey, separation,
+};
 
 /// The immutable enrollment allocation. Runtime observations confer no authority.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -26,6 +28,7 @@ pub struct JoinAllocation {
     pub name: MachineName,
     pub subnet: MachineSubnet,
     pub public_key: WireGuardPublicKey,
+    pub waypost_key: WaypostPublicKey,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "string")]
     pub public_ip: Option<std::net::IpAddr>,
@@ -33,13 +36,14 @@ pub struct JoinAllocation {
     pub policy: InitialMachinePolicy,
 }
 
-/// The code identifies both the Machine's durable ID and its locally generated key.
+/// The code identifies the Machine's durable ID and both locally generated keys.
 #[must_use]
-pub fn code(machine: MachineId, key: WireGuardPublicKey) -> String {
+pub fn code(machine: MachineId, key: WireGuardPublicKey, waypost_key: WaypostPublicKey) -> String {
     let mut digest = Sha256::new();
     digest.update(separation::JOIN_CODE);
     digest.update(machine.as_str().as_bytes());
     digest.update(key.0);
+    digest.update(waypost_key.0);
     let digest = digest.finalize();
     let bits = u128::from_be_bytes(
         *digest
@@ -168,7 +172,11 @@ impl JoinApproval {
     /// The code the joining Server prints for a person to compare before approval.
     #[must_use]
     pub fn code(&self) -> String {
-        code(self.machine.id, self.machine.public_key)
+        code(
+            self.machine.id,
+            self.machine.public_key,
+            self.machine.waypost_key,
+        )
     }
 }
 
@@ -314,26 +322,29 @@ pub fn verify_as_joiner(
     Ok(body)
 }
 
-/// Whether `row` carries a join approval that one of `trusted` signed, alone or as a bundle's
-/// step, for exactly this Machine in `cluster`. It checks no window: membership stands. An
-/// observation about a replicated row: it never authorizes an effect, so a row it refuses is
-/// left out and nothing it admits is acted on without a check of its own.
+/// Check the customer's part of a settled join against current trust. The caller
+/// must verify the admitting Machine's confirmation separately. A new admission
+/// still requires [`verify`] and its time checks.
 #[must_use]
-pub fn admits_row(
-    member: &Member,
-    approval: Option<&Signed<JoinApproval>>,
+pub fn verify_settled(
+    signed: &Signed<JoinApproval>,
     trusted: &TrustedKeys,
-    cluster: Option<SealingPublicKey>,
-) -> bool {
-    let Some(signed) = approval else {
-        return false;
-    };
-    let Ok((body, _, cluster)) = open_approval(signed, trusted, cluster) else {
-        return false;
-    };
-    Member::from(&body.machine) == *member
-        && body.sealing_recipient == member.public_key
-        && body.cluster == cluster
+    cluster: SealingPublicKey,
+) -> Option<JoinApproval> {
+    if signed.carries_session() || !signed.assertions.is_empty() {
+        return None;
+    }
+    let (body, by, _) = open_approval(signed, trusted, Some(cluster)).ok()?;
+    if let Some(bundle) = &signed.proposal
+        && bundle.open().ok()?.steps.len() != 1
+    {
+        return None;
+    }
+    (body.cluster == cluster
+        && body.admitting_machines.len() == 1
+        && body.sealing_recipient == body.machine.public_key
+        && approves_signer(&body, &by))
+    .then_some(body)
 }
 
 /// Which of `trusted` signed `signed`, whatever its window. `None` when none of them did.
@@ -391,10 +402,11 @@ fn approves_signer(body: &JoinApproval, by: &Approver) -> bool {
 }
 
 /// A Machine an enforcing Machine trusts as a Member: the keys its join named.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize, TS)]
 pub struct Member {
     pub id: MachineId,
     pub public_key: WireGuardPublicKey,
+    pub waypost_key: WaypostPublicKey,
     pub subnet: MachineSubnet,
 }
 
@@ -403,6 +415,7 @@ impl From<&JoinAllocation> for Member {
         Self {
             id: allocation.id,
             public_key: allocation.public_key,
+            waypost_key: allocation.waypost_key,
             subnet: allocation.subnet,
         }
     }
@@ -442,6 +455,7 @@ mod tests {
             name: MachineName::parse(name).unwrap(),
             subnet: subnet.parse().unwrap(),
             public_key: WireGuardPublicKey([key; 32]),
+            waypost_key: WaypostPublicKey([3; 32]),
             public_ip: None,
             advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.2:51820".parse().unwrap())],
             policy: InitialMachinePolicy::default(),
@@ -510,7 +524,14 @@ mod tests {
         let moved = machine("joining", "10.210.2.0/24", 7);
         let rekeyed = machine("joining", "10.210.1.0/24", 8);
 
+        let mut redirected = joiner.clone();
+        redirected.waypost_key = WaypostPublicKey([4; 32]);
         let cases: Vec<(&str, JoinApproval, Option<SealingPublicKey>)> = vec![
+            (
+                "another Waypost key",
+                approval(&redirected),
+                Some(cluster(5)),
+            ),
             ("another allocation", approval(&renamed), Some(cluster(5))),
             ("another subnet", approval(&moved), Some(cluster(5))),
             (
@@ -576,100 +597,30 @@ mod tests {
     }
 
     #[test]
-    fn a_row_is_admitted_only_by_an_approval_for_exactly_that_machine_in_this_cluster() {
-        let joiner = joiner();
-        let body = approval(&joiner);
-        let signed = sign(&body, 1);
-        let keys_1 = keys(&[device(1)]);
-        let trusted = || &keys_1;
-        let admits = |row: &JoinAllocation,
-                      approval: Option<&Signed<JoinApproval>>,
-                      trusted: &TrustedKeys,
-                      cluster: Option<SealingPublicKey>| {
-            admits_row(&Member::from(row), approval, trusted, cluster)
-        };
-
-        assert!(admits(&joiner, Some(&signed), trusted(), Some(cluster(5))));
-        // Endpoints and policy may change after the join; only identity, key and subnet bind.
-        let moved_endpoint = JoinAllocation {
-            advertised_endpoints: Vec::new(),
-            ..joiner.clone()
-        };
-        assert!(admits(
-            &moved_endpoint,
-            Some(&signed),
-            trusted(),
-            Some(cluster(5))
-        ));
-
-        assert!(
-            !admits(&joiner, None, trusted(), Some(cluster(5))),
-            "no approval"
-        );
-        assert!(
-            !admits(
-                &joiner,
-                Some(&signed),
-                &keys(&[device(2)]),
-                Some(cluster(5))
-            ),
-            "untrusted signer"
-        );
-        assert!(
-            !admits(&joiner, Some(&signed), &keys(&[]), Some(cluster(5))),
-            "no Devices"
-        );
-        assert!(
-            !admits(&joiner, Some(&signed), trusted(), Some(cluster(6))),
-            "another Cluster"
-        );
-        assert!(
-            !admits(&joiner, Some(&signed), trusted(), None),
-            "no Cluster known yet"
-        );
-        assert!(
-            !admits(&joiner, Some(&sign(&body, 2)), trusted(), Some(cluster(5))),
-            "signed by 2"
-        );
-        assert!(
-            !admits(
-                &machine("joining", "10.210.2.0/24", 7),
-                Some(&signed),
-                trusted(),
-                Some(cluster(5))
-            ),
-            "another subnet"
-        );
-        assert!(
-            !admits(
-                &machine("joining", "10.210.1.0/24", 8),
-                Some(&signed),
-                trusted(),
-                Some(cluster(5))
-            ),
-            "another key"
-        );
-    }
-
-    #[test]
-    fn join_code_exposes_one_hundred_bits_and_binds_both_identity_and_key() {
+    fn join_code_exposes_one_hundred_bits_and_binds_identity_and_both_keys() {
         let machine = MachineId::random();
         let key = WireGuardPublicKey([1; 32]);
-        let code = code(machine, key);
+        let waypost = WaypostPublicKey([3; 32]);
+        let code = code(machine, key, waypost);
         assert_eq!(code.len(), 20);
         assert!(
             code.bytes()
                 .all(|byte| b"abcdefghijklmnopqrstuvwxyz234567".contains(&byte))
         );
-        assert_ne!(code, super::code(MachineId::random(), key));
-        assert_ne!(code, super::code(machine, WireGuardPublicKey([2; 32])));
+        assert_ne!(code, super::code(MachineId::random(), key, waypost));
+        assert_ne!(
+            code,
+            super::code(machine, WireGuardPublicKey([2; 32]), waypost)
+        );
+        assert_ne!(code, super::code(machine, key, WaypostPublicKey([4; 32])));
     }
 
     #[test]
     fn join_code_matches_the_vector_clouds_copy_is_tested_against() {
         let machine = MachineId::parse("0123456789abcdef0123456789abcdef").unwrap();
         let key = WireGuardPublicKey(std::array::from_fn(|index| index as u8));
-        assert_eq!(code(machine, key), "jhwpvddkhc7z72egn3lg");
+        let waypost = WaypostPublicKey(std::array::from_fn(|index| 32 + index as u8));
+        assert_eq!(code(machine, key, waypost), "hepa53vx2rtv2z564bzc");
     }
 
     #[test]
@@ -764,10 +715,39 @@ mod tests {
             Timestamp::from_millis(100_000).unwrap(),
         );
         assert_eq!(
+            verify_settled(&stale, &admitting, cluster(5)),
+            Some(stale.open().unwrap())
+        );
+        assert!(verify_settled(&stale, &keys(&[device(1)]), cluster(5)).is_none());
+        assert_eq!(
             verify_at(&stale, now()).unwrap_err(),
             AuthorityRefusal::Expired,
             "the Join's own window holds, the bundle's does not"
         );
+    }
+
+    #[test]
+    fn settlement_cannot_turn_a_ci_signature_into_a_device_approval() {
+        use crate::authority::scope::{CapSet, GrantKind, KeyPlaces, KeyScope, TrustedGrant};
+        let body = approval(&joiner());
+        let ci = TrustedGrant {
+            grant: Grant {
+                key: signer(1).public(),
+                kind: GrantKind::Ci,
+                scope: KeyScope {
+                    caps: CapSet::ALL,
+                    places: KeyPlaces::Unscoped,
+                },
+                volumes: Vec::new(),
+                name: None,
+                issued_at: now(),
+            },
+            approved_by: PasskeyApprover::Server,
+        };
+        let trusted = TrustedKeys::new([], [], [ci]);
+        let signed = sign(&body, 1);
+        assert!(signed.approvers(&trusted).is_ok());
+        assert!(verify_settled(&signed, &trusted, cluster(5)).is_none());
     }
 
     #[test]

@@ -60,12 +60,12 @@
 macro_rules! rpc_catalog {
     ($consumer:ident) => {
         $consumer! {
-            package "ployz.rpc.v1"
+            package "ployz.rpc.v2"
             unary {
                 DescribeContract: (describe_contract, DescribeContractRequest, ContractDescription, DESCRIBE_CONTRACT_CAPABILITY, "ployz.rpc.describe-contract.v1", Always, Operator),
                 Inspect: (inspect, InspectRequest, MachineDetails, INSPECT_MACHINE_CAPABILITY, "ployz.machine.inspect.v1", Always, Operator),
                 Enroll: (enroll, EnrollRequest, Enrolled, ENROLL_MACHINE_CAPABILITY, "ployz.machine.enroll.v1", Always, Operator),
-                EnrollForRecovery: (enroll_for_recovery, EnrollForRecoveryRequest, Enrolled, ENROLL_FOR_RECOVERY_CAPABILITY, "ployz.machine.enroll-for-recovery.v1", Always, Operator),
+                EnrollForRecovery: (enroll_for_recovery, EnrollForRecoveryRequest, Enrolled, ENROLL_FOR_RECOVERY_CAPABILITY, "ployz.machine.enroll-for-recovery.v1", Always, Full),
                 WrapSealingKey: (wrap_sealing_key, WrapSealingKeyRequest, SealingKeyWrapped, WRAP_SEALING_KEY_CAPABILITY, "ployz.sealing.wrap.v1", Always, Full),
                 RecoverSealingKey: (recover_sealing_key, RecoverSealingKeyRequest, SealingKeyRecovered, RECOVER_SEALING_KEY_CAPABILITY, "ployz.sealing.recover.v1", Always, Full),
                 WrapRecoveryCopy: (wrap_recovery_copy, WrapRecoveryCopyRequest, WrapRecoveryCopyResponse, WRAP_RECOVERY_COPY_CAPABILITY, "ployz.sealing.passkey-wrap.v1", Always, Operator),
@@ -84,7 +84,6 @@ macro_rules! rpc_catalog {
                 ListMachines: (list_machines, ListMachinesRequest, MachineList, LIST_MACHINES_CAPABILITY, "ployz.machine.list.v1", Always, Operator),
                 UpdateMachine: (update_machine, UpdateMachineRequest, MachineUpdated, UPDATE_MACHINE_CAPABILITY, "ployz.machine.update.v1", Always, Operator),
                 RequestMachineUpgrade: (request_machine_upgrade, RequestMachineUpgradeRequest, MachineUpgradeAttempt, REQUEST_MACHINE_UPGRADE_CAPABILITY, "ployz.machine.upgrade.request.v1", Always, Operator),
-                GenerateSealingKey: (generate_sealing_key, GenerateSealingKeyRequest, SealingKeyHeld, GENERATE_SEALING_KEY_CAPABILITY, "ployz.sealing.generate.v1", Always, Operator),
                 ShareSealingKey: (share_sealing_key, ShareSealingKeyRequest, SealingKeyShared, SHARE_SEALING_KEY_CAPABILITY, "ployz.sealing.share.v1", Always, Operator),
                 InstallSealingKey: (install_sealing_key, InstallSealingKeyRequest, SealingKeyHeld, INSTALL_SEALING_KEY_CAPABILITY, "ployz.sealing.install.v1", Always, Operator),
                 Leave: (leave, LeaveRequest, Left, LEAVE_MACHINE_CAPABILITY, "ployz.machine.leave.v1", Always, Full),
@@ -103,17 +102,14 @@ macro_rules! rpc_catalog {
                 InspectVolumeCopy: (inspect_volume_copy, InspectVolumeCopyRequest, VolumeCopyView, INSPECT_VOLUME_COPY_CAPABILITY, "ployz.volume.copy.inspect.v1", Container, Operator),
                 SeedVolume: (seed_volume, SeedVolumeRequest, VolumeCopyView, SEED_VOLUME_CAPABILITY, "ployz.volume.seed.v1", Container, Full),
                 SeedCopy: (seed_copy, SeedCopyRequest, VolumeCopyView, SEED_COPY_CAPABILITY, "ployz.volume.seed-copy.v1", Container, Operator),
-                SetVolumeCopy: (set_volume_copy, SetVolumeCopyRequest, SetVolumeCopyReply, SET_VOLUME_COPY_CAPABILITY, "ployz.volume.copy.set.v1", Container, Operator),
                 SetVolumeSize: (set_volume_size, SetVolumeSizeRequest, SetVolumeSizeReply, SET_VOLUME_SIZE_CAPABILITY, "ployz.volume.size.set.v1", Container, Operator),
                 ListTrash: (list_trash, ListTrashRequest, TrashList, LIST_TRASH_CAPABILITY, "ployz.volume.trash.v1", Container, Operator),
                 RestoreTrash: (restore_trash, RestoreTrashRequest, TrashRestored, RESTORE_TRASH_CAPABILITY, "ployz.volume.trash-restore.v1", Container, Operator),
                 RestoreTrashInto: (restore_trash_into, RestoreTrashIntoRequest, TrashRestoredInto, RESTORE_TRASH_INTO_CAPABILITY, "ployz.volume.trash-restore-into.v1", Container, Operator),
                 EmptyTrash: (empty_trash, EmptyTrashRequest, TrashEmptied, EMPTY_TRASH_CAPABILITY, "ployz.volume.trash-empty.v1", Container, Operator),
-                BatonStatus: (baton_status, BatonStatusRequest, BatonStatus, BATON_STATUS_CAPABILITY, "ployz.baton.status.v1", Container, Operator),
                 SnapshotVolume: (snapshot_volume, SnapshotVolumeRequest, VolumeSnapshotTaken, SNAPSHOT_VOLUME_CAPABILITY, "ployz.volume.snapshot.v1", Container, Operator),
                 ListSnapshots: (list_snapshots, ListSnapshotsRequest, VolumeSnapshots, LIST_SNAPSHOTS_CAPABILITY, "ployz.volume.snapshot.list.v1", Container, Operator),
                 MirrorVolume: (mirror_volume, MirrorVolumeRequest, VolumeMirrors, MIRROR_VOLUME_CAPABILITY, "ployz.volume.mirror.v1", Container, Operator),
-                BatonHand: (baton_hand, BatonHandRequest, BatonHanded, BATON_HAND_CAPABILITY, "ployz.baton.hand.v1", Container, Operator),
                 ClosePreview: (close_preview, ClosePreviewRequest, PreviewClosed, CLOSE_PREVIEW_CAPABILITY, "ployz.preview.close.v1", Container, Operator),
                 ListPreviews: (list_previews, ListPreviewsRequest, PreviewsHeld, LIST_PREVIEWS_CAPABILITY, "ployz.preview.list.v1", Container, Operator),
                 ListImages: (list_images, ListImagesRequest, MachineImages, LIST_IMAGES_CAPABILITY, "ployz.image.list.v1", Container, Operator),
@@ -126,7 +122,6 @@ macro_rules! rpc_catalog {
                 ReadLiveRoutes: (read_live_routes, ReadLiveRoutesRequest, LiveRoutesRead, READ_LIVE_ROUTES_CAPABILITY, "ployz.serving.routes.live.v1", Cluster, Operator),
                 ReadRoutedAddresses: (read_routed_addresses, ReadRoutedAddressesRequest, RoutedAddresses, READ_ROUTED_ADDRESSES_CAPABILITY, "ployz.serving.routed-addresses.v1", Cluster, Operator),
                 ReadRoutedCopies: (read_routed_copies, ReadRoutedCopiesRequest, RoutedCopies, READ_ROUTED_COPIES_CAPABILITY, "ployz.serving.routed.v1", Cluster, Operator),
-                PushRouteHint: (push_route_hint, PushRouteHintRequest, PushRouteHintResponse, PUSH_ROUTE_HINT_CAPABILITY, "ployz.serving.routes.hint.v1", Cluster, Operator),
                 SetIngressDoors: (set_ingress_doors, SetIngressDoorsRequest, IngressDoorsSet, SET_INGRESS_DOORS_CAPABILITY, "ployz.ingress.doors.v1", Cluster, Operator),
                 SetPrivateAccess: (set_private_access, SetPrivateAccessRequest, PrivateAccessSet, SET_PRIVATE_ACCESS_CAPABILITY, "ployz.private-access.v1", Cluster, Operator),
                 SetBackupBucket: (set_backup_bucket, SetBackupBucketRequest, BackupBucketSet, SET_BACKUP_BUCKET_CAPABILITY, "ployz.backup.bucket.v1", Cluster, Operator),
@@ -166,26 +161,12 @@ macro_rules! rpc_catalog {
                 /// capsule, and takes that Machine's restrictions with `ConfirmJoin` before it
                 /// participates. An admitting Machine that advertises it seals them.
                 JOIN_TRUST_CAPABILITY: ("ployz.machine.join-trust.v1", Always),
-                /// A joiner that claims it peers with the Members a Register answer lists beside
-                /// its approval's, so it replays an Enroll whose answer lists others. An admitting
-                /// Machine answers a resent Register for it with the Members it sees then.
-                JOIN_PEERS_CAPABILITY: ("ployz.machine.join.peers.v1", Always),
-                /// `SetVolumeCopy` honours `gen`, takes the `floor` want and refuses `stale`.
-                VOLUME_FLOOR_CAPABILITY: ("ployz.volume.copy.floor.v1", Container),
                 /// `SetVolumeSize` takes `allow_shrink` and lowers a bound down to its floor.
                 VOLUME_SHRINK_CAPABILITY: ("ployz.volume.size.shrink.v1", Container),
                 /// The Machine opens a Volume's data only for a Container whose spec expects the origin it carries, and its pulls take born data.
                 VOLUME_ORIGIN_CAPABILITY: ("ployz.volume.origin.v1", Container),
                 /// The Machine admits a create, start or data arrival in a preview Namespace only when the Namespace names it as home, and a preview Container only when it is signed and mounts only tmpfs and the preview's own Volumes.
                 PREVIEW_HOME_CAPABILITY: ("ployz.preview.home.v1", Container),
-                /// `SetVolumeCopy` creates an Operator's Writer from the signed versions or rule proof its `Create` carries, for a spec that mounts the Volume, and answers a `check` without changing anything.
-                VOLUME_START_CAPABILITY: ("ployz.volume.start.v1", Container),
-                /// A Writer start's promote records the image the start placed, with its epoch and the admitted spec's digest, and a start resent after the promote creates its holder from that image with no pull. A start whose volume plugin promotes without that record is refused.
-                VOLUME_START_IMAGE_CAPABILITY: ("ployz.volume.start.image.v1", Container),
-                /// `SetVolumeCopy`'s cut with a `holder` takes `running`: it refuses `stopped` when that Container no longer runs, and records a stop it makes before making it, so a resent cut knows the stop as its own.
-                VOLUME_CUT_RUNNING_CAPABILITY: ("ployz.volume.cut.running.v1", Container),
-                /// `SetVolumeCopy` keeps a slot that may hold writes no other Machine has: a Forget without `discard` refuses `written_here`, and a pull never replaces it with a full send.
-                VOLUME_KEEP_WRITTEN_CAPABILITY: ("ployz.volume.keep-written.v1", Container),
                 /// The daemon can take a Certificate Policy from cluster state.
                 CERTIFICATE_POLICY_CAPABILITY: ("ployz.certificates.policy.v1", Always),
                 /// `Inspect` can report requested current local Machine storage evidence.

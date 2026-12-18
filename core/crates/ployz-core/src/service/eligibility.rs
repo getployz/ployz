@@ -558,6 +558,7 @@ mod tests {
             name: MachineName::parse(name).unwrap(),
             subnet: "10.210.1.0/24".parse().unwrap(),
             public_key: WireGuardPublicKey([1; 32]),
+            waypost_key: crate::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: Vec::new(),
             runtime: Default::default(),

@@ -1,12 +1,10 @@
 use super::cluster_network;
-use crate::{
-    corrosion::{AdminClient, ReplicatedStore, fake_cluster},
-    machine::{LocalMachine, LocalMachineStore, RecordOwner, test_support::ApprovingCluster},
-};
+use crate::machine::{LocalMachineStore, test_support::ApprovingCluster};
 
-/// A Machine that joined a Cluster and caught up, so its origin is `Join`.
-fn joined(dir: &std::path::Path) -> LocalMachineStore {
-    let mut store = LocalMachineStore::open(dir).unwrap();
+#[test]
+fn only_participating_servers_tunnel_on_the_network_in_the_sealed_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = LocalMachineStore::open(dir.path()).unwrap();
     store
         .enroll(ApprovingCluster::new(1).join(store.record()))
         .unwrap();
@@ -20,30 +18,17 @@ fn joined(dir: &std::path::Path) -> LocalMachineStore {
             },
         )
         .unwrap();
+    assert_eq!(cluster_network(store.record()), None);
+    store.trust_members(Vec::new()).unwrap();
     store.complete_catch_up().unwrap();
-    store
-}
-
-fn over(store: LocalMachineStore, replicated: ReplicatedStore) -> LocalMachine {
-    LocalMachine::new(RecordOwner::spawn(store).unwrap())
-        .with_cluster(Some((replicated, AdminClient::new("/no/such/admin.sock"))))
-}
-
-#[tokio::test]
-async fn a_joined_machine_tunnels_into_the_cluster_network_it_replicated() {
-    let dir = tempfile::tempdir().unwrap();
-    let (replicated, _cluster) = fake_cluster::store().await;
-    let local = over(joined(dir.path()), replicated);
+    drop(store);
+    let mut reopened = LocalMachineStore::open(dir.path()).unwrap();
+    // Caught up but not yet in a verified Directory: no tunnel until its assignment lands.
+    assert_eq!(cluster_network(reopened.record()), None);
+    let own = reopened.record().machine().unwrap().clone();
+    reopened.set_assignments_for_test(vec![own]);
     assert_eq!(
-        cluster_network(&local.record(), &local).await,
+        cluster_network(reopened.record()),
         Some("10.210.0.0/16".parse().unwrap())
     );
-}
-
-#[tokio::test]
-async fn a_joined_machine_before_the_network_replicates_opens_no_tunnel() {
-    let dir = tempfile::tempdir().unwrap();
-    let (replicated, _cluster) = fake_cluster::store_without_network().await;
-    let local = over(joined(dir.path()), replicated);
-    assert_eq!(cluster_network(&local.record(), &local).await, None);
 }

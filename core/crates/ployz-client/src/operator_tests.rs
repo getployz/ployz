@@ -20,8 +20,9 @@ use super::*;
 
 pub(super) const MACHINE_ONE: u8 = 1;
 
-/// A Cluster where machine-1 holds `containers` and machine-2 holds none, and
-/// answers only when `second_answers`.
+/// A Cluster entered at machine-1, which holds `containers`, with a route to machine-2,
+/// which holds none and answers only when `second_answers`. Each is its own daemon on its
+/// own connection; aborting the returned task drops machine-1's.
 async fn exec_cluster(
     containers: Vec<ContainerObservation>,
     second_answers: bool,
@@ -29,22 +30,19 @@ async fn exec_cluster(
     Client,
     tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
 ) {
+    use crate::connect::test_support;
     use ployz_core::{ContainerList, MachineList, RpcRequestBody, RpcResponse};
     let first = machine_observation(MACHINE_ONE, "machine-1");
-    let first_id = first.machine.id;
+    let (first_id, second_id) = (
+        first.machine.id,
+        machine_observation(2, "machine-2").machine.id,
+    );
     let machines = vec![first, machine_observation(2, "machine-2")];
-    crate::connect::test_support::rpc_routes(
+    let lookup = move |containers: Vec<ContainerObservation>| {
+        let machines = machines.clone();
         move |rpc: tonic::Request<OpaquePayload>| {
-            let machines = machines.clone();
-            let containers = containers.clone();
+            let (machines, containers) = (machines.clone(), containers.clone());
             async move {
-                let on_first = match rpc.metadata().get(ployz_core::ONE_TARGET_HEADER) {
-                    Some(target) => target == first_id.as_str(),
-                    None => true,
-                };
-                if !on_first && !second_answers {
-                    std::future::pending::<()>().await;
-                }
                 #[expect(
                     clippy::wildcard_enum_match_arm,
                     reason = "fixture answers only the exec lookup"
@@ -54,14 +52,28 @@ async fn exec_cluster(
                         enrollment: None,
                         machines,
                     }),
-                    RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
-                        containers: if on_first { containers } else { Vec::new() },
-                    }),
+                    RpcRequestBody::ListContainers(_) => {
+                        RpcResponse::from(ContainerList { containers })
+                    }
                     other => panic!("unexpected exec lookup RPC: {other:?}"),
                 };
                 Ok(tonic::Response::new(response.encode().unwrap()))
             }
-        },
+        }
+    };
+    let second_lookup = lookup(Vec::new());
+    let second = test_support::machine_channel(second_id, move |rpc| {
+        let second_lookup = second_lookup.clone();
+        async move {
+            if !second_answers {
+                std::future::pending::<()>().await;
+            }
+            second_lookup(rpc).await
+        }
+    })
+    .await;
+    let (client, server) = test_support::rpc_routes(
+        lookup(containers),
         &[ployz_core::op::Exec::PATH],
         |_| async {
             let started = ployz_core::ExecResponseFrame::ExecId("exec-1".into()).encode();
@@ -70,7 +82,17 @@ async fn exec_cluster(
             ))
         },
     )
-    .await
+    .await;
+    let mut client = client.with_routes(crate::cluster::Routes::chosen(
+        vec![
+            crate::context::Connection::tcp(std::net::SocketAddr::from(([127, 0, 0, 1], 2)))
+                .with_machine_id(second_id),
+        ],
+        false,
+    ));
+    client.enter_at(first_id);
+    client.use_connector(test_support::connector(second));
+    (client, server)
 }
 
 pub(super) fn api_on_machine_one(runtime: ContainerRuntimeObservation) -> ContainerObservation {
@@ -277,6 +299,7 @@ async fn refused_on_redial() -> (
         },
     )
     .await;
+    client.enter_at(machine_id('a'));
     client.expect_cluster(crate::connect::ExpectedCluster {
         expect: crate::connect::ClusterExpectation {
             sealing_public_key: ployz_core::SealingPublicKey::from_bytes([7; 32]),
@@ -1052,6 +1075,7 @@ pub(super) fn machine_observation(seed: u8, name: &str) -> MachineObservation {
             name: MachineName::parse(name).unwrap(),
             subnet: format!("10.210.{seed}.0/24").parse().unwrap(),
             public_key: ployz_core::WireGuardPublicKey([seed; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: Vec::new(),
             runtime: Default::default(),

@@ -10,8 +10,8 @@ use bollard::query_parameters::ListContainersOptionsBuilder;
 use ployz_core::labels::{self, LabelMap, ServiceLabels};
 use ployz_core::{ContainerKind, PROVISIONED_VOLUME_DRIVER, QualifiedService, ResolvedServiceSpec};
 
+use super::Error;
 use super::inspect::{self, Inspected, inspect};
-use super::{Error, MachineSpecStore};
 
 /// [`start_inspected`] from bollard's typed inspect, which bridge recovery in
 /// `network::linux::stopped` still reads.
@@ -22,25 +22,16 @@ pub(crate) async fn start(
     client: &Docker,
     me: &bollard::models::ContainerInspectResponse,
     spec: Option<&ResolvedServiceSpec>,
-    batons: Option<&MachineSpecStore>,
 ) -> Result<(), Error> {
-    start_inspected(client, &Inspected::from_typed(me)?, spec, batons).await
+    start_inspected(client, &Inspected::from_typed(me)?, spec).await
 }
 
 /// Start `me` through Docker, unless it is a Service Container and another runs on a
-/// Provisioned Volume root it mounts and doesn't share. Its Volumes come from `spec`, the
-/// one this Machine kept; without one, as bridge recovery starts, from Docker's own mounts
-/// first refuses a Container a Baton record governs and doesn't name.
-///
-/// # Errors
-/// [`Error::VolumeHeld`] beside a running holder, [`Error::BatonRefused`] for a Container
-/// the Baton doesn't let start, the error of a read that failed,
-/// and Docker's own error for a start it refused.
+/// Provisioned Volume root it mounts and doesn't share.
 pub(crate) async fn start_inspected(
     client: &Docker,
     me: &Inspected,
     spec: Option<&ResolvedServiceSpec>,
-    batons: Option<&MachineSpecStore>,
 ) -> Result<(), Error> {
     let id = me.id.as_deref().unwrap_or_default();
     if serving(me) {
@@ -67,9 +58,6 @@ pub(crate) async fn start_inspected(
             refuse_beside(client, Some(id), name).await?;
         }
     }
-    if let Some(batons) = batons {
-        super::baton_gate::check(batons, me).await?;
-    }
     #[expect(
         clippy::disallowed_methods,
         reason = "the one Docker start of a Container, which checks its Volume's holders"
@@ -81,7 +69,7 @@ pub(crate) async fn start_inspected(
     ) else {
         return Ok(());
     };
-    let policy = super::create::docker_restart(service.kind, spec, &service.identity.namespace);
+    let policy = super::create::docker_restart(service.kind, spec);
     if me
         .restart_policy()
         .is_some_and(|held| Some(held) != policy.name)
@@ -186,31 +174,6 @@ pub(crate) async fn running_beside(
                 .unwrap_or(&id)
                 .trim_start_matches('/')
                 .to_owned()
-        }))
-}
-
-/// Whether a Service Container of `service`, other than `me`, runs on Docker Volume
-/// `volume`. Only Docker's `running` counts: a paused or restarting replacement serves
-/// nothing. With no `service`, a Service Container of any Service but the Ingress
-/// Proxy. A hook, or a Container Ployz didn't make, is no Service.
-///
-/// # Errors
-/// The error of a read that failed.
-pub(crate) async fn service_beside(
-    client: &Docker,
-    me: Option<&str>,
-    volume: &str,
-    service: Option<&QualifiedService>,
-) -> Result<bool, Error> {
-    Ok(active_beside(client, me, volume)
-        .await?
-        .iter()
-        .filter(|(_, holder)| holder.is_running())
-        .filter_map(|(_, holder)| holder.labels().map(ServiceLabels::parse)?.ok())
-        .any(|labels| {
-            labels.kind == ContainerKind::ServiceContainer
-                && labels.identity != QualifiedService::system_ingress()
-                && service.is_none_or(|service| *service == labels.identity)
         }))
 }
 

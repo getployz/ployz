@@ -6,7 +6,7 @@
 use clap::ArgMatches;
 use ployz_core::authority::{
     Approved, Cap, CapSet, GrantVolume, KeyName, KeyPlace, KeyPlaces, KeyScope, PlaceService,
-    SessionAdmission, Timestamp, TrustedKeys,
+    SessionAdmission, TrustedKeys,
 };
 use ployz_core::{
     DockerVolumeName, Namespace, SealingPublicKey, ServiceName, ServiceVolumeReference,
@@ -178,7 +178,9 @@ fn place_service(
     })
 }
 
-pub(super) type Admitted<'a> = dyn FnMut(SessionAdmission) -> Option<Timestamp> + 'a;
+/// What the entry answers for one version a session signed: its own receipt trust and, when
+/// it admitted that version, its receipt.
+pub(super) type Admitted<'a> = dyn FnMut(SessionAdmission) -> ployz_core::VersionsAdmitted + 'a;
 
 fn uuid(id: &str) -> Result<Uuid, Error> {
     Uuid::parse_str(id).map_err(|_| {
@@ -343,12 +345,28 @@ fn root_volume(
             "The version of {service} Ployz Cloud returned doesn't check against your servers' keys. Nothing changed."
         ))
     };
+    let mut statement = statement.clone();
+    let trust = match SessionAdmission::of(&statement) {
+        Some(asked) => {
+            let mut answer = admitted(asked);
+            // A receipt the version already carries stands when the entry holds none.
+            if statement.admission.is_none() {
+                statement.admission = answer
+                    .admitted
+                    .pop()
+                    .flatten()
+                    .map(|held| Box::new(held.receipt));
+            }
+            answer.trust
+        }
+        None => None,
+    };
     let approved = Approved::verify(
-        statement,
+        &statement,
         (**spec).clone(),
         (trusted, cluster),
         (namespace, &runtime),
-        SessionAdmission::of(statement).and_then(&mut *admitted),
+        trust.as_ref(),
     )
     .ok_or_else(forged)?;
     let spec = approved.spec();

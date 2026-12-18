@@ -10,7 +10,8 @@ pub(crate) use ployz_client::shown::{
 use ployz_core::config::{ValuePart, parse_variable_template};
 use ployz_core::{
     ClusterName, ConfigFileName, ConfigName, DomainPrefix, IngressHost, MachineId, MachineLabelKey,
-    MachineRelease, Namespace, ServiceName, StorageChoice, StoragePreparation, TrashId,
+    MachineRelease, Namespace, SealingPublicKey, ServiceName, StorageChoice, StoragePreparation,
+    TrashId,
 };
 use ployz_store::{
     BranchName, EnvironmentName, PlainValue, ProjectName, RegionName, RepositoryName,
@@ -201,6 +202,7 @@ public!(
     SettingPath,
     PlainValue,
     PlainPatch,
+    SealingPublicKey,
     ployz_core::first_key::LineKey,
 );
 

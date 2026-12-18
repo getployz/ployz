@@ -101,7 +101,7 @@ type Set = { readonly doors: readonly string[]; readonly token: string | undefin
 
 const frameOf = asTestDouble<RuntimeView>();
 /** A Cluster that never declared its Doors, as one founded before the declaration, so the Servers and the founder's instruction decide. */
-const UNDECLARED = { network: "10.42.0.0/16", machines: [], target_versions: {} };
+const UNDECLARED = { network: "10.42.0.0/16", machines: [] };
 const NO_SERVER_FRAME = frameOf({ machines: [], services: [], containers: [], incomplete: [], unanswered: [] });
 /** One Server taking web traffic and running no door Container, as a Cluster founded closed is before its tunnel opens. */
 const CLOSED_FRAME = frameOf({ ...NO_SERVER_FRAME, machines: [{ machine: { id: "m1", name: "s1", accepts_ingress: true, runtime: { running_builds: 0 } }, membership: "up" }] });

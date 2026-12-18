@@ -84,7 +84,7 @@ archives:
   - id: ployzd
     builds: [ployzd-linux-amd64, ployzd-linux-arm64]
     format: tar.gz
-    name_template: "ployzd_{{ .Os }}_{{ .Arch }}"
+    name_template: "ployzd_v1_{{ .Os }}_{{ .Arch }}"
     builds_info:
       mode: 0755
     files:

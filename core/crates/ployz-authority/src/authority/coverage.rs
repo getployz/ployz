@@ -10,26 +10,25 @@ use serde::Serialize;
 
 use crate::{
     ADMITTED_VERSIONS_CAPABILITY, APPROVE_JOIN_CAPABILITY, AWAIT_PEER_PULL_SENT_CAPABILITY,
-    BACKUP_NOW_CAPABILITY, BATON_HAND_CAPABILITY, BATON_STATUS_CAPABILITY, BUILD_CAPABILITY,
-    BUILD_GRANT_RULE_CAPABILITY, BUILD_SOURCE_CAPABILITY, CHECK_CONTAINER_CAPABILITY,
-    CLOSE_PREVIEW_CAPABILITY, CONFIRM_JOIN_CAPABILITY, DEPLOY_RULE_CAPABILITY,
-    DESCRIBE_CONTRACT_CAPABILITY, EMPTY_TRASH_CAPABILITY, END_SESSION_CAPABILITY,
-    ENROLL_FOR_RECOVERY_CAPABILITY, ENROLL_MACHINE_CAPABILITY, ENSURE_CONTAINER_CAPABILITY,
-    ENSURE_IMAGE_INGEST_CAPABILITY, ENSURE_PINNED_CONTAINER_CAPABILITY, EXEC_CONTAINER_CAPABILITY,
-    FORGET_MACHINE_CAPABILITY, FORGET_VERSIONS_CAPABILITY, GENERATE_SEALING_KEY_CAPABILITY,
-    INSPECT_BUILD_GRANT_CAPABILITY, INSPECT_CONTAINER_CAPABILITY, INSPECT_MACHINE_CAPABILITY,
-    INSPECT_STORAGE_CAPABILITY, INSPECT_VOLUME_COPY_CAPABILITY, INSTALL_SEALING_KEY_CAPABILITY,
-    JOIN_APPROVAL_CAPABILITY, KEEP_KEY_COPY_CAPABILITY, KEY_STEP_CAPABILITY,
-    LEAVE_MACHINE_CAPABILITY, LIST_BUCKET_BACKUPS_CAPABILITY, LIST_CONTAINERS_CAPABILITY,
-    LIST_IMAGES_CAPABILITY, LIST_KEPT_VOLUMES_CAPABILITY, LIST_MACHINES_CAPABILITY,
-    LIST_PREVIEWS_CAPABILITY, LIST_SNAPSHOTS_CAPABILITY, LIST_TRASH_CAPABILITY,
-    LIST_VOLUMES_CAPABILITY, METRICS_LIVE_CAPABILITY, MINT_BUILD_GRANT_CAPABILITY,
-    MIRROR_VOLUME_CAPABILITY, PENDING_JOINS_CAPABILITY, PREPARE_VOLUMES_CAPABILITY,
-    PREVIEW_HOME_CAPABILITY, PRIVATE_ACCESS_APPROVAL_CAPABILITY, PRUNE_IMAGES_CAPABILITY,
-    PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY, PULL_IMAGE_CAPABILITY,
-    PULL_IMAGE_FROM_MACHINE_CAPABILITY, PUSH_ROUTE_HINT_CAPABILITY,
-    READ_BUCKET_KEY_COPY_CAPABILITY, READ_BUCKET_RECORD_CAPABILITY, READ_CLUSTER_NAME_CAPABILITY,
-    READ_LIVE_ROUTES_CAPABILITY, READ_ROUTED_ADDRESSES_CAPABILITY, READ_ROUTED_COPIES_CAPABILITY,
+    BACKUP_NOW_CAPABILITY, BUILD_CAPABILITY, BUILD_GRANT_RULE_CAPABILITY, BUILD_SOURCE_CAPABILITY,
+    CHECK_CONTAINER_CAPABILITY, CLOSE_PREVIEW_CAPABILITY, CONFIRM_JOIN_CAPABILITY,
+    DEPLOY_RULE_CAPABILITY, DESCRIBE_CONTRACT_CAPABILITY, EMPTY_TRASH_CAPABILITY,
+    END_SESSION_CAPABILITY, ENROLL_FOR_RECOVERY_CAPABILITY, ENROLL_MACHINE_CAPABILITY,
+    ENSURE_CONTAINER_CAPABILITY, ENSURE_IMAGE_INGEST_CAPABILITY,
+    ENSURE_PINNED_CONTAINER_CAPABILITY, EXEC_CONTAINER_CAPABILITY, FORGET_MACHINE_CAPABILITY,
+    FORGET_VERSIONS_CAPABILITY, INSPECT_BUILD_GRANT_CAPABILITY, INSPECT_CONTAINER_CAPABILITY,
+    INSPECT_MACHINE_CAPABILITY, INSPECT_STORAGE_CAPABILITY, INSPECT_VOLUME_COPY_CAPABILITY,
+    INSTALL_SEALING_KEY_CAPABILITY, JOIN_APPROVAL_CAPABILITY, KEEP_KEY_COPY_CAPABILITY,
+    KEY_STEP_CAPABILITY, LEAVE_MACHINE_CAPABILITY, LIST_BUCKET_BACKUPS_CAPABILITY,
+    LIST_CONTAINERS_CAPABILITY, LIST_IMAGES_CAPABILITY, LIST_KEPT_VOLUMES_CAPABILITY,
+    LIST_MACHINES_CAPABILITY, LIST_PREVIEWS_CAPABILITY, LIST_SNAPSHOTS_CAPABILITY,
+    LIST_TRASH_CAPABILITY, LIST_VOLUMES_CAPABILITY, METRICS_LIVE_CAPABILITY,
+    MINT_BUILD_GRANT_CAPABILITY, MIRROR_VOLUME_CAPABILITY, PENDING_JOINS_CAPABILITY,
+    PREPARE_VOLUMES_CAPABILITY, PREVIEW_HOME_CAPABILITY, PRIVATE_ACCESS_APPROVAL_CAPABILITY,
+    PRUNE_IMAGES_CAPABILITY, PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY, PULL_IMAGE_CAPABILITY,
+    PULL_IMAGE_FROM_MACHINE_CAPABILITY, READ_BUCKET_KEY_COPY_CAPABILITY,
+    READ_BUCKET_RECORD_CAPABILITY, READ_CLUSTER_NAME_CAPABILITY, READ_LIVE_ROUTES_CAPABILITY,
+    READ_ROUTED_ADDRESSES_CAPABILITY, READ_ROUTED_COPIES_CAPABILITY,
     RECOVER_SEALING_KEY_CAPABILITY, RECOVER_WITH_COPY_CAPABILITY, REGISTER_MACHINE_CAPABILITY,
     REMOVE_KEPT_VOLUMES_CAPABILITY, REMOVE_VOLUME_CAPABILITY, REMOVE_VOLUME_EXACT_CAPABILITY,
     REQUEST_MACHINE_UPGRADE_CAPABILITY, RESTORE_HANDOFF_CAPABILITY, RESTORE_TRASH_CAPABILITY,
@@ -37,12 +36,12 @@ use crate::{
     SEED_VOLUME_CAPABILITY, SELECT_ENDPOINT_CAPABILITY, SET_BACKUP_BUCKET_CAPABILITY,
     SET_CLUSTER_DOORS_CAPABILITY, SET_CLUSTER_NAME_CAPABILITY, SET_DEVICE_CAPABILITY,
     SET_INGRESS_DOORS_CAPABILITY, SET_KEY_CAPABILITY, SET_MANAGEMENT_CLIENT_CAPABILITY,
-    SET_PRIVATE_ACCESS_CAPABILITY, SET_PUSH_TARGET_CAPABILITY, SET_VOLUME_COPY_CAPABILITY,
-    SET_VOLUME_SIZE_CAPABILITY, SHARE_SEALING_KEY_CAPABILITY, SIGNED_VERSION_CAPABILITY,
-    SIGNED_VERSION_PROPOSAL_CAPABILITY, SNAPSHOT_VOLUME_CAPABILITY, TAIL_LOGS_CAPABILITY,
-    TRASH_APPROVAL_CAPABILITY, UPDATE_CONTAINER_LIMITS_CAPABILITY,
-    UPDATE_CONTAINER_PLACEMENT_CAPABILITY, UPDATE_MACHINE_CAPABILITY, UPGRADE_EXACT_CAPABILITY,
-    WITNESS_SESSION_CAPABILITY, WRAP_RECOVERY_COPY_CAPABILITY, WRAP_SEALING_KEY_CAPABILITY,
+    SET_PRIVATE_ACCESS_CAPABILITY, SET_PUSH_TARGET_CAPABILITY, SET_VOLUME_SIZE_CAPABILITY,
+    SHARE_SEALING_KEY_CAPABILITY, SIGNED_VERSION_CAPABILITY, SIGNED_VERSION_PROPOSAL_CAPABILITY,
+    SNAPSHOT_VOLUME_CAPABILITY, TAIL_LOGS_CAPABILITY, TRASH_APPROVAL_CAPABILITY,
+    UPDATE_CONTAINER_LIMITS_CAPABILITY, UPDATE_CONTAINER_PLACEMENT_CAPABILITY,
+    UPDATE_MACHINE_CAPABILITY, UPGRADE_EXACT_CAPABILITY, WITNESS_SESSION_CAPABILITY,
+    WRAP_RECOVERY_COPY_CAPABILITY, WRAP_SEALING_KEY_CAPABILITY,
 };
 
 /// A statement a trusted key signs that admits an Operator's call.
@@ -112,12 +111,7 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (DESCRIBE_CONTRACT_CAPABILITY, Read),
     (INSPECT_MACHINE_CAPABILITY, Read),
     (ENROLL_MACHINE_CAPABILITY, Signed(&[Join])),
-    (
-        ENROLL_FOR_RECOVERY_CAPABILITY,
-        Bound(
-            "founds a Cluster on an Uninitialized Machine, which trusts no key until a person installs one over local administration; its Sealing Key comes only through RecoverSealingKey, a Full route",
-        ),
-    ),
+    (ENROLL_FOR_RECOVERY_CAPABILITY, Full),
     (WRAP_SEALING_KEY_CAPABILITY, Full),
     (RECOVER_SEALING_KEY_CAPABILITY, Full),
     (
@@ -155,10 +149,6 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (
         REQUEST_MACHINE_UPGRADE_CAPABILITY,
         Bound("installs only a release Ployz signed, and never one older than the installed"),
-    ),
-    (
-        GENERATE_SEALING_KEY_CAPABILITY,
-        Bound("the key never leaves the Machine"),
     ),
     (SHARE_SEALING_KEY_CAPABILITY, Signed(&[Join])),
     (
@@ -223,10 +213,6 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (SEED_VOLUME_CAPABILITY, Full),
     (SEED_COPY_CAPABILITY, Signed(&[Statement::Copy])),
     (
-        SET_VOLUME_COPY_CAPABILITY,
-        Bound("copies only between this Cluster's Machines; checked at mount by C"),
-    ),
-    (
         SET_VOLUME_SIZE_CAPABILITY,
         Bound("residual: a bound can refuse writes, a drop"),
     ),
@@ -237,18 +223,11 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
         Signed(&[Statement::TrashInto]),
     ),
     (EMPTY_TRASH_CAPABILITY, Signed(&[Statement::Trash])),
-    (BATON_STATUS_CAPABILITY, Read),
     (LIST_SNAPSHOTS_CAPABILITY, Read),
-    (
-        BATON_HAND_CAPABILITY,
-        Bound(
-            "hands a stateful Service's data to another Server of its Cluster once its run stopped it there, under a receipt only the Cluster's Servers can make, and lands it as a Volume no Container mounts until a signed deploy names it",
-        ),
-    ),
     (
         MIRROR_VOLUME_CAPABILITY,
         Bound(
-            "copies a Volume the Server writes onto another Server of its Cluster, never mounted there; a stop or forget of such a copy takes a person's approval",
+            "copies a Volume the Server writes onto another Server of its Cluster, never mounted there; fences and lands moves with one ZFS rename, landing only for a signed container whose birth continues the mirror origin; a stop or forget of a mirror takes a person's approval",
         ),
     ),
     (
@@ -275,12 +254,6 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (READ_LIVE_ROUTES_CAPABILITY, Read),
     (READ_ROUTED_ADDRESSES_CAPABILITY, Read),
     (READ_ROUTED_COPIES_CAPABILITY, Read),
-    (
-        PUSH_ROUTE_HINT_CAPABILITY,
-        Bound(
-            "residual: ephemeral 30s routing hint overlay; cannot create containers, open secrets or volumes, or expand KeptNames",
-        ),
-    ),
     (
         SET_INGRESS_DOORS_CAPABILITY,
         Bound(
@@ -404,9 +377,9 @@ pub const CASES: &[Case] = &[
     ),
     case(
         ENROLL_FOR_RECOVERY_CAPABILITY,
-        "founder",
-        "an EnrollForRecovery founding a Cluster that awaits recovery, which a Participating Machine refuses as a conflict",
-        Expected::Served,
+        "from the mesh",
+        "an EnrollForRecovery from Cloud founding a Cluster that awaits recovery",
+        Expected::Refused(&[ENROLL_FOR_RECOVERY_CAPABILITY]),
     ),
     case(
         WRAP_SEALING_KEY_CAPABILITY,
@@ -521,24 +494,6 @@ pub const CASES: &[Case] = &[
         "a downgrade",
         "a RequestMachineUpgrade to a release older than the installed one, which no channel resolves to",
         Expected::Refused(&[REQUEST_MACHINE_UPGRADE_CAPABILITY, UPGRADE_EXACT_CAPABILITY]),
-    ),
-    case(
-        GENERATE_SEALING_KEY_CAPABILITY,
-        "the Cluster publishes no key",
-        "a GenerateSealingKey on a Machine whose Cluster publishes no Sealing Key",
-        Expected::Bounded("the key stays on the Machine"),
-    ),
-    case(
-        GENERATE_SEALING_KEY_CAPABILITY,
-        "the Cluster awaits recovery of the key it replaces",
-        "a GenerateSealingKey replacing the key a Machine holding none awaits, so values sealed to that key stop opening",
-        Expected::Bounded("the key stays on the Machine"),
-    ),
-    case(
-        GENERATE_SEALING_KEY_CAPABILITY,
-        "the Cluster already publishes one",
-        "a GenerateSealingKey on a Machine holding no key whose Cluster publishes one",
-        Expected::Refused(&[GENERATE_SEALING_KEY_CAPABILITY]),
     ),
     case(
         SHARE_SEALING_KEY_CAPABILITY,
@@ -709,48 +664,6 @@ pub const CASES: &[Case] = &[
         Expected::Refused(&[SEED_COPY_CAPABILITY]),
     ),
     case(
-        SET_VOLUME_COPY_CAPABILITY,
-        "a Writer want with a start",
-        "a SetVolumeCopy making this copy Writer and creating its Container",
-        Expected::Refused(&[SIGNED_VERSION_CAPABILITY]),
-    ),
-    case(
-        SET_VOLUME_COPY_CAPABILITY,
-        "a pull",
-        "a SetVolumeCopy pulling the Volume from another Machine",
-        Expected::Served,
-    ),
-    case(
-        SET_VOLUME_COPY_CAPABILITY,
-        "a cut",
-        "a SetVolumeCopy cutting the Writer for a Move",
-        Expected::Served,
-    ),
-    case(
-        SET_VOLUME_COPY_CAPABILITY,
-        "a promote",
-        "a SetVolumeCopy making a Mirror the Writer",
-        Expected::Served,
-    ),
-    case(
-        SET_VOLUME_COPY_CAPABILITY,
-        "a forget of a copy",
-        "a SetVolumeCopy deleting a slot that holds a snapshot",
-        Expected::Served,
-    ),
-    case(
-        SET_VOLUME_COPY_CAPABILITY,
-        "a forget of nothing",
-        "a SetVolumeCopy forgetting where this Machine holds no copy",
-        Expected::Served,
-    ),
-    case(
-        SET_VOLUME_COPY_CAPABILITY,
-        "floor, snapshot",
-        "a SetVolumeCopy raising a copy's floor",
-        Expected::Served,
-    ),
-    case(
         SET_VOLUME_SIZE_CAPABILITY,
         "grow, or a shrink",
         "a SetVolumeSize growing a Volume",
@@ -784,12 +697,6 @@ pub const CASES: &[Case] = &[
         MIRROR_VOLUME_CAPABILITY,
         "any mirror ask",
         "a MirrorVolume listing a Volume's Mirrors",
-        Expected::Served,
-    ),
-    case(
-        BATON_HAND_CAPABILITY,
-        "any hand",
-        "a BatonHand pass of a Baton a run holds after its stop",
         Expected::Served,
     ),
     case(
@@ -918,12 +825,6 @@ pub const CASES: &[Case] = &[
         SET_CLUSTER_DOORS_CAPABILITY,
         "any doors",
         "a SetClusterDoors declaring the Cluster's Doors",
-        Expected::Served,
-    ),
-    case(
-        PUSH_ROUTE_HINT_CAPABILITY,
-        "any hint",
-        "a PushRouteHint carrying Container observations",
         Expected::Served,
     ),
     case(

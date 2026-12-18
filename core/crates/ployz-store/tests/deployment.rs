@@ -10774,9 +10774,13 @@ fn signed(
         planned.moved &= moving;
     }
     let now = Timestamp::now();
-    let minted = birth::mint(&mut target, (&plan.namespace, &volumes, None), now, |_| {
-        BirthNonce::from_bytes([4; 16])
-    })
+    let minted = birth::mint(
+        &mut target,
+        (&plan.namespace, &volumes, None),
+        now,
+        |_| BirthNonce::from_bytes([4; 16]),
+        |_, _| Some(ployz_core::MachineId::parse("1".repeat(32)).unwrap()),
+    )
     .unwrap();
     services
         .iter()
@@ -10861,12 +10865,17 @@ fn a_plan_asks_for_a_digest_for_a_tag_pulled_with_a_login() {
 #[test]
 fn the_birth_a_signed_version_posts_is_what_every_later_spec_carries() {
     let (store, who) = shop();
-    data_volume(&store, &who);
+    data_volume_of(
+        &store,
+        &who,
+        ployz_core::config::VolumeKind::provisioned_default(),
+    );
     let declared = ployz_core::DockerVolumeName::for_resource(DATA).unwrap();
     let plan = plan_at(&store, &who, EnvironmentRef::default());
     assert!(plan.volumes[&declared].unborn, "{:?}", plan.volumes);
     let posted = signed_web(&store, &who);
     let birth = posted.births[&declared].clone();
+    assert!(birth.first_on.is_some());
     admit_signed(&store, &who, 1, vec![posted.clone()]);
 
     let claimed = store.claim(&id(1), &runner("runner-a")).unwrap();
@@ -11015,6 +11024,8 @@ fn adopting_web(store: &ConfigStore, who: &Actor) -> ployz_store::PostedVersion 
             made_at: now,
             nonce: BirthNonce::from_bytes([6; 16]),
             adopts: Some(MachineId::parse("6".repeat(32)).unwrap()),
+            first_on: None,
+            restored: false,
         };
         births.insert(name.clone(), birth.clone());
         Some(birth)
@@ -11208,6 +11219,137 @@ fn edits_of_the_same_digest_never_crowd_out_the_version_a_person_approved() {
             Some(ployz_store::Parent::Signed { statement, .. }) if *statement == root.statement
         ),
         "{view:?}"
+    );
+}
+
+/// A Server's admission rides beside a version's signature. A copy of the same statement
+/// kept without it, later or in the same second, never stands in for the admitted one, so
+/// a Signer still holds the receipt while the Server that issued it is away.
+#[test]
+fn a_version_keeps_its_admission_past_a_copy_kept_without_it() {
+    let (store, who) = shop();
+    let web = ServiceName::parse("web").unwrap();
+    let bare = posted(&store, &who, "web", P1);
+    // The Store orders rows kept in one second by this hash, so the bare copy sorts first.
+    let admitted = (0u8..)
+        .map(|n| {
+            let mut statement = bare.statement.clone();
+            statement.admission =
+                Some(serde_json::from_value(json!(hex::encode([n; 96]))).unwrap());
+            statement
+        })
+        .find(|statement| kept_hash(statement) > kept_hash(&bare.statement))
+        .unwrap();
+    admit_signed(
+        &store,
+        &who,
+        1,
+        vec![ployz_store::PostedVersion {
+            statement: admitted.clone(),
+            ..bare.clone()
+        }],
+    );
+    apply(&store, 1);
+    admit_signed(&store, &who, 2, vec![bare]);
+
+    let claimed = store.claim(&id(2), &runner("runner-a")).unwrap();
+    assert_eq!(
+        claimed.ran.get(&web).unwrap().versions,
+        vec![admitted.clone()]
+    );
+    let view = store
+        .read(
+            &who,
+            &ployz_store::ParentQuery {
+                environment: EnvironmentRef::default(),
+                services: vec![web.clone()],
+            },
+        )
+        .unwrap();
+    assert!(
+        matches!(
+            view.services.get(&web),
+            Some(ployz_store::Parent::Signed { statement, .. }) if *statement == admitted
+        ),
+        "{view:?}"
+    );
+}
+
+/// A runner keeps the receipt a Server issued for a session-signed version it runs, beside
+/// the exact statement the Store holds, so a later Deployment of the version carries it
+/// after its run was killed and that Server is gone. Only the runner holding the
+/// Deployment keeps one, only for the version it runs, and never over a kept receipt.
+#[test]
+fn a_runner_keeps_the_admission_a_server_issued_for_the_version_it_runs() {
+    let (store, who) = shop();
+    let web = ServiceName::parse("web").unwrap();
+    let receipt = |n: u8| -> ployz_core::authority::ReceiptProof {
+        serde_json::from_value(json!(hex::encode([n; 96]))).unwrap()
+    };
+    let in_session = |mut version: ployz_store::PostedVersion| {
+        let signer = ployz_core::authority::Signer::from_seed(&[6; 32]);
+        let grant =
+            ployz_core::authority::SessionGrant::drafted(&ployz_core::authority::SessionTerms {
+                cluster: ployz_core::SealingPublicKey::from_bytes([9; 32]),
+                key: signer.public(),
+                issued_at: ployz_core::authority::Timestamp::now(),
+            });
+        version.statement.session = Some(Box::new(
+            ployz_core::authority::Signed::sign(&grant, &signer).unwrap(),
+        ));
+        version
+    };
+    let runs = in_session(posted(&store, &who, "web", P1));
+    let other = in_session(posted(&store, &who, "web", P2));
+    let with = |statement: &ployz_core::authority::Signed<_>, n| {
+        let mut statement = statement.clone();
+        statement.admission = Some(Box::new(receipt(n)));
+        statement
+    };
+    // `other` is held too, from a Deployment the next one replaces before it runs.
+    admit_signed(&store, &who, 4, vec![other.clone()]);
+    admit_signed(&store, &who, 1, vec![runs.clone()]);
+    let a = runner("runner-a");
+    store.claim(&id(1), &a).unwrap();
+
+    assert_eq!(
+        code(store.keep_admitted(&id(1), &runner("runner-b"), &[with(&runs.statement, 1)])),
+        RpcErrorCode::Conflict
+    );
+    store
+        .keep_admitted(
+            &id(1),
+            &a,
+            &[with(&runs.statement, 1), with(&other.statement, 2)],
+        )
+        .unwrap();
+    store
+        .keep_admitted(&id(1), &a, &[with(&runs.statement, 3)])
+        .unwrap();
+    // The run is killed here; its Deployment is applied by what the Servers reported.
+    store
+        .record(&id(1), &a, RunEvidence::Prepared(preview(&["web", "api"])))
+        .unwrap();
+    store
+        .record(&id(1), &a, succeeded(&["web", "api"]))
+        .unwrap();
+    admit_signed(&store, &who, 2, vec![runs.clone()]);
+
+    let claimed = store.claim(&id(2), &a).unwrap();
+    let versions = &claimed.ran.get(&web).unwrap().versions;
+    assert_eq!(versions, &vec![with(&runs.statement, 1)]);
+    assert_eq!(versions[0].body, runs.statement.body);
+    assert_eq!(versions[0].signatures, runs.statement.signatures);
+    admit_signed(&store, &who, 3, vec![other.clone()]);
+    assert_eq!(
+        store
+            .claim(&id(3), &runner("runner-c"))
+            .unwrap()
+            .ran
+            .get(&web)
+            .unwrap()
+            .versions,
+        vec![other.statement]
     );
 }
 
@@ -11480,6 +11622,7 @@ fn copy_step(
     let physical =
         |resource: &str| namespace.volume_name(&DockerVolumeName::for_resource(resource).unwrap());
     let signer = Signer::from_seed(&[1; 32]);
+    let machine = MachineId::parse("a".repeat(32)).unwrap();
     let step = CopyStep {
         cluster: SealingPublicKey::from_bytes([5; 32]),
         namespace: namespace.clone(),
@@ -11488,7 +11631,7 @@ fn copy_step(
             index: 0,
         },
         signer: SignerKey::Device(signer.public().into()),
-        machine: MachineId::parse("a".repeat(32)).unwrap(),
+        machine,
         source: physical(DATA),
         origin: VolumeOrigin::legacy(&physical(DATA)),
         point: SnapshotGuid::new(42),
@@ -11500,6 +11643,8 @@ fn copy_step(
             made_at: Timestamp::now(),
             nonce: BirthNonce::from_bytes([nonce; 16]),
             adopts: None,
+            first_on: Some(machine),
+            restored: true,
         },
         backup: None,
     };

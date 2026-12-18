@@ -2,8 +2,8 @@
 
 use futures_util::{StreamExt, stream};
 use ployz_core::{
-    Claim, DockerVolumeName, InspectVolumeCopyRequest, MachineId, MachineTarget, PoolRead,
-    RpcErrorCode, RuntimeView, TrashId, VOLUME_FLOOR_CAPABILITY, VolumeCopy, op,
+    DockerVolumeName, InspectVolumeCopyRequest, MachineId, MachineTarget, PoolRead, RpcErrorCode,
+    RuntimeView, TrashId, VolumeCopy, op,
 };
 
 use crate::cluster::{Call, Deadline};
@@ -123,11 +123,7 @@ async fn seen_on(
             )
             .await
             .map_err(crate::connect::rpc_error);
-        let unfenced = observed.machine.runtime.claim(VOLUME_FLOOR_CAPABILITY) == Claim::Lacks;
         match inspected {
-            Ok(view) if unfenced && view.copy.is_some() => {
-                (Err(Unseen::Unfenced), view.read, view.pinned)
-            }
             Ok(view) => (Ok(view.copy), view.read, view.pinned),
             Err(error) => (
                 Err(Unseen::Silent(format!(

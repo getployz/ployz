@@ -37,6 +37,19 @@ impl MachineVersion {
             .ok_or_else(|| ValueError::new("Machine version", value, "X.Y.Z or X.Y.Z-beta.N"))
     }
 
+    /// The release line this build installs and upgrades.
+    #[must_use]
+    pub fn current_line() -> String {
+        Self::parse(env!("CARGO_PKG_VERSION"))
+            .expect("the workspace version is a release version")
+            .line()
+    }
+
+    #[must_use]
+    pub fn on_current_line(&self) -> bool {
+        self.line() == Self::current_line()
+    }
+
     #[must_use]
     pub fn line(&self) -> String {
         match (self.0.major, self.0.minor) {
@@ -130,6 +143,25 @@ pub enum MachineRelease {
 }
 
 impl MachineRelease {
+    /// Parse a selector before obtaining a bootstrap installer or requesting an upgrade.
+    ///
+    /// # Errors
+    ///
+    /// Rejects invalid selectors and exact versions outside this build's release line.
+    pub fn parse_for_install(value: &str) -> Result<Self, ValueError> {
+        let release = Self::parse(value)?;
+        if let Self::Exact(version) = &release
+            && !version.on_current_line()
+        {
+            return Err(ValueError::new(
+                "Machine release",
+                value,
+                "choose a version on this CLI's release line",
+            ));
+        }
+        Ok(release)
+    }
+
     /// Parse `stable`, `beta`, or an exact supported version.
     ///
     /// # Errors
@@ -377,8 +409,14 @@ mod tests {
 
     #[test]
     fn daemon_archive_maps_rust_architectures_to_todays_names() {
-        assert_eq!(daemon_archive("x86_64"), Some("ployzd_linux_amd64.tar.gz"));
-        assert_eq!(daemon_archive("aarch64"), Some("ployzd_linux_arm64.tar.gz"));
+        assert_eq!(
+            daemon_archive("x86_64"),
+            Some("ployzd_v1_linux_amd64.tar.gz")
+        );
+        assert_eq!(
+            daemon_archive("aarch64"),
+            Some("ployzd_v1_linux_arm64.tar.gz")
+        );
         assert_eq!(daemon_archive("riscv64"), None);
         assert_eq!(
             cli_archive("macos", "arm64"),

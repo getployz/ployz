@@ -1,86 +1,97 @@
-use ployz_core::{IngressDoors, RpcErrorCode, SET_CLUSTER_DOORS_CAPABILITY, WireGuardPublicKey};
+use super::*;
+use ployz_core::{IngressDoors, MachineRpc, RpcError, RpcResponseBody, op};
+use serde_json::{Value, json};
 
-use super::{harness::*, *};
+/// Declare `doors` through the route, as JSON so a Door this release doesn't know reaches it.
+async fn declare(
+    service: &crate::machine_api::MachineService,
+    doors: Value,
+) -> Result<IngressDoors, RpcError> {
+    let request = op::SetClusterDoors::into_request(
+        serde_json::from_value(json!({ "doors": doors })).unwrap(),
+    );
+    let response = service
+        .set_cluster_doors(tonic::Request::new(request.encode().unwrap()))
+        .await
+        .unwrap()
+        .into_inner()
+        .decode_response()
+        .unwrap();
+    if let RpcResponseBody::Error(error) = response.body {
+        return Err(error);
+    }
+    Ok(response.decode::<op::SetClusterDoors>().unwrap().doors)
+}
 
-fn claiming(name: &str) -> RegisterRequest {
+async fn enrolled_doors(entry: &LocalMachine) -> Option<IngressDoors> {
+    entry
+        .list_machines(None, ployz_core::ListMachinesRequest::default())
+        .await
+        .unwrap()
+        .enrollment
+        .unwrap()
+        .doors
+}
+
+/// A joiner whose client opens the Public Door and can't follow any other declaration.
+fn public_only_client(name: &str, key: u8, subnet: &str) -> RegisterRequest {
     RegisterRequest {
-        capabilities: vec![SET_CLUSTER_DOORS_CAPABILITY.to_owned()],
-        ..request(name, WireGuardPublicKey([2; 32]))
+        assigned_subnet: Some(subnet.parse().unwrap()),
+        capabilities: vec![ployz_core::JOIN_TRUST_CAPABILITY.to_owned()],
+        ..request(name, WireGuardPublicKey([key; 32]))
     }
 }
 
-#[tokio::test]
-async fn a_closed_cluster_refuses_a_joiner_that_claims_nothing_and_publishes_no_row() {
-    let (data_dir, store, founder) = open_store("ployzd-register-doors");
-    let (replicated, server) = fake_cluster::store().await;
-    replicated.publish_local_machine(&founder).await.unwrap();
-    let service = machine_service(store, replicated.clone(), None);
-    replicated
-        .publish_cluster_doors(&IngressDoors::closed())
-        .await
-        .unwrap();
-
-    let refused = rpc_register(&service, request("old", WireGuardPublicKey([1; 32])))
-        .await
-        .unwrap_err();
+fn cannot_follow(refused: &RpcError) {
     assert_eq!(refused.code, RpcErrorCode::Unsupported, "{refused:?}");
     assert_eq!(
         refused.details.get("capability"),
-        Some(&serde_json::json!(SET_CLUSTER_DOORS_CAPABILITY))
+        Some(&json!(ployz_core::SET_CLUSTER_DOORS_CAPABILITY))
     );
-    assert_eq!(
-        refused.details.get("target"),
-        Some(&serde_json::json!("old"))
-    );
-    assert_eq!(replicated.machines().await.unwrap().observations.len(), 1);
-
-    let admitted = register_published(&service.local(), &claiming("new"))
-        .await
-        .unwrap();
-    assert_eq!(admitted.assigned_machine.name.as_str(), "new");
-
-    server.abort();
-    drop(service);
-    let _ = std::fs::remove_dir_all(data_dir);
 }
 
+// Catches a declaration the route answers but never retains, an unknown Door that
+// replaces the held one, a retry that changes what enrollment shows, and a joiner
+// admitted on a client that would open the Public Door where the Cluster declared otherwise.
 #[tokio::test]
-async fn an_undeclared_or_public_cluster_admits_a_joiner_that_claims_nothing() {
-    let (data_dir, store, founder) = open_store("ployzd-register-doors-open");
-    let (replicated, server) = fake_cluster::store().await;
-    replicated.publish_local_machine(&founder).await.unwrap();
-    let service = machine_service(store, replicated.clone(), None);
+async fn a_declared_door_set_is_what_enrollment_shows_and_whom_registration_admits() {
+    let (dir, owner, _) = open_store("ployzd-register-doors");
+    let service = machine_service(owner);
+    let entry = service.local();
+    let old = public_only_client("old", 1, "10.210.1.0/24");
+    assert_eq!(enrolled_doors(&entry).await, None);
+    cannot_follow(&rpc_register(&service, old.clone()).await.unwrap_err());
 
-    register_published(
-        &service.local(),
-        &request("first", WireGuardPublicKey([1; 32])),
-    )
-    .await
-    .unwrap();
+    assert_eq!(
+        declare(&service, json!(["tunnel"])).await.unwrap(),
+        IngressDoors::tunnel()
+    );
+    assert_eq!(enrolled_doors(&entry).await, Some(IngressDoors::tunnel()));
+    cannot_follow(&rpc_register(&service, old.clone()).await.unwrap_err());
+    let new = RegisterRequest {
+        assigned_subnet: Some("10.210.2.0/24".parse().unwrap()),
+        ..request("new", WireGuardPublicKey([2; 32]))
+    };
+    let joined = register_published(&entry, &new).await.unwrap();
+    assert!(entry.record().accepts_machine(&joined.assigned_machine));
 
-    replicated
-        .publish_cluster_doors(&IngressDoors::public())
+    let unknown = declare(&service, json!(["public", "window"]))
         .await
-        .unwrap();
-    register_published(
-        &service.local(),
-        &RegisterRequest {
-            assigned_subnet: Some("10.210.3.0/24".parse().unwrap()),
-            ..request("second", WireGuardPublicKey([3; 32]))
-        },
-    )
-    .await
-    .unwrap();
+        .unwrap_err();
+    assert_eq!(unknown.code, RpcErrorCode::InvalidArgument, "{unknown:?}");
+    assert_eq!(enrolled_doors(&entry).await, Some(IngressDoors::tunnel()));
+    cannot_follow(&rpc_register(&service, old.clone()).await.unwrap_err());
 
-    for doors in [IngressDoors::tunnel(), IngressDoors::both()] {
-        replicated.publish_cluster_doors(&doors).await.unwrap();
-        let refused = rpc_register(&service, request("third", WireGuardPublicKey([4; 32])))
-            .await
-            .unwrap_err();
-        assert_eq!(refused.code, RpcErrorCode::Unsupported, "{doors:?}");
+    for _ in 0..2 {
+        assert_eq!(
+            declare(&service, json!(["public"])).await.unwrap(),
+            IngressDoors::public()
+        );
+        assert_eq!(enrolled_doors(&entry).await, Some(IngressDoors::public()));
     }
-
-    server.abort();
-    drop(service);
-    let _ = std::fs::remove_dir_all(data_dir);
+    let admitted = register_published(&entry, &old).await.unwrap();
+    assert_eq!(admitted.assigned_machine.name.as_str(), "old");
+    assert!(entry.record().accepts_machine(&admitted.assigned_machine));
+    drop((service, entry));
+    std::fs::remove_dir_all(dir).unwrap();
 }

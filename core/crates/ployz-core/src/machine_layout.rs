@@ -14,9 +14,7 @@ const SOCKET_NAME: &str = "ployz.sock";
 const FAULT_FILE_NAME: &str = "fault";
 const MACHINE_POOL_FILE_NAME: &str = "ployz-machine-pool";
 const DEVICE_POOL_MARKER_NAME: &str = "ployz-machine-pool.device";
-const CHECKIN_DIR_NAME: &str = "ployz-checkin";
 const RELEASE_CACHE_DIR_NAME: &str = "ployz-releases";
-const FLEET_TOKEN_NAME: &str = "fleet-token";
 const PREPARE_STATE_NAME: &str = "state.json";
 const PREPARE_LOCK_NAME: &str = "lock";
 const PREPARE_ZFS_DIR_NAME: &str = "zfs";
@@ -29,37 +27,25 @@ const PREPARE_ZFS_DIR_NAME: &str = "zfs";
 pub struct MachineLayout {
     run_dir: PathBuf,
     data_dir: PathBuf,
-    config_dir: PathBuf,
 }
 
 impl MachineLayout {
     /// A Machine installed by `ployzd install`.
     #[must_use]
     pub fn production() -> Self {
-        Self::new("/run/ployz", "/var/lib/ployz", "/etc/ployz")
+        Self::new("/run/ployz", "/var/lib/ployz")
     }
 
-    /// The production Machine's config directory with the run and data directories spelled as given.
+    /// A layout under other directories, such as a temporary directory in a test.
     ///
     /// An operator can type a root the installer accepts as the standard one while spelling it with
     /// a repeated or trailing separator. The units and `install -d` arguments built from it carry
     /// that spelling, so it is kept as typed.
     #[must_use]
-    pub fn production_in(run_dir: impl Into<PathBuf>, data_dir: impl Into<PathBuf>) -> Self {
-        Self::new(run_dir, data_dir, Self::production().config_dir)
-    }
-
-    /// A layout under other directories, such as a temporary directory in a test.
-    #[must_use]
-    pub fn new(
-        run_dir: impl Into<PathBuf>,
-        data_dir: impl Into<PathBuf>,
-        config_dir: impl Into<PathBuf>,
-    ) -> Self {
+    pub fn new(run_dir: impl Into<PathBuf>, data_dir: impl Into<PathBuf>) -> Self {
         Self {
             run_dir: run_dir.into(),
             data_dir: data_dir.into(),
-            config_dir: config_dir.into(),
         }
     }
 
@@ -111,24 +97,11 @@ impl MachineLayout {
         self.beside_data_dir(DEVICE_POOL_MARKER_NAME)
     }
 
-    /// The key, status and lock of the check-in loop that releases before Fleet Tokens were
-    /// removed ran on a waiting host, which uninstall still removes.
-    #[must_use]
-    pub fn checkin_dir(&self) -> PathBuf {
-        self.beside_data_dir(CHECKIN_DIR_NAME)
-    }
-
     /// Where verified release downloads are kept, so a rerun or a resumed download reuses them.
     /// Uninstall removes it.
     #[must_use]
     pub fn release_cache_dir(&self) -> PathBuf {
         self.beside_data_dir(RELEASE_CACHE_DIR_NAME)
-    }
-
-    /// The Fleet Token a waiting host checked in with, which uninstall still removes.
-    #[must_use]
-    pub fn fleet_token(&self) -> PathBuf {
-        self.config_dir.join(FLEET_TOKEN_NAME)
     }
 
     /// Where host preparation keeps its state. It survives a Machine reset.

@@ -134,7 +134,7 @@ impl Verified {
 }
 
 /// The Servers of the Cluster `connections` reach that can hold a preview: each takes
-/// Services, isn't leaving, and advertises a preview's home and its Close. A Server that
+/// Services and advertises a preview's home and its Close. A Server that
 /// is down now still counts, so a preview isn't moved for an outage. With `expect`, only
 /// through an entry of its Cluster.
 ///
@@ -193,7 +193,6 @@ fn homes(machines: &[MachineObservation]) -> Vec<MachineId> {
         .map(|observed| &observed.machine)
         .filter(|machine| {
             machine.accepts_services
-                && machine.takes_part()
                 && [PREVIEW_HOME_CAPABILITY, CLOSE_PREVIEW_CAPABILITY]
                     .iter()
                     .all(|capability| machine.runtime.claim(capability) == Claim::Advertises)

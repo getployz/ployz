@@ -69,10 +69,6 @@ pub(crate) async fn channel_to(socket: &Path) -> Channel {
     .await
 }
 
-pub(crate) async fn older_cli_channel_to(socket: &Path) -> Channel {
-    connect(endpoint(), socket).await
-}
-
 fn endpoint() -> tonic::transport::Endpoint {
     tonic::transport::Endpoint::try_from("http://machine.invalid").unwrap()
 }

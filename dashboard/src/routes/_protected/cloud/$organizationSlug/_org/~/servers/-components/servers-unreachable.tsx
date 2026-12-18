@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowUpCircleIcon, KeyRoundIcon, WifiOffIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
+import { docsUrl } from "#/lib/docs";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "#/components/ui/empty";
 import { SSH_UPGRADE } from "#/modules/machines/installer";
 import { CopyBlock } from "#/modules/machines/add-server/copy-block";
@@ -22,11 +23,14 @@ const OLDER = {
     + "it from your computer. Ployz Cloud uses it once a server that holds your cluster’s key is back online.",
 } satisfies Record<Extract<UnreachableReason, "older_relay" | "predates_sealing">, string>;
 
+const RECOVER = "ployz recover --connect ssh://USER@HOST";
+const RECOVERY_DOCS = docsUrl("/docs/servers/recovery-code#when-sealed-values-are-locked");
+
 /**
  * There is nothing to show: Cloud can't reach the cluster, or the watch dropped or came back incomplete without the
  * Server this page needs. Servers that were deleted can be forgotten from here. A Server on an older Ployz is up, so
  * it gets its upgrade over SSH rather than a Forget that would drop its data. A Server waiting for the cluster's key
- * is up too, and is used once a Server that holds the key is back.
+ * is up too, and is used once a Server that holds the key is back, or recovered from the user's computer if none can.
  */
 export function ServersUnreachable({ organizationSlug, reason = null }: {
   organizationSlug: string; reason?: UnreachableReason | "needs_upgrade" | null;
@@ -42,7 +46,14 @@ export function ServersUnreachable({ organizationSlug, reason = null }: {
             Ployz Cloud uses it once a server that holds the key is back online. Keep it running.
             If this stays while a server that holds the key is online, check the server’s daemon logs.
           </EmptyDescription>
+          <EmptyDescription>
+            If no server that holds the key can come back, give this one the key with your{" "}
+            <a href={RECOVERY_DOCS} target="_blank" rel="noreferrer">recovery code</a>. On your computer, run:
+          </EmptyDescription>
         </EmptyHeader>
+        <EmptyContent className="max-w-xl text-left">
+          <CopyBlock value={RECOVER} />
+        </EmptyContent>
       </Empty>
     );
   }

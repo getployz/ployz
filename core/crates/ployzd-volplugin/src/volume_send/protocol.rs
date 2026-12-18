@@ -1,15 +1,10 @@
-//! The bound route of the send port, as the writer serves it and the puller asks it.
-//!
-//! The send port is spoken between daemons of different releases during a rolling
-//! upgrade, so the path and the body below stay as they are. The stream route's request
-//! is [`ployz_core::SendStream`].
+//! The bound and mirror routes of the send port, as the writer serves it and the puller asks it.
 
 use ployz_core::{DockerVolumeName, ManagementAddress, SlotId, SnapshotName};
 use serde::{Deserialize, Serialize};
 
 /// The path on a Mirror's Server where the Server that writes the Volume asks one slot what
-/// it holds and, with `upto`, to pull that point from it. The Volume's Server reaches its
-/// Mirrors only here, on the mesh.
+/// it holds and, with `upto`, to pull that point from it.
 pub const MIRROR_PATH: &str = "/mirror";
 
 /// The body of a POST to [`MIRROR_PATH`]. The Server it comes from is the connection's
@@ -20,8 +15,6 @@ pub struct MirrorAsk {
     pub slot: SlotId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upto: Option<SnapshotName>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stamp: Option<ployz_core::baton::StampedBaton>,
 }
 
 #[must_use]

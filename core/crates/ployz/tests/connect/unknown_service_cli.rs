@@ -8,9 +8,11 @@ use ployz_core::metrics::{LiveContainer, MetricsLiveReply};
 
 use super::*;
 
-/// `ployz ARGS` over `address`, with its own home and the in-process Store in `store`.
-async fn ployz(store: &Path, address: std::net::SocketAddr, args: &[&str]) -> std::process::Output {
+/// `ployz ARGS` through `fleet`'s context, with its own home and the in-process Store in
+/// `store`.
+async fn ployz(store: &Path, fleet: &Fleet, args: &[&str]) -> std::process::Output {
     let home = tempfile::tempdir().unwrap();
+    fleet.write_config(&home.path().join("config.yaml"));
     tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
         .arg("--why=test")
         .current_dir(home.path())
@@ -22,8 +24,6 @@ async fn ployz(store: &Path, address: std::net::SocketAddr, args: &[&str]) -> st
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .env_remove("PLOYZ_PROJECT")
         .env_remove("PLOYZ_ENV")
-        .arg("--connect")
-        .arg(format!("tcp://{address}"))
         .args(args)
         .output()
         .await
@@ -52,12 +52,12 @@ async fn a_removed_service_still_reads_and_a_name_nothing_answers_for_is_refused
     let db = store.path().join("store.db");
     let service = DiscoveryService::new(test_description());
     let metrics = service.metric_replies.clone();
-    let (address, server) = serve_discovery(service).await;
+    let fleet = serve_fleet(service).await;
     for args in [
         &["project", "new", "app"][..],
         &["service", "add", "api", "--image", "nginx:1"],
     ] {
-        let output = ployz(&db, address, args).await;
+        let output = ployz(&db, &fleet, args).await;
         assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
     }
     let refused = json!({
@@ -74,7 +74,7 @@ async fn a_removed_service_still_reads_and_a_name_nothing_answers_for_is_refused
         "cause": [],
         "details": { "valid_children": ["api"] },
     });
-    let output = ployz(&db, address, &["logs", "gone"]).await;
+    let output = ployz(&db, &fleet, &["logs", "gone"]).await;
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     assert!(
@@ -82,10 +82,10 @@ async fn a_removed_service_still_reads_and_a_name_nothing_answers_for_is_refused
             .contains("gone is not in Environment production, and its logs are not kept"),
         "{output:?}"
     );
-    let output = ployz(&db, address, &["--json", "logs", "nosvc"]).await;
+    let output = ployz(&db, &fleet, &["--json", "logs", "nosvc"]).await;
     assert_eq!(refusal(&output, 1), kept);
     assert_eq!(String::from_utf8_lossy(&output.stdout).lines().count(), 1);
-    let output = ployz(&db, address, &["--json", "logs", "-f", "nosvc"]).await;
+    let output = ployz(&db, &fleet, &["--json", "logs", "-f", "nosvc"]).await;
     assert_eq!(refusal(&output, 1), refused);
 
     let point = LiveContainer {
@@ -103,7 +103,7 @@ async fn a_removed_service_still_reads_and_a_name_nothing_answers_for_is_refused
         .lock()
         .unwrap()
         .insert(machine_id('a'), Ok(readings(vec![point])));
-    let output = ployz(&db, address, &["metrics", "gone"]).await;
+    let output = ployz(&db, &fleet, &["metrics", "gone"]).await;
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(
         String::from_utf8(output.stdout).unwrap().contains("Memory"),
@@ -114,7 +114,7 @@ async fn a_removed_service_still_reads_and_a_name_nothing_answers_for_is_refused
         .lock()
         .unwrap()
         .insert(machine_id('a'), Ok(readings(Vec::new())));
-    let output = ployz(&db, address, &["--json", "metrics", "nosvc"]).await;
+    let output = ployz(&db, &fleet, &["--json", "metrics", "nosvc"]).await;
     assert_eq!(refusal(&output, 1), refused);
-    server.abort();
+    drop(fleet);
 }

@@ -17,7 +17,7 @@ Every user-visible feature of Ployz, how to reach it and what result proves it w
 | [deploy.md](deploy.md) | DEP | Staging, Deploy, Deployments, history and rollback, zero-downtime |
 | [builds.md](builds.md) | BLD | Builds on Servers and GitHub Actions, GitHub connection, build order |
 | [networking.md](networking.md) | NET | Domains, certificates, the Ingress Proxy, Cloudflare Tunnel, private networking, Private Access |
-| [volumes.md](volumes.md) | VOL | Managed and Docker Volumes, resize, Moves, Mirrors, restore, Trash, leftovers |
+| [volumes.md](volumes.md) | VOL | Managed and Docker Volumes, resize, Moves, Mirrors, restore, Trash |
 | [observe.md](observe.md) | OBS | Logs, metrics, uptime, analytics, traces |
 
 ## Entry format

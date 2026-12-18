@@ -1,43 +1,30 @@
 use thiserror::Error;
 use tonic::metadata::{MetadataMap, MetadataValue};
 
-use crate::{FanoutSelector, MachineTarget};
+use crate::MachineTarget;
+
+const RETIRED_TARGET_HEADERS: [&str; 2] = ["machines", "machines-bin"];
 
 pub const ONE_TARGET_HEADER: &str = "machine";
 pub const ONE_TARGET_BINARY_HEADER: &str = "machine-bin";
-pub const MANY_TARGETS_HEADER: &str = "machines";
-/// Marks a request that entered the mesh through the Ployz Cloud management tunnel.
-///
-/// The entry Machine sets it and forwarding keeps it, so the target Machine can apply
-/// Cloud's restrictions even though it never sees the tunnel. It grants no authority.
+/// Marks a request that came in through the Ployz Cloud management tunnel. The Machine's
+/// edge sets it so the call is held to Cloud's restrictions. It grants no authority.
 pub const CLOUD_ROUTED_HEADER: &str = "ployz-cloud-routed";
-/// Marks a request from an `Operator` Management Client. The entry Machine sets it
-/// from the caller's slot and forwarding keeps it, so the target refuses what the
-/// entry would. Like [`CLOUD_ROUTED_HEADER`] it only ever narrows.
+/// Marks a request from an `Operator` Management Client. The Machine's edge sets it from
+/// the caller's slot. Like [`CLOUD_ROUTED_HEADER`] it only ever narrows.
 pub const OPERATOR_SCOPE_HEADER: &str = "ployz-operator-scope";
-/// Marks a `SetDevice` call the entry Machine took on its own local socket at Full scope,
-/// as it forwards it over the mesh. A target takes it at Full scope only from a mesh peer
-/// and never with [`CLOUD_ROUTED_HEADER`]; every other ingress drops it.
-pub const LOCAL_RELAY_HEADER: &str = "ployz-local-relay";
-const CLIENT_USER_AGENT_PREFIX: &str = "ployz/";
 pub const CLIENT_USER_AGENT: &str = concat!("ployz/", env!("CARGO_PKG_VERSION"));
-
-#[must_use]
-pub fn is_ployz_client(user_agent: &str) -> bool {
-    user_agent.starts_with(CLIENT_USER_AGENT_PREFIX)
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RoutingRequest {
     Local,
     One(MachineTarget),
-    Many(Vec<FanoutSelector>),
 }
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum RoutingMetadataError {
-    #[error("both one-target and fan-out routing metadata are set")]
-    ConflictingTargets,
+    #[error("multi-target routing is unsupported")]
+    MultipleTargets,
     #[error("both text and binary one-target routing metadata are set")]
     ConflictingSingleTargets,
     #[error("one-target routing metadata must contain exactly one Machine selector")]
@@ -60,29 +47,9 @@ pub fn apply_one_target(metadata: &mut MetadataMap, target: &MachineTarget) {
     }
 }
 
-pub fn apply_many_targets(
-    metadata: &mut MetadataMap,
-    targets: &[FanoutSelector],
-) -> Result<(), RoutingMetadataError> {
-    if targets
-        .iter()
-        .any(|target| !is_ascii_graphic(target.as_str()))
-    {
-        return Err(RoutingMetadataError::InvalidTarget);
-    }
-    for target in targets {
-        metadata.append(
-            MANY_TARGETS_HEADER,
-            target.as_str().parse().expect("visible ASCII metadata"),
-        );
-    }
-    Ok(())
-}
-
 pub fn clear_routing_headers(headers: &mut tonic::codegen::http::HeaderMap) {
     headers.remove(ONE_TARGET_HEADER);
     headers.remove(ONE_TARGET_BINARY_HEADER);
-    headers.remove(MANY_TARGETS_HEADER);
 }
 
 fn is_ascii_graphic(value: &str) -> bool {
@@ -92,63 +59,37 @@ fn is_ascii_graphic(value: &str) -> bool {
 pub fn routing_from_metadata(
     metadata: &MetadataMap,
 ) -> Result<RoutingRequest, RoutingMetadataError> {
-    let has_text_target = metadata.get(ONE_TARGET_HEADER).is_some();
-    let has_binary_target = metadata.get_bin(ONE_TARGET_BINARY_HEADER).is_some();
-    if has_text_target && has_binary_target {
-        return Err(RoutingMetadataError::ConflictingSingleTargets);
+    if RETIRED_TARGET_HEADERS
+        .into_iter()
+        .any(|name| metadata.contains_key(name))
+    {
+        return Err(RoutingMetadataError::MultipleTargets);
     }
-    let has_one = has_text_target || has_binary_target;
-    let has_many = metadata.get(MANY_TARGETS_HEADER).is_some();
-    if has_one && has_many {
-        return Err(RoutingMetadataError::ConflictingTargets);
-    }
-    if has_binary_target {
-        let encoded = metadata
-            .get_bin(ONE_TARGET_BINARY_HEADER)
-            .ok_or(RoutingMetadataError::InvalidTarget)?
-            .to_bytes()
-            .map_err(|_| RoutingMetadataError::InvalidTarget)?;
-        let value =
-            std::str::from_utf8(&encoded).map_err(|_| RoutingMetadataError::InvalidTarget)?;
-        return MachineTarget::parse(value)
-            .map(RoutingRequest::One)
-            .map_err(|_| RoutingMetadataError::InvalidTarget);
-    }
-    if has_text_target {
-        let mut selectors = ascii_parsed(metadata, ONE_TARGET_HEADER)?;
-        if selectors.len() != 1 {
-            return Err(RoutingMetadataError::InvalidSingleTarget);
-        }
-        return Ok(RoutingRequest::One(selectors.remove(0)));
-    }
-    if has_many {
-        Ok(RoutingRequest::Many(ascii_parsed(
-            metadata,
-            MANY_TARGETS_HEADER,
-        )?))
-    } else {
-        Ok(RoutingRequest::Local)
-    }
-}
-
-fn ascii_parsed<T: std::str::FromStr>(
-    metadata: &MetadataMap,
-    name: &'static str,
-) -> Result<Vec<T>, RoutingMetadataError> {
-    metadata
-        .get_all(name)
-        .iter()
-        .map(|value| {
+    let mut text = metadata.get_all(ONE_TARGET_HEADER).iter();
+    let mut binary = metadata.get_all_bin(ONE_TARGET_BINARY_HEADER).iter();
+    let target = match (text.next(), binary.next()) {
+        (Some(_), Some(_)) => return Err(RoutingMetadataError::ConflictingSingleTargets),
+        (None, None) => return Ok(RoutingRequest::Local),
+        (Some(value), None) => MachineTarget::parse(
             value
                 .to_str()
-                .map_err(|_| RoutingMetadataError::InvalidTarget)
-                .and_then(|value| {
-                    value
-                        .parse()
-                        .map_err(|_| RoutingMetadataError::InvalidTarget)
-                })
-        })
-        .collect()
+                .map_err(|_| RoutingMetadataError::InvalidTarget)?,
+        ),
+        (None, Some(value)) => {
+            let bytes = value
+                .to_bytes()
+                .map_err(|_| RoutingMetadataError::InvalidTarget)?;
+            MachineTarget::parse(
+                std::str::from_utf8(&bytes).map_err(|_| RoutingMetadataError::InvalidTarget)?,
+            )
+        }
+    };
+    if text.next().is_some() || binary.next().is_some() {
+        return Err(RoutingMetadataError::InvalidSingleTarget);
+    }
+    target
+        .map(RoutingRequest::One)
+        .map_err(|_| RoutingMetadataError::InvalidTarget)
 }
 
 #[cfg(test)]
@@ -198,36 +139,6 @@ mod tests {
     }
 
     #[test]
-    fn one_target_and_fan_out_headers_conflict() {
-        let mut metadata = MetadataMap::new();
-        apply_one_target(&mut metadata, &MachineTarget::parse("edge-1").unwrap());
-        metadata.insert(
-            MANY_TARGETS_HEADER,
-            "edge-2".parse().expect("visible ASCII metadata"),
-        );
-
-        assert_eq!(
-            routing_from_metadata(&metadata).unwrap_err(),
-            RoutingMetadataError::ConflictingTargets
-        );
-    }
-
-    #[test]
-    fn many_targets_preserve_order() {
-        let targets = vec![
-            FanoutSelector::parse("edge-1").unwrap(),
-            FanoutSelector::All,
-        ];
-        let mut metadata = MetadataMap::new();
-        apply_many_targets(&mut metadata, &targets).unwrap();
-
-        assert_eq!(
-            routing_from_metadata(&metadata).unwrap(),
-            RoutingRequest::Many(targets)
-        );
-    }
-
-    #[test]
     fn one_target_rejects_star_and_keeps_all_as_identity() {
         let mut star = MetadataMap::new();
         star.insert(
@@ -248,34 +159,7 @@ mod tests {
     }
 
     #[test]
-    fn many_targets_accept_star_and_keep_all_as_identity() {
-        let targets = vec![FanoutSelector::All, FanoutSelector::parse("all").unwrap()];
-        let mut metadata = MetadataMap::new();
-        apply_many_targets(&mut metadata, &targets).unwrap();
-
-        assert_eq!(
-            routing_from_metadata(&metadata).unwrap(),
-            RoutingRequest::Many(targets)
-        );
-    }
-
-    #[test]
-    fn many_targets_reject_non_ascii() {
-        let mut metadata = MetadataMap::new();
-
-        assert_eq!(
-            apply_many_targets(
-                &mut metadata,
-                &[FanoutSelector::parse("München edge").unwrap()]
-            )
-            .unwrap_err(),
-            RoutingMetadataError::InvalidTarget
-        );
-        assert!(metadata.get(MANY_TARGETS_HEADER).is_none());
-    }
-
-    #[test]
-    fn clear_routing_headers_drops_one_and_many_headers() {
+    fn clear_routing_headers_drops_text_and_binary_targets() {
         let mut metadata = MetadataMap::new();
         apply_one_target(
             &mut metadata,
@@ -285,7 +169,6 @@ mod tests {
             ONE_TARGET_HEADER,
             "edge-1".parse().expect("visible ASCII metadata"),
         );
-        apply_many_targets(&mut metadata, &[FanoutSelector::parse("edge-2").unwrap()]).unwrap();
         let mut headers = metadata.into_headers();
 
         clear_routing_headers(&mut headers);
@@ -297,7 +180,16 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_text_targets_are_invalid() {
+    fn duplicate_targets_are_invalid() {
+        let mut binary = MetadataMap::new();
+        for name in [b"one", b"two"] {
+            binary.append_bin(ONE_TARGET_BINARY_HEADER, MetadataValue::from_bytes(name));
+        }
+        assert_eq!(
+            routing_from_metadata(&binary),
+            Err(RoutingMetadataError::InvalidSingleTarget)
+        );
+
         let mut metadata = MetadataMap::new();
         metadata.append(
             ONE_TARGET_HEADER,

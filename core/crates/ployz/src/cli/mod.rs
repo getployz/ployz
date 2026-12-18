@@ -613,7 +613,7 @@ mod tests {
     #[test]
     fn machine_provisioning_defaults_to_cli_version_and_accepts_overrides() {
         for command in ["add"] {
-            for version in [None, Some("stable"), Some("beta"), Some("1.2.3")] {
+            for version in [None, Some("stable"), Some("beta"), Some("0.5.3")] {
                 let mut args = vec!["ployz", "server", command, "root@example.com"];
                 if let Some(version) = version {
                     args.extend(["--version", version]);

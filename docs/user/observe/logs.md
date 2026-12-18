@@ -80,9 +80,9 @@ about 2 seconds.
 skips the rest.
 When a followed server stops answering, `--follow` names it within about 20 seconds and keeps following the
 others. When its daemon restarts, it names it at once:
-`machine-1 stopped answering; its lines are missing from here on.` When that is the server your
-CLI connects through, every server whose lines came through it is named too. `ployz logs
---machine X` without `--follow` names a server the same way when its daemon restarts mid-read.
+`machine-1 stopped answering; its lines are missing from here on.` The CLI reads each server's
+logs on its own connection. `ployz logs --machine X` without `--follow` names a server the
+same way when its daemon restarts mid-read.
 It ends once none still answers, and exits with code 3. It doesn't pick the server up again when
 it comes back; run the command again.
 
@@ -99,7 +99,7 @@ The [Ployz agent](../account/agent-sidebar.md) and `ployz mcp` read logs through
 - With `history`, the lines Ployz Cloud kept, up to 30 days, removed services included, searched
   with `grep` and windowed with `since_minutes` and `until_minutes`.
 - With `build` and a `deployment`, that deployment's build output.
-- With `process`, a server's own `ployz`, `docker` or `corrosion` log.
+- With `process`, a server's own `ployz` or `docker` log.
 
 Each answer holds at most 16 KB, 500 bytes a line, with secrets replaced as below.
 

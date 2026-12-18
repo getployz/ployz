@@ -13,7 +13,7 @@ use ployz_core::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{Session, resolve_target, visible_machine_id};
+use super::{Session, exact_target, resolve_target};
 use crate::cluster::{Call, Deadline};
 use crate::connect::{Client, TARGET_RPC_TIMEOUT};
 use crate::volume::{restore::copies, trash::proven};
@@ -57,8 +57,9 @@ impl Session {
                     observed.machine.name
                 )));
             }
+            let here = MachineTarget::from(&observed.machine.id);
             client
-                .call_shared::<op::ListTrash>(ListTrashRequest {}, once(&target))
+                .call_shared::<op::ListTrash>(ListTrashRequest {}, once(&here))
                 .await
                 .map_err(crate::connect::rpc_error)
         })
@@ -89,12 +90,12 @@ impl Session {
             ));
         }
         let replace = body.action.replace();
-        let mut client = self.client()?;
+        let client = self.client()?;
         self.until_closed(async {
-            let here = visible_machine_id(&mut client, &target).await?;
+            let here = crate::cluster::exact_machine(&client, &target).await?;
             let mut outcome = TrashRestores::default();
             for id in body.ids {
-                match restore_one(&client, &target, here, (id, replace), &approval).await {
+                match restore_one(&client, here, (id, replace), &approval).await {
                     Ok(restored) => outcome.restored.push(restored),
                     Err(error) => outcome.failed.push(RestoreFailure {
                         id,
@@ -157,8 +158,9 @@ impl Session {
                     observed.machine.name
                 )));
             }
+            let here = MachineTarget::from(&observed.machine.id);
             client
-                .call_shared::<op::RestoreTrashInto>(request, once(&target))
+                .call_shared::<op::RestoreTrashInto>(request, once(&here))
                 .await
                 .map_err(crate::connect::rpc_error)
         })
@@ -177,7 +179,6 @@ impl Session {
         machine: &str,
         approval: Signed<TrashApproval>,
     ) -> Result<TrashEmptied, RpcError> {
-        let target = resolve_target(machine)?;
         let body = approval
             .open()
             .map_err(|refusal| RpcError::invalid_argument(refusal.to_string()))?;
@@ -187,6 +188,7 @@ impl Session {
             ));
         }
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         let request = EmptyTrashRequest {
             ids: body.ids,
             bulk: false,
@@ -204,12 +206,11 @@ impl Session {
 
 async fn restore_one(
     client: &Client,
-    target: &MachineTarget,
     here: MachineId,
     (id, replace): (TrashId, Option<Replace>),
     approval: &Signed<TrashApproval>,
 ) -> Result<TrashRestored, RpcError> {
-    let first = restore_call(client, target, id, (false, replace), approval).await?;
+    let first = restore_call(client, here, id, (false, replace), approval).await?;
     let TrashRestore::Pinned { .. } = first.state else {
         return Ok(first);
     };
@@ -217,12 +218,12 @@ async fn restore_one(
     let seen = copies(client, &view, &first.name, true).await;
     proven(&first.name, id, here, replace.is_some(), &view, &seen)
         .map_err(|refused| refused.report())?;
-    restore_call(client, target, id, (true, replace), approval).await
+    restore_call(client, here, id, (true, replace), approval).await
 }
 
 async fn restore_call(
     client: &Client,
-    target: &MachineTarget,
+    here: MachineId,
     id: ployz_core::TrashId,
     (promote, replace): (bool, Option<Replace>),
     approval: &Signed<TrashApproval>,
@@ -235,7 +236,7 @@ async fn restore_call(
                 replace,
                 approval: Some(approval.clone()),
             },
-            once(target),
+            once(&MachineTarget::from(&here)),
         )
         .await
         .map_err(crate::connect::rpc_error)

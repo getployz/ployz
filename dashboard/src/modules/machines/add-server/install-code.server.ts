@@ -8,7 +8,7 @@ import { sha256Hex } from "#/lib/hash.server";
 import { PostHog } from "#/modules/analytics/posthog.server";
 import type { Actor } from "#/modules/identity/actor";
 import type { InstallCode, InstallCodeInput, InstallCodeProgress, MintInstallCodeInput } from "#/modules/machines/add-server/install-code";
-import { insertEnrollmentToken, refuseBehindCluster } from "#/modules/machines/enrollment.server";
+import { insertEnrollmentToken, checkInstallVersion } from "#/modules/machines/enrollment.server";
 import { ENROLLMENT_TOKEN_TTL_MS } from "#/modules/machines/enrollment";
 import { machineEnrollmentToken, machineInstallCode } from "#/modules/machines/tables";
 import { requireAccess } from "#/modules/organization/access.server";
@@ -88,7 +88,7 @@ export const resumableInstallCode = Effect.fn("InstallCode.resumable")(function*
  */
 export const mintInstallCode = Effect.fn("InstallCode.mint")(function* (actor: Actor, input: MintInstallCodeInput) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:add");
-  yield* refuseBehindCluster(organization.id, ployzVersion());
+  yield* checkInstallVersion(organization.id, ployzVersion());
   const key: InstallKey = yield* readInstallKey(actor, input.organizationSlug);
   if (key.kind !== "key") return key;
   const ingressClosed = (yield* readTrafficPlan(organization.id))?.kind === "tunnel";

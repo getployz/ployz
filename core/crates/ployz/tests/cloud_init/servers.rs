@@ -78,6 +78,70 @@ pub async fn serve_local_machine(daemon: JoinDaemon) -> (String, PathBuf, Arc<At
     (format!("unix://{}", socket.display()), socket, connections)
 }
 
+/// Another Server of the Cluster, served on a socket of its own so it answers only as
+/// itself: the connection Cloud's Server Access hands over to it, naming its Machine ID.
+pub async fn serve_access(daemon: JoinDaemon) -> serde_json::Value {
+    let id = daemon.id();
+    let (_, socket, _) = serve_local_machine(daemon).await;
+    serde_json::json!({ "machine_id": id, "unix": socket })
+}
+
+/// `server add` of the Server at `joiner` with an enrollment token, from a device signed in
+/// to `enroll`'s Cloud, whose Server Access hands over `access`: the only way this
+/// computer reaches the Cluster's other Servers for Global catch-up.
+pub async fn signed_in_join(
+    joiner: std::net::SocketAddr,
+    enroll: &super::EnrollListen,
+    access: Vec<serde_json::Value>,
+    extra_args: &[&str],
+) -> std::process::Output {
+    enroll.reply_cli(
+        "/api/cli/server-access",
+        [serde_json::json!({ "connections": access, "unreachable": [] })],
+    );
+    let directory = tempfile::tempdir().unwrap();
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut key = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(directory.path().join("device.key"))
+            .unwrap();
+        std::io::Write::write_all(&mut key, &DEVICE_SEED).unwrap();
+    }
+    std::fs::write(
+        directory.path().join("cloud.json"),
+        serde_json::json!({
+            "state": "signed_in",
+            "cloud": enroll.url,
+            "token": "session-token",
+            "account": { "id": "u1", "email": "person@example.com", "name": "Person" },
+            "organization": { "id": "o1", "slug": "acme" },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let config = directory.path().join("config.yaml");
+    cli()
+        .args([
+            "--ployz-config",
+            config.to_str().unwrap(),
+            "server",
+            "add",
+            &format!("ssh://root@{joiner}"),
+            "--no-install",
+            "--token-file",
+            super::token_file(),
+            "--cloud-url",
+            &enroll.url,
+        ])
+        .args(extra_args)
+        .output()
+        .await
+        .unwrap()
+}
+
 // A fake ssh that pipes `ployzd dial-stdio` to the fake daemon's TCP port, and answers
 // the preflight and `ployzd arm-first-key` a Cloud founding runs after the dial.
 pub fn cli() -> tokio::process::Command {

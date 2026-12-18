@@ -2,14 +2,14 @@
 
 mod ends_on_shutdown;
 mod local;
+pub(crate) mod mesh;
 mod provenance;
 mod routing;
 
 use std::{convert::Infallible, sync::Arc, task::Context};
 
 use ployz_core::{
-    MACHINE_RPC_MESSAGE_SIZE_LIMIT, MachineId, MachineRpcServer, ManagementScope, RoutingRequest,
-    Rpc, op,
+    MACHINE_RPC_MESSAGE_SIZE_LIMIT, MachineId, MachineRpcServer, ManagementScope, Rpc, op,
 };
 use tonic::{
     body::Body,
@@ -27,32 +27,23 @@ use ployzd_core::{
 };
 
 pub use ends_on_shutdown::EndsOnShutdown;
-pub use routing::MachineProxy;
 
 #[cfg(test)]
 pub(crate) use local::MachineService;
 #[cfg(test)]
 pub(crate) mod test_socket;
 
-/// A servable Machine API. Every request it serves is routed.
+/// A servable Machine API. It serves only calls for this Machine.
 #[derive(Clone)]
 pub struct MachineApi {
-    proxy: MachineProxy,
+    local: Routes,
     machine_id: MachineId,
     service: local::MachineService,
-    listener: Listener,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Listener {
-    Mesh,
-    Open,
 }
 
 /// Configure this Machine's Machine API before it becomes servable.
 pub struct MachineApiBuilder {
     service: local::MachineService,
-    machines: Option<ployzd_core::corrosion::MachineView>,
 }
 
 impl MachineApi {
@@ -62,7 +53,6 @@ impl MachineApi {
     pub fn builder(owner: RecordOwner) -> MachineApiBuilder {
         MachineApiBuilder {
             service: local::MachineService::over(LocalMachine::new(owner)),
-            machines: None,
         }
     }
 
@@ -127,25 +117,24 @@ impl MachineApiBuilder {
     }
 
     #[must_use]
-    pub(crate) fn with_published_routes(
-        mut self,
-        published: tokio::sync::watch::Receiver<ployzd_core::ingress::PublishedRoutes>,
-    ) -> Self {
+    pub(crate) fn with_published_routes(mut self, published: ployzd_core::serving::Routes) -> Self {
         self.service.published_routes = published;
         self
     }
 
     #[must_use]
-    pub(crate) fn with_route_hints(mut self, hints: ployzd_core::ingress::RouteHints) -> Self {
-        self.service.route_hints = hints;
+    pub(crate) fn with_certificates(
+        mut self,
+        certificates: ployzd_core::certificates::service::Certificates,
+    ) -> Self {
+        self.service = self.service.with_certificates(certificates);
         self
     }
 
-    /// Route calls to other Machines, and list them, by the daemon's shared Machines view.
+    /// List other Machines by the daemon's shared Machines view.
     #[must_use]
-    pub(crate) fn with_machines(mut self, machines: ployzd_core::corrosion::MachineView) -> Self {
-        self.service.machines = Some(machines.clone());
-        self.machines = Some(machines);
+    pub(crate) fn with_machines(mut self, machines: ployzd_core::owners::MachineView) -> Self {
+        self.service = self.service.with_machines(machines);
         self
     }
 
@@ -155,29 +144,18 @@ impl MachineApiBuilder {
         self
     }
 
-    /// Apply routing and return a servable Machine API.
+    /// Return a servable Machine API.
     #[must_use]
     pub fn build(self) -> MachineApi {
-        let mut api = wrap(self.service);
-        if let Some(machines) = self.machines {
-            api.proxy = api.proxy.with_machines(machines);
-        }
-        api
+        wrap(self.service)
     }
 }
 
 fn wrap(service: local::MachineService) -> MachineApi {
-    let local = service.local();
-    let machine_id = local.record().id();
-    let port = service.machine_api_port();
-    let replicated = local.replicated().ok().cloned();
-    let proxy = MachineProxy::new(routes(service.clone()), machine_id, port, replicated)
-        .with_paths(service.paths.clone());
     MachineApi {
-        proxy,
-        machine_id,
+        local: routes(service.clone()),
+        machine_id: service.local().record().id(),
         service,
-        listener: Listener::Mesh,
     }
 }
 
@@ -200,50 +178,62 @@ fn routes(service: local::MachineService) -> Routes {
 impl Service<http::Request<Body>> for MachineApi {
     type Response = http::Response<Body>;
     type Error = Infallible;
-    type Future = <MachineProxy as Service<http::Request<Body>>>::Future;
+    type Future = std::pin::Pin<
+        Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send + 'static>,
+    >;
 
     fn poll_ready(
         &mut self,
-        context: &mut Context<'_>,
+        _context: &mut Context<'_>,
     ) -> std::task::Poll<Result<(), Self::Error>> {
-        self.proxy.poll_ready(context)
+        std::task::Poll::Ready(Ok(()))
     }
 
     fn call(&mut self, request: http::Request<Body>) -> Self::Future {
-        if request.uri().path() == op::ReadRoutedCopies::PATH {
+        let path = request.uri().path();
+        if !path.starts_with(ployz_core::MACHINE_RPC_PREFIX) {
+            return Box::pin(async {
+                Ok(ployz_core::hinted_status(
+                    tonic::Code::Unimplemented,
+                    &WrongRpcService,
+                    serde_json::json!({ "protocol_major": ployz_core::PROTOCOL_MAJOR }),
+                )
+                .into_http())
+            });
+        }
+        if path == op::ReadRoutedCopies::PATH {
             return self.serve(request);
         }
-        let span =
-            ployzd_core::trace::rpc(request.headers(), request.uri().path(), self.machine_id);
+        let span = ployzd_core::trace::rpc(request.headers(), path, self.machine_id);
         Box::pin(self.serve(request).instrument(span))
     }
 }
 
 impl MachineApi {
-    #[must_use]
-    pub fn on_listener(mut self, listener: Listener) -> Self {
-        self.listener = listener;
-        self
-    }
-
     fn serve(
         &mut self,
         mut request: http::Request<Body>,
-    ) -> <MachineProxy as Service<http::Request<Body>>>::Future {
+    ) -> <Self as Service<http::Request<Body>>>::Future {
+        if let Some(refused) = routing::refuse_target(&request, self.machine_id) {
+            return Box::pin(async { Ok(refused) });
+        }
         let Some(connection) = request
             .extensions()
             .get::<iroh::endpoint::WeakConnectionHandle>()
         else {
-            return match refuse_local(&mut request, self.listener) {
-                None => self.proxy.call(request),
-                Some(refused) => Box::pin(async { Ok(refused) }),
-            };
+            let refused = refuse_local(&mut request);
+            let local = self.local.clone();
+            return Box::pin(async move {
+                Ok(match refused {
+                    None => routing::serve(local, request).await,
+                    Some(refused) => refused,
+                })
+            });
         };
         let remote = connection
             .upgrade()
             .and(request.extensions().get::<ployz_core::ClientKey>().copied());
         let service = self.service.clone();
-        let proxy = self.proxy.clone();
         Box::pin(async move {
             let Some(remote) = remote else {
                 return Ok(
@@ -254,40 +244,19 @@ impl MachineApi {
                 return Ok(refused);
             }
             // Carry the authenticated key into detached/queued local work as well.
-            let mut proxy = proxy.with_local(routes(service.with_management_client(remote)));
-            proxy.call(request).await
+            Ok(routing::serve(routes(service.with_management_client(remote)), request).await)
         })
     }
 }
 
 /// The refusal of a call that arrived over this Server's local socket or a mesh connection,
 /// or else the call marked with the scope it is served at.
-fn refuse_local(
-    request: &mut http::Request<Body>,
-    listener: Listener,
-) -> Option<http::Response<Body>> {
+fn refuse_local(request: &mut http::Request<Body>) -> Option<http::Response<Body>> {
     let local = request
         .extensions()
         .get::<tonic::transport::server::UdsConnectInfo>()
         .is_some();
-    if !request
-        .headers()
-        .contains_key(ployz_core::CLOUD_ROUTED_HEADER)
-        && let Some(refused) = refuse_old_cli(request)
-    {
-        return Some(refused);
-    }
-    let set_device = request.uri().path() == op::SetDevice::PATH;
-    let relayed = strip_relay_mark(request, local, listener);
-    let headers = request.headers_mut();
-    let full =
-        relayed || (local && Provenance::of_headers(headers).scope() == ManagementScope::Full);
-    if local && full && set_device {
-        headers.insert(
-            ployz_core::LOCAL_RELAY_HEADER,
-            http::HeaderValue::from_static("1"),
-        );
-    }
+    let full = local && Provenance::of_headers(request.headers()).scope() == ManagementScope::Full;
     let provenance = if full {
         Provenance::new(ManagementScope::Full, false)
     } else {
@@ -304,10 +273,7 @@ fn refuse_local(
         );
     }
     provenance.stamp(request.headers_mut());
-    if !local
-        && !relayed
-        && ployz_core::scope_of(request.uri().path()) == Some(ManagementScope::Full)
-    {
+    if !local && ployz_core::scope_of(request.uri().path()) == Some(ManagementScope::Full) {
         let capability =
             ployz_core::capability_of(request.uri().path()).expect("catalogued Full route");
         return Some(ployz_core::hinted_status(
@@ -320,17 +286,6 @@ fn refuse_local(
     refuse_scope(request.uri().path(), provenance.scope())
 }
 
-fn strip_relay_mark(request: &mut http::Request<Body>, local: bool, listener: Listener) -> bool {
-    let set_device = request.uri().path() == op::SetDevice::PATH;
-    let headers = request.headers_mut();
-    let marked = headers.remove(ployz_core::LOCAL_RELAY_HEADER).is_some();
-    marked
-        && !local
-        && listener == Listener::Mesh
-        && set_device
-        && !headers.contains_key(ployz_core::CLOUD_ROUTED_HEADER)
-}
-
 /// The refusal of a call over a Management connection that `remote` authenticated, or else
 /// the call marked as Cloud routed at the scope its Device slot gives it.
 async fn refuse_remote(
@@ -338,13 +293,17 @@ async fn refuse_remote(
     remote: ployz_core::ClientKey,
     request: &mut http::Request<Body>,
 ) -> Option<http::Response<Body>> {
-    request.headers_mut().remove(ployz_core::LOCAL_RELAY_HEADER);
     let local = service.local();
     let verification = request.uri().path() == op::DescribeContract::PATH;
     // Negotiation is read-only: Cloud must save a verified candidate before
     // any operational RPC can activate it and retire the previous credential.
-    if !verification && let Err(error) = local.activate_management_client(remote).await {
-        return Some(ployz_core::caused_status(tonic::Code::Unavailable, &error).into_http());
+    if !verification && local.record().pending_label(&remote).is_some() {
+        if let Err(status) = verify_activation_envelope(request).await {
+            return Some(status.into_http());
+        }
+        if let Err(error) = local.activate_management_client(remote).await {
+            return Some(ployz_core::caused_status(tonic::Code::Unavailable, &error).into_http());
+        }
     }
     let record = local.record();
     let allowed = if verification {
@@ -355,43 +314,68 @@ async fn refuse_remote(
     if !allowed {
         return Some(tonic::Status::unauthenticated("management credential revoked").into_http());
     }
-    let cloud = record
-        .accepted_label(&remote)
-        .is_some_and(ployz_core::ManagementClientLabel::is_cloud);
-    if !cloud && let Some(refused) = refuse_old_cli(request) {
-        return Some(refused);
-    }
     let scope = record
         .management_scope(&remote)
         .unwrap_or(ManagementScope::Operator);
     if let Some(refused) = refuse_scope(request.uri().path(), scope) {
         return Some(refused);
     }
-    if request.uri().path() == op::SetManagementClient::PATH {
-        if let Err(error) = ployzd_core::machine::LocalMachine::require_slot_authority(
+    if request.uri().path() == op::SetManagementClient::PATH
+        && let Err(error) = ployzd_core::machine::LocalMachine::require_slot_authority(
             ployzd_core::machine::Caller::Management(remote),
             &record,
-        ) {
-            return Some(
-                ployz_core::caused_status(tonic::Code::PermissionDenied, &error).into_http(),
-            );
-        }
-        // Forwarding drops the client key, and only a Machine's own `cloud` slot
-        // governs its slots, so a slot change is never routed to another Machine.
-        if !matches!(routing::routing_of(request), Ok(RoutingRequest::Local)) {
-            return Some(
-                tonic::Status::invalid_argument("slots change only on the Server that holds them")
-                    .into_http(),
-            );
-        }
+        )
+    {
+        return Some(ployz_core::caused_status(tonic::Code::PermissionDenied, &error).into_http());
     }
     Provenance::new(scope, true).stamp(request.headers_mut());
     None
 }
 
-/// The way to Full access, said in the refusal itself: a v0.3.4 CLI prints only the
-/// message.
+async fn verify_activation_envelope(
+    request: &mut http::Request<Body>,
+) -> Result<(), tonic::Status> {
+    use http_body_util::{BodyExt as _, Full, Limited};
+    use ployz_core::{GRPC_FRAME_HEADER_LEN, OpaquePayload, RouteShape};
+    use prost::Message as _;
+    use tonic::Status;
+
+    let route = ployz_core::route_at(request.uri().path())
+        .ok_or_else(|| Status::unimplemented("an unknown method cannot activate a client key"))?;
+    if route.shape == RouteShape::BidiStreaming {
+        return Ok(());
+    }
+    let body = std::mem::replace(request.body_mut(), Body::empty());
+    let bytes = Limited::new(body, MACHINE_RPC_MESSAGE_SIZE_LIMIT + GRPC_FRAME_HEADER_LEN)
+        .collect()
+        .await
+        .map_err(Status::from_error)?
+        .to_bytes();
+    let length = ployz_core::grpc_frame_length(&bytes).map_err(local::invalid_request)?;
+    if length != bytes.len() || bytes.first() != Some(&0) {
+        return Err(Status::invalid_argument(
+            "expected one uncompressed request",
+        ));
+    }
+    let payload = OpaquePayload::decode(bytes.slice(GRPC_FRAME_HEADER_LEN..))
+        .map_err(local::invalid_request)?;
+    if payload.checked_command().map_err(local::invalid_request)? != route.command {
+        return Err(Status::invalid_argument(
+            "command does not match the RPC method",
+        ));
+    }
+    *request.body_mut() = Body::new(Full::new(bytes));
+    Ok(())
+}
+
 const FULL_ACCESS_NEXT: &str = "run `ployz login` on your computer";
+
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "This Server runs Ployz {version}. Use a CLI from the same release line.",
+    version = env!("CARGO_PKG_VERSION")
+)]
+struct WrongRpcService;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{capability} needs Full access: {FULL_ACCESS_NEXT}")]
@@ -403,49 +387,11 @@ struct NeedsFullAccess {
 #[error("Management slots require a local or authenticated management connection")]
 struct NeedsManagementConnection;
 
-/// Said in the message itself, since a CLI before 0.4 prints only the message, and sends a
-/// Full call for another Server through the entry, where this refuses it.
 #[derive(Debug, thiserror::Error)]
 #[error(
-    "This Server takes this call only from an approved Device connected to it directly, or over SSH. A ployz CLI older than 0.4 sends it through another Server: upgrade ployz on this computer to 0.4, then run the command again."
+    "This Server takes this call only from an approved Device connected to it directly, or over SSH."
 )]
 struct NeedsDirectDevice;
-
-#[derive(Debug, thiserror::Error)]
-#[error(
-    "This Server runs Ployz {version}; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh -s -- {version}",
-    version = env!("CARGO_PKG_VERSION")
-)]
-struct OlderCli;
-
-fn refuse_old_cli(request: &http::Request<Body>) -> Option<http::Response<Body>> {
-    const UNFINISHABLE_FOR_OLDER_CLI: [&str; 10] = [
-        op::EnsureContainer::PATH,
-        op::UpdateContainerLimits::PATH,
-        op::PrepareVolumes::PATH,
-        op::PullImage::PATH,
-        op::PullImageFromMachine::PATH,
-        op::EnsureImageIngest::PATH,
-        op::RemoveVolume::PATH,
-        op::SetVolumeSize::PATH,
-        op::SetVolumeCopy::PATH,
-        op::SeedVolume::PATH,
-    ];
-    let current = request
-        .headers()
-        .get(http::header::USER_AGENT)
-        .and_then(|agent| agent.to_str().ok())
-        .is_some_and(ployz_core::is_ployz_client);
-    (!current && UNFINISHABLE_FOR_OLDER_CLI.contains(&request.uri().path())).then(|| {
-        let rendered_by_older_cli = serde_json::json!({});
-        ployz_core::hinted_status(
-            tonic::Code::PermissionDenied,
-            &OlderCli,
-            rendered_by_older_cli,
-        )
-        .into_http()
-    })
-}
 
 /// A call `scope` may not make, refused naming its capability.
 fn refuse_scope(path: &str, scope: ManagementScope) -> Option<http::Response<Body>> {
@@ -466,7 +412,3 @@ fn refuse_scope(path: &str, scope: ManagementScope) -> Option<http::Response<Bod
 #[cfg(test)]
 #[path = "relay_tests.rs"]
 mod relay_tests;
-
-#[cfg(test)]
-#[path = "old_cli_tests.rs"]
-mod old_cli_tests;

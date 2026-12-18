@@ -12,7 +12,6 @@ use ts_rs::TS;
 
 use crate::{
     DockerVolumeName, ProvisionedVolumeMaximumBytes, ValueError, VolumeBirth, VolumeOrigin,
-    WriterEpoch,
     authority::{Signed, TrashApproval, TrashIntoApproval},
 };
 
@@ -141,12 +140,12 @@ pub struct TrashRestored {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TrashRestore {
     /// The root waits in the Trash for a promote at `epoch`.
-    Pinned { epoch: WriterEpoch },
+    Pinned { epoch: u32 },
     /// The mirror or old copy is back as an old copy.
     Landed,
     /// The root is the Volume's data at `epoch`. It says only that the restore committed:
     /// the root may have changed since.
-    Restored { epoch: WriterEpoch },
+    Restored { epoch: u32 },
 }
 
 /// Any entry's data made the root of a new Volume `into`, born as `birth`, bounded at

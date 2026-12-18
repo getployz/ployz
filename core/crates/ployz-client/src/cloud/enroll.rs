@@ -7,7 +7,7 @@ use ployz_core::{
     ManagementCapability, RecoverySeed, Registered, RpcErrorCode, SealingKeyBackup,
     SealingPublicKey, StorageChoice, WireGuardPublicKey,
 };
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::coded::Coded;
@@ -15,7 +15,7 @@ use crate::coded::Coded;
 pub use ployz_core::EnrollStage;
 
 const DEFAULT_RETRY_AFTER: u64 = 2;
-const PROTOCOL_VERSION: u8 = 1;
+const PROTOCOL_VERSION: u8 = 2;
 const RECOVERY_SUPPORT: u8 = 1;
 /// How long an enroll request waits for Cloud's answer. Cloud reads its database
 /// unbounded, then may spend 10s reaching the Cluster, so the client's 15s default
@@ -229,9 +229,8 @@ pub struct EnrollIdentity {
     machine_id: MachineId,
     protocol_version: u8,
     name: MachineName,
-    // Cloud enroll HTTP expects Display/base64, not the RPC `number[]` wire.
-    #[serde(serialize_with = "serialize_as_wireguard_base64")]
     public_key: WireGuardPublicKey,
+    waypost_key: ployz_core::WaypostPublicKey,
     advertised_endpoints: Vec<AdvertisedEndpoint>,
     public_ip: Option<IpAddr>,
     requested_storage: StorageChoice,
@@ -240,6 +239,9 @@ pub struct EnrollIdentity {
     disk_total_bytes: Option<u64>,
     disk_available_bytes: Option<u64>,
     recovery_support: u8,
+    /// Routes a retry or confirmation to the Server holding the approved join.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    admitting_machine_id: Option<MachineId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     join_confirmation: Option<ployz_core::authority::join::JoinConfirmation>,
     /// What this client honors when it runs the joiner's catch-up. Cloud relays it in
@@ -252,16 +254,9 @@ pub struct EnrollIdentity {
     first_key: Option<ployz_core::first_key::FirstKeyHint>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     approves_join: bool,
-}
-
-fn serialize_as_wireguard_base64<S>(
-    key: &WireGuardPublicKey,
-    serializer: S,
-) -> Result<S::Ok, S::Error>
-where
-    S: Serializer,
-{
-    serializer.serialize_str(&key.to_string())
+    /// The Sealing Key the person named to give up, founding a new installation in its place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    abandons_sealing_key: Option<SealingPublicKey>,
 }
 
 impl EnrollIdentity {
@@ -277,6 +272,7 @@ impl EnrollIdentity {
             protocol_version: PROTOCOL_VERSION,
             name,
             public_key: token.public_key,
+            waypost_key: token.waypost_key,
             advertised_endpoints: token.advertised_endpoints.clone(),
             public_ip: token.public_ip,
             requested_storage,
@@ -285,11 +281,27 @@ impl EnrollIdentity {
             disk_total_bytes: token.disk_total_bytes,
             disk_available_bytes: token.disk_available_bytes,
             recovery_support: RECOVERY_SUPPORT,
+            admitting_machine_id: None,
             join_confirmation: None,
             capabilities: crate::enrollment::claims(&token.runtime),
             first_key: token.first_key,
             approves_join: false,
+            abandons_sealing_key: None,
         }
+    }
+
+    /// Ask Cloud to found a new installation in place of the one that holds `key`.
+    #[must_use]
+    pub fn abandoning(mut self, key: Option<SealingPublicKey>) -> Self {
+        self.abandons_sealing_key = key;
+        self
+    }
+
+    /// Ask Cloud to use only this Server for the join.
+    #[must_use]
+    pub fn via(mut self, admitting: MachineId) -> Self {
+        self.admitting_machine_id = Some(admitting);
+        self
     }
 
     #[must_use]
@@ -426,6 +438,8 @@ struct EnrollCallback<'a> {
     sealing: Option<Sealing>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recovery_backup: Option<&'a RecoveryBackup>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    abandons_sealing_key: Option<SealingPublicKey>,
 }
 
 /// The founder's Sealing Key wrapped under its recovery code, for Cloud to store.
@@ -552,6 +566,7 @@ pub async fn callback(
     pairing_credential: &PairingCredential,
     sealing: Option<ployz_core::Sealing>,
     recovery_backup: Option<&RecoveryBackup>,
+    abandons_sealing_key: Option<SealingPublicKey>,
 ) -> Result<CallbackReply, Error> {
     let body = EnrollCallback {
         stage: None,
@@ -560,6 +575,7 @@ pub async fn callback(
         pairing_credential,
         sealing: sealing.map(Sealing::from),
         recovery_backup,
+        abandons_sealing_key,
     };
     let reply = post_callback(url, token, &body, "enrollment completion").await?;
     Ok(serde_json::from_slice(&reply)?)
@@ -580,6 +596,7 @@ pub async fn publish(
         pairing_credential,
         sealing: None,
         recovery_backup: None,
+        abandons_sealing_key: None,
     };
     post_callback(url, token, &body, "candidate publication")
         .await
@@ -602,6 +619,7 @@ pub async fn release(
         pairing_credential,
         sealing: None,
         recovery_backup: None,
+        abandons_sealing_key: None,
     };
     let Ok(http) = http_client() else {
         return false;
@@ -1121,9 +1139,17 @@ mod tests {
                         )
                         .await
                     }
-                    _ => callback(&url, &token(), MachineId::random(), &credential, None, None)
-                        .await
-                        .map(drop),
+                    _ => callback(
+                        &url,
+                        &token(),
+                        MachineId::random(),
+                        &credential,
+                        None,
+                        None,
+                        None,
+                    )
+                    .await
+                    .map(drop),
                 };
                 server.await.unwrap();
                 let error = result.unwrap_err();
@@ -1172,9 +1198,17 @@ mod tests {
             .unwrap();
         });
         let credential = PairingCredential::parse("ppair_FAKEpairing").unwrap();
-        let error = callback(&url, &token(), MachineId::random(), &credential, None, None)
-            .await
-            .unwrap_err();
+        let error = callback(
+            &url,
+            &token(),
+            MachineId::random(),
+            &credential,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
         server.await.unwrap();
         assert_eq!(error_chain::row(&error), said);
         assert_eq!(
@@ -1223,9 +1257,17 @@ mod tests {
                 }
             });
             let credential = PairingCredential::parse("ppair_FAKEpairing").unwrap();
-            let error = callback(&url, &token(), MachineId::random(), &credential, None, None)
-                .await
-                .unwrap_err();
+            let error = callback(
+                &url,
+                &token(),
+                MachineId::random(),
+                &credential,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap_err();
             server.abort();
             assert_eq!(
                 error.to_string(),
@@ -1371,14 +1413,13 @@ mod tests {
                 name: MachineName::parse("joiner").unwrap(),
                 subnet: "10.210.1.0/24".parse().unwrap(),
                 public_key: WireGuardPublicKey([1; 32]),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: None,
                 advertised_endpoints: Vec::new(),
                 runtime: Default::default(),
                 join_approval: None,
                 build_concurrency: None,
             },
-            visible_peers: Vec::new(),
-            target_versions: Default::default(),
             sealing_key: None,
             devices: Vec::new(),
             grants: Vec::new(),
@@ -1581,6 +1622,7 @@ mod tests {
             MachineName::parse("joiner").unwrap(),
             &MachineToken {
                 id: MachineId::random(),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_key: WireGuardPublicKey([1; 32]),
                 public_ip: None,
                 advertised_endpoints: Vec::new(),
@@ -1909,6 +1951,7 @@ mod tests {
                         &PairingCredential::parse("pairing-secret").unwrap(),
                         None,
                         None,
+                        None,
                     )
                     .await
                     .unwrap();
@@ -1950,9 +1993,17 @@ mod tests {
                 )
                 .await
             } else {
-                callback(&url, &token(), MachineId::random(), &credential, None, None)
-                    .await
-                    .map(drop)
+                callback(
+                    &url,
+                    &token(),
+                    MachineId::random(),
+                    &credential,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .map(drop)
             };
             result.unwrap();
             server.await.unwrap();
@@ -2024,6 +2075,7 @@ mod tests {
                 &credential,
                 Some(sealing),
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -2079,9 +2131,17 @@ mod tests {
                 )
                 .await
             } else {
-                callback(&url, &token(), MachineId::random(), &credential, None, None)
-                    .await
-                    .map(drop)
+                callback(
+                    &url,
+                    &token(),
+                    MachineId::random(),
+                    &credential,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .map(drop)
             };
             server.abort();
             let error = result.unwrap_err();
@@ -2139,9 +2199,17 @@ mod tests {
                 )
                 .await
             } else {
-                callback(&url, &token(), MachineId::random(), &credential, None, None)
-                    .await
-                    .map(drop)
+                callback(
+                    &url,
+                    &token(),
+                    MachineId::random(),
+                    &credential,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .map(drop)
             };
             let message = result.unwrap_err().to_string();
             assert!(message.contains("ployz server add"), "{message}");
@@ -2168,6 +2236,7 @@ mod tests {
             MachineId::random(),
             &credential,
             Some(ployz_core::Sealing::NeedsAccess),
+            None,
             None,
         )
         .await
@@ -2426,9 +2495,17 @@ mod tests {
                 )
             } else {
                 (
-                    callback(&url, &token(), MachineId::random(), &credential, None, None)
-                        .await
-                        .map(drop),
+                    callback(
+                        &url,
+                        &token(),
+                        MachineId::random(),
+                        &credential,
+                        None,
+                        None,
+                        None,
+                    )
+                    .await
+                    .map(drop),
                     "enrollment completion",
                 )
             };
@@ -2467,11 +2544,12 @@ mod tests {
     }
 
     #[test]
-    fn enroll_identity_public_key_is_wireguard_base64_string() {
+    fn enrollment_carries_both_public_keys_as_bytes() {
         let identity = EnrollIdentity::from_machine_token(
             MachineName::parse("ployz-c1").unwrap(),
             &MachineToken {
                 id: MachineId::random(),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_key: WireGuardPublicKey([
                     93, 8, 112, 97, 17, 191, 217, 250, 110, 95, 143, 145, 148, 219, 136, 176, 78,
                     82, 126, 17, 157, 176, 106, 76, 85, 91, 240, 187, 92, 182, 2, 77,
@@ -2490,12 +2568,14 @@ mod tests {
             Default::default(),
         );
         let json = serde_json::to_value(&identity).unwrap();
-        assert_eq!(json.get("protocolVersion"), Some(&serde_json::json!(1)));
+        assert_eq!(json.get("protocolVersion"), Some(&serde_json::json!(2)));
+        assert_eq!(
+            json.get("waypostKey"),
+            Some(&serde_json::json!(vec![8; 32]))
+        );
         assert_eq!(
             json.get("publicKey"),
-            Some(&serde_json::json!(
-                "XQhwYRG/2fpuX4+RlNuIsE5SfhGdsGpMVVvwu1y2Ak0="
-            ))
+            Some(&serde_json::json!(identity.public_key.0))
         );
         assert_eq!(
             json.get("requestedStorage"),

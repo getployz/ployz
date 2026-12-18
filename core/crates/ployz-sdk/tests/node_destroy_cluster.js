@@ -3,12 +3,12 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const fleetConnections = require("./fleet-connections");
 const expectRpcError = require("./expect-rpc-error");
 
 const addon = process.env.PLOYZ_SDK_ADDON;
 const pkg = process.env.PLOYZ_SDK_PACKAGE;
 const socketDirectory = process.env.PLOYZ_SOCKET_DIRECTORY;
-const connectionsFor = (id) => [{ unix: path.join(socketDirectory, `${id}.sock`) }];
 const machineId = process.env.PLOYZ_MACHINE_ID;
 const workerMachine = process.env.PLOYZ_WORKER_MACHINE;
 const scratchMachineId = process.env.PLOYZ_SCRATCH_MACHINE_ID;
@@ -54,7 +54,7 @@ function dockerVolume(loss) {
     throw new Error("no API may confirm a read's Data Loss without naming its entries");
   }
 
-  const client = await sdk.connect({ connections: connectionsFor(machineId) });
+  const client = await sdk.connect({ connections: fleetConnections(socketDirectory, machineId) });
 
   const observed = await client.dataLossIfClusterDestroyed();
   if (!Array.isArray(observed.data_loss) || observed.data_loss.length !== 3) {

@@ -4,6 +4,7 @@ import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { type Approval, approve, type SessionOwner } from "#/modules/passkeys/browser-session";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
+import { checkRestoreBirth } from "#/modules/volumes/approval";
 
 /** Why the approval couldn't be made, in words the page shows as they are. */
 export class TrashNotApproved extends Error {}
@@ -42,6 +43,7 @@ export async function approvedTrashInto(
   organizationSlug: string,
   terms: TrashIntoApprovalTerms,
 ): Promise<Approval<string>> {
+  checkRestoreBirth(terms.birth, terms.machine);
   const fresh = await freshSealing(queryClient, organizationSlug, () => new TrashNotApproved(UNREAD));
   if (fresh.sealing.state !== "ready") throw new TrashNotApproved(UNREAD);
   const cluster = fresh.sealing.publicKey;

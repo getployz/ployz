@@ -1,33 +1,42 @@
-//! Which peers' daemons answer, for runtime changes.
-//!
-//! Corrosion runs in its own container, so a stopped daemon leaves gossip Up and its
-//! rows as they last were. While a runtime changes stream is open, the entry asks each peer it would call
-//! a cheap read; a peer that misses `MISSES` probes in a row, an interval apart, is named
-//! unanswered until it answers again, and one that answered is named answered until then.
-//! A peer not yet probed is neither. One prober serves every open stream, since they share
-//! one producer.
+//! The owner feed probes the daemon and the private service path independently.
+//! A missed round immediately loses positive evidence. Repeated misses name the
+//! peer unanswered, without inferring that it left the Cluster.
 
-use std::{collections::BTreeMap, future::Future, time::Duration};
+use std::{collections::BTreeMap, future::Future, net::Ipv4Addr, time::Duration};
 
-use ployz_core::{DescribeContractRequest, MachineId, MachineRpcClient, ManagementAddress, op};
+use ployz_core::{MachineId, MachineRpcClient, ManagementAddress, ReadClusterNameRequest, op};
 use tokio::{sync::watch, time::Instant};
 use tonic::transport::{Channel, Endpoint};
 
-/// How often each peer is asked.
 pub(crate) const PROBE_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const PATH_INTERVAL: Duration = Duration::from_secs(1);
 /// How long one probe waits for an answer.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Probes in a row a peer must miss before it is named.
 const MISSES: u32 = 2;
-/// How long a new prober waits before its first round, so a stream that closes as soon
-/// as it has its snapshot asks no peer.
-const FIRST_ROUND_DELAY: Duration = Duration::from_millis(500);
 /// How long a round spreads its probes' starts over, so a large Cluster's probes don't
 /// leave at once. Every probe still runs beside the others, so a round of silent peers
 /// ends within this plus one probe timeout.
 const STAGGER: Duration = Duration::from_millis(250);
 /// How long the dialer keeps a channel no probe asks for, as when its peer left the list.
 const CHANNEL_IDLE: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+pub(crate) struct Peer {
+    pub id: MachineId,
+    pub management: ManagementAddress,
+    pub gateway: Ipv4Addr,
+}
+
+impl From<&ployz_core::Machine> for Peer {
+    fn from(machine: &ployz_core::Machine) -> Self {
+        Self {
+            id: machine.id,
+            management: machine.management_address(),
+            gateway: machine.subnet.gateway().0,
+        }
+    }
+}
 
 /// Each probed peer's address and its run of counted misses.
 #[derive(Default)]
@@ -37,8 +46,6 @@ struct Run {
     address: ManagementAddress,
     misses: u32,
     counted: Option<Instant>,
-    /// It answered a probe at `address`.
-    answered: bool,
 }
 
 /// What the probes heard of the peers: those that answered, and those named for their
@@ -47,16 +54,13 @@ struct Run {
 pub(crate) struct Heard {
     pub answered: Vec<MachineId>,
     pub unanswered: Vec<MachineId>,
+    /// Replies and timeouts on the assigned service subnets. No entry means unknown.
+    pub service_paths: BTreeMap<MachineId, bool>,
 }
 
 impl Misses {
-    /// Record one round of `replies`, each a peer, the address probed and whether it
-    /// answered, made at `at`. Returns what the probes heard: the peers that have now missed
-    /// `MISSES` probes in a row are unanswered, and the others that answered at least once
-    /// are answered, a single miss since included. A miss counts only once `interval` has
-    /// passed since that peer's last counted one, so a round brought forward by a new peer
-    /// list can't hurry a name. A peer not in `replies`, or probed at a new address, starts
-    /// again from zero.
+    /// Only the latest round can prove a reply. Closely spaced misses count
+    /// once, so a topology change cannot hurry a peer into the unanswered set.
     pub(crate) fn round(
         &mut self,
         replies: &[(MachineId, ManagementAddress, bool)],
@@ -73,12 +77,10 @@ impl Misses {
                 address: *address,
                 misses: 0,
                 counted: None,
-                answered: false,
             });
             if *answered {
                 run.misses = 0;
                 run.counted = None;
-                run.answered = true;
             } else if run
                 .counted
                 .is_none_or(|counted| at.saturating_duration_since(counted) >= interval)
@@ -87,23 +89,42 @@ impl Misses {
                 run.counted = Some(at);
             }
         }
-        let mut heard = Heard::default();
-        for (machine, run) in &self.0 {
-            if run.misses >= MISSES {
-                heard.unanswered.push(*machine);
-            } else if run.answered {
-                heard.answered.push(*machine);
-            }
+        let answered: Vec<_> = replies
+            .iter()
+            .filter_map(|(id, _, ok)| ok.then_some(*id))
+            .collect();
+        Heard {
+            service_paths: BTreeMap::new(),
+            answered,
+            unanswered: self
+                .0
+                .iter()
+                .filter_map(|(id, run)| (run.misses >= MISSES).then_some(*id))
+                .collect(),
         }
-        heard
     }
 }
 
-/// Probe the peers `peers` names every `PROBE_INTERVAL`, publishing what the probes heard
-/// on `heard` whenever it changes. Runs until dropped.
 pub(crate) async fn probe_peers<P, F>(
-    mut peers: watch::Receiver<Vec<(MachineId, ManagementAddress)>>,
+    peers: watch::Receiver<Vec<Peer>>,
     heard: watch::Sender<Heard>,
+    interval: Duration,
+    path_interval: Duration,
+    answers: P,
+    paths: impl AsyncFn(Vec<(MachineId, Ipv4Addr)>) -> Vec<(MachineId, bool)>,
+) where
+    P: Fn(ManagementAddress) -> F,
+    F: Future<Output = bool>,
+{
+    tokio::join!(
+        probe_daemons(peers.clone(), &heard, interval, answers),
+        probe_paths(peers, &heard, path_interval, paths),
+    );
+}
+
+async fn probe_daemons<P, F>(
+    mut peers: watch::Receiver<Vec<Peer>>,
+    heard: &watch::Sender<Heard>,
     interval: Duration,
     answers: P,
 ) where
@@ -111,41 +132,72 @@ pub(crate) async fn probe_peers<P, F>(
     F: Future<Output = bool>,
 {
     let mut misses = Misses::default();
-    tokio::time::sleep(FIRST_ROUND_DELAY).await;
-    let mut ticks = tokio::time::interval(interval);
-    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut ticks = ticker(interval);
     loop {
-        // A new peer list is probed at once, so a stream's first answer needn't wait a tick.
-        let at = tokio::select! {
-            at = ticks.tick() => at,
-            Ok(()) = peers.changed() => {
-                let at = Instant::now();
-                ticks.reset();
-                at
-            }
-        };
-        let round = peers.borrow_and_update().clone();
+        let (at, round) = next_round(&mut ticks, &mut peers).await;
         let peers_in_round = u32::try_from(round.len()).unwrap_or(u32::MAX);
-        let replies = futures_util::future::join_all(round.iter().zip(0_u32..).map(
-            |((machine, address), place)| {
+        let replies =
+            futures_util::future::join_all(round.iter().zip(0_u32..).map(|(peer, place)| {
                 let start = STAGGER * place / peers_in_round;
-                let reply = answers(*address);
+                let reply = answers(peer.management);
                 async move {
                     tokio::time::sleep(start).await;
-                    (*machine, *address, reply.await)
+                    (peer.id, peer.management, reply.await)
                 }
-            },
-        ))
-        .await;
+            }))
+            .await;
+        if peers.has_changed().unwrap_or(true) {
+            misses = Misses::default();
+            continue;
+        }
         let now = misses.round(&replies, at, interval);
-        heard.send_if_modified(|current| {
-            let changed = *current != now;
-            if changed {
-                *current = now;
-            }
+        heard.send_modify(|heard| {
+            heard.answered = now.answered;
+            heard.unanswered = now.unanswered;
+        });
+    }
+}
+
+async fn probe_paths(
+    mut peers: watch::Receiver<Vec<Peer>>,
+    heard: &watch::Sender<Heard>,
+    interval: Duration,
+    paths: impl AsyncFn(Vec<(MachineId, Ipv4Addr)>) -> Vec<(MachineId, bool)>,
+) {
+    let mut ticks = ticker(interval);
+    loop {
+        let (_, round) = next_round(&mut ticks, &mut peers).await;
+        let found = paths(round.iter().map(|peer| (peer.id, peer.gateway)).collect()).await;
+        if peers.has_changed().unwrap_or(true) {
+            continue;
+        }
+        let found: BTreeMap<_, _> = found.into_iter().collect();
+        heard.send_if_modified(|heard| {
+            let changed = heard.service_paths != found;
+            heard.service_paths = found;
             changed
         });
     }
+}
+
+fn ticker(interval: Duration) -> tokio::time::Interval {
+    let mut ticks = tokio::time::interval(interval);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ticks
+}
+
+async fn next_round(
+    ticks: &mut tokio::time::Interval,
+    peers: &mut watch::Receiver<Vec<Peer>>,
+) -> (Instant, Vec<Peer>) {
+    let at = tokio::select! {
+        at = ticks.tick() => at,
+        Ok(()) = peers.changed() => {
+            ticks.reset();
+            Instant::now()
+        }
+    };
+    (at, peers.borrow_and_update().clone())
 }
 
 /// Dials peers' Machine APIs over the mesh, keeping one lazy channel per address until a
@@ -174,20 +226,20 @@ impl Dialer {
         }
     }
 
-    /// Whether the daemon at `address` replies to a `DescribeContract` within the
-    /// timeout. Any reply from it counts, a refusal included; only a call that never
-    /// reached a daemon, or no reply in time, is a miss.
+    /// Whether the daemon at `address` replies to a lightweight `ReadClusterName` within
+    /// the timeout. Any reply from it counts, a refusal or `Unimplemented` included; only
+    /// a call that never reached a daemon, or no reply in time, is a miss.
     pub(crate) async fn answers(&self, address: ManagementAddress) -> bool {
         let Some(channel) = self.channel(address) else {
             return false;
         };
-        let Ok(payload) = op::DescribeContract::into_request(DescribeContractRequest {}).encode()
+        let Ok(payload) = op::ReadClusterName::into_request(ReadClusterNameRequest {}).encode()
         else {
             return false;
         };
         let call = async {
             match MachineRpcClient::new(channel)
-                .describe_contract(payload)
+                .read_cluster_name(payload)
                 .await
             {
                 Ok(_) => true,
