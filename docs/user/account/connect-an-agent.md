@@ -39,8 +39,9 @@ work in. After a `git push`, it can wait for the deployment that push starts by 
 commit's full SHA.
 
 If a reply gets lost, the agent can resend a write without running it twice, as long as it sends
-the same `request_key` (or `x-ployz-request-key` header) both times. A call without one is a new
-run each time, and Ployz tells agents this when they connect.
+the same `request_key` (or `x-ployz-request-key` header) both times. A tool that takes a
+`request_key`, such as deploy or a server or volume action, refuses a call without one and runs
+nothing, so a resend can never start a second run.
 
 ## Why the agent calls a tool
 

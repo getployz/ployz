@@ -188,9 +188,11 @@ fn behind(
              ployz server upgrade VERSION SERVER... No changes made.",
         ));
     };
+    let key = uuid::Uuid::new_v4().to_string();
     let rollout = match runtime.block_on(cloud::account::upgrade_behind(
         &credential,
         channel.as_deref(),
+        &key,
     )) {
         Err(StoreCallError::Refused(refused)) if cloud::reply::channel_mismatch(&refused) => {
             let along = refused

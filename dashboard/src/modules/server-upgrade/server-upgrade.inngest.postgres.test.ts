@@ -24,10 +24,11 @@ import {
   listLatestServerUpgrades,
   readCliServerUpgrade,
   planCliServerUpgrade,
-  requestServerUpgrade,
   setServerUpgradeSettings,
 } from "#/modules/server-upgrade/server-upgrade.server";
 import { admitOperation } from "#/modules/operations/keyed.server";
+import { requestServerUpgrade, upgradeBehind } from "#/modules/operations/operations.server";
+import type { Caller } from "#/modules/identity/actor";
 import { operationsOn } from "#/modules/operations/operation-history.server";
 import { AppConfig } from "#/server/config.server";
 import type { Database } from "#/server/database.server";
@@ -41,6 +42,9 @@ import { withRows } from "#/test/organization-runtime";
 const organizationId = "00000000-0000-4000-8000-000000000c01";
 const userId = "00000000-0000-4000-8000-000000000c02";
 const machineId = ids.machineId("a");
+const admin = (): Caller => ({
+  userId, role: "admin", organization: { id: organizationId, slug: "acme" }, credential: { kind: "session", id: "s" }, support: null, via: "dashboard",
+});
 // Every Server's ID repeats one hex digit: web-1 is `1…1`, web-2 `2…2`, web-10 `a…a` above.
 const serverId = ids.machineId;
 /** The newest release the stable pointer names; the beta pointer names `publishedBeta`, or the same with none. */
@@ -145,6 +149,8 @@ describe("roll-out-server-upgrade", () => {
       })),
     ))) as typeof runInngestEffect;
 
+  const upgrade = (target: MachineId | null, requestId: string = crypto.randomUUID()) =>
+    runEffect(requestServerUpgrade(admin(), { machineId: target, requestId }));
   /** Upgrade on a Server page names its Server; Upgrade and Upgrade the rest on the Servers page name none. */
   const rollOut = (target: MachineId | null = machineId, trigger: "manual" | "automatic" = "manual") =>
     rollOutRequested({ organizationId, machineId: target, trigger, userId: trigger === "manual" ? userId : null });
@@ -398,7 +404,7 @@ describe("roll-out-server-upgrade", () => {
     it("queues every Server it takes before the run starts, so the page shows them at once", async () => {
       await harness.pool.query(`update member set role = 'admin' where user_id = '${userId}'`);
 
-      expect(await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId: null }))).toEqual({ ok: true });
+      expect(await upgrade(null)).toEqual({ ok: true });
 
       const latest = (await runEffect(listLatestServerUpgrades({ userId }, { organizationSlug: "acme" }))).servers;
       expect(Object.fromEntries(Object.entries(latest).map(([id, row]) => [id[0], row.outcome])))
@@ -416,8 +422,8 @@ describe("roll-out-server-upgrade", () => {
 
     it("answers a second Upgrade with the Rollout already under way, queueing nothing new", async () => {
       await harness.pool.query(`update member set role = 'admin' where user_id = '${userId}'`);
-      await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId: null }));
-      await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId: null }));
+      await upgrade(null);
+      await upgrade(null);
 
       expect(await rows()).toHaveLength(3);
       expect(send).toHaveBeenCalledTimes(1);
@@ -1042,9 +1048,30 @@ describe("roll-out-server-upgrade", () => {
     });
   });
 
+  describe("Upgrade every Server behind, by request key", () => {
+    const behind = (key: string) => runEffect(upgradeBehind(admin(), "stable", { key, approved: null }));
+
+    it("answers a resent key with the Rollout it queued, even after it ended or the channel moved, and queues another only for a new key", async () => {
+      const first = await behind("rollout-1");
+      expect(first).toMatchObject({ ok: true, value: { channel: "stable", servers: [{ id: machineId, name: "web-1" }] } });
+      const [event] = send.mock.lastCall ?? [];
+      await rollOutRequested((event as { data: ServerUpgradeRequestedEventData }).data);
+      await harness.pool.query(`insert into organization_server_upgrades (organization_id, channel) values ('${organizationId}', 'beta')`);
+
+      expect(await behind("rollout-1")).toEqual(first);
+      expect(send).toHaveBeenCalledTimes(1);
+      await harness.pool.query(`delete from organization_server_upgrades where organization_id = '${organizationId}'`);
+
+      const other = await behind("rollout-2");
+      expect(other).toMatchObject({ ok: true, value: { servers: [{ id: machineId }] } });
+      expect(other.ok && first.ok && other.value.servers[0]?.attempt).not.toBe(first.ok && first.value.servers[0]?.attempt);
+      expect(send).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it("an admin can Upgrade one Server or every Server behind, and a member reads each Server's latest attempt", async () => {
     await harness.pool.query(`update member set role = 'admin' where user_id = '${userId}'`);
-    expect(await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId }))).toEqual({ ok: true });
+    expect(await upgrade(machineId)).toEqual({ ok: true });
     expect(await rows()).toMatchObject([{ outcome: "running", trigger: "manual", requested_by_user_id: userId }]);
     const [event] = send.mock.lastCall ?? [];
     expect(event).toMatchObject({ name: "server/upgrade.requested", data: { organizationId, machineId, trigger: "manual", userId } });
@@ -1073,7 +1100,7 @@ describe("roll-out-server-upgrade", () => {
     const observed = frame.machines[0];
     if (observed) observed.machine.runtime.running_builds = 1;
 
-    expect(await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId }))).toMatchObject({
+    expect(await upgrade(machineId)).toMatchObject({
       ok: false, refusal: { code: "unavailable" },
     });
     expect(await rows()).toEqual([]);

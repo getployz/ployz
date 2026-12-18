@@ -11,7 +11,7 @@ import {
 import { type PloyzSdkError, rpcErrorCode, rpcErrorMessage, sdkFailureMessage } from "#/modules/runtime/ployz.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
-import type { EnqueueMachineRemoveInput, GetMachineRemoveAttemptInput, LoadMachineDataLossInput, MachineRemoveAttemptContext, RemoveMachineOutcome } from "#/modules/machines/machine-removal";
+import type { GetMachineRemoveAttemptInput, LoadMachineDataLossInput, MachineRemoveAttemptContext, RemoveMachineOutcome } from "#/modules/machines/machine-removal";
 import { removalLack } from "#/modules/machines/machine-removal";
 import {
   claimMachineRemoveAttempt,
@@ -29,7 +29,7 @@ import { NotFound, Validation } from "#/server/public-error";
 import { forgetEmptiedPairing } from "#/modules/machines/pairing-removal.server";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { loadOrganizationConnections } from "#/modules/runtime/connections.server";
-import { nameLostVolumes, planRemove } from "#/modules/machines/server-operations.server";
+import { nameLostVolumes } from "#/modules/machines/server-operations.server";
 import { storeSystem } from "#/modules/config-store/config-store.server";
 import { viewServers } from "#/modules/runtime/daemon-compat";
 
@@ -269,25 +269,6 @@ const decodeRemoval = Schema.decodeUnknownEffect(Schema.fromJsonString(Removal))
 
 export const signedRemoval = (text: string | undefined) => text === undefined ? Effect.succeed(null)
   : decodeRemoval(text).pipe(Effect.mapError(() => new Validation({ message: "That approval didn't read. Try again." })));
-
-export const enqueueMachineRemove = Effect.fn("MachineRemoval.enqueue")(
-  function* (actor: Actor, input: EnqueueMachineRemoveInput) {
-    const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:remove");
-    // The same frame check an agent's removal runs: a Server Cloud doesn't see is never sent a removal.
-    const plan = yield* planRemove(organization.id, input.machineId, input.confirmDataLoss);
-    if (plan === null) {
-      return yield* new NotFound({ message: "The Server was not found." });
-    }
-    return yield* startMachineRemove({
-      approval: yield* signedRemoval(input.approval),
-      organizationId: organization.id,
-      requestedByUserId: actor.userId,
-      machineId: input.machineId,
-      serverName: plan.name,
-      confirmDataLoss: [...input.confirmDataLoss],
-    });
-  },
-);
 
 /**
  * Start the one durable removal of a Server, the dashboard's and `ployz server rm`'s alike; both follow its attempt.

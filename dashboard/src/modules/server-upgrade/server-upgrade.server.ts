@@ -29,7 +29,6 @@ import {
   releaseLinesThrough,
   type ChannelReleases,
   serverUpgradeSettings,
-  type RequestServerUpgradeInput,
   type ServerUpgradeSettingsChange,
   capitalize,
   type SkipReason,
@@ -42,6 +41,7 @@ import { organizationServerUpgrades, serverUpgradeAttempt } from "#/modules/serv
 import { SERVERS_UNANSWERED_MESSAGE, type StoreRefusal } from "#/lib/refusal";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
+import { uuidFrom } from "#/server/uuid-from";
 import { checkedNow } from "#/db/tables";
 
 const POINTER_CACHE_MS = 5 * 60_000;
@@ -171,21 +171,6 @@ export const listLatestServerUpgrades = Effect.fn("ServerUpgrade.listLatest")(fu
     servers: Object.fromEntries(rows.map(({ machineId, startedAt, ...latest }) =>
       [machineId, { ...latest, startedAt: startedAt.toISOString() } satisfies LatestUpgrade])),
   };
-});
-
-export const requestServerUpgrade = Effect.fn("ServerUpgrade.request")(function* (
-  actor: Actor,
-  input: RequestServerUpgradeInput,
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
-  if (input.machineId === null) {
-    const started = yield* requestRollout({ ...actor, organization }, undefined);
-    return started.ok ? { ok: true } as const : started;
-  }
-  const planned = yield* planCliServerUpgrade({ organizationId: organization.id, userId: actor.userId }, { machineId: input.machineId, channel: undefined });
-  if ("refusal" in planned) return planned;
-  const started = yield* planned(crypto.randomUUID().replaceAll("-", ""));
-  return started.ok ? { ok: true } as const : started;
 });
 
 const openSession = Effect.fn("ServerUpgrade.openSession")(function* (organizationId: string) {
@@ -724,24 +709,58 @@ export const planCliServerUpgrade = Effect.fn("ServerUpgrade.planCli")(function*
   });
 });
 
-export const requestRollout = Effect.fn("ServerUpgrade.requestRollout")(function* (
-  caller: Actor & { readonly organization: { readonly id: string; readonly slug: string } },
-  asked: string | undefined,
-) {
-  const channel = yield* organizationReleaseChannel(caller.organization.id);
+/**
+ * The Release Channel, the manual Rollout under way and every Server one along it would upgrade, or the refusal when
+ * `asked` names another channel.
+ */
+export const planRollout = Effect.fn("ServerUpgrade.planRollout")(function* (organizationId: string, asked: string | undefined) {
+  const channel = yield* organizationReleaseChannel(organizationId);
   if (asked !== undefined && asked !== channel) return channelMismatch(channel, asked);
-  const read = yield* serversBehind(caller.organization.id, "manual", channel).pipe(Effect.catchIf(unreadable, () => Effect.succeed(null)));
+  const read = yield* serversBehind(organizationId, "manual", channel).pipe(Effect.catchIf(unreadable, () => Effect.succeed(null)));
   if (read === null) return { ok: false, refusal: { code: "unavailable", message: "Couldn't read your servers or the Release Channel, so nothing was upgraded. Try again.", details: null } } as const satisfies { ok: false; refusal: StoreRefusal };
-  const live = yield* liveRollout(caller.organization.id);
-  if (live.length > 0) return { ok: true, value: { channel, servers: live } } as const;
-  const servers = read.map((server) => ({ ...server, attemptId: mintAttemptId() }));
-  if (servers.length > 0) {
-    const request = { organizationId: caller.organization.id, trigger: "manual", userId: caller.userId } as const;
-    yield* queueUpgradeAttempts({ request, channel, servers, inngestRunId: UNCLAIMED });
-    const attempts = servers.map(({ id, attemptId }) => ({ machineId: id, attemptId }));
-    yield* enqueueEvent({ id: `server-rollout-${servers[0]?.attemptId}`, ...serverUpgradeRequested.create({ ...request, machineId: null, attempts }) });
-  }
-  return { ok: true, value: { channel, servers: servers.map(({ id, name, attemptId }) => ({ id, name, attempt: attemptId })) } } as const;
+  return { ok: true, value: { channel, live: yield* liveRollout(organizationId), behind: read } } as const;
+});
+
+type RolloutPlan = Extract<Effect.Success<ReturnType<typeof planRollout>>, { ok: true }>["value"];
+
+const rolloutAttemptId = (rollout: string, machineId: MachineId) => machineUpgradeAttemptId(uuidFrom(`ployz.rollout:${rollout}:${machineId}`));
+
+/**
+ * Admitted under `rollout`, queues each Server behind and the Rollout's run in the same commit, each Server's attempt
+ * derived from `rollout`. A Rollout already under way is joined, queueing nothing.
+ */
+export const startRollout = (caller: { readonly organizationId: string; readonly userId: string }, plan: RolloutPlan) => (rollout: string) =>
+  Effect.gen(function* () {
+    if (plan.live.length === 0 && plan.behind.length > 0) {
+      const servers = plan.behind.map((server) => ({ ...server, attemptId: rolloutAttemptId(rollout, server.id) }));
+      const request = { organizationId: caller.organizationId, trigger: "manual", userId: caller.userId } as const;
+      yield* queueUpgradeAttempts({ request, channel: plan.channel, servers, inngestRunId: UNCLAIMED });
+      const attempts = servers.map(({ id, attemptId }) => ({ machineId: id, attemptId }));
+      yield* enqueueEvent({ id: `server-rollout-${rollout}`, ...serverUpgradeRequested.create({ ...request, machineId: null, attempts }) });
+    }
+    return { ok: true, id: rollout } as const;
+  });
+
+/**
+ * Rollout `rollout`'s channel and the Servers it queued, each with its attempt; for one that joined another or queued
+ * none, the Rollout under way, else the Organization's channel and no Server.
+ */
+export const rolloutServers = Effect.fn("ServerUpgrade.rolloutServers")(function* (organizationId: string, rollout: string) {
+  const { drizzle } = yield* Database;
+  const machines = yield* drizzle.selectDistinct({ id: serverUpgradeAttempt.machineId }).from(serverUpgradeAttempt)
+    .where(eq(serverUpgradeAttempt.organizationId, organizationId));
+  const attempts = machines.map(({ id }) => rolloutAttemptId(rollout, id));
+  const queued = attempts.length === 0 ? [] : yield* drizzle.select({
+    id: serverUpgradeAttempt.machineId,
+    name: serverUpgradeAttempt.serverName,
+    attempt: serverUpgradeAttempt.attemptId,
+    channel: serverUpgradeAttempt.channel,
+  }).from(serverUpgradeAttempt)
+    .where(and(eq(serverUpgradeAttempt.organizationId, organizationId), inArray(serverUpgradeAttempt.attemptId, attempts)))
+    .orderBy(serverUpgradeAttempt.serverName, serverUpgradeAttempt.machineId);
+  const held = queued.length > 0 ? queued : yield* liveRollout(organizationId);
+  const channel = held[0]?.channel ?? (yield* organizationReleaseChannel(organizationId));
+  return { channel, servers: held.map(({ id, name, attempt }) => ({ id, name: name ?? id.slice(0, 12), attempt })) };
 });
 
 const liveRollout = Effect.fn("ServerUpgrade.liveRollout")(function* (organizationId: string) {
@@ -750,14 +769,14 @@ const liveRollout = Effect.fn("ServerUpgrade.liveRollout")(function* (organizati
     id: serverUpgradeAttempt.machineId,
     name: serverUpgradeAttempt.serverName,
     attempt: serverUpgradeAttempt.attemptId,
+    channel: serverUpgradeAttempt.channel,
     outcome: serverUpgradeAttempt.outcome,
     startedAt: serverUpgradeAttempt.startedAt,
     now: postgresNow,
   }).from(serverUpgradeAttempt)
     .where(and(eq(serverUpgradeAttempt.organizationId, organizationId), inArray(serverUpgradeAttempt.outcome, ["queued", "running"])))
     .orderBy(serverUpgradeAttempt.serverName, serverUpgradeAttempt.machineId);
-  return rows.filter((row) => attemptState(row, row.now.getTime()) !== "unknown")
-    .map(({ id, name, attempt }) => ({ id, name: name ?? id.slice(0, 12), attempt }));
+  return rows.filter((row) => attemptState(row, row.now.getTime()) !== "unknown");
 });
 
 export const readCliServerUpgrade = Effect.fn("ServerUpgrade.readCli")(function* (organizationId: string, attemptId: string) {
