@@ -181,9 +181,11 @@ unreachable() {
 # the primary mirror moves this and every later download to the fallback.
 fetch_asset() {
     code=0
-    status=$(download -w '%{http_code}' -o "$tmp_dir/$1" "$base_url/$1") || code=$?
+    status=$(download -w '%{http_code}' -o "$tmp_dir/$1" "$base_url/$1" 2> "$tmp_dir/curl.err") || code=$?
     primary_code=$code
-    if network_failure "$code" && [ "$base_url" = "$PLOYZ_GITHUB_URL/releases/download/v$version" ]; then
+    if ! network_failure "$code" || [ "$base_url" != "$PLOYZ_GITHUB_URL/releases/download/v$version" ]; then
+        cat "$tmp_dir/curl.err" >&2
+    else
         if [ "$code" = 6 ] || [ "$code" = 7 ]; then
             echo "Can't reach $PLOYZ_GITHUB_URL; downloading from $PLOYZ_FALLBACK_URL" >&2
         else
