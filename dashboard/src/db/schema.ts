@@ -15,6 +15,7 @@ export * from "#/modules/devices/tables";
 export * from "#/modules/passkeys/tables";
 export * from "#/modules/key-removal/tables";
 export * from "#/modules/agent/tables";
+export * from "#/modules/environment-places/tables";
 export * from "#/modules/uptime/tables";
 export * from "#/modules/notifications/tables";
 export * from "#/modules/observe-ingest/tables";

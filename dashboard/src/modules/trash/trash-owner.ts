@@ -35,7 +35,7 @@ export type NamespaceVolumes = {
 };
 
 export type TrashOwnershipContext = {
-  readonly namespaces: readonly OwnedNamespace[];
+  readonly namespaces: readonly Pick<OwnedNamespace, "namespace" | "project" | "environment" | "trashed">[];
   readonly trashed: readonly Pick<Trashed, "project" | "environment">[];
   readonly volumesByNamespace: ReadonlyMap<string, NamespaceVolumes>;
 };
@@ -141,11 +141,11 @@ export function guardRestoreEntryMessage(entryName: string, owner: TrashOwner): 
     return `${entryName} belongs to ${place}, which is in Trash. Restore ${place} from Organization Settings → Trash and deploy it instead.`;
   }
   if (owner.kind === "deleted_project") {
-    return `${entryName} belongs to a project that no longer exists. Restore it into a live environment instead.`;
+    return `${entryName} belongs to a project Cloud doesn't know. Cloud can't restore it in place.`;
   }
   if (!owner.volumeExists) {
     const label = owner.volumeName ?? entryName;
-    return `${label} was deleted from ${owner.project}/${owner.environment}, so restoring it in place would leave it unattached. Restore it into a live environment instead (--into or Organization Settings → Trash).`;
+    return `Cloud can't tell whether ${label} still belongs to a Volume in ${owner.project}/${owner.environment}, so it won't restore it in place.`;
   }
   return null;
 }

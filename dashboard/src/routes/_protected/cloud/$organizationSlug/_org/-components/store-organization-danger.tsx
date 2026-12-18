@@ -10,7 +10,6 @@ import { type DeletionItem } from "#/modules/config-store/deletion";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { Button } from "#/components/ui/button";
 import { toErrorMessage } from "#/lib/error-message";
-import { projectsQuery, requireView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { removeOrganizationServerFn } from "#/modules/organization-teardown/organization-removal.functions";
 import { SettingsDanger, SettingsRow, SettingsSection } from "#/components/settings/settings-section";
@@ -31,8 +30,7 @@ type Teardown =
 export function StoreOrganizationDanger({ organizationSlug }: { organizationSlug: string }) {
   const navigate = useNavigate();
   const remove = useServerFn(removeOrganizationServerFn);
-  const { projects } = requireView(useStoreView(organizationSlug, projectsQuery()));
-  // With no Project left, what goes is its hold on each Server.
+  // What goes is the Organization's hold on each Server.
   const { machines } = useRuntimeLens(organizationSlug);
   const servers = machines.map((machine): DeletionItem => ({ kind: "server", name: machine.name, detail: "unpaired" }));
   const [dialog, setDialog] = useState<"delete" | "forget" | null>(null);
@@ -60,9 +58,7 @@ export function StoreOrganizationDanger({ organizationSlug }: { organizationSlug
 
   const forget = useForgetServersGate(organizationSlug);
   const mayDelete = useRoleGate(organizationSlug, "org:delete", refusalFor("org:delete", "delete it"));
-  const disabledReason = mayDelete.reason ?? (projects.length > 0
-    ? `Delete its projects first: ${projects.map((project) => project.name).join(", ")}.`
-    : undefined);
+  const disabledReason = mayDelete.reason;
 
   return (
     <>

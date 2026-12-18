@@ -24,38 +24,9 @@ who says yes. What your agents and CI keys can deploy without you is under
 
 ## Choose what asks first
 
-Your organization has three settings, under **Organization → Permissions → Approvals**:
-
-| Row | Ask first (default) | Allow |
-| --- | --- | --- |
-| **Agent deploys** | An agent's changes stay staged until a person deploys them. | An agent on your computer deploys like you do. An agent through [Remote MCP](deploy-with-ai-agents.md#switch-from-remote-mcp-to-local-mcp) still asks. |
-| **Destructive deploys** | Anything [destructive](#what-counts-as-destructive) an agent does waits for a person. | The agent confirms what it destroys, then it runs. |
-| **Server removals** | An agent removing or forgetting a server waits for a person. | The agent confirms which server goes, then it runs if its `ployz` is on an approved device, which signs the removal. Otherwise it still waits for a person. |
-
-Every environment follows the organization's **Agent deploys** and **Destructive deploys** until
-it sets its own, under **Approvals** when you click it in **Settings**. There each row shows what it
-follows, such as **Ask first (organization)**, and you can pick **Ask first** or **Allow** for that
-environment alone, or go back to following the organization. Preview environments follow the
-organization too.
-
-From the CLI, `ployz env asks` shows an environment's settings, and its flags change them:
-
-```sh
-ployz env asks production
-ployz env asks staging --agent-deploys allow
-ployz env asks staging --destructive-deploys organization
-```
-
-`organization` sets a row back to following the organization's. `ployz org asks` shows the
-organization's three settings, and its flags change them:
-
-```sh
-ployz org asks --agent-deploys allow
-ployz org asks --server-removals ask
-```
-
-Only an owner or admin can change these, and only as themselves. An agent or a key that tries is
-refused.
+Agents ask a person first, in every organization. An agent's changes stay staged until a person
+deploys them, anything [destructive](#what-counts-as-destructive) an agent does waits for a person,
+and so does an agent removing or forgetting a server. No setting changes this.
 
 ## What counts as destructive
 

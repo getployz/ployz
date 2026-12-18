@@ -399,9 +399,6 @@ describe("notification store core operations", () => {
   });
 });
 
-describe("producer end-to-end integration (uptime, crash, deploy-failed)", () => {
-});
-
 describe("listInboxNotifications performance (EXPLAIN ANALYZE)", () => {
   type PlanNode = {
     "Node Type": string;

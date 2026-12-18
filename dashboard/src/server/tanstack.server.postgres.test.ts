@@ -290,10 +290,16 @@ it("renders the Projects page on the server inside the dashboard shell", async (
   expect(html).not.toContain("Switched to client rendering");
 });
 
+/** Where a redirect to sign in goes, and the page it comes back to. */
+const signInOf = (response: Response) => {
+  const location = new URL(response.headers.get("location") ?? "", "http://localhost");
+  return [location.pathname, location.searchParams.get("callbackURL")];
+};
+
 it("sends an anonymous request to sign in, and refuses a revoked session on its next request", async () => {
   const anonymous = await cloud.page(pages.projects.path);
   expect(anonymous.status).toBe(307);
-  expect(anonymous.headers.get("location")).toBe(`/auth?callbackURL=${encodeURIComponent(`/cloud/boundary/${pages.projects.path}`)}`);
+  expect(signInOf(anonymous)).toEqual(["/auth", `/cloud/boundary/${pages.projects.path}`]);
 
   expect((await cloud.page(pages.projects.path, { cookie: cloud.laterRevoked })).status).toBe(200);
   const token = decodeURIComponent(cloud.laterRevoked.slice(cloud.laterRevoked.indexOf("=") + 1)).split(".", 1)[0];
@@ -306,7 +312,7 @@ it("sends an anonymous request to sign in, and refuses a revoked session on its 
   }
   const afterRevocation = await cloud.page(pages.projects.path, { cookie: cloud.laterRevoked });
   expect(afterRevocation.status).toBe(307);
-  expect(afterRevocation.headers.get("location")).toBe(`/auth?callbackURL=${encodeURIComponent(`/cloud/boundary/${pages.projects.path}`)}`);
+  expect(signInOf(afterRevocation)).toEqual(["/auth", `/cloud/boundary/${pages.projects.path}`]);
 });
 
 it("round-trips strict validation, the Actor, and redacted errors through TanStack", async () => {

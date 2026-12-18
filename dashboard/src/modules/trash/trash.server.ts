@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { MachineId, MachineTarget, Signed, TrashList, UnreadableTrash } from "@ployz/sdk";
+import { eq } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import type { Actor } from "#/modules/identity/actor";
@@ -8,6 +9,8 @@ import { requireAccess } from "#/modules/organization/access.server";
 import { requirements } from "#/modules/runtime/daemon-compat";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSdkError, PloyzSession } from "#/modules/runtime/ployz.server";
+import { environmentPlace } from "#/modules/environment-places/tables";
+import { Database } from "#/server/database.server";
 import { Conflict, Validation } from "#/server/public-error";
 import { classifyTrashEntry, type EnrichedTrashEntry, guardRestoreEntryMessage, type TrashOwnershipContext } from "./trash-owner";
 
@@ -82,10 +85,13 @@ const readTrash = (session: PloyzSession, machine: MachineTarget) => session.lis
 const supportsRestoreInto = (capabilities: readonly string[] | undefined) =>
   capabilities !== undefined && capabilities.includes(requirements.trashRestoreInto.capability);
 
-/** No Project owns a Volume in Trash now: every entry restores as its deleted Project's. */
-const NO_OWNERS: TrashOwnershipContext = { namespaces: [], trashed: [], volumesByNamespace: new Map() };
-
-export const loadOwnershipContext = (_organizationId: string) => Effect.succeed(NO_OWNERS);
+/** Each Namespace's Environment, as Cloud last knew it; which Volumes it holds and what is in Org Trash, Cloud no longer knows. */
+export const loadOwnershipContext = Effect.fn("Trash.ownership")(function* (organizationId: string) {
+  const { drizzle } = yield* Database;
+  const namespaces = yield* drizzle.select({ namespace: environmentPlace.namespace, project: environmentPlace.project, environment: environmentPlace.environment })
+    .from(environmentPlace).where(eq(environmentPlace.organizationId, organizationId));
+  return { namespaces, trashed: [], volumesByNamespace: new Map() } satisfies TrashOwnershipContext;
+});
 
 function enrichEntries(
   trash: TrashList,

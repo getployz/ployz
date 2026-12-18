@@ -70,35 +70,29 @@ function renderTrash(trash: Awaited<ReturnType<typeof functions.listServerTrashS
   );
 }
 
-it("routes trashed-scope entries to Organization Trash, shows Restore… for live/deleted entries, and removes bulk Restore", async () => {
+it("routes trashed-scope entries to Organization Trash and labels each entry by its place, with no Restore", async () => {
   renderTrash(listed);
   expect(await screen.findByText("pg-data")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Restore/ })).toBeNull();
 
   const pgRow = screen.getByText("pg-data").closest("[role=listitem]");
   if (!(pgRow instanceof HTMLElement)) throw new Error("Expected pg-data listitem");
   expect(pgRow.textContent).toContain("shop / production · 2.4 GB");
-  expect(within(pgRow).getByRole("button", { name: "Restore…" }).hasAttribute("disabled")).toBe(false);
   expect(screen.getByText("pg-data").className).not.toContain("font-mono");
 
   const uploadsRow = screen.getByText("uploads").closest("[role=listitem]");
   if (!(uploadsRow instanceof HTMLElement)) throw new Error("Expected uploads listitem");
   expect(uploadsRow.textContent).toContain("Project blog is in Trash · 51 MB");
   expect(within(uploadsRow).getByText("Open Trash")).toBeTruthy();
-  expect(within(uploadsRow).queryByRole("button", { name: "Restore…" })).toBeNull();
 
   const mirrorRow = screen.getByText("blog-mirror").closest("[role=listitem]");
   if (!(mirrorRow instanceof HTMLElement)) throw new Error("Expected blog-mirror listitem");
   expect(mirrorRow.textContent).toContain("Project blog is in Trash · Mirror or old copy · 32 MB");
-  expect(within(mirrorRow).getByRole("button", { name: "Restore…" }).hasAttribute("disabled")).toBe(false);
 
   const legacyRow = screen.getByText("gone-prod_vol-legacy").closest("[role=listitem]");
   if (!(legacyRow instanceof HTMLElement)) throw new Error("Expected legacy listitem");
   expect(screen.getByText("gone-prod_vol-legacy").className).toContain("font-mono");
   expect(legacyRow.textContent).toContain("Project deleted for good");
-  const legacyRestore = within(legacyRow).getByRole("button", { name: "Restore…" });
-  expect(legacyRestore.hasAttribute("disabled")).toBe(true);
-  expect(legacyRestore.getAttribute("title")).toContain("Upgrade web-1");
 
   expect(screen.getByText(/^Unreadable · /)).toBeTruthy();
   expect(screen.queryByRole("checkbox", { name: new RegExp("c".repeat(26)) })).toBeNull();

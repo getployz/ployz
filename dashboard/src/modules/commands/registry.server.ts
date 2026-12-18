@@ -19,6 +19,8 @@ import {
 import { privateAccessUse } from "#/modules/private-access/private-access.commands.server";
 import { serverTrashEmpty, serverTrashLs, serverTrashRestore } from "#/modules/trash/trash.commands.server";
 import { serverJoins } from "#/modules/machines/add-server/passkey-join.commands.server";
+import { uptimeCommand } from "#/modules/uptime/uptime.commands.server";
+import { analyticsGoalAdd, analyticsGoalRm, analyticsOn, analyticsShow } from "#/modules/web-analytics/analytics.commands.server";
 
 /** Every command Cloud publishes to `ployz` and the sidebar, in manifest order. Publishing one is adding it here. */
 export const COMMANDS = [
@@ -36,6 +38,11 @@ export const COMMANDS = [
   accountSessionRm,
   accountAgentLs,
   accountAgentRm,
+  uptimeCommand,
+  analyticsShow,
+  analyticsOn,
+  analyticsGoalAdd,
+  analyticsGoalRm,
 ] as const;
 
 const COMPILED_IN = [orgLeave, serverTrashLs, serverTrashRestore, serverTrashEmpty, serverJoins] as const;

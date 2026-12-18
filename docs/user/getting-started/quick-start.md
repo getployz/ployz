@@ -21,7 +21,7 @@ start. Builds run on it too, so give it 2 GB of memory or more.
 
 Ployz creates your organization and asks **What are you deploying?** Until your first deploy
 goes live, every page of the organization opens this card. Visitors reach your apps on public
-ports 80 and 443 unless you pick a Cloudflare Tunnel under **Options** on the install line; see
+ports 80 and 443. To serve them through Cloudflare instead, see
 [Cloudflare Tunnel](../services/cloudflare-tunnel.md).
 
 A **Deploy** link for a template, such as one on [ployz.dev/templates](https://ployz.dev/templates),
@@ -73,9 +73,6 @@ Under **Connect a server**, the card shows a line to run on your server.
 
 The command installs Ployz and adds the server to your organization. If your provider puts a
 firewall in front of it, open [these ports](../servers/add-a-server.md#open-the-firewall).
-**Options** names the Cluster and can start your first server behind a Cloudflare Tunnel with
-ports 80 and 443 closed; see
-[Add a server from the dashboard](../servers/add-a-server.md#add-a-server-from-the-dashboard).
 Starting the server from cloud-init user data? Choose **Use cloud-init**. Prefer the terminal?
 `ployz server add --command` prints the same kind of line.
 

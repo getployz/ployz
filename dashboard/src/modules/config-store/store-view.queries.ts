@@ -35,6 +35,7 @@ export async function fetchStoreView<Q extends ConfigQuery>(organizationSlug: st
 
 export function useStoreViews<const Qs extends readonly ConfigQuery[]>(_organizationSlug: string, queries: Qs):
   { [K in keyof Qs]: StoreResult<StoreViewOf<Qs[K]>> } {
+  // SAFETY: OFFLINE is a refusal, which is a StoreResult of every view, and map keeps one entry per query.
   return queries.map(() => OFFLINE) as { [K in keyof Qs]: StoreResult<StoreViewOf<Qs[K]>> };
 }
 

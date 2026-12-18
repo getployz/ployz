@@ -1,8 +1,9 @@
 import "@tanstack/react-start/server-only";
 import { sql } from "drizzle-orm";
 import { Effect } from "effect";
-import { runtimeName } from "#/modules/config-store/store-deployments";
-import { crashMail } from "#/modules/observe-ingest/crash-mail";
+import { namespaceOf, runtimeName } from "#/modules/config-store/store-deployments";
+import { placeOfNamespace } from "#/modules/environment-places/environment-places.server";
+import { crashMail, type CrashPlace } from "#/modules/observe-ingest/crash-mail";
 import {
   emitNotification,
   findActiveNotification,
@@ -56,6 +57,8 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
     const last = unmailed.reduce((latest, row) => row.occurredMs >= latest.occurredMs ? row : latest, first);
 
     const context = yield* loadContext(organizationId);
+    const environment = context === null ? null : yield* placeOfNamespace(organizationId, namespaceOf(last.serviceName));
+    const placed = environment === null ? null : { project: environment.project, environment: environment.environment, serviceId };
     const serviceName = runtimeName(last.serviceName);
     const serverName = serverNames.get(last.machineId) ?? last.machineId.slice(0, 12);
 
@@ -89,8 +92,23 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
           const freshServerName = serverNames.get(lastFresh.machineId) ?? lastFresh.machineId.slice(0, 12);
           const ended = crashEnded(lastFresh.exitCode, lastFresh.oom);
           const title = episodeCount === 1 ? `${serviceName} crashed` : `${serviceName} crashed ${episodeCount} times`;
-          const body = `Replica on ${freshServerName} ${ended}.`;
-          const target = { kind: "server" as const, organizationSlug: context.organizationSlug, machineId: lastFresh.machineId };
+          const body = placed !== null
+            ? `${placed.project} / ${placed.environment} · Replica on ${freshServerName} ${ended}.`
+            : `Replica on ${freshServerName} ${ended}.`;
+          const target = placed !== null
+            ? {
+                kind: "service" as const,
+                organizationSlug: context.organizationSlug,
+                project: placed.project,
+                environment: placed.environment,
+                serviceId: placed.serviceId,
+                tab: "logs" as const,
+              }
+            : {
+                kind: "server" as const,
+                organizationSlug: context.organizationSlug,
+                machineId: lastFresh.machineId,
+              };
           yield* emitNotification({
             organizationId,
             kind: "crash",
@@ -119,6 +137,7 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
     }
 
     if (context !== null) {
+      const place: CrashPlace | null = placed === null ? null : { project: placed.project, environment: placed.environment, serviceId: placed.serviceId };
       const config = yield* AppConfig;
       yield* queueOrganizationMail({
         organizationId,
@@ -127,7 +146,7 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
         content: crashMail({
           organization: { name: context.organizationName, slug: context.organizationSlug },
           service: serviceName,
-          place: null,
+          place,
           count: unmailed.length,
           last: {
             server: { machineId: last.machineId, name: serverName },

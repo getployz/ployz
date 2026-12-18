@@ -183,7 +183,7 @@ describe("guardRestoreEntryMessage", () => {
     ).toBeNull();
   });
 
-  it("refuses in-place restore for deleted volumes, trashed scopes, and deleted projects", () => {
+  it("refuses in-place restore for volumes Cloud can't place, trashed scopes, and unknown projects", () => {
     expect(
       guardRestoreEntryMessage("shop-prod_vol-v2", {
         kind: "live_environment",
@@ -192,7 +192,7 @@ describe("guardRestoreEntryMessage", () => {
         volumeName: "uploads",
         volumeExists: false,
       }),
-    ).toContain("uploads was deleted from shop/production");
+    ).toContain("whether uploads still belongs to a Volume in shop/production");
 
     expect(
       guardRestoreEntryMessage("blog-prod_vol-vb1", {
@@ -210,7 +210,7 @@ describe("guardRestoreEntryMessage", () => {
         kind: "deleted_project",
         namespace: "gone-prod",
       }),
-    ).toContain("project that no longer exists");
+    ).toContain("belongs to a project Cloud doesn't know");
   });
 });
 

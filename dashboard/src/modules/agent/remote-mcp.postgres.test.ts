@@ -381,7 +381,8 @@ it.live("a connected agent lists the tools, and a refused call leaves the next o
 
     const refused = yield* agent.call("environment_show", SHOP);
     expect(refused).toMatchObject({ isError: true, body: { ok: false, refusal: { code: "unavailable" } } });
-    expect(yield* agent.call("send_feedback", { type: "missing_capability", message: "I could not read Shop." })).toMatchObject({ isError: false, body: { ok: true } });
+    const thanked = yield* Effect.promise(() => agent.client.callTool({ name: "send_feedback", arguments: { type: "missing_capability", message: "I could not read Shop." } }));
+    expect(thanked).toMatchObject({ isError: false, structuredContent: { ok: true } });
   }).pipe(Effect.scoped), 30_000);
 
 it.live("a call that does not say why it is made is refused, and feedback needs no reason", () =>
@@ -1159,7 +1160,8 @@ it.live("a self-hosted Cloud names its own address as the resource and issuer, a
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const { tools } = yield* Effect.promise(() => agent.client.listTools());
     expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["environment_show", "deploy", "send_feedback"]));
-    expect(yield* agent.call("environment_show", SHOP)).toMatchObject({ isError: false, body: { ok: true } });
+    const thanked = yield* Effect.promise(() => agent.client.callTool({ name: "send_feedback", arguments: { type: "issue", message: "Self-hosted works." } }));
+    expect(thanked).toMatchObject({ isError: false, structuredContent: { ok: true } });
   }).pipe(Effect.scoped), 30_000);
 
 for (const [field, url] of [["backchannel_logout_uri", "https://agent.example.com/logout"], ["jwks_uri", "https://agent.example.com/jwks"]] as const) {

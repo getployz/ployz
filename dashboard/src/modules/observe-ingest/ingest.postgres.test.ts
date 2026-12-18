@@ -1,9 +1,10 @@
 import { createPrivateKey, sign } from "node:crypto";
 import { it } from "@effect/vitest";
-import { asc } from "drizzle-orm";
+import { asc, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { Inngest } from "inngest";
 import { expect, vi } from "vitest";
+import { environmentPlace } from "#/modules/environment-places/tables";
 import { organizationMachine } from "#/modules/machines/tables";
 import { observePushMessage } from "#/modules/observe-ingest/ingest.server";
 import { verifyManagementSignature } from "#/modules/observe-ingest/machine-signers.server";
@@ -11,6 +12,8 @@ import { observeIngestCursor } from "#/modules/observe-ingest/tables";
 import { organization } from "#/modules/organization/tables";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { handleAnalyticsSalts } from "#/routes/api/machines/-handlers";
+import { saltWindow, siteDay } from "#/modules/web-analytics/salts.server";
+import { analyticsSalt, analyticsSite } from "#/modules/web-analytics/tables";
 import { Database } from "#/server/database.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { machineId } from "#/test/ids";
@@ -18,6 +21,8 @@ import type { MachineId } from "@ployz/sdk";
 import { enrollStoreServer, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000f201";
+const PRODUCTION = "00000000-0000-4000-8000-00000000f203";
+const STAGING = "00000000-0000-4000-8000-00000000f204";
 const MACHINE = machineId("0");
 
 // The known-answer vector core signs with too (contract "Auth").
@@ -93,22 +98,58 @@ const setup = Effect.fn(function* (env: Readonly<Record<string, string>> = { ANA
     const { drizzle } = yield* Database;
     return (yield* drizzle.select().from(observeIngestCursor)).map(({ stream, seq }) => ({ stream, seq }));
   }).pipe(Effect.orDie));
-  return { services, sendRaw, sendSalts, rows, identity, enrollElsewhere };
+  const sites = () => Effect.gen(function* () {
+    const { drizzle } = yield* Database;
+    yield* drizzle.insert(environmentPlace).values([
+      { organizationId: ORGANIZATION, environmentId: PRODUCTION, namespace: "shop-prod", project: "shop", environment: "production" },
+      { organizationId: ORGANIZATION, environmentId: STAGING, namespace: "shop-staging", project: "shop", environment: "staging" },
+    ]);
+    yield* drizzle.insert(analyticsSite).values([
+      { organizationId: ORGANIZATION, environmentId: PRODUCTION, enabled: true, timezone: "Australia/Sydney" },
+      { organizationId: ORGANIZATION, environmentId: STAGING, enabled: false },
+    ]);
+    yield* drizzle.insert(analyticsSalt).values({
+      organizationId: ORGANIZATION, environmentId: PRODUCTION, day: siteDay("Australia/Sydney", Date.now()), salt: Buffer.alloc(32, 7),
+    });
+  }).pipe(Effect.provide(services), Effect.orDie);
+  const breakSalts = () => provide(Effect.gen(function* () {
+    const { drizzle } = yield* Database;
+    yield* drizzle.execute(sql`alter table analytics_site rename to site_gone`);
+  }).pipe(Effect.orDie));
+  return { services, sendRaw, sendSalts, rows, identity, enrollElsewhere, sites, breakSalts };
 });
 
-it.live("a signed salts request answers no site, since Cloud knows no Namespace's Environment", () => Effect.gen(function* () {
-  const { sendSalts } = yield* setup();
+it.live("a signed salts request answers the salts of the sites that are on, the same on each ask", () => Effect.gen(function* () {
+  const { sendSalts, sites } = yield* setup();
+  yield* sites();
   const answer = yield* sendSalts();
   expect(answer.status).toBe(200);
   expect(answer.headers.get("content-type")).toBe("application/json");
-  expect(yield* Effect.promise(() => answer.json())).toEqual({ sites: [] });
+  const days = [0, 1, 2].map((offset) => siteDay("Australia/Sydney", Date.now(), offset));
+  const body = yield* Effect.promise(() => answer.json());
+  expect(body).toEqual({
+    sites: [{
+      namespace: "shop-prod",
+      salts: days.map((day) => ({ day, ...saltWindow(day, "Australia/Sydney"), salt: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) })),
+    }],
+  });
+  const again = yield* sendSalts();
+  expect(yield* Effect.promise(() => again.json())).toEqual(body);
 }), 60_000);
 
 it.live("a salts request signed by another key answers 401 and issues nothing", () => Effect.gen(function* () {
-  const { sendSalts } = yield* setup();
+  const { sendSalts, sites } = yield* setup();
+  yield* sites();
   const answer = yield* sendSalts("{}", { seed: OTHER_SEED });
   expect(answer.status).toBe(401);
   expect(yield* Effect.promise(() => answer.text())).not.toContain("salt");
+}), 60_000);
+
+it.live("a salts request Cloud cannot issue answers 503, so the Machine keeps the salts it has", () => Effect.gen(function* () {
+  const { sendSalts, sites, breakSalts } = yield* setup();
+  yield* sites();
+  yield* breakSalts();
+  expect((yield* sendSalts()).status).toBe(503);
 }), 60_000);
 
 const nothing: ReadonlyArray<unknown> = [];

@@ -627,13 +627,18 @@ mod tests {
         let mut raw: serde_json::Value = serde_json::from_slice(FIXTURE).unwrap();
         let commands = raw["commands"].as_array_mut().unwrap();
         let total = commands.len();
+        // An unknown gate asks only on a write, so the gated entry is one.
+        let gate_at = (1..total)
+            .find(|&at| commands[at]["kind"] == "write")
+            .expect("the fixture has a write after its first entry");
+        let render_at = (1..total).find(|&at| at != gate_at).unwrap();
         commands[0]["kind"] = "future_kind".into();
-        commands[1]["gate"] = "future_gate".into();
-        commands[2]["render"] = "future_render".into();
+        commands[gate_at]["gate"] = "future_gate".into();
+        commands[render_at]["render"] = "future_render".into();
         let (hidden, gated, rendered) = (
             commands[0]["name"].as_str().unwrap().to_owned(),
-            commands[1]["name"].as_str().unwrap().to_owned(),
-            commands[2]["name"].as_str().unwrap().to_owned(),
+            commands[gate_at]["name"].as_str().unwrap().to_owned(),
+            commands[render_at]["name"].as_str().unwrap().to_owned(),
         );
         let manifest: wire::Manifest = serde_json::from_value(raw).unwrap();
         let published = Published::from_wire(manifest);

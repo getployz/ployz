@@ -206,8 +206,7 @@ or turn Private Access off, in **Private networking**.
 
 `ployz cluster private-access off` turns Private Access off once you say
 [yes](../account/organizations.md#destructive-actions-ask-first), and agents can ask for it too. Neither can turn it on, since that takes the auth key: use **Private networking** or
-`ployz private-access on`. `ployz cluster show`, which agents can run too, says whether Private
-Access is on and lists each server's router.
+`ployz private-access on`.
 
 `ployz private-access` shows which servers run a router, meaning one whose node joined your
 tailnet. A router Tailscale refused the key for isn't one, though its container keeps
