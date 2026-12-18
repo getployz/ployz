@@ -1,7 +1,7 @@
 use std::{fs, path::Path, time::Duration};
 
 use super::{
-    Embedded, PeerUpdates, REFRESH_MAX, REFRESH_MIN, RefreshBackoff, RefreshPass,
+    Embedded, PeerUpdates,
     directory::{Directory, FILE, Fact, Withdrawal},
     key, owner, visit,
 };
