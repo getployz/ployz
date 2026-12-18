@@ -3,7 +3,6 @@
 use ployz_core::error_chain;
 use std::{
     env, fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -15,9 +14,23 @@ use super::*;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn write_executable(path: &Path, body: &str) {
-    fs::write(path, body).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+/// Writes a script from a child process: a write descriptor held here while another test forks
+/// would make exec fail with ETXTBSY.
+pub(super) fn write_executable(path: &Path, body: impl AsRef<[u8]>) {
+    use std::io::Write;
+    let mut writer = std::process::Command::new("/bin/sh")
+        .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    writer
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(body.as_ref())
+        .unwrap();
+    assert!(writer.wait().unwrap().success());
 }
 
 fn daemon_archive() -> &'static str {
@@ -535,7 +548,7 @@ async fn the_hosts_probe_refuses_before_installing_and_the_flag_reaches_the_inst
     let release = release_fixture(fixture.path(), &fixture.path().join("installer.log"), 0);
     let debian = r#"{"Present": {"version": "26.1.5+dfsg1", "api": "1.45",
 "buildx": "0.13.1+ds1", "containerd_store": false, "live_restore": false, "error": null,
-"origin": {"Package": {"system": "Deb", "distro": ["docker.io", "docker-cli", "docker-buildx"]}},
+"origin": {"Package": {"system": "Deb", "distro": ["docker.io", "docker-cli", "docker-buildx"], "takes": []}},
 "running_containers": 0, "images": 0}}"#;
     let mut document: ployz_core::probe_document::ProbeDocument =
         serde_json::from_str(&probe_document(debian)).unwrap();

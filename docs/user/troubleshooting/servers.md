@@ -106,7 +106,7 @@ only**; see [Start without ZFS](../servers/add-a-server.md#start-without-zfs) fo
 
 ## The install stops while checking Docker
 
-The server already has a Docker that Ployz can't use. Setup checks before it downloads or
+The server already has a Docker that Ployz can't use. Setup checks before it installs or
 changes anything, and lists every problem it found:
 
 ```text

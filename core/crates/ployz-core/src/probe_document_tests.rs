@@ -175,7 +175,7 @@ fn a_document_reads_back_what_was_written() {
                 origin: Some(DockerOrigin::Package {
                     system: PackageSystem::Deb,
                     distro: vec!["docker.io".into(), "docker-buildx".into()],
-                    takes: vec!["podman".into()],
+                    takes: Some(vec!["podman".into()]),
                 }),
                 running_containers: Some(2),
                 images: Some(9),

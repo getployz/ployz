@@ -170,7 +170,7 @@ pub enum ProvisionError {
     /// ZFS was selected while installation was explicitly disabled.
     #[error("zfs storage preparation requires the installer; remove --no-install")]
     ZfsWithoutInstaller,
-    /// What stops Ployz on the Server, found before anything was downloaded to it or changed.
+    /// What stops Ployz on the Server, found before anything was installed on it or changed.
     /// `fix` is the command line again with `--replace-docker`, when that clears them all.
     #[error("{}", Self::blocked_text(.blockers))]
     Blocked {
@@ -1228,7 +1228,6 @@ async fn run_installer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn a_remote_install_carries_the_release_mirror_overrides() {
@@ -1265,8 +1264,7 @@ mod tests {
     async fn installer_drains_non_utf8_stderr_and_keeps_the_last_nonempty_reason() {
         let dir = tempfile::tempdir().unwrap();
         let daemon = dir.path().join("installer");
-        std::fs::write(&daemon, b"#!/bin/sh\nprintf '\\377\\n' >&2\nhead -c 131072 /dev/zero >&2\nprintf '\\nStorage refused by this host\\n\\n' >&2\nexit 7\n").unwrap();
-        std::fs::set_permissions(&daemon, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::setup_tests::write_executable(&daemon, b"#!/bin/sh\nprintf '\\377\\n' >&2\nhead -c 131072 /dev/zero >&2\nprintf '\\nStorage refused by this host\\n\\n' >&2\nexit 7\n");
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             run_installer(&daemon, "1.2.3", Preparation::SoftwareOnly),
@@ -1322,12 +1320,10 @@ mod tests {
     async fn a_failed_login_never_repeats_an_ssh_user_that_may_be_a_session_token() {
         let dir = tempfile::tempdir().unwrap();
         let ssh = dir.path().join("ssh");
-        std::fs::write(
+        super::setup_tests::write_executable(
             &ssh,
             "#!/bin/sh\necho 'SENTINEL-4601@203.0.113.7: Permission denied (publickey).' >&2\nexit 255\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let target = RemoteTarget::new(
             Some("SENTINEL-4601@203.0.113.7".to_owned()),
             Some(String::new()),

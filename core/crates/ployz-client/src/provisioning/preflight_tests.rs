@@ -49,7 +49,7 @@ fn debian_docker() -> DockerFacts {
                 "docker-cli".into(),
                 "docker-buildx".into(),
             ],
-            takes: Vec::new(),
+            takes: Some(Vec::new()),
         }),
         running_containers: Some(2),
         images: Some(7),

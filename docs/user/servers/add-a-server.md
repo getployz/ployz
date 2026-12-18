@@ -512,7 +512,7 @@ all. Give it a domain instead.
 - **Operating system updates stay with you.** Ployz doesn't install them.
 - **Already running Docker?** Ployz keeps it and its settings, if it's Docker 29.2 or newer
   with buildx 0.18 or newer and the containerd image store turned on. Otherwise setup checks
-  first, before it downloads or changes anything, and lists every problem at once; see
+  first, before it installs or changes anything, and lists every problem at once; see
   [The install stops while checking Docker](../troubleshooting/servers.md#the-install-stops-while-checking-docker).
   When Docker came from your distribution's or Docker's packages, `--replace-docker` fixes all
   of them in one run: it removes the old packages and installs Docker's own, or for a smaller

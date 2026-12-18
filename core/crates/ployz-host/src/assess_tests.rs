@@ -1155,7 +1155,7 @@ fn deb(packages: &[&str]) -> Option<DockerOrigin> {
             .iter()
             .map(|package| (*package).to_owned())
             .collect(),
-        takes: Vec::new(),
+        takes: Some(Vec::new()),
     })
 }
 
@@ -1283,13 +1283,27 @@ fn the_docker_fix_is_the_smallest_change_for_each_state() {
                 Some(DockerOrigin::Package {
                     system: PackageSystem::Deb,
                     distro: vec!["docker.io".into(), "runc".into()],
-                    takes: vec!["podman".into()],
+                    takes: Some(vec!["podman".into()]),
                 }),
             ),
             Some(vec![DockerStep::Replace {
                 remove: vec!["docker.io".into(), "runc".into()],
                 takes: vec!["podman".into()],
             }]),
+        ),
+        (
+            docker(
+                "26.1.5",
+                "1.45",
+                "0.13.1",
+                true,
+                Some(DockerOrigin::Package {
+                    system: PackageSystem::Deb,
+                    distro: vec!["docker.io".into()],
+                    takes: None,
+                }),
+            ),
+            None,
         ),
         (
             docker("25.0.3", "1.44", "v0.12.1", true, ce()),

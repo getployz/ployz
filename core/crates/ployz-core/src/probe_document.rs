@@ -160,9 +160,10 @@ pub enum DockerOrigin {
     Package {
         system: PackageSystem,
         distro: Vec<String>,
-        /// The other installed packages removing `distro` removes with it, as `system` resolves it.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        takes: Vec<String>,
+        /// The other installed packages removing `distro` removes with it, as `system` resolves it;
+        /// `None` when that couldn't be told.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        takes: Option<Vec<String>>,
     },
     Snap,
     /// No package owns it, such as a static binary or a build from source.

@@ -250,26 +250,34 @@ fn deb_installed(line: &str) -> Option<&str> {
 }
 
 /// The other installed packages removing `packages` removes with them, as `system`'s package
-/// manager resolves it without changing anything. A manager that can't be asked names none.
+/// manager resolves it without changing anything; `None` when it couldn't be told.
 #[must_use]
-pub fn removal_takes(system: PackageSystem, packages: &[String]) -> Vec<String> {
+pub fn removal_takes(system: PackageSystem, packages: &[String]) -> Option<Vec<String>> {
     if packages.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let removed = match system {
-        PackageSystem::Deb => Command::new("apt-get")
-            .args(["-s", "remove"])
-            .args(packages)
-            .env("LC_ALL", "C")
-            .output()
-            .map(|output| apt_removals(&String::from_utf8_lossy(&output.stdout)))
-            .unwrap_or_default(),
-        PackageSystem::Rpm => rpm_removals(packages),
+        PackageSystem::Deb => {
+            let output = Command::new("apt-get")
+                .args(["-s", "remove"])
+                .args(packages)
+                .env("LC_ALL", "C")
+                .output()
+                .ok()
+                .filter(|output| output.status.success())?;
+            apt_removals(&String::from_utf8_lossy(&output.stdout))
+        }
+        PackageSystem::Rpm => rpm_removals(packages)?,
     };
-    removed
-        .into_iter()
-        .filter(|package| !packages.contains(package))
-        .collect()
+    if !packages.iter().all(|package| removed.contains(package)) {
+        return None;
+    }
+    Some(
+        removed
+            .into_iter()
+            .filter(|package| !packages.contains(package))
+            .collect(),
+    )
 }
 
 /// The packages an `apt-get -s remove` would remove, from its `Remv name [version]` lines.
@@ -283,18 +291,19 @@ fn apt_removals(simulated: &str) -> Vec<String> {
 }
 
 /// `packages` and every installed package that needs one of them, following rpm's own test
-/// removal until nothing new needs what goes, as dnf would remove them together.
-fn rpm_removals(packages: &[String]) -> Vec<String> {
+/// removal until it passes, as dnf would remove them together; `None` when it doesn't settle.
+fn rpm_removals(packages: &[String]) -> Option<Vec<String>> {
     let mut going = packages.to_vec();
     for _ in 0..8 {
-        let Ok(test) = Command::new("rpm")
+        let test = Command::new("rpm")
             .args(["-e", "--test"])
             .args(&going)
             .env("LC_ALL", "C")
             .output()
-        else {
-            break;
-        };
+            .ok()?;
+        if test.status.success() {
+            return Some(going);
+        }
         let before = going.len();
         for name in rpm_needed_by(&String::from_utf8_lossy(&test.stderr)) {
             if !going.contains(&name) {
@@ -302,10 +311,10 @@ fn rpm_removals(packages: &[String]) -> Vec<String> {
             }
         }
         if going.len() == before {
-            break;
+            return None;
         }
     }
-    going
+    None
 }
 
 /// The names of the installed packages an `rpm -e --test` refused over, from lines such as

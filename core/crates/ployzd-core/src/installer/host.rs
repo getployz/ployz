@@ -436,25 +436,53 @@ fn remove_leftovers(replace: bool) -> Result<(), Error> {
         return Ok(());
     }
     let takes = ployz_host::removal_takes(system, &leftovers);
-    println!("{}", leftover_note(&leftovers, &takes, replace)?);
-    remove_packages(&[leftovers, takes].concat())
+    println!("{}", leftover_note(&leftovers, takes.as_deref(), replace)?);
+    remove_packages(&[leftovers, takes.unwrap_or_default()].concat())
 }
 
-fn leftover_note(leftovers: &[String], takes: &[String], replace: bool) -> Result<String, Error> {
-    let left = format!("{}, left from an earlier Docker", leftovers.join(", "));
-    if takes.is_empty() {
-        return Ok(format!("Removing {left}"));
+fn leftover_note(
+    leftovers: &[String],
+    takes: Option<&[String]>,
+    replace: bool,
+) -> Result<String, Error> {
+    let listed = leftovers.join(", ");
+    let Some(takes) = takes else {
+        return Err(refuse(
+            STAGE,
+            format!(
+                "Docker's packages can't install beside {listed}, and Ployz couldn't tell what else removing them would remove. Remove them yourself and run this again."
+            ),
+        ));
+    };
+    let from_docker = leftovers
+        .iter()
+        .any(|package| package.starts_with("docker") || package.starts_with("moby"));
+    let and_takes = if takes.is_empty() {
+        String::new()
+    } else {
+        format!(", and {}", which_need(takes))
+    };
+    match (from_docker, takes.is_empty(), replace) {
+        (true, true, _) => Ok(format!("Removing {listed}, left from an earlier Docker")),
+        (true, false, true) => Ok(format!(
+            "Removing {listed}, left from an earlier Docker{and_takes}"
+        )),
+        (false, _, true) => Ok(format!("Removing {listed}{and_takes}")),
+        (true, false, false) => Err(refuse(
+            STAGE,
+            format!(
+                "Docker's packages can't install beside {listed}, left from an earlier Docker. Removing them would also remove {}. Run this again with --replace-docker to remove them all.",
+                which_need(takes)
+            ),
+        )),
+        (false, _, false) => Err(refuse(
+            STAGE,
+            format!(
+                "Docker's packages can't install beside {listed}, which something other than Docker may be using. Run this again with --replace-docker to remove {}{and_takes}.",
+                if leftovers.len() == 1 { "it" } else { "them" }
+            ),
+        )),
     }
-    if replace {
-        return Ok(format!("Removing {left}, and {}", which_need(takes)));
-    }
-    Err(refuse(
-        STAGE,
-        format!(
-            "Docker's packages can't install beside {left}. Removing them would also remove {}. Run this again with --replace-docker to remove them all.",
-            which_need(takes)
-        ),
-    ))
 }
 
 fn which_need(takes: &[String]) -> String {
@@ -494,7 +522,6 @@ async fn install_docker_packages(paths: &InstallPaths) -> Result<(), Error> {
             [
                 "install",
                 "-y",
-                "--allowerasing",
                 "docker-ce",
                 "docker-ce-cli",
                 "containerd.io",
@@ -884,20 +911,42 @@ mod tests {
         };
         let leftovers = names(&["docker-cli", "runc"]);
         assert_eq!(
-            leftover_note(&leftovers, &[], false).unwrap(),
+            leftover_note(&leftovers, Some(&[]), false).unwrap(),
             "Removing docker-cli, runc, left from an earlier Docker"
         );
         assert_eq!(
-            leftover_note(&leftovers, &names(&["podman"]), true).unwrap(),
+            leftover_note(&leftovers, Some(&names(&["podman"])), true).unwrap(),
             "Removing docker-cli, runc, left from an earlier Docker, and podman, which needs them"
         );
-        let refused = leftover_note(&leftovers, &names(&["podman", "buildah"]), false);
-        assert!(
-            matches!(&refused, Err(Error::Refused { stage, message })
-                if stage == STAGE
-                    && message.contains("would also remove podman, buildah, which need them")
-                    && message.ends_with("--replace-docker to remove them all.")),
-            "{refused:?}"
+        let refusals = [
+            (
+                leftovers.clone(),
+                Some(names(&["podman", "buildah"])),
+                "would also remove podman, buildah, which need them",
+            ),
+            (
+                leftovers.clone(),
+                None,
+                "couldn't tell what else removing them would remove",
+            ),
+            (
+                names(&["containerd", "runc"]),
+                Some(Vec::new()),
+                "something other than Docker may be using",
+            ),
+        ];
+        for (leftovers, takes, says) in refusals {
+            let refused = leftover_note(&leftovers, takes.as_deref(), false);
+            assert!(
+                matches!(&refused, Err(Error::Refused { stage, message })
+                    if stage == STAGE && message.contains(says)),
+                "{refused:?}"
+            );
+        }
+        assert!(leftover_note(&leftovers, None, true).is_err());
+        assert_eq!(
+            leftover_note(&names(&["containerd"]), Some(&[]), true).unwrap(),
+            "Removing containerd"
         );
     }
 

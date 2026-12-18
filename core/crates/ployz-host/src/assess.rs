@@ -230,7 +230,7 @@ pub fn docker_fix(docker: &DockerFacts, blockers: &[Blocker]) -> Option<Vec<Dock
     {
         return Some(vec![DockerStep::Replace {
             remove: distro.clone(),
-            takes: takes.clone(),
+            takes: takes.clone()?,
         }]);
     }
     let mut steps = Vec::new();
