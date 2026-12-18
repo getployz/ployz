@@ -152,7 +152,8 @@ pub(super) fn no_room(bound: u64, name: &VolumeName, error: &PluginError) -> Rpc
         CopyRefusal::NoCapacity,
         None,
         format!(
-            "this Machine has no room for a {bound} byte copy of {name}{}",
+            "this Machine has no room for a {} copy of {name}{}",
+            ployz_core::Bytes(bound),
             error.trash_note()
         ),
     )
@@ -955,7 +956,8 @@ impl VolumeStorage {
                     scope,
                     CopyRefusal::NoCapacity,
                     format!(
-                        "this Machine has no room for a {writer} byte copy of {}{}",
+                        "this Machine has no room for a {} copy of {}{}",
+                        ployz_core::Bytes(writer),
                         scope.name,
                         error.trash_note()
                     ),

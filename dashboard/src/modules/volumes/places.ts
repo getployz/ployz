@@ -1,20 +1,10 @@
 import { lossMoment } from "#/utils/relative-time";
 import type { Placed, Places, VolumeListing } from "@ployz/sdk";
-
-export function size(bytes: number) {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000;
-    unit += 1;
-  }
-  return `${value.toFixed(1).replace(/\.0$/u, "")} ${units[unit]}`;
-}
+import { bytesText } from "#/lib/size";
 
 export function usedText({ usage }: Places) {
   if (usage === null) return null;
-  return usage.limit_bytes === null ? size(usage.used_bytes) : `${size(usage.used_bytes)} of ${size(usage.limit_bytes)}`;
+  return usage.limit_bytes === null ? bytesText(usage.used_bytes) : `${bytesText(usage.used_bytes)} of ${bytesText(usage.limit_bytes)}`;
 }
 
 export type PlaceLook = { readonly dot: "success" | "info" | "warning" | "destructive"; readonly busy: boolean };

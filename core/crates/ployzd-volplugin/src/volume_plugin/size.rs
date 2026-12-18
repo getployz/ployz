@@ -116,8 +116,8 @@ impl VolumeStorage {
                 floor_bytes: Some(floor),
             }
             .rpc_error(format!(
-                "Volume {name} references {referenced} bytes, so it shrinks to no less than {floor}, not {wanted}",
-                referenced = held.referenced_bytes(),
+                "Volume {name} references {referenced}, so it shrinks to no less than {floor}, not {wanted}",
+                referenced = ployz_core::Bytes(held.referenced_bytes()),
             ))),
             SizePlan::Shrink => {
                 self.shrink_bound(&held, wanted.get())

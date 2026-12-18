@@ -585,7 +585,7 @@ async fn sdk_storage_shortage_preserves_numbers_and_actions_without_mutating() {
         error.details.get("shortfall_bytes").unwrap(),
         2 * ployz_core::STORAGE_GIB
     );
-    assert!(error.message.contains("2.00 GiB"), "{error}");
+    assert!(error.message.contains("2.1 GB"), "{error}");
     assert!(
         error
             .details
