@@ -2069,3 +2069,43 @@ fn the_sdk_does_not_reach_up_into_the_cli() {
         found.join("\n")
     );
 }
+
+// Catches a directory linked before the Store went stopping every direct command there.
+#[test]
+fn a_linked_directory_still_reaches_the_cluster() {
+    let home = tempfile::tempdir().unwrap();
+    let links = std::collections::BTreeMap::from([(
+        home.path().to_str().unwrap().to_owned(),
+        serde_json::json!({"project": "shop", "environment": "production"}),
+    )]);
+    std::fs::write(
+        home.path().join("links.json"),
+        serde_json::to_vec(&links).unwrap(),
+    )
+    .unwrap();
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_ployz"))
+        .args([
+            "--why=test",
+            "--json",
+            "--connect",
+            "tcp://127.0.0.1:9",
+            "ps",
+        ])
+        .arg("--ployz-config")
+        .arg(home.path().join("config.yaml"))
+        .current_dir(home.path())
+        .env("HOME", home.path())
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("PLOYZ_PROJECT")
+        .env_remove("PLOYZ_ENV")
+        .env_remove("PLOYZ_KEY")
+        .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        json.pointer("/error/code"),
+        Some(&serde_json::json!("unavailable")),
+        "{json}"
+    );
+}

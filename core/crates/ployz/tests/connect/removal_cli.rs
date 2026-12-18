@@ -142,6 +142,23 @@ fn at_one() -> DiscoveryService {
     })
 }
 
+// Catches a removal reporting success on the last Server while Cloud still manages it.
+#[tokio::test]
+async fn the_last_server_cloud_manages_is_refused_before_any_confirmation() {
+    let service = at_one();
+    *service.management_clients.lock().unwrap() =
+        vec![ployz_core::ManagementClientLabel::parse("cloud").unwrap()];
+    let output = remove_server(&service, Dial::Connect, "one", &[], &[]).await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        error.pointer("/error/code"),
+        Some(&json!("unsupported")),
+        "{error}"
+    );
+    assert!(service.reset_machines.lock().unwrap().is_empty());
+}
+
 #[derive(Clone, Copy)]
 enum Dial {
     Connect,

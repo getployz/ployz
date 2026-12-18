@@ -21,9 +21,7 @@ pub(super) fn feature(what: &str) -> Error {
 pub(super) fn through_cloud(what: &str) -> Error {
     unavailable(
         what,
-        format!(
-            "{what} isn't available. Ployz Cloud ran it, and Cloud no longer does."
-        ),
+        format!("{what} isn't available. Ployz Cloud ran it, and Cloud no longer does."),
     )
 }
 

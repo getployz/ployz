@@ -10,7 +10,7 @@ use super::forget::already_forgotten;
 use super::{ConnectionOptions, target};
 use crate::cli::Rerun;
 use crate::cloud::login::CredentialStore;
-use crate::cluster::{DeadConfirmed, Reply, refuse_last_managed};
+use crate::cluster::{CloudHold, DeadConfirmed, Reply, refuse_last_managed};
 use crate::connect::Client;
 use crate::drain::{movable_services_on, replicated_services_on};
 use crate::handlers::{
@@ -190,7 +190,11 @@ fn leave(
             .await?;
             refuse_without_device(&client, &machines, &selected, current, removal, matches)?;
         }
-        refuse_last_managed(&client, &machines, selected.id).await?;
+        if refuse_last_managed(&client, &machines, selected.id).await? == CloudHold::Last {
+            return Err(super::super::unavailable::through_cloud(
+                "Removing the last Server Ployz Cloud manages",
+            ));
+        }
         let reply = client.reply(observation).await?;
         if let (Reply::Gone(unchecked), true) = (&reply, switched) {
             return Err(unchecked.clone().into());

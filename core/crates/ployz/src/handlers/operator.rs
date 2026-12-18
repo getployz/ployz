@@ -191,9 +191,10 @@ pub(super) fn container_column_asked(error: clap::Error, args: &[OsString]) -> c
 }
 
 /// Refuse a command that names a Project or Environment: only the Config Store said
-/// which Namespace each runs in. Without one, the whole Cluster is in view.
+/// which Namespace each runs in. Without one, the whole Cluster is in view. A directory
+/// link names none: one made before the Store went must not stop every command there.
 pub(super) fn refuse_scope(root: &ArgMatches) -> Result<(), Error> {
-    let at = super::link::scope(leaf_matches(root))?.at();
+    let at = crate::scope::Scope::flags(leaf_matches(root))?.at();
     match at.project.is_some() || at.environment.is_some() {
         true => Err(super::unavailable::place()),
         false => Ok(()),
