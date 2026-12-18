@@ -5,6 +5,7 @@
 export type {
   ApprovedChange,
   AutoDeployRule,
+  BucketRecord,
   BuildPolicy,
   CommitApproval,
   ConfirmationDraft,
@@ -15,12 +16,16 @@ export type {
   CopyDraft,
   CopyTerms,
   GithubSource,
+  HolderRef,
   JoinApproval,
+  LoginApproval,
+  LoginTerms,
   Passkey,
   KeyMember,
   PasskeyDeviceDraft,
+  PasskeyRemovalDraft,
+  KeyRef,
   PasskeyJoinDraft,
-  PasskeyRecover,
   PayloadDigest,
   PreviewSummary,
   PrivateAccessApproval,
@@ -28,6 +33,7 @@ export type {
   ProposalApproval,
   ProposalRef,
   ProposalStep,
+  Recover,
   RecoveryDeclaration,
   RemovalApproval,
   RemovalTerms,
@@ -43,6 +49,8 @@ export type {
   RuleSummary,
   RuleTerms,
   ServiceBirth,
+  SessionGrant,
+  SessionTerms,
   Signed,
   SignerKey,
   SkippedHolder,
@@ -52,6 +60,8 @@ export type {
   StepKind,
   TrashAction,
   TrashApproval,
+  TrashIntoApproval,
+  TrashIntoTerms,
   TrashTerms,
   MirrorStopDraft,
   MirrorStopStep,
@@ -61,6 +71,7 @@ export type {
 } from "./generated/payloads";
 
 import type {
+  BucketRecord,
   ClientSealedValue,
   CommitApproval,
   ConfirmationDraft,
@@ -69,18 +80,21 @@ import type {
   CopyTerms,
   HeldContainer,
   JoinApproval,
+  LoginTerms,
   MachineDetails,
   Parent,
   Passkey,
   KeyMember,
   PasskeyDeviceDraft,
+  PasskeyRemovalDraft,
+  KeyRef,
   PasskeyJoinDraft,
   PasskeyPublicKey,
-  PasskeyRecover,
   PlatformPurpose,
   PlanView,
   PreviewRuleView,
   PrivateAccessTerms,
+  Recover,
   RecoveryDeclaration,
   RequestedServiceSpec,
   RegistryAuth,
@@ -95,8 +109,11 @@ import type {
   RuleView,
   SealedIdentity,
   SealedLogin,
+  SessionTerms,
   Signed,
   SourceNeed,
+  Timestamp,
+  TrashIntoTerms,
   TrashTerms,
   MirrorStopDraft,
   MirrorStopTerms,
@@ -138,11 +155,20 @@ export function privateAccessApprovalBody(terms: PrivateAccessTerms): string;
  */
 export function trashApprovalBody(terms: TrashTerms): string;
 
-/** `declaration` in the canonical form a passkey answers and a Server checks. Throws an Error for a malformed one. */
+/**
+ * The approval a passkey answers for `terms`, in canonical form: one Server's Trash entry made the data of the new
+ * Volume `into`, born as `birth`, by the ployz-core code the Servers run. Throws an Error for malformed terms.
+ */
+export function trashIntoApprovalBody(terms: TrashIntoTerms): string;
+
+/** `declaration` in the canonical form its holder signs and a Server checks. Throws an Error for a malformed one. */
 export function recoveryDeclarationBody(declaration: RecoveryDeclaration): string;
 
-/** `recover` in the canonical form a passkey answers and a Server checks. Throws an Error for a malformed one. */
-export function passkeyRecoverBody(recover: PasskeyRecover): string;
+/** `recover` in the canonical form a trusted key signs and a Server checks. Throws an Error for a malformed one. */
+export function recoverBody(recover: Recover): string;
+
+/** A bucket `record` in the canonical form a passkey answers and a Server checks. Throws an Error for a malformed one. */
+export function bucketRecordBody(record: BucketRecord): string;
 
 /**
  * The approval of one Server's removal a passkey answers for `terms`, in canonical form, by the ployz-core code the
@@ -151,37 +177,53 @@ export function passkeyRecoverBody(recover: PasskeyRecover): string;
 export function removalApprovalBody(terms: Omit<RemovalTerms, "operation"> & { operation: string }): string;
 
 /**
- * The removal of the Mirror `terms.slot` of `terms.volume` on `terms.mirror_machine`, as the one step of a bundle a passkey
+ * A sign-in to `terms.hostname` behind a Ployz login, which a passkey or this browser's session answers, in canonical
+ * form, by the ployz-core code the Servers run. Usable for two minutes from `terms.issued_at`. Throws an Error for
+ * malformed terms.
+ */
+export function loginApprovalBody(terms: LoginTerms): string;
+
+/**
+ * The grant a passkey answers to let this browser's key `terms.key` act for fifteen minutes from `terms.issued_at`, in
+ * canonical form, by the ployz-core code the Servers run. Throws an Error for malformed terms.
+ */
+export function sessionGrantBody(terms: SessionTerms): string;
+
+/** The End of the session `grant` started, in canonical form, for the session's own key. Throws an Error for a malformed grant. */
+export function endSessionBody(grant: Signed): string;
+
+/**
+ * The removal of the Mirror `terms.slot` of `terms.volume` on `terms.mirror_machine`, as the one step of a bundle `signer`
  * answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since the epoch): the bundle to
  * answer and the step body both Servers are handed with it. Throws an Error for malformed terms.
  */
-export function mirrorStopStep(terms: MirrorStopTerms): MirrorStopDraft;
+export function mirrorStopStep(terms: MirrorStopTerms, signer?: "passkey" | "session"): MirrorStopDraft;
 
 /**
  * A start of `terms.service` on `terms.target` past `terms.skipped`, a Server that holds its Baton and can't answer, as the
- * one step of a bundle a passkey answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
+ * one step of a bundle `signer` answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
  * the epoch): the bundle to answer and the step body the target is handed with it. Each of `terms.volumes` starts at its
  * point; one with `mirror` lands from that Mirror on the target first. Writes after each point may be lost. Throws an Error
  * for malformed terms.
  */
-export function confirmationStep(terms: ConfirmationTerms): ConfirmationDraft;
+export function confirmationStep(terms: ConfirmationTerms, signer?: "passkey" | "session"): ConfirmationDraft;
 
 /**
  * A Retire of `terms.machine`, a Server a confirmation went past, for `terms.birth` at Baton `terms.number`, as the one
- * step of a bundle a passkey answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
+ * step of a bundle `signer` answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
  * the epoch): the bundle to answer and the step body the Server is handed with it. What runs there on the Service's
  * volumes stops for good. Throws an Error for malformed terms.
  */
-export function retireStep(terms: RetireTerms): RetireDraft;
+export function retireStep(terms: RetireTerms, signer?: "passkey" | "session"): RetireDraft;
 
 /**
  * A restore of the point `terms.point` of `terms.source` into the new Volume `terms.into` on `terms.machine`, as the one
- * step of a bundle a passkey answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
+ * step of a bundle `signer` answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
  * the epoch): the bundle to answer and the step body the Server is handed with it. `terms.birth.nonce` is 16 random
  * bytes from this browser. Send it with `volumeSwitch(machine, { command: "seed_copy", payload })`, then write
  * `record_restore` with the signed step once the Server answers. Throws an Error for malformed terms.
  */
-export function copyStep(terms: CopyTerms): CopyDraft;
+export function copyStep(terms: CopyTerms, signer?: "passkey" | "session"): CopyDraft;
 
 /**
  * The waiting `join` as the one step of a bundle a passkey answers under `operation`, open from `issuedAt` to `expiresAt`
@@ -204,6 +246,32 @@ export function passkeyDeviceStep(asked: {
   issued_at: number;
   expires_at: number;
 }): PasskeyDeviceDraft;
+
+/**
+ * Trusting another person's passkey on each of `asked.members`, as `passkeyDeviceStep` trusts a Device: the step each
+ * Server is handed, the bundle an owner or admin's passkey answers, and the passkey's full code. Throws an Error for
+ * malformed input.
+ */
+export function passkeyPasskeyStep(asked: {
+  cluster: string;
+  passkey: Passkey;
+  members: readonly KeyMember[];
+  operation: string;
+  issued_at: number;
+  expires_at: number;
+}): PasskeyDeviceDraft;
+
+/**
+ * Removing each of `asked.keys` from every Server for good, as the steps of one bundle the person's passkey answers.
+ * Throws an Error for malformed input.
+ */
+export function passkeyRemovalSteps(asked: {
+  cluster: string;
+  keys: readonly KeyRef[];
+  operation: string;
+  issued_at: number;
+  expires_at: number;
+}): PasskeyRemovalDraft;
 
 /**
  * One version of each of `asked.services` a person's passkey signs in one prompt: the bundle to answer, each step body
@@ -237,6 +305,8 @@ export function versionSteps(asked: {
    * `source` drafts, else the live rule `source.rule` keeps. Throws an Error when no live rule builds one.
    */
   selected?: readonly { commit: string; builder_service: string; run_services: readonly string[] }[];
+  /** Who answers the bundle: the passkey, the default, or a session it granted. */
+  signer?: "passkey" | "session";
 }): VersionsDraft | null;
 
 /** A Git Service's source as the Store relays it, and the latest commit of its branch as Cloud last saw it. */
@@ -289,7 +359,7 @@ export type PushImages = { registry: RegistrySource };
  * mounts of the Namespace's Containers as the Servers that answered list them, and each Server that didn't answer, by name.
  */
 export type Against = {
-  parents?: Readonly<Record<string, Parent>>;
+  parents?: Readonly<Record<string, Parent & { admitted_at?: Timestamp | null }>>;
   trusted: Pick<MachineDetails, "devices" | "passkeys" | "grants">;
   containers: readonly HeldContainer[];
   unanswered?: readonly string[];

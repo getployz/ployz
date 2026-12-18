@@ -73,29 +73,3 @@ export function machineUpdateForPolicyChange(
   }
   return update;
 }
-
-/** Whether Runtime observation already shows every value of `change`. */
-export function policyChangeObserved(
-  observed: {
-    acceptsBuilds: boolean;
-    acceptsServices: boolean;
-    acceptsIngress: boolean;
-    buildConcurrency: number | null;
-    region: string | null;
-    pool?: string | null;
-  },
-  change: ServerPolicyChange,
-): boolean {
-  return (
-    (change.acceptsBuilds === undefined ||
-      change.acceptsBuilds === observed.acceptsBuilds) &&
-    (change.acceptsServices === undefined ||
-      change.acceptsServices === observed.acceptsServices) &&
-    (change.acceptsIngress === undefined ||
-      change.acceptsIngress === observed.acceptsIngress) &&
-    (change.buildConcurrency === undefined ||
-      change.buildConcurrency === (observed.buildConcurrency ?? "automatic")) &&
-    (change.region === undefined || change.region === observed.region) &&
-    (change.pool === undefined || change.pool === (observed.pool ?? null))
-  );
-}

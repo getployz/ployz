@@ -1,13 +1,11 @@
 use ployz::connect::Call;
+use ployz::deploy::DeployClientExt as _;
 use std::{
     process::{self, Command},
     time::Duration,
 };
 
-#[path = "support/big_stack.rs"]
-mod big_stack;
-#[path = "support/containers.rs"]
-mod containers;
+use crate::support::{big_stack, containers};
 
 use ployz::deploy::plan_deploy;
 use ployz_core::{

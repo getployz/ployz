@@ -41,7 +41,9 @@ use ployz_core::{
     RotationEdge, RouteAnswer, RouteQuestion, RouteToken, Routed, RoutedAddresses, RoutingRequest,
     RowOp, RpcError, RpcRequestBody, RpcResponse, RunTarget, RuntimeChange, RuntimeRows, ServiceId,
     ServiceName, SetPrivateAccessRequest, SlotId, SlotRole, StorageBacking, StorageCapacity,
-    VolumeCopy, VolumeCopyView, VolumeInventory, WireGuardPublicKey, WriterEpoch, labels,
+    VolumeCopy, VolumeCopyView, VolumeInventory, WireGuardPublicKey, WriterEpoch,
+    baton::{MirrorAsk, VolumeMirrors},
+    labels,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1141,6 +1143,63 @@ impl Fleet {
                 })
             }
             RpcRequestBody::RuntimeChanges(_) => Ok(Reply::RuntimeChanges(target)),
+            RpcRequestBody::MirrorVolume(request) => match request.ask {
+                MirrorAsk::Stop { .. } => {
+                    self.by_id_mut(target)?
+                        .copies
+                        .retain(|copy| copy.name != request.name);
+                    unary(VolumeMirrors::Stopped.into())
+                }
+                MirrorAsk::Forget { .. } => unary(
+                    VolumeMirrors::Mirrors {
+                        mirrors: Vec::new(),
+                        usage: None,
+                        left: Vec::new(),
+                    }
+                    .into(),
+                ),
+                MirrorAsk::Start { .. } => {
+                    let namespace = self
+                        .machines
+                        .iter()
+                        .flat_map(|machine| &machine.copies)
+                        .find(|copy| copy.name == request.name)
+                        .map(|copy| copy.namespace.clone())
+                        .ok_or_else(|| unimplemented("mirror_volume"))?;
+                    let copies = &mut self.by_id_mut(target)?.copies;
+                    if !copies.iter().any(|copy| copy.name == request.name) {
+                        copies.push(CopyState {
+                            namespace,
+                            name: request.name,
+                            role: CopyRole::Slot,
+                        });
+                    }
+                    unary(
+                        VolumeMirrors::Started {
+                            slot: SlotId::new(1),
+                        }
+                        .into(),
+                    )
+                }
+                MirrorAsk::Pull { to, slot } => unary(
+                    VolumeMirrors::Mirrors {
+                        mirrors: vec![ployz_core::baton::VolumeMirror {
+                            to,
+                            slot,
+                            newest: None,
+                            copying: None,
+                            pulling: None,
+                            failure: None,
+                            silent: None,
+                            size_bytes: None,
+                        }],
+                        usage: None,
+                        left: Vec::new(),
+                    }
+                    .into(),
+                ),
+                MirrorAsk::List => Err(unimplemented("mirror_volume")),
+            },
             other => Err(unimplemented(other.command())),
         }
     }

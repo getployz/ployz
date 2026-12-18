@@ -72,4 +72,5 @@ pub(in crate::handlers) fn set(
         (None, _) => "Servers upgrade only when you start one.".to_owned(),
     };
     out.done(&shown, message.unwrap_or(sentence))
+        .map_err(Into::into)
 }

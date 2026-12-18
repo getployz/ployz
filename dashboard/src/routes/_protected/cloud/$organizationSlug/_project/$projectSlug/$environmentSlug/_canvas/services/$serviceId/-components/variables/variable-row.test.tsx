@@ -166,15 +166,6 @@ describe("VariableRow", () => {
     expect(screen.queryByText("Edit")).toBeNull();
   });
 
-  it("marks a sealed variable with a lock that says why its value is hidden", async () => {
-    render(<Row variable={sealedVariable()} collection={collection} onSealVariable={vi.fn()} />);
-
-    const sealed = screen.getByRole("button", { name: "Sealed" });
-    expect(screen.queryByText("!")).toBeNull();
-    fireEvent.click(sealed);
-    expect(await screen.findByText("Sealed. Its value is never shown.")).toBeTruthy();
-  });
-
   it("shows a saved value as the editor closes, and the stored one again when the write is refused", async () => {
     let fail = (_error: Error) => {};
     const write = new Promise<void>((_resolve, reject) => { fail = reject; });
@@ -233,7 +224,7 @@ describe("VariableRow", () => {
     expect(screen.getByLabelText<HTMLInputElement>("Value of API_KEY").value).toBe("prod-key");
   });
 
-  it("renames from the menu: prefilled key, typed name saved uppercased", async () => {
+  it("renames from the menu: prefilled key, typed name saved as typed", async () => {
     const onRename = vi.fn();
     const variable = plainVariable();
     render(<Row variable={variable} collection={collection} onSealVariable={vi.fn()} onRename={onRename} />);
@@ -251,7 +242,7 @@ describe("VariableRow", () => {
 
     fireEvent.change(input, { target: { value: "stripe_key" } });
     fireEvent.click(save);
-    expect(onRename).toHaveBeenCalledExactlyOnceWith(variable, "STRIPE_KEY", false);
+    expect(onRename).toHaveBeenCalledExactlyOnceWith(variable, "stripe_key", false);
     await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
   });
 

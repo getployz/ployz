@@ -2,8 +2,9 @@ import { Chacha20Poly1305 } from "@hpke/chacha20poly1305";
 import { CipherSuite } from "@hpke/core";
 import { DhkemX25519HkdfSha256, HkdfSha256, X25519 } from "@hpke/dhkem-x25519";
 import type { CredentialId, MachineId, SealingPublicKey, WireGuardPublicKey } from "@ployz/sdk";
-import { passkeyRecoverBody, recoveryDeclarationBody } from "@ployz/sdk/authority";
+import { recoverBody as recoverStatementBody, recoveryDeclarationBody } from "@ployz/sdk/authority";
 import { fromBase64, toBase64 } from "#/lib/bytes";
+import { CopyUnopenable } from "./seal-error";
 
 const encoder = new TextEncoder();
 const COPY_INFO = encoder.encode("ployz-passkey-copy/v1");
@@ -13,8 +14,6 @@ const STATEMENT_SECONDS = 300;
 
 const suite = new CipherSuite({ kem: new DhkemX25519HkdfSha256(), kdf: new HkdfSha256(), aead: new Chacha20Poly1305() });
 const x25519 = new X25519(new HkdfSha256());
-
-export class CopyUnopenable extends Error {}
 
 export async function recoverySalt(organizationId: string, sealingKey: string) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(`ployz-sealing-recovery/v1\n${organizationId}\n${sealingKey}`)));
@@ -30,11 +29,11 @@ const statementWindow = (now: number) => {
   return { issued_at, expires_at: issued_at + STATEMENT_SECONDS };
 };
 
-export const declarationBody = (passkey: CredentialId, recipient: string, sealingKey: SealingPublicKey, now = Date.now()) =>
-  recoveryDeclarationBody({ passkey, recipient, sealing_key: sealingKey, ...statementWindow(now) });
+export const declarationBody = (credentialId: CredentialId, recipient: string, sealingKey: SealingPublicKey, now = Date.now()) =>
+  recoveryDeclarationBody({ holder: { kind: "passkey", credential_id: credentialId }, recipient, sealing_key: sealingKey, ...statementWindow(now) });
 
 export const recoverBody = (machine: MachineId, wireguardKey: WireGuardPublicKey, sealingKey: SealingPublicKey, now = Date.now()) =>
-  passkeyRecoverBody({ machine, wireguard_key: wireguardKey, sealing_key: sealingKey, ...statementWindow(now) });
+  recoverStatementBody({ machine, wireguard_key: wireguardKey, sealing_key: sealingKey, ...statementWindow(now) });
 
 export async function publicKeyOf(privateKey: Uint8Array<ArrayBuffer>) {
   const key = await x25519.derivePublicKey(await x25519.deserializePrivateKey(privateKey));

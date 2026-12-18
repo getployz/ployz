@@ -152,9 +152,11 @@ pub(in crate::handlers) fn upgrade(
             let cancellation = crate::cancellation::on_ctrl_c();
             let (result, outcome) = run_all(client, &machines, release, rerun, &cancellation).await;
             let outcome = outcome.map_err(|error| {
-                crate::enrollment::output::ingress_hints(error, |args| {
-                    Rerun::then(&recovery_matches, args)
-                })
+                crate::enrollment::output::ingress_hints(
+                    error,
+                    |args| Hint::from(Rerun::then(&recovery_matches, args)),
+                    |args| Rerun::then(&recovery_matches, args).line(),
+                )
             });
             match result {
                 Some(result) => out.committed(result, outcome),
@@ -205,30 +207,128 @@ fn behind(
         }
         started => started?,
     };
+    let channel = &rollout.channel;
+    match rollout.servers.as_slice() {
+        [] => {
+            return out
+                .reply(&json!(rollout), || {
+                    crate::ui::stream(format_args!("No Server online is behind {channel}."));
+                })
+                .map_err(Into::into);
+        }
+        [_] => {}
+        many => crate::ui::stream(format_args!(
+            "Upgrading {} Servers to the newest {channel} release, one at a time: {}.",
+            many.len(),
+            many.iter()
+                .map(|server| server.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+    let mut attempts = Vec::new();
+    let mut skipped = Vec::new();
+    for (index, server) in rollout.servers.iter().enumerate() {
+        let name = server.name.as_str();
+        let rest = || rollout.servers.get(index + 1..).unwrap_or_default();
+        crate::ui::stream(format_args!("Upgrading Server {name}."));
+        let followed = runtime.block_on(cloud::account::follow_run::<Settled<CloudUpgrade>>(
+            &credential,
+            &format!("server-upgrades/{}", server.attempt),
+            &format!("Upgrading Server {name}"),
+            None,
+        ));
+        let settled = match followed {
+            Ok(settled) => settled.expect("a run followed without a deadline settles or fails"),
+            Err(error) => {
+                return rollout_cut_short(attempts, rest(), &skipped, name, error.into(), out);
+            }
+        };
+        let upgrade = match settled {
+            Settled::Ended { code, message } if EndedCode::from_wire(&code) == EndedCode::Busy => {
+                crate::ui::warn(format!("Skipped Server {name}: {message}"));
+                skipped.push((server.id, message));
+                continue;
+            }
+            settled @ (Settled::Finished(_) | Settled::Ended { .. } | Settled::Unrecognized) => {
+                match settled.finished() {
+                    Ok(upgrade) => upgrade,
+                    Err(error) => {
+                        return rollout_cut_short(attempts, rest(), &skipped, name, error, out);
+                    }
+                }
+            }
+        };
+        let stopped = stopped(name, &upgrade);
+        attempts.push(CloudAttempted {
+            server: server.id,
+            id: server.attempt.clone(),
+            upgrade,
+        });
+        if let Some(stopped) = stopped {
+            return rollout_cut_short(attempts, rest(), &skipped, name, stopped, out);
+        }
+    }
+    let result = Report {
+        attempts,
+        unattempted: Vec::new(),
+        skipped: Some(reported(&skipped)),
+        ingress: None,
+    }
+    .value();
+    if skipped.is_empty() {
+        return out.json_only(&result).map_err(Into::into);
+    }
     let names = rollout
         .servers
         .iter()
+        .filter(|server| skipped.iter().any(|(id, _)| *id == server.id))
         .map(|server| server.name.as_str())
         .collect::<Vec<_>>();
-    out.reply(&json!(rollout), || {
-        let channel = &rollout.channel;
-        match names.as_slice() {
-            [] => crate::ui::stream(format_args!("No Server online is behind {channel}.")),
-            [one] => crate::ui::stream(format_args!(
-                "Upgrading Server {one} to the newest {channel} release."
-            )),
-            many => crate::ui::stream(format_args!(
-                "Upgrading {} Servers to the newest {channel} release, one at a time: {}.",
-                many.len(),
-                many.join(", ")
-            )),
-        }
-        if !names.is_empty() {
-            crate::ui::note(
-                "It keeps going after this returns; ployz server ls shows each Server's release.",
-            );
-        }
-    })
+    let message = match names.as_slice() {
+        [one] => format!("Skipped Server {one}; it took no Upgrade."),
+        many => format!("Skipped Servers {}; they took no Upgrade.", many.join(", ")),
+    };
+    out.committed(
+        result,
+        Err(Error::coded(RpcErrorCode::Unavailable, message).hint(Rerun::again(root))),
+    )
+}
+
+fn rollout_cut_short(
+    attempts: Vec<CloudAttempted>,
+    rest: &[cloud::account::BehindServer],
+    skipped: &[(MachineId, String)],
+    after: &str,
+    error: Error,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
+    if attempts.is_empty() && skipped.is_empty() {
+        return Err(error);
+    }
+    if let Some(warning) =
+        unattempted_warning(rest.iter().map(|server| server.name.to_string()), after)
+    {
+        crate::ui::warn(warning);
+    }
+    let result = Report {
+        attempts,
+        unattempted: rest.iter().map(|server| server.id).collect(),
+        skipped: Some(reported(skipped)),
+        ingress: None,
+    }
+    .value();
+    out.committed(result, Err(error))
+}
+
+fn reported(skipped: &[(MachineId, String)]) -> Vec<SkippedServer<'_>> {
+    skipped
+        .iter()
+        .map(|(server, reason)| SkippedServer {
+            server: *server,
+            reason,
+        })
+        .collect()
 }
 
 #[derive(Deserialize, Serialize)]
@@ -457,7 +557,7 @@ fn through_cloud(
         .map(|(machine, _, _)| machine.name.as_str())
         .collect::<Vec<_>>();
     let message = match names.as_slice() {
-        [] => return out.json_only(&result),
+        [] => return out.json_only(&result).map_err(Into::into),
         [one] => format!("Skipped Server {one}; it took no Upgrade."),
         many => format!("Skipped Servers {}; they took no Upgrade.", many.join(", ")),
     };

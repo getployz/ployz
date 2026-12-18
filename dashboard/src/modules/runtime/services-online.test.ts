@@ -4,7 +4,7 @@ import { servicesOnline } from "./services-online";
 
 const environment = { namespace: "shop", services: [{ slug: "api" }, { slug: "pg" }] };
 const record = (slug: string, ...machineIds: string[]): RuntimeServiceRecord => ({
-  id: slug, identity: `shop/${slug}`, serviceId: slug, hookContainers: [], observedAt: "2026-10-18T16:08:00Z",
+  id: slug, identity: `shop/${slug}`, serviceId: slug, hookContainers: [],
   containers: machineIds.map((machineId) => ({ id: `${slug}-${machineId}`, displayName: slug, machineId, namespace: "shop", kind: "service",
     runtime: { state: "running", health: "healthy" } })),
 });

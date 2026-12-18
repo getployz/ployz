@@ -224,3 +224,12 @@ it.live("answers 422 to setup reports with unknown outcomes, steps or numbers", 
       expect(response.status, JSON.stringify(body)).toBe(422);
     }
   })));
+
+it.live("takes a run's start while its token is pending, and refuses it once the Server joined", () =>
+  inCloud(Effect.gen(function* () {
+    yield* issueToken();
+    expect((yield* handleMachineSetupReport(post("/report", { outcome: "started" }))).status).toBe(204);
+    const { drizzle } = yield* Database;
+    yield* drizzle.update(machineEnrollmentToken).set({ joinedMachineId: claimant, claimedMachineId: claimant, claimedPublicKey: identity.publicKey, claimedAt: new Date() });
+    expect((yield* handleMachineSetupReport(post("/report", { outcome: "started" }))).status).toBe(404);
+  })));

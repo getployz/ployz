@@ -1,5 +1,4 @@
-#[path = "support/big_stack.rs"]
-mod big_stack;
+use crate::support::big_stack;
 
 use ployz::connect::Call;
 use std::{

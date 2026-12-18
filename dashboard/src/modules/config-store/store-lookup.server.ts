@@ -91,7 +91,7 @@ export const serviceVolumes = Effect.fn("ConfigStore.serviceVolumes")(function* 
   const [{ services }, { volumes }] = yield* Effect.all([
     readStore(organizationId, { query: "namespace", environment }),
     readStore(organizationId, { query: "volumes", environment }),
-  ]);
+  ], { concurrency: "unbounded" });
   const named = new Set(Object.entries(services).flatMap(([name, running]) => running === runtime ? [name] : []));
   return volumes.filter((volume) => volume.mounts.some((mount) => named.has(mount.service))).map((volume) => dockerVolumeName(namespace, volume.id));
 });

@@ -90,7 +90,9 @@ fn evidence(facts: &ServiceFacts<'_>, whole: bool) -> ServiceStatus {
         .filter(|container| matches!(container, Container::Serving | Container::Running))
         .count();
     if running == 0 {
-        return if containers.contains(&Container::Down) {
+        return if !whole {
+            ServiceStatus::CantReachServers
+        } else if containers.contains(&Container::Down) {
             ServiceStatus::Crashed
         } else if containers.contains(&Container::Stopped) {
             ServiceStatus::Stopped

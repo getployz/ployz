@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Effect } from "effect";
 import {
+  AskServerRemovalInput,
   EnqueueMachineRemoveInput,
   ForgetServerInput,
   GetMachineRemoveAttemptInput,
@@ -12,7 +13,7 @@ import {
   getMachineRemoveAttempt,
   loadMachineDataLoss,
 } from "#/modules/machines/machine-removal.server";
-import { forgetServerFromDashboard } from "#/modules/operations/operations.server";
+import { askRemoval, forgetServerFromDashboard } from "#/modules/operations/operations.server";
 import {
   authenticated,
   callerMiddleware,
@@ -55,4 +56,12 @@ export const forgetServerServerFn = createServerFn({
   .handler(({ context, data }) =>
     runActor(context, Effect.flatMap(signedRemoval(data.approval), (removal) =>
       forgetServerFromDashboard(context.caller, data.machineId, data.requestId, removal ?? undefined))),
+  );
+
+export const askServerRemovalServerFn = createServerFn({
+  method: "POST",
+})
+  .middleware([callerMiddleware(AskServerRemovalInput)])
+  .handler(({ context, data }) =>
+    runActor(context, askRemoval(context.caller, data.machineId, data.confirmDataLoss)),
   );

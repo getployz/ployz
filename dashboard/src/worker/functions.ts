@@ -27,7 +27,7 @@ import { createRetireServerAccess } from "#/modules/machines/server-access.innge
 import { createPruneOrganizationChangeLog } from "#/collections/change-log/change-log.inngest";
 import { createSweepExpiredVerifications } from "#/modules/identity/verification-sweep.inngest";
 import {
-  createCancelStoreDeployment, createDeployToFirstServer, createRedispatchStoreDeployments, createRunStoreDeployment,
+  createCancelStoreDeployment, createRedispatchStoreDeployments, createRunStoreDeployment,
 } from "#/modules/config-store/store-deployment.inngest";
 import { createStopStoreDeployment } from "#/modules/config-store/store-deployment-stop.inngest";
 import {
@@ -43,6 +43,12 @@ import { createSweepProposals } from "#/modules/proposals/proposals.inngest";
 import { createServiceActFunctions } from "#/modules/service-act/service-act.inngest";
 import { createServiceMoveFunctions } from "#/modules/service-move/service-move.inngest";
 import { createSendMail } from "#/modules/mail/mail.inngest";
+import {
+  createMailOpenedIncident,
+  createSweepExpiredNotifications,
+  createSweepServerDiskSpace,
+  createSweepServiceDomainNotifications,
+} from "#/modules/notifications/notifications.inngest";
 import { createCrashMailFunctions } from "#/modules/observe-ingest/crash-mail.inngest";
 import { createWebAnalyticsFunctions } from "#/modules/web-analytics/web-analytics.inngest";
 import { createDeliverPushTargets } from "#/modules/observe-ingest/push-target.inngest";
@@ -76,7 +82,6 @@ export function createWorkerFunctions(inngest: PloyzInngest, billingMode: PolarC
     createCancelStoreDeployment(inngest),
     createStopStoreDeployment(inngest),
     createRedispatchStoreDeployments(inngest),
-    createDeployToFirstServer(inngest),
     createStoreGithubPush(inngest),
     createStoreGithubCheckSuite(inngest),
     createStorePullRequest(inngest),
@@ -93,6 +98,10 @@ export function createWorkerFunctions(inngest: PloyzInngest, billingMode: PolarC
     ...createUptimeMaintenanceFunctions(inngest),
     createSendUptimeAlerts(inngest),
     createSendMail(inngest),
+    createSweepExpiredNotifications(inngest),
+    createMailOpenedIncident(inngest),
+    createSweepServerDiskSpace(inngest),
+    createSweepServiceDomainNotifications(inngest),
     ...createCrashMailFunctions(inngest),
     createDeliverPushTargets(inngest),
     ...createWebAnalyticsFunctions(inngest),

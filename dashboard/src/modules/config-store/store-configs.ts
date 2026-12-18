@@ -1,6 +1,6 @@
 import { Schema, SchemaGetter } from "effect";
 import type {
-  AttachConfig, ConfigCommand, ConfigFileSummary, ConfigItemView, ConfigListing, CreateConfig, DiffView, EnvironmentRef, EnvironmentView,
+  AttachConfig, ConfigCommand, ConfigFileSummary, ConfigItemView, ConfigListing, CreateConfig, DiffView, DomainRow, EnvironmentRef, EnvironmentView,
   PutConfigFile, ServiceListing,
 } from "@ployz/sdk";
 import type { ReferenceValue } from "./config-references";
@@ -99,16 +99,25 @@ export type MountedConfig = { config: ConfigListing; dir: string; mountChanged: 
  * where `diff` stages that Service's mount of it; `unmounted`, the Configs no Service here mounts, which are nodes.
  */
 export function configTrays(services: readonly Pick<ServiceListing, "id" | "name">[], configs: readonly ConfigListing[], diff: DiffView) {
-  const names = new Set(services.map((service) => service.name));
-  return {
-    trays: new Map(services.map((service) => {
-      const changes = serviceChanges(diff, service.id);
-      return [service.id, configs.flatMap((config): MountedConfig[] => config.mounts
-        .filter((mount) => mount.service === service.name)
-        .map((mount) => ({ config, dir: mount.dir, mountChanged: changes.has(configMountSetting(config.id)) })))];
-    })),
-    unmounted: configs.filter((config) => !config.mounts.some((mount) => names.has(mount.service))),
-  };
+  const serviceByName = new Map(services.map((service) => [service.name, service]));
+  const trays = new Map<string, MountedConfig[]>(services.map((service) => [service.id, []]));
+  const unmounted: ConfigListing[] = [];
+  for (const config of configs) {
+    let mounted = false;
+    const setting = configMountSetting(config.id);
+    for (const mount of config.mounts) {
+      const service = serviceByName.get(mount.service);
+      if (!service) continue;
+      mounted = true;
+      trays.get(service.id)?.push({
+        config,
+        dir: mount.dir,
+        mountChanged: serviceChanges(diff, service.id).has(setting),
+      });
+    }
+    if (!mounted) unmounted.push(config);
+  }
+  return { trays, unmounted };
 }
 
 /** Detached rows belong to the exact Config, even when a replacement shares its name. */
@@ -174,10 +183,14 @@ function sameFile(stored: FileAccess | undefined, a: FileDraft, b: FileDraft) {
 }
 
 /** Preview's values by `service.KEY`: each Service's built-in exports, then its own variables over them; secrets carry no value. */
-export function configReferenceValues(view: EnvironmentView, services: readonly ServiceListing[]) {
+export function configReferenceValues(
+  view: EnvironmentView,
+  services: readonly ServiceListing[],
+  domains: readonly Pick<DomainRow, "service" | "kind" | "hostname">[] = [],
+) {
   const values = new Map<string, ReferenceValue>();
   for (const service of services) {
-    for (const managed of storeManagedExports(service, view.environment)) {
+    for (const managed of storeManagedExports(service, view.environment, domains)) {
       values.set(`${service.name}.${managed.key}`, { secret: false, value: managed.value });
     }
     for (const variable of serviceVariables(serviceSettingRows(view, service.name), service.id)) {

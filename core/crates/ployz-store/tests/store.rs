@@ -125,6 +125,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
     assert_eq!(
         paths(&created.staged),
         [
+            "web.after",
             "web.cpuLimit",
             "web.healthcheck",
             "web.image",
@@ -132,13 +133,16 @@ fn an_image_service_shows_every_setting_with_its_default() {
             "web.memLimit",
             "web.placement",
             "web.preDeployCommand",
+            "web.preDeployTimeout",
             "web.privateDns",
+            "web.replaceEntrypoint",
             "web.replicas",
             "web.restartPolicy",
             "web.snapshotBeforeStart",
             "web.startCommand",
             "web.stopGracePeriod",
             "web.stopSignal",
+            "web.update",
             "web.updateOrder",
         ]
     );
@@ -147,6 +151,7 @@ fn an_image_service_shows_every_setting_with_its_default() {
     assert_eq!(
         serde_json::to_value(&view.settings).unwrap(),
         json!([
+            { "path": "web.after", "value": null, "default": null, "apply": "staged" },
             { "path": "web.cpuLimit", "value": null, "default": null, "apply": "staged" },
             { "path": "web.healthcheck", "value": null, "default": null, "apply": "staged" },
             { "path": "web.image", "value": "nginx:1", "default": null, "apply": "staged" },
@@ -154,8 +159,10 @@ fn an_image_service_shows_every_setting_with_its_default() {
             { "path": "web.memLimit", "value": null, "default": null, "apply": "staged" },
             { "path": "web.placement", "value": null, "default": null, "apply": "staged" },
             { "path": "web.preDeployCommand", "value": null, "default": null, "apply": "staged" },
+            { "path": "web.preDeployTimeout", "value": 300, "default": 300, "apply": "staged" },
             { "path": "web.privateDns", "value": "web", "default": "web", "apply": "staged" },
             { "path": "web.registryCredential", "value": null, "default": null, "apply": "immediate" },
+            { "path": "web.replaceEntrypoint", "value": null, "default": null, "apply": "staged" },
             { "path": "web.replicas", "value": 1, "default": 1, "apply": "staged" },
             { "path": "web.restartPolicy", "value": "unless-stopped", "default": "unless-stopped", "apply": "staged" },
             { "path": "web.snapshotBeforeStart", "value": null, "default": null, "apply": "staged" },
@@ -163,13 +170,14 @@ fn an_image_service_shows_every_setting_with_its_default() {
             { "path": "web.stopGracePeriod", "value": 30, "default": 30, "apply": "staged" },
             { "path": "web.stopSignal", "value": null, "default": null, "apply": "staged" },
             { "path": "web.template", "value": null, "default": null, "apply": "immediate" },
+            { "path": "web.update", "value": null, "default": null, "apply": "staged" },
             { "path": "web.updateOrder", "value": null, "default": null, "apply": "staged" },
             { "path": "web.autoDeploy", "value": false, "default": false, "apply": "immediate" },
         ])
     );
     assert_eq!(
         json!(view.values),
-        json!({ "autoDeploy": false, "image": "nginx:1", "maxRetries": 10, "privateDns": "web", "replicas": 1, "restartPolicy": "unless-stopped", "stopGracePeriod": 30 })
+        json!({ "autoDeploy": false, "image": "nginx:1", "maxRetries": 10, "privateDns": "web", "replicas": 1, "restartPolicy": "unless-stopped", "stopGracePeriod": 30, "preDeployTimeout": 300 })
     );
 }
 
@@ -192,7 +200,7 @@ fn the_whole_environment_shows_only_what_is_set_unless_all() {
         ..EnvironmentQuery::default()
     };
     let all = store.read(&who, &query).unwrap();
-    assert_eq!(all.settings.len(), 18);
+    assert_eq!(all.settings.len(), 22);
     assert_eq!(get(&store, &who, Some("web.cpuLimit")).settings.len(), 1);
 }
 
@@ -220,6 +228,9 @@ fn every_setting_round_trips_get_patch_get() {
         }
         if name == "registryCredential" {
             continue; // Needs a stored credential first: see tests/registry.rs.
+        }
+        if name == "update" {
+            continue; // A version of what the Service runs: see tests/image_pin.rs.
         }
         values.insert(name.clone(), setting["examples"][0].clone());
     }
@@ -508,6 +519,73 @@ fn set_stages_text_values_and_unset_restores_the_default() {
 }
 
 #[test]
+fn a_new_start_command_keeps_the_image_entrypoint_until_told_to_replace_it() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &edit(
+                None,
+                vec![set(
+                    "web.startCommand",
+                    json!("postgres -c shared_buffers=256MB"),
+                )],
+            ),
+        )
+        .unwrap();
+    assert_eq!(value(&store, &who, "web.replaceEntrypoint"), Value::Null);
+
+    store
+        .write(
+            &who,
+            &edit(None, vec![set("web.replaceEntrypoint", json!(true))]),
+        )
+        .unwrap();
+    assert_eq!(value(&store, &who, "web.replaceEntrypoint"), json!(true));
+
+    store
+        .write(
+            &who,
+            &edit(
+                None,
+                vec![Change::Unset {
+                    path: path("web.replaceEntrypoint"),
+                }],
+            ),
+        )
+        .unwrap();
+    assert_eq!(value(&store, &who, "web.replaceEntrypoint"), Value::Null);
+}
+
+#[test]
+fn a_command_given_as_a_json_list_runs_as_arguments() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &edit(
+                None,
+                vec![set(
+                    "web.preDeployCommand",
+                    json!(r#"["snuba", "bootstrap", "--force"]"#),
+                )],
+            ),
+        )
+        .unwrap();
+    assert_eq!(
+        value(&store, &who, "web.preDeployCommand"),
+        json!(["snuba", "bootstrap", "--force"])
+    );
+    let refused = store
+        .write(
+            &who,
+            &edit(None, vec![set("web.preDeployCommand", json!(["", "x"]))]),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
+}
+
+#[test]
 fn an_edit_that_changes_nothing_keeps_the_revision() {
     let (store, who) = shop();
     let edited = store
@@ -675,6 +753,7 @@ fn wrong_paths_and_values_name_the_fix() {
     assert_eq!(
         error.details["valid_children"],
         json!([
+            "after",
             "cpuLimit",
             "healthcheck",
             "image",
@@ -683,8 +762,10 @@ fn wrong_paths_and_values_name_the_fix() {
             "memLimit",
             "placement",
             "preDeployCommand",
+            "preDeployTimeout",
             "privateDns",
             "registryCredential",
+            "replaceEntrypoint",
             "replicas",
             "restartPolicy",
             "snapshotBeforeStart",
@@ -692,6 +773,7 @@ fn wrong_paths_and_values_name_the_fix() {
             "stopGracePeriod",
             "stopSignal",
             "template",
+            "update",
             "updateOrder",
             "repository",
             "branch",
@@ -944,12 +1026,25 @@ fn a_healthcheck_sets_by_path_command_or_object_and_unsets_to_none() {
         value(&store, &who, "web.healthcheck"),
         json!({ "path": "/up", "timeoutSeconds": 45 })
     );
+    write(set(
+        "web.healthcheck",
+        json!({ "path": "/up", "port": "9000", "timeoutSeconds": 3600 }),
+    ))
+    .unwrap();
+    write(set("web.healthcheck", json!("/ready"))).unwrap();
+    assert_eq!(
+        value(&store, &who, "web.healthcheck"),
+        json!({ "path": "/ready", "port": 9000, "timeoutSeconds": 3600 })
+    );
     for bad in [
+        json!({ "path": "/x", "port": 0 }),
+        json!({ "path": "/x", "port": 65536 }),
+        json!({ "command": "true", "port": 80 }),
         json!("up"),
         json!({ "path": "/x", "timeoutSeconds": 0 }),
         json!(3),
         json!({ "command": " " }),
-        json!({ "command": "true", "timeoutSeconds": 301 }),
+        json!({ "command": "true", "timeoutSeconds": 3601 }),
         json!({ "command": "true", "path": "/up" }),
         json!({ "timeoutSeconds": 30 }),
     ] {

@@ -3,6 +3,8 @@ import type { ConfigStore, GitSource } from "@ployz/sdk";
 import { and, eq } from "drizzle-orm";
 import { Data, Effect } from "effect";
 import { GithubDisconnected } from "#/modules/github/github-access";
+import { GithubAuthority } from "#/modules/github/github-authority.server";
+import type { GithubObservationError } from "#/modules/github/github-observation.api";
 import { GithubSourceError, resolveGithubSourceSha } from "#/modules/github/github-source.server";
 import { account } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
@@ -23,6 +25,34 @@ export const sourceIdentity = (organizationId: string, source: GitSource) => ({
   installationId: source.access.type === "public" ? null : source.access.installationId,
   repositoryId: source.repository_id,
 });
+
+export const githubReaders = Effect.fn("StoreDeployment.githubReaders")(function* (sources: ReadonlyArray<GitSource>) {
+  const installations = new Map<number, GitSource[]>();
+  for (const source of sources) {
+    if (source.access.type === "public") continue;
+    installations.set(source.access.installationId, [...installations.get(source.access.installationId) ?? [], source]);
+  }
+  const authority = yield* GithubAuthority;
+  const readers = yield* Effect.forEach(installations, ([installationId, group]) => authority.readToken(installationId, {
+    repositoryIds: [...new Set(group.map((source) => source.repository_id))],
+    permissions: { contents: "read", pull_requests: "read" },
+  }).pipe(
+    Effect.map((token) => group.map((source) => [source.service, token] as const)),
+    Effect.mapError((error) => unreadableBy(group, error)),
+  ), { concurrency: "unbounded" });
+  return Object.fromEntries(readers.flat());
+});
+
+const unreadableBy = (sources: ReadonlyArray<GitSource>, error: GithubObservationError) => {
+  if (error.code !== "not_found" && error.status !== 422) {
+    return new SourceUnreadable({ message: "GitHub didn't answer while reading the source. Deploy again." });
+  }
+  const repositories = [...new Set(sources.map((source) => source.repository))];
+  const account = repositories[0]?.split("/")[0];
+  return new SourceUnreadable({
+    message: `The GitHub App on ${account} can't read ${repositories.join(", ")}. Grant access under Organization → GitHub.`,
+  });
+};
 
 /**
  * The GitHub user ids of the Organization's members who signed in with GitHub: whose pull requests deploy on their own.

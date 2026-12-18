@@ -1,8 +1,8 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { CopyTerms, MachineId, OperationId, Signed, VolumeBirth } from "@ployz/sdk";
-import { copyStep } from "@ployz/sdk/authority";
-import { signWithPasskey } from "#/modules/passkeys/passkey-statement";
-import { approvalTerms, signStep } from "#/modules/volumes/approval";
+import type { ConfigCommand, CopyTerms, EnvironmentRef, MachineId, OperationId, RestoreStaged, Signed, VolumeBirth } from "@ployz/sdk";
+import { mountSetting, volumeNodePath } from "#/modules/config-store/setting-paths";
+import type { Approval, SessionOwner } from "#/modules/passkeys/browser-session";
+import { type Approved, approvalTerms, approveStep, timedAt } from "#/modules/volumes/approval";
 
 export type RestoreTerms = {
   readonly namespace: string;
@@ -29,11 +29,72 @@ async function copyTerms(queryClient: QueryClient, organizationSlug: string, ter
   return copy;
 }
 
-export async function approvedRestore(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms): Promise<Signed> {
-  return signStep(copyStep(await copyTerms(queryClient, organizationSlug, terms)));
+export async function approvedRestore(queryClient: QueryClient, organizationSlug: string, owner: SessionOwner | null, terms: RestoreTerms): Promise<Approved<Signed>> {
+  const { copyStep } = await import("@ployz/sdk/authority");
+  const copy = await copyTerms(queryClient, organizationSlug, terms);
+  return { approval: await approveStep(owner, copy.cluster, (signer, at) => copyStep(timedAt(copy, at), signer)), expiresAt: copy.expires_at };
 }
 
-export async function restoreSignedWithProposal(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms, operation: OperationId): Promise<Signed> {
-  const draft = copyStep({ ...await copyTerms(queryClient, organizationSlug, terms), operation });
-  return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow") };
+export function restoreBackupCommand(
+  environment: EnvironmentRef,
+  name: string,
+  backup: { readonly origin: string; readonly manifest: string; readonly sizeLimit: number; readonly snappedAt: number },
+  mounts?: { readonly replaces: string; readonly reviewed: number },
+  now = Date.now(),
+): ConfigCommand {
+  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return {
+    command: "restore_backup",
+    id: crypto.randomUUID(),
+    environment,
+    name,
+    origin: backup.origin,
+    manifest: backup.manifest,
+    bound: backup.sizeLimit,
+    at: backup.snappedAt,
+    made_at: now,
+    nonce,
+    ...mounts,
+  };
+}
+
+export async function approvedBackupRestore(
+  queryClient: QueryClient,
+  organizationSlug: string,
+  staged: Pick<RestoreStaged, "namespace" | "source" | "into" | "birth">,
+  machine: MachineId,
+  backup: { readonly origin: string; readonly manifest: string; readonly record: string; readonly guid: string; readonly snappedAt: number },
+): Promise<Approved<Signed>> {
+  const { copyStep } = await import("@ployz/sdk/authority");
+  const copy: CopyTerms = {
+    ...await copyTerms(queryClient, organizationSlug, {
+      namespace: staged.namespace,
+      machine,
+      source: staged.source,
+      sourceBirth: null,
+      into: staged.into,
+      birth: staged.birth,
+      point: { guid: backup.guid, takenAtSeconds: Math.floor(backup.snappedAt / 1000) },
+    }),
+    backup: { manifest: backup.manifest, record: backup.record },
+    origin: backup.origin,
+  };
+  return { approval: await approveStep(null, copy.cluster, (signer, at) => copyStep(timedAt(copy, at), signer), "passkey"), expiresAt: copy.expires_at };
+}
+
+export async function restoreSignedWithProposal(
+  queryClient: QueryClient, organizationSlug: string, owner: SessionOwner | null, terms: RestoreTerms, operation: OperationId,
+): Promise<Approval<Signed>> {
+  const { copyStep } = await import("@ployz/sdk/authority");
+  const copy = { ...await copyTerms(queryClient, organizationSlug, terms), operation };
+  return approveStep(owner, copy.cluster, (signer, at) => copyStep(timedAt(copy, at), signer));
+}
+
+export function undoRestoreCommand(environment: EnvironmentRef, staged: RestoreStaged, source: string): ConfigCommand {
+  const mounts = staged.staged.filter((path) => path.endsWith(`.${mountSetting(source)}`));
+  return {
+    command: "batch",
+    environment,
+    commands: [volumeNodePath(staged.volume.name), ...mounts].map((path) => ({ command: "discard", environment, path, version: null })),
+  };
 }

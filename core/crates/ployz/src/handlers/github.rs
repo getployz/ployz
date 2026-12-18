@@ -216,10 +216,12 @@ pub(super) fn connect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         }
         let pending =
             json!({ "status": "pending", "url": before.connect_url, "connection": before });
-        return out.json_only(&Next::new(
-            &pending,
-            Some("ployz github connect --wait".to_owned()),
-        ));
+        return out
+            .json_only(&Next::new(
+                &pending,
+                Some("ployz github connect --wait".to_owned()),
+            ))
+            .map_err(Into::into);
     };
     crate::ui::note("done.");
     repositories(
@@ -294,7 +296,7 @@ pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
         "{} is {} to this Organization.",
         branches.repository, branches.access
     ));
-    out.list(&branches, &table)
+    out.list(&branches, &table).map_err(Into::into)
 }
 
 fn commits(
@@ -326,7 +328,7 @@ fn commits(
             crate::ui::escaped(&commit.message),
         ]);
     }
-    out.list(&commits, &table)
+    out.list(&commits, &table).map_err(Into::into)
 }
 
 pub(super) fn tree(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -355,6 +357,7 @@ pub(super) fn tree(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
             );
         }
     })
+    .map_err(Into::into)
 }
 
 /// A `--path` with nothing under it names nothing, as `github cat` says of a file.
@@ -390,6 +393,7 @@ pub(super) fn cat(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
         GithubFileBody::Text { content } => print_file(content),
         GithubFileBody::Withheld { note } => crate::ui::note(note),
     })
+    .map_err(Into::into)
 }
 
 pub(super) fn workflow(
@@ -437,7 +441,7 @@ pub(super) fn workflow(
             )),
         }
         print_file(content);
-    })
+    }).map_err(Into::into)
 }
 
 fn print_file(content: &str) {
@@ -571,7 +575,7 @@ fn repositories<T: serde::Serialize>(
             workflow,
         ]);
     }
-    out.list(value, &table)
+    out.list(value, &table).map_err(Into::into)
 }
 
 /// Cloud's 404 as `None`.

@@ -8,7 +8,7 @@ import { cleanupEndMessage } from "#/modules/machines/namespace-cleanup.server";
 import { drainEndMessage } from "#/modules/machines/server-drain.server";
 import { machineEnrollmentToken, machineRemoveAttempt, namespaceCleanup, organizationMachine, serverDrainAttempt } from "#/modules/machines/tables";
 import { serviceOperations } from "#/modules/service-act/service-act.server";
-import { attemptState } from "#/modules/server-upgrade/server-upgrade";
+import { attemptState, skipReason, type UpgradeOutcome } from "#/modules/server-upgrade/server-upgrade";
 import { serverUpgradeAttempt } from "#/modules/server-upgrade/tables";
 import { volumeRun } from "#/modules/volume-run/tables";
 import { Database } from "#/server/database.server";
@@ -143,13 +143,16 @@ const serverOperations = Effect.fn("OperationHistory.server")(function* (
     ...upgrades.map(({ row, at, now }) => ({ at, operation: operation({
       attempt: dashedAttempt(row.attemptId),
       run: `upgrade ${name(row)}`,
-      state: attemptState(row, now.getTime()),
+      state: upgradeOperationState(attemptState(row, now.getTime())),
       requestedAt: row.startedAt,
       endedAt: row.endedAt,
-      reason: row.error,
+      reason: row.skippedBecause === null ? row.error : skipReason(row.skippedBecause, name(row)),
     }) })),
   ].sort(newestFirst).slice(0, limit).map((timed) => timed.operation);
 });
+
+const upgradeOperationState = (state: UpgradeOutcome) =>
+  state === "queued" ? "pending" as const : state === "skipped" ? "not_started" as const : state;
 
 const volumeOperations = Effect.fn("OperationHistory.volume")(function* (organizationId: string, volume: string, attempt: string | null, limit: number) {
   if (attempt !== null && !isUuid(attempt)) return [];

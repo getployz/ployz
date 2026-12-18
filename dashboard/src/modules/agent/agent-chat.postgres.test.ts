@@ -479,7 +479,7 @@ const githubDeploy = [
   { name: "github", input: { repository: "acme/api", path: "compose.yaml" } },
   { name: "environment_show", input: {} },
   { name: "service_add", input: { name: "api", repository: "acme/api" } },
-  { name: "config_write", input: { config: "env", files: { ".env": "PORT=3000\n" }, service: "api", path: "/app" } },
+  { name: "service_update", input: { service: "web", set: { replicas: 2 } } },
   { name: "domain_set", input: { service: "api", hostname: "api.acme.dev" } },
   { name: "review", input: {} },
   { name: "deploy", input: {} },

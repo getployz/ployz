@@ -1,0 +1,551 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "2f153c13-3d12-4985-b62e-55250ee8d0e1",
+  "prevIds": [
+    "abb345d6-b4bf-4b2a-a166-8073e51f0b1d",
+    "86aa29bb-9dea-4095-bf23-27713bb5113c"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_recovery_copy"
+      ],
+      "writes": [
+        "s|tbl|public.organization_recovery_copy",
+        "n|tbl|public.organization_recovery_copy",
+        "e|tbl|public.organization_recovery_copy",
+        "n|rel|public.organization_recovery_copy",
+        "n|type|public.organization_recovery_copy",
+        "n|rel|public.organization_recovery_copy_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_passkey_copy"
+      ],
+      "writes": [
+        "s|tbl|public.organization_passkey_copy",
+        "n|tbl|public.organization_passkey_copy",
+        "e|tbl|public.organization_passkey_copy",
+        "n|rel|public.organization_passkey_copy",
+        "n|type|public.organization_passkey_copy"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "organization_recovery_copy",
+        "organization_recovery_copy_user_idx"
+      ],
+      "writes": [
+        "s|idx|public.organization_recovery_copy_user_idx",
+        "n|idx|public.organization_recovery_copy_user_idx",
+        "e|idx|public.organization_recovery_copy_user_idx",
+        "n|rel|public.organization_recovery_copy_user_idx"
+      ],
+      "reads": [
+        "n|tbl|public.organization_recovery_copy",
+        "n|sch|public",
+        "n|col|public.organization_recovery_copy.organization_id",
+        "n|col|public.organization_recovery_copy.user_id",
+        "n|col|public.organization_recovery_copy.sealing_public_key"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_recovery_copy"
+      ],
+      "writes": [
+        "s|fk|public.organization_recovery_copy.organization_recovery_copy_organization_id_organization_id_fkey",
+        "n|fk|public.organization_recovery_copy.organization_recovery_copy_organization_id_organization_id_fkey",
+        "e|fk|public.organization_recovery_copy.organization_recovery_copy_organization_id_organization_id_fkey",
+        "n|con|public.organization_recovery_copy.organization_recovery_copy_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.organization_recovery_copy",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.organization_recovery_copy.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_recovery_copy"
+      ],
+      "writes": [
+        "s|fk|public.organization_recovery_copy.organization_recovery_copy_session_id_session_id_fkey",
+        "n|fk|public.organization_recovery_copy.organization_recovery_copy_session_id_session_id_fkey",
+        "e|fk|public.organization_recovery_copy.organization_recovery_copy_session_id_session_id_fkey",
+        "n|con|public.organization_recovery_copy.organization_recovery_copy_session_id_session_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.organization_recovery_copy",
+        "n|sch|public",
+        "n|tbl|public.session",
+        "n|sch|public",
+        "n|col|public.organization_recovery_copy.session_id",
+        "n|col|public.session.id",
+        "e|uniqueness|public.session.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_recovery_copy"
+      ],
+      "writes": [
+        "s|fk|public.organization_recovery_copy.organization_recovery_copy_passkey_fkey",
+        "n|fk|public.organization_recovery_copy.organization_recovery_copy_passkey_fkey",
+        "e|fk|public.organization_recovery_copy.organization_recovery_copy_passkey_fkey",
+        "n|con|public.organization_recovery_copy.organization_recovery_copy_passkey_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.organization_recovery_copy",
+        "n|sch|public",
+        "n|tbl|public.passkey",
+        "n|sch|public",
+        "n|col|public.organization_recovery_copy.user_id",
+        "n|col|public.organization_recovery_copy.passkey_code",
+        "n|col|public.passkey.user_id",
+        "n|col|public.passkey.code",
+        "e|uniqueness|public.passkey.code.user_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_recovery_copy"
+      ],
+      "writes": [
+        "s|fk|public.organization_recovery_copy.organization_recovery_copy_member_fkey",
+        "n|fk|public.organization_recovery_copy.organization_recovery_copy_member_fkey",
+        "e|fk|public.organization_recovery_copy.organization_recovery_copy_member_fkey",
+        "n|con|public.organization_recovery_copy.organization_recovery_copy_member_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.organization_recovery_copy",
+        "n|sch|public",
+        "n|tbl|public.member",
+        "n|sch|public",
+        "n|col|public.organization_recovery_copy.user_id",
+        "n|col|public.organization_recovery_copy.organization_id",
+        "n|col|public.member.user_id",
+        "n|col|public.member.organization_id",
+        "e|uniqueness|public.member.organization_id.user_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "organization_recovery_copy",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "organization_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "sealing_public_key",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "holder_kind",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "holder_code",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "user_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "passkey_code",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "session_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "copy",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "organization_recovery_copy_user_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "organization_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "sealing_public_key",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "organization_recovery_copy_organization_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "organization_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "organization_recovery_copy_session_id_session_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "session_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "session",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "organization_recovery_copy_passkey_fkey",
+        "nameExplicit": true,
+        "columns": [
+          "user_id",
+          "passkey_code"
+        ],
+        "schemaTo": "public",
+        "tableTo": "passkey",
+        "columnsTo": [
+          "user_id",
+          "code"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "organization_recovery_copy_member_fkey",
+        "nameExplicit": true,
+        "columns": [
+          "user_id",
+          "organization_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "member",
+        "columnsTo": [
+          "user_id",
+          "organization_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "organization_recovery_copy_pkey",
+        "columns": [
+          "organization_id",
+          "sealing_public_key",
+          "holder_kind",
+          "holder_code"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "organization_recovery_copy_holder_check",
+        "value": "(\"holder_kind\" = 'passkey' and \"passkey_code\" = \"holder_code\" and \"session_id\" is null) or (\"holder_kind\" = 'device' and \"passkey_code\" is null and \"session_id\" is not null)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "organization_recovery_copy_holder_code_check",
+        "value": "\"holder_code\" ~ '^[a-z2-7]{10}$'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "organization_recovery_copy_sealing_public_key_check",
+        "value": "\"sealing_public_key\" ~ '^[A-Za-z0-9+/]{43}=$'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "organization_recovery_copy",
+        "name": "organization_recovery_copy_copy_check",
+        "value": "\"copy\" ~ '^[A-Za-z0-9+/]{107}=$'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"organization_passkey_copy\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_passkey_copy\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_passkey_copy\",\"user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_passkey_copy\",\"passkey_code\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_passkey_copy\",\"sealing_public_key\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_passkey_copy\",\"copy\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"organization_passkey_copy\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"organization_passkey_copy_organization_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"organization_passkey_copy\",\"organization_passkey_copy_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"organization_passkey_copy\",\"organization_passkey_copy_passkey_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"organization_passkey_copy\",\"organization_passkey_copy_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_passkey_copy\",\"organization_passkey_copy_sealing_public_key_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"organization_passkey_copy\",\"organization_passkey_copy_copy_check\"]"
+    }
+  ]
+}

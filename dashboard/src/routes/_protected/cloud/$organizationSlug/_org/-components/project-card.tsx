@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { Background, BackgroundVariant, ReactFlowProvider } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Card, CardContent, CardHeader, CardTitle } from "#/components/ui/card";
+import { Card, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
 import type { ServiceListing } from "@ployz/sdk";
 import type { RuntimeLensStatus, RuntimeServiceRecord } from "#/modules/runtime/runtime.collection";
 import { serviceIcon } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/service-icon";
@@ -36,36 +36,34 @@ export function ProjectCard({
       <CardHeader>
         <CardTitle className="truncate" title={name}>{name}</CardTitle>
       </CardHeader>
-      <CardContent>
-        <div className="react-flow relative isolate flex min-h-56 flex-col overflow-hidden rounded-lg border">
-          <ReactFlowProvider>
-            <Background id={backgroundId} variant={BackgroundVariant.Dots} gap={16} size={1} />
-          </ReactFlowProvider>
-          <div className="relative flex flex-1 flex-wrap content-center items-center justify-center gap-3 p-4" aria-label="Services">
-            {shown.map(service => (
-              <span key={service.id} title={service.name} className="flex size-12 shrink-0 items-center justify-center rounded-lg border bg-card [&_svg]:size-6">
-                {serviceIcon(service.config.source.type)}
-                <span className="sr-only">{service.name}</span>
-              </span>
-            ))}
-            {overflow > 0 && (
-              <span title={services.slice(MAX_TILES - 1).map(service => service.name).join(", ")}
-                className="flex size-12 shrink-0 items-center justify-center rounded-lg border bg-card text-sm font-medium text-muted-foreground">
-                +{overflow}
-                <span className="sr-only"> more services</span>
-              </span>
-            )}
-          </div>
-          <div className="relative flex flex-wrap items-center gap-x-2 gap-y-1 p-3 text-xs text-muted-foreground">
-            {environment && <>
-              <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", online !== null && online > 0 ? "bg-success" : "bg-muted-foreground")} />
-              <span className="min-w-0 truncate" title={environment.name}>{environment.name.toLowerCase()}</span>
-              <span aria-hidden="true">·</span>
-            </>}
-            <span>{label}</span>
-          </div>
+      <CardFooter className="react-flow relative isolate min-h-56 flex-1 flex-col items-stretch overflow-hidden">
+        <ReactFlowProvider>
+          <Background id={backgroundId} variant={BackgroundVariant.Dots} gap={16} size={1} color="color-mix(in srgb, var(--canvas-dot) 35%, transparent)" />
+        </ReactFlowProvider>
+        <div className="relative flex flex-1 flex-wrap content-center items-center justify-center gap-2.5" aria-label="Services">
+          {shown.map(service => (
+            <span key={service.id} title={service.name} className="flex size-9 shrink-0 items-center justify-center rounded-md bg-card shadow-xs ring-1 ring-foreground/10 [&_svg]:size-4">
+              {serviceIcon(service.config.source.type)}
+              <span className="sr-only">{service.name}</span>
+            </span>
+          ))}
+          {overflow > 0 && (
+            <span title={services.slice(MAX_TILES - 1).map(service => service.name).join(", ")}
+              className="flex size-9 shrink-0 items-center justify-center rounded-md bg-card text-xs font-medium text-muted-foreground shadow-xs ring-1 ring-foreground/10">
+              +{overflow}
+              <span className="sr-only"> more services</span>
+            </span>
+          )}
         </div>
-      </CardContent>
+        <div className="relative flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          {environment && <>
+            <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", online !== null && online > 0 ? "bg-success" : "bg-muted-foreground")} />
+            <span className="min-w-0 truncate" title={environment.name}>{environment.name.toLowerCase()}</span>
+            <span aria-hidden="true">·</span>
+          </>}
+          <span>{label}</span>
+        </div>
+      </CardFooter>
     </Card>
   );
 }

@@ -18,8 +18,7 @@ import {
   type DrainState,
 } from "#/modules/machines/server-drain-states";
 import { drainPlan, drainRefusal, drainSettle, planDrain, unseenDrain } from "#/modules/machines/server-operations.server";
-import { untried } from "#/modules/machines/server-drain-volumes";
-import { readVolumeLines, targetedMessage, volumeRunTargeting } from "#/modules/machines/server-drain-volumes.server";
+import { targetedMessage, volumeRunTargeting } from "#/modules/machines/server-drain-volumes.server";
 import { serverDrainAttempt } from "#/modules/machines/tables";
 import { lackingEnsure } from "#/modules/runtime/daemon-compat.server";
 import { requireAccess } from "#/modules/organization/access.server";
@@ -52,11 +51,11 @@ export function latestDrainOf(row: DrainAttemptRow): Effect.Effect<LatestDrain> 
     case "running":
       return row.startedAt === null
         ? missing("start time")
-        : Effect.succeed({ attemptId, state: "running", startedAt: row.startedAt.toISOString(), report: row.report, lines: {} });
+        : Effect.succeed({ attemptId, state: "running", startedAt: row.startedAt.toISOString() });
     case "finished":
       return row.endedAt === null || row.report === null
         ? missing("report")
-        : Effect.succeed({ attemptId, state: "finished", endedAt: row.endedAt.toISOString(), report: row.report, lines: {} });
+        : Effect.succeed({ attemptId, state: "finished", endedAt: row.endedAt.toISOString(), report: row.report });
     case "failed":
     case "cancelled":
     case "unknown": {
@@ -226,7 +225,7 @@ export const readCliServerDrain = Effect.fn("ServerDrain.readCli")(function* (or
     case "running":
       return { state: drain.state } satisfies CliServerDrain;
     case "finished":
-      return { state: "finished", report: (yield* readVolumeLines(organizationId, drain.report, true)).report } satisfies CliServerDrain;
+      return { state: "finished", report: drain.report } satisfies CliServerDrain;
     default:
       return {
         state: "ended",
@@ -243,26 +242,17 @@ export const listLatestServerDrains = Effect.fn("ServerDrain.listLatest")(functi
 ) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:read");
   const latestRows = yield* latestPerMachine(serverDrainAttempt, organization.id);
-  const latest = yield* Effect.forEach(latestRows, (row) => Effect.gen(function* () {
-    const drain = yield* latestDrainOf(row);
-    if ((drain.state !== "running" && drain.state !== "finished") || drain.report === null) return [row.machineId, drain] as const;
-    const { report, lines } = yield* readVolumeLines(organization.id, drain.report, drain.state === "finished");
-    return [row.machineId, { ...drain, report, lines }] as const;
-  }));
+  const latest = yield* Effect.forEach(latestRows, (row) => latestDrainOf(row).pipe(Effect.map((drain) => [row.machineId, drain] as const)));
   return { servers: Object.fromEntries(latest) };
 });
 
-/**
- * What a Drain of the Server would now do with each Service its data holds there, for the confirm dialog: a forecast
- * from one frame, which the Drain checks again before it moves anything.
- */
 export const previewServerDrain = Effect.fn("ServerDrain.preview")(function* (
   actor: Actor,
   input: { readonly organizationSlug: string; readonly machineId: MachineId },
 ) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:read");
   const plan = yield* planDrain(organization.id, input.machineId);
-  return { data: plan?.data ?? {} };
+  return { staysWhy: plan?.staysWhy ?? null };
 });
 
 /** Whether a Cloud Drain is pending or running on the Server: turning services back on would undo it. */
@@ -372,7 +362,6 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
   const { drizzle } = yield* Database;
   const id = request.attemptId;
   const owned = rows.owned(id, runId);
-  // A retry after the Engine answered resumes the Volume moves from the answer it kept, never asking again.
   const [answered] = yield* drizzle.select({ id: serverDrainAttempt.id }).from(serverDrainAttempt)
     .where(and(owned, eq(serverDrainAttempt.state, "running"), sql`${serverDrainAttempt.report} is not null`));
   if (answered !== undefined) return { attemptId: id, state: "running" } satisfies DrainRunReply;
@@ -440,7 +429,7 @@ export const executeDrainOnce = Effect.fn("ServerDrain.execute")(function* (
     call: ({ scope, store, connections, expect }) =>
       storeTry(() => store.drainMachine(request.organizationId, request.machineId, scope, connections, expect)).pipe(
         Effect.map((report) => ({
-          report: untried(report),
+          report,
           state: sql<DrainState>`case when ${answeredLate} then 'finished' else ${serverDrainAttempt.state} end`,
           endedAt: sql`case when ${answeredLate} and ${serverDrainAttempt.endedAt} is null then ${checkedNow()} else ${serverDrainAttempt.endedAt} end`,
           endCode: null,
@@ -486,12 +475,6 @@ export const cancelDrainRun = Effect.fn("ServerDrain.cancelRun")(function* (runI
   return pending.length + running.length;
 });
 
-/**
- * The hourly sweep: a request no run picked up in time never starts; a Drain running for a day lost its run, and ends
- * finished when it kept the Engine's answer. A request waits its turn while a Drain runs in its Organization or an
- * earlier request is ahead of it, and its time runs from when the Drain before it ended. A Drain gives its turn back
- * while it waits on a Volume move, so another may run then, and that one plans again before it asks the Engine.
- */
 export const closeStaleDrains = Effect.fn("ServerDrain.closeStale")(function* () {
   const { running, pending } = yield* rows.closeStale({
     running: {

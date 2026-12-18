@@ -78,6 +78,19 @@ export function gitSourceEnvironment(command: ConfigCommand | BatchCommand): typ
   return git.environment ?? {};
 }
 
+/** What each Service in `command`, or in each command of its Batch, asks of GitHub, with the Environment it's in. */
+export function gitWants(command: ConfigCommand) {
+  const batch = command.command === "batch" ? command : undefined;
+  const commands: ReadonlyArray<ConfigCommand | BatchCommand> = batch?.commands ?? [command];
+  return commands
+    .flatMap((inner) => Option.toArray(Schema.decodeUnknownOption(GitCommand)(inner)))
+    .flatMap((git) => [...wanted(git)].map(([service, want]) => ({
+      environment: batch?.environment ?? git.environment,
+      service,
+      want,
+    })));
+}
+
 /**
  * The evidence the Store needs to accept `command`: for each repository it names, whether the caller's Organization
  * may read it (a member's installation, else public) and which of the branches in play exist. Nothing here is taken
@@ -90,11 +103,8 @@ export const gatherGitEvidence = Effect.fn("ConfigStore.gatherGitEvidence")(func
 ) {
   const trusted: Pick<ConfigTrusted, "repositories"> = { repositories: [] };
   if (call.operation !== "write") return trusted;
-  const command = Option.getOrUndefined(Schema.decodeUnknownOption(GitCommand)(call.command));
-  if (command === undefined) return trusted;
-  const environment = command.command === "edit" ? command.environment : undefined;
   const branches = new Map<string, Set<string>>();
-  for (const [service, want] of wanted(command)) {
+  for (const { environment, service, want } of gitWants(call.command)) {
     if (want.stored && (want.repository === undefined || want.branch === undefined)) {
       // An edit keeps the Service's current repository or branch; read them to check the other.
       const view = yield* storeTry(() => read({

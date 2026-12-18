@@ -1,18 +1,23 @@
+use crate::cluster::ClientExt as _;
 use std::path::PathBuf;
 
 use chrono::DateTime;
-use clap::{ArgAction, ArgMatches, Command};
-use ployz_core::authority::{SignerKey, Timestamp, TrashAction, TrashApproval, TrashTerms};
+use clap::{ArgAction, ArgMatches, Command, parser::ValueSource};
+use ployz_core::authority::{
+    SignerKey, Timestamp, TrashAction, TrashApproval, TrashIntoApproval, TrashIntoTerms, TrashTerms,
+};
 use ployz_core::{
-    DockerVolumeName, EmptyTrashRequest, Hint, ListTrashRequest, MachineId, MachineLayout,
-    PoolRead, RestoreTrashRequest, RpcErrorCode, RuntimeView, SealingPublicKey, TrashEmptied,
-    TrashEntry, TrashId, TrashList, TrashPlace, TrashRestore, TrashRestored, UnreadableTrash, op,
+    BirthNonce, ContainerAction, DockerVolumeName, EmptyTrashRequest, EnvironmentValues, Hint,
+    ListTrashRequest, MachineId, MachineLayout, ProvisionedVolumeMaximumBytes, Replace,
+    RestoreTrashRequest, RpcErrorCode, SealingPublicKey, ServiceObservation, TrashEmptied,
+    TrashEntry, TrashId, TrashList, TrashPlace, TrashRestore, TrashRestored, TrashRestoredInto,
+    UnreadableTrash, op,
 };
 use ployz_store::{NamespacesQuery, OwnedNamespace};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::restore::{Seen, answered, copies};
+use super::restore::copies;
 use crate::cli::{Rerun, base, config_path, positional};
 use crate::cloud;
 use crate::cloud::account::Credential;
@@ -21,7 +26,7 @@ use crate::cluster::{Call, Deadline};
 use crate::connect::{Client, TARGET_RPC_TIMEOUT};
 use crate::device::DeviceSigning;
 use crate::handlers::shared::disk::size;
-use crate::handlers::{Error, leaf_matches, runtime};
+use crate::handlers::{Error, leaf_matches, runtime, store};
 use crate::sdk::TrashRestores;
 use crate::ui::{Cell, Table};
 
@@ -38,11 +43,33 @@ pub(in crate::handlers) fn list_command(command: Command) -> Command {
 }
 
 pub(in crate::handlers) fn restore_command(command: Command) -> Command {
-    base(
+    store::scoped(base(
         command,
         "Put deleted Volume data back from a Server's Trash",
-    )
+    ))
     .arg(id_arg(true).help("Trash entry ID, from ployz volume trash ls"))
+    .arg(
+        clap::Arg::new("into")
+            .long("into")
+            .value_name("NAME")
+            .conflicts_with_all(["replace", "even-with-data"])
+            .help("Restore this Trash entry as a new Volume in an Environment"),
+    )
+    .arg(
+        clap::Arg::new("replace")
+            .long("replace")
+            .action(ArgAction::SetTrue)
+            .help(
+                "Put it back in place of the Volume's copy on that Server, which goes to its Trash",
+            ),
+    )
+    .arg(
+        clap::Arg::new("even-with-data")
+            .long("even-with-data")
+            .action(ArgAction::SetTrue)
+            .requires("replace")
+            .help("With --replace, replace a copy that holds data of its own too"),
+    )
     .arg(server_arg())
 }
 
@@ -144,25 +171,45 @@ pub(in crate::handlers) fn restore(
     root: &ArgMatches,
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
-    let id = *leaf_matches(root)
+    let matches = leaf_matches(root);
+    let id = *matches
         .get_one::<TrashId>("id")
         .ok_or_else(|| Error::usage("ID is required"))?;
+    if matches.contains_id("into") {
+        return restore_into(root, matches, id, out);
+    }
+    if matches.value_source("project") == Some(ValueSource::CommandLine)
+        || matches.value_source("env") == Some(ValueSource::CommandLine)
+    {
+        return Err(Error::usage("--project and --env only apply with --into."));
+    }
+    let replace = matches.get_flag("replace").then(|| {
+        if matches.get_flag("even-with-data") {
+            Replace::Any
+        } else {
+            Replace::Empty
+        }
+    });
     let (server, restored) = runtime()?.block_on(async {
         let server = connect(root).await?;
-        let restored = match &server.reach {
-            Reach::Socket(client) => restore_here(root, &server, client, id).await?,
-            Reach::Cloud(cloud) => restore_through(root, cloud, &server, id).await?,
+        let restored = match replace {
+            None => restore_on(root, &server, id, None).await?,
+            Some(replace) => restore_replacing(root, &server, id, replace).await?,
         };
         Ok::<_, Error>((server, restored))
     })?;
     let (note, next) = match restored.place {
-        TrashPlace::Root => volume_next(root, &restored.name),
-        TrashPlace::Slot | TrashPlace::Copy => (None, Vec::new()),
+        TrashPlace::Root if replace.is_none() => volume_next(root, &restored.name),
+        TrashPlace::Root | TrashPlace::Slot | TrashPlace::Copy => (None, Vec::new()),
     };
     out.reply(
         &json!({ "server": server.name, "restored": restored, "next": next }),
         || {
             crate::ui::stream(match restored.place {
+                TrashPlace::Root if restored.replaced.is_some() => format!(
+                    "Restored {} on {} in place of its copy there.",
+                    restored.name, server.name
+                ),
                 TrashPlace::Root => format!(
                     "Restored {} on {}. No service mounts it yet.",
                     restored.name, server.name
@@ -172,6 +219,12 @@ pub(in crate::handlers) fn restore(
                     restored.name, server.name
                 ),
             });
+            if let Some(replaced) = restored.replaced {
+                crate::ui::note(format_args!(
+                    "The copy it replaced is in {}'s Trash as {replaced} for 7 days.",
+                    server.name
+                ));
+            }
             if let Some(note) = &note {
                 crate::ui::note(note);
             }
@@ -180,6 +233,334 @@ pub(in crate::handlers) fn restore(
             }
         },
     )
+    .map_err(Into::into)
+}
+
+const DEFAULT_RESTORE_BOUND_BYTES: u64 = 5_000_000_000;
+const MIN_RESTORE_BOUND_BYTES: u64 = 1_000_000;
+
+#[derive(Deserialize)]
+struct RestoredIntoOutput {
+    restored: TrashRestoredInto,
+}
+
+fn restore_trash_bound(entry: &TrashEntry) -> Result<ProvisionedVolumeMaximumBytes, Error> {
+    let base = entry
+        .bound_bytes
+        .unwrap_or_else(|| entry.used_bytes.max(DEFAULT_RESTORE_BOUND_BYTES));
+    let bytes = base.max(entry.used_bytes).max(MIN_RESTORE_BOUND_BYTES);
+    ProvisionedVolumeMaximumBytes::try_from(bytes).map_err(Error::command)
+}
+
+fn restore_into_next(
+    project: &ployz_store::ProjectName,
+    environment: &ployz_store::EnvironmentName,
+    volume: &ployz_store::VolumeName,
+) -> Vec<String> {
+    let scope = format!(
+        "--project {} --env {}",
+        shell_words::quote(project.as_str()),
+        shell_words::quote(environment.as_str()),
+    );
+    vec![
+        format!("ployz set SERVICE.mounts.{volume}=/path {scope}"),
+        format!("ployz deploy {scope}"),
+    ]
+}
+
+fn restore_into(
+    root: &ArgMatches,
+    matches: &ArgMatches,
+    id: TrashId,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
+    let into_name = store::volume_name(matches, "into")?;
+    let server_name = matches
+        .get_one::<String>("server")
+        .ok_or_else(|| Error::usage("--into restores through Ployz Cloud; pass --server NAME."))?;
+    let environment = store::environment(matches)?;
+    let store = store::store(root)?;
+    let runtime = runtime()?;
+    let server = runtime.block_on(through_cloud(root, server_name))?;
+    let Reach::Cloud(cloud) = &server.reach else {
+        unreachable!("through_cloud always returns Reach::Cloud");
+    };
+    let entry = cloud
+        .trash
+        .entries
+        .iter()
+        .find(|entry| entry.id == id)
+        .ok_or_else(|| {
+            Error::not_found(format!("{}'s Trash holds no entry {id}.", server.name)).hint(
+                Hint::Inspect(format!(
+                    "ployz volume trash ls --server {}",
+                    shell_words::quote(&server.name)
+                )),
+            )
+        })?;
+    let cluster = cloud.cluster.ok_or_else(|| {
+        Error::unavailable("Couldn't read your cluster's key. Try again. Nothing was restored.")
+    })?;
+    let signing = cloud.signing("Nothing was restored.")?;
+    let bound = restore_trash_bound(entry)?;
+    let at = Timestamp::from_millis(
+        u64::try_from(entry.trashed_at.max(0))
+            .unwrap_or(0)
+            .saturating_mul(1000),
+    )
+    .map_err(Error::command)?;
+    let entry_name = entry.name.to_string();
+    let staged = store.write(&ployz_store::RestoreTrash {
+        id: ployz_store::VolumeId::parse(store::mint())?,
+        environment,
+        name: into_name,
+        trash_id: id,
+        machine: server.id,
+        source_name: entry_name.clone(),
+        bound,
+        at,
+        made_at: Timestamp::now(),
+        nonce: BirthNonce::from_bytes(*uuid::Uuid::new_v4().as_bytes()),
+    })?;
+    let signed_approval = (|| -> Result<String, Error> {
+        let approval = TrashIntoApproval::drafted(&TrashIntoTerms {
+            cluster,
+            machine: server.id,
+            id,
+            namespace: staged.namespace.clone(),
+            into: staged.into.clone(),
+            birth: staged.birth.clone(),
+            issued_at: Timestamp::now(),
+            signer: SignerKey::Device(signing.device_key()),
+        });
+        serde_json::to_string(&signing.sign(&approval)?).map_err(Error::command)
+    })();
+    let discard_staged = || {
+        if let Ok(path) =
+            ployz_store::SettingPath::parse(&format!("volumes.{}", staged.volume.name))
+        {
+            let _ = store.try_write(&ployz_store::Discard {
+                paths: Vec::new(),
+                environment: ployz_store::EnvironmentRef {
+                    project: Some(staged.environment.project.clone()),
+                    environment: Some(staged.environment.name.clone()),
+                },
+                target: None,
+                path: Some(path),
+                version: None,
+            });
+        }
+    };
+    let approval_json = match signed_approval {
+        Ok(json) => json,
+        Err(error) => {
+            discard_staged();
+            return Err(error);
+        }
+    };
+    let key = uuid::Uuid::new_v4().to_string();
+    let ran = runtime
+        .block_on(crate::published::run_on(
+            &cloud.credential,
+            "server_trash_restore_into",
+            json!({
+                "machine": server.id,
+                "project": staged.environment.project,
+                "environment": staged.environment.name,
+                "bound": bound.get(),
+                "approval": approval_json,
+            }),
+            cloud::http::Carried::key(&key),
+        ))
+        .map_err(|error| {
+            let error: Error = error.into();
+            if !matches!(
+                error.report().code,
+                RpcErrorCode::Unavailable | RpcErrorCode::Internal | RpcErrorCode::Unknown(_)
+            ) {
+                discard_staged();
+            }
+            error
+        })?;
+    let RestoredIntoOutput { restored } =
+        serde_json::from_value(ran.output).map_err(|_| unread())?;
+    let next = restore_into_next(
+        &staged.environment.project,
+        &staged.environment.name,
+        &staged.volume.name,
+    );
+    out.reply(
+        &json!({
+            "server": server.name,
+            "restored": restored,
+            "volume": staged.volume,
+            "environment": staged.environment,
+            "next": next,
+        }),
+        || {
+            crate::ui::stream(format!(
+                "Restored {} from {} into {}/{} as {}. No service mounts it yet.",
+                entry_name,
+                server.name,
+                staged.environment.project,
+                staged.environment.name,
+                staged.volume.name,
+            ));
+            for next in &next {
+                crate::ui::hint(&Hint::Next(next.clone()));
+            }
+        },
+    )
+    .map_err(Into::into)
+}
+
+async fn restore_on(
+    root: &ArgMatches,
+    server: &Server,
+    id: TrashId,
+    replace: Option<Replace>,
+) -> Result<TrashRestored, Error> {
+    match &server.reach {
+        Reach::Socket(client) => restore_here(root, server, client, id, replace).await,
+        Reach::Cloud(cloud) => restore_through(root, cloud, server, id, replace).await,
+    }
+}
+
+async fn restore_replacing(
+    root: &ArgMatches,
+    server: &Server,
+    id: TrashId,
+    replace: Replace,
+) -> Result<TrashRestored, Error> {
+    let name = match &server.reach {
+        Reach::Socket(_) => read(server).await?,
+        Reach::Cloud(cloud) => cloud.trash.clone(),
+    }
+    .entries
+    .into_iter()
+    .find(|entry| entry.id == id && entry.place == TrashPlace::Root)
+    .map(|entry| entry.name)
+    .ok_or_else(|| {
+        Error::not_found(format!(
+            "{}'s Trash holds no deleted Volume {id} to put back.",
+            server.name
+        ))
+        .hint(Hint::Inspect("ployz volume trash ls".to_owned()))
+    })?;
+    let mut control = match &server.reach {
+        Reach::Socket(client) => client.clone(),
+        Reach::Cloud(_) => crate::handlers::route::connect(leaf_matches(root), None).await?,
+    };
+    let held = running_on(&mut control, server.id, &name).await?;
+    let mut stopping = Vec::new();
+    for service in &held {
+        stopping.push(service.clone());
+        if let Err(error) = change(
+            &control,
+            server,
+            std::slice::from_ref(service),
+            ContainerAction::Stop,
+        )
+        .await
+        {
+            if let Err(start) = change(&control, server, &stopping, ContainerAction::Start).await {
+                crate::ui::warn(start.report().message);
+            }
+            return Err(error);
+        }
+    }
+    let restored = restore_on(root, server, id, Some(replace)).await;
+    let started = change(&control, server, &held, ContainerAction::Start).await;
+    match (restored, started) {
+        (Ok(restored), Ok(())) => Ok(restored),
+        (Ok(restored), Err(start)) => {
+            crate::ui::warn(start.report().message);
+            Ok(restored)
+        }
+        (Err(error), Ok(())) => Err(error),
+        (Err(error), Err(start)) => {
+            crate::ui::warn(start.report().message);
+            Err(error)
+        }
+    }
+}
+
+async fn running_on(
+    client: &mut Client,
+    machine: MachineId,
+    name: &DockerVolumeName,
+) -> Result<Vec<ServiceObservation>, Error> {
+    let machines = client.machines().await?;
+    let live = client
+        .live_services_from(&machines, EnvironmentValues::Redacted)
+        .await?;
+    Ok(live
+        .services()
+        .into_iter()
+        .filter_map(|service| {
+            let containers: Vec<_> = service
+                .containers
+                .iter()
+                .filter(|container| {
+                    let observed = container.as_observation();
+                    observed.machine_id == machine
+                        && observed.runtime.is_running()
+                        && observed
+                            .resolved_spec
+                            .volume_graph()
+                            .mounted_volumes()
+                            .any(|volume| volume.source.docker_volume_name() == Some(name))
+                })
+                .cloned()
+                .collect();
+            (!containers.is_empty()).then(|| ServiceObservation {
+                containers,
+                hook_containers: Vec::new(),
+                ..service
+            })
+        })
+        .collect())
+}
+
+async fn change(
+    client: &Client,
+    server: &Server,
+    services: &[ServiceObservation],
+    action: ContainerAction,
+) -> Result<(), Error> {
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let mut failed = None;
+    for service in services {
+        let outcomes = client
+            .clone()
+            .change_observed_service(service, action, None, None, &cancellation)
+            .await;
+        if let Some(failure) = outcomes.failures.into_iter().next() {
+            let error = Error::from(failure.error.error).context(format!(
+                "Couldn't {action} {} on {}.",
+                service.identity, server.name
+            ));
+            if action == ContainerAction::Stop {
+                return Err(error);
+            }
+            if let Some(earlier) = failed.replace(error) {
+                crate::ui::warn(earlier.report().message);
+            }
+            continue;
+        }
+        crate::ui::stream(format_args!(
+            "{} {} on {}.",
+            match action {
+                ContainerAction::Stop => "Stopped",
+                ContainerAction::Start => "Started",
+                ContainerAction::Restart => "Restarted",
+                ContainerAction::Remove => "Removed",
+            },
+            service.identity,
+            server.name
+        ));
+    }
+    failed.map_or(Ok(()), Err)
 }
 
 async fn restore_here(
@@ -187,19 +568,22 @@ async fn restore_here(
     server: &Server,
     client: &Client,
     id: TrashId,
+    replace: Option<Replace>,
 ) -> Result<TrashRestored, Error> {
-    let first = restore_call(client, server, id, false).await?;
+    let first = restore_call(client, server, id, false, None).await?;
     match first.state {
         TrashRestore::Pinned { .. } => {
             let view = client.runtime_rows().await?;
             let seen = copies(client, &view, &first.name, true).await;
-            proven(&first.name, id, server.id, &view, &seen).map_err(|refused| {
-                refused.context(format!(
-                    "Didn't restore {id}. It stays in {}'s Trash as restoring for 7 more days.",
-                    server.name
-                ))
-            })?;
-            restore_call(client, server, id, true)
+            proven(&first.name, id, server.id, replace.is_some(), &view, &seen).map_err(
+                |refused| {
+                    refused.context(format!(
+                        "Didn't restore {id}. It stays in {}'s Trash as restoring for 7 more days.",
+                        server.name
+                    ))
+                },
+            )?;
+            restore_call(client, server, id, true, replace)
                 .await
                 .map_err(|error| uncertain(root, server, id, error))
         }
@@ -212,11 +596,12 @@ async fn restore_through(
     cloud: &Cloud,
     server: &Server,
     id: TrashId,
+    replace: Option<Replace>,
 ) -> Result<TrashRestored, Error> {
     let approval = approve(
         cloud,
         server,
-        TrashAction::Restore,
+        TrashAction::of(replace),
         vec![id],
         "Nothing was restored.",
     )?;
@@ -268,12 +653,14 @@ async fn restore_call(
     server: &Server,
     id: TrashId,
     promote: bool,
+    replace: Option<Replace>,
 ) -> Result<TrashRestored, Error> {
     client
         .call_shared::<op::RestoreTrash>(
             RestoreTrashRequest {
                 id,
                 promote,
+                replace,
                 approval: None,
             },
             once(),
@@ -591,91 +978,7 @@ fn confirm_all(server: &str, retry: Rerun, shown: &[String]) -> Result<(), Error
     )
 }
 
-/// Refuses unless every member of `view` answered, the view lists this Server `here`, and
-/// each member proved from the Pool it knows is its own, healthy, that it holds no copy of
-/// `name` and no entry of it a restore pinned, besides `id` here: the pinned root then
-/// can't become a second writer. An answer without that proof, from a Ployz that doesn't
-/// know how, proves nothing.
-pub(crate) fn proven(
-    name: &DockerVolumeName,
-    id: TrashId,
-    here: MachineId,
-    view: &RuntimeView,
-    seen: &[Seen],
-) -> Result<(), Error> {
-    answered(name, seen)?;
-    let members_answered = view
-        .machines()
-        .all(|row| seen.iter().any(|seen| seen.id == row.machine.id));
-    let listed = view.decoded_machines().any(|row| row.machine.id == here);
-    if !members_answered || !listed || view.incomplete_machines().next().is_some() {
-        return Err(Error::unavailable(
-            "Restore needs every Server of the Cluster to answer, and they aren't all known yet. \
-             Try again.",
-        ));
-    }
-    let holding: Vec<&str> = seen
-        .iter()
-        .filter(|seen| matches!(seen.copy, Ok(Some(_))))
-        .map(|seen| seen.name.as_str())
-        .collect();
-    if !holding.is_empty() {
-        return Err(Error::conflict(format!(
-            "Volume {name} has a copy on {}, so this data would come back as a second copy.",
-            holding.join(", ")
-        )));
-    }
-    for seen in seen {
-        let unproven = |why: &str| {
-            Err(Error::unavailable(format!(
-                "{} can't show that it holds no copy of {name}, since {why}.",
-                seen.name
-            )))
-        };
-        let older = || {
-            Err(Error::unavailable(format!(
-                "{} runs a Ployz too old to show that it holds no copy of {name}. Upgrade Ployz \
-                 there first.",
-                seen.name
-            )))
-        };
-        match &seen.read {
-            None | Some(PoolRead::Unknown) => return older(),
-            Some(PoolRead::Unproven { why }) => return unproven(why),
-            Some(PoolRead::Pool {
-                name: pool, health, ..
-            }) if health != "ONLINE" => {
-                return unproven(&format!("its Pool {pool} is {health}"));
-            }
-            Some(PoolRead::Pool { .. } | PoolRead::Unheld) => {}
-        }
-        let Some(pinned) = &seen.pinned else {
-            return older();
-        };
-        if let Some(other) = pinned
-            .iter()
-            .find(|pinned| !(seen.id == here && **pinned == id))
-        {
-            return Err(Error::conflict(format!(
-                "Volume {name} is also being restored on {} from Trash entry {other}. Pick the \
-                 one to keep, and delete the other with `sudo ployz volume trash empty ID` on \
-                 its Server.",
-                seen.name
-            )));
-        }
-        // This Server must still show the pin it just took, in the Pool it proves from: an
-        // answer from another Pool, or none, says nothing about the one the promote lands in.
-        if seen.id == here
-            && (!matches!(seen.read, Some(PoolRead::Pool { .. })) || pinned.as_slice() != [id])
-        {
-            return Err(Error::unavailable(format!(
-                "{} no longer shows {id} pinned in its own Pool. Run the restore again.",
-                seen.name
-            )));
-        }
-    }
-    Ok(())
-}
+pub(crate) use crate::volume::trash::proven;
 
 async fn connect(root: &ArgMatches) -> Result<Server, Error> {
     let matches = leaf_matches(root);

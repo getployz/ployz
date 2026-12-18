@@ -3,6 +3,8 @@ import type { Machine, RuntimeView } from "@ployz/sdk";
 import type { CapabilityName } from "@ployz/sdk/capabilities";
 import { Data } from "effect";
 
+export const runsPloyz03 = ({ device_enforcement }: { readonly device_enforcement?: boolean | null }) => device_enforcement === false;
+
 export type Requirement = { readonly capability: CapabilityName; readonly feature: string; readonly plural?: true };
 
 export const requirements = {
@@ -13,9 +15,9 @@ export const requirements = {
   volumeOrigin: { capability: "ployz.volume.origin.v1", feature: "Volume move" },
   volumeStart: { capability: "ployz.volume.start.v1", feature: "Volume move" },
   volumeStartImage: { capability: "ployz.volume.start.image.v1", feature: "Volume move" },
-  volumeCutRunning: { capability: "ployz.volume.cut.running.v1", feature: "Volume move" },
   volumeKeepWritten: { capability: "ployz.volume.keep-written.v1", feature: "Volume sync" },
   volumeShrink: { capability: "ployz.volume.size.shrink.v1", feature: "Volume shrink" },
+  trashRestoreInto: { capability: "ployz.volume.trash-restore-into.v1", feature: "Trash restore" },
   pruneImages: { capability: "ployz.image.prune.v1", feature: "Image cleanup" },
   buildGrantInspect: { capability: "ployz.build.grant.inspect.v1", feature: "GitHub builds", plural: true },
   forget: { capability: "ployz.machine.forget.v1", feature: "Server removal" },

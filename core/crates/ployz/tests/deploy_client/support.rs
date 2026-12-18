@@ -33,11 +33,7 @@ use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Response, Status, Streaming, transport::Server};
 
-#[path = "../support/inspect_telemetry.rs"]
-mod inspect_telemetry_fixture;
-
-#[path = "../support/memory.rs"]
-mod memory;
+use super::{inspect_telemetry_fixture, memory};
 pub(super) use memory::connected_in_memory;
 
 #[path = "../support/build.rs"]
@@ -85,6 +81,7 @@ pub(super) struct DeployService {
     pub(super) describe_once: Option<Arc<AtomicUsize>>,
     /// Once set, `DescribeContract` is refused as unauthenticated, with this message.
     pub(super) describe_refusal: Arc<Mutex<Option<String>>>,
+    pub(super) advertises: Vec<&'static str>,
     /// Docker Volumes created and not yet removed.
     pub(super) volumes: Arc<Mutex<Vec<DockerVolume>>>,
     /// Volume copies every Machine reports from storage.
@@ -202,6 +199,7 @@ impl DeployService {
             machines_error: Arc::new(Mutex::new(None)),
             describe_once: None,
             describe_refusal: Arc::new(Mutex::new(None)),
+            advertises: Vec::new(),
             volumes: Arc::new(Mutex::new(Vec::new())),
             copies: Arc::new(Mutex::new(BTreeMap::new())),
             rotations: Arc::new(Mutex::new(BTreeMap::new())),
@@ -942,6 +940,8 @@ impl FakeMachine for DeployService {
                 .map(|name| CapabilityName::parse(name).unwrap()),
             );
         }
+        capabilities
+            .extend((self.advertises.iter()).map(|name| CapabilityName::parse(*name).unwrap()));
         if self.builds.is_some() {
             capabilities.extend(
                 [
@@ -1686,6 +1686,12 @@ impl FakeMachine for DeployService {
         _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         unused()
+    }
+    async fn push_route_hint(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        reply(ployz_core::PushRouteHintResponse {})
     }
     async fn prune_images(
         &self,

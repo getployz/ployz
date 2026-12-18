@@ -142,6 +142,7 @@ fn quarantined_root() -> tempfile::TempDir {
 
 #[test]
 fn a_build_killed_mid_solve_does_not_wedge_every_later_build() {
+    let _host_builder = ployz_build::test_support::hold_host_builder();
     let root = quarantined_root();
     let (policy, _) = kill_a_build_mid_solve(root.path(), false);
     // Every process of that Build is gone, and so is its builder.
@@ -156,6 +157,7 @@ fn a_build_killed_mid_solve_does_not_wedge_every_later_build() {
 
 #[test]
 fn daemon_start_recovers_a_slot_whose_build_was_killed() {
+    let _host_builder = ployz_build::test_support::hold_host_builder();
     let root = quarantined_root();
     let (policy, _) = kill_a_build_mid_solve(root.path(), false);
     fs::write(root.path().join("builder-gone"), "").unwrap();
@@ -166,6 +168,7 @@ fn daemon_start_recovers_a_slot_whose_build_was_killed() {
 
 #[test]
 fn cache_clear_recovers_a_slot_whose_build_was_killed() {
+    let _host_builder = ployz_build::test_support::hold_host_builder();
     let root = quarantined_root();
     let (policy, _) = kill_a_build_mid_solve(root.path(), false);
     fs::write(root.path().join("builder-gone"), "").unwrap();
@@ -179,6 +182,7 @@ fn cache_clear_recovers_a_slot_whose_build_was_killed() {
 
 #[test]
 fn a_killed_build_whose_solve_survives_stays_quarantined() {
+    let _host_builder = ployz_build::test_support::hold_host_builder();
     let root = quarantined_root();
     let (policy, solve) = kill_a_build_mid_solve(root.path(), true);
     fs::write(root.path().join("builder-gone"), "").unwrap();

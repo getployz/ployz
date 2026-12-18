@@ -7,7 +7,6 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectSeparator, Select
 import { leavingServer, placedServices, unreadEnvironments } from "#/modules/machines/server-move";
 import { useServerPolicy } from "#/modules/machines/server-policy.hooks";
 import { regionName, regionOf } from "#/modules/machines/server-regions";
-import { regionLabels } from "#/modules/machines/server-region-rules";
 import { useOwnedNamespaces } from "#/modules/config-store/store-namespaces.hooks";
 import { nameNotSaved, useNameRegion, useNewRegions } from "#/modules/machines/server-regions.hooks";
 import { needsAttention, serverStatus } from "#/modules/machines/server-status";
@@ -21,11 +20,12 @@ const NEW_REGION = "new region";
 
 type Move = { readonly region: string; readonly created: NamedRegion | null };
 
-export function ServerRegionSection({ machine, machines, services, regions, organizationSlug, gate }: {
+export function ServerRegionSection({ machine, machines, services, labels, regions, organizationSlug, gate }: {
   machine: RuntimeMachineRecord;
   machines: readonly RuntimeMachineRecord[];
   /** What runs on this Server. */
   services: readonly { readonly identity: string; readonly name: string; readonly namespace: string | null }[];
+  labels: readonly string[] | undefined;
   /** Undefined until the region names arrive. */
   regions: readonly NamedRegion[] | undefined;
   organizationSlug: string;
@@ -39,8 +39,7 @@ export function ServerRegionSection({ machine, machines, services, regions, orga
   const [confirming, setConfirming] = useState(false);
   const [moving, setMoving] = useState<Move | null>(null);
   const [refused, setRefused] = useState(false);
-  const labels = regionLabels(machines);
-  const check = useNewRegions(organizationSlug, naming ? [draft] : [], labels)(draft);
+  const check = useNewRegions(organizationSlug, naming ? [draft] : [], labels ?? [])(draft);
   const choices = regions ?? [];
   const label = policy.region;
   const held = owned.shown.kind === "reading" ? "Reading what runs here…"
@@ -65,7 +64,7 @@ export function ServerRegionSection({ machine, machines, services, regions, orga
   };
   const send = ({ region, created }: Move) => {
     policy.request({ region });
-    if (created !== null) nameRegion(created, labels, true).catch((error) => nameNotSaved(created, error));
+    if (created !== null && labels !== undefined) nameRegion(created, labels, true).catch((error) => nameNotSaved(created, error));
   };
   const change = (move: Move) => {
     const namespaces = current();
@@ -131,7 +130,7 @@ export function ServerRegionSection({ machine, machines, services, regions, orga
             onBlur={() => { if (draft === "") stopNaming(); }}
           />
         ) : (
-          <Select disabled={!gate.allowed || held !== null || policy.applying} value={regionOf(label, choices)?.key ?? label} onValueChange={choose}>
+          <Select disabled={!gate.allowed || labels === undefined || held !== null || policy.applying} value={regionOf(label, choices)?.key ?? label} onValueChange={choose}>
             <SelectTrigger aria-label="Region" title={gate.reason}>
               <SelectValue>{regionName(label, regions)}</SelectValue>
               {policy.applying ? <Spinner className="ml-auto" /> : null}

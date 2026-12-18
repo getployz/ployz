@@ -54,7 +54,7 @@ export const observeOrganizationCopies: CopyObserver = (organizationId) =>
     Effect.catchTag("ClusterNotPaired", () => Effect.succeed([])),
   );
 
-function unheldRootNames(copies: CopyObservation["copies"], configNames: ReadonlySet<string>): string[] {
+export function unheldRootNames(copies: CopyObservation["copies"], configNames: ReadonlySet<string>): string[] {
   const roots = copies.filter((copy) => copy.role !== "slot" && !configNames.has(copy.name));
   return [...new Set(roots.map((copy) => copy.name))].sort();
 }

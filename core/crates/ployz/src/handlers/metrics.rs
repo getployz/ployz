@@ -156,15 +156,17 @@ pub fn metrics(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
                     gaps.extend(&live.unanswered, &[]);
                     let table = report(&live, &name);
                     let services = services(&live);
-                    return out.fanout("metrics", &live, &gaps, || {
-                        ui::stream(&name);
-                        ui::rows(&table);
-                        if !services.is_empty() {
-                            ui::stream("");
-                            ui::rows(&services);
-                        }
-                        ui::note(note);
-                    });
+                    return out
+                        .fanout("metrics", &live, &gaps, || {
+                            ui::stream(&name);
+                            ui::rows(&table);
+                            if !services.is_empty() {
+                                ui::stream("");
+                                ui::rows(&services);
+                            }
+                            ui::note(note);
+                        })
+                        .map_err(Into::into);
                 }
                 Asked::Services(asked) => asked,
             };
@@ -197,11 +199,13 @@ pub fn metrics(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
                     return Err(refusal);
                 }
                 let table = report(live, &asked.named);
-                return out.fanout("metrics", live, &gaps, || {
-                    ui::stream(&asked.named);
-                    ui::rows(&table);
-                    ui::note(note);
-                });
+                return out
+                    .fanout("metrics", live, &gaps, || {
+                        ui::stream(&asked.named);
+                        ui::rows(&table);
+                        ui::note(note);
+                    })
+                    .map_err(Into::into);
             }
             if refusals.len() == read.len()
                 && let Some(refusal) = refusals.next()

@@ -9,8 +9,6 @@ const STAYS = {
   unowned: { badge: "Skipped", variant: "secondary", why: "No project owns it" },
 } as const satisfies Record<NonNullable<DrainDialogRow["stays"]>, { badge: string; variant: "destructive" | "warning" | "secondary"; why: string }>;
 
-const WITH_DATA = { badge: "Moves with data", variant: "secondary", why: "Its volume moves with it" } as const;
-
 /** "it mounts data and cache" as the dialog's line: "Stays: it mounts data and cache". */
 const staysWhy = (why: string) => `Stays: ${why}`;
 
@@ -24,8 +22,8 @@ export function DrainDialog({ serverName, rows, open, onOpenChange, onConfirm }:
   onConfirm: () => void;
 }) {
   const moves = rows.some((row) => row.stays === null);
-  const withData = rows.some((row) => row.withData);
   const globals = rows.filter((row) => row.stays === "global").map((row) => row.name);
+  const dataStays = rows.some((row) => row.stays === "data");
   return (
     <ConfirmDialog
       open={open}
@@ -40,7 +38,7 @@ export function DrainDialog({ serverName, rows, open, onOpenChange, onConfirm }:
             <>
               <ItemGroup aria-label={`Running on ${serverName}`} className="max-h-72 overflow-y-auto text-foreground">
                 {rows.map((row) => {
-                  const badge = row.withData ? WITH_DATA : row.stays === null ? null : STAYS[row.stays];
+                  const badge = row.stays === null ? null : STAYS[row.stays];
                   const why = row.why === null ? badge?.why : staysWhy(row.why);
                   return (
                     <Item key={row.key} variant="outline" size="xs" data-row={row.key}>
@@ -58,13 +56,9 @@ export function DrainDialog({ serverName, rows, open, onOpenChange, onConfirm }:
           )}
           {globals.length > 0 ? (
             <p className="text-destructive">{globalsStopDrain(globals)}</p>
-          ) : (
-            <p>
-              {withData
-                ? `A service with a volume here moves with its data, one at a time. It stops while its last changes copy.`
-                : `A service whose data can't move with it stays on ${serverName}.`}
-            </p>
-          )}
+          ) : dataStays ? (
+            <p>A service whose data can't move with it stays on {serverName}.</p>
+          ) : null}
         </div>
       }
       actionLabel="Drain"

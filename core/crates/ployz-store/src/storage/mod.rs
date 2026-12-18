@@ -459,6 +459,28 @@ const MIGRATIONS: &[(&str, Step)] = &[
         "0073_environment_asks_inherit",
         Step::Sql(include_str!("migrations/0073_environment_asks_inherit.sql")),
     ),
+    (
+        // When its Organization last forgot its Cluster: a move staged before then has
+        // nothing left to move.
+        "0074_cluster_forgotten_at",
+        Step::Sql(include_str!("migrations/0074_cluster_forgotten_at.sql")),
+    ),
+    (
+        "0075_volume_forgotten_birth",
+        Step::Sql(include_str!("migrations/0075_volume_forgotten_birth.sql")),
+    ),
+    (
+        "0076_environment_applied",
+        Step::Sql(include_str!("migrations/0076_environment_applied.sql")),
+    ),
+    (
+        "0077_staged",
+        Step::Sql(include_str!("migrations/0077_staged.sql")),
+    ),
+    (
+        "0078_project_created",
+        Step::Sql(include_str!("migrations/0078_project_created.sql")),
+    ),
 ];
 
 enum Step {
@@ -667,6 +689,10 @@ pub(crate) trait Tx {
     }
 
     fn observe_expired_cleanup(&mut self, _id: &crate::DeploymentId) {}
+
+    fn staged_by(&self) -> Option<&crate::StagedBy> {
+        None
+    }
 
     /// Run a statement and return how many rows it changed.
     fn execute(&mut self, sql: &str, params: &[Param<'_>]) -> Result<usize, RpcError>;

@@ -1,8 +1,7 @@
 use ployz::connect::Call;
 use std::sync::Arc;
 
-#[path = "support/containers.rs"]
-mod containers;
+use crate::support::containers;
 
 use ployz::{
     connect::{SystemConnector, connect_selected_with},

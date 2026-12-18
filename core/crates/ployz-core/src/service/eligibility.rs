@@ -36,101 +36,94 @@ pub enum ServicePlacementUnknownReason {
     MissingStorageEvidence,
 }
 
-impl RequestedServiceSpec {
-    /// Assess role admission for this spec under its qualified identity.
-    ///
-    /// Identity alone decides the role gate. The two Ingress door identities
-    /// need `accepts_ingress` whatever their shape, because the daemon is what
-    /// admits or refuses the shape.
-    #[must_use]
-    pub fn placement_eligibility_in_namespace(
-        &self,
-        namespace: &crate::Namespace,
-        machine: &Machine,
-        storage: Option<&MachineStorageObservation>,
-    ) -> ServicePlacementEligibility {
-        if preview_elsewhere(namespace, machine) {
-            return ServicePlacementEligibility::Ineligible(
-                ServicePlacementIneligibleReason::PlacementMismatch,
-            );
-        }
-        let gate = RoleGate::of(&crate::QualifiedService::new(
-            namespace.clone(),
-            self.name.clone(),
-        ));
-        placement_eligibility(
-            Where {
-                placement: &self.placement,
-                regions: &self.regions,
-                rows: &self.rows,
-                skips_pools: skips_pools(&self.mode, namespace),
-            },
-            self.volume_graph(),
-            machine,
-            storage,
-            gate,
-        )
-    }
+/// Assess role admission for this spec under its qualified identity.
+///
+/// Identity alone decides the role gate. The two Ingress door identities
+/// need `accepts_ingress` whatever their shape, because the daemon is what
+/// admits or refuses the shape.
+#[must_use]
+pub fn requested_placement_eligibility(
+    spec: &RequestedServiceSpec,
+    namespace: &crate::Namespace,
+    machine: &Machine,
+    storage: Option<&MachineStorageObservation>,
+) -> ServicePlacementEligibility {
+    eligibility_in_namespace(
+        namespace,
+        &spec.name,
+        Where {
+            placement: &spec.placement,
+            regions: &spec.regions,
+            rows: &spec.rows,
+            skips_pools: skips_pools(&spec.mode, namespace),
+        },
+        spec.volume_graph(),
+        machine,
+        storage,
+    )
 }
 
-impl ResolvedServiceSpec {
-    /// Assess role admission for this spec under its qualified identity.
-    ///
-    /// Identity alone decides the role gate. The two Ingress door identities
-    /// need `accepts_ingress` whatever their shape, because the daemon is what
-    /// admits or refuses the shape.
-    #[must_use]
-    pub fn placement_eligibility_in_namespace(
-        &self,
-        namespace: &crate::Namespace,
-        machine: &Machine,
-        storage: Option<&MachineStorageObservation>,
-    ) -> ServicePlacementEligibility {
-        if preview_elsewhere(namespace, machine) {
-            return ServicePlacementEligibility::Ineligible(
-                ServicePlacementIneligibleReason::PlacementMismatch,
-            );
-        }
-        let gate = RoleGate::of(&crate::QualifiedService::new(
-            namespace.clone(),
-            self.name.clone(),
-        ));
-        placement_eligibility(
-            Where {
-                placement: &self.placement,
-                regions: &self.regions,
-                rows: &self.rows,
-                skips_pools: skips_pools(&self.mode, namespace),
-            },
-            self.volume_graph(),
-            machine,
-            storage,
-            gate,
-        )
-    }
+/// [`requested_placement_eligibility`] for a resolved spec.
+#[must_use]
+pub fn resolved_placement_eligibility(
+    spec: &ResolvedServiceSpec,
+    namespace: &crate::Namespace,
+    machine: &Machine,
+    storage: Option<&MachineStorageObservation>,
+) -> ServicePlacementEligibility {
+    eligibility_in_namespace(
+        namespace,
+        &spec.name,
+        Where {
+            placement: &spec.placement,
+            regions: &spec.regions,
+            rows: &spec.rows,
+            skips_pools: skips_pools(&spec.mode, namespace),
+        },
+        spec.volume_graph(),
+        machine,
+        storage,
+    )
 }
 
-impl crate::ServiceStorageSpec {
-    /// Recheck storage requirements and selectors on the preparing Machine.
-    #[must_use]
-    pub fn placement_eligibility(
-        &self,
-        machine: &Machine,
-        storage: Option<&MachineStorageObservation>,
-    ) -> ServicePlacementEligibility {
-        placement_eligibility(
-            Where {
-                placement: &self.placement,
-                regions: &BTreeMap::new(),
-                rows: &[],
-                skips_pools: false,
-            },
-            self.volume_graph(),
-            machine,
-            storage,
-            RoleGate::Services,
-        )
+fn eligibility_in_namespace(
+    namespace: &crate::Namespace,
+    name: &crate::ServiceName,
+    place: Where<'_>,
+    volumes: &ServiceVolumeGraph,
+    machine: &Machine,
+    storage: Option<&MachineStorageObservation>,
+) -> ServicePlacementEligibility {
+    if preview_elsewhere(namespace, machine) {
+        return ServicePlacementEligibility::Ineligible(
+            ServicePlacementIneligibleReason::PlacementMismatch,
+        );
     }
+    let gate = RoleGate::of(&crate::QualifiedService::new(
+        namespace.clone(),
+        name.clone(),
+    ));
+    placement_eligibility(place, volumes, machine, storage, gate)
+}
+
+#[must_use]
+pub fn storage_placement_eligibility(
+    spec: &crate::ServiceStorageSpec,
+    machine: &Machine,
+    storage: Option<&MachineStorageObservation>,
+) -> ServicePlacementEligibility {
+    placement_eligibility(
+        Where {
+            placement: &spec.placement,
+            regions: &BTreeMap::new(),
+            rows: &[],
+            skips_pools: false,
+        },
+        spec.volume_graph(),
+        machine,
+        storage,
+        RoleGate::Services,
+    )
 }
 
 /// Whether `namespace` is a preview homed on another Server than `machine`: the Namespace
@@ -225,6 +218,10 @@ fn placement_eligibility(
 
 #[cfg(test)]
 mod tests {
+    use super::{
+        requested_placement_eligibility, resolved_placement_eligibility,
+        storage_placement_eligibility,
+    };
     use std::{
         collections::BTreeMap,
         num::{NonZeroU32, NonZeroU64},
@@ -381,22 +378,18 @@ mod tests {
             }
 
             assert_eq!(
-                storage_spec.placement_eligibility(&machine, storage.as_ref()),
+                storage_placement_eligibility(&storage_spec, &machine, storage.as_ref()),
                 expected
             );
             assert_eq!(
-                requested.placement_eligibility_in_namespace(
-                    &namespace,
-                    &machine,
-                    storage.as_ref()
-                ),
+                requested_placement_eligibility(&requested, &namespace, &machine, storage.as_ref()),
                 expected
             );
             let resolved = requested
                 .to_resolved(ServiceId::random(), ResolvedUpdateConfig::default())
                 .expect("volume graph is scoped");
             assert_eq!(
-                resolved.placement_eligibility_in_namespace(&namespace, &machine, storage.as_ref()),
+                resolved_placement_eligibility(&resolved, &namespace, &machine, storage.as_ref()),
                 expected
             );
             assert_eq!(crate::ServiceStorageSpec::from(&resolved), storage_spec);
@@ -425,17 +418,17 @@ mod tests {
         ] {
             let namespace = preview.namespace();
             assert_eq!(
-                spec.placement_eligibility_in_namespace(namespace, machine, None),
+                requested_placement_eligibility(&spec, namespace, machine, None),
                 expected
             );
             assert_eq!(
-                resolved.placement_eligibility_in_namespace(namespace, machine, None),
+                resolved_placement_eligibility(&resolved, namespace, machine, None),
                 expected
             );
         }
         let ordinary = crate::Namespace::parse("shop").unwrap();
         assert_eq!(
-            spec.placement_eligibility_in_namespace(&ordinary, &other, None),
+            requested_placement_eligibility(&spec, &ordinary, &other, None),
             ServicePlacementEligibility::Eligible
         );
     }
@@ -462,24 +455,24 @@ mod tests {
                 .to_resolved(ServiceId::random(), ResolvedUpdateConfig::default())
                 .unwrap();
             assert_eq!(
-                noncanonical.placement_eligibility_in_namespace(&reserved, &machine, None),
+                requested_placement_eligibility(&noncanonical, &reserved, &machine, None),
                 ServicePlacementEligibility::Eligible,
                 "{door} is gated on accepts_ingress",
             );
             assert_eq!(
-                resolved.placement_eligibility_in_namespace(&reserved, &machine, None),
+                resolved_placement_eligibility(&resolved, &reserved, &machine, None),
                 ServicePlacementEligibility::Eligible,
                 "{door} is gated on accepts_ingress",
             );
             assert_eq!(
-                noncanonical.placement_eligibility_in_namespace(&app, &machine, None),
+                requested_placement_eligibility(&noncanonical, &app, &machine, None),
                 denied,
                 "{door} outside ployz-system is an ordinary Service",
             );
         }
         let ordinary = at("metrics");
         assert_eq!(
-            ordinary.placement_eligibility_in_namespace(&reserved, &machine, None),
+            requested_placement_eligibility(&ordinary, &reserved, &machine, None),
             denied
         );
 
@@ -487,13 +480,13 @@ mod tests {
         machine.accepts_services = true;
         for door in ["ingress", "ingress-holder"] {
             assert_eq!(
-                at(door).placement_eligibility_in_namespace(&reserved, &machine, None),
+                requested_placement_eligibility(&at(door), &reserved, &machine, None),
                 denied,
                 "{door} needs accepts_ingress",
             );
         }
         assert_eq!(
-            ordinary.placement_eligibility_in_namespace(&reserved, &machine, None),
+            requested_placement_eligibility(&ordinary, &reserved, &machine, None),
             ServicePlacementEligibility::Eligible
         );
     }
@@ -512,12 +505,12 @@ mod tests {
             machine.accepts_services = services;
             machine.accepts_ingress = ingress;
             assert_eq!(
-                router.placement_eligibility_in_namespace(&reserved, &machine, None),
+                requested_placement_eligibility(&router, &reserved, &machine, None),
                 ServicePlacementEligibility::Eligible,
                 "services={services} ingress={ingress}",
             );
             assert_eq!(
-                router.placement_eligibility_in_namespace(&app, &machine, None),
+                requested_placement_eligibility(&router, &app, &machine, None),
                 if services {
                     ServicePlacementEligibility::Eligible
                 } else {
@@ -543,8 +536,8 @@ mod tests {
                 .into_iter()
                 .collect();
             for eligibility in [
-                spec.placement_eligibility_in_namespace(&namespace, &machine, None),
-                resolved.placement_eligibility_in_namespace(&namespace, &machine, None),
+                requested_placement_eligibility(&spec, &namespace, &machine, None),
+                resolved_placement_eligibility(&resolved, &namespace, &machine, None),
             ] {
                 assert_eq!(
                     eligibility == ServicePlacementEligibility::Eligible,

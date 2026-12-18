@@ -57,6 +57,9 @@ pub enum SystemEvent {
     /// direction: the Store records it in the Volume's fixed storage, Applied State
     /// and, where it still says the old size, Working State, at once.
     VolumeResized(VolumeResized),
+    /// Cloud's restore run is about to make a copy of a Volume its writer: the Volume takes
+    /// back the birth it had before a Forget when the copy carries that birth's origin.
+    VolumeRestored(crate::volume::birth::VolumeRestored),
     /// The digest a followed image tag points at now, or that Cloud couldn't read it: a
     /// moved digest deploys the Services that follow the tag.
     TagObserved(crate::tag_follow::TagObserved),
@@ -196,6 +199,10 @@ pub(crate) fn system(
         }),
         SystemEvent::VolumeResized(resized) => {
             crate::volume::size::record(tx, &who, resized, trusted).map(|()| Automated::default())
+        }
+        SystemEvent::VolumeRestored(restored) => {
+            crate::volume::birth::take_back_forgotten_birth(tx, &who, restored)
+                .map(|()| Automated::default())
         }
         SystemEvent::TagObserved(observed) => {
             crate::tag_follow::observed(tx, &who, observed, trusted)
@@ -430,7 +437,7 @@ pub(crate) fn record(
         }
         Ok(Some(Deploy::NoServers)) => crate::trusted::NO_SERVERS.to_owned(),
         Ok(Some(Deploy::NeedsApproval)) => crate::pull_request::NEEDS_APPROVAL.to_owned(),
-        Ok(Some(Deploy::Reapprove(changed))) => crate::auto_rule::reapprove(&changed),
+        Ok(Some(Deploy::Waits(changed))) => crate::auto_rule::waits_for_deploy_reason(&changed),
         Ok(Some(Deploy::Revoked { reason })) => reason,
         Ok(Some(Deploy::Idle) | None) => return Ok(None),
         Err(error) if crate::error::skippable(&error) => error.message,
@@ -457,7 +464,7 @@ pub(crate) enum Deploy {
     NeedsApproval,
     /// It would deploy settings the Environment's automatic deploy rule doesn't
     /// approve: these Services.
-    Reapprove(Vec<ServiceName>),
+    Waits(Vec<ServiceName>),
     Revoked {
         reason: String,
     },
@@ -636,7 +643,7 @@ fn admit(
         let ships = crate::auto_rule::with_image_runners(&sources, ships);
         let changed = crate::auto_rule::changed(rule, &namespace, &target, &sources, &ships);
         if !changed.is_empty() {
-            return Ok(Some(Deploy::Reapprove(changed)));
+            return Ok(Some(Deploy::Waits(changed)));
         }
     }
     if wait && !passed(tx, who, push.repository_id, &push.head)? {

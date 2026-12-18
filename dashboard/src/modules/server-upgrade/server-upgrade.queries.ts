@@ -1,7 +1,6 @@
-/** @data-source remote: each Server's latest Upgrade attempt and when the latest success ended, latest-ofs over history computed on the server; the change stream refetches it when an attempt changes. The stable Release Channel pointer is cached five minutes here and in Cloud: releases are rare */
-import { queryOptions, skipToken, useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import type { ChannelPointer } from "./server-upgrade";
-import { listLatestServerUpgradesServerFn, readChannelReleaseServerFn } from "./server-upgrade.functions";
+/** @data-source remote: each Server's latest Upgrade attempt and when the latest success ended, latest-ofs over history computed on the server; the change stream refetches it when an attempt changes. The Release Channel pointers are read in one call and cached five minutes here and in Cloud: releases are rare */
+import { type QueryClient, queryOptions, useSuspenseQuery } from "@tanstack/react-query";
+import { listChannelReleasesServerFn, listLatestServerUpgradesServerFn } from "./server-upgrade.functions";
 import { defineChange } from "#/collections/change-log/declare";
 
 /** Each Server's latest attempts; the change stream's `server_upgrade` invalidates this root. */
@@ -12,6 +11,8 @@ export const serverUpgradeChange = defineChange({
   sources: ["server_upgrade_attempt"],
   invalidate: (_slug, scope) => void scope.queryClient.invalidateQueries({ queryKey: serverUpgradeKeys.all }),
 });
+export const refreshServerUpgrades = (queryClient: QueryClient) => queryClient.invalidateQueries({ queryKey: serverUpgradeKeys.all });
+
 /** The Release Channel pointers: their own root, so an attempt changing doesn't refetch them. */
 const channelReleaseKeys = { all: ["channel-release"] as const };
 
@@ -24,11 +25,10 @@ export function latestServerUpgradesQueryOptions(organizationSlug: string) {
   });
 }
 
-/** The newest release `pointer` names; a null pointer reads nothing. Cloud caches the pointer for a few minutes too. */
-export function channelReleaseQueryOptions(pointer: ChannelPointer | null) {
+export function channelReleasesQueryOptions(organizationSlug: string) {
   return queryOptions({
-    queryKey: [...channelReleaseKeys.all, pointer?.channel ?? null, pointer?.line ?? null] as const,
-    queryFn: pointer === null ? skipToken : () => readChannelReleaseServerFn({ data: pointer }),
+    queryKey: [...channelReleaseKeys.all, organizationSlug] as const,
+    queryFn: () => listChannelReleasesServerFn({ data: { organizationSlug } }),
     staleTime: 5 * 60_000,
   });
 }
@@ -38,7 +38,6 @@ export function useServerUpgrades(organizationSlug: string) {
   return useSuspenseQuery(latestServerUpgradesQueryOptions(organizationSlug)).data;
 }
 
-/** The release `pointer` names, as Query's result: pending, failed, or the release (null with none). Null reads nothing. */
-export function useChannelRelease(pointer: ChannelPointer | null) {
-  return useQuery(channelReleaseQueryOptions(pointer));
+export function useChannelReleases(organizationSlug: string) {
+  return useSuspenseQuery(channelReleasesQueryOptions(organizationSlug)).data;
 }

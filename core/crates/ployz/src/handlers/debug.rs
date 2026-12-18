@@ -43,11 +43,14 @@ pub(super) fn runtime_rows(root: &ArgMatches, out: ui::Lines) -> Result<ui::Done
     with_client(root, |client| {
         Box::pin(async move {
             if !follow {
-                return out.one_object().show(&rows_json(
-                    &client
-                        .runtime_view(RuntimeChangesRequest::default(), None)
-                        .await?,
-                ));
+                return out
+                    .one_object()
+                    .show(&rows_json(
+                        &client
+                            .runtime_view(RuntimeChangesRequest::default(), None)
+                            .await?,
+                    ))
+                    .map_err(Into::into);
             }
             let mut stream = client
                 .runtime_changes(RuntimeChangesRequest::default(), None)
@@ -174,6 +177,7 @@ fn send(
                 return Err(Error::from(error));
             }
             out.show(&json!({ "response": response }))
+                .map_err(Into::into)
         })
     })
 }

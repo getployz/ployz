@@ -4,19 +4,19 @@ use std::io::Read;
 
 use clap::{ArgMatches, Command};
 use ployz_core::{
-    DescribeContractRequest, Hint, MachineLayout, RECOVER_SEALING_KEY_CAPABILITY,
-    RecoverSealingKeyRequest, RecoveryCode, RecoveryRefusal, RpcErrorCode, SealingKeyBackup,
-    SealingPublicKey, WRAP_SEALING_KEY_CAPABILITY, op,
+    CopyFrom, DescribeContractRequest, Hint, KeepKeyCopyRequest, MachineLayout,
+    RECOVER_SEALING_KEY_CAPABILITY, RecoverSealingKeyRequest, RecoveryCode, RecoveryRefusal,
+    RpcErrorCode, SealingKeyBackup, SealingPublicKey, WRAP_SEALING_KEY_CAPABILITY, op,
 };
 use serde::Deserialize;
 use serde_json::json;
 
 use super::{Error, config_path, leaf_matches, route, runtime};
-use crate::cli::{Rerun, base, switch};
+use crate::cli::{Rerun, base, switch, value};
 use crate::cloud::account::Credential;
 use crate::cloud::login::LoginError;
 use crate::connect::{Client, ConnectError};
-use crate::context::Transport;
+use crate::context::{ContextError, Transport};
 use crate::enrollment::recovery::{
     KEEP_THE_CODE, RECOVERY_CODE_NOT_SAVED, shows_code, wrap_sealing_key,
 };
@@ -38,11 +38,26 @@ pub(super) fn group(command: Command) -> Command {
 pub(super) fn recover_command(command: Command) -> Command {
     base(command, "Open the Sealing Key with a recovery code")
         .long_about(
-            "Asks for the recovery code without echoing it, or reads it from stdin with \
-             --code-stdin, and hands it to the Server's daemon. Runs on the Server or over \
-             --connect; never through Cloud.",
+            "Opens this computer's recovery copy when it holds one for the key the Server \
+             awaits. Otherwise asks for the recovery code without echoing it, or reads it \
+             from stdin with --code-stdin, and hands it to the Server's daemon. Runs on the \
+             Server or over --connect; never through Cloud.",
         )
-        .arg(switch("code-stdin", None).help("Read the recovery code from stdin"))
+        .arg(switch("code-stdin", None).help(
+            "Read the recovery code from stdin; with --bucket, the access key ID, the secret \
+             access key and the code, one per line",
+        ))
+        .arg(
+            value("bucket", None).value_name("URL").help(
+                "Read the Sealing Key's copy from this bucket, as https://<endpoint>/<bucket>",
+            ),
+        )
+        .arg(
+            value("bucket-region", None)
+                .default_value("auto")
+                .requires("bucket")
+                .help("The bucket's region"),
+        )
 }
 
 pub(super) fn rotate_command(command: Command) -> Command {
@@ -69,6 +84,35 @@ fn recover_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<
         RECOVER_SEALING_KEY_CAPABILITY,
         "ployz recover",
     ))?;
+    if let Some(url) = matches.get_one::<String>("bucket") {
+        return recover_from_bucket(root, url, stdin, &runtime, &mut client, out);
+    }
+    if !matches.get_flag("code-stdin") {
+        match runtime.block_on(crate::recovery_copy::recover(
+            &mut client,
+            &config_path(matches)?,
+        )) {
+            Ok(Some(recovered)) => {
+                return out
+                    .fields(
+                        &json!({ "publicKey": recovered }),
+                        &Fields::new().field("Sealing key", recovered),
+                    )
+                    .map_err(Into::into);
+            }
+            Ok(None) => {}
+            Err(crate::recovery_copy::CopyError::Server(refused))
+                if crate::coded::Coded::code(&refused).as_str() == ployz_core::FORBIDDEN_CODE =>
+            {
+                ui::warn(format!(
+                    "The Server refused the recovery copy. If it doesn't trust this computer yet, as after adding it back with an install code, run {}, then {}. Or enter the recovery code now.",
+                    Rerun::then(root, &["device", "approve", "--this-device"]).line(),
+                    Rerun::again(root).line(),
+                ));
+            }
+            Err(error) => ui::warn(format!("{error}. Enter the recovery code instead.")),
+        }
+    }
     let code = read_code(matches, stdin)?;
     let again = Rerun::again(root);
     let recovered = match runtime.block_on(recover_with(&mut client, &code, None)) {
@@ -106,6 +150,55 @@ fn recover_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<
         &json!({ "publicKey": recovered }),
         &Fields::new().field("Sealing key", recovered),
     )
+    .map_err(Into::into)
+}
+
+fn recover_from_bucket(
+    root: &ArgMatches,
+    url: &str,
+    stdin: impl Read,
+    runtime: &tokio::runtime::Runtime,
+    client: &mut Client,
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let region = matches
+        .get_one::<String>("bucket-region")
+        .map_or("auto", String::as_str);
+    let (credentials, code) = if matches.get_flag("code-stdin") {
+        let [access_key_id, secret_access_key, code] =
+            super::backup::stdin_lines(stdin, "--code-stdin")?;
+        (
+            ployz_core::backup::BucketCredentials {
+                access_key_id,
+                secret_access_key,
+            },
+            parse_code(&code)?,
+        )
+    } else {
+        let credentials = super::backup::prompted_credentials("--code-stdin")?;
+        (credentials, read_code(matches, stdin)?)
+    };
+    let bucket = super::backup::bucket_at(url, region, credentials)?;
+    let recovered = runtime
+        .block_on(client.call::<op::RecoverSealingKey>(
+            RecoverSealingKeyRequest {
+                code,
+                from: CopyFrom::Bucket { bucket },
+            },
+            Call::converging().waiting(Wait::standard()),
+        ))
+        .map_err(|refused| match refusal(&refused) {
+            Some(RecoveryRefusal::NoBackup) => Error::conflict(
+                "That bucket holds no copy of a Sealing Key; nothing was recovered.",
+            ),
+            _ => recover_failure(refused, &Rerun::again(root)),
+        })?;
+    out.fields(
+        &json!({ "publicKey": recovered.public_key }),
+        &Fields::new().field("Sealing key", recovered.public_key),
+    )
+    .map_err(Into::into)
 }
 
 /// Try Cloud's backup of the Sealing Key.
@@ -203,6 +296,21 @@ fn rotate_for(
                 "Cloud stored a backup other than the one this Server wrapped. {ROTATE_AGAIN}"
             )));
         }
+        let kept = client
+            .call::<op::KeepKeyCopy>(
+                KeepKeyCopyRequest {
+                    backup: wrapped.backup.clone(),
+                    generation: rotated.generation,
+                },
+                Call::converging().waiting(Wait::standard()),
+            )
+            .await;
+        if let Err(error) = kept {
+            ui::warn(format!(
+                "Keep your old recovery code too: the backup bucket still holds the Sealing Key under it ({error}). To move the bucket to a new code, run {} again.",
+                Rerun::again(root).line()
+            ));
+        }
         Ok((wrapped.public_key, code))
     })?;
     print_code(public_key, &code, KEEP_THE_CODE, out)
@@ -222,16 +330,27 @@ pub(crate) fn print_code(
         ui::note(keep);
     }
     out.json_only(&json!({ "publicKey": public_key, "recoveryCode": code.as_str() }))
-        .map_err(|error| error.context(RECOVERY_CODE_NOT_SAVED))
+        .map_err(|error| Error::from(error).context(RECOVERY_CODE_NOT_SAVED))
 }
 
 pub(super) async fn dial(matches: &ArgMatches, verb: &str) -> Result<Client, Error> {
     let selected = crate::connect::resolve_connections(
         &config_path(matches)?,
         crate::cli::connection(matches),
-        matches.get_one::<String>("context").map(String::as_str),
+        matches
+            .try_get_one::<String>("context")
+            .ok()
+            .flatten()
+            .map(String::as_str),
         &MachineLayout::production().socket(),
-    )?;
+    )
+    .map_err(|error| {
+        if matches!(error, ConnectError::Context(ContextError::NoConfig)) {
+            cloud_routed(verb)
+        } else {
+            error.into()
+        }
+    })?;
     if selected
         .connections
         .iter()
@@ -244,7 +363,11 @@ pub(super) async fn dial(matches: &ArgMatches, verb: &str) -> Result<Client, Err
 }
 
 /// Refuses a Server whose daemon predates `capability`, naming the Server.
-async fn require(client: &mut Client, capability: &str, verb: &str) -> Result<(), Error> {
+pub(super) async fn require(
+    client: &mut Client,
+    capability: &str,
+    verb: &str,
+) -> Result<(), Error> {
     let contract = client
         .call::<op::DescribeContract>(
             DescribeContractRequest {},
@@ -301,7 +424,11 @@ fn read_code(matches: &ArgMatches, stdin: impl Read) -> Result<RecoveryCode, Err
             "Cancelled. Nothing was recovered.",
         )?
     };
-    RecoveryCode::parse(&raw).map_err(|error| {
+    parse_code(&raw)
+}
+
+fn parse_code(raw: &str) -> Result<RecoveryCode, Error> {
+    RecoveryCode::parse(raw).map_err(|error| {
         Error::caused(
             RpcErrorCode::InvalidArgument,
             "That isn't a recovery code.",
@@ -315,11 +442,15 @@ async fn recover_with(
     code: &RecoveryCode,
     backup: Option<SealingKeyBackup>,
 ) -> Result<SealingPublicKey, ConnectError> {
+    let from = match backup {
+        Some(backup) => CopyFrom::Sent { backup },
+        None => CopyFrom::Seed,
+    };
     let recovered = client
         .call::<op::RecoverSealingKey>(
             RecoverSealingKeyRequest {
                 code: code.clone(),
-                backup,
+                from,
             },
             Call::converging().waiting(Wait::standard()),
         )
@@ -372,13 +503,15 @@ fn recover_failure(error: ConnectError, again: &Rerun) -> Error {
 #[serde(rename_all = "camelCase")]
 pub(super) struct RecoveryRow {
     pub(super) public_key: SealingPublicKey,
-    backup: Option<SealingKeyBackup>,
+    pub(super) backup: Option<SealingKeyBackup>,
     digest: Option<String>,
+    pub(super) generation: u64,
 }
 
 #[derive(Deserialize)]
 struct Rotated {
     digest: String,
+    generation: u64,
 }
 
 pub(super) async fn recovery_row(
@@ -507,7 +640,7 @@ mod tests {
     }
 
     fn recovery_row(public_key: SealingPublicKey, backup: Option<SealingKeyBackup>) -> Value {
-        json!({ "publicKey": public_key, "backup": backup, "digest": "current-digest" })
+        json!({ "publicKey": public_key, "backup": backup, "digest": "current-digest", "generation": 1 })
     }
 
     fn digest_of(rotate_body: &Value) -> String {
@@ -588,8 +721,12 @@ mod tests {
                 if !capabilities.contains(&RECOVER_SEALING_KEY_CAPABILITY) {
                     return Err(tonic::Status::unimplemented(RECOVER_SEALING_KEY_CAPABILITY));
                 }
-                seen.lock().unwrap().push(request.backup.clone());
-                let opens = match (&request.backup, seed) {
+                let backup = match &request.from {
+                    ployz_core::CopyFrom::Sent { backup } => Some(backup.clone()),
+                    ployz_core::CopyFrom::Seed | ployz_core::CopyFrom::Bucket { .. } => None,
+                };
+                seen.lock().unwrap().push(backup.clone());
+                let opens = match (&backup, seed) {
                     (Some(_), _) => CODE,
                     (None, Some(seed)) => seed,
                     (None, None) => return Ok(refused(RecoveryRefusal::NoBackup)),
@@ -678,6 +815,74 @@ mod tests {
             .unwrap()
     }
 
+    #[test]
+    fn a_volume_restore_from_the_bucket_dials_the_server_it_names() {
+        let dir = config_dir(None, "");
+        let daemon = daemon(dir.path(), key(1), true);
+        let backup = "0".repeat(64);
+        let root = root(
+            dir.path(),
+            Some(&daemon.socket),
+            &[
+                "volume", "restore", "--backup", &backup, "--into", "db-data",
+            ],
+        );
+        let leaf = leaf_matches(&root);
+        runtime()
+            .unwrap()
+            .block_on(route::connect(
+                leaf,
+                crate::handlers::volume::snapshot::context(leaf),
+            ))
+            .unwrap();
+    }
+
+    #[test]
+    fn signed_in_a_backup_list_enters_through_cloud() {
+        let asked = Arc::new(Mutex::new(0));
+        let counted = asked.clone();
+        let url = fake_cloud(move |route, _| match route {
+            "POST /api/cli/server-access" => {
+                *counted.lock().unwrap() += 1;
+                (200, json!({ "connections": [], "unreachable": [] }))
+            }
+            other => panic!("unexpected {other}"),
+        });
+        let dir = config_dir(Some(&url), "");
+        std::fs::remove_file(dir.path().join("config.yaml")).unwrap();
+        let list = root(dir.path(), None, &["backup", "list"]);
+        let _mode = ui::test_mode(true);
+        let (result, _) = ui::captured(|| super::super::backup::list(&list, ui::Answer::granted()));
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("no Servers"), "{error}");
+        assert_eq!(*asked.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_direct_only_verb_without_a_config_names_connect() {
+        let cloud = cloud(|route, _| panic!("unexpected {route}"));
+        let dir = config_dir(Some(&cloud.url), "");
+        std::fs::remove_file(dir.path().join("config.yaml")).unwrap();
+        let url = "https://account.r2.cloudflarestorage.com/backups";
+        for (tail, verb) in [
+            (&["backup", "add", url][..], "ployz backup add"),
+            (&["backup", "adopt", url][..], "ployz backup adopt"),
+            (&["recover"][..], "ployz recover"),
+        ] {
+            let root = root(dir.path(), None, tail);
+            let Err(error) = runtime().unwrap().block_on(dial(leaf_matches(&root), verb)) else {
+                panic!("{verb} dialed without a connection");
+            };
+            assert_eq!(
+                error.report().code,
+                RpcErrorCode::InvalidArgument,
+                "{error}"
+            );
+            assert!(error.to_string().contains("--connect"), "{error}");
+        }
+        assert!(cloud.routes().is_empty());
+    }
+
     fn rotate_json(root: &ArgMatches) -> (Result<ui::Done, Error>, Option<Value>) {
         let _mode = ui::test_mode(true);
         ui::captured(|| rotate(root, ui::Answer::granted()))
@@ -696,7 +901,9 @@ mod tests {
     fn rotate_prints_one_code_once_cloud_confirms_the_digest() {
         let cloud = cloud(|route, body| match route {
             "POST /api/cli/sealing/recovery" => (200, recovery_row(key(1), None)),
-            "POST /api/cli/sealing/rotate" => (200, json!({ "digest": digest_of(body) })),
+            "POST /api/cli/sealing/rotate" => {
+                (200, json!({ "digest": digest_of(body), "generation": 2 }))
+            }
             other => panic!("unexpected {other}"),
         });
         let dir = config_dir(Some(&cloud.url), "");
@@ -795,7 +1002,9 @@ mod tests {
     fn rotate_prints_no_code_when_cloud_stored_another_backup() {
         let cloud = cloud(|route, _| match route {
             "POST /api/cli/sealing/recovery" => (200, recovery_row(key(1), None)),
-            "POST /api/cli/sealing/rotate" => (200, json!({ "digest": "someone else's" })),
+            "POST /api/cli/sealing/rotate" => {
+                (200, json!({ "digest": "someone else's", "generation": 2 }))
+            }
             other => panic!("unexpected {other}"),
         });
         let dir = config_dir(Some(&cloud.url), "");
@@ -1199,7 +1408,9 @@ mod tests {
         if std::env::var_os(CHILD).is_some() {
             let cloud = cloud(|route, body| match route {
                 "POST /api/cli/sealing/recovery" => (200, recovery_row(key(1), None)),
-                "POST /api/cli/sealing/rotate" => (200, json!({ "digest": digest_of(body) })),
+                "POST /api/cli/sealing/rotate" => {
+                    (200, json!({ "digest": digest_of(body), "generation": 2 }))
+                }
                 other => panic!("unexpected {other}"),
             });
             let dir = config_dir(Some(&cloud.url), "");

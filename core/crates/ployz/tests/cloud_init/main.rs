@@ -1,9 +1,7 @@
 //! `ployz server add` join and initialize paths against fake enroll HTTP.
 
 mod catch_up;
-#[expect(dead_code, reason = "Each test file uses only some of these.")]
-#[path = "../support/ci_key.rs"]
-mod ci_key;
+use crate::support::ci_key;
 mod daemon_sync;
 mod founder_resumption;
 mod harness;
@@ -645,7 +643,12 @@ async fn cloud_init_initialize_participates() {
         String::from_utf8_lossy(&output.stdout)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Initialised Server founder;"), "{stdout}");
+    assert!(
+        stdout.contains(
+            "Initialised Server founder. To deploy saved Environments to it, run ployz deploy or press Deploy in Ployz Cloud."
+        ),
+        "{stdout}"
+    );
 
     let initialized = daemon.initialize_request();
     assert_eq!(initialized.name.as_str(), "founder");

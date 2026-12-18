@@ -51,10 +51,11 @@ def after_merge(paths):
 
 
 # Everything the Store group's tests compile or read: ployz-store and ployz-agent-tools, their path
-# dependencies, the docs ployz-agent-tools embeds, and one fixture.
+# dependencies, the docs ployz-agent-tools embeds, and two fixtures.
 STORE_INPUTS = (
     "core/crates/ployz-store/", "core/crates/ployz-agent-tools/", "core/crates/ployz-core/", "core/crates/ployz-decide/",
-    "docs/user/",
+    "core/crates/ployz-model/", "core/crates/ployz-authority/",
+    "docs/user/", "templates/",
     "core/crates/ployz/tests/fixtures/published-manifest.json",
 )
 
@@ -87,6 +88,10 @@ def select_normal(paths):
             continue
         if path.endswith(".md") or path.startswith(("docs/", ".agents/", ".claude/", ".cursor/", "core/site/")):
             continue
+        # templates/ holds the catalog fixture the Rust and Cloud tests read, and the template types the SDK test checks.
+        if path.startswith("templates/"):
+            selected |= RUST | {"cloud", "macos-cli"}
+            continue
         # The minter imports nothing from the rest of the repository.
         if path.startswith("minter/"):
             selected.add("minter")
@@ -111,12 +116,20 @@ def select_normal(paths):
                 return EVERYTHING.copy()
             _, _, crate, relative = path.split("/", 3)
             selected |= RUST
-            if crate == "ployz-core" and not relative.startswith("tests/"):
+            if crate in {"ployz-model", "ployz-authority", "ployz-core"} and not relative.startswith("tests/"):
                 selected.add("uptime")
             if crate == "ployzd":
                 continue
             selected.add("macos-cli")
             if crate == "ployz-testkit":
+                continue
+            if crate == "ployz":
+                # Cloud's parity tests read the CLI's MCP sources and shared JSON fixtures.
+                if (
+                    relative.startswith(("src/handlers/mcp", "tests/fixtures/"))
+                    or relative == "src/agent_call/mcp.rs"
+                ):
+                    selected.add("cloud")
                 continue
             if crate not in sdk_and_config_wasm_crates():
                 return EVERYTHING.copy()

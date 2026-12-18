@@ -23,6 +23,7 @@ const LOOKS = {
   live: { dot: "success", busy: false },
   copying: { dot: "info", busy: true },
   lagging: { dot: "warning", busy: false },
+  not_ready: { dot: "warning", busy: false },
   unprotected: { dot: "warning", busy: false },
   not_answering: { dot: "destructive", busy: false },
 } as const satisfies Record<Placed["kind"], PlaceLook>;

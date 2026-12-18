@@ -2,17 +2,18 @@
 //! is what a peer sends today, so moving a type between modules cannot change a byte.
 
 use ployz_core::{
-    ClusterNamed, ContainerNotFoundReason, ContainerNow, ContainerRefusal, ContainerRefusalReason,
-    ContainerWant, ContractDescription, CreateVolumeRequest, DescribeContractRequest, DeviceKey,
-    DeviceSet, DiskFull, DiskSpace, DoorChange, EnsureImageIngestRequest, EnvironmentValues,
-    Evidence, ExposedPort, ForgetRequest, Forgotten, HealthVerdict, ImageIngestReason, ImagePulled,
-    ImageRemovalOutcome, ImageSummary, ImagesRemoved, IngressDoors, IngressDoorsSet, IngressStage,
-    InspectContainerRequest, InspectStorageRequest, JoinApproved, LeaveRequest, Left,
-    LimitsRefusal, ListContainersRequest, ListImagesRequest, ListMachinesRequest,
-    ListVolumesRequest, LiveLogTarget, LiveRoutesRead, LocalMachineRemoved, LogsOptions,
-    MachineImages, MachineList, PeerImagePull, PendingJoins, PendingJoinsRequest, PlacementRefusal,
-    PrepareVolumesRequest, PreparedVolumes, PrivateAccessProblem, PrivateAccessSet,
-    PruneImagesRequest, PublishCertificateMaterialRequest, PullImageRequest, PushTargetSet,
+    BackupBucketSet, BackupNowDone, BackupNowRequest, ClusterNamed, ContainerNotFoundReason,
+    ContainerNow, ContainerRefusal, ContainerRefusalReason, ContainerWant, ContractDescription,
+    CreateVolumeRequest, DescribeContractRequest, DeviceKey, DeviceSet, DiskFull, DiskSpace,
+    DoorChange, EnsureImageIngestRequest, EnvironmentValues, Evidence, ExposedPort, ForgetRequest,
+    Forgotten, HealthVerdict, ImageIngestReason, ImagePulled, ImageRemovalOutcome, ImageSummary,
+    ImagesRemoved, IngressDoors, IngressDoorsSet, IngressStage, InspectContainerRequest,
+    InspectStorageRequest, JoinApproved, LeaveRequest, Left, LimitsRefusal, ListContainersRequest,
+    ListImagesRequest, ListMachinesRequest, ListVolumesRequest, LiveLogTarget, LiveRoutesRead,
+    LocalMachineRemoved, LogsOptions, MachineImages, MachineList, PeerImagePull, PendingJoins,
+    PendingJoinsRequest, PlacementRefusal, PrepareVolumesRequest, PreparedVolumes,
+    PrivateAccessProblem, PrivateAccessSet, PruneImagesRequest, PublishCertificateMaterialRequest,
+    PullImageRequest, PushRouteHintRequest, PushRouteHintResponse, PushTargetSet,
     ReadClusterNameRequest, ReadLiveRoutesRequest, ReadRoutedAddressesRequest,
     ReadRoutedCopiesRequest, RemoveVolumeRequest, RoutedAddresses, RoutedCopies, RpcError,
     RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest, SetManagementClientRequest,
@@ -164,6 +165,9 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
         SetPrivateAccessRequest => json!({ "enabled": false });
         PrivateAccessProblem => json!("key_refused");
         PrivateAccessSet => json!({});
+        BackupBucketSet => json!({ "generation": 2, "digest": "ab".repeat(32) });
+        BackupNowRequest => json!({ "volume": "01".repeat(32) });
+        BackupNowDone => json!({ "state": "started", "upload": 7 });
         PublishCertificateMaterialRequest => json!({
             "hostname": "example.com",
             "change": { "action": "clear" },
@@ -205,6 +209,8 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
             "routes": { "default/api": { (CONTAINER_ID): "possibly_in" } },
         });
         RoutedCopies => json!({ "machine": MACHINE_ID, "routes": null });
+        PushRouteHintRequest => json!({ "containers": [] });
+        PushRouteHintResponse => json!({});
         CreateVolumeRequest => json!({
             "name": "data",
             "driver": "local",

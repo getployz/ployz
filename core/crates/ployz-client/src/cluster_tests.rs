@@ -1,0 +1,945 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use ployz_core::{
+    AdvertisedEndpoint, ContainerId, ContainerObservation, ContainerRuntimeObservation,
+    DockerVolume, DockerVolumeId, DockerVolumeName, DockerVolumeStorageObservation,
+    HealthObservation, Machine, MachineFailure, MachineId, MachineName, MachineObservation,
+    MachinePath, MachineSuccess, MembershipObservation, Namespace, OpaquePayload, PartialResult,
+    RpcError, RpcErrorCode, ServiceId, ServiceName, VolumeInventory, WireGuardPublicKey, op,
+};
+
+use super::*;
+use crate::connect::TARGET_RPC_TIMEOUT;
+use crate::connect::{BoxProxyStream, Connector, test_support};
+use crate::context::{Connection, ConnectionSource};
+use crate::deploy::VolumeSnapshot;
+use tonic::transport::Channel;
+
+#[test]
+fn deploy_snapshot_keeps_successful_observations_and_query_gaps() {
+    let machines = vec![machine('a'), machine('b')];
+    let container = observation('1', 'a');
+    let mut volume = docker_volume('a', "data");
+    volume.storage = DockerVolumeStorageObservation::Provisioned {
+        mountpoint: MachinePath::parse("/var/lib/ployz-volumes/data").unwrap(),
+        bound_bytes: std::num::NonZeroU64::new(1_073_741_824).unwrap(),
+        used_bytes: 42,
+        role: None,
+        slot_role: None,
+    };
+    let containers = PartialResult {
+        successes: vec![MachineSuccess {
+            machine_id: machine_id('a'),
+            value: vec![container.clone()],
+        }],
+        failures: vec![MachineFailure {
+            machine_id: machine_id('b'),
+            error: unavailable("container listing failed"),
+        }],
+        omissions: vec![machine_id('c')],
+    };
+    let volumes = PartialResult {
+        successes: vec![MachineSuccess {
+            machine_id: machine_id('a'),
+            value: VolumeInventory {
+                volumes: vec![volume.clone()],
+                failures: vec![ployz_core::VolumeObservationFailure {
+                    id: ployz_core::DockerVolumeId {
+                        machine_id: machine_id('a'),
+                        name: DockerVolumeName::parse("unavailable").unwrap(),
+                    },
+                    error: unavailable("volume detail failed"),
+                }],
+                incarnations: Vec::new(),
+            },
+        }],
+        failures: vec![MachineFailure {
+            machine_id: machine_id('b'),
+            error: unavailable("volume listing failed"),
+        }],
+        omissions: Vec::new(),
+    };
+    let expected_container_failures = containers.failures.clone();
+    let expected_container_omissions = containers.omissions.clone();
+    let snapshot =
+        snapshot_from_partial(machines.clone(), containers, volumes, BTreeMap::new()).unwrap();
+
+    assert_eq!(snapshot.machines, machines);
+    assert_eq!(snapshot.containers, [container]);
+    assert_eq!(snapshot.volume_snapshot.observations(), [volume]);
+    assert!(
+        snapshot
+            .volume_snapshot
+            .named_failures()
+            .iter()
+            .any(|failure| {
+                let message = failure.to_string();
+                message.contains(&machine_id('a').to_string())
+                    && message.contains("Docker Volume unavailable")
+            })
+    );
+    assert_eq!(snapshot.container_failures, expected_container_failures);
+    assert_eq!(snapshot.container_omissions, expected_container_omissions);
+    assert_eq!(
+        snapshot
+            .volume_snapshot
+            .machine_gap(machine_id('b'))
+            .as_deref(),
+        Some("Docker Volume inventory failed: volume listing failed")
+    );
+    assert!(!snapshot.is_observer_complete());
+}
+
+#[tokio::test(start_paused = true)]
+async fn deploy_snapshot_waits_out_a_silent_machine_once_not_per_phase() {
+    use ployz_core::{
+        ContainerList, InspectTelemetry, LocalMachinePhase, MachineDetails, RpcRequestBody,
+        RpcResponse, TelemetryObservation,
+    };
+
+    let live = machine('a');
+    let silent = machine('b');
+    let answering = live.machine.clone();
+    let (client, server) =
+        crate::connect::test_support::rpc_client(move |rpc: tonic::Request<OpaquePayload>| {
+            let answering = answering.clone();
+            async move {
+                let target = rpc.metadata().get(ployz_core::ONE_TARGET_HEADER).cloned();
+                let body = rpc.into_inner().decode_request().unwrap().body;
+                if target.is_some_and(|target| target != answering.id.as_str()) {
+                    std::future::pending::<()>().await;
+                }
+                #[expect(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "fixture answers only the Deploy Snapshot reads"
+                )]
+                let response = match body {
+                    RpcRequestBody::DescribeContract(_) => {
+                        RpcResponse::from(ployz_core::ContractDescription {
+                            attest: None,
+                            machine_id: answering.id,
+                            protocol_major: ployz_core::PROTOCOL_MAJOR,
+                            daemon_version: "fixture".into(),
+                            capabilities: Default::default(),
+                            sealing: None,
+                        })
+                    }
+                    RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
+                        containers: Vec::new(),
+                    }),
+                    RpcRequestBody::ListVolumes(_) => RpcResponse::from(VolumeInventory {
+                        volumes: Vec::new(),
+                        failures: Vec::new(),
+                        incarnations: Vec::new(),
+                    }),
+                    RpcRequestBody::Inspect(inspect) => {
+                        assert_eq!(inspect.telemetry, InspectTelemetry::BridgeCapacity);
+                        RpcResponse::from(MachineDetails {
+                            devices: Vec::new(),
+                            removed_keys: Vec::new(),
+                            removed_grants: Vec::new(),
+                            id: answering.id,
+                            phase: LocalMachinePhase::Participating,
+                            public_key: answering.public_key,
+                            advertised_endpoints: Vec::new(),
+                            machine: Some(answering),
+                            store_version: Default::default(),
+                            rtts: Vec::new(),
+                            passkeys: Vec::new(),
+                            management_clients: Vec::new(),
+                            telemetry: Some(TelemetryObservation::BridgeCapacity {
+                                bridge: BridgeEndpointCapacity::new(10, 0),
+                            }),
+                            storage: None,
+                            upgrade: None,
+                            token: None,
+                            sealing: None,
+                            founding: Default::default(),
+                            grants: Vec::new(),
+                        })
+                    }
+                    other => panic!("unexpected Deploy Snapshot RPC: {other:?}"),
+                };
+                Ok(tonic::Response::new(response.encode().unwrap()))
+            }
+        })
+        .await;
+
+    let started = tokio::time::Instant::now();
+    let snapshot = client
+        .deploy_snapshot(vec![live.clone(), silent.clone()])
+        .await
+        .unwrap();
+    let elapsed = started.elapsed();
+    server.abort();
+
+    assert!(
+        elapsed >= TARGET_RPC_TIMEOUT && elapsed < 2 * TARGET_RPC_TIMEOUT,
+        "one silent Machine costs one read deadline, not one per phase: {elapsed:?}"
+    );
+    assert_eq!(
+        snapshot
+            .container_failures
+            .iter()
+            .map(|failure| failure.machine_id)
+            .collect::<Vec<_>>(),
+        vec![silent.machine.id]
+    );
+    assert_eq!(
+        snapshot.capacity.unwrap().into_keys().collect::<Vec<_>>(),
+        vec![live.machine.id]
+    );
+}
+
+#[test]
+fn targeted_volume_inventory_rejects_unsafe_routing_evidence() {
+    let target = machine_id('a');
+    let failure = |machine, name: &str| ployz_core::VolumeObservationFailure {
+        id: DockerVolumeId {
+            machine_id: machine_id(machine),
+            name: DockerVolumeName::parse(name).unwrap(),
+        },
+        error: unavailable("inspect failed"),
+    };
+
+    for inventory in [
+        VolumeInventory {
+            volumes: vec![docker_volume('b', "wrong-machine")],
+            failures: Vec::new(),
+            incarnations: Vec::new(),
+        },
+        VolumeInventory {
+            volumes: Vec::new(),
+            failures: vec![failure('b', "wrong-machine")],
+            incarnations: Vec::new(),
+        },
+        VolumeInventory {
+            volumes: vec![
+                docker_volume('a', "duplicate"),
+                docker_volume('a', "duplicate"),
+            ],
+            failures: Vec::new(),
+            incarnations: Vec::new(),
+        },
+        VolumeInventory {
+            volumes: vec![docker_volume('a', "contradiction")],
+            failures: vec![failure('a', "contradiction")],
+            incarnations: Vec::new(),
+        },
+    ] {
+        assert_eq!(
+            validate_volume_inventory(target, inventory)
+                .expect_err("unsafe inventory is rejected before MachineSuccess")
+                .code,
+            RpcErrorCode::Internal
+        );
+    }
+
+    assert!(
+        validate_volume_inventory(
+            target,
+            VolumeInventory {
+                volumes: vec![docker_volume('a', "observed")],
+                failures: vec![failure('a', "unavailable")],
+                incarnations: Vec::new()
+            },
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn volume_snapshot_rejects_duplicate_and_contradictory_evidence() {
+    let volume = docker_volume('a', "data");
+    let named_failure = || ployz_core::VolumeObservationFailure {
+        id: volume.id.clone(),
+        error: unavailable("inspect failed"),
+    };
+    let machine_failure = || MachineFailure {
+        machine_id: machine_id('a'),
+        error: unavailable("list failed"),
+    };
+
+    for result in [
+        VolumeSnapshot::try_from_observations(vec![volume.clone(), volume.clone()]),
+        VolumeSnapshot::try_from_parts(
+            vec![volume.clone()],
+            vec![named_failure()],
+            Vec::new(),
+            Vec::new(),
+        ),
+        VolumeSnapshot::try_from_parts(
+            Vec::new(),
+            vec![named_failure(), named_failure()],
+            Vec::new(),
+            Vec::new(),
+        ),
+        VolumeSnapshot::try_from_parts(
+            Vec::new(),
+            Vec::new(),
+            vec![machine_failure(), machine_failure()],
+            Vec::new(),
+        ),
+        VolumeSnapshot::try_from_parts(
+            Vec::new(),
+            Vec::new(),
+            vec![machine_failure()],
+            vec![machine_id('a')],
+        ),
+        VolumeSnapshot::try_from_parts(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            vec![machine_id('a'), machine_id('a')],
+        ),
+        VolumeSnapshot::try_from_parts(
+            vec![volume.clone()],
+            Vec::new(),
+            Vec::new(),
+            vec![machine_id('a')],
+        ),
+    ] {
+        assert_eq!(
+            result
+                .expect_err("invalid Volume Snapshot evidence is rejected")
+                .code,
+            RpcErrorCode::InvalidArgument
+        );
+    }
+
+    let partial = PartialResult {
+        successes: vec![MachineSuccess {
+            machine_id: machine_id('a'),
+            value: VolumeInventory {
+                volumes: vec![volume],
+                failures: Vec::new(),
+                incarnations: Vec::new(),
+            },
+        }],
+        failures: vec![machine_failure()],
+        omissions: Vec::new(),
+    };
+    assert_eq!(
+        VolumeSnapshot::from_partial(partial).unwrap_err().code,
+        RpcErrorCode::Internal
+    );
+}
+
+fn machine(hex: char) -> MachineObservation {
+    MachineObservation::new(
+        Machine {
+            labels: Default::default(),
+            accepts_builds: true,
+            accepts_services: true,
+            accepts_ingress: true,
+            id: machine_id(hex),
+            name: MachineName::parse(format!("machine-{hex}")).unwrap(),
+            subnet: format!("10.210.{}.0/24", hex.to_digit(16).unwrap())
+                .parse()
+                .unwrap(),
+            public_key: WireGuardPublicKey([hex as u8; 32]),
+            public_ip: None,
+            advertised_endpoints: Vec::<AdvertisedEndpoint>::new(),
+            runtime: Default::default(),
+            join_approval: None,
+            build_concurrency: None,
+        },
+        MembershipObservation::Up,
+    )
+}
+
+fn machine_id(hex: char) -> MachineId {
+    MachineId::parse(hex.to_string().repeat(32)).unwrap()
+}
+
+fn observation(id: char, machine: char) -> ContainerObservation {
+    let service_id = ServiceId::parse(id.to_string().repeat(32)).unwrap();
+    let service_name = ServiceName::parse("api").unwrap();
+    ployz_core::ContainerObservation::try_from(ployz_core::ContainerObservationParts {
+        rotation: None,
+        r#gen: None,
+        container_id: ContainerId::parse(id.to_string().repeat(64)).unwrap(),
+        display_name: "api".into(),
+        created_at_unix_nanos: 0,
+        machine_id: machine_id(machine),
+        namespace: Namespace::parse("app").unwrap(),
+        kind: ployz_core::ContainerKind::ServiceContainer,
+        runtime: ContainerRuntimeObservation::Running {
+            health: HealthObservation::Healthy,
+        },
+        effective_healthcheck: None,
+        resolved_spec: serde_json::from_value(json!({
+            "service_id": service_id,
+            "name": service_name,
+            "mode": { "mode": "replicated", "replicas": 1 },
+            "container": { "image": "alpine:3.23.3", "pull_policy": "missing" }
+        }))
+        .unwrap(),
+        address: None,
+        labels: BTreeMap::new(),
+        stopped: false,
+        run: None,
+        log_driver: None,
+        admission: None,
+        replaced_by: None,
+        handed_off: None,
+    })
+    .unwrap()
+}
+
+fn docker_volume(machine: char, name: &str) -> DockerVolume {
+    DockerVolume {
+        id: DockerVolumeId {
+            machine_id: machine_id(machine),
+            name: DockerVolumeName::parse(name).unwrap(),
+        },
+        options: BTreeMap::from([("type".into(), "none".into())]),
+        labels: BTreeMap::from([("keep".into(), "out".into())]),
+        storage: ployz_core::DockerVolumeStorageObservation::Plain {
+            driver: "local".into(),
+        },
+    }
+}
+
+fn unavailable(message: &str) -> RpcError {
+    RpcError::unavailable(message)
+}
+
+struct Resealing {
+    sealings: std::sync::Mutex<std::collections::VecDeque<Option<ployz_core::Sealing>>>,
+    calls: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    /// Holds the next dial's confirmation until notified.
+    hold: std::sync::Mutex<Option<Arc<tokio::sync::Notify>>>,
+    messages: Arc<std::sync::Mutex<Option<ChangeMessages>>>,
+    changed: tokio::sync::mpsc::UnboundedSender<Result<OpaquePayload, tonic::Status>>,
+}
+
+type ChangeMessages = tokio::sync::mpsc::UnboundedReceiver<Result<OpaquePayload, tonic::Status>>;
+
+type Answer =
+    futures_util::future::BoxFuture<'static, Result<tonic::Response<OpaquePayload>, tonic::Status>>;
+
+impl Resealing {
+    fn new(sealings: Vec<Option<ployz_core::Sealing>>) -> Arc<Self> {
+        let (changed, messages) = tokio::sync::mpsc::unbounded_channel();
+        Arc::new(Self {
+            sealings: std::sync::Mutex::new(sealings.into()),
+            calls: Arc::default(),
+            hold: std::sync::Mutex::default(),
+            messages: Arc::new(std::sync::Mutex::new(Some(messages))),
+            changed,
+        })
+    }
+
+    fn calls(&self) -> Vec<&'static str> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn changed(&self) {
+        let message = OpaquePayload::from_json(&ployz_core::RuntimeChange::Ready);
+        self.changed.send(Ok(message.unwrap())).unwrap();
+    }
+
+    /// A client of Machine `a`, opened as a session expecting `expect` is.
+    async fn open(self: &Arc<Self>, expect: Option<crate::connect::ClusterExpectation>) -> Client {
+        let connector: Arc<dyn Connector> = self.clone();
+        connect_one(
+            &Connection::unix("/scripted/entry.sock").unwrap(),
+            &ConnectionSource::Cloud,
+            &connector,
+            false,
+            expect.as_ref(),
+        )
+        .await
+        .unwrap()
+    }
+
+    /// How Machine `a` answers a unary call, confirming with `sealing` once `held` lets it.
+    fn unary(
+        &self,
+        sealing: Option<ployz_core::Sealing>,
+        held: Option<Arc<tokio::sync::Notify>>,
+    ) -> impl Fn(tonic::Request<OpaquePayload>) -> Answer + Clone + Send + Sync + 'static {
+        let calls = self.calls.clone();
+        move |rpc: tonic::Request<OpaquePayload>| {
+            let calls = calls.clone();
+            let held = held.clone();
+            Box::pin(async move {
+                let body = rpc.into_inner().decode_request().unwrap().body;
+                let answer = if matches!(body, ployz_core::RpcRequestBody::DescribeContract(_)) {
+                    calls.lock().unwrap().push("DescribeContract");
+                    if let Some(held) = held {
+                        held.notified().await;
+                    }
+                    ployz_core::RpcResponse::from(ployz_core::ContractDescription {
+                        attest: None,
+                        machine_id: machine_id('a'),
+                        protocol_major: ployz_core::PROTOCOL_MAJOR,
+                        daemon_version: "test".into(),
+                        capabilities: [ployz_core::CapabilityName::parse(
+                            ployz_core::RUNTIME_CHANGES_CAPABILITY,
+                        )
+                        .unwrap()]
+                        .into(),
+                        sealing,
+                    })
+                } else if matches!(body, ployz_core::RpcRequestBody::Inspect(_)) {
+                    calls.lock().unwrap().push("Inspect");
+                    let answering = machine('a').machine;
+                    ployz_core::RpcResponse::from(ployz_core::MachineDetails {
+                        devices: Vec::new(),
+                        removed_keys: Vec::new(),
+                        removed_grants: Vec::new(),
+                        id: answering.id,
+                        phase: ployz_core::LocalMachinePhase::Joining,
+                        public_key: answering.public_key,
+                        advertised_endpoints: Vec::new(),
+                        machine: Some(answering),
+                        store_version: Default::default(),
+                        rtts: Vec::new(),
+                        passkeys: Vec::new(),
+                        management_clients: Vec::new(),
+                        telemetry: None,
+                        storage: None,
+                        upgrade: None,
+                        token: None,
+                        sealing,
+                        founding: Default::default(),
+                        grants: Vec::new(),
+                    })
+                } else {
+                    calls.lock().unwrap().push("another call");
+                    return Err(tonic::Status::unavailable("restarting"));
+                };
+                Ok(tonic::Response::new(answer.encode().unwrap()))
+            }) as Answer
+        }
+    }
+}
+
+#[tonic::async_trait]
+impl Connector for Resealing {
+    async fn connect(&self, _: &Connection) -> Result<Channel, ConnectError> {
+        let sealing = self
+            .sealings
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("a sealing for every dial");
+        let held = self.hold.lock().unwrap().take();
+        let calls = self.calls.clone();
+        let messages = self.messages.clone();
+        let (daemon, _server) = test_support::rpc_routes(
+            self.unary(sealing, held),
+            &[op::RuntimeChanges::PATH],
+            move |_| {
+                calls.lock().unwrap().push("RuntimeChanges");
+                let messages = messages
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .unwrap_or_else(|| tokio::sync::mpsc::unbounded_channel().1);
+                async move {
+                    Ok(tonic::Response::new(
+                        tokio_stream::wrappers::UnboundedReceiverStream::new(messages),
+                    ))
+                }
+            },
+        )
+        .await;
+        Ok(daemon.test_channel())
+    }
+
+    async fn dial_proxy(
+        &self,
+        _: &Connection,
+        _: &str,
+        _: &str,
+    ) -> Result<BoxProxyStream, ConnectError> {
+        unreachable!("a redial opens no proxy")
+    }
+}
+
+fn held(byte: u8) -> Option<ployz_core::Sealing> {
+    Some(ployz_core::Sealing::Held {
+        public_key: ployz_core::SealingPublicKey::from_bytes([byte; 32]),
+    })
+}
+
+fn expecting(byte: u8, allow_unverified: bool) -> Option<crate::connect::ClusterExpectation> {
+    Some(crate::connect::ClusterExpectation {
+        sealing_public_key: ployz_core::SealingPublicKey::from_bytes([byte; 32]),
+        allow_unverified,
+    })
+}
+
+struct Unreachable;
+
+#[tonic::async_trait]
+impl Connector for Unreachable {
+    async fn connect(&self, _: &Connection) -> Result<Channel, ConnectError> {
+        Err(ConnectError::Io(std::io::Error::from(
+            std::io::ErrorKind::ConnectionRefused,
+        )))
+    }
+
+    async fn dial_proxy(
+        &self,
+        _: &Connection,
+        _: &str,
+        _: &str,
+    ) -> Result<BoxProxyStream, ConnectError> {
+        unreachable!("a redial opens no proxy")
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_whose_redial_finds_another_cluster_ends() {
+    let connector = Resealing::new(vec![held(7), held(9)]);
+    let session = crate::sdk::connect_expecting(
+        vec![Connection::unix("/scripted/entry.sock").unwrap()],
+        connector.clone(),
+        expecting(7, false),
+    )
+    .await
+    .unwrap();
+    let in_another_cluster = crate::connect::rpc_error(ConnectError::ClusterMismatch {
+        machine_id: machine_id('a'),
+    });
+
+    let refused = session
+        .inspect_build_grant(ployz_core::InspectBuildGrantRequest {
+            id: ployz_core::BuildGrantId::parse("d".repeat(64)).unwrap(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused, in_another_cluster);
+    let ended = ["DescribeContract", "another call", "DescribeContract"];
+    assert_eq!(connector.calls(), ended);
+
+    assert_eq!(
+        session.clone().about().await.unwrap_err(),
+        in_another_cluster
+    );
+    assert_eq!(session.inspect().await.unwrap_err(), in_another_cluster);
+    assert!(matches!(session.runtime_changes().await, Err(error) if error == in_another_cluster));
+    assert_eq!(connector.calls(), ended);
+}
+
+async fn waits<F: std::future::Future>(mut future: std::pin::Pin<&mut F>) -> bool {
+    tokio::select! { biased; _ = &mut future => false, () = tokio::task::yield_now() => true }
+}
+
+#[tokio::test(start_paused = true)]
+async fn runtime_changes_whose_session_is_refused_read_no_more() {
+    let connector = Resealing::new(vec![held(7), held(9)]);
+    let session = crate::sdk::connect_expecting(
+        vec![Connection::unix("/scripted/entry.sock").unwrap()],
+        connector.clone(),
+        expecting(7, false),
+    )
+    .await
+    .unwrap();
+    let in_another_cluster = crate::connect::rpc_error(ConnectError::ClusterMismatch {
+        machine_id: machine_id('a'),
+    });
+    let changes = session.runtime_changes().await.unwrap();
+    connector.changed();
+    assert!(changes.next().await.unwrap().is_some());
+
+    let reading = changes.next();
+    tokio::pin!(reading);
+    assert!(waits(reading.as_mut()).await);
+    let refused = session
+        .inspect_build_grant(ployz_core::InspectBuildGrantRequest {
+            id: ployz_core::BuildGrantId::parse("d".repeat(64)).unwrap(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused, in_another_cluster);
+
+    // A message that comes after the refusal isn't yielded, and the stream stays ended.
+    connector.changed();
+    assert_eq!(reading.await.unwrap_err(), in_another_cluster);
+    connector.changed();
+    assert_eq!(changes.next().await.unwrap_err(), in_another_cluster);
+}
+
+/// A connector whose every dial fails before it reaches a daemon.
+
+#[tokio::test]
+async fn a_deploys_redial_tells_a_refusal_from_a_failed_dial() {
+    use crate::deploy::{RedialFailure, Session};
+
+    let connector = Resealing::new(vec![held(7), held(9)]);
+    let client = connector.open(expecting(7, false)).await;
+    let refused = Session::redial(&client).await;
+    assert!(
+        matches!(
+            &refused,
+            Some(Err(RedialFailure::Refused(error)))
+                if *error == crate::connect::rpc_error(ConnectError::ClusterMismatch {
+                    machine_id: machine_id('a'),
+                })
+        ),
+        "{refused:?}"
+    );
+
+    let connector = Resealing::new(vec![held(7)]);
+    let mut client = connector.open(expecting(7, false)).await;
+    client.use_connector(Arc::new(Unreachable));
+    let failed = Session::redial(&client).await;
+    assert!(
+        matches!(failed, Some(Err(RedialFailure::Failed))),
+        "{failed:?}"
+    );
+}
+
+/// Parallel forgets through one entry: the Server's first answer is a retryable failure,
+/// and reconnecting to the busy entry outlasts the read, so whether it answers stays
+/// unknown.
+
+#[tokio::test]
+async fn a_copy_names_the_user_tag_only_on_an_entry_that_lacks_it() {
+    use ployz_core::{
+        ImageIngestDestination, ImageIngestOpened, ImagePulled, ImageSummary, MachineImages,
+        PeerImagePull, RpcRequestBody, RpcResponse,
+    };
+
+    let image_id = format!("sha256:{}", "7".repeat(64));
+    let retention = format!("app:ployz-sha256-{}", "7".repeat(64));
+    let summary = |(id, tag): (&str, &str)| ImageSummary {
+        id: id.to_owned(),
+        repo_tags: vec![tag.to_owned()],
+        created: 0,
+        size: 1,
+        containers: 1,
+        platforms: vec!["linux/amd64".into()],
+        last_tagged: None,
+    };
+    let observed = |hex| {
+        let mut machine = machine(hex).machine;
+        machine.runtime.architecture = "x86_64".into();
+        machine
+    };
+    let (entry, other) = (observed('a'), observed('b'));
+    let elsewhere = format!("sha256:{}", "c".repeat(64));
+    let foreign_retention = format!("team/{retention}");
+    // The source's tag on the image, what the destination holds, and the names written.
+    for (source, dest, source_tag, dest_holds, names) in [
+        (&entry, &other, "app:v1", None, vec![retention.clone()]),
+        (
+            &other,
+            &entry,
+            "app:v1",
+            None,
+            vec![retention.clone(), "app:v1".to_owned()],
+        ),
+        (
+            &other,
+            &entry,
+            "app:v1",
+            Some((elsewhere.as_str(), "app:v1")),
+            vec![retention.clone()],
+        ),
+        // Another repository's `app:v1` is no binding of `app:v1`.
+        (&other, &entry, "team/app:v1", None, vec![retention.clone()]),
+        // Nor does another repository's retention name keep this one.
+        (
+            &entry,
+            &other,
+            "app:v1",
+            Some((image_id.as_str(), foreign_retention.as_str())),
+            vec![retention.clone()],
+        ),
+    ] {
+        let pulls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (seen, source_id, held) = (pulls.clone(), source.id, summary((&image_id, source_tag)));
+        let dest_held = dest_holds.map(summary);
+        let address = entry.management_address();
+        let (mut client, server) = test_support::rpc_client_over(
+            crate::context::Connection::ssh(
+                crate::context::SshDestination::parse("root@203.0.113.7").unwrap(),
+            ),
+            move |rpc: tonic::Request<OpaquePayload>| {
+                let (seen, held, dest_held) = (seen.clone(), held.clone(), dest_held.clone());
+                async move {
+                    let on_source = rpc
+                        .metadata()
+                        .get(ployz_core::ONE_TARGET_HEADER)
+                        .is_some_and(|target| target == source_id.as_str());
+                    #[expect(
+                        clippy::wildcard_enum_match_arm,
+                        reason = "fixture answers only an image copy"
+                    )]
+                    let response = match rpc.into_inner().decode_request().unwrap().body {
+                        RpcRequestBody::ListImages(_) => RpcResponse::from(MachineImages {
+                            containerd_store: true,
+                            images: if on_source {
+                                vec![held]
+                            } else {
+                                dest_held.into_iter().collect()
+                            },
+                            docker_root: None,
+                        }),
+                        RpcRequestBody::EnsureImageIngest(_) => {
+                            RpcResponse::from(ImageIngestOpened {
+                                destination: ImageIngestDestination {
+                                    management_address: address,
+                                    port: 5000,
+                                },
+                            })
+                        }
+                        RpcRequestBody::PullImageFromMachine(request) => {
+                            seen.lock().unwrap().push(request.pull);
+                            RpcResponse::from(ImagePulled {
+                                exposed_ports: Vec::new(),
+                            })
+                        }
+                        other => panic!("unexpected image copy RPC: {other:?}"),
+                    };
+                    Ok(tonic::Response::new(response.encode().unwrap()))
+                }
+            },
+        )
+        .await;
+        client.enter_at(entry.id);
+
+        let naming = client.image_naming(&dest.id);
+        crate::image::copy_running_image(
+            &client,
+            source,
+            dest,
+            "app:v1",
+            &image_id,
+            naming,
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let published = pulls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|pull| match pull {
+                PeerImagePull::Publish { tag, .. } => tag.clone(),
+                PeerImagePull::Reference { image } => panic!("a tag copy pulled {image}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(published, names, "{} to {}", source.name, dest.name);
+        server.abort();
+    }
+}
+
+/// A tag a peer holds reaches a Server other than the entry only through that Server's
+/// own pull, the one its creation makes: a call forwarded there arrives as an Operator's,
+/// and an Operator writes no name a Full creation runs. The entry, reached over SSH,
+/// still takes the peer's copy and pulls by name.
+#[tokio::test]
+async fn a_tag_is_copied_and_pulled_by_name_only_on_the_entry() {
+    use ployz_core::{
+        ImageIngestDestination, ImageIngestOpened, ImagePulled, ImageSummary, MachineImages,
+        RpcRequestBody, RpcResponse,
+    };
+
+    let observed = |hex| {
+        let mut machine = machine(hex);
+        machine.machine.runtime.architecture = "x86_64".into();
+        machine
+    };
+    let (entry, other, holder) = (observed('a'), observed('b'), observed('c'));
+    let machines = vec![entry.clone(), other.clone(), holder.clone()];
+    let (holder_id, address) = (holder.machine.id, holder.machine.management_address());
+    let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = sent.clone();
+    let (mut client, server) = test_support::rpc_client_over(
+        crate::context::Connection::ssh(
+            crate::context::SshDestination::parse("root@203.0.113.7").unwrap(),
+        ),
+        move |rpc: tonic::Request<OpaquePayload>| {
+            let (seen, machines) = (seen.clone(), machines.clone());
+            async move {
+                let target = rpc
+                    .metadata()
+                    .get(ployz_core::ONE_TARGET_HEADER)
+                    .and_then(|target| target.to_str().ok())
+                    .map(str::to_owned);
+                let body = rpc.into_inner().decode_request().unwrap().body;
+                seen.lock().unwrap().push((target.clone(), body.command()));
+                #[expect(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "fixture answers only an image delivery"
+                )]
+                let response = match body {
+                    RpcRequestBody::ListMachines(_) => RpcResponse::from(ployz_core::MachineList {
+                        enrollment: None,
+                        machines,
+                    }),
+                    RpcRequestBody::ListImages(_) => RpcResponse::from(MachineImages {
+                        containerd_store: true,
+                        images: (target.as_deref() == Some(holder_id.as_str()))
+                            .then(|| ImageSummary {
+                                id: format!("sha256:{}", "7".repeat(64)),
+                                repo_tags: vec!["nginx:1.27".into()],
+                                created: 0,
+                                size: 1,
+                                containers: 0,
+                                platforms: vec!["linux/amd64".into()],
+                                last_tagged: None,
+                            })
+                            .into_iter()
+                            .collect(),
+                        docker_root: None,
+                    }),
+                    RpcRequestBody::EnsureImageIngest(_) => RpcResponse::from(ImageIngestOpened {
+                        destination: ImageIngestDestination {
+                            management_address: address,
+                            port: 5000,
+                        },
+                    }),
+                    RpcRequestBody::AwaitPeerPullSent(_) => {
+                        return Err(tonic::Status::unimplemented("an older daemon"));
+                    }
+                    RpcRequestBody::PullImageFromMachine(_) | RpcRequestBody::PullImage(_) => {
+                        RpcResponse::from(ImagePulled::default())
+                    }
+                    other => panic!("unexpected image delivery RPC: {other:?}"),
+                };
+                Ok(tonic::Response::new(response.encode().unwrap()))
+            }
+        },
+    )
+    .await;
+    client.enter_at(entry.machine.id);
+
+    for (dest, expected) in [
+        (&entry, &["pull_image_from_machine", "pull_image"][..]),
+        (&other, &["pull_image"][..]),
+    ] {
+        sent.lock().unwrap().clear();
+        crate::image::pull_cluster_image(
+            &client,
+            &crate::image::ImageHolders::default(),
+            &dest.machine.id,
+            "nginx:1.27",
+            ployz_core::PullPolicy::Missing,
+            None,
+        )
+        .await
+        .unwrap();
+        let to_dest = sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(target, command)| {
+                target.as_deref() == Some(dest.machine.id.as_str())
+                    && !matches!(*command, "list_images" | "await_peer_pull_sent")
+            })
+            .map(|(_, command)| *command)
+            .collect::<Vec<_>>();
+        assert_eq!(to_dest, expected, "{}", dest.machine.name);
+    }
+    server.abort();
+}

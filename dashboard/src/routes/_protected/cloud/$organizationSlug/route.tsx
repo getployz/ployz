@@ -1,29 +1,34 @@
 import { useEffect } from "react";
+import { TypedSecretsDialog } from "#/modules/sealing/typed-secrets-dialog";
 import { createFileRoute, Outlet, retainSearchParams, useMatches, useNavigate, useParams } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { useOrganizationChanges } from "#/collections/org-changes.stream";
-import { prefetchOrgStore } from "#/collections/route-data";
-import { requireOrganization, requirePasskey, requireSetup } from "#/modules/organization/organization.route-data";
+import { requireOrganizationWithOrgStore } from "#/modules/organization/organization.route-data";
+import { carriedIntent, IntentSearch } from "#/modules/onboarding/intent";
 import { DashboardShell } from "#/components/shell/dashboard-shell";
 import type { DashboardScope } from "#/components/shell/dashboard-navigation-model";
 import { rememberSelectedOrganization, useOrganizationName } from "#/modules/organization/organization-state.queries";
 import { RuntimeProvider } from "#/providers/runtime-provider";
 import { useRunHeldCloudflareOnFounding } from "#/modules/ingress/cloudflare-setup";
 import { setPostHogOrganization } from "#/modules/analytics/posthog";
-import { usePasskeyCopySetup } from "#/modules/sealing/use-passkey-copy";
 
-/** `chat` names the open agent thread; it rides along every Organization page so the sidebar stays put. */
-const OrganizationSearch = Schema.Struct({ chat: Schema.optional(Schema.String) });
+/**
+ * `chat` names the open agent thread; it rides along every Organization page so the sidebar stays put.
+ * `inbox=needs-you` opens the Inbox, the page an agent's approval link sends a person to.
+ */
+const OrganizationSearch = Schema.Struct({
+  chat: Schema.optional(Schema.String),
+  inbox: Schema.optional(Schema.String),
+  ...IntentSearch.fields,
+});
 
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug")({
   validateSearch: Schema.toStandardSchemaV1(OrganizationSearch),
   search: { middlewares: [retainSearchParams(["chat"])] },
-  loader: async ({ params, context, location }) => {
-    const organization = await requireOrganization(context, params.organizationSlug);
-    requirePasskey(organization);
-    requireSetup(organization, location.pathname);
-    await prefetchOrgStore(context, params.organizationSlug);
-    return { organizationId: organization.id, access: organization.access };
+  loaderDeps: ({ search }) => ({ intent: carriedIntent(search) }),
+  loader: async ({ params, context, location, deps }) => {
+    const organization = await requireOrganizationWithOrgStore(context, params.organizationSlug, location.pathname, deps.intent);
+    return { organizationId: organization.id, access: organization.access, onboarding: organization.onboarding };
   },
   component: RouteComponent,
 });
@@ -55,11 +60,10 @@ function OrganizationLayout() {
   const { organizationSlug } = Route.useParams();
   const { projectSlug, environmentSlug } = useParams({ strict: false });
   const { chat } = Route.useSearch();
-  const { access } = Route.useLoaderData();
+  const { access, onboarding } = Route.useLoaderData();
   const organizationName = useOrganizationName(organizationSlug);
   const navigate = useNavigate();
-  usePasskeyCopySetup(organizationSlug, access === "member");
-  const bare = useMatches({ select: (matches) => matches.some((match) => match.staticData.bare === true) });
+  const bare = useMatches({ select: (matches) => matches.some((match) => match.staticData.bare === true) }) || onboarding;
   const scope: DashboardScope = projectSlug && environmentSlug
     ? { kind: "environment", organizationSlug, projectSlug, environmentSlug }
     : { kind: "all", organizationSlug };
@@ -70,6 +74,7 @@ function OrganizationLayout() {
       ) : null}
       onChat={(thread) => void navigate({ to: ".", search: (prev) => ({ ...prev, chat: thread }), replace: true })}>
       <Outlet />
+      <TypedSecretsDialog />
     </DashboardShell>
   );
 }

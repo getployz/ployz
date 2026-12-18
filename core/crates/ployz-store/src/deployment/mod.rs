@@ -31,6 +31,7 @@ mod status;
 mod status_tests;
 pub(crate) mod steps;
 mod targeting;
+pub(crate) mod update;
 pub(crate) mod uploads;
 pub(crate) mod versions;
 pub(crate) use claim::*;
@@ -221,6 +222,10 @@ pub struct DeploymentSummary {
     /// When it was admitted, in Unix seconds.
     #[ts(type = "number")]
     pub admitted_at: i64,
+    /// Who staged the changes it shipped, when people or agents did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::StagedBy>>", optional)]
+    pub staged_by: Vec<crate::StagedBy>,
     /// When its runner claimed it, in Unix seconds.
     #[ts(type = "number | null")]
     pub started_at: Option<i64>,
@@ -684,6 +689,11 @@ pub enum Outcome {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[ts(as = "Option<Vec<WaitingService>>", optional)]
         waiting: Vec<WaitingService>,
+        /// As [`Outcome::NotExecuted`]'s: the operation `reason` names fails this way
+        /// again until something changes outside the deploy.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        same_again: bool,
     },
     /// Nothing executed: preparation failed first. `needs_upload` names the Services
     /// that can build only from a new upload.
@@ -1306,51 +1316,59 @@ impl Stored {
     /// Service it ran as then, unless a Service of `saved` runs as it now and so
     /// replaces it.
     pub(crate) fn lowering(&self, saved: &SavedEnvironmentIntent) -> Ships {
-        let full = self.targeting().is_full();
-        let mut shipped = Vec::new();
-        let mut removals = ServiceRemovals::default();
-        for node in &self.nodes {
-            match node {
-                TargetNode::Retire { runtimes, .. } => {
-                    removals.extend(runtimes.iter().cloned());
-                }
-                TargetNode::Service {
-                    id,
-                    name,
-                    runtime,
-                    removals: gone,
-                } => {
-                    if full
-                        && !saved
-                            .services
-                            .iter()
-                            .any(|service| service.id == id.as_str())
-                    {
-                        if !saved
-                            .services
-                            .iter()
-                            .any(|service| service.config.private_dns == *runtime)
-                        {
-                            removals.extend([runtime.clone()]);
-                        }
-                    } else {
-                        removals.extend(gone.iter().cloned());
-                        shipped.push(name);
-                    }
-                }
-                TargetNode::Volume { .. } | TargetNode::Config { .. } => {}
+        ships(&self.nodes, self.targeting(), saved)
+    }
+}
+
+pub(crate) fn ships(
+    nodes: &[TargetNode],
+    targeting: Targeting<&[ServiceName]>,
+    saved: &SavedEnvironmentIntent,
+) -> Ships {
+    let full = targeting.is_full();
+    let mut shipped = Vec::new();
+    let mut removals = ServiceRemovals::default();
+    for node in nodes {
+        match node {
+            TargetNode::Retire { runtimes, .. } => {
+                removals.extend(runtimes.iter().cloned());
             }
+            TargetNode::Service {
+                id,
+                name,
+                runtime,
+                removals: gone,
+            } => {
+                if full
+                    && !saved
+                        .services
+                        .iter()
+                        .any(|service| service.id == id.as_str())
+                {
+                    if !saved
+                        .services
+                        .iter()
+                        .any(|service| service.config.private_dns == *runtime)
+                    {
+                        removals.extend([runtime.clone()]);
+                    }
+                } else {
+                    removals.extend(gone.iter().cloned());
+                    shipped.push(name);
+                }
+            }
+            TargetNode::Volume { .. } | TargetNode::Config { .. } => {}
         }
-        Ships {
-            targeting: self.targeting().map(|targeted| {
-                targeted
-                    .iter()
-                    .filter(|service| shipped.contains(service))
-                    .cloned()
-                    .collect()
-            }),
-            removals,
-        }
+    }
+    Ships {
+        targeting: targeting.map(|targeted| {
+            targeted
+                .iter()
+                .filter(|service| shipped.contains(service))
+                .cloned()
+                .collect()
+        }),
+        removals,
     }
 }
 
@@ -1405,7 +1423,8 @@ fn columns(tx: &dyn Tx) -> String {
     let clock = tx.backend().wall_clock();
     format!(
         "{}, cleanup_status, cleanup_deadline, CAST(CASE
-         WHEN cleanup_status = 'pending' AND cleanup_deadline < {clock} THEN 1 ELSE 0 END AS BIGINT)",
+         WHEN cleanup_status = 'pending' AND cleanup_deadline < {clock} THEN 1 ELSE 0 END AS BIGINT), \
+         staged_by",
         COLUMNS.as_str()
     )
 }
@@ -2012,9 +2031,19 @@ pub(crate) fn namespace(
     who: &Actor,
     environment: &EnvironmentSummary,
 ) -> Result<Namespace, RpcError> {
+    Ok(resolve_namespace(tx, who, environment)?.1)
+}
+
+/// Both the fixed Namespace (none before the first Deployment) and the Namespace the next
+/// Deployment would take, in one lookup.
+pub(crate) fn resolve_namespace(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    environment: &EnvironmentSummary,
+) -> Result<(Option<Namespace>, Namespace), RpcError> {
     match kept_namespace(tx, environment)? {
-        Some(namespace) => Ok(namespace),
-        None => free_namespace(tx, who, environment),
+        Some(namespace) => Ok((Some(namespace.clone()), namespace)),
+        None => Ok((None, free_namespace(tx, who, environment)?)),
     }
 }
 
@@ -2222,6 +2251,9 @@ fn stored(tx: &mut dyn Tx, row: &Row) -> Result<Stored, RpcError> {
             prune: run.prune,
             admitted_by: row.parse_optional(13, "identity")?,
             admitted_at,
+            staged_by: row
+                .optional_json(27, "who staged a Deployment's changes")?
+                .unwrap_or_default(),
             started_at,
             live_at: run.live_at,
             cleanup: cleanup.status(),

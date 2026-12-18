@@ -27,14 +27,14 @@ pub use crate::service::{
     CreateService, RemoveService, RenameService, ServiceStaged, ServiceSummary,
 };
 pub use crate::settings::edit::{
-    Change, Edit, Edited, PlaintextSecret, SettingNote, TypedAddresses,
+    Change, Edit, Edited, GeneratedSecret, PlaintextSecret, SettingNote, TypedAddresses,
 };
 pub use crate::typed_address::Instead;
 pub use crate::volume::{
     CreateVolume, DEFAULT_MOVE_DOWNTIME_SECS, FailoverRecorded, Mount, RecordFailover,
-    RecordRestore, RecordStartAnyway, RemoveVolume, RenameVolume, RestoreStaged, RestoreVolume,
-    SetVolumeSharedWrites, SetVolumeStorage, StageMove, StartAnywayRecorded, VolumeStaged,
-    VolumeSummary,
+    RecordRestore, RecordStartAnyway, RecordTrashRestore, Remounted, RemoveVolume, RenameVolume,
+    RestoreBackup, RestoreStaged, RestoreTrash, RestoreVolume, SetVolumeSharedWrites,
+    SetVolumeStorage, StageMove, StartAnywayRecorded, VolumeStaged, VolumeSummary,
 };
 
 use crate::error;
@@ -151,7 +151,10 @@ in_environment!(
     CreateVolume,
     StageMove,
     RestoreVolume,
+    RestoreBackup,
+    RestoreTrash,
     RecordRestore,
+    RecordTrashRestore,
     RecordFailover,
     RecordStartAnyway,
     CreateConfig,
@@ -161,9 +164,13 @@ in_environment!(
     DeleteConfig,
     AttachConfig,
     DetachConfig,
+    crate::AddDomain,
     Edit,
     Discard,
     Publish,
+    crate::RecordApplied,
+    RemoveService,
+    RemoveVolume,
 );
 
 /// A `commands!` row's resend declaration: `keyed [IDS] if SAME`, `converges`,
@@ -413,12 +420,31 @@ commands! {
         keyed [c.id.as_str()] if crate::replay::same_environment
         agent none "A restore is staged from the CLI or the dashboard."
         => crate::volume::stage_restore(tx, who, c, trusted);
+    /// Stage a restore of a backup in the Cluster's bucket into a new Volume, Not in use.
+    RestoreBackup(RestoreBackup) -> Restored(RestoreStaged)
+        needs ServersOperate
+        keyed [c.id.as_str()] if crate::replay::same_environment
+        agent none "A restore is staged from the CLI or the dashboard."
+        => crate::volume::stage_backup_restore(tx, who, c, trusted);
     /// Record a staged restore's Restore step once it landed, so a Deploy can mount it.
     RecordRestore(RecordRestore) -> Volume(VolumeStaged)
         needs ChangesStage
         converges
         agent none "A restore is recorded by the client that sent its step."
         => crate::volume::record_restore(tx, who, c, trusted);
+    /// Stage a restore of a Server's Trash entry into a new Volume, Not in use.
+    RestoreTrash(RestoreTrash) -> Restored(RestoreStaged)
+        needs ServersOperate
+        keyed [c.id.as_str()] if crate::replay::same_environment
+        agent none "A restore is staged from the CLI or the dashboard."
+        => crate::volume::stage_trash_restore(tx, who, c, trusted);
+    /// Record a staged Trash restore once its Server made the new Volume, so a Deploy
+    /// can mount it there.
+    RecordTrashRestore(RecordTrashRestore) -> Volume(VolumeStaged)
+        needs ServersOperate
+        converges
+        agent none "A restore is recorded by the client that sent its approval."
+        => crate::volume::record_trash_restore(tx, who, c);
     /// Record a failover once its target took the Service and landed its Volumes, so a
     /// Deploy starts the Service there.
     RecordFailover(RecordFailover) -> FailedOver(FailoverRecorded)
@@ -568,6 +594,12 @@ commands! {
         converges
         agent [environment_create]
         => crate::branch::sync(tx, who, c, trusted);
+    /// Record a project file's spec as what the Environment last applied.
+    RecordApplied(crate::RecordApplied) -> Applied(crate::AppliedRecorded)
+        needs ChangesStage
+        guarded by serial
+        agent none "Only a project file apply records what it applied."
+        => crate::applied::record(tx, who, c, trusted);
     /// Set the Organization's Build Order, at once.
     SetBuildOrder(crate::SetBuildOrder) -> BuildOrder(crate::BuildOrderView)
         needs OrgSettings
@@ -645,7 +677,7 @@ commands! {
     Batch(Batch) -> Batch(Batched)
         needs ChangesStage
         guarded by expect
-        agent [service_add, volume_add, config_write, config_rename, config_remove, discard]
+        agent [service_add, volume_add, config_write, config_rename, config_remove, discard, template_install]
         => {
             crate::scope::lock(tx, who, &c.environment)?.expect(c.expect)?;
             let mut at = Call { tx, who, trusted };
@@ -669,8 +701,8 @@ commands! {
 
 /// Writes of one Environment in one transaction, in order: all apply or none do.
 /// Each create keeps its own caller-minted ID, so a retry replays it; the rest apply
-/// again. Cloud gathers no trusted evidence
-/// inside a Batch, so an edit that needs some (a repository or branch) is refused.
+/// again. Generated `AddDomain` commands are allowed (Cloud reserves the Cluster Domain
+/// for them); a custom hostname is added after the Batch, on its own.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct Batch {
@@ -734,10 +766,16 @@ batch_commands! {
     AttachConfig(AttachConfig);
     /// See [`Command::DetachConfig`].
     DetachConfig(DetachConfig);
+    /// See [`Command::AddDomain`]. Generated domains only (`hostname` must be `None`);
+    /// custom hostnames must run as a top-level `AddDomain`.
+    AddDomain(crate::AddDomain);
     /// See [`Command::Edit`].
     Edit(Edit);
     /// See [`Command::Discard`].
     Discard(Discard);
+    RemoveService(RemoveService);
+    RemoveVolume(RemoveVolume);
+    RecordApplied(crate::RecordApplied);
 }
 
 impl BatchCommand {
@@ -747,6 +785,14 @@ impl BatchCommand {
             return Err(error::invalid(
                 "Every command in a Batch writes the Batch's Environment",
                 json!({ "environment": named }),
+            ));
+        }
+        if let Self::AddDomain(add) = self
+            && let Some(hostname) = &add.hostname
+        {
+            return Err(error::invalid(
+                "A Batch only adds generated domains; add a custom domain as its own command",
+                json!({ "hostname": hostname }),
             ));
         }
         self.as_command(environment).apply(at)
@@ -828,6 +874,7 @@ written! {
     Deployment(crate::DeploymentSummary),
     /// A public domain was given to a Service, or it already had it.
     DomainAdded(crate::DomainAdded),
+    Applied(crate::AppliedRecorded),
     /// A public domain was changed or removed.
     Domain(crate::DomainStaged),
     /// What a system event made the Store do.
@@ -932,6 +979,7 @@ touched! {
     crate::RuleView => |it| [Touched::Config(&it.environment.id)];
     crate::DomainStaged => |it| [Touched::Config(&it.environment.id)];
     crate::DomainAdded => |it| [Touched::Config(&it.written.environment.id)];
+    crate::AppliedRecorded => |it| [Touched::Config(&it.environment.id)];
     crate::Synced => |it| [Touched::Config(&it.into.id)];
     crate::EnvironmentAsksView => |it| [Touched::Asks(&it.environment)];
 }

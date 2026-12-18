@@ -1,28 +1,24 @@
 ---
 title: Connect an agent to Ployz Cloud
-description: Give Claude, Codex or another MCP app the Ployz tools with a link, no CLI or token to install.
+description: Give claude.ai, ChatGPT or another MCP app the Ployz tools through Remote MCP, with no CLI or token to install.
 ---
 
-An agent app that speaks MCP can use the Ployz tools straight from Ployz Cloud. You add one link,
+A chat app that speaks MCP, such as claude.ai or ChatGPT, can use the Ployz tools straight from Ployz Cloud through **Remote MCP**. You add one link,
 sign in once in your browser, and pick the organization the agent works in. Nothing to install on
 your computer, and no token to copy.
 
 On a [Self-hosted Cloud](../self-hosting.md), use your own https address instead of
 `https://ployz.dev`, such as `https://cloud.example.com/mcp`.
 
-To give an agent the tools without a browser sign-in, use
-[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools) instead. It acts as this computer's agent
-login. Run `ployz login --agent --env ENV` once to add one; it can't approve anything.
+A coding agent on your computer, such as Claude Code or Codex, should use **Local MCP**,
+[`ployz mcp`](../cli/overview.md#give-the-agent-ployz-tools), instead. It can deploy on its own,
+while **Remote MCP** always asks you; see
+[Deploy with AI agents](deploy-with-ai-agents.md#switch-from-remote-mcp-to-local-mcp).
 
 ## Connect
 
-1. Add `https://ployz.dev/mcp` to your agent as a remote MCP server. In Claude Code:
-
-   ```sh
-   claude mcp add --transport http ployz https://ployz.dev/mcp
-   ```
-
-   In other apps, look for **Add custom connector** or **Remote MCP server** and paste the link.
+1. Add `https://ployz.dev/mcp` to your app as a remote MCP server. Look for **Add custom
+   connector** or **Remote MCP server** and paste the link.
 2. The app opens Ployz in your browser. Sign in if you aren't already.
 3. Check that you recognize **Returns to**, where your approval goes, and **From**, the domain that
    serves the app's connection details, when the page shows it. An app can pick any name.
@@ -68,29 +64,29 @@ the work needed that Ployz can't do), `issue`, `praise` or `other`, a `message`,
 `sentiment`. It needs no `intent`, answers "Thanks. The Ployz team reads this." and changes nothing
 in your organization. A Self-hosted Cloud sends neither the feedback nor the calls' reasons anywhere.
 
-## Approve a deploy
+## Deploy what the agent staged
 
-While the environment's **Agent deploys** is **Ask first**, the default, every deploy the agent
-asks for waits for you, even one that destroys nothing. With **Allow**, a deploy still waits when
-your servers need it signed, because the agent holds no key. See
-[Permissions](permissions.md#choose-what-asks-first).
+The agent holds no key, so a deploy that changes a service doesn't run on its own. Its changes stay
+staged under its name, and the agent gets a link to pass you, like **Staged 2 changes in
+shop/production. Not deployed: Remote MCP can't deploy. A person deploys them from …**. To let an
+agent deploy on its own, see [Deploy with AI agents](deploy-with-ai-agents.md).
 
-An agent app that can open links for you, such as a recent Claude Code, asks you to open the
-approval page itself. Otherwise the agent gets a link to the deploy and passes it to you.
+1. Open the link, or the deploy waiting under **Needs you** in the **Inbox**. Either opens the
+   environment's canvas with **Details** open, the agent's changes grouped under its name.
+2. Click **Deploy**, as for your own changes, or **Discard** the agent's group.
+3. The agent picks up where the deploy stands and carries on. It follows the deploy with its
+   `approvals` tool, which answers with the deployment's number and how it went once you deploy,
+   or that you discarded its changes. Calling the deploy again with the same `request_key`
+   answers the same way.
 
-1. Open the link.
-2. Read what the deploy does, and approve it with your passkey, or deny it.
-3. The agent picks up where the deploy stands and carries on. An agent app that doesn't open the
-   page for you follows the deploy with its `approvals` tool. Once you approve, that answers
-   with the deployment's number and how it went. Once you deny, it answers with your reason.
-   Calling the deploy again with the same `request_key` answers the same way.
-
-To deploy a specific commit, the agent names one service and the commit's full SHA. You approve
-it the same way. See [Deploy a specific commit](../deploy/github.md#deploy-a-specific-commit).
+The agent can't pick an older commit to deploy for you. It tells you to choose **Deploy a
+version…** from the service's **Source** menu instead. See
+[Deploy a specific commit](../deploy/github.md#deploy-a-specific-commit).
 
 Starting, stopping or restarting a service, and draining or upgrading a server, run without
 asking. Anything [destructive](permissions.md#what-counts-as-destructive), such as a save that
-removes a service, restoring a volume or removing a server, waits on a link the same way. Where
+removes a service, restoring a volume or removing a server, waits on a link to a proposal you
+approve with your passkey. Where
 the environment's **Destructive deploys**, or for a server the organization's **Server
 removals**, is **Allow**, the call comes back once with what it destroys instead, and runs when
 the agent repeats it with the yes Ployz handed back.

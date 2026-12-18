@@ -82,12 +82,12 @@ export function ServiceSettingInput({
     setDraft(freshDraft(raw));
   }
 
+  // Optimistic edits apply immediately through `showPending` + `useCommitHold`, so normal in-flight saves
+  // show no blocking spinner; only failures surface inline with a Retry action.
   const status: ConfirmStatus | undefined =
-    commit.phase === "saving"
-      ? { phase: "saving" }
-      : commit.phase === "failed"
-        ? { phase: "failed", reason: commit.reason, onRetry: () => confirm(commit.to) }
-        : undefined;
+    commit.phase === "failed"
+      ? { phase: "failed", reason: commit.reason, onRetry: () => confirm(commit.to) }
+      : undefined;
 
   const inputProps = {
     "aria-label": ariaLabel,

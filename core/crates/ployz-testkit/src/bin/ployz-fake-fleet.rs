@@ -85,6 +85,7 @@ fn parse_args() -> Result<Args, Error> {
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
+    ployz_core::ensure_tls_provider();
     let args = parse_args()?;
     let text = std::fs::read_to_string(&args.machines).map_err(|source| Error::File {
         path: args.machines.clone(),

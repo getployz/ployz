@@ -5,7 +5,8 @@ import { StoreRefused } from "#/lib/refusal";
 import { asTestDouble } from "#/lib/test-double";
 import { type AdmitDeploy, admitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
-import * as passkeys from "#/modules/passkeys/passkey-statement";
+import { keepSessionsIn } from "#/modules/passkeys/browser-session";
+import { memorySessions, passkeyPrompts } from "#/modules/passkeys/browser-session.test-fixture";
 import { admission, type Answer, type Ask, type DeploySteps, deployWith, type PlannedPick, prepareDeploy, sendAnswer, signVersions, withAnswer } from "./deploy-tap";
 import { type DeploySource, type DeployTap, outdated, SIGNS_PICK } from "./deploy-tap.server";
 import { kept, ready, ruleOf, view } from "./rule-view.test-fixture";
@@ -152,7 +153,7 @@ describe("a picked commit", () => {
     const older = { name: "fra-1", runtime: { device_enforcement: true, capabilities: SIGNS_PICK.slice(0, -1) } };
     expect(outdated([older], SIGNS_PICK)).toBe("fra-1");
     expect(outdated([{ ...older, runtime: { ...older.runtime, capabilities: SIGNS_PICK } }], SIGNS_PICK)).toBeNull();
-    const prompt = vi.spyOn(passkeys, "signWithPasskey");
+    const { prompts: prompt } = passkeyPrompts();
     const refused = { kind: "refused" as const, message: "Upgrade fra-1 first. Its ployz can't check your passkey." };
 
     expect(await prepareDeploy(picked, read(true, refused), async () => ({ ownerId: 7 }))).toEqual(refused);
@@ -164,17 +165,19 @@ describe("a picked commit", () => {
     if (prepared.kind !== "ask") throw new Error(`expected an ask, got ${prepared.kind}`);
     expect(prepared.ask.draft?.source).toBeUndefined();
     expect(prepared.ask.draft?.selected).toMatchObject([{ commit, builder_service: "web", run_services: ["web"] }]);
-    vi.spyOn(passkeys, "signWithPasskey").mockResolvedValue({ body: prepared.ask.draft?.bundle ?? "", signatures: [] });
+    passkeyPrompts();
 
-    const sent = withAnswer(prepared.ask.command, await signVersions(prepared.ask));
+    const sent = withAnswer(prepared.ask.command, (await signVersions(prepared.ask)).answer);
 
     expect(sent.at).toEqual({ web: commit });
-    expect(sent.selected).toEqual([{ body: prepared.ask.draft?.selected?.[0]?.body, signatures: [], proposal: { body: prepared.ask.draft?.bundle, signatures: [] } }]);
+    expect(sent.selected).toEqual([{
+      body: prepared.ask.draft?.selected?.[0]?.body, signatures: [], proposal: { body: prepared.ask.draft?.bundle, signatures: [], assertions: [expect.any(Object)] },
+    }]);
     expect(JSON.parse(sent.selected?.[0]?.body ?? "{}")).toMatchObject({ commit, builder_service: "web", run_services: ["web"] });
   });
 
   it("admits a pick that signs nothing with its commit and no prompt", async () => {
-    const prompt = vi.spyOn(passkeys, "signWithPasskey");
+    const { prompts: prompt } = passkeyPrompts();
 
     expect(await prepareDeploy(picked, read(false), async () => ({ ownerId: 7 }))).toEqual({
       kind: "admit", command: { ...picked, version: "v1" }, held: null,
@@ -189,5 +192,46 @@ describe("a picked commit", () => {
     expect(admission({ plan, servers, source: undefined, covered: new Set(), carriedPickBuilders: new Set(["web"]), rule: { kind: "none" } })).toMatchObject({ kind: "admit" });
     expect(admission({ plan: { unsigned: [], picks: [pick(false)] }, servers, source: undefined, covered: new Set(), carriedPickBuilders: new Set(), rule: { kind: "none" } }))
       .toMatchObject({ kind: "admit" });
+  });
+});
+
+describe("a deploy in a session", () => {
+  const owner = { user: "ada", organization: "acme" };
+  const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+  const versionsOnly = async () => ({
+    kind: "plan" as const,
+    plan: asTestDouble<PlanView>()({ version: "v1", namespace: "app", unsigned: [], sources: ["web"], target: view().target }),
+    tap: ready, commits: view().sources.map((source) => ({ source, commit: COMMIT })),
+  });
+  const withRule = async () => ({
+    kind: "plan" as const, plan: asTestDouble<PlanView>()({ version: "v1", namespace: "app", unsigned: [] }), tap: ready,
+    source: { kind: "sign" as const, view: view(), unchecked: false },
+  });
+  const asked = async (read: typeof versionsOnly | typeof withRule, id: string) => {
+    const prepared = await prepareDeploy(admitDeploy(here, id), read, async () => ({ ownerId: 7 }), Date.now() - 60_000);
+    if (prepared.kind !== "ask") throw new Error(`asked: ${prepared.kind}`);
+    return prepared.ask;
+  };
+
+  it("asks the passkey once to start it, then deploys again with no prompt, a deploy carrying the rule included", async () => {
+    const restore = keepSessionsIn(memorySessions());
+    const passkey = passkeyPrompts();
+    try {
+      const { answer: first } = await signVersions(await asked(versionsOnly, "s1"), owner);
+      expect(passkey.purposes()).toEqual(["session"]);
+      expect(first.versions[0]?.statement.proposal?.session).toBeDefined();
+      expect(JSON.parse(first.versions[0]?.statement.body ?? "{}")).toMatchObject({ signer: "session" });
+      const issued = (signed: { body: string } | undefined) => (JSON.parse(signed?.body ?? "{}") as { issued_at: number }).issued_at;
+      const bundle = first.versions[0]?.statement.proposal;
+      expect(issued(bundle)).toBeGreaterThanOrEqual(issued(bundle?.session));
+
+      await signVersions(await asked(versionsOnly, "s2"), owner);
+      const { answer } = await signVersions(await asked(withRule, "s3"), owner);
+      expect(passkey.prompts).toHaveBeenCalledTimes(1);
+      expect(answer.rule?.rule.proposal?.session).toBeDefined();
+      expect(JSON.parse(answer.rule?.rule.proposal?.body ?? "{}")).toMatchObject({ signer: "session" });
+    } finally {
+      restore();
+    }
   });
 });

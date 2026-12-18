@@ -1,4 +1,3 @@
-import { refusalFor } from "#/modules/organization/permissions";
 import { Fragment, type ReactNode, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, RefreshCwIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react";
@@ -14,26 +13,19 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle }
 import { Spinner } from "#/components/ui/spinner";
 import { useMinute } from "#/hooks/use-minute";
 import { cn } from "#/lib/utils";
-import { useInFlightDeployments } from "#/modules/config-store/store-view.queries";
-import { type RoleGate, useRoleGate } from "#/modules/organization/members.queries";
-import { requirements, serverSupports } from "#/modules/runtime/daemon-compat";
+import type { RoleGate } from "#/modules/organization/members.queries";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import {
   cardLine, COPY_WORDS, elsewhereLine, HEARD_WORDS, LIVE_WORDS, type LiveState, type MirrorCopy, type OldCopy, STAGED_WORDS, type StagedCopy,
   type VolumeCopies, type VolumeCopy,
 } from "#/modules/volume-copies/volume-copies";
 import { holderUnknown } from "#/modules/volume-copies/volume-copies.placement";
-import { useRefreshMirror } from "#/modules/volume-copies/mirror-sync/mirror-sync.hooks";
-import { useVolumeCopiesOf } from "#/modules/volume-copies/volume-copies.hooks";
 import { MIRROR_ROUND_MINUTES, mirrorLast, skippedWords } from "#/modules/volume-copies/mirror-sync/mirror-sync.words";
-import { placementBlockers, placementServers, restoreOpen } from "#/modules/runtime/daemon-release";
 import { appliedMirrors, editPlacement, observePlacement, type Placement, type PlacementEdit, type PlacementRow, placementTargets, type PlacementVolume, type Recovery, recovery, type RestorePoint, restorePoints, seedOffer, type ShownCopy, shownCopy, targetPlacement } from "#/modules/volume-placement/volume-placement";
 import { lossMoment } from "#/utils/relative-time";
-import { useDeleteCopy, useStagePlacement, useStageRestore } from "#/modules/volume-placement/volume-placement.hooks";
-import { useVolumePlacements } from "#/modules/volume-placement/volume-placement.queries";
 import { holdersOf } from "#/modules/volume-placement/resize-check";
 import type { Member, VolumeRunView } from "#/modules/volume-run/volume-run";
-import { useActiveVolumeRuns, useVolumeMembers, useVolumeOwed } from "#/modules/volume-run/volume-run.queries";
+import { useActiveVolumeRuns, useVolumeMembers } from "#/modules/volume-run/volume-run.queries";
 
 /** A Volume as the Copies tab shows it: who mounts it names who its Primary runs. */
 export type CopiesVolume = PlacementVolume & { readonly mounts: readonly { readonly service: string }[] };
@@ -45,48 +37,16 @@ const LIVE_STATE = {
   live: "success", read_only: "info", outdated: "warning", lacks: "secondary", silent: "destructive", waiting: "outline",
 } as const satisfies Record<LiveState, string>;
 
-/** Everything the Copies tab reads and writes, gathered once so the header's safety line and the tab agree. */
-export function useVolumeCopies(organizationSlug: string, environment: EnvironmentRef, volume: CopiesVolume) {
+/** Who holds a copy of `volumeId` and whether a Volume run is active on it: only what the Settings grow row needs. */
+export function useVolumeStorageHolders(organizationSlug: string, environment: EnvironmentRef, volumeId: string) {
   const lens = useRuntimeLens(organizationSlug);
-  const members = useVolumeMembers(organizationSlug, environment, volume.id).data;
-  const rows = useVolumePlacements(organizationSlug).data ?? [];
-  const running = useActiveVolumeRuns(organizationSlug).data?.find((run) => run.volume_id === volume.id) ?? null;
-  const owed = useVolumeOwed(organizationSlug, volume.id).data ?? true;
-  const placement = useStagePlacement(organizationSlug, environment, volume);
-  const restore = useStageRestore(organizationSlug, environment, volume);
-  const deleteCopy = useDeleteCopy(organizationSlug, environment, volume);
-  const inFlight = useInFlightDeployments(organizationSlug, environment);
-  const mirror = useRefreshMirror(organizationSlug, environment, volume.id);
-  const row = rows.find((entry) => entry.volumeId === volume.id) ?? null;
-  const copies = useVolumeCopiesOf(organizationSlug, environment, [volume], [volume.id]).get(volume.id) ?? null;
-  const accepting = placementServers(lens.machines);
-  const floorless = new Set(lens.machines.filter((machine) => serverSupports(machine, requirements.volumeFloor) === false).map((machine) => machine.id));
+  const members = useVolumeMembers(organizationSlug, environment, volumeId).data;
+  const running = useActiveVolumeRuns(organizationSlug).data?.find((run) => run.volume_id === volumeId) ?? null;
   return {
-    organizationSlug,
-    forgetGate: useRoleGate(organizationSlug, "servers:remove", refusalFor("servers:remove", "forget servers")),
-    volume,
-    members,
-    rows,
-    running,
-    owed,
-    copies,
     holders: holdersOf(members, lens.status === "observed" ? lens.machines : null),
-    servers: lens.machines.filter((machine) => machine.acceptsServices),
-    accepting: members?.filter((member) => accepting.has(member.machine.id)).map((member) => member.machine.id) ?? [],
-    floorless: members?.filter((member) => floorless.has(member.machine.id)).map((member) => member.machine.id) ?? [],
-    upgrade: placementBlockers(lens.machines),
-    restorable: members?.filter((member) => restoreOpen(lens.machines, member.machine.id)).map((member) => member.machine.id) ?? [],
-    disabled: placement.pending || restore.pending,
-    deploying: row?.deploymentId != null && inFlight.some((deployment) => deployment.id === row.deploymentId),
-    stage: placement.stage,
-    restore: restore.restore,
-    deleteCopy,
-    refresh: mirror.refresh,
-    refreshing: mirror.pending,
+    running,
   };
 }
-
-export type VolumeCopiesData = ReturnType<typeof useVolumeCopies>;
 
 export type CopiesPanelProps = {
   organizationSlug: string;

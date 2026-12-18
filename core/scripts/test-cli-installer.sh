@@ -14,8 +14,10 @@ mkdir -p "$TMP/bin" "$TMP/release" "$TMP/install" "$TMP/keys"
 grep -Fqx "PLOYZ_RELEASE_PUBLIC_KEYS=\${PLOYZ_RELEASE_PUBLIC_KEYS:-$(sed -n 2p "$ROOT/crates/ployz-core/release.pub")}" "$ROOT/install.sh"
 
 # A throwaway key stands in for the release key.
-minisign -G -W -p "$TMP/keys/test.pub" -s "$TMP/keys/test.key" >/dev/null
-minisign -G -W -p "$TMP/keys/other.pub" -s "$TMP/keys/other.key" >/dev/null
+minisign -G -E -W -p "$TMP/keys/test.pub" -s "$TMP/keys/test.key" >/dev/null 2>&1 \
+    || minisign -G -W -p "$TMP/keys/test.pub" -s "$TMP/keys/test.key" >/dev/null
+minisign -G -E -W -p "$TMP/keys/other.pub" -s "$TMP/keys/other.key" >/dev/null 2>&1 \
+    || minisign -G -W -p "$TMP/keys/other.pub" -s "$TMP/keys/other.key" >/dev/null
 PLOYZ_RELEASE_PUBLIC_KEYS=$(sed -n 2p "$TMP/keys/test.pub")
 export PLOYZ_RELEASE_PUBLIC_KEYS
 
@@ -50,11 +52,15 @@ echo "$*" >> "${FAKE_CURL_LOG:-/dev/null}"
 # Like curl when nothing answers on any address it resolved: no HTTP status, exit 7.
 [ -z "${FAKE_UNREACHABLE:-}" ] || { printf 000; exit 7; }
 case "$*" in *"${FAKE_UNREACHABLE_HOST:-unset.invalid}"/*) printf 000; exit 7 ;; esac
+# Like curl when the host answers nothing within its timeouts: exit 28.
+case "$*" in *"${FAKE_SLOW_HOST:-unset.invalid}"/*) printf 000; exit 28 ;; esac
+case "$*" in *--retry\ 3*--connect-timeout\ 10*) ;; *) echo "curl without retries: $*" >&2; exit 2 ;; esac
 write_out=
 while [ "$#" -gt 0 ]; do
     case "$1" in
         -o) output=$2; shift 2 ;;
         -w) write_out=1; shift 2 ;;
+        --retry|--connect-timeout|--speed-time|--speed-limit) shift 2 ;;
         *) url=$1; shift ;;
     esac
 done
@@ -73,7 +79,7 @@ chmod 0755 "$TMP/bin/uname" "$TMP/bin/curl"
 # Each platform install.sh can detect, and the manifest os and arch of the archive it must fetch.
 for platform in Linux:x86_64:linux:amd64 Linux:aarch64:linux:arm64 Darwin:x86_64:macos:amd64 Darwin:arm64:macos:arm64; do
     IFS=: read -r FAKE_OS FAKE_ARCH release_os release_arch <<< "$platform"
-    rm -f "$TMP/urls"
+    rm -f "$TMP/urls" "$TMP/install/ployz"
     PATH="$TMP/bin:$PATH" FAKE_OS="$FAKE_OS" FAKE_ARCH="$FAKE_ARCH" FAKE_RELEASE="$TMP/release" \
         FAKE_CURL_LOG="$TMP/urls" INSTALL_BIN_DIR="$TMP/install" PLOYZ_GITHUB_URL=https://example.invalid \
         sh "$ROOT/install.sh"
@@ -82,18 +88,21 @@ for platform in Linux:x86_64:linux:amd64 Linux:aarch64:linux:arm64 Darwin:x86_64
     [ "$("$TMP/install/ployz" --version)" = 1.2.3 ]
 done
 
-# The release comes from github.com, and through ployz.sh only when github.com can't be reached, as
-# on a server with only IPv6.
-for reach in github fallback; do
-    rm -f "$TMP/urls"
+for reach in github unreachable slow; do
+    rm -f "$TMP/urls" "$TMP/install/ployz"
     env -u PLOYZ_GITHUB_URL -u PLOYZ_FALLBACK_URL PATH="$TMP/bin:$PATH" FAKE_OS=Linux FAKE_ARCH=x86_64 \
         FAKE_RELEASE="$TMP/release" FAKE_CURL_LOG="$TMP/urls" INSTALL_BIN_DIR="$TMP/install" \
-        FAKE_UNREACHABLE_HOST=$([ "$reach" = github ] || echo github.com) sh "$ROOT/install.sh" 1.2.3 \
-        > /dev/null 2>&1
+        FAKE_UNREACHABLE_HOST="$([ "$reach" != unreachable ] || echo github.com)" \
+        FAKE_SLOW_HOST="$([ "$reach" != slow ] || echo github.com)" sh "$ROOT/install.sh" 1.2.3 \
+        > /dev/null 2> "$TMP/error"
     [ "$("$TMP/install/ployz" --version)" = 1.2.3 ]
     case $reach in
         github) from=https://github.com/getployz/ployz/releases/download/v1.2.3 ;;
-        fallback) from=https://ployz.sh/releases/download/v1.2.3 ;;
+        *) from=https://ployz.sh/releases/download/v1.2.3 ;;
+    esac
+    case $reach in
+        slow) grep -Fqx "https://github.com/getployz/ployz is slow from here; downloading from https://ployz.sh" "$TMP/error" ;;
+        unreachable) grep -Fqx "Can't reach https://github.com/getployz/ployz; downloading from https://ployz.sh" "$TMP/error" ;;
     esac
     for asset in checksums.txt checksums.txt.minisig "$linux_amd64"; do
         grep -Fq "$from/$asset" "$TMP/urls" || { cat "$TMP/urls" >&2; exit 1; }
@@ -103,6 +112,26 @@ for reach in github fallback; do
         exit 1
     fi
 done
+
+[ "$(grep -c github.com "$TMP/urls")" = 1 ] || { cat "$TMP/urls" >&2; exit 1; }
+
+: > "$TMP/urls"
+PATH="$TMP/bin:$PATH" FAKE_OS=Linux FAKE_ARCH=x86_64 FAKE_RELEASE="$TMP/release" FAKE_CURL_LOG="$TMP/urls" \
+    INSTALL_BIN_DIR="$TMP/install" PLOYZ_GITHUB_URL=https://example.invalid sh "$ROOT/install.sh" 1.2.3 > "$TMP/out"
+grep -Fqx "ployz 1.2.3 is already installed" "$TMP/out"
+[ ! -s "$TMP/urls" ] || { cat "$TMP/urls" >&2; exit 1; }
+
+rm -f "$TMP/install/ployz"
+if PATH="$TMP/bin:$PATH" FAKE_OS=Linux FAKE_ARCH=x86_64 FAKE_RELEASE="$TMP/release" FAKE_SLOW_HOST=.invalid \
+    INSTALL_BIN_DIR="$TMP/install" PLOYZ_GITHUB_URL=https://example.invalid PLOYZ_FALLBACK_URL=https://fallback.invalid \
+    sh "$ROOT/install.sh" 1.2.3 > /dev/null 2> "$TMP/error"; then
+    echo "installed with both mirrors timing out" >&2
+    exit 1
+fi
+grep -Fqx "ERROR: Couldn't reach GitHub or ployz.sh. Run the command again" "$TMP/error" \
+    || { cat "$TMP/error" >&2; exit 1; }
+grep -Fq "from https://example.invalid and https://fallback.invalid (curl exit" "$TMP/error" \
+    || { cat "$TMP/error" >&2; exit 1; }
 
 printf '#!/bin/sh\nexec "$@"\n' > "$TMP/bin/sudo"
 chmod 0755 "$TMP/bin/sudo"
@@ -242,10 +271,12 @@ for routes in ipv6-only dual-stack; do
         exit 1
     fi
     case $routes in
-        ipv6-only) expected="ERROR: Can't reach github.com, which serves Ployz releases: this server has no IPv4 route, and github.com has no IPv6 address. Give the server outbound IPv4, or NAT64 and DNS64: https://ployz.dev/docs/servers/add-a-server#ipv6-only-servers" ;;
-        dual-stack) expected="ERROR: Can't reach github.com, which serves Ployz releases. Check this server's outbound internet access." ;;
+        ipv6-only) expected="  This server has no IPv4 route, and github.com has no IPv6 address. Give the server outbound IPv4, or NAT64 and DNS64: https://ployz.dev/docs/servers/add-a-server#ipv6-only-servers" ;;
+        dual-stack) expected="  Check this server's outbound internet access." ;;
     esac
     grep -Fqx "$expected" "$TMP/error" || { cat "$TMP/error" >&2; exit 1; }
+    grep -Fqx "ERROR: Couldn't reach GitHub or ployz.sh. Run the command again" "$TMP/error" \
+        || { cat "$TMP/error" >&2; exit 1; }
 done
 
 install_fails() {

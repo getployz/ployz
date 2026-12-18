@@ -230,6 +230,7 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         ui::note(heading(&answer));
         ui::rows(&table);
     })
+    .map_err(Into::into)
 }
 
 #[derive(Debug, Serialize)]

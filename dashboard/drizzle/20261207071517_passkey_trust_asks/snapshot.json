@@ -1,0 +1,210 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "abb345d6-b4bf-4b2a-a166-8073e51f0b1d",
+  "prevIds": [
+    "bd4da2cc-5d67-49ff-8766-fd1e552ca900"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "passkey_trust_ask"
+      ],
+      "writes": [
+        "s|tbl|public.passkey_trust_ask",
+        "n|tbl|public.passkey_trust_ask",
+        "e|tbl|public.passkey_trust_ask",
+        "n|rel|public.passkey_trust_ask",
+        "n|type|public.passkey_trust_ask",
+        "n|rel|public.passkey_trust_ask_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "passkey_trust_ask"
+      ],
+      "writes": [
+        "s|fk|public.passkey_trust_ask.passkey_trust_ask_organization_id_organization_id_fkey",
+        "n|fk|public.passkey_trust_ask.passkey_trust_ask_organization_id_organization_id_fkey",
+        "e|fk|public.passkey_trust_ask.passkey_trust_ask_organization_id_organization_id_fkey",
+        "n|con|public.passkey_trust_ask.passkey_trust_ask_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.passkey_trust_ask",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.passkey_trust_ask.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "passkey_trust_ask"
+      ],
+      "writes": [
+        "s|fk|public.passkey_trust_ask.passkey_trust_ask_passkey_fkey",
+        "n|fk|public.passkey_trust_ask.passkey_trust_ask_passkey_fkey",
+        "e|fk|public.passkey_trust_ask.passkey_trust_ask_passkey_fkey",
+        "n|con|public.passkey_trust_ask.passkey_trust_ask_passkey_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.passkey_trust_ask",
+        "n|sch|public",
+        "n|tbl|public.passkey",
+        "n|sch|public",
+        "n|col|public.passkey_trust_ask.user_id",
+        "n|col|public.passkey_trust_ask.passkey_code",
+        "n|col|public.passkey.user_id",
+        "n|col|public.passkey.code",
+        "e|uniqueness|public.passkey.code.user_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "passkey_trust_ask",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "passkey_trust_ask",
+        "name": "organization_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "passkey_trust_ask",
+        "name": "user_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "passkey_trust_ask",
+        "name": "passkey_code",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "passkey_trust_ask",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "passkey_trust_ask",
+        "name": "passkey_trust_ask_organization_id_organization_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "organization_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "organization",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "passkey_trust_ask",
+        "name": "passkey_trust_ask_passkey_fkey",
+        "nameExplicit": true,
+        "columns": [
+          "user_id",
+          "passkey_code"
+        ],
+        "schemaTo": "public",
+        "tableTo": "passkey",
+        "columnsTo": [
+          "user_id",
+          "code"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "passkey_trust_ask",
+        "name": "passkey_trust_ask_pkey",
+        "columns": [
+          "organization_id",
+          "user_id",
+          "passkey_code"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

@@ -1,0 +1,158 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "4c76a0ee-d16a-4648-a81f-1b821764e51a",
+  "prevIds": [
+    "2694dc71-bc94-486d-b034-b60e18e33669"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "server_upgrade_attempt",
+        "skipped_because"
+      ],
+      "writes": [
+        "s|col|public.server_upgrade_attempt.skipped_because",
+        "n|col|public.server_upgrade_attempt.skipped_because",
+        "e|col|public.server_upgrade_attempt.skipped_because"
+      ],
+      "reads": [
+        "n|tbl|public.server_upgrade_attempt",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "server_upgrade_attempt"
+      ],
+      "writes": [
+        "s|ck|public.server_upgrade_attempt.server_upgrade_attempt_skipped_check",
+        "n|ck|public.server_upgrade_attempt.server_upgrade_attempt_skipped_check",
+        "e|ck|public.server_upgrade_attempt.server_upgrade_attempt_skipped_check",
+        "n|con|public.server_upgrade_attempt.server_upgrade_attempt_skipped_check"
+      ],
+      "reads": [
+        "n|tbl|public.server_upgrade_attempt",
+        "n|sch|public",
+        "n|col|public.server_upgrade_attempt.outcome",
+        "n|col|public.server_upgrade_attempt.skipped_because"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "server_upgrade_attempt"
+      ],
+      "writes": [
+        "s|ck|public.server_upgrade_attempt.server_upgrade_attempt_skipped_because_check",
+        "n|ck|public.server_upgrade_attempt.server_upgrade_attempt_skipped_because_check",
+        "e|ck|public.server_upgrade_attempt.server_upgrade_attempt_skipped_because_check",
+        "n|con|public.server_upgrade_attempt.server_upgrade_attempt_skipped_because_check"
+      ],
+      "reads": [
+        "n|tbl|public.server_upgrade_attempt",
+        "n|sch|public",
+        "n|col|public.server_upgrade_attempt.skipped_because"
+      ]
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "server_upgrade_attempt"
+      ],
+      "writes": [
+        "s|ck|public.server_upgrade_attempt.server_upgrade_attempt_outcome_check"
+      ],
+      "reads": [
+        "n|tbl|public.server_upgrade_attempt",
+        "n|sch|public",
+        "n|col|public.server_upgrade_attempt.outcome",
+        "e|col|public.server_upgrade_attempt.outcome"
+      ],
+      "sqlHash": "b91d36cf26d6eb86"
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "server_upgrade_attempt"
+      ],
+      "writes": [
+        "s|ck|public.server_upgrade_attempt.server_upgrade_attempt_ended_check"
+      ],
+      "reads": [
+        "n|tbl|public.server_upgrade_attempt",
+        "n|sch|public",
+        "n|col|public.server_upgrade_attempt.outcome",
+        "n|col|public.server_upgrade_attempt.ended_at",
+        "e|col|public.server_upgrade_attempt.outcome",
+        "e|col|public.server_upgrade_attempt.ended_at"
+      ],
+      "sqlHash": "6ce9973198b185ec"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "server_upgrade_attempt",
+        "name": "skipped_because",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "server_upgrade_attempt",
+        "name": "server_upgrade_attempt_skipped_check",
+        "value": "(\"outcome\" = 'skipped') = (\"skipped_because\" is not null)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "server_upgrade_attempt",
+        "name": "server_upgrade_attempt_skipped_because_check",
+        "value": "\"skipped_because\" is null or \"skipped_because\" in ('busy','offline','unreachable','stopped')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_outcome_check\"]",
+      "set": {
+        "value": "\"outcome\" in ('queued','running','succeeded','failed','interrupted','unknown','skipped')"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"server_upgrade_attempt\",\"server_upgrade_attempt_ended_check\"]",
+      "set": {
+        "value": "(\"outcome\" in ('queued', 'running')) = (\"ended_at\" is null)"
+      }
+    }
+  ]
+}

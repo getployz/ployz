@@ -184,10 +184,12 @@ serving. The message ends with what the last check said: a status code, `connect
 or a command's exit code and output.
 
 - **Check the command.** Exit code 127 means the shell didn't find it in the image. Run it in
-  the image yourself, and use `127.0.0.1` to reach the service from inside its container.
+  the image yourself, and use `127.0.0.1` to reach the service from inside its container. On an
+  image with no shell, pick **Direct** in the menu before the command.
 - **Listen on the checked port.** The health check calls the port your domains send traffic to.
   With no domain, or domains on different ports, it calls `PORT`, `8080` unless you set it. Make
-  your app listen there, or set the domain's port or `PORT` to the port it uses.
+  your app listen there, or set the healthcheck's **Port**, the domain's port or `PORT` to the port it
+  uses.
 - **Listen on `0.0.0.0`**, not `127.0.0.1`. See
   [This app didn't respond](app-not-reachable.md#this-app-didnt-respond).
 - **Answer with a 2xx status, not a redirect** to `https://` or `/login`. See
@@ -265,7 +267,9 @@ on the deployment's page shows; it's left out when the logs couldn't be read, or
 - Read the service's card on the deployment's page for the rest of what your app printed before
   it stopped.
 - Check the service's **Variables** for one your app needs that's missing or wrong.
-- Fix the **Start command**, or clear it to run the image's own command.
+- Fix the **Start command**, or clear it to run the image's own command. If the image's
+  `ENTRYPOINT` didn't expect your command as its arguments, pick **Replace entrypoint** in the
+  menu before it.
 - Code `137` usually means the replica went over its **Memory limit**. Raise or clear it under
   **Settings → Scale**.
 
@@ -273,8 +277,8 @@ on the deployment's page shows; it's left out when the logs couldn't be read, or
 
 `dependency … failed health gate`
 
-This service references another in its variables, and that one didn't come up healthy, so
-Ployz didn't start this one. Fix the service the message names first; its **Logs** say why.
+This service references another in its variables, or names it under **Start after**, and that
+one didn't come up healthy, so Ployz didn't start this one. Fix the service the message names first; its **Logs** say why.
 
 If the cause says a server `did not answer`, that server didn't answer while Ployz checked the
 other service. From 0.3.12, a server whose Ployz is stopped is skipped instead, and the deploy
@@ -288,8 +292,11 @@ None of the service's replicas were replaced, so the old version keeps running. 
 starts, Ployz runs its pre-deploy command, and when it fails the deploy stops.
 
 - Read the service's card on the deployment's page: the command's output is there.
-- `timed out` means it ran longer than 5 minutes. Make it faster, or run the slow part outside
-  the deploy.
+- `This image has no shell` means the command ran in `sh -c` on an image without one. Pick
+  **Direct** in the menu before the command, or set it as a list in the CLI.
+- `timed out` means it ran longer than its timeout, 5 minutes by default. Raise the service's
+  [Pre-deploy timeout](../services/settings.md#pre-deploy-timeout) up to an hour, make it faster,
+  or run the slow part outside the deploy.
 - To try the command in a running replica, use the CLI (CLI-only for now):
 
   ```sh
@@ -315,6 +322,11 @@ nothing to fix.
   Set **Start command** to the command that runs your app.
 - If it stopped because of something outside your app, like a database that was down, restart
   it: open the service, click **⋮**, then **Restart**.
+
+`ployz ps` names each service that crashed or isn't running below its table, with the command that
+brings it back: `ployz service start`, or `ployz deploy` when its first deploy didn't finish. When
+Ployz Cloud reads your servers for you, as it does for a member, starting a service needs an owner
+or admin, and deploying needs someone who can deploy. A service you stopped isn't named.
 
 A service with some replicas still serving can crash in the rest. `ployz status` names those
 replicas. See
@@ -760,7 +772,10 @@ everything else under `/var/lib/docker`, and Ployz keeps its records under `/var
 can be on different disks.
 
 - Free space on that server: remove files you don't need, or remove old images with
-  `docker image prune`.
+  `docker image prune`. Every hour Ployz removes images your deploys pulled or built once newer
+  ones replace them. It keeps the three newest unused images of each repository and removes
+  older ones unused for a week, or keeps only the newest when under a fifth of the disk is free.
+  It never removes an image a container uses, or one only you pulled.
 - Give the server a bigger disk if it fills up again. If you mount a data disk for Docker, mount
   one at `/var/lib/containerd` too. A data disk at `/var/lib/docker` alone doesn't hold images.
 - Run the deploy again.

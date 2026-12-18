@@ -164,12 +164,19 @@ describe("roll-out-server-upgrade", () => {
     return machineRowFixture({ machine, membership: extra.membership ?? "up" });
   };
   const rows = async () => (await harness.pool.query(
-    `select attempt_id, trigger, requested_by_user_id, channel, from_version, target_version, outcome, stage, error, ended_at
-     from server_upgrade_attempt`,
+    `select attempt_id, trigger, requested_by_user_id, channel, from_version, target_version, outcome, stage, error, ended_at, skipped_because
+     from server_upgrade_attempt order by started_at`,
   )).rows as Array<{
     attempt_id: string; trigger: string; requested_by_user_id: string | null; channel: string; from_version: string;
     target_version: string | null; outcome: string; stage: string | null; error: string | null; ended_at: Date | null;
+    skipped_because: string | null;
   }>;
+  const outcomes = async () => Object.fromEntries((await harness.pool.query(
+    `select distinct on (machine_id) machine_id, outcome, skipped_because from server_upgrade_attempt order by machine_id, started_at desc`,
+  )).rows.map((row: { machine_id: string; outcome: string; skipped_because: string | null }) => [row.machine_id[0], [row.outcome, row.skipped_because]]));
+  const inbox = async () => (await harness.pool.query(
+    `select kind, status, severity, title, body, resource_id from notification order by created_at`,
+  )).rows as Array<{ kind: string; status: string; severity: string; title: string; body: string; resource_id: string }>;
 
   /** Cloud keeps `name` for web-1, as it enrolled or as the Cluster last reported it. */
   const keep = (name: string) => harness.pool.query(
@@ -244,6 +251,7 @@ describe("roll-out-server-upgrade", () => {
       stage: null,
       error: null,
       ended_at: expect.any(Date),
+      skipped_because: null,
     }]);
     expect(captured).toEqual([{
       userId,
@@ -301,21 +309,48 @@ describe("roll-out-server-upgrade", () => {
     expect(await rows()).toMatchObject([{ outcome: "unknown", stage: "readiness" }]);
   });
 
-  it("records nothing and sends nothing when the Server refuses as Busy", async () => {
+  it("ends a Busy refusal as skipped, tells the Inbox, sends no event, and a later success clears it", async () => {
     requestAnswer = "busy";
 
     const output = await rollOut();
 
     expect(output.result).toEqual({ results: [{ machineId, kind: "skipped", reason: "busy" }] });
-    expect(await rows()).toEqual([]);
+    expect(await rows()).toMatchObject([{ outcome: "skipped", skipped_because: "busy", ended_at: expect.any(Date) }]);
     expect(captured).toEqual([]);
+    expect(await inbox()).toEqual([{
+      kind: "upgrade-failed",
+      status: "active",
+      severity: "warning",
+      title: "web-1 didn't upgrade to 0.2.2",
+      body: "It was busy with a build or another upgrade, so nothing changed. Try again in a few minutes.",
+      resource_id: machineId,
+    }]);
+
+    requestAnswer = { outcome: "accepted" };
+    await rollOut();
+    expect((await inbox()).map(({ status }) => status)).toEqual(["resolved"]);
   });
 
-  it("requests nothing for a Server that is building", async () => {
+  it("keeps one Inbox notification per Server, replaced by each newer attempt", async () => {
+    requestAnswer = "busy";
+    await rollOut();
+    requestAnswer = { outcome: "accepted" };
+    pollAnswers = [{ outcome: "failed", stage: "readiness", error: "readiness timed out; restored 0.2.1" }];
+    await rollOut();
+
+    expect(await inbox()).toMatchObject([{
+      status: "active",
+      severity: "destructive",
+      title: "web-1 didn't upgrade to 0.2.2",
+      body: "Rolled back to 0.2.1. Show details on the server, then try again.",
+    }]);
+  });
+
+  it("requests nothing for a Server that is building, and records nothing it wasn't asked to", async () => {
     const observed = frame.machines[0];
     if (observed) observed.machine.runtime.running_builds = 1;
 
-    expect((await rollOut()).result).toEqual({ results: [{ machineId, kind: "skipped", reason: "not-online" }] });
+    expect((await rollOut()).result).toEqual({ results: [{ machineId, kind: "skipped", reason: "busy" }] });
     expect(requests).toEqual([]);
     expect(await rows()).toEqual([]);
   });
@@ -345,7 +380,7 @@ describe("roll-out-server-upgrade", () => {
       expect(release).toHaveBeenCalledWith("https://ployz.sh/v0/stable", expect.anything());
     });
 
-    it("stops at the first outcome that isn't succeeded, so the rest aren't attempted", async () => {
+    it("stops at the first outcome that isn't succeeded, so the rest never start and only the failure tells the Inbox", async () => {
       pollAnswersFor[serverId("2")] = [{ outcome: "failed", stage: "readiness", error: "readiness timed out; restored 0.2.1" }];
 
       const output = await rollOut(null);
@@ -356,6 +391,36 @@ describe("roll-out-server-upgrade", () => {
       ]);
       expect(output.result).toMatchObject({ results: [{ outcome: "succeeded" }, { outcome: "failed" }] });
       expect(captured.map(({ event }) => event)).toEqual(["server_upgrade_succeeded", "server_upgrade_failed"]);
+      expect(await outcomes()).toEqual({ "1": ["succeeded", null], "2": ["failed", null], a: ["skipped", "stopped"] });
+      expect((await inbox()).map(({ resource_id: id }) => id)).toEqual([serverId("2")]);
+    });
+
+    it("queues every Server it takes before the run starts, so the page shows them at once", async () => {
+      await harness.pool.query(`update member set role = 'admin' where user_id = '${userId}'`);
+
+      expect(await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId: null }))).toEqual({ ok: true });
+
+      const latest = (await runEffect(listLatestServerUpgrades({ userId }, { organizationSlug: "acme" }))).servers;
+      expect(Object.fromEntries(Object.entries(latest).map(([id, row]) => [id[0], row.outcome])))
+        .toEqual({ "1": "queued", "2": "queued", a: "queued" });
+      expect(requests).toEqual([]);
+
+      const [event] = send.mock.lastCall ?? [];
+      await rollOutRequested((event as { data: ServerUpgradeRequestedEventData }).data);
+
+      expect(requests.map(({ machine, attemptId }) => [machine, attemptId])).toEqual(
+        [serverId("1"), serverId("2"), serverId("a")].map((id) => [id, latest[id]?.attemptId]),
+      );
+      expect(await outcomes()).toEqual({ "1": ["succeeded", null], "2": ["succeeded", null], a: ["succeeded", null] });
+    });
+
+    it("answers a second Upgrade with the Rollout already under way, queueing nothing new", async () => {
+      await harness.pool.query(`update member set role = 'admin' where user_id = '${userId}'`);
+      await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId: null }));
+      await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId: null }));
+
+      expect(await rows()).toHaveLength(3);
+      expect(send).toHaveBeenCalledTimes(1);
     });
 
     it("skips offline and building Servers, which stay behind", async () => {
@@ -371,14 +436,14 @@ describe("roll-out-server-upgrade", () => {
       expect(await rows()).toHaveLength(1);
     });
 
-    it("skips a Server that refuses as Busy, with no row and no event, and goes on", async () => {
+    it("skips a Server that refuses as Busy, with no event, and goes on", async () => {
       requestAnswerFor[serverId("1")] = "busy";
 
       const output = await rollOut(null);
 
       expect(requests.map(({ machine }) => machine)).toEqual([serverId("1"), serverId("2"), serverId("a")]);
       expect(output.result).toMatchObject({ results: [{ machineId: serverId("1"), kind: "skipped", reason: "busy" }, { outcome: "succeeded" }, { outcome: "succeeded" }] });
-      expect(await rows()).toHaveLength(2);
+      expect(await outcomes()).toEqual({ "1": ["skipped", "busy"], "2": ["succeeded", null], a: ["succeeded", null] });
       expect(captured).toHaveLength(2);
     });
 
@@ -469,7 +534,8 @@ describe("roll-out-server-upgrade", () => {
 
       expect(requests.map(({ machine }) => machine)).toEqual([serverId("1"), serverId("2")]);
       expect((await rows()).map(({ trigger, requested_by_user_id: user }) => [trigger, user]))
-        .toEqual([["automatic", null], ["automatic", null]]);
+        .toEqual([["automatic", null], ["automatic", null], ["automatic", null]]);
+      expect(await outcomes()).toEqual({ "1": ["succeeded", null], "2": ["failed", null], "3": ["skipped", "stopped"] });
 
       frame = runtimeViewFixture({ machines: [server("1", "web-1", "0.2.2"), server("2", "web-2", "0.2.1"), server("3", "web-3", "0.2.1")] });
       requests = [];
@@ -478,23 +544,26 @@ describe("roll-out-server-upgrade", () => {
 
       expect(next.result).toEqual({ results: [] });
       expect(requests).toEqual([]);
-      expect(await rows()).toHaveLength(2);
+      expect(await rows()).toHaveLength(3);
     });
 
     it("an attempt whose request was never answered halts the release it expected, and is closed once", async () => {
       requestAnswer = "unreachable";
       await rollOut(null, "automatic");
 
-      expect(await rows()).toMatchObject([{ outcome: "running", target_version: "0.2.2" }]);
+      expect(await outcomes()).toEqual({ "1": ["running", null], "2": ["queued", null], "3": ["queued", null] });
+      expect(await rows()).toContainEqual(expect.objectContaining({ outcome: "running", target_version: "0.2.2" }));
       await harness.pool.query("update server_upgrade_attempt set started_at = now() - interval '21 minutes'");
       expect((await schedule()).result).toMatchObject({ closed: 1 });
+      expect(await outcomes()).toEqual({ "1": ["unknown", null], "2": ["skipped", "stopped"], "3": ["skipped", "stopped"] });
       requestAnswer = { outcome: "accepted" };
       requests = [];
       await rollOut(null, "automatic");
       expect((await schedule()).result).toMatchObject({ closed: 0 });
 
       expect(requests).toEqual([]);
-      expect(await rows()).toMatchObject([{ outcome: "unknown", target_version: "0.2.2" }]);
+      expect(await rows()).toContainEqual(expect.objectContaining({ outcome: "unknown", target_version: "0.2.2" }));
+      expect(await inbox()).toMatchObject([{ title: "web-1 may not have upgraded to 0.2.2", resource_id: serverId("1") }]);
       expect(captured.map(({ event, properties }) => [event, properties?.["to_version"]])).toEqual([["server_upgrade_unknown", "0.2.2"]]);
     });
 
@@ -710,14 +779,25 @@ describe("roll-out-server-upgrade", () => {
         expect(mails()).toEqual([]);
       });
 
-      it("a manual Upgrade that fails mails nobody", async () => {
+      it("a manual Upgrade that fails mails every member too, without the automatic halt", async () => {
         pollAnswersFor[serverId("2")] = [failure];
 
-        await rollOut(null);
         await rollOut(serverId("2"));
 
-        expect(await rows()).toMatchObject([{ outcome: "succeeded" }, { outcome: "failed" }, { outcome: "failed" }]);
+        const queued = mails();
+        expect(queued).toHaveLength(2);
+        expect(queued[0]?.subject).toBe("web-2 didn't upgrade to 0.2.2");
+        expect(queued[0]?.text).toContain("Ployz stopped the upgrade in Acme.");
+        expect(queued[0]?.text).not.toContain("Automatic upgrades skip");
+      });
+
+      it("a Server that never started its upgrade mails nobody; the Inbox says so", async () => {
+        requestAnswerFor[serverId("1")] = "busy";
+
+        await rollOut(serverId("1"));
+
         expect(mails()).toEqual([]);
+        expect(await inbox()).toHaveLength(1);
       });
 
       it("skips a member who chose None for failed upgrades", async () => {
@@ -782,6 +862,17 @@ describe("roll-out-server-upgrade", () => {
         const queued = mails();
         expect(new Set(queued.map(({ id }) => id))).toEqual(new Set([`mail-upgrade-rollout:run-7:${userId}`, `mail-upgrade-rollout:run-7:${otherUserId}`]));
         expect(queued[0]?.text).toContain("web-3: Stopped reporting partway through");
+      });
+
+      it("the hourly sweep mails no attempt whose run never claimed it, since unclaimed attempts share no Rollout", async () => {
+        await harness.pool.query(`
+          insert into server_upgrade_attempt (organization_id, machine_id, attempt_id, trigger, channel, from_version, target_version, inngest_run_id, started_at)
+          values ('${organizationId}', '${serverId("3")}', '${"d".repeat(32)}', 'manual', 'stable', '0.2.1', '0.2.2', '', now() - interval '21 minutes');
+        `);
+
+        expect((await schedule()).result).toMatchObject({ closed: 1 });
+
+        expect(mails()).toEqual([]);
       });
 
       it("a sweep retried after its send failed mails the Rollout it already closed", async () => {
@@ -894,18 +985,20 @@ describe("roll-out-server-upgrade", () => {
       expect(send).toHaveBeenCalledTimes(1);
     });
 
-    it("ends busy at once when its run finds the Server busy or building, and leaves no attempt", async () => {
+    it("ends at once, saying why, when its run finds the Server busy, building or gone", async () => {
       requestAnswer = "busy";
       const busy = await requested();
       expect((await rollOutSent()).result).toEqual({ results: [{ machineId, kind: "skipped", reason: "busy" }] });
-      expect(await readCli(busy)).toMatchObject({ state: "ended", code: "busy" });
+      expect(await readCli(busy)).toEqual({
+        state: "ended", code: "busy", message: "Server web-1 was busy with a build or another upgrade, so it took no upgrade.",
+      });
 
       const building = await requested();
       const observed = frame.machines[0];
       if (observed) observed.machine.runtime.running_builds = 1;
-      expect((await rollOutSent()).result).toEqual({ results: [{ machineId, kind: "skipped", reason: "not-online" }] });
-      expect(await readCli(building)).toMatchObject({ state: "ended", code: "busy" });
-      expect(await rows()).toEqual([]);
+      expect((await rollOutSent()).result).toEqual({ results: [{ machineId, kind: "skipped", reason: "busy" }] });
+      expect(await readCli(building)).toEqual({ state: "ended", code: "busy", message: "Server web-1 was busy with a build or another upgrade, so it took no upgrade." });
+      expect((await rows()).map(({ outcome }) => outcome)).toEqual(["skipped", "skipped"]);
     });
 
     it("refuses unavailable, writing and sending nothing, for a Server that can't take an Upgrade now", async () => {
@@ -914,7 +1007,7 @@ describe("roll-out-server-upgrade", () => {
 
       expect(await requestCli()).toEqual({
         ok: false,
-        refusal: { code: "unavailable", message: "This Server isn't online and idle, so it can't take an Upgrade now.", details: null },
+        refusal: { code: "unavailable", message: "This Server is offline or busy with a build, so it can't upgrade now. Try again once it's online and idle.", details: null },
       });
       expect(send).not.toHaveBeenCalled();
       expect(await rows()).toEqual([]);
@@ -951,14 +1044,12 @@ describe("roll-out-server-upgrade", () => {
 
   it("an admin can Upgrade one Server or every Server behind, and a member reads each Server's latest attempt", async () => {
     await harness.pool.query(`update member set role = 'admin' where user_id = '${userId}'`);
-    await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId }));
-    await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId: null }));
-    expect(send.mock.calls).toEqual([
-      [{ name: "server/upgrade.requested", data: { organizationId, machineId, trigger: "manual", userId } }],
-      [{ name: "server/upgrade.requested", data: { organizationId, machineId: null, trigger: "manual", userId } }],
-    ]);
+    expect(await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId }))).toEqual({ ok: true });
+    expect(await rows()).toMatchObject([{ outcome: "running", trigger: "manual", requested_by_user_id: userId }]);
+    const [event] = send.mock.lastCall ?? [];
+    expect(event).toMatchObject({ name: "server/upgrade.requested", data: { organizationId, machineId, trigger: "manual", userId } });
 
-    await rollOut();
+    await rollOutRequested((event as { data: ServerUpgradeRequestedEventData }).data);
     await harness.pool.query(`update member set role = 'member' where user_id = '${userId}'`);
     expect(await runEffect(listLatestServerUpgrades({ userId }, { organizationSlug: "acme" }))).toEqual({
       servers: {
@@ -969,9 +1060,23 @@ describe("roll-out-server-upgrade", () => {
           error: null,
           fromVersion: "0.2.1",
           targetVersion: "0.2.2",
+          skipped: null,
+          run: expect.any(String),
           startedAt: expect.any(String),
         },
       },
     });
+  });
+
+  it("refuses an Upgrade of a Server that isn't online and idle at the click, recording nothing", async () => {
+    await harness.pool.query(`update member set role = 'admin' where user_id = '${userId}'`);
+    const observed = frame.machines[0];
+    if (observed) observed.machine.runtime.running_builds = 1;
+
+    expect(await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId }))).toMatchObject({
+      ok: false, refusal: { code: "unavailable" },
+    });
+    expect(await rows()).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
   });
 });

@@ -33,8 +33,10 @@ Click **Generate Domain** again, edit **Subdomain**, which suggests a free one, 
 and click **Generate Domain**. The pencil on each domain changes only that one.
 
 From the CLI, name the subdomain: `ployz domain add web --prefix shop`. Without `--prefix`, a
-service that has a generated domain keeps it, and the CLI suggests a free subdomain. To change
-one of several, name it: `ployz domain set web store --domain shop`.
+service that has a generated domain keeps it, and the CLI suggests a free subdomain.
+`ployz domain add` only adds: when its `--port` or `--login` would change a domain the service
+already has, it refuses and names the `ployz domain set` command that does. To change one of
+several, name it: `ployz domain set web store --domain shop`.
 A full hostname can be at most 253 characters, so under a long cluster domain Ployz refuses a
 subdomain that would make it longer, when you add or change it. A copy adds its name to each
 subdomain it copies, such as `web-fix`, so Ployz also refuses a copy, or a sync into one, whose
@@ -53,7 +55,8 @@ If your app listens on a fixed port, like 3000, do one of these and deploy:
 - add a `PORT` [variable](variables.md) set to `3000`, or
 - click the pencil on the domain, set **Target port** to `3000`, and click **Save domain**.
 
-Either way the healthcheck follows, since it checks the port your domains send traffic to.
+Either way the healthcheck follows, since it checks the port your domains send traffic to unless
+you give it a **Port** of its own.
 
 The domain's row shows where traffic goes: **→ Uses PORT** or **→ Port 3000**. Ployz doesn't
 send traffic to the port your image exposes, but the deployment warns when none of its domains
@@ -144,6 +147,56 @@ Servers that can't open ports can serve every domain through a
 DNS records point at the tunnel rather than at your servers. Switching from **Servers → Public networking**
 also moves your generated addresses from your organization's domain to your Cloudflare zone, one
 level below it, like `web-prod.example.com`.
+
+## Require a Ployz login
+
+Put a domain behind your organization's sign-in, for an admin tool like Grafana or an internal
+dashboard that shouldn't be open to the internet.
+
+1. Click the edit icon on the domain.
+2. Turn on **Require Ployz login**.
+3. Optionally, open **Login options** to set **Open paths** or a **User header**.
+4. Click **Save domain** (**Save route** on a custom domain), then **Deploy**.
+
+Visitors who aren't signed in see a sign-in page. **Continue with Ployz** takes them to Ployz
+Cloud, where they **Authenticate**, and back to the page they asked for. Members of your
+organization whose keys your servers trust get in, and stay signed in for 24 hours. Removing a
+member's keys locks them out on their next request.
+
+- **Open paths** stay reachable without signing in, like `/webhook/*` for a service that calls
+  your app. A path ending in `/*` covers everything under it. Check **Require login only on
+  these paths** to flip it: the list becomes **Login paths**, and only those ask for the login,
+  like `/ghost/*` for a blog's admin.
+- **User header** sends the email of who signed in to your app in a header you name, like
+  `X-WEBAUTH-USER` for Grafana's auth proxy. Your app also always gets it as `Ployz-User`.
+  Other services on your servers can still reach the app directly and send this header
+  themselves, so the app should trust it only if you trust everything else you run.
+
+Behind the login, a browser can send a change, like a form post, a `DELETE` or a WebSocket
+connection, only from the app's own pages. The same request sent from any other address, another
+of your own domains included, gets **This request came from another site**. Requests from
+scripts and API clients, which send no `Origin`, and open paths are unaffected. If your sign-in
+provider posts back to your app from another domain, list that callback as an open path.
+
+It works the same behind a [Cloudflare Tunnel](cloudflare-tunnel.md).
+
+### New domains start behind the login
+
+A new domain on a service that already has a domain behind the login starts with that login:
+**Require Ployz login** is on when you add it. Turn it off to make the new domain public.
+`ployz domain add web app.example.com` copies it too and says from which domain; add
+`--login=off` for a public one.
+
+A new public domain on such a service, or a domain whose login you turn off, shows
+**Public, without Ployz login** in **Details** and when you approve the deploy, and
+`ployz deploy --plan` prints `! app.example.com will be public, without Ployz login`.
+
+To sign in from a computer you approved with `ployz login`, without a browser session, on a
+domain with no user header:
+
+```sh
+ployz open grafana.example.com
+```
 
 ## Check a domain's status
 

@@ -1,9 +1,9 @@
 import { createHash, generateKeyPairSync, type KeyObject, sign } from "node:crypto";
-import type { PasskeyAssertion, TrustedPasskey } from "@ployz/sdk";
+import type { PasskeyAssertion, Signed, TrustedPasskey } from "@ployz/sdk";
 import { and, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { asTestDouble } from "#/lib/test-double";
-import { PasskeyTrust } from "#/modules/passkeys/passkey-check.server";
+import { PasskeyTrust, USER_PRESENT } from "#/modules/passkeys/passkey-check.server";
 import { passkeyCode, removalApprovalBody } from "@ployz/sdk/authority";
 import { relyingPartyOf } from "#/modules/passkeys/passkeys.server";
 import { passkey as passkeyTable } from "#/modules/passkeys/tables";
@@ -11,13 +11,13 @@ import { removedServer } from "#/modules/proposals/proposal";
 import { proposalStatement, statementOperation } from "#/modules/proposals/proposal-statement";
 import { decideProposal } from "#/modules/proposals/proposals.server";
 import { operationProposals } from "#/modules/proposals/tables";
-import { statementChallenge } from "#/modules/passkeys/passkey-statement";
+import { signingInput, statementChallenge } from "#/modules/passkeys/passkey-statement";
+import { organizationSealingKey } from "#/modules/machines/tables";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 
 type Decider = Parameters<typeof decideProposal>[0];
 
-/** A P-256 passkey that answers like an authenticator on `origin`: user present and verified. */
 export function testPasskey() {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = publicKey.export({ format: "jwk" });
@@ -29,7 +29,7 @@ export type TestPasskey = ReturnType<typeof testPasskey>;
 
 /** `passkey`'s answer to `challenge` for a page at `rp`. */
 export function answer(passkey: { readonly credentialId: string; readonly privateKey: KeyObject }, challenge: Uint8Array, rp: { readonly id: string; readonly origin: string }): PasskeyAssertion {
-  const authenticatorData = Buffer.concat([createHash("sha256").update(rp.id).digest(), Buffer.of(0x05), Buffer.alloc(4)]);
+  const authenticatorData = Buffer.concat([createHash("sha256").update(rp.id).digest(), Buffer.of(USER_PRESENT), Buffer.alloc(4)]);
   const clientData = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: Buffer.from(challenge).toString("base64url"), origin: rp.origin, crossOrigin: false }));
   const signature = sign("sha256", Buffer.concat([authenticatorData, createHash("sha256").update(clientData).digest()]), { key: passkey.privateKey, dsaEncoding: "der" });
   return {
@@ -73,7 +73,7 @@ export const signedApproval = Effect.fn(function* (decider: Decider, id: string,
 
 export const trusting = (passkey: Pick<TestPasskey, "code">) => ({
   entry: () => Effect.succeed(null),
-  trusted: () => Effect.succeed([{ id: "b".repeat(32), server: "machine-2", passkeys: [{ code: passkey.code, trusted: asTestDouble<TrustedPasskey>()({}) }], keys: null }]),
+  trusted: () => Effect.succeed([{ id: "b".repeat(32), server: "machine-2", passkeys: [{ code: passkey.code, trusted: asTestDouble<TrustedPasskey>()({ approved_by: { by: "server" } }) }], keys: null }]),
 });
 
 /** Approve proposal `id` as `decider`, signed with their passkey, which the Servers trust. */
@@ -83,3 +83,21 @@ export const approveSigned = (decider: Decider, id: string, signsRemoval = true)
     const passkey = yield* passkeyOf(decider.userId);
     return yield* decideProposal(decider, id, decision).pipe(Effect.provideService(PasskeyTrust, trusting(passkey)));
   });
+
+export const sessionApproval = Effect.fn(function* (
+  decider: Decider, id: string, cluster: string, window: { readonly issued_at: number; readonly expires_at: number }, forgedKey?: KeyObject,
+) {
+  const { drizzle } = yield* Database;
+  yield* drizzle.insert(organizationSealingKey).values({ organizationId: decider.organization.id, publicKey: cluster }).onConflictDoNothing();
+  const [row] = yield* drizzle.select({ id: operationProposals.id, steps: operationProposals.steps }).from(operationProposals)
+    .where(and(eq(operationProposals.id, id), eq(operationProposals.organizationId, decider.organization.id)));
+  const passkey = yield* passkeyOf(decider.userId);
+  const rp = relyingPartyOf((yield* AppConfig).app.url);
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const key = Buffer.from(publicKey.export({ format: "jwk" }).x ?? "", "base64url").toString("hex");
+  const grantBody = JSON.stringify({ cluster, key, ...window, signer: "passkey" });
+  const grant: Signed = { body: grantBody, signatures: [], assertions: [answer(passkey, yield* Effect.promise(() => statementChallenge(grantBody, "session")), rp)] };
+  const statement = yield* Effect.promise(() => proposalStatement(row ?? { id, steps: [] }));
+  const signature = sign(null, signingInput(statement, "proposal"), forgedKey ?? privateKey).toString("hex");
+  return { approve: { session: { body: statement, signatures: [{ key, signature }], session: grant } } };
+});

@@ -1,16 +1,13 @@
 import { refusalFor } from "#/modules/organization/permissions";
 import { useEffect, useState } from "react";
-import { usePendingAttempt } from "#/hooks/use-pending-attempt";
+import { useQueryClient } from "@tanstack/react-query";
 import { createOptimisticAction, useLiveSuspenseQuery } from "@tanstack/react-db";
 import { useOrganizationContext } from "#/collections/use-organization-context";
 import { toast } from "sonner";
 import { getServerUpgradeSettingsCollection } from "#/collections/collections";
 import { useCollectionScope } from "#/collections/use-collection-scope";
-import {
-  type PendingFrom,
-  type ReleaseChannel,
-  serverUpgradeSettings,
-} from "./server-upgrade";
+import { type ReleaseChannel, serverUpgradeSettings } from "./server-upgrade";
+import { refreshServerUpgrades } from "./server-upgrade.queries";
 import {
   requestServerUpgradeServerFn,
   setServerUpgradeSettingsServerFn,
@@ -18,42 +15,23 @@ import {
 
 export const UPGRADE_REFUSED = refusalFor("servers:operate", "upgrade servers");
 
-/**
- * A click on Upgrade reads as Upgrading until a newer attempt than the one it was clicked from is recorded, or for a
- * minute: a Busy Server records none.
- */
-function usePendingUpgrade(newestAttemptId: string | null) {
-  const [clicked, setClicked] = usePendingAttempt<{ readonly from: string | null }, string | null>(
-    newestAttemptId,
-    ({ from }, newest) => newest !== from,
-  );
-  const from: PendingFrom = clicked?.from;
-  return {
-    from,
-    start: () => setClicked((current) => (current?.from === newestAttemptId ? current : { from: newestAttemptId })),
-    cancel: () => setClicked(null),
-  };
-}
-
-/**
- * Upgrade one Server, or every Server behind when `server` is null: reads as Upgrading at once, asks Cloud in the
- * background, and toasts if Cloud refuses. `newestAttemptId` is the newest attempt the view shows.
- */
 export function useRequestUpgrade(
   organizationSlug: string,
-  newestAttemptId: string | null,
   server: { readonly id: string; readonly name: string } | null,
 ) {
-  const pending = usePendingUpgrade(newestAttemptId);
+  const queryClient = useQueryClient();
+  const [pending, setPending] = useState(false);
   const upgrade = () => {
-    pending.start();
+    setPending(true);
     requestServerUpgradeServerFn({ data: { organizationSlug, machineId: server?.id ?? null } })
-      .catch(() => {
-        pending.cancel();
-        toast.error(server === null ? "Could not upgrade your servers" : `Could not upgrade ${server.name}`);
-      });
+      .then(async (answer) => {
+        if (!answer.ok) toast.error(answer.refusal.message);
+        await refreshServerUpgrades(queryClient);
+      })
+      .catch(() => toast.error(server === null ? "Could not upgrade your servers" : `Could not upgrade ${server.name}`))
+      .finally(() => setPending(false));
   };
-  return { pendingFrom: pending.from, upgrade };
+  return { pending, upgrade };
 }
 
 /** The clock, ticking while an attempt runs: one reads as unknown once it outlives the observation limit. */

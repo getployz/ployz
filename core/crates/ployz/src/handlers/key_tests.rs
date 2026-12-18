@@ -152,6 +152,7 @@ fn version_in(
             proposal: None,
             forget_older: false,
             parent: Some(PayloadDigest::from_bytes([7; 32])),
+            from: None,
         },
         by,
     )

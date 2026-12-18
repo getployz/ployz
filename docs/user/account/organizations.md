@@ -92,7 +92,10 @@ an owner. `ployz org member rm` refuses to remove the last owner, and `ployz org
 refuses to give them another role. Each refuses at once, before it asks for a yes.
 
 When someone leaves or is removed, they lose the organization at once: its dashboard, their
-CI keys, and their signed-in CLIs' access to its servers. If they joined by invite and
+CI keys, and their signed-in CLIs' access to its servers through Ployz Cloud. Their passkeys and
+devices stay trusted on the servers until an owner or admin removes them: removing someone asks
+for your passkey to do that, and **Removing from servers** lists anyone still waiting, with
+**Authenticate**. From the CLI, run `ployz device rm --left`. If they joined by invite and
 open it again, it says their membership ended.
 
 ## Let Ployz support in
@@ -192,7 +195,7 @@ that's trying to get around it: anything that holds your own `ployz` login can s
 `ployz` request with `--yes`, as if you'd answered in a terminal. An
 [agent login](../cli/overview.md#log-an-agent-in) and CI tokens can't. Keep tokens you give an agent short-lived: a token can't make or
 revoke tokens, so revoking it cuts the agent off. Keep
-[backups](../services/databases.md#back-up-a-database) of data you can't lose.
+[backups](../services/backups.md) of data you can't lose.
 
 ## Billing
 

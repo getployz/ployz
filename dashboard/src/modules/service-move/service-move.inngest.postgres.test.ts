@@ -11,7 +11,7 @@ import { moveService } from "#/modules/operations/operations.server";
 import { requestServiceAct } from "#/modules/service-act/service-act.server";
 import { createCancelServiceMove, createMoveService } from "#/modules/service-move/service-move.inngest";
 import { SERVICE_MOVE_RUNNING_LIMIT_MS } from "#/modules/service-move/service-move";
-import { bindServiceMoveRun, closeStaleServiceMoves, executeServiceMoveOnce, latestServiceMove, requestServiceMove } from "#/modules/service-move/service-move.server";
+import { bindServiceMoveRun, closeStaleServiceMoves, executeServiceMoveOnce, latestEnvironmentServiceMoves, latestServiceMove, requestServiceMove } from "#/modules/service-move/service-move.server";
 import { Database } from "#/server/database.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 
@@ -259,5 +259,26 @@ describe("move-service", () => {
     expect(await latest()).toMatchObject({ state: "cancelled", endCode: "cancelled" });
     expect((await move(admitted.id)).result).toEqual({ attemptId: admitted.id, state: "cancelled" });
     expect(calls).toEqual([]);
+  });
+
+  it("returns the latest move per service for one environment only", async () => {
+    const firstWeb = await request();
+    if (!firstWeb.ok) throw new Error("refused");
+    await move(firstWeb.id);
+    const secondWeb = await request();
+    if (!secondWeb.ok) throw new Error("refused");
+    const api = await runEffect(requestServiceMove(caller, {
+      attemptId: crypto.randomUUID(), environmentId: "env-1", service: "api", qualified: "acme-prod/api", from: alpha as never, to: beta as never,
+    }));
+    if (!api.ok) throw new Error("refused");
+    const otherEnv = await runEffect(requestServiceMove(caller, {
+      attemptId: crypto.randomUUID(), environmentId: "env-2", service: "worker", qualified: "acme-staging/worker", from: alpha as never, to: beta as never,
+    }));
+    if (!otherEnv.ok) throw new Error("refused");
+
+    const byService = await runEffect(latestEnvironmentServiceMoves(organizationId, "env-1"));
+    expect(Object.keys(byService).sort()).toEqual(["api", "web"]);
+    expect(byService["web"]).toMatchObject({ id: secondWeb.id, state: "pending" });
+    expect(byService["api"]).toMatchObject({ id: api.id, state: "pending" });
   });
 });

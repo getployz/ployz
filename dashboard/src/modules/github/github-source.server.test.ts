@@ -47,6 +47,10 @@ it("bounds expanded bytes and entry count, and interrupts a quiet download", asy
     { downloadBytes: 10000, expandedBytes: 2048, entries: 10 })).rejects.toThrow("size limit");
   await expect(extractGithubSource(archive([{ name: "root/a" }, { name: "root/b" }]), await workspace(), new AbortController().signal,
     { downloadBytes: 10000, expandedBytes: 10000, entries: 1 })).rejects.toThrow("too many");
+  const gzip = new Uint8Array(await archive([{ name: "root/file" }]).arrayBuffer());
+  const body = gzip.slice(0, -8), corruptTrailer = gzip.slice(-8).map((byte) => byte ^ 0xff);
+  const late = new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(body), pull: (c) => { c.enqueue(corruptTrailer); c.close(); } });
+  await expect(extractGithubSource(new Response(late), await workspace(), new AbortController().signal)).rejects.toThrow();
   const controller = new AbortController();
   const pending = extractGithubSource(new Response(new ReadableStream()), await workspace(), controller.signal);
   controller.abort();

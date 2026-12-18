@@ -2,12 +2,11 @@ import { createServerFn } from "@tanstack/react-start";
 import { Effect } from "effect";
 import { runCommand } from "#/modules/commands/commands.server";
 import {
-  ChannelPointer,
   RequestServerUpgradeInput,
   SetServerUpgradeSettingsInput,
 } from "#/modules/server-upgrade/server-upgrade";
 import {
-  channelRelease,
+  listChannelReleases,
   listLatestServerUpgrades,
   requestServerUpgrade,
 } from "#/modules/server-upgrade/server-upgrade.server";
@@ -19,11 +18,10 @@ export const listLatestServerUpgradesServerFn = createServerFn({ method: "GET" }
   .validator(strictValidator(OrganizationSlugInput))
   .handler(({ context, data }) => runActor(context, listLatestServerUpgrades(context.actor, data)));
 
-/** A null line reads the unscoped stable pointer, only for the new-major-line notice. */
-export const readChannelReleaseServerFn = createServerFn({ method: "GET" })
+export const listChannelReleasesServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
-  .validator(strictValidator(ChannelPointer))
-  .handler(({ context, data }) => runActor(context, channelRelease(data.channel, data.line)));
+  .validator(strictValidator(OrganizationSlugInput))
+  .handler(({ context, data }) => runActor(context, listChannelReleases(context.actor, data)));
 
 export const requestServerUpgradeServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)

@@ -1,7 +1,7 @@
 import { Effect, Result } from "effect";
 import { recordContainerEventsOf } from "#/modules/observe-ingest/crash-ledger.server";
 import { authenticateObservePush, observePushCredentials, recordSaltFetch } from "#/modules/observe-ingest/ingest.server";
-import { authenticateMachineToken, forwardOtlp, type OtlpSignal } from "#/modules/observe-ingest/otlp.server";
+import { authenticateMachineToken, forwardOtlp, type OtlpSignal, recordMachineSeen } from "#/modules/observe-ingest/otlp.server";
 import { ackSalts } from "#/modules/web-analytics/salts.server";
 import { readCappedBody } from "#/server/capped-body";
 import { machineErrorResponse, machineRefusal, Validation } from "#/server/public-error";
@@ -15,6 +15,7 @@ export function handleMachineOtlp(request: Request, signal: OtlpSignal) {
   return Effect.gen(function* () {
     const sender = yield* Effect.result(authenticateMachineToken(request.headers.get("authorization")));
     if (Result.isFailure(sender)) return machineErrorResponse(sender.failure);
+    yield* recordMachineSeen(sender.success);
     const read = yield* Effect.result(Effect.tryPromise(() => readCappedBody(request, MAX_OTLP_BYTES)));
     if (Result.isFailure(read)) return machineRefusal(503, "Cloud could not read the request body.");
     const body = read.success;
@@ -36,6 +37,7 @@ export function handleAnalyticsSalts(request: Request, machineId: string) {
     const pusher = yield* Effect.result(authenticateObservePush(credentials.success, body));
     if (Result.isFailure(pusher)) return machineErrorResponse(pusher.failure);
     yield* Effect.result(recordSaltFetch(pusher.success));
+    yield* recordMachineSeen(pusher.success);
     const issued = yield* Effect.result(ackSalts(pusher.success.organizationId));
     // An empty site list would read as every site turned off, so a failure answers an error and the Machine keeps its salts.
     if (Result.isFailure(issued)) {

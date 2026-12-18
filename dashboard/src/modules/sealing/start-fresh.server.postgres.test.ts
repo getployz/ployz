@@ -133,14 +133,14 @@ describe("Start fresh", () => {
   it("forgets every passkey's copy of the old key", async () => {
     await harness.pool.query(`insert into passkey (user_id, code, credential_id, algorithm, public_key, account)
       values ($1, 'aaaaaaaaaa', 'Y3JlZGVudGlhbA', 'es256', 'a2V5', 'member@example.com')`, [memberId]);
-    await harness.pool.query(`insert into organization_passkey_copy (organization_id, user_id, passkey_code, sealing_public_key, copy)
-      values ($1, $2, 'aaaaaaaaaa', $3, $4)`, [organizationId, memberId, sealingKey("A"), Buffer.alloc(80, 3).toString("base64")]);
+    await harness.pool.query(`insert into organization_recovery_copy (organization_id, user_id, holder_kind, holder_code, passkey_code, sealing_public_key, copy)
+      values ($1, $2, 'passkey', 'aaaaaaaaaa', 'aaaaaaaaaa', $3, $4)`, [organizationId, memberId, sealingKey("A"), Buffer.alloc(80, 3).toString("base64")]);
     reports = [{ result: "distributed", public_key: sealingKey("B"), machines: [] }];
 
     const started = await run(provide(startFresh({ userId: ownerId }, { organizationSlug: "acme", confirmation: "Acme Inc" })));
 
     expect(started).toEqual(Result.succeed({ publicKey: sealingKey("B") }));
-    expect(await rows("organization_passkey_copy")).toEqual([]);
+    expect(await rows("organization_recovery_copy")).toEqual([]);
   });
 
   it("starts over on a retry after a Server made the new key but another still awaits the old one", async () => {

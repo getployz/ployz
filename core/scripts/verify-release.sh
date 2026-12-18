@@ -98,7 +98,9 @@ install_native() {
     cp "$DIST/$archive" "$release/releases/download/v$EXPECTED_VERSION/"
     (cd "$release/releases/download/v$EXPECTED_VERSION" && printf '%s  %s\n' "$(sha256 "$archive")" "$archive" > checksums.txt)
     # The release key only signs in the release environment; a throwaway key stands in here.
-    minisign -G -W -p "$release/test.pub" -s "$release/test.key" >/dev/null
+    # minisign 2.0 makes SLH-DSA keys unless asked for Ed25519 with -E, which 0.12 and earlier reject.
+    minisign -G -E -W -p "$release/test.pub" -s "$release/test.key" >/dev/null 2>&1 \
+        || minisign -G -W -p "$release/test.pub" -s "$release/test.key" >/dev/null
     minisign -S -l -s "$release/test.key" -m "$release/releases/download/v$EXPECTED_VERSION/checksums.txt" \
         -t "ployz v$EXPECTED_VERSION" < /dev/null >/dev/null
     PLOYZ_RELEASE_PUBLIC_KEYS=$(sed -n 2p "$release/test.pub") \

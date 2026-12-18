@@ -17,7 +17,7 @@ use crate::error;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Idle connections kept for reuse. Callers bound how many run at once.
-const IDLE: usize = 8;
+const IDLE: usize = 32;
 
 /// TLS follows the URL's `sslmode`: `prefer` (the default) falls back to plaintext on a
 /// private network, `require` refuses to.
@@ -167,7 +167,7 @@ impl Tx for PostgresTx<'_, '_> {
     fn execute(&mut self, sql: &str, params: &[Param<'_>]) -> Result<usize, RpcError> {
         let changed = self
             .0
-            .execute(numbered(sql).as_str(), &bind(params))
+            .execute_typed(numbered(sql).as_str(), &bind(params))
             .map_err(storage_error)?;
         Ok(usize::try_from(changed).unwrap_or(usize::MAX))
     }
@@ -175,7 +175,7 @@ impl Tx for PostgresTx<'_, '_> {
     fn query(&mut self, sql: &str, params: &[Param<'_>]) -> Result<Vec<Row>, RpcError> {
         let rows = self
             .0
-            .query(numbered(sql).as_str(), &bind(params))
+            .query_typed(numbered(sql).as_str(), &bind(params))
             .map_err(storage_error)?;
         rows.iter().map(row).collect()
     }
@@ -190,16 +190,16 @@ fn numbered(sql: &str) -> String {
     sql.replace('?', "$")
 }
 
-fn bind<'a>(params: &'a [Param<'_>]) -> Vec<&'a (dyn ToSql + Sync)> {
+fn bind<'a>(params: &'a [Param<'_>]) -> Vec<(&'a (dyn ToSql + Sync), Type)> {
     const NULL_TEXT: &Option<String> = &None;
     const NULL_INT: &Option<i64> = &None;
     params
         .iter()
         .map(|param| match param {
-            Param::Text(value) => value as &(dyn ToSql + Sync),
-            Param::Int(value) => value as &(dyn ToSql + Sync),
-            Param::NullText => NULL_TEXT as &(dyn ToSql + Sync),
-            Param::NullInt => NULL_INT as &(dyn ToSql + Sync),
+            Param::Text(value) => (value as &(dyn ToSql + Sync), Type::TEXT),
+            Param::Int(value) => (value as &(dyn ToSql + Sync), Type::INT8),
+            Param::NullText => (NULL_TEXT as &(dyn ToSql + Sync), Type::TEXT),
+            Param::NullInt => (NULL_INT as &(dyn ToSql + Sync), Type::INT8),
         })
         .collect()
 }

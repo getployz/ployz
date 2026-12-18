@@ -6,7 +6,7 @@ import { listStrayNamespaces, loadNamespaceDataLoss, removeNamespace } from "./n
 
 const Namespace = Schema.Struct({ organizationSlug: Schema.NonEmptyString, namespace: Schema.NonEmptyString });
 
-export const listStrayNamespacesServerFn = createServerFn({ method: "GET" })
+export const listStrayNamespacesServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.NonEmptyString, namespaces: Schema.Array(Schema.NonEmptyString) })))
   .handler(({ context, data }) => runActor(context, listStrayNamespaces(context.actor, data)));

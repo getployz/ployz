@@ -107,8 +107,20 @@ function published(run) {
   return { value: answer(run.input) };
 }
 
+const CATALOG = path.resolve(__dirname, "../../../../templates/fixture");
+const catalogFile = (file) => JSON.parse(fs.readFileSync(path.join(CATALOG, file), "utf8"));
+
+function catalogAnswer(query) {
+  const index = catalogFile("index.json");
+  if (query.query === "index") return index;
+  const entry = index.templates.find((template) => template.id === query.id);
+  if (!entry) throw new Error(`no fixture template ${query.id}`);
+  return catalogFile(`templates/${entry.id}/${entry.version}.json`);
+}
+
 async function answerAsk(store, ask) {
   if (ask.at === "command") return published(ask.ask);
+  if (ask.at === "catalog") return { value: catalogAnswer(ask.ask) };
   if (ask.at === "cloud") {
     const answer = cloudAnswers[ask.ask.query];
     if (!answer) throw new Error(`no canned answer for Cloud ask ${ask.ask.query}`);
@@ -227,6 +239,7 @@ const FIXTURES = [
   ["volume_move", { volume: "pgdata", to: "db-2", wait_seconds: 0 }],
   ["volume_mirror", { volume: "pgdata", remove: true }],
   ["volume_release", { volume: "pgdata", wait_seconds: 0 }],
+  ["volume_backup", { volume: "pgdata" }],
   ["volume_restore", { volume: "pgdata", from: "db-2", wait_seconds: 0 }],
   ["volume_restore", { volume: "pgdata", snapshot: "manual-0193f0c2" }],
   ["volume_update", { volume: "pgdata", size: "20GiB" }],
@@ -236,6 +249,9 @@ const FIXTURES = [
   ["volume_remove", { volume: "pgdata" }],
   ["service_remove", { service: "db" }],
   ["history", { revision: 1 }, "confirmation_required"],
+  ["template_list", {}],
+  ["template_show", { template: "n8n" }],
+  ["template_install", { template: "n8n" }, "conflict"],
   ["discard", {}],
   ["server_remove", { server: "web-1" }],
   ["server_remove", { server: "web-1", forget: true }],

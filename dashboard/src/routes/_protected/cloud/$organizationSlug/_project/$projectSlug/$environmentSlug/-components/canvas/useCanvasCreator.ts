@@ -19,7 +19,9 @@ export function useCanvasCreator(getViewportCenter: () => FlowPosition) {
   const lastRightClick = useRef<FlowPosition>({ x: 0, y: 0 });
 
   function placeNear(target: FlowPosition) {
-    const taken = flow.getNodes().map((node) => ({ ...node.position, ...SERVICE_NODE_SIZE }));
+    const taken = flow.getNodes()
+      .filter((node) => !(node.type === "canvasGroup" && node.data.isFrame))
+      .map((node) => ({ ...(flow.getInternalNode(node.id)?.internals.positionAbsolute ?? node.position), ...SERVICE_NODE_SIZE }));
     return findPlacement(target, SERVICE_NODE_SIZE, taken);
   }
 

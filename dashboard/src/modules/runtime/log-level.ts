@@ -63,7 +63,7 @@ function leadingLevel(line: string) {
 
 /**
  * The severity shown for one line of container output, by the rules the Machine's reader uses
- * (`core/crates/ployz-core/src/log_level.rs`): a JSON `level`, `lvl` or `severity` key, a logfmt `level=`, then a
+ * (`core/crates/ployz-model/src/log_level.rs`): a JSON `level`, `lvl` or `severity` key, a logfmt `level=`, then a
  * leading level word or `[tag]` after any timestamp. Anything else is `info`, whichever stream it came from.
  */
 export function logLevel(text: string): LogLevel {

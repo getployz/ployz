@@ -29,6 +29,7 @@ mod server;
 mod service;
 pub mod status;
 mod step;
+mod template;
 mod volume;
 
 pub use machine::{
@@ -42,13 +43,15 @@ pub use published::{CommandRun, PublishedCommand};
 pub use refusal::{
     Call, Held, HeldOn, NOT_SETTINGS, Refusal, Reread, Standing, ToolResult, Writes,
 };
+pub use runtime::service_statuses;
 pub use schema::{lint, portable};
 pub use status::{ServiceStatus, service_status};
 pub use step::{
-    AcceptedLoss, Act, Action, Answer, Ask, AttemptId, BodyDigest, CloudQuery, DashboardPage,
-    EventsQuery, Fix, Freshness, Gate, LabelChange, LogsQuery, MetricsQuery, MetricsSince,
-    MetricsSubject, Moment, OperationsQuery, RequestKey, ServerLogsQuery, ServerName, ServerRef,
-    ServiceVerb, Source, Step, StoredLogsQuery, Subject, Timestamp, VolumeRun, Write, WriteSlot,
+    AcceptedLoss, Act, Action, Answer, Ask, AttemptId, BodyDigest, CatalogQuery, CloudQuery,
+    DashboardPage, EventsQuery, Fix, Freshness, Gate, LabelChange, LogsQuery, MetricsQuery,
+    MetricsSince, MetricsSubject, Moment, OperationsQuery, RequestKey, ServerLogsQuery, ServerName,
+    ServerRef, ServiceVerb, Source, Step, StoredLogsQuery, Subject, Timestamp, VolumeRun, Write,
+    WriteSlot,
 };
 
 use machine::{Effect, Entry, Tool, entry};
@@ -97,6 +100,9 @@ tools! {
     service::ServiceUpdate,
     service::ServiceRename,
     service::ServiceRemove,
+    template::TemplateList,
+    template::TemplateShow,
+    template::TemplateInstall,
     domain::DomainCheck,
     domain::DomainSet,
     domain::DomainRemove,
@@ -133,6 +139,7 @@ tools! {
     copies::VolumeMirror,
     copies::VolumeMove,
     copies::VolumeRelease,
+    copies::VolumeBackup,
     copies::VolumeRestore,
     removal::EnvironmentRemove,
     removal::ProjectRemove,

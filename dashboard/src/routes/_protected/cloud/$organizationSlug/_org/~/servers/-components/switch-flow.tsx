@@ -24,6 +24,8 @@ import { movesServed, type PlannedMove, type SwitchPlan } from "#/modules/ingres
 import { type ClusterIngressView, type LatestDoorsChange, switchProblem, wantWords } from "#/modules/ingress/doors";
 import type { DoorsWant } from "#/modules/ingress/doors.states";
 import { listCloudflareZonesServerFn, setUpCloudflareServerFn, switchDoorsServerFn } from "#/modules/ingress/doors.functions";
+import { signSwitch } from "#/modules/ingress/switch-tap";
+import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { clusterIngressKeys, clusterIngressObservationQueryOptions, planDoorsSwitchQueryOptions, useClusterIngress } from "#/modules/ingress/doors.queries";
 import { type StepState, switchSteps } from "#/modules/ingress/switch-progress";
 import { useMemberGate } from "#/modules/organization/members.queries";
@@ -231,6 +233,7 @@ function ReviewStep({ scope, to, change, view, onBack, onSwitched }: {
   onSwitched: (moves: readonly PlannedMove[]) => void;
 }) {
   const queryClient = useQueryClient();
+  const owner = useSessionOwner(scope.organizationSlug);
   const plan = useQuery(planDoorsSwitchQueryOptions(scope.organizationSlug, to));
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -239,7 +242,8 @@ function ReviewStep({ scope, to, change, view, onBack, onSwitched }: {
     setBusy(true);
     setRefusal(null);
     try {
-      await switchDoorsServerFn({ data: { organizationSlug: scope.organizationSlug, to } });
+      const signed = await signSwitch(scope.organizationSlug, to, owner);
+      await switchDoorsServerFn({ data: { organizationSlug: scope.organizationSlug, to, signed } });
       await queryClient.invalidateQueries({ queryKey: clusterIngressKeys.all });
       onSwitched(ready.moves);
     } catch (error) {

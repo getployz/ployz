@@ -66,7 +66,7 @@ export function CreateEnvironmentDialog({
   const navigate = useNavigate();
   const writer = useStoreWriter(organizationSlug);
   // An Empty one runs where the Cluster's first Server is; a Copy takes its source's region.
-  const { settled, region } = useNewEnvironmentRegion(organizationSlug);
+  const { settled, resolveRegion } = useNewEnvironmentRegion(organizationSlug);
   const copyFrom = mode === "copy" ? from : null;
   const ready = copyFrom !== null || settled;
   const mutation = useMutation({
@@ -81,6 +81,7 @@ export function CreateEnvironmentDialog({
       if (invalid) throw new Error(invalid);
       // The Store names it as typed, or says why not in the form.
       const create = { command: "create_environment", id: crypto.randomUUID(), project: input.projectSlug, name: input.name } as const;
+      const region = input.from === null ? await resolveRegion() : null;
       const command: ConfigCommand = input.from !== null ? { ...create, from: input.from }
         : region === null ? create : { ...create, region };
       const written = await writer.commit(command, ["invalid_argument", "conflict", "not_found"]);

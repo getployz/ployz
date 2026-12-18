@@ -35,6 +35,16 @@ pub struct VolumesView {
     pub environment: EnvironmentSummary,
     /// Its Volumes, by name.
     pub volumes: Vec<VolumeListing>,
+    #[serde(default)]
+    pub ever_born: Vec<BornVolume>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct BornVolume {
+    pub id: VolumeId,
+    pub name: String,
+    #[ts(type = "string")]
+    pub origin: ployz_core::VolumeOrigin,
 }
 
 /// One Volume, where it is mounted, and what the next Deploy does to it.
@@ -53,6 +63,9 @@ pub struct VolumeListing {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub born: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string")]
+    pub origin: Option<ployz_core::VolumeOrigin>,
     /// The size its Servers hold, for a deployed Managed Volume: what a resize moves
     /// and a Deploy accepts at most. Absent for a Docker Volume or before the first
     /// Deploy; `storage` is Working State's, which a staged restore may set lower.
@@ -80,6 +93,9 @@ pub struct RestoreListing {
     /// A move's: the Deploy that starts its Service copies it, so a Deploy is never
     /// refused for it.
     pub moved: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub took_over_mounts: bool,
     pub state: RestoreState,
     /// The source Volume's physical name, which a pending restore's step names again
     /// when it is retried.
@@ -97,6 +113,22 @@ pub struct RestoreListing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub birth: Option<ployz_core::VolumeBirth>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub backup: Option<RestoredBackup>,
+    /// A restore from a Server's Trash: the entry and its Server. `source` is then none,
+    /// since the entry is in no Namespace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trash: Option<ployz_core::config::RestoredTrash>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoredBackup {
+    #[ts(type = "string")]
+    pub manifest: ployz_core::backup::ManifestDigest,
+    #[ts(type = "string")]
+    pub origin: ployz_core::VolumeOrigin,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -164,13 +196,37 @@ pub(crate) fn volumes(
     query: &VolumesQuery,
 ) -> Result<VolumesView, RpcError> {
     let environment = scope::environment(tx, who, &query.environment)?;
-    let volumes = listed(tx, &environment)?
+    let review = review::review(tx, &environment)?;
+    let namespace = crate::deployment::kept_namespace(tx, &environment.summary)?;
+    volumes_with_review(tx, &environment, &review, namespace.as_ref())
+}
+
+pub(crate) fn volumes_with_review(
+    tx: &mut dyn Tx,
+    environment: &scope::Environment,
+    review: &review::Review,
+    namespace: Option<&Namespace>,
+) -> Result<VolumesView, RpcError> {
+    let born = crate::volume::birth::born(tx, &environment.summary.id)?;
+    let volumes = listed_with(tx, environment, review, &born, namespace)?
         .into_iter()
         .map(|(listing, _)| listing)
         .collect();
+    let ever_born = born
+        .into_iter()
+        .map(|(id, birth)| {
+            Ok(BornVolume {
+                id: VolumeId::parse(id)?,
+                origin: ployz_core::VolumeOrigin::of(&birth)
+                    .map_err(|error| error::internal(error.to_string()))?,
+                name: birth.name,
+            })
+        })
+        .collect::<Result<_, RpcError>>()?;
     Ok(VolumesView {
-        environment: environment.summary,
+        environment: environment.summary.clone(),
         volumes,
+        ever_born,
     })
 }
 
@@ -252,12 +308,21 @@ fn listed(
     environment: &scope::Environment,
 ) -> Result<Vec<(VolumeListing, SavedVolumeIntent)>, RpcError> {
     let review = review::review(tx, environment)?;
-    let locked = crate::volume::locked_storage(tx, &environment.summary.id)?;
     let born = crate::volume::birth::born(tx, &environment.summary.id)?;
     let namespace = crate::deployment::kept_namespace(tx, &environment.summary)?;
+    listed_with(tx, environment, &review, &born, namespace.as_ref())
+}
+
+fn listed_with(
+    tx: &mut dyn Tx,
+    environment: &scope::Environment,
+    review: &review::Review,
+    born: &std::collections::BTreeMap<String, ployz_core::VolumeBirth>,
+    namespace: Option<&Namespace>,
+) -> Result<Vec<(VolumeListing, SavedVolumeIntent)>, RpcError> {
+    let locked = crate::volume::locked_storage(tx, &environment.summary.id)?;
     let physical = |resource_id: &str| {
         namespace
-            .as_ref()
             .map(|namespace| {
                 crate::volume::birth::declared(resource_id)
                     .map(|declared| namespace.volume_name(&declared))
@@ -287,6 +352,16 @@ fn listed(
                 volume: volume_summary(&node)?,
                 storage_locked: locked.contains_key(&node.resource_id),
                 born: born.contains_key(&node.resource_id),
+                origin: born
+                    .get(&node.resource_id)
+                    .or_else(|| {
+                        node.restored_from
+                            .as_ref()
+                            .and_then(|from| from.birth.as_ref())
+                    })
+                    .map(ployz_core::VolumeOrigin::of)
+                    .transpose()
+                    .map_err(|error| error::internal(error.to_string()))?,
                 recorded_storage: match locked.get(&node.resource_id) {
                     Some(VolumeKind::Provisioned { maximum_bytes }) => Some(*maximum_bytes),
                     Some(VolumeKind::Docker {}) | None => None,
@@ -314,18 +389,37 @@ fn listed(
                         from: working
                             .volumes
                             .iter()
+                            .filter(|_| from.trash.is_none())
                             .find(|source| source.resource_id == from.volume)
                             .and_then(|source| VolumeName::parse(&source.name).ok()),
                         at: from.at,
                         moved: from.moved.is_some(),
+                        took_over_mounts: from.moved.is_some() || from.took_over_mounts,
                         state: match listing.born || listing.deployed {
                             true => RestoreState::Ready,
                             false => RestoreState::Pending,
                         },
-                        source: physical(&from.volume)?,
-                        source_birth: born.get(&from.volume).cloned(),
+                        source: match from.trash {
+                            Some(_) => None,
+                            None => physical(&from.volume)?,
+                        },
+                        source_birth: born
+                            .get(&from.volume)
+                            .filter(|_| from.trash.is_none())
+                            .cloned(),
                         into: physical(&node.resource_id)?,
                         birth: from.birth.clone(),
+                        backup: from
+                            .backup
+                            .map(|manifest| {
+                                Ok::<_, RpcError>(RestoredBackup {
+                                    manifest,
+                                    origin: ployz_core::VolumeOrigin::parse(&from.volume)
+                                        .map_err(|error| error::internal(error.to_string()))?,
+                                })
+                            })
+                            .transpose()?,
+                        trash: from.trash.as_deref().copied(),
                     })
                 })
                 .transpose()?;

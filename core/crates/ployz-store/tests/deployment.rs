@@ -1495,6 +1495,7 @@ fn a_deployed_configs_rename_and_file_edits_discard_by_their_rows() {
         store.write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse(path).unwrap()),
@@ -1808,6 +1809,7 @@ fn a_narrowed_deploy_leaves_a_shared_config_staged_until_every_mounter_redeploys
             .read(
                 &who,
                 &PlanQuery {
+                    reapply: Vec::new(),
                     services: services
                         .iter()
                         .map(|name| ServiceName::parse(*name).unwrap())
@@ -3014,6 +3016,7 @@ fn a_save_whose_deploy_ran_nothing_is_marked_in_the_review() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: None,
@@ -4776,6 +4779,7 @@ fn a_targeted_deploy_and_its_plan_cover_only_the_named_services() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 services: vec![ServiceName::parse("web").unwrap()],
                 ..PlanQuery::default()
             },
@@ -4993,6 +4997,7 @@ fn renaming_a_deployed_service_is_a_staged_change_discard_undoes() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse("front").unwrap()),
@@ -6015,6 +6020,7 @@ fn deleted_config_discard_does_not_target_same_name_replacement() {
         store.write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse(path).unwrap()),
@@ -6114,6 +6120,7 @@ fn discard_config_mount_preserves_same_name_replacement() {
     let result = store.write(
         &who,
         &Discard {
+            paths: Vec::new(),
             environment: EnvironmentRef::default(),
             target: Some(ployz_store::DiscardTarget::Head),
             path: Some(SettingPath::parse(&removed.path).unwrap()),
@@ -6126,6 +6133,7 @@ fn discard_config_mount_preserves_same_name_replacement() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse("web.configs.sentry").unwrap()),
@@ -7403,6 +7411,8 @@ fn add_web_domain(store: &ConfigStore, who: &Actor, hostname: &str) {
                 hostname: Some(ployz_store::Hostname::parse(hostname).unwrap()),
                 prefix: None,
                 port: None,
+                login: None,
+                only_add: false,
             },
         )
         .unwrap();
@@ -7508,6 +7518,8 @@ fn a_deploy_tokens_named_deploy_is_refused_when_a_service_it_references_destroys
                 hostname: Some(ployz_store::Hostname::parse("api.example.com").unwrap()),
                 prefix: None,
                 port: None,
+                login: None,
+                only_add: false,
             },
         )
         .unwrap();
@@ -8888,6 +8900,7 @@ fn a_deploy_plan_lowers_exactly_what_its_runner_is_handed() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 target: true,
@@ -8949,6 +8962,7 @@ fn redeploy_plan(store: &ConfigStore, who: &Actor, source: u8) -> ployz_store::P
         .read(
             who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 target: true,
@@ -8977,6 +8991,7 @@ fn a_redeploy_plan_lowers_what_its_runner_is_handed_whatever_was_saved_since() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 target: true,
@@ -9040,6 +9055,7 @@ fn a_redeploy_plan_names_no_services_and_only_a_deployment_of_its_environment() 
         store.read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services,
                 target: true,
@@ -9062,6 +9078,7 @@ fn a_plan_lowers_its_target_only_when_asked() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 target: false,
@@ -9088,6 +9105,7 @@ fn a_narrowed_plan_lowers_only_the_services_it_ships() {
             .read(
                 &who,
                 &PlanQuery {
+                    reapply: Vec::new(),
                     environment: EnvironmentRef::default(),
                     services,
                     target: true,
@@ -9115,6 +9133,7 @@ fn reapply_app(store: &ConfigStore, who: &Actor, n: u8) -> DeploymentSummary {
         .write_trusted(
             who,
             &Admit::Reapply(ployz_store::Reapply {
+                versions: Vec::new(),
                 id: id(n),
                 environment: EnvironmentRef::default(),
                 services: vec![ServiceName::parse("app").unwrap()],
@@ -9264,6 +9283,7 @@ fn a_reapply_builds_what_a_service_runs_past_an_upload_a_deploy_of_other_service
         .write_trusted(
             &who,
             &Admit::Reapply(ployz_store::Reapply {
+                versions: Vec::new(),
                 id: id(4),
                 environment: EnvironmentRef::default(),
                 services: vec![ServiceName::parse("api").unwrap()],
@@ -9654,6 +9674,7 @@ fn a_region_deploy_that_left_a_service_not_attempted_still_deployed_the_region()
     };
     let discard = || {
         let discard = Discard {
+            paths: Vec::new(),
             environment: EnvironmentRef::default(),
             target: None,
             path: Some(SettingPath::REGION),
@@ -9759,6 +9780,7 @@ fn discarding_everything_names_the_region_it_dropped() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: None,
@@ -9806,6 +9828,7 @@ fn signed_spec(
         .read(
             who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 target: true,
@@ -9843,6 +9866,7 @@ fn statement(
             signer: SignerKey::Device(signer.public().into()),
             proposal: None,
             parent: None,
+            from: None,
         },
         &signer,
     )
@@ -9884,6 +9908,7 @@ fn edit_at(
             signer: SignerKey::Device(signer.public().into()),
             proposal: None,
             parent: Some(parent),
+            from: None,
         },
         &signer,
     )
@@ -10435,6 +10460,7 @@ fn a_deploy_of_one_service_runs_each_version_its_plan_asks_a_device_to_sign() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: vec![ServiceName::parse("web").unwrap()],
                 target: true,
@@ -10699,6 +10725,7 @@ fn plan_at(store: &ConfigStore, who: &Actor, environment: EnvironmentRef) -> plo
         .read(
             who,
             &PlanQuery {
+                reapply: Vec::new(),
                 environment,
                 services: Vec::new(),
                 target: true,
@@ -10729,6 +10756,15 @@ fn signed_web(store: &ConfigStore, who: &Actor) -> ployz_store::PostedVersion {
 /// [`signed_web`], minting a Volume a staged move fills as an ordinary new one unless
 /// `moving`.
 fn signed_web_moving(store: &ConfigStore, who: &Actor, moving: bool) -> ployz_store::PostedVersion {
+    signed(store, who, moving, &["web"]).remove(0)
+}
+
+fn signed(
+    store: &ConfigStore,
+    who: &Actor,
+    moving: bool,
+    services: &[&str],
+) -> Vec<ployz_store::PostedVersion> {
     use ployz_core::BirthNonce;
     use ployz_core::authority::{PayloadDigest, Timestamp, birth};
     let plan = plan_at(store, who, EnvironmentRef::default());
@@ -10742,24 +10778,30 @@ fn signed_web_moving(store: &ConfigStore, who: &Actor, moving: bool) -> ployz_st
         BirthNonce::from_bytes([4; 16])
     })
     .unwrap();
-    let mut web = target
-        .into_iter()
-        .find(|spec| spec.name.as_str() == "web")
-        .unwrap();
-    web.container.image = P1.to_owned();
-    ployz_store::PostedVersion {
-        statement: statement(
-            ("shop-production", "web"),
-            PayloadDigest::of(&web, &plan.namespace).unwrap(),
-            now,
-        ),
-        pin: Some(ployz_store::TagPin {
-            tag: "nginx:1".to_owned(),
-            image: P1.to_owned(),
-        }),
-        births: birth::carried(&web, &minted),
-        source: None,
-    }
+    services
+        .iter()
+        .map(|service| {
+            let mut spec = target
+                .iter()
+                .find(|spec| spec.name.as_str() == *service)
+                .unwrap()
+                .clone();
+            spec.container.image = P1.to_owned();
+            ployz_store::PostedVersion {
+                statement: statement(
+                    (plan.namespace.as_str(), service),
+                    PayloadDigest::of(&spec, &plan.namespace).unwrap(),
+                    now,
+                ),
+                pin: Some(ployz_store::TagPin {
+                    tag: "nginx:1".to_owned(),
+                    image: P1.to_owned(),
+                }),
+                births: birth::carried(&spec, &minted),
+                source: None,
+            }
+        })
+        .collect()
 }
 
 /// Each Service the plan says a person's Deploy must sign, and why.
@@ -10924,6 +10966,73 @@ fn a_volume_is_born_once_and_never_over_data_it_holds() {
         .find(|spec| spec.name.as_str() == "web")
         .unwrap();
     assert_eq!(data_birth(&web), None, "Legacy data stays Legacy");
+
+    let adopting = adopting_web(&store, &who);
+    let birth = adopting.births.values().next().unwrap().clone();
+    admit_signed(&store, &who, 2, vec![adopting]);
+    let web = plan_at(&store, &who, EnvironmentRef::default())
+        .target
+        .unwrap()
+        .into_iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    assert_eq!(
+        data_birth(&web),
+        Some(birth),
+        "adopted data keeps its birth"
+    );
+
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    assert_eq!(
+        code(admit_with(
+            &store,
+            &who,
+            1,
+            vec![adopting_web(&store, &who)]
+        )),
+        RpcErrorCode::InvalidArgument,
+        "a Volume that holds no data has nothing to adopt"
+    );
+}
+
+fn adopting_web(store: &ConfigStore, who: &Actor) -> ployz_store::PostedVersion {
+    use ployz_core::authority::{PayloadDigest, Timestamp};
+    use ployz_core::{BirthNonce, MachineId, VolumeBirth};
+    let plan = plan_at(store, who, EnvironmentRef::default());
+    let now = Timestamp::now();
+    let mut spec = plan
+        .target
+        .unwrap()
+        .into_iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    let mut births = ployz_core::authority::Births::new();
+    spec.mount_graph = spec.mount_graph.with_births(|name| {
+        let birth = VolumeBirth {
+            namespace: plan.namespace.clone(),
+            name: plan.volumes.get(name)?.name.clone(),
+            made_at: now,
+            nonce: BirthNonce::from_bytes([6; 16]),
+            adopts: Some(MachineId::parse("6".repeat(32)).unwrap()),
+        };
+        births.insert(name.clone(), birth.clone());
+        Some(birth)
+    });
+    spec.container.image = P1.to_owned();
+    ployz_store::PostedVersion {
+        statement: statement(
+            ("shop-production", "web"),
+            PayloadDigest::of(&spec, &plan.namespace).unwrap(),
+            now,
+        ),
+        pin: Some(ployz_store::TagPin {
+            tag: "nginx:1".to_owned(),
+            image: P1.to_owned(),
+        }),
+        births,
+        source: None,
+    }
 }
 
 /// A Branch's Own Copy of a born Volume starts empty: its plan lists it unborn and lowers
@@ -11287,6 +11396,9 @@ fn stage_restore(store: &ConfigStore, who: &Actor, at: u64) {
                     at,
                     moved: None,
                     birth: None,
+                    took_over_mounts: false,
+                    backup: None,
+                    trash: None,
                 }),
                 mounts: Vec::new(),
             },
@@ -11387,7 +11499,9 @@ fn copy_step(
             name: "restored".to_owned(),
             made_at: Timestamp::now(),
             nonce: BirthNonce::from_bytes([nonce; 16]),
+            adopts: None,
         },
+        backup: None,
     };
     (step, signer)
 }
@@ -11714,6 +11828,7 @@ fn a_move_signed_as_a_new_volume_is_redone_by_discarding_it_and_staging_it_again
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: None,
@@ -11724,4 +11839,351 @@ fn a_move_signed_as_a_new_volume_is_redone_by_discarding_it_and_staging_it_again
     stage(AGAIN);
     let again = planned(AGAIN);
     assert!(again.unborn && again.moved, "{again:?}");
+}
+
+fn stage_web_move(store: &ConfigStore, who: &Actor, id: &str) -> ployz_core::DockerVolumeName {
+    store
+        .write(
+            who,
+            &ployz_store::StageMove {
+                id: ployz_store::VolumeId::parse(id).unwrap(),
+                environment: EnvironmentRef::default(),
+                service: ServiceName::parse("web").unwrap(),
+                volume: None,
+                to: ployz_core::MachineId::parse("b".repeat(32)).unwrap(),
+                name: None,
+                max_downtime_secs: None,
+                keep_mirror: true,
+            },
+        )
+        .unwrap();
+    ployz_core::DockerVolumeName::for_resource(id).unwrap()
+}
+
+fn forget(store: &ConfigStore, who: &Actor) {
+    store
+        .system(
+            &who.organization,
+            &ployz_store::SystemEvent::ClusterForgotten,
+            &Trusted::default(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_move_with_nothing_left_after_a_forget_is_born_new() {
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
+    apply(&store, 1);
+    let moved = stage_web_move(&store, &who, "00000000-0000-4000-8000-000000000019");
+    set(&store, &who, "api.mounts.data", json!("/srv"));
+    let planned = || plan_at(&store, &who, EnvironmentRef::default()).volumes[&moved].clone();
+    assert!(planned().unborn && planned().moved, "{:?}", planned());
+
+    forget(&store, &who);
+    let after = planned();
+    assert!(after.unborn && !after.moved, "{after:?}");
+    admit_signed(&store, &who, 2, signed(&store, &who, true, &["web", "api"]));
+    assert!(!planned().moved, "{:?}", planned());
+    assert!(apply(&store, 2).moves.is_empty());
+}
+
+#[test]
+fn a_move_staged_before_a_forget_stays_forgotten_once_its_old_volume_deploys_again() {
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
+    apply(&store, 1);
+    let moved = stage_web_move(&store, &who, "00000000-0000-4000-8000-000000000019");
+    set(&store, &who, "api.mounts.data", json!("/srv"));
+    forget(&store, &who);
+    let planned = || plan_at(&store, &who, EnvironmentRef::default()).volumes[&moved].clone();
+
+    store
+        .write_trusted(
+            &who,
+            &Admit::Deploy(Deploy {
+                id: id(2),
+                environment: EnvironmentRef::default(),
+                services: vec![ServiceName::parse("api").unwrap()],
+                version: None,
+                upload: None,
+                accept_volume_loss: Vec::new(),
+                message: None,
+                prune: false,
+                no_prune: false,
+                versions: signed(&store, &who, true, &["api"]),
+                copies: Vec::new(),
+                recreate: Vec::new(),
+                rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
+            }),
+            &Trusted::default(),
+        )
+        .unwrap();
+    apply(&store, 2);
+    assert!(planned().unborn && !planned().moved, "{:?}", planned());
+    admit_signed(&store, &who, 3, signed(&store, &who, true, &["web"]));
+    assert!(apply(&store, 3).moves.is_empty());
+}
+
+#[test]
+fn a_restored_environment_moves_again_only_a_move_that_never_landed() {
+    for (case, landed, deleted_on, moves) in [
+        ("landed", true, &["b"][..], 0),
+        (
+            "landed beside a mirror on its source",
+            true,
+            &["a", "b"][..],
+            1,
+        ),
+        ("landed, then moved on with no mirror", true, &["c"][..], 1),
+        (
+            "landed, then moved on beside a mirror",
+            true,
+            &["b", "c"][..],
+            1,
+        ),
+        ("only staged", false, &["b"][..], 1),
+    ] {
+        let (store, who) = shop();
+        data_volume(&store, &who);
+        admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
+        apply(&store, 1);
+        let moved = stage_web_move(&store, &who, "00000000-0000-4000-8000-000000000019");
+        if landed {
+            admit_signed(
+                &store,
+                &who,
+                2,
+                vec![signed_web_moving(&store, &who, false)],
+            );
+            assert_eq!(apply(&store, 2).moves.len(), 1, "{case}");
+        }
+        remove_and_restore(
+            &store,
+            &who,
+            &[DATA, "00000000-0000-4000-8000-000000000019"],
+            &deleted_on
+                .iter()
+                .map(|machine| ("00000000-0000-4000-8000-000000000019", machine.repeat(32)))
+                .collect::<Vec<_>>(),
+        );
+
+        let intent = claim_redeploy(&store, &who, 3);
+        assert_eq!(intent.moves.len(), moves, "{case}: {:?}", intent.moves);
+        assert!(
+            intent.first_copies.iter().any(|(name, machine)| {
+                name.as_str().ends_with(moved.as_str()) && machine.as_str() == "b".repeat(32)
+            }),
+            "{case}: {:?}",
+            intent.first_copies
+        );
+    }
+}
+
+fn remove_and_restore(store: &ConfigStore, who: &Actor, volumes: &[&str], held: &[(&str, String)]) {
+    let shop = ProjectName::parse("shop").unwrap();
+    let production = ployz_store::EnvironmentName::parse("production").unwrap();
+    store
+        .write(
+            who,
+            &ployz_store::CreateEnvironment {
+                id: EnvironmentId::parse("00000000-0000-4000-8000-000000000208").unwrap(),
+                project: None,
+                name: ployz_store::EnvironmentName::parse("staging").unwrap(),
+                region: None,
+                from: None,
+            },
+        )
+        .unwrap();
+    let default = |environment: &str| {
+        store
+            .write(
+                who,
+                &ployz_store::SetDefaultEnvironment {
+                    environment: EnvironmentRef {
+                        project: Some(shop.clone()),
+                        environment: Some(
+                            ployz_store::EnvironmentName::parse(environment).unwrap(),
+                        ),
+                    },
+                },
+            )
+            .unwrap();
+    };
+    default("staging");
+    let trusted = Trusted {
+        trash: Some(3600),
+        volumes: Some(ployz_store::VolumeObservation {
+            sought: volumes
+                .iter()
+                .map(|volume| {
+                    ployz_core::DockerVolumeName::parse(format!("shop-production_vol-{volume}"))
+                        .unwrap()
+                })
+                .collect(),
+            held: held
+                .iter()
+                .map(|(volume, machine)| ployz_core::DockerVolumeId {
+                    machine_id: machine.parse().unwrap(),
+                    name: ployz_core::DockerVolumeName::parse(format!(
+                        "shop-production_vol-{volume}"
+                    ))
+                    .unwrap(),
+                })
+                .collect(),
+            unanswered: Vec::new(),
+            failure: None,
+        }),
+        ..Trusted::default()
+    };
+    let remove = ployz_store::Remove {
+        project: shop.clone(),
+        environment: Some(production.clone()),
+        version: None,
+        accept_volume_loss: std::collections::BTreeMap::new(),
+        every_copy: std::collections::BTreeMap::new(),
+    };
+    let removal = match store.write_trusted(who, &remove, &trusted) {
+        Err(refused) if refused.code == RpcErrorCode::ConfirmationRequired => {
+            let version = refused.details["version"].as_str().unwrap().to_owned();
+            store.write_trusted(
+                who,
+                &ployz_store::Remove {
+                    version: Some(version),
+                    accept_volume_loss: serde_json::from_value(refused.details["accept"].clone())
+                        .unwrap(),
+                    ..remove
+                },
+                &trusted,
+            )
+        }
+        sent => sent,
+    }
+    .unwrap();
+    let ployz_store::Removal::Removing { left, .. } = removal else {
+        panic!("{removal:?}");
+    };
+    let taking = left[0].deployment.as_ref().unwrap().id.clone();
+    let a = runner("runner-a");
+    store.claim(&taking, &a).unwrap();
+    store
+        .record(&taking, &a, RunEvidence::Prepared(preview(&["web"])))
+        .unwrap();
+    store.record(&taking, &a, succeeded(&["web"])).unwrap();
+    store
+        .write(
+            who,
+            &ployz_store::CancelRemoval {
+                project: shop.clone(),
+                environment: Some(production),
+            },
+        )
+        .unwrap();
+    default("production");
+}
+
+fn claim_redeploy(store: &ConfigStore, who: &Actor, n: u8) -> ployz_core::DeployIntent {
+    admit_signed(store, who, n, signed(store, who, false, &["web"]));
+    store.claim(&id(n), &runner("runner-a")).unwrap().intent
+}
+
+#[test]
+fn a_move_staged_with_no_forget_still_moves() {
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
+    apply(&store, 1);
+    let moved = stage_web_move(&store, &who, "00000000-0000-4000-8000-000000000019");
+    let planned = plan_at(&store, &who, EnvironmentRef::default()).volumes[&moved].clone();
+    assert!(planned.unborn && planned.moved, "{planned:?}");
+    admit_signed(
+        &store,
+        &who,
+        2,
+        vec![signed_web_moving(&store, &who, false)],
+    );
+    assert_eq!(apply(&store, 2).moves.len(), 1);
+}
+
+fn web_data_birth(store: &ConfigStore, who: &Actor) -> Option<ployz_core::VolumeBirth> {
+    let web = plan_at(store, who, EnvironmentRef::default())
+        .target
+        .unwrap()
+        .into_iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    data_birth(&web)
+}
+
+fn restored(store: &ConfigStore, who: &Actor, birth: &ployz_core::VolumeBirth) {
+    store
+        .system(
+            &who.organization,
+            &ployz_store::SystemEvent::VolumeRestored(ployz_store::VolumeRestored {
+                environment: EnvironmentId::parse(ENVIRONMENT).unwrap(),
+                volume: ployz_store::VolumeId::parse(DATA).unwrap(),
+                origin: ployz_core::VolumeOrigin::of(birth).unwrap(),
+            }),
+            &Trusted::default(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_restore_after_a_forget_takes_back_the_birth_its_copy_carries() {
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    let declared = ployz_core::DockerVolumeName::for_resource(DATA).unwrap();
+    let first = signed_web(&store, &who);
+    let old = first.births[&declared].clone();
+    admit_signed(&store, &who, 1, vec![first]);
+    apply(&store, 1);
+
+    forget(&store, &who);
+    let planned = || plan_at(&store, &who, EnvironmentRef::default()).volumes[&declared].clone();
+    assert!(planned().unborn, "{:?}", planned());
+    let again = signed_web(&store, &who);
+    let fresh = again.births[&declared].clone();
+    assert_ne!(fresh, old);
+    admit_signed(&store, &who, 2, vec![again]);
+    assert_eq!(web_data_birth(&store, &who), Some(fresh.clone()));
+
+    restored(&store, &who, &fresh);
+    assert_eq!(web_data_birth(&store, &who), Some(fresh));
+    restored(&store, &who, &old);
+    assert_eq!(web_data_birth(&store, &who), Some(old));
+    assert!(!planned().unborn, "{:?}", planned());
+}
+
+#[test]
+fn a_restore_after_a_forget_keeps_the_birth_of_a_renamed_environment() {
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    let declared = ployz_core::DockerVolumeName::for_resource(DATA).unwrap();
+    let first = signed_web(&store, &who);
+    let old = first.births[&declared].clone();
+    admit_signed(&store, &who, 1, vec![first]);
+    apply(&store, 1);
+
+    forget(&store, &who);
+    store
+        .write(
+            &who,
+            &ployz_store::RenameProject {
+                project: ProjectName::parse("shop").unwrap(),
+                name: ProjectName::parse("store").unwrap(),
+            },
+        )
+        .unwrap();
+    let again = signed_web(&store, &who);
+    let fresh = again.births[&declared].clone();
+    assert_eq!(fresh.namespace.as_str(), "store-production");
+    admit_signed(&store, &who, 2, vec![again]);
+
+    restored(&store, &who, &old);
+    assert_eq!(web_data_birth(&store, &who), Some(fresh));
 }

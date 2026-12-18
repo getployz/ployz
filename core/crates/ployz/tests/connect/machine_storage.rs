@@ -1,3 +1,4 @@
+use ployz::deploy::DeployClientExt as _;
 use std::sync::atomic::Ordering;
 
 use ployz::deploy::{DeployIntent, PlanOptions};

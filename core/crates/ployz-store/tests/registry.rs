@@ -301,6 +301,7 @@ fn unset_keeps_the_stored_secret_and_discard_returns_to_the_introduction() {
         .write(
             &who(),
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse(PATH).unwrap()),

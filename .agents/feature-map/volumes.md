@@ -398,14 +398,13 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Compat:** none
 - **Docs:** troubleshooting/volumes.md#a-deploy-says-the-volume-was-placed-on-another-server
 
-### VOL-44 A drain moves each Service with its Volume
+### VOL-44 Volume move refuses a Volume its one Service writes
 - **Surface:** CLI
-- **Reach:** signed in, `ployz server drain web-1` with `db` on a Volume there and a mirror on web-3; kill the runner mid-copy; restart web-3's daemon during start
-- **Proof:** the **Drain** row reads `Draining · Moving data to web-3` (the mirror's Server first); `ployz volume runs data` lists the move; `md5sum` matches on web-3; a Service with two Volumes stays with its reason; a failed move names its release run; draining web-3 meanwhile is refused with `data is moving to this server. Wait for run … to finish.`
-- **Needs:** 3 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
-- **Drive:** verify-server (`runner kill`); verify-drain-copy for the new copy's start, adopt and resend
-- **Compat:** Cloud→Server: an older drained Server reads `Upgrade web-1 to move data with the drain`
-- **Docs:** servers/manage-servers.md#services-with-a-volume
+- **Reach:** signed in, `ployz volume move data --to web-2` with `db` alone writing `data` on web-1
+- **Proof:** refused at once with `db writes data. Move it with ployz service move db --to web-2 --project shop --env production, then ployz deploy --project shop --env production.`; `ployz volume runs data` lists no run; `ployz service move db --to web-2` then `ployz deploy` moves it
+- **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
+- **Drive:** verify-server
+- **Docs:** services/move-a-volume.md
 
 ### VOL-45 List and prune the anonymous volumes a Server kept
 - **Surface:** CLI

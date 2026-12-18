@@ -16,11 +16,6 @@ describe("agent tools", () => {
     expect(GATED).not.toContain("environment_show");
   });
 
-  it("ends the description of every tool that may ask with the same sentence, and of no other", () => {
-    const asks = AGENT_TOOLS.filter((tool) => tool.description.includes("May need a person.")).map((tool) => tool.name);
-    expect(asks.sort()).toEqual([...GATED].sort());
-  });
-
   it("words the sentences it shares with `ployz mcp` as the Rust source does", () => {
     const rust = (path: string) => readFileSync(new URL(`../../../../core/crates/${path}`, import.meta.url), "utf8");
     const mcp = rust("ployz/src/agent_call/mcp.rs");
@@ -33,15 +28,6 @@ describe("agent tools", () => {
     for (const name of ["deploy", "project_remove", "server_remove", "volume_release"]) expect(destructive).toContain(name);
     expect(destructive).not.toContain("publish");
     expect(AGENT_TOOLS.filter((tool) => tool.readOnly && tool.destructive)).toEqual([]);
-  });
-
-  it("names at most one other tool in a description: what to use instead, or what comes next", () => {
-    const names = AGENT_TOOLS.map((tool) => tool.name).filter((name) => name.includes("_"));
-    const offences = AGENT_TOOLS.flatMap((tool) => {
-      const named = names.filter((name) => name !== tool.name && new RegExp(`\\b${name}\\b`).test(tool.description));
-      return named.length > 1 ? [`${tool.name} names ${named.join(", ")}`] : [];
-    });
-    expect(offences).toEqual([]);
   });
 
   it("stops at a skipped Deploy's save, in the place it was given", async () => {

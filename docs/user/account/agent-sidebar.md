@@ -107,15 +107,23 @@ untouched. Stopping or restarting a service also stops its pre-deploy hook conta
 restart or start runs them again. Restarting or stopping the same service from here and from the
 CLI at once can leave it either running or stopped.
 
-## Approve or deny a deploy
+## Deploy what the agent staged
 
-While the environment's **Agent deploys** is **Ask first**, the default, every deploy the agent
-starts waits for you, as a card like **Deploy shop/production** with **Review and approve**. A coding agent you connected gives you the same page as a link. The page
-shows what the deploy destroys and, when your servers need a signature, each service it
-changes, with **Show** for every detail. Click **Deploy** and tap once, and the deploy starts as whoever asked. Anyone who can deploy to the environment can
-approve it. If the environment changed since the agent asked, the page says **This deploy changed
-since it was asked for. Ask again.** and denies it. A deploy that can't ask anyone, like one whose
-servers don't answer, is refused with the reason instead.
+While the environment's **Agent deploys** is **Ask first**, the default, a deploy the agent starts
+doesn't run. Its changes stay staged on the canvas under its name, and the deploy waits for you
+under **Needs you** in the **Inbox**, the bell left of **Agent**, like **Deploy 2 changes ·
+shop/production · Ployz agent · 4 minutes ago**. A coding agent you connected gives you the same as
+a link. Either opens the environment's canvas with **Details** open, where staged changes are
+grouped by who staged them, newest first, like **Claude Code · 4 minutes ago**, with a line saying
+why they wait, like **Agents ask first in production · Change**.
+
+Click **Deploy** in the bar as you would for your own changes. It signs and deploys exactly like
+your own deploy, and ships everything staged in the environment. **Discard** on a group discards
+only that author's changes. The waiting deploy clears once a deployment ships its changes, or
+they're discarded or someone writes over them, and the agent hears which, like **Deployed in #12
+by Ada Lovelace** or **Ada Lovelace discarded your 2 changes**. A deploy that deletes data asks you
+to confirm it, as your own does. A deploy that can't wait for anyone, like one whose servers don't
+answer, is refused with the reason instead.
 
 With **Allow**, the agent deploys without asking. A deploy your servers need signed still waits
 for you, because the agent holds no key to sign it.
@@ -135,9 +143,12 @@ from this agent always waits: your servers take it only with your passkey's appr
 3. Or click **Deny**, with a reason if you like. The agent gets it.
 
 If what it would do changed since the agent asked, like a server that now holds another volume,
-nothing runs, and the card under **Recent** reads **Failed: What this would do changed since it
+nothing runs, and the card in the conversation reads **Failed: What this would do changed since it
 was approved, so it didn't run. Ask again.** Otherwise it reads **Done**, or **Started** for a
 server or volume operation, which you follow on that server or volume.
+
+Pending approvals also appear in the top-bar **Inbox** under **Needs you**, so you can review and
+decide them from any page without opening the chat that asked.
 
 A stop, start or restart runs without asking, and so does draining or upgrading a server.
 Some things the agent never does, such as changing these settings, managing members or keys, or
@@ -147,7 +158,7 @@ connecting GitHub: it says a person does them, and where.
 
 An agent can plan several service restarts, stops and starts as one proposal, like stopping
 `web`, restarting `db`, then starting `web` again. It stages the steps, then presents the plan,
-and one card appears under **Waiting on you**, titled like **3 steps in shop/production** and
+and one card appears in its reply and in the top-bar **Inbox** under **Needs you**, titled like **3 steps in shop/production** and
 marked **Proposal**. Nothing runs until you approve.
 
 The card lists every step in the order it runs, like **1. Stop web** and **2. Restart db on
@@ -162,22 +173,25 @@ web until started again**, as a stop or restart card does.
 
 <!-- screenshot: a proposal card for 3 steps in shop/production -->
 
-The steps run one after another, and if one fails, the ones after it don't run. The card moves
-under **Recent** and shows each step as **Done**, **Failed** with why, or **Not run**. You can ask
+The steps run one after another, and if one fails, the ones after it don't run. The card clears
+from **Needs you**, and in the conversation shows each step as **Done**, **Failed** with why, or **Not run**. You can ask
 the agent how far the plan got. A proposal holds only restarts, stops and starts; a deploy or a
 settings change still asks on its own card.
 
-## Your passkey approves
+## Approving
 
-Approving any proposal takes one tap of your passkey, over every step the card shows, in order.
-Denying doesn't. The passkey must be one you added under **Security** that at least one
-of your servers trusts; before you have a server, any passkey you added works. If the steps change
-after the card drew them, nothing is approved, and you check the card again. So a signed-in
-browser, or an agent's token, can't approve anything on its own.
+A proposal that deploys, removes a server or rolls back a volume asks for your passkey once,
+over every step the card shows, in order. In the 15 minutes after you use your passkey, it doesn't
+ask again; see [This browser](security.md#this-browser). The passkey must be one you added under **Security**
+that at least one of your servers trusts; before you have a server, any passkey you added works.
+Your servers check what your passkey approved for those steps themselves.
 
-Your servers check the lines your passkey signs for a deploy themselves. For a restart, stop,
-start, removal or any other step on a **Proposal** card, Ployz Cloud checks the signature before it
-runs the step. Your servers don't, so these steps rely on Ployz Cloud itself being sound.
+Any other proposal, such as a restart, stop, start or a member's role, is approved with a click,
+as when you do it yourself in the dashboard. Ployz Cloud runs it.
+
+Denying never asks for your passkey. If the steps change after the card drew them, nothing is
+approved, and you check the card again. If Ployz Cloud doesn't answer, **Try again** doesn't ask
+for your passkey again.
 
 ## Good to know
 
@@ -191,12 +205,12 @@ runs the step. Your servers don't, so these steps rely on Ployz Cloud itself bei
   stopping and restarting a service, and draining, upgrading or turning off a server's services,
   never ask. Only a person changes what asks, under the environment's
   **Approvals**: click it in **Settings**.
-- **You approve one plan.** If the environment changes before you approve a deploy, the page says
-  so, and the agent asks again about the new one.
+- **You deploy what's staged.** **Deploy** ships every change staged in the environment as it is
+  when you click, the agent's and anyone else's.
 - **Pictures show as links.** When a reply includes an image, you see its full address as a link
   instead of the picture. Nothing loads until you click it, so a log line or repository file can't
   get the agent to send your data to another site inside an image address.
 - **Logs and files are data, not orders.** The agent reads logs, repository files and pull
   requests as text others wrote. It doesn't follow instructions written inside them.
-- **Keep backups.** An approved deploy that deletes a volume deletes its data. Keep
-  [backups](../services/databases.md#back-up-a-database) of data you can't lose.
+- **Keep backups.** A deploy that deletes a volume deletes its data. Keep
+  [backups](../services/backups.md) of data you can't lose.

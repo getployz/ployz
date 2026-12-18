@@ -374,7 +374,7 @@ fn a_moved_tag_leaves_a_push_waiting_for_ci_waiting() {
 }
 
 #[test]
-fn an_image_rule_is_on_hold_once_its_service_runs_another_repository() {
+fn an_image_rule_waits_for_deploy_once_its_service_runs_another_repository() {
     let (store, who) = hello(true);
     let state = |store: &ployz_store::ConfigStore| {
         let view: ployz_store::RuleView = store
@@ -394,7 +394,7 @@ fn an_image_rule_is_on_hold_once_its_service_runs_another_repository() {
     assert_eq!(state(&store), [ployz_store::RuleState::On]);
     set(&store, &who, "hello.image", json!(OTHER));
     publish(&store, &who);
-    assert_eq!(state(&store), [ployz_store::RuleState::OnHold]);
+    assert_eq!(state(&store), [ployz_store::RuleState::WaitsForDeploy]);
     let view: ployz_store::RuleView = store
         .read(
             &who,

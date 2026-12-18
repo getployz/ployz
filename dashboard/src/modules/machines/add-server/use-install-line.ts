@@ -6,10 +6,10 @@ import { refusalFor } from "#/modules/organization/permissions";
 
 export const ADD_SERVERS_REFUSED = refusalFor("servers:add", "add servers");
 
-/** Mints a code for `servers` Servers each time the card asks; the newest call's answer is the one shown. */
 export function useMintInstallCode(organizationSlug: string) {
   return useMutation({
-    mutationFn: (servers: number) => mintInstallCodeServerFn({ data: { organizationSlug, servers } }),
+    mutationFn: ({ servers, resume }: { readonly servers: number; readonly resume: boolean }) =>
+      mintInstallCodeServerFn({ data: { organizationSlug, servers, resume } }),
     onError: (cause) => toast.error(toErrorMessage(cause, "Couldn't make the install command.")),
   });
 }

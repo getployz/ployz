@@ -62,6 +62,8 @@ pub(super) fn deploy_command(command: Command) -> Command {
                     "recreate",
                     "prune",
                     "image",
+                    "var",
+                    "start-command",
                     "forget-older",
                     "upload",
                 ])
@@ -108,9 +110,21 @@ pub(super) fn deploy_command(command: Command) -> Command {
                 .value_name("SERVICE=IMAGE")
                 .conflicts_with_all(["plan", "skip-deploy", "upload"])
                 .help(
-                    "Run SERVICE from IMAGE and save it to its settings. The only change a CI \
-                     key signs",
+                    "Run SERVICE from IMAGE and save it to its settings. A CI key signs this, \
+                     --var and --start-command",
                 ),
+        )
+        .arg(
+            crate::cli::repeated("var")
+                .value_name("SERVICE.NAME=VALUE")
+                .conflicts_with_all(["plan", "skip-deploy", "upload"])
+                .help("Set a variable of SERVICE and save it to its settings"),
+        )
+        .arg(
+            crate::cli::repeated("start-command")
+                .value_name("SERVICE=COMMAND")
+                .conflicts_with_all(["plan", "skip-deploy", "upload"])
+                .help("Set SERVICE's start command and save it to its settings"),
         )
         .arg(
             switch("forget-older", None)
@@ -135,6 +149,8 @@ pub(super) fn deploy_command(command: Command) -> Command {
                     "recreate",
                     "prune",
                     "image",
+                    "var",
+                    "start-command",
                     "forget-older",
                     "upload",
                 ])
@@ -231,10 +247,13 @@ pub(super) fn approval_wait(root: &ArgMatches, out: ui::Follow) -> Result<ui::Do
     let proposal = required(matches, "id")?;
     match linked::awaited(&out, &store, &proposal).map_err(|error| store.fail(error))? {
         linked::Awaited::Deployment(admitted) => ship(matches, &store, &admitted, None, out),
-        linked::Awaited::Approved => out.answer().reply(
-            &serde_json::json!({ "approval": { "id": proposal, "status": "approved" } }),
-            || ui::note("Approved. Ployz Cloud runs it."),
-        ),
+        linked::Awaited::Approved => out
+            .answer()
+            .reply(
+                &serde_json::json!({ "approval": { "id": proposal, "status": "approved" } }),
+                || ui::note("Approved. Ployz Cloud runs it."),
+            )
+            .map_err(Into::into),
     }
 }
 
@@ -392,6 +411,7 @@ fn recreates(
         return Ok(services.to_vec());
     }
     let plan = store.read(&PlanQuery {
+        reapply: Vec::new(),
         environment: environment.clone(),
         services: Vec::new(),
         target: true,
@@ -427,10 +447,12 @@ fn save(matches: &ArgMatches, store: &Store, out: ui::Answer) -> Result<ui::Done
         .map_err(|error| store.accepting(store.at_review(error, "diff")))?;
     let where_ = saved.environment.to_string();
     let Some(version) = saved.saved else {
-        return out.done(
-            &Next::new(&saved, None),
-            format_args!("Nothing staged in {where_}."),
-        );
+        return out
+            .done(
+                &Next::new(&saved, None),
+                format_args!("Nothing staged in {where_}."),
+            )
+            .map_err(Into::into);
     };
     let followed = Next::new(&saved, Some(next(matches, &["deploy"])));
     out.reply(&followed, || {
@@ -445,6 +467,7 @@ fn save(matches: &ArgMatches, store: &Store, out: ui::Answer) -> Result<ui::Done
         }
         followed.say();
     })
+    .map_err(Into::into)
 }
 
 /// What a Deploy admits; `source` is the directory it uploads first.
@@ -495,12 +518,20 @@ pub(super) fn upload_and_ship(
         .transpose()?;
     let id = DeploymentId::parse(mint())?;
     let at = approve::at(matches, store, (&environment, &services))?;
-    let staged = images(matches, store, (&environment, &services))?;
+    let staged = stage_typed(matches, store, (&environment, &services))?;
     let edits = &staged.edits;
     let link = crate::cli::approves_by_link(matches);
     let (device, asked) = match &listing {
         Some(_) => (None, None),
-        None => match approve::sign(matches, store, (&environment, &services), edits, &at) {
+        None => match approve::signed(
+            matches,
+            store,
+            (&environment, &services),
+            (edits, &at),
+            approve::Consent::Terminal {
+                names_removals: true,
+            },
+        ) {
             // Unsigned, so Cloud makes a link a person approves and this waits on it.
             Err(error) if link && wants_a_person(matches, &error) => (None, None),
             Err(error) if ui::unasked().is_some() && wants_a_person(matches, &error) => {
@@ -515,6 +546,13 @@ pub(super) fn upload_and_ship(
             signed => (signed.map_err(|error| staged.unstage(store, error))?, None),
         },
     };
+    if listing.is_none()
+        && services.is_empty()
+        && let Err(error) =
+            approve::removals_need_yes(matches, store, &environment, ui::unattended())
+    {
+        return Err(staged.unstage(store, error));
+    }
     // Under `--forget-older` every version this Device signed is marked to forget.
     let forgets: Vec<_> = if approve::flag(matches, "forget-older") {
         let forgets: Vec<_> = device
@@ -541,31 +579,32 @@ pub(super) fn upload_and_ship(
         .map_err(|error| staged.unstage(store, error))?;
     let admitted = store
         .confirming(version, |accept_volume_loss, version| {
+            let admit = Admit::Deploy(Deploy {
+                copies: Vec::new(),
+                id: id.clone(),
+                environment: environment.clone(),
+                services: services.clone(),
+                version,
+                upload: upload.clone().map(Box::new),
+                accept_volume_loss,
+                message: message.clone(),
+                prune: false,
+                no_prune,
+                versions: device
+                    .as_ref()
+                    .map(|device| device.versions.clone())
+                    .unwrap_or_default(),
+                recreate: recreate.clone(),
+                rule: (device.as_ref())
+                    .and_then(|device| device.rule.clone())
+                    .map(Box::new),
+                at: at.clone(),
+                selected: (device.as_ref())
+                    .map(|device| device.selected.clone())
+                    .unwrap_or_default(),
+            });
             store
-                .admit(&Admit::Deploy(Deploy {
-                    copies: Vec::new(),
-                    id: id.clone(),
-                    environment: environment.clone(),
-                    services: services.clone(),
-                    version,
-                    upload: upload.clone().map(Box::new),
-                    accept_volume_loss,
-                    message: message.clone(),
-                    prune: false,
-                    no_prune,
-                    versions: device
-                        .as_ref()
-                        .map(|device| device.versions.clone())
-                        .unwrap_or_default(),
-                    recreate: recreate.clone(),
-                    rule: (device.as_ref())
-                        .and_then(|device| device.rule.clone())
-                        .map(Box::new),
-                    at: at.clone(),
-                    selected: (device.as_ref())
-                        .map(|device| device.selected.clone())
-                        .unwrap_or_default(),
-                }))
+                .retry_after_making_pending(&environment, || store.admit(&admit))
                 .or_else(|refused| {
                     if linked::links(&refused) {
                         staged.warn_while_awaiting_link();
@@ -587,9 +626,26 @@ pub(super) fn upload_and_ship(
         .then(|| forget::everywhere(matches, forgets))
         .transpose()?;
     let mut shipped = execute(matches, store, &admitted, source.as_deref(), events, out)?;
+    if let Some(device) = &device
+        && shipped.view.deployment.status == ployz_store::DeploymentStatus::Applied
+    {
+        let moved: Vec<_> = (device.replaced.iter())
+            .filter(|replaced| moved_by(&shipped.view, &replaced.service))
+            .cloned()
+            .collect();
+        crate::handlers::key::repoint(matches, &moved);
+    }
     shipped.approved = device.map(|device| device.approved).unwrap_or_default();
     shipped.forgot = forgot;
     Ok(shipped)
+}
+
+fn moved_by(view: &DeploymentView, service: &ServiceName) -> bool {
+    view.nodes.iter().any(|node| {
+        node.outcome == NodeStatus::Deployed
+            && matches!(&node.node, DeployedNode::Service { name, .. }
+                if name == service || view.runtime_names.get(name) == Some(service))
+    })
 }
 
 /// Whether a deploy Cloud answers with a link waits for it.
@@ -634,10 +690,8 @@ fn stream_started(out: &ui::Follow, deployment: &DeploymentSummary) {
     );
 }
 
-/// The `--image` edits a deploy staged, the edit that sets back each image it replaced,
-/// and the Services whose image it can't set back.
 struct Staged {
-    edits: Vec<silent::ImageEdit>,
+    edits: Vec<silent::ServiceEdit>,
     undo: Option<Edit>,
     kept: Vec<ServiceName>,
 }
@@ -658,7 +712,7 @@ impl Staged {
         }
         if !kept.is_empty() {
             ui::warn(format!(
-                "The new image of {} stays staged. ployz diff shows what is staged.",
+                "The new settings of {} stay staged. ployz diff shows what is staged.",
                 kept.join(", ")
             ));
         }
@@ -673,23 +727,15 @@ impl Staged {
                 .map(|edit| edit.service.as_str())
                 .collect();
             ui::warn(format!(
-                "The new image of {0} stays staged until the link is approved. Another \
-                 deploy of {0} before then ships it. ployz diff shows what is staged.",
+                "The new settings of {0} stay staged until the link is approved. Another \
+                 deploy of {0} before then ships them. ployz diff shows what is staged.",
                 services.join(", ")
             ));
         }
     }
 }
 
-/// Pin each `--image SERVICE=IMAGE`, then stage it as `ployz set SERVICE.image=IMAGE`
-/// does, so the plan the deploy signs runs it. An image that can't be pinned, or names a
-/// Service a deploy of only `services` doesn't name, stages nothing.
-///
-/// # Errors
-/// Returns a usage error for a malformed `--image`, the refusal of a Service the deploy
-/// doesn't name, why an image can't be pinned, and the Store's refusal of the edit or of
-/// reading its Services.
-fn images(
+fn stage_typed(
     matches: &ArgMatches,
     store: &Store,
     (environment, services): (&EnvironmentRef, &[ServiceName]),
@@ -702,9 +748,9 @@ fn images(
             kept: Vec::new(),
         });
     }
-    if let Some((service, _)) = typed
-        .iter()
-        .find(|(service, _)| !services.is_empty() && !services.contains(service))
+    if let Some(service) = typed
+        .keys()
+        .find(|service| !services.is_empty() && !services.contains(service))
     {
         return Err(silent::Refused::NotShipped(service.clone()).error(
             matches,
@@ -721,10 +767,19 @@ fn images(
         .map(|listing| (listing.service.name, listing.service.private_dns))
         .collect();
     let edits = silent::pinned(typed, &runtime)?;
-    let paths = edits
-        .iter()
-        .map(|edit| SettingPath::parse(&format!("{}.image", edit.service)))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut wanted = Vec::new();
+    for edit in &edits {
+        let at = |field: &str| SettingPath::parse(&format!("{}.{field}", edit.service));
+        if let Some(image) = &edit.image {
+            wanted.push((&edit.service, at("image")?, &image.image, true));
+        }
+        for (name, value) in &edit.variables {
+            wanted.push((&edit.service, at(&format!("env.{name}"))?, value, false));
+        }
+        if let Some(start) = &edit.start {
+            wanted.push((&edit.service, at("startCommand")?, start, false));
+        }
+    }
     let working = store.read(&EnvironmentQuery {
         environment: environment.clone(),
         path: None,
@@ -733,26 +788,30 @@ fn images(
     let mut changes = Vec::new();
     let mut undo = Vec::new();
     let mut kept = Vec::new();
-    for (edit, path) in edits.iter().zip(paths) {
-        let image = serde_json::Value::String(edit.image.clone());
+    for (service, path, value, image) in wanted {
+        let value = serde_json::Value::String(value.clone());
         let before = working
             .settings
             .iter()
-            .find(|row| row.path == path)
+            .find(|row| row.path.to_string().eq_ignore_ascii_case(&path.to_string()))
             .map(|row| row.value.clone())
             .unwrap_or_default();
-        // An image set on a Service that had none replaced its Git or upload source and
-        // build settings, which unsetting it doesn't bring back.
-        if before.is_null() {
-            kept.push(edit.service.clone());
-        } else if before != image {
-            undo.push(Change::Set {
+        match before {
+            serde_json::Value::Null if image => kept.push(service.clone()),
+            serde_json::Value::Null => undo.push(Change::Unset { path: path.clone() }),
+            serde_json::Value::String(_) if before == value => {}
+            serde_json::Value::String(_) => undo.push(Change::Set {
                 path: path.clone(),
                 value: before,
-            });
+            }),
+            serde_json::Value::Bool(_)
+            | serde_json::Value::Number(_)
+            | serde_json::Value::Array(_)
+            | serde_json::Value::Object(_) => kept.push(service.clone()),
         }
-        changes.push(Change::Set { path, value: image });
+        changes.push(Change::Set { path, value });
     }
+    kept.dedup();
     let staging = Edit {
         environment: environment.clone(),
         expect: Some(working.environment.revision),
@@ -1239,7 +1298,7 @@ fn run_here<'store, 'matches>(
     let sources = crate::sdk::Sources {
         checkouts: BTreeMap::new(),
         upload: source.map(Path::to_path_buf),
-        reader: None,
+        readers: BTreeMap::new(),
     };
     let (local, id) = (std::sync::Arc::clone(local), admitted.id.clone());
     let lease = crate::sdk::RunLease::default();
@@ -1847,6 +1906,7 @@ fn plan(
 ) -> Result<ui::Done, Error> {
     let prunes = services.is_empty() && !no_prune;
     let plan = store.read(&PlanQuery {
+        reapply: Vec::new(),
         environment: environment(matches)?,
         services,
         target: false,
@@ -1940,6 +2000,9 @@ fn plan(
                     crate::ui::stream(format_args!("  {line}"));
                 }
             }
+            for domain in &change.public_domains {
+                crate::ui::warn(format!("{domain} will be public, without Ployz login"));
+            }
             super::review::restarts(change);
         }
         for (service, region) in &plan.regions {
@@ -2004,6 +2067,7 @@ fn plan(
         preview.say();
         followed.say();
     })
+    .map_err(Into::into)
 }
 
 /// The plan's line for a Service whose counts name `empty`, regions no Server is in:
@@ -2539,6 +2603,7 @@ pub(super) fn cancel(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
             say_view(&view);
         },
     )
+    .map_err(Into::into)
 }
 
 pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -2547,6 +2612,7 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     let id = deployment_id(matches, &store, "id")?;
     let view = store.read(&ployz_store::DeploymentQuery { id })?;
     out.reply(&Next::new(&view, None), || say_view(&view))
+        .map_err(Into::into)
 }
 
 pub(super) fn resume_follow(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
@@ -3394,7 +3460,7 @@ mod tests {
             .first()
             .and_then(|node| node.rows.first())
             .unwrap();
-        let state = super::State::from(&row.state);
+        let state = super::progress::state_from_row(&row.state);
         assert!(state.active());
         assert_eq!(state.word(), "working");
         let lines = step_lines(&view);

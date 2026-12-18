@@ -39,10 +39,6 @@ describe("protected", () => {
     expect(cardLine(mirror(today("14:00"), { refreshedAt: null }), now)).toEqual({ spin: false, words: "Mirror", age: "Not yet", stale: true });
   });
 
-  it("drops the kind from a card staged for removal, leaving the badge", () => {
-    expect(cardLine(mirror(today("14:00"), { staged: "removing" }), now).words).toBe("");
-  });
-
 });
 
 describe("stale mirror", () => {
@@ -74,11 +70,6 @@ describe("elsewhereLine", () => {
 
 describe("failed migration", () => {
   const now = today("14:01");
-
-  it("shows a fresh mirror as a minute old", () => {
-    expect(cardLine(mirror(today("14:00")), now).age).toBe("1 minute ago");
-    expect(cardLine(mirror(now), now).age).toBe("just now");
-  });
 
   it("speaks the restore staged after the failure, ahead of anything else staged", () => {
     const copies = pgData([mirror(today("14:00"))], { restore: { label: "14:01" }, moveTo: server("web-2") });

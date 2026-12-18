@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangleIcon, ArrowUpRightIcon, GlobeIcon, PencilIcon, Trash2Icon } from "lucide-react";
+import { AlertTriangleIcon, ArrowUpRightIcon, GlobeIcon, LockIcon, PencilIcon, Trash2Icon } from "lucide-react";
 import { CopyButton } from "#/components/copy-button";
 import { Button } from "#/components/ui/button";
 import { buttonVariants } from "#/components/ui/button-variants";
@@ -42,13 +42,14 @@ export function PendingActions({ label = "Saving" }: { label?: string }) {
 export type DomainStatusView = { icon: ReactNode; phrase: ReactNode; action: "dns" | "organization_settings" | "servers" | null };
 
 /** A Store domain's status: the Store words the phrase and names the action. */
-export function storeStatusView(row: Pick<DomainRow, "status" | "reason" | "action">): DomainStatusView {
+export function storeStatusView(row: Pick<DomainRow, "status" | "reason" | "action">, locked = false): DomainStatusView {
+  const Icon = locked ? LockIcon : GlobeIcon;
   const action = row.action?.type === "dns" ? "dns" : row.action?.type === "add_server" ? "servers" : null;
   switch (row.status) {
     case "ready":
-      return { icon: <GlobeIcon />, phrase: row.reason, action };
+      return { icon: <Icon />, phrase: row.reason, action };
     case "setting_up":
-      return { icon: row.action?.type === "deploy" ? <GlobeIcon className="opacity-50" /> : <Spinner />, phrase: row.reason, action };
+      return { icon: row.action?.type === "deploy" ? <Icon className="opacity-50" /> : <Spinner />, phrase: row.reason, action };
     case "needs_attention":
       return { icon: <AlertTriangleIcon className="text-warning" />, phrase: row.reason, action };
   }

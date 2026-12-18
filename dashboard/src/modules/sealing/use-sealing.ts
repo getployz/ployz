@@ -30,6 +30,7 @@ export function useSealing(organizationSlug: string) {
       return Promise.all(items.map(seal));
     },
     sealer: () => sealer(queryClient, organizationSlug),
+    sealerOnceServer: () => sealer(queryClient, organizationSlug, { awaitServer: true }),
   };
 }
 
@@ -39,9 +40,12 @@ export type Sealing = ReturnType<typeof useSealing>;
 export type Sealer = ((item: SealItem) => Promise<ClientSealedValue>) & { readonly publicKey: string };
 
 /** One fresh read: a `Sealer` bound to the key it returned. */
-async function sealer(queryClient: QueryClient, organizationSlug: string): Promise<Sealer> {
+async function sealer(queryClient: QueryClient, organizationSlug: string): Promise<Sealer>;
+async function sealer(queryClient: QueryClient, organizationSlug: string, options: { awaitServer: true }): Promise<Sealer | null>;
+async function sealer(queryClient: QueryClient, organizationSlug: string, options?: { awaitServer: true }): Promise<Sealer | null> {
   const fresh = await freshSealing(queryClient, organizationSlug, () => new SealError(UNREAD));
   const { sealing, organizationId } = fresh;
+  if (sealing.state === "no_server" && options?.awaitServer && !("awaitsRecovery" in sealing)) return null;
   if (sealing.state === "no_server") throw new SealError(NO_SERVER);
   const { sealedValueProblem, sealValue } = await import("@ployz/sdk/authority");
   const seal = async ({ key, value, target }: SealItem): Promise<ClientSealedValue> => {

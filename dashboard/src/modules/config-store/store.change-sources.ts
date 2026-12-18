@@ -55,6 +55,8 @@ export const storeTablesOf = (family: string) =>
  * or the Organization change stream never refreshes its views.
  */
 export const storeViewRefreshedBy = {
+  // Unified canvas snapshot: settings, services, diff, volumes, configs, namespace and rule.
+  canvas: ["store_environment", "store_deployment"],
   environment: ["store_environment"],
   diff: ["store_environment", "store_deployment"],
   // Live and Failed follow Deployments; a check suite's verdict shows on one waiting for CI.
@@ -96,7 +98,7 @@ export const storeViewRefreshedBy = {
   sync: ["store_environment", "store_deployment"],
   // The Project names its Default Environment; a removal is a Deployment.
   environments: ["store_project", "store_environment", "store_deployment", "store_removal"],
-  projects: ["store_project", "store_environment", "store_removal"],
+  projects: ["store_project", "store_environment", "store_deployment", "store_removal"],
   trash: ["store_project", "store_environment", "store_removal"],
   // Removals the Store still owes: Environments marked for removal and their Deployments.
   due: ["store_environment", "store_deployment"],
@@ -121,4 +123,7 @@ export const storeViewRefreshedBy = {
   sources: ["store_environment", "store_deployment"],
   // The start-from's Saved Services and secrets, beside the plan's kept rule.
   preview_rule: ["store_project", "store_environment"],
+  template_plan: ["store_environment"],
+  project_plan: ["store_environment"],
+  applied: ["store_environment"],
 } satisfies Record<ConfigQuery["query"], readonly StoreViewName[]>;

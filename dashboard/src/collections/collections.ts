@@ -4,7 +4,7 @@ import type { CollectionName, CollectionRead } from "./read.contract";
 import { createChangeCollection } from "#/collections/query-collection";
 import { readCollectionServerFn } from "#/collections/read.functions";
 import { cachedByCollectionScope, collectionKey, type CollectionScope } from "#/collections/scope";
-import { canvasPositions } from "#/modules/canvas/canvas.collection";
+import { canvasGroups, canvasPositions } from "#/modules/canvas/canvas.collection";
 import { clusterDomain } from "#/modules/cluster-domain/cluster-domain.collection";
 import { clusterName } from "#/modules/cluster-name/cluster-name.collection";
 import { organizationEnrollment } from "#/modules/machines/enrollment.collection";
@@ -27,6 +27,7 @@ function changeCollection<Name extends CollectionName, Row extends object>(decla
 }
 
 export const getCanvasPositionsCollection = changeCollection(canvasPositions);
+export const getCanvasGroupsCollection = changeCollection(canvasGroups);
 export const getOrganizationEnrollmentCollection = changeCollection(organizationEnrollment);
 export const getClusterDomainCollection = changeCollection(clusterDomain);
 export const getClusterNameCollection = changeCollection(clusterName);
@@ -40,6 +41,7 @@ export const getOrganizationSetupCollection = changeCollection(organizationSetup
  */
 export const orgStoreTables = {
   [canvasPositions.name]: getCanvasPositionsCollection,
+  [canvasGroups.name]: getCanvasGroupsCollection,
   [organizationEnrollment.name]: getOrganizationEnrollmentCollection,
   [clusterDomain.name]: getClusterDomainCollection,
   [clusterName.name]: getClusterNameCollection,

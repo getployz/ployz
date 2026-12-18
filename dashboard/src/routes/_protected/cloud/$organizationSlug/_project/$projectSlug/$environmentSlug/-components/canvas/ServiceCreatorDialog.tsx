@@ -16,6 +16,7 @@ export function ServiceCreatorDialog({
   onOpenChange,
   panel,
   position,
+  groupId,
   params,
   onCreateVolume,
   onCreateConfig,
@@ -25,6 +26,7 @@ export function ServiceCreatorDialog({
   onOpenChange: (open: boolean) => void;
   panel: CreatePanel;
   position: FlowPosition;
+  groupId?: string | null;
   params: {
     organizationSlug: string;
     projectSlug: string;
@@ -57,6 +59,7 @@ export function ServiceCreatorDialog({
           projectSlug={params.projectSlug}
           environmentSlug={params.environmentSlug}
           canvasPosition={position}
+          canvasGroupId={groupId}
           onCreateVolume={onCreateVolume}
           onCreateConfig={onCreateConfig}
           onCreated={onCreated}

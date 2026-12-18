@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { type UpgradeFailure, upgradeFailedMail } from "#/modules/server-upgrade/upgrade-failed-mail";
 
 const failure = (overrides: Partial<UpgradeFailure>): UpgradeFailure => ({
-  machineId: "a".repeat(32), name: "web-1", fromVersion: "0.2.5", targetVersion: "0.2.6", outcome: "failed", stage: null, error: null, ...overrides,
+  machineId: "a".repeat(32), name: "web-1", trigger: "automatic", fromVersion: "0.2.5", targetVersion: "0.2.6", outcome: "failed", stage: null, error: null, ...overrides,
 });
 const mail = (...failures: [UpgradeFailure, ...UpgradeFailure[]]) =>
   upgradeFailedMail({ organization: { name: "Acme", slug: "acme" }, failures, origin: "https://ployz.dev" });
@@ -19,6 +19,7 @@ it("names the server and the release, and says the release is skipped only when 
     subject: "web-1 didn't upgrade",
     paragraphs: ["Ployz stopped the automatic upgrade in Acme."],
   });
+  expect(mail(failure({ trigger: "manual" }))).toMatchObject({ paragraphs: ["Ployz stopped the upgrade in Acme."] });
 });
 
 it("says where each server was left instead of the stage it stopped at", () => {

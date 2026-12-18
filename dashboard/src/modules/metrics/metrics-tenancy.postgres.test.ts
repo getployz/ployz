@@ -6,7 +6,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { AppConfig } from "#/server/config.server";
 import { testConfigLayer } from "#/test/config-environment";
 import { DISK_METRIC, HOST_METRICS, SERVICE_METRICS, VOLUME_METRICS, hostHistory, serviceHistory } from "./metrics-history";
-import { countCrashEvents, latestReading, readCrashEvents, readDiskRows, readHostRows, readMachineServiceRows, readServiceRows, readVolumeRows } from "./metrics-store.server";
+import { countCrashEvents, latestReading, readCrashEvents, readEachServiceCrashEvents, readDiskRows, readHostRows, readMachineServiceRows, readServiceRows, readVolumeRows } from "./metrics-store.server";
 import { serviceUses } from "./metrics-summary";
 
 const execFile = promisify(execFileCallback);
@@ -58,6 +58,7 @@ const NOW = Math.floor(Date.now() / 1000);
 const FAN_MACHINE = "machine-fan";
 const FAN_SERVICE = "fan";
 const LOOP_SERVICE = "loop";
+const QUIET_SERVICE = "quiet";
 const LOOP_EVENTS = 590;
 /** Two buckets of ten seconds that the read window below covers. */
 const TIMES = [NOW - 120, NOW - 60] as const;
@@ -225,6 +226,21 @@ it("keeps the newest crash events and counts every one when a replica crashes mo
   expect(await asOrganization(countCrashEvents("org-a", hour, { ...filter, namespaces: [] }))).toEqual({ oomKills: 0, exits: 0 });
   expect(await asOrganization(countCrashEvents("org-a", hour, { machine: "another-machine" }))).toEqual({ oomKills: 0, exits: 0 });
   expect(await asOrganization(countCrashEvents("org-b", hour, filter))).toEqual({ oomKills: 0, exits: 0 });
+}, 60_000);
+
+it("keeps a quiet Service's older crash when another Service in its namespace crashes more often than the read lists", async () => {
+  const hour = { window: { from: (NOW - 3600) * 1000, to: NOW * 1000 }, stepMs: 20_000 };
+  await insert("otel_logs", [{
+    Timestamp: clickhouseTime(NOW - 3500), Body: "container exited", ResourceAttributes: { "ployz.org": "org-a", "ployz.machine": MACHINE },
+    LogAttributes: {
+      "ployz.namespace": NAMESPACE, "ployz.service.name": QUIET_SERVICE, "ployz.service.id": "quiet-service", "container.id": "quiet-container",
+      "ployz.exit.reason": "out_of_memory", "ployz.event.id": "quiet-event",
+    },
+  }]);
+  const crashes = await asOrganization(readEachServiceCrashEvents("org-a", hour, NAMESPACE, [LOOP_SERVICE, QUIET_SERVICE]));
+  expect(crashes.filter((crash) => crash.service === LOOP_SERVICE)).toHaveLength(500);
+  expect(crashes.filter((crash) => crash.service === QUIET_SERVICE).map((crash) => crash.reason)).toEqual(["out_of_memory"]);
+  expect(crashes.map((crash) => crash.at)).toEqual([...crashes.map((crash) => crash.at)].sort((left, right) => left - right));
 }, 60_000);
 
 it("reads a managed Volume's writes for the session's Organization alone, once, into the Service's disk", async () => {

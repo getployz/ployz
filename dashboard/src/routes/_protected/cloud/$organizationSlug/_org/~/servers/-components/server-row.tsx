@@ -9,27 +9,29 @@ import type { Server } from "#/modules/machines/use-servers";
 import type { ServerUpgradeLine } from "#/modules/server-upgrade/server-upgrade";
 import { runsHere, serviceNames } from "./runs-here";
 import { ServerMeters } from "./server-meters";
+import { DegradedTooltip } from "./server-status-label";
 
 /** What a Server row says about itself: a dot always, a visible word only when someone should look. */
-export type ServerRowState = "online" | "building" | "offline" | "unknown" | "upgrading" | "upgrade-failed";
+export type ServerRowState = "online" | "building" | "degraded" | "offline" | "unknown" | "queued" | "upgrading" | "upgrade-failed" | "upgrade-skipped";
 
 const STATES = {
   online: { word: null, dot: "bg-success", tone: "" },
   building: { word: "Building", dot: "bg-info", tone: "text-muted-foreground" },
+  degraded: { word: "Degraded", dot: "bg-warning", tone: "text-warning" },
   offline: { word: "Offline", dot: "bg-destructive", tone: "text-destructive" },
   unknown: { word: "Unknown", dot: "bg-muted-foreground", tone: "text-muted-foreground" },
+  queued: { word: "Queued", dot: "bg-info", tone: "text-muted-foreground" },
   upgrading: { word: "Upgrading", dot: "animate-pulse bg-info", tone: "text-info" },
   "upgrade-failed": { word: "Upgrade failed", dot: "bg-warning", tone: "text-warning" },
+  "upgrade-skipped": { word: "Didn’t upgrade", dot: "bg-warning", tone: "text-warning" },
 } satisfies Record<ServerRowState, { word: string | null; dot: string; tone: string }>;
 
-/**
- * A running upgrade explains whatever the Server reports meanwhile, so it wins. Offline and Unknown outrank a failed
- * upgrade. Behind and when-back show only in the top bar.
- */
 export function serverRowState(status: ServerStatus, line: ServerUpgradeLine): ServerRowState {
   if (line?.kind === "upgrading") return "upgrading";
-  if (status === "offline" || status === "unknown") return status;
+  if (line?.kind === "queued") return "queued";
+  if (status === "offline" || status === "unknown" || status === "degraded") return status;
   if (line?.kind === "failed") return "upgrade-failed";
+  if (line?.kind === "skipped" && line.reason !== "stopped") return "upgrade-skipped";
   return status;
 }
 
@@ -71,7 +73,8 @@ export function ServerRow({ organizationSlug, server, regions, upgrade, stale }:
   upgrade: ServerUpgradeLine;
   stale: boolean;
 }) {
-  const { word, dot, tone } = STATES[serverRowState(server.status, upgrade)];
+  const state = serverRowState(server.status, upgrade);
+  const { word, dot, tone } = STATES[state];
   const names = serviceNames(server);
   const sealing = server.machine.sealing;
   return (
@@ -99,7 +102,9 @@ export function ServerRow({ organizationSlug, server, regions, upgrade, stale }:
       </span>
       <ServerMeters organizationSlug={organizationSlug} server={server} />
       <span className={cn("col-3 row-[1/span_2] text-right whitespace-nowrap @xl:col-auto @xl:row-auto", stale ? "text-muted-foreground" : tone)}>
-        {word ?? <span className="sr-only">Online</span>}
+        {word === null ? <span className="sr-only">Online</span> : (
+          <DegradedTooltip degraded={state === "degraded" ? server.machine.degraded : null}>{word}</DegradedTooltip>
+        )}
       </span>
       <ChevronRightIcon aria-hidden="true" className="col-4 row-[1/span_2] size-4 text-muted-foreground @xl:col-auto @xl:row-auto" />
     </Link>

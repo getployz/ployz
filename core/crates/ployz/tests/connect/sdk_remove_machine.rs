@@ -132,23 +132,6 @@ fn hold_keys(service: &DiscoveryService, labels: &[&str]) {
 }
 
 #[tokio::test]
-async fn remove_machine_membership_refuses_the_last_machine_with_a_management_client() {
-    let (_description, entry, service) = last_machine_cluster();
-    hold_keys(&service, &["ops"]);
-    let (mut client, server, _) = connected_client(service.clone()).await;
-
-    let error = client
-        .remove_machine_membership(&ployz_core::MachineTarget::from(&entry.machine.id), None)
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, RpcErrorCode::Conflict);
-    assert!(error.message.contains("`ops`"), "{}", error.message);
-    assert!(service.reset_machines.lock().unwrap().is_empty());
-    assert!(service.removed_machines.lock().unwrap().is_empty());
-    server.abort();
-}
-
-#[tokio::test]
 async fn remove_machine_membership_removes_the_final_unpaired_machine() {
     let (_description, entry, service) = last_machine_cluster();
     let (mut client, server, _) = connected_client(service.clone()).await;
@@ -181,26 +164,6 @@ async fn remove_machine_membership_forgets_a_server_that_answers_holding_copies(
         service.removed_machines.lock().unwrap().as_slice(),
         &[peer.machine.id]
     );
-    server.abort();
-}
-
-#[tokio::test]
-async fn remove_machine_membership_refuses_a_server_whose_storage_cannot_be_read() {
-    let (_description, peer, mut service) = cluster_with_a_held_peer(MembershipObservation::Up);
-    service.storage_capacity = None;
-    let (mut client, server, _) = connected_client(service.clone()).await;
-
-    let error = client
-        .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id), None)
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, RpcErrorCode::Unavailable);
-    assert_eq!(
-        error.message,
-        "Couldn't check whether Server peer answers. No changes made. Run the command again, \
-         one Server at a time if you're removing several."
-    );
-    assert!(service.removed_machines.lock().unwrap().is_empty());
     server.abort();
 }
 

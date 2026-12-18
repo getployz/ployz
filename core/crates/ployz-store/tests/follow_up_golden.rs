@@ -134,6 +134,7 @@ fn domains_are_edited_with_their_own_command() {
                 domain: None,
                 prefix: "fresh".parse().unwrap(),
                 port: Default::default(),
+                login: None,
             },
             &Trusted::default(),
         )

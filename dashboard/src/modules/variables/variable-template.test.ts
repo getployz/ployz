@@ -47,6 +47,11 @@ describe("renameReferences", () => {
       .toBe("a=${{ db.DSN }} b=${{ DSN }} c=${{ web.URL }} d=$${{ db.URL }}");
   });
 
+  it("renames a reference that spells the key in another case", () => {
+    expect(renameReferences("${{ db.api_key }}", "web", "db", "API_KEY", "api_key")).toBe("${{ db.api_key }}");
+    expect(renameReferences("${{ db.api_key }}", "web", "db", "API_KEY", "TOKEN")).toBe("${{ db.TOKEN }}");
+  });
+
   it("returns null when nothing references the key", () => {
     expect(renameReferences("${{ web.URL }}", "api", "db", "URL", "DSN")).toBeNull();
   });

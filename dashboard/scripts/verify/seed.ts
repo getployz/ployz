@@ -33,6 +33,8 @@ import { linkGithubInstallation, upsertCachedGithubRepositories, upsertGithubIns
 import { InngestClient, type PloyzInngest } from "#/modules/inngest/client";
 import { account, session, user } from "#/modules/identity/tables";
 import { clusterSealingKey, organizationMachine } from "#/modules/machines/tables";
+import { syncServerOfflineNotifications } from "#/modules/machines/server-offline-notifications.server";
+import { verifyRuntimeMachineRows } from "#/modules/runtime/runtime-rows.verify-fixture";
 import { ensurePersonalOrganizationForUser } from "#/modules/organization/organization-state.server";
 import { permissionsOf } from "#/modules/organization/permissions";
 import { member, organization } from "#/modules/organization/tables";
@@ -41,6 +43,7 @@ import { passkey } from "#/modules/passkeys/tables";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { Database } from "#/server/database.server";
 import { testPasskey } from "#/test/passkey-approval";
+import { signedVersions } from "#/test/signed-versions";
 import { AppRuntime } from "#/server/runtime.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { secretKey } from "./seed-sealed";
@@ -97,7 +100,7 @@ const seedBob = Effect.gen(function* () {
   return { email: bob.email, password: BOB_PASSWORD };
 });
 
-const seed = Effect.gen(function* () {
+export const seed = Effect.gen(function* () {
   const { drizzle } = yield* Database;
 
   // Ada signs in: the user row better-auth would write, then its create hook's personal organization.
@@ -159,6 +162,9 @@ const seed = Effect.gen(function* () {
     });
     const publicKey = Buffer.from(generateKeyPairSync("x25519").publicKey.export({ format: "jwk" }).x ?? "", "base64url").toString("base64");
     yield* drizzle.insert(clusterSealingKey).values({ organizationId, clusterKey, publicKey });
+    if (process.env["PLOYZ_VERIFY_RUNTIME"] === "1") {
+      yield* syncServerOfflineNotifications(organizationId, { machines: verifyRuntimeMachineRows(), incomplete: [] });
+    }
   }
 
   yield* write("project shop", { command: "create_project", id: randomUUID(), name: "shop", default_environment: randomUUID() });
@@ -201,6 +207,7 @@ const seed = Effect.gen(function* () {
     yield* write("deploy production", {
       command: "admit", admit: "deploy", id: deployment, environment: at("production"),
       services: [], version: null, accept_volume_loss: [], message: "Ship everything",
+      versions: yield* signedVersions(organizationId, at("production")),
     });
     // Nothing runs the Deploy, so its nodes land in Applied State here as the Store's advance writes them for a finished
     // one: each target node frozen at admission, as its Saved Service, Volume or Config. Without it every Service reads
@@ -237,6 +244,7 @@ const seed = Effect.gen(function* () {
     yield* write("kin deploy", {
       command: "admit", admit: "deploy", id: kinDeployment, environment: kin("production"),
       services: [], version: null, accept_volume_loss: [], message: "Ship kin",
+      versions: yield* signedVersions(organizationId, kin("production")),
     });
     yield* drizzle.execute(sql`
       insert into config_applied (environment_id, node_id, organization_id, deployment_id, node_type, node)

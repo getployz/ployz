@@ -7,14 +7,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_DOWN_SITES = Counter({
-    "core/crates/ployz/src/cluster.rs": 1,
-    "core/crates/ployz/src/deploy/planning/candidates.rs": 1,
-    "core/crates/ployz/src/deploy/planning/volumes.rs": 1,
+    "core/crates/ployz-connect/src/cluster.rs": 1,
+    "core/crates/ployz-client/src/deploy/planning/candidates.rs": 1,
+    "core/crates/ployz-client/src/deploy/planning/volumes.rs": 1,
     "core/crates/ployz/src/handlers/server/show.rs": 1,
     "core/crates/ployz/src/handlers/service/mod.rs": 1,
     "core/crates/ployz/src/handlers/status_servers.rs": 3,
-    "core/crates/ployz/src/service_move.rs": 2,
-    "core/crates/ployz/src/ui/result.rs": 1,
+    "core/crates/ployz-client/src/service_move.rs": 2,
+    "core/crates/ployz-ui/src/result.rs": 1,
 })
 COMPARE = re.compile(r"[!=]=\s*(?:ployz_core::)?MembershipObservation::Down\b|MembershipObservation::Down\s*[!=]=")
 TEST_FILE = re.compile(r"(_tests?\.rs|/tests?/|/tests\.rs)$|/tests/")
@@ -42,7 +42,7 @@ def found(root: Path) -> Counter:
                            check=True).stdout.split()
     hits = Counter()
     for rel in files:
-        if TEST_FILE.search(rel) or rel.startswith("core/crates/ployz-core/"):
+        if TEST_FILE.search(rel) or rel.startswith(("core/crates/ployz-core/", "core/crates/ployz-model/", "core/crates/ployz-authority/")):
             continue
         text = (root / rel).read_text()
         text = without_test_items(text)

@@ -48,6 +48,7 @@ fn owner(project: &str, environment: &str, key: Option<&str>) -> OwnedNamespace 
         region: key.map(region),
         unread: false,
         replica_regions: BTreeMap::new(),
+        trashed: false,
     }
 }
 

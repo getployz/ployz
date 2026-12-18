@@ -1,6 +1,6 @@
 import { CommitSwitchRow } from "#/components/settings/commit-switch-row";
 import { settingText } from "#/modules/config-store/store-services";
-import { ruleQuery, useStoreView } from "#/modules/config-store/store-view.queries";
+import { canvasQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { keptRules, sameSource } from "#/modules/deploy-approval/source-step";
 import { useImageStates } from "#/modules/config-store/store-freshness";
 import type { StoreService } from "./StoreServiceDrawer";
@@ -8,6 +8,11 @@ import type { StoreService } from "./StoreServiceDrawer";
 const FOLLOWS = {
   git: "Deploy the Environment's Saved State on each GitHub App push to its branch. Takes effect at once.",
   image: "Deploy each new image of this tag.",
+} as const;
+
+const WAITS = {
+  git: "New pushes wait for your next deploy.",
+  image: "New images wait for your next deploy.",
 } as const;
 
 export function StoreAutoDeploy({ state }: { state: StoreService }) {
@@ -20,18 +25,19 @@ export function StoreAutoDeploy({ state }: { state: StoreService }) {
   if (state.source === "image" && (image.includes("@sha256:") || state.rows.get("registryCredential")?.value != null
     || (saved && (state.changes.has("image") || state.changes.has("registryCredential") || !followable.has(state.service.id))))) return null;
   const hint = paused === "unsigned" ? "Starts with your next deploy."
-    : paused === "uncovered" ? "Paused. Your next deploy resumes it."
+    : paused === "uncovered" ? WAITS[state.source]
     : (state.source === "git" && row.note) || FOLLOWS[state.source];
+  const label = state.source === "image" ? "Auto-update" : "Auto-deploy";
   return (
-    <CommitSwitchRow id="setting-autoDeploy" label="Auto-deploy" ariaLabel="Auto-deploy" hint={hint}
+    <CommitSwitchRow id="setting-autoDeploy" label={label} ariaLabel={label} hint={hint}
       checked={settingText(row.value ?? row.default) === "true"} onCommit={(next) => state.set("autoDeploy", next)} />
   );
 }
 
 function usePaused(state: StoreService): "unsigned" | "uncovered" | null {
-  const read = useStoreView(state.organizationSlug, ruleQuery(state.environment));
+  const read = useStoreView(state.organizationSlug, canvasQuery(state.environment));
   if (!read.ok) return null;
-  const view = read.value;
+  const view = read.value.rule;
   const name = state.service.private_dns;
   const built = view.sources.find((source) => source.service === name);
   const image = (view.images ?? []).find((candidate) => candidate.service === name);

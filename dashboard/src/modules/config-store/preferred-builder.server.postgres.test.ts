@@ -171,7 +171,7 @@ it.live(
         const byAgent = yield* runAsAgent(agent, {
           tool: "service_update", input: { service: "web", set: { preferredBuilder: "machine-1" } }, key: "named", page,
         });
-        assert.deepInclude(byAgent, { outcome: { ok: true, value: { at: "shop/production", service: "web", changed: ["preferredBuilder"], immediate: ["preferredBuilder"], staged: false } } });
+        assert.deepInclude(byAgent, { outcome: { ok: true, value: { at: "shop/production", service: "web", changed: ["preferredBuilder"], immediate: ["preferredBuilder"], staged: false, notes: [] } } });
         assert.strictEqual(yield* preferred(), one, "the agent's service_update");
         const unknown = yield* runAsAgent(agent, {
           tool: "service_update", input: { service: "web", set: { preferredBuilder: "machine-9" } }, key: "unknown", page,
@@ -204,7 +204,7 @@ it.live(
           operation: "read", query: { query: "environment", environment: here, path: "web", all: false },
         });
         const values = read.ok && read.value.view === "environment" ? read.value.values : assert.fail("no Settings");
-        assert.deepInclude(values?.["env"], { PREFERREDBUILDER: "machine-1", PREFERRED: "machine-2" });
+        assert.deepInclude(values?.["env"], { preferredBuilder: "machine-1", PREFERRED: "machine-2" });
       }).pipe(Effect.provide(cloud));
     }),
   60_000,

@@ -1,9 +1,10 @@
 use super::support::*;
 use ployz_core::{
-    ContainerKind, CopyRole, DependencyCondition, DockerVolume, DockerVolumeStorageObservation,
-    HttpProtocol, IngressHost, MachineFailure, MachineStorageObservation, PortPublication,
-    PreDeployHook, PreservedVolume, ProvisionedVolumeMaximumBytes, PruneRefusal, RpcError,
-    RpcErrorCode, ServiceAttempt, ServiceDependency, ServiceName, VolumeObservationFailure,
+    BlockedKind, ContainerKind, CopyRole, DependencyCondition, DockerVolume,
+    DockerVolumeStorageObservation, HttpProtocol, IngressHost, MachineFailure,
+    MachineStorageObservation, PortPublication, PreDeployHook, PreservedVolume,
+    ProvisionedVolumeMaximumBytes, PruneRefusal, RpcError, RpcErrorCode, ServiceAttempt,
+    ServiceDependency, ServiceName, VolumeObservationFailure,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -1060,25 +1061,45 @@ fn a_direct_preview_refuses_a_volume_without_a_writer_as_a_whole() {
 
 #[test]
 fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
-    let intent = automatic_provisioned_intent();
-    for (case, copies, rows, needle) in [
+    let placed = || {
+        automatic_provisioned_intent()
+            .with_first_copies([(app_volume("data"), machine_id('1'))].into())
+    };
+    for (case, intent, copies, rows, needle) in [
         (
             "a slot alone",
+            automatic_provisioned_intent(),
             vec![('2', CopyRole::Slot)],
             vec![],
             "Volume data has no writer; second holds its only copy. Make it the writer: ployz volume restore data --from second",
         ),
         (
             "a switching root",
+            automatic_provisioned_intent(),
             vec![('1', CopyRole::Switching)],
             vec![provisioned_row('1')],
             "Volume data is mid-Move; it is held as first (switching); ployz volume release data stops it",
         ),
         (
             "slots on both",
+            automatic_provisioned_intent(),
             vec![('1', CopyRole::Slot), ('2', CopyRole::Slot)],
             vec![],
             "Restore needs a single copy: keep the newest, delete each other one from the Volume's page in Ployz Cloud, which shows whether it is a mirror or an old copy, then run ployz volume restore data --from <server you kept>",
+        ),
+        (
+            "a deployed volume's slot",
+            placed().with_deployed_volumes([app_volume("data")].into()),
+            vec![('2', CopyRole::Slot)],
+            vec![],
+            "Volume data has no writer; second holds its only copy. Make it the writer: ployz volume restore data --from second",
+        ),
+        (
+            "a slot beside a restored volume's trash",
+            placed(),
+            vec![('2', CopyRole::Slot)],
+            vec![],
+            "Volume data has no writer; second holds its only copy. Its newest data may wait in first's Trash, which keeps it for 7 days after the delete; ployz volume trash ls --server first shows it and when it expires. Nothing is lost, but bringing it back into this Environment isn't supported yet",
         ),
     ] {
         let preview = runner_preview(&intent, &copies_snapshot(&copies, rows)).unwrap();
@@ -2702,6 +2723,85 @@ fn a_full_deploy_blocks_only_the_service_whose_volume_has_no_writer() {
     assert_eq!(preview.placed_on.keys().collect::<Vec<_>>(), [&web.name]);
 }
 
+#[test]
+fn a_failover_that_never_started_waits_while_the_server_it_went_past_runs_its_service() {
+    let (web, db) = web_and_db();
+    let intent = DeployIntent::apply_all(
+        Namespace::parse("app").unwrap(),
+        [&web, &db],
+        PlanOptions::default(),
+    );
+    let staged =
+        ployz_core::VolumeOrigin::legacy(&ployz_core::DockerVolumeName::parse("app_data").unwrap());
+    let another = ployz_core::VolumeOrigin::legacy(
+        &ployz_core::DockerVolumeName::parse("app_other").unwrap(),
+    );
+    let hold = |dropped, running, origin| FailoverHold {
+        writer: "first".to_owned(),
+        on: "second".to_owned(),
+        on_id: machine_id('2'),
+        running,
+        dropped,
+        origins: vec![origin],
+    };
+    let never_started = "db still runs on first, and its failover to second never started, so this deploy leaves db on first. Keep it there with ployz volume retire data --on second, which drops the failover and discards it; nothing is lost.";
+    let dropped_running = "db still runs on first, and its dropped failover to second is still staged, so this deploy leaves db on first. Discard it with ployz volume retire data --on second; nothing is lost.";
+    let dropped_stopped = "db's dropped failover to second is still staged, so this deploy doesn't start db there. Discard it with ployz volume retire data --on second, then deploy to start db on first again.";
+    for (case, held, refusal) in [
+        (
+            "never started",
+            Some(hold(false, true, staged)),
+            Some(never_started),
+        ),
+        (
+            "dropped, still staged",
+            Some(hold(true, true, staged)),
+            Some(dropped_running),
+        ),
+        (
+            "dropped, writer stopped",
+            Some(hold(true, false, staged)),
+            Some(dropped_stopped),
+        ),
+        (
+            "dropped, mounts another volume",
+            Some(hold(true, true, another)),
+            None,
+        ),
+        ("no failover", None, None),
+    ] {
+        let mut snapshot = copies_snapshot(&[('2', CopyRole::Writer)], vec![provisioned_row('2')]);
+        snapshot.failover_holds = held
+            .map(|hold| BTreeMap::from([(db.name.clone(), hold)]))
+            .unwrap_or_default();
+        let preview = runner_preview(&intent, &snapshot).unwrap();
+        let planned: Vec<_> = operations(&preview)
+            .iter()
+            .filter_map(|operation| operation.service_name().cloned())
+            .collect();
+        match refusal {
+            Some(refusal) => {
+                assert_eq!(planned, std::slice::from_ref(&web.name), "{case}");
+                let [blocked] = preview.blocked.as_slice() else {
+                    panic!("{case}: {:?}", preview.blocked)
+                };
+                assert_eq!(blocked.service, db.name, "{case}");
+                assert_eq!(blocked.kind, BlockedKind::Wait, "{case}");
+                assert_eq!(
+                    blocked.error.details.get("reason").unwrap(),
+                    "failover_never_started",
+                    "{case}"
+                );
+                assert_eq!(blocked.error.message, refusal, "{case}");
+            }
+            None => {
+                assert!(preview.blocked.is_empty(), "{case}: {:?}", preview.blocked);
+                assert!(planned.contains(&db.name), "{case}: {planned:?}");
+            }
+        }
+    }
+}
+
 /// db runs on `second`, which holds its Volume and no longer accepts services, as after
 /// `ployz server drain second`.
 fn drained_volume_snapshot(db: &RequestedServiceSpec) -> DeploySnapshot {
@@ -2822,6 +2922,7 @@ fn a_service_handing_a_hostname_to_a_blocked_one_is_blocked_too() {
             load_balancer_port: NonZeroU16::new(80).unwrap(),
             container_port: NonZeroU16::new(80).unwrap(),
             http_protocol: HttpProtocol::Http,
+            login: None,
         }];
         spec
     };
@@ -3716,34 +3817,40 @@ fn a_silent_volume_server_blocks_only_the_service_that_mounts_its_volume() {
     let web = requested(ServiceMode::Replicated {
         replicas: NonZeroU32::new(1).unwrap(),
     });
-    let intent = DeployIntent::apply_all(
+    let fresh = DeployIntent::apply_all(
         Namespace::parse("app").unwrap(),
         [&web, &db],
         PlanOptions::default(),
-    )
-    .with_deployed_volumes([app_volume("data")].into());
+    );
+    let deployed = fresh
+        .clone()
+        .with_deployed_volumes([app_volume("data")].into());
     let timed_out =
         RpcError::unavailable("target Machine RPC timed out").with_details(Default::default());
-    for (case, copies, silent, down) in [
-        ("copies unknown, not asked", vec![], None, false),
+    for (case, intent, copies, silent, down) in [
+        ("copies unknown, not asked", &deployed, vec![], None, false),
         (
             "writer known, not asked",
+            &deployed,
             vec![('2', CopyRole::Writer)],
             None,
             false,
         ),
         (
             "writer known, timed out",
+            &deployed,
             vec![('2', CopyRole::Writer)],
             Some(timed_out),
             false,
         ),
         (
             "writer known, Server down",
+            &deployed,
             vec![('2', CopyRole::Writer)],
             None,
             true,
         ),
+        ("new volume, Server down", &fresh, vec![], None, true),
     ] {
         let rows = if copies.is_empty() {
             vec![]
@@ -3766,9 +3873,9 @@ fn a_silent_volume_server_blocks_only_the_service_that_mounts_its_volume() {
         }
 
         // A direct preview still refuses as a whole.
-        assert!(preview_deploy(&intent, &snapshot).is_err(), "{case}");
+        assert!(preview_deploy(intent, &snapshot).is_err(), "{case}");
         let preview =
-            runner_preview(&intent, &snapshot).unwrap_or_else(|error| panic!("{case}: {error:?}"));
+            runner_preview(intent, &snapshot).unwrap_or_else(|error| panic!("{case}: {error:?}"));
         let [blocked] = preview.blocked.as_slice() else {
             panic!("{case}: {:?}", preview.blocked)
         };
@@ -3785,6 +3892,48 @@ fn a_silent_volume_server_blocks_only_the_service_that_mounts_its_volume() {
                 .iter()
                 .all(|operation| operation.service_name() != Some(&db.name)),
             "{case}"
+        );
+    }
+}
+
+#[test]
+fn an_answering_servers_storage_refusal_wins_over_a_down_server_in_either_order() {
+    let mut db = requested(ServiceMode::Replicated {
+        replicas: NonZeroU32::new(1).unwrap(),
+    });
+    db.name = ServiceName::parse("db").unwrap();
+    add_named_volume(&mut db, "data");
+    make_provisioned(&mut db, "data", 1_073_741_824);
+    let web = requested(ServiceMode::Replicated {
+        replicas: NonZeroU32::new(1).unwrap(),
+    });
+    let intent = DeployIntent::apply_all(
+        Namespace::parse("app").unwrap(),
+        [&web, &db],
+        PlanOptions::default(),
+    );
+    for (down, refusing) in [('1', '2'), ('2', '1')] {
+        let mut snapshot = copies_snapshot(&[], vec![]);
+        snapshot.storage_capacity.remove(&machine_id(down));
+        snapshot.storage_capacity.insert(
+            machine_id(refusing),
+            Err(RpcError::new(
+                ployz_core::RpcErrorCode::Internal,
+                "zfs list failed",
+            )),
+        );
+        for machine in &mut snapshot.machines {
+            if machine.machine.id == machine_id(down) {
+                machine.membership = MembershipObservation::Down;
+            }
+        }
+
+        let preview = runner_preview(&intent, &snapshot);
+
+        assert!(
+            preview.is_err(),
+            "{down} down, {refusing} refusing: {:?}",
+            preview.map(|plan| plan.blocked)
         );
     }
 }
@@ -4267,6 +4416,7 @@ fn a_hostname_and_a_volume_handed_opposite_ways_are_refused_with_the_reason() {
         load_balancer_port: NonZeroU16::new(80).unwrap(),
         container_port: NonZeroU16::new(80).unwrap(),
         http_protocol: HttpProtocol::Http,
+        login: None,
     };
     let mut held = replicated("db");
     held.ports = vec![ingress.clone()];

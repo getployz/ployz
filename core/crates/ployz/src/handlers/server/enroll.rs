@@ -25,6 +25,7 @@ use crate::cloud::enroll::EnrollStage;
 use crate::cloud::login::{CredentialStore, LoginError, Organization};
 use crate::cloud::origin::{CloudOrigin, DEFAULT_CLOUD};
 use crate::enrollment::EnrollPlan;
+use crate::enrollment::cloud::TokenFrom;
 use crate::enrollment::plan::Shaping;
 use crate::env;
 use crate::provisioning::Installation;
@@ -113,6 +114,23 @@ pub(crate) fn command(command: Command) -> Command {
             .hide(true)
             .help("Found or join a Cluster without Cloud"),
     )
+    .arg(
+        value("bucket", None)
+            .value_name("URL")
+            .requires("standalone")
+            .help("Found the Cluster awaiting the Sealing Key backed up in this bucket, as https://<endpoint>/<bucket>; then run ployz recover --bucket"),
+    )
+    .arg(
+        value("bucket-region", None)
+            .default_value("auto")
+            .requires("bucket")
+            .help("The bucket's region"),
+    )
+    .arg(
+        switch("credentials-stdin", None)
+            .requires("bucket")
+            .help("Read the bucket's access key ID and secret access key from stdin, one per line"),
+    )
 }
 
 pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Done, Error> {
@@ -132,7 +150,15 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
         return with_code(root, out, code, cloud);
     }
     if let Some(token) = enroll_token(matches)? {
-        return enroll(root, out, token, cloud, None, &[]);
+        return enroll(
+            root,
+            out,
+            token,
+            cloud,
+            TokenFrom::Elsewhere,
+            &[],
+            line_key(root)?,
+        );
     }
     let store = CredentialStore::beside(&config_path(matches)?);
     let runtime = runtime()?;
@@ -142,7 +168,15 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
             if !matches.get_flag("command") && matches.get_one::<String>("wait").is_none() =>
         {
             drop(runtime);
-            return enroll(root, out, prompted_token(root)?, cloud, None, &[]);
+            return enroll(
+                root,
+                out,
+                prompted_token(root)?,
+                cloud,
+                TokenFrom::Elsewhere,
+                &[],
+                line_key(root)?,
+            );
         }
         credential => credential?,
     };
@@ -205,8 +239,11 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
         out,
         CloudEnrollToken::parse(minted.token)?,
         acting.credential.cloud(),
-        Some(&acting.organization.id),
+        TokenFrom::Here {
+            organization: &acting.organization.id,
+        },
         &passkeys,
+        line_key(root)?,
     )
 }
 
@@ -224,26 +261,46 @@ fn with_code(
     let origin = CloudOrigin::new(cloud);
     let layout = ployz_core::MachineLayout::production();
     let data_dir = layout.data_dir();
-    let token = runtime()?.block_on(async {
-        if let Some(token) = cloud::install_code::kept(&code, data_dir)? {
-            return Ok(token);
+    let kept = runtime()?.block_on(async {
+        if let Some(kept) = cloud::install_code::kept(&code, data_dir)? {
+            return Ok::<_, Error>(kept);
         }
         let key = cloud::install_code::key(&origin, &code).await?;
-        crate::first_key_line::arm(data_dir, &key)?;
-        cloud::install_code::token(&origin, &code, data_dir).await
+        cloud::install_code::token(&origin, &code, key, data_dir).await
     })?;
-    enroll(root, out, token, cloud, None, &[])
+    let servers_page = kept
+        .organization
+        .as_ref()
+        .map(|organization| origin.servers_url(organization));
+    enroll(
+        root,
+        out,
+        kept.token,
+        cloud,
+        TokenFrom::ByCode {
+            servers_page: servers_page.as_deref(),
+        },
+        &[],
+        Some(kept.key),
+    )
 }
 
-/// Enroll with `token`, minted in `organization` when this computer minted it: over SSH
-/// to `DESTINATION`, or on the host this runs on.
+fn line_key(root: &ArgMatches) -> Result<Option<ployz_core::first_key::LineKey>, Error> {
+    leaf_matches(root)
+        .get_one::<String>("key")
+        .map(|line| crate::first_key_line::parse(line))
+        .transpose()
+}
+
+/// Enroll with `token`: over SSH to `DESTINATION`, or on the host this runs on.
 fn enroll(
     root: &ArgMatches,
     out: crate::ui::Follow,
     token: CloudEnrollToken,
     cloud_url: &str,
-    organization: Option<&str>,
+    from: TokenFrom<'_>,
     passkeys: &[ployz_core::authority::Passkey],
+    first_key: Option<ployz_core::first_key::LineKey>,
 ) -> Result<crate::ui::Done, Error> {
     let plan = EnrollPlan::from_matches(root);
     if plan.destination().is_some() {
@@ -253,29 +310,36 @@ fn enroll(
             &plan,
             &token,
             cloud_url,
-            organization,
+            from,
             passkeys,
+            None,
             &|_| async { Ok(()) },
         );
     }
-    if let Some(line) = leaf_matches(root).get_one::<String>("key") {
-        crate::first_key_line::arm(
-            ployz_core::MachineLayout::production().data_dir(),
-            &crate::first_key_line::parse(line)?,
-        )?;
-    }
+    let layout = ployz_core::MachineLayout::production();
+    let docker = &crate::enrollment::plan::docker_consent(root);
     enroll_as_add(
         out,
         &plan,
         &token,
         cloud_url,
-        organization,
+        from,
         passkeys,
+        first_key
+            .as_ref()
+            .map(|line| crate::enrollment::cloud::LineFirstKey {
+                data_dir: layout.data_dir(),
+                line,
+            }),
         &|installation| async move {
             match installation {
                 Installation::Host(storage) => {
-                    crate::provisioning::provision_local(env!("CARGO_PKG_VERSION"), &storage)
-                        .await?;
+                    crate::provisioning::provision_local(
+                        env!("CARGO_PKG_VERSION"),
+                        &storage,
+                        docker,
+                    )
+                    .await?;
                 }
                 Installation::Daemon => crate::provisioning::synchronize_local_daemon().await?,
             }
@@ -315,21 +379,27 @@ where
         &EnrollPlan::from_matches(root),
         &token,
         cloud_url,
-        None,
+        TokenFrom::Elsewhere,
         &[],
+        None,
         install,
     )
     .map(drop)
 }
 
 /// Enroll as `server add` does, with the Cloud enrollment's follow-up failure as its own.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one enrollment's inputs, passed once"
+)]
 fn enroll_as_add<Install, InstallFuture>(
     out: crate::ui::Follow,
     plan: &EnrollPlan,
     token: &CloudEnrollToken,
     cloud_url: &str,
-    organization: Option<&str>,
+    from: TokenFrom<'_>,
     passkeys: &[ployz_core::authority::Passkey],
+    first_key: Option<crate::enrollment::cloud::LineFirstKey<'_>>,
     install: &Install,
 ) -> Result<crate::ui::Done, Error>
 where
@@ -341,9 +411,10 @@ where
         plan,
         token,
         cloud_url,
-        organization,
+        from,
         passkeys,
         install,
+        first_key,
         progress: &|out, stage| {
             if stage == EnrollStage::Enrolling && !crate::ui::json() {
                 crate::ui::note("Asking Cloud to enroll this Server…");
@@ -554,14 +625,17 @@ async fn paste(
 ) -> Result<crate::ui::Done, Error> {
     let line = pasted_command(acting.credential.cloud(), shape, key);
     if crate::ui::json() {
-        return out.answer().json_only(&PendingReport {
-            status: "pending",
-            enrollment: &minted.id,
-            command: line,
-            token: &minted.token,
-            expires_at: &minted.expires_at,
-            next: format!("ployz server add --wait {}", minted.id),
-        });
+        return out
+            .answer()
+            .json_only(&PendingReport {
+                status: "pending",
+                enrollment: &minted.id,
+                command: line,
+                token: &minted.token,
+                expires_at: &minted.expires_at,
+                next: format!("ployz server add --wait {}", minted.id),
+            })
+            .map_err(Into::into);
     }
     crate::ui::note(format_args!(
         "Run this on the Server, and paste the token when it asks (expires {}). From a script, export {} with the token first; the line keeps it through sudo.\n\n  {line}\n\n  {}\n",
@@ -623,6 +697,9 @@ fn pasted_command(cloud: &str, shape: &[String], key: &ployz_core::first_key::Li
 #[serde(tag = "status", rename_all = "snake_case")]
 enum Enrollment {
     Pending,
+    Failed {
+        failure: ployz_agent_tools::cloud::SetupFailure,
+    },
     Expired,
     Joined {
         #[serde(rename = "machineId")]
@@ -642,6 +719,7 @@ async fn wait_joined(
     another: Rerun,
 ) -> Result<crate::ui::Done, Error> {
     crate::ui::note("Waiting for the Server to join...");
+    let mut shown = None;
     loop {
         let read = acting
             .post("servers/enrollment", json!({ "id": enrollment }))
@@ -656,6 +734,13 @@ async fn wait_joined(
             }
             read => match read? {
                 Enrollment::Pending => tokio::time::sleep(JOIN_POLL).await,
+                Enrollment::Failed { failure } => {
+                    if shown != Some(failure.at) {
+                        crate::ui::warn(failed_run(&failure));
+                        shown = Some(failure.at);
+                    }
+                    tokio::time::sleep(JOIN_POLL).await;
+                }
                 Enrollment::Expired => {
                     return Err(Error::coded(
                         RpcErrorCode::Conflict,
@@ -667,16 +752,65 @@ async fn wait_joined(
                     crate::ui::stream("The Server joined.");
                     return out
                         .answer()
-                        .json_only(&json!({ "server": { "id": machine_id }, "status": "joined" }));
+                        .json_only(&json!({ "server": { "id": machine_id }, "status": "joined" }))
+                        .map_err(Into::into);
                 }
             },
         }
     }
 }
 
+fn failed_run(failure: &ployz_agent_tools::cloud::SetupFailure) -> String {
+    format!(
+        "The Server's {} step failed. {}\nStill waiting...",
+        failure.step.as_str(),
+        failure_lines(failure)
+    )
+}
+
+pub(super) fn failure_lines(failure: &ployz_agent_tools::cloud::SetupFailure) -> String {
+    let error = failure.error.trim();
+    let (headline, detail) = match failure.headline.as_deref() {
+        Some(headline) => (headline, error),
+        None => error.split_once('\n').unwrap_or((error, "")),
+    };
+    let mut lines = vec![headline.to_owned()];
+    lines.extend(
+        failure
+            .blockers
+            .iter()
+            .filter_map(|blocker| blocker.summary.as_deref())
+            .map(|summary| format!("  {summary}")),
+    );
+    match (failure.fix_flag(), failure.fix_note.as_deref()) {
+        (Some(flag), Some(note)) => lines.push(format!(
+            "Run the command again on the Server, adding {flag}. {}.",
+            note.trim_end_matches('.')
+        )),
+        (Some(flag), None) => lines.push(format!(
+            "Run the command again on the Server, adding {flag} to replace its Docker."
+        )),
+        (None, _) if failure.headline.is_none() => {
+            lines.push("Run the command again on the Server.".to_owned());
+        }
+        (None, _) => {}
+    }
+    let detail = detail.trim();
+    if !detail.is_empty() {
+        lines.push(String::new());
+        lines.push(detail.to_owned());
+    }
+    lines.join("\n")
+}
+
 /// Without Cloud: found a new context's Cluster, or join the selected context's.
 fn standalone(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui::Done, Error> {
     if context_has_connections(root)? {
+        if leaf_matches(root).get_one::<String>("bucket").is_some() {
+            return Err(Error::usage(
+                "--bucket founds a new Cluster, and this context already has one. Pass --context with a new name.",
+            ));
+        }
         if founding_cluster_name(leaf_matches(root))?.is_some() {
             crate::enrollment::plan::joined_unnamed();
         }
@@ -827,6 +961,56 @@ mod tests {
             error.hints(),
             [crate::cli::retry_hint("ployz server add --command")]
         );
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_keeps_the_wait_going_until_the_server_joins() {
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = reads.clone();
+        let cloud = crate::cloud::account::testing::fake_cloud(move |route, _| match route {
+            "POST /api/cli/servers/enrollment" => {
+                if counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    (
+                        200,
+                        json!({ "status": "failed", "failure": {
+                            "at": 1_766_000_000, "step": "install", "headline": "Docker on this server is too old",
+                            "error": "Docker 26.1.5 is too old",
+                            "blockers": [{ "code": "docker_too_old", "message": "Docker 26.1.5 is too old", "summary": "Docker 26.1 (needs 29.2+)" }],
+                            "fix": "replace_docker", "fix_note": "Replaces Debian's Docker packages with Docker's own",
+                        } }),
+                    )
+                } else {
+                    (
+                        200,
+                        json!({ "status": "joined", "machineId": "a".repeat(32) }),
+                    )
+                }
+            }
+            _ => (500, json!({})),
+        });
+        let acting = Acting {
+            credential: Credential::Token {
+                cloud,
+                token: crate::cloud::login::Secret::new("ployz_secret".to_owned()),
+                from: crate::cloud::account::TokenFrom::Env,
+            },
+            organization: Organization {
+                id: "o1".to_owned(),
+                slug: "acme".to_owned(),
+            },
+        };
+        let waiting = crate::cli::command()
+            .try_get_matches_from(["ployz", "server", "add", "--wait", "e1"])
+            .unwrap();
+        wait_joined(
+            crate::ui::Follow::granted(),
+            &acting,
+            "e1",
+            another(&waiting),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     /// The Device key a `--command` line carries in these tests.

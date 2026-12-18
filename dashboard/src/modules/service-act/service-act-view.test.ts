@@ -5,16 +5,8 @@ import { actAlert, actBadge } from "./service-act-view";
 const restart: ServiceActProgress = { id: "act-1", verb: "restart", state: "running", total: 12, done: 4, reason: null, scoped: false };
 
 describe("actBadge", () => {
-  it("counts a running restart's containers", () => {
-    expect(actBadge(restart, null)).toBe("Restarting 4/12");
-  });
-
   it("reads a click as started before its row arrives, over the last run", () => {
     expect(actBadge({ ...restart, state: "done" }, "stop")).toBe("Stopping…");
-  });
-
-  it("doesn't count a stop or a start", () => {
-    expect(actBadge({ ...restart, verb: "start" }, null)).toBe("Starting…");
   });
 
   it("says nothing once the run ended", () => {

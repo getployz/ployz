@@ -36,7 +36,7 @@ export const listMembersServerFn = createServerFn({ method: "GET" })
       invites: decide({ ...caller, support: null }, "members:manage").effect === "allow" ? ranAs(caller, "org_invite_ls", {}) : Effect.succeed([]),
       mail: Effect.map(AppConfig, (config) => config.mail !== null),
       support: Effect.succeed(caller.support !== null),
-    }));
+    }, { concurrency: "unbounded" }));
   });
 
 export const inviteMemberServerFn = createServerFn({ method: "POST" })

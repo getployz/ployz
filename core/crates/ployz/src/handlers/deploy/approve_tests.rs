@@ -6,8 +6,9 @@ use ployz_store::CommitSha;
 use serde_json::json;
 
 use super::{
-    Behind, Enforcing, Probe, Ruled, admit, asked_for, commit_prefix, consent, enforced, headless,
-    on_push, outdated, picked, pin_tags, pushes, refused, signable, unclaimed, unpinnable,
+    Asks, Behind, Enforcing, Probe, Reader, Ruled, admit, asked_for, awaits_recovery,
+    commit_prefix, consent, enforced, headless, on_push, outdated, pin_tags, pushes, reader,
+    refused, removals_need_yes, signable, signs_unasked, unclaimed, unpinnable,
 };
 use crate::handlers::permissions::{Decision, Effect};
 use crate::image::PinError;
@@ -433,6 +434,27 @@ fn an_enforcing_cluster_with_no_reported_key_is_named() {
 }
 
 #[test]
+fn a_server_waiting_for_the_key_names_recover_over_ssh() {
+    let mut waiting = server(1, Some(true), None);
+    waiting.machine.runtime.sealing = Some(ployz_core::Sealing::AwaitsRecovery {
+        public_key: ployz_core::SealingPublicKey::from_bytes([9; 32]),
+    });
+    let Probe::AwaitsRecovery(awaiting) = enforced(&[waiting], &BTreeMap::new()) else {
+        panic!("expected a Server waiting for the key");
+    };
+    let refused = awaits_recovery(&awaiting, "the deploy");
+    assert!(
+        refused
+            .to_string()
+            .contains("machine-1 is waiting for the cluster's key")
+    );
+    assert_eq!(
+        refused.hints(),
+        [Hint::Next("ployz recover --connect ssh://root@HOST".into())]
+    );
+}
+
+#[test]
 fn an_enforcing_cluster_signs_for_every_server_listed() {
     let Probe::Signing(Enforcing {
         cluster, machines, ..
@@ -580,7 +602,7 @@ fn no_terminal_refuses_before_signing() {
     let approved = [approved(&spec(PINNED))];
     let error = consent(
         (&Namespace::parse("app").unwrap(), &approved, None, &[]),
-        None,
+        (None, &[]),
         deploying(),
         |question, refusal, declined| crate::ui::confirm(question, refusal, declined),
     )
@@ -603,7 +625,7 @@ fn declining_signs_nothing_and_fails() {
     let mut asked = None;
     let error = consent(
         (&Namespace::parse("app").unwrap(), &approved, None, &[]),
-        None,
+        (None, &[]),
         deploying(),
         |question, _, declined| {
             asked = Some((question.to_owned(), declined));
@@ -629,7 +651,7 @@ fn a_no_to_the_marked_data_signs_nothing() {
     change.confirm = vec!["mounts managed volume app_vol-1 at /srv, read-write: …".to_owned()];
     let error = consent(
         (&Namespace::parse("app").unwrap(), &[change], None, &[]),
-        None,
+        (None, &[]),
         deploying(),
         |question, _, _| match question {
             "Use the data marked above?" => Err(crate::handlers::Error::cancelled()),
@@ -734,30 +756,6 @@ fn pick(
 }
 
 #[test]
-fn a_pick_shows_a_row_per_service_that_runs_it_and_what_it_replaces() {
-    assert_eq!(
-        picked(&[pick("3f2a91c0", Some("9c1d0e40"), &["web", "worker"], true)]),
-        [
-            "web  Commit 9c1d0e4 → 3f2a91c",
-            "worker  Commit 9c1d0e4 → 3f2a91c",
-            "  Next push replaces it",
-        ]
-    );
-}
-
-#[test]
-fn a_first_deploy_or_the_running_commit_shows_only_the_pick() {
-    assert_eq!(
-        picked(&[pick("3f2a91c0", None, &["web"], false)]),
-        ["web  Commit 3f2a91c"]
-    );
-    assert_eq!(
-        picked(&[pick("3f2a91c0", Some("3f2a91c0"), &["web"], false)]),
-        ["web  Commit 3f2a91c"]
-    );
-}
-
-#[test]
 fn at_takes_a_commit_or_its_first_digits_in_either_case() {
     assert_eq!(commit_prefix("3F2A91C").unwrap(), "3f2a91c");
     assert_eq!(commit_prefix(&"a".repeat(40)).unwrap(), "a".repeat(40));
@@ -769,6 +767,77 @@ fn at_takes_a_commit_or_its_first_digits_in_either_case() {
             "{refused}"
         );
     }
+}
+
+fn removals_need_yes_in(args: &[&str], agent: bool) -> Result<(), crate::handlers::Error> {
+    use ployz_store::testing::{backend, shop};
+    let (local, actor) = shop::shop();
+    backend::deploy(&local, &actor, "production", 1);
+    local
+        .write(
+            &actor,
+            &ployz_store::RemoveService {
+                environment: ployz_store::EnvironmentRef::default(),
+                service: ServiceName::parse("api").unwrap(),
+            },
+        )
+        .unwrap();
+    let root = crate::cli::command()
+        .try_get_matches_from(args.iter().copied())
+        .unwrap();
+    let store = crate::handlers::store::Store::for_test(
+        crate::handlers::store::Backend::Local(std::sync::Arc::new(local), actor),
+        &root,
+    );
+    removals_need_yes(
+        crate::handlers::leaf_matches(&root),
+        &store,
+        &ployz_store::EnvironmentRef::default(),
+        agent,
+    )
+}
+
+#[test]
+fn a_person_without_a_terminal_removes_nothing_without_yes() {
+    let refusal = removals_need_yes_in(&["ployz", "deploy"], false)
+        .unwrap_err()
+        .report();
+    assert_eq!(refusal.code.to_string(), crate::ui::ALLOWED_NEEDS_CONFIRM);
+    assert_eq!(
+        refusal.message,
+        "This deploy removes api. Without a terminal, run it again with --yes. Nothing deployed."
+    );
+    assert!(removals_need_yes_in(&["ployz", "deploy", "--yes"], false).is_ok());
+    assert!(removals_need_yes_in(&["ployz", "deploy"], true).is_ok());
+}
+
+#[test]
+fn a_removal_question_names_what_goes_and_skips_unchanged_services() {
+    let mut unchanged = approved(&spec(PINNED));
+    unchanged.summary.base = ployz_core::authority::SummaryBase::Update;
+    unchanged.summary.rows.clear();
+    let changed = approved(&spec(PINNED));
+    let removed = ["w3".to_owned()];
+    let ask = |approved: &[ApprovedChange], removed: &[String]| {
+        let mut asked = None;
+        let _ = consent(
+            (&Namespace::parse("app").unwrap(), approved, None, &[]),
+            (None, removed),
+            deploying(),
+            |question, _, _| {
+                asked = Some(question.to_owned());
+                Err(crate::handlers::Error::cancelled())
+            },
+        );
+        asked.unwrap()
+    };
+    assert_eq!(ask(&[unchanged.clone()], &removed), "Remove w3 from app?");
+    assert_eq!(ask(&[], &removed), "Remove w3 from app?");
+    assert_eq!(
+        ask(&[changed], &removed),
+        "Deploy web and remove w3 in app?"
+    );
+    assert_eq!(ask(&[unchanged], &[]), "Deploy web to app?");
 }
 
 #[test]
@@ -842,6 +911,48 @@ fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
 }
 
 #[test]
+fn an_agent_s_deploy_signs_without_a_yes_only_where_allow_was_chosen_and_nothing_is_marked() {
+    let approved = [approved(&spec(PINNED))];
+    let chosen = |effect| Decision {
+        chosen: true,
+        ..decided(effect)
+    };
+    let plain = (&approved[..], None, None);
+    assert!(signs_unasked(
+        &chosen(Effect::Allow),
+        false,
+        plain,
+        deploying()
+    ));
+    assert!(!signs_unasked(
+        &decided(Effect::Allow),
+        false,
+        plain,
+        deploying()
+    ));
+    assert!(
+        !signs_unasked(&chosen(Effect::Ask), false, plain, deploying()),
+        "Agent deploys or Destructive deploys asking first asks the person"
+    );
+    assert!(!signs_unasked(
+        &chosen(Effect::Allow),
+        true,
+        plain,
+        deploying()
+    ));
+    let data = pushes_to_web(&["Storage db at /data, existing data"]);
+    let marked = (
+        &approved[..],
+        Some((&data, RuleChange::Renews)),
+        Some("every push to main of acme/web"),
+    );
+    assert!(
+        !signs_unasked(&chosen(Effect::Allow), false, marked, deploying()),
+        "existing data asks the person even under Allow"
+    );
+}
+
+#[test]
 fn at_names_one_service_and_never_rides_with_an_image_or_a_plan() {
     let parse = |args: &[&str]| {
         crate::handlers::deploy::deploy_command(clap::Command::new("deploy"))
@@ -884,6 +995,11 @@ fn only_a_pick_this_device_asked_for_is_signed() {
     assert!(!asked_for(&web_and_worker, &BTreeMap::new()));
     assert!(!asked_for(&web_and_worker, &asked("web", "9c1d0e40")));
     assert!(!asked_for(&web_and_worker, &asked("api", "3f2a91c0")));
+    let staged = ployz_store::Pick {
+        update: true,
+        ..web_and_worker
+    };
+    assert!(asked_for(&staged, &BTreeMap::new()));
 }
 
 #[test]
@@ -907,7 +1023,7 @@ fn a_rule_with_auto_deploy_off_mentions_no_push() {
             Some(&rule),
             &[],
         ),
-        None,
+        (None, &[]),
         deploying(),
         |question, _, _| {
             asked = Some(question.to_owned());
@@ -930,4 +1046,49 @@ fn a_rule_with_auto_deploy_off_mentions_no_push() {
          do this. Continue with --yes if that's what the user wants, or show this to the user \
          first. Nothing deployed."
     );
+}
+
+#[test]
+fn only_a_deploy_a_person_reads_weighs_what_servers_say_through_cloud() {
+    let decided = |effect| Decision {
+        effect,
+        reason: String::new(),
+        rule: None,
+        chosen: true,
+    };
+    let (allow, ask) = (decided(Effect::Allow), decided(Effect::Ask));
+    let cases = [
+        ("terminal", false, None, Asks::IfNeeded, Reader::Prompt),
+        (
+            "unattended under Allow",
+            false,
+            Some(&allow),
+            Asks::IfNeeded,
+            Reader::Unread,
+        ),
+        (
+            "form under Ask first",
+            true,
+            Some(&ask),
+            Asks::IfNeeded,
+            Reader::Form,
+        ),
+        (
+            "form under Allow",
+            true,
+            Some(&allow),
+            Asks::IfNeeded,
+            Reader::Unread,
+        ),
+        (
+            "form under Allow that asks",
+            true,
+            Some(&allow),
+            Asks::Always,
+            Reader::Form,
+        ),
+    ];
+    for (case, form, decided, asks, read) in cases {
+        assert_eq!(reader(form, decided, asks), read, "{case}");
+    }
 }

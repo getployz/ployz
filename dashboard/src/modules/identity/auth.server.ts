@@ -106,6 +106,7 @@ export interface AuthService {
   readonly signInGithub: (
     headers: Headers,
     callbackURL: string,
+    errorCallbackURL?: string,
   ) => Effect.Effect<Response, AuthenticationUnavailable>;
   /** The person behind the browser session. An agent's anonymous user never acts through one, so it is signed out here. */
   readonly resolveActor: (
@@ -640,10 +641,10 @@ const makeAuth = Effect.gen(function* () {
       catch: (cause) => new AuthenticationUnavailable({ cause }),
     }),
     getSession,
-    signInGithub: (headers, callbackURL) => Effect.tryPromise({
+    signInGithub: (headers, callbackURL, errorCallbackURL) => Effect.tryPromise({
       try: () => isolated(() => instance.api.signInSocial({
         headers,
-        body: { provider: "github", callbackURL, newUserCallbackURL: callbackURL === "/cloud" ? "/cloud?welcome=true" : callbackURL },
+        body: { provider: "github", callbackURL, errorCallbackURL, newUserCallbackURL: callbackURL === "/cloud" ? "/cloud?welcome=true" : callbackURL },
         asResponse: true,
       })),
       catch: (cause) => new AuthenticationUnavailable({ cause }),

@@ -105,10 +105,10 @@ describe("parseEnv", () => {
     ]);
   });
 
-  it("normalizes keys to uppercase", () => {
-    expect(parseEnvOk("port=80\nApi_Key=secret")).toEqual([
-      { key: "PORT", value: "80" },
-      { key: "API_KEY", value: "secret" },
+  it("keeps each key's case", () => {
+    expect(parseEnvOk("http_proxy=x\nApi_Key=secret")).toEqual([
+      { key: "http_proxy", value: "x" },
+      { key: "Api_Key", value: "secret" },
     ]);
   });
 
@@ -132,7 +132,7 @@ describe("parseEnv", () => {
       { key: "FOO", value: "outside" }, { key: "TEXT", value }, { key: "AFTER", value: "yes" },
     ]);
     expect(findDuplicateEnvKeys(input)).toEqual([]);
-    expect(findDuplicateEnvKeys(`${input}\nfoo=updated`)).toEqual(["FOO"]);
+    expect(findDuplicateEnvKeys(`${input}\nfoo=updated`)).toEqual(["foo"]);
   });
 
   it("reports the opening line for unterminated multiline values and rejects trailing text", () => {
@@ -154,17 +154,16 @@ describe("parseEnv", () => {
       { key: "FOO", value: "2" },
       { key: "BAR", value: "x" },
     ]);
-    // Collisions only visible after upper-casing still merge.
-    expect(parseEnvOk("foo=1\nFOO=2")).toEqual([{ key: "FOO", value: "2" }]);
+    expect(parseEnvOk("FOO=1\nfoo=2")).toEqual([{ key: "foo", value: "2" }]);
   });
 });
 
 describe("parseJson", () => {
 
-  it("normalizes JSON keys to uppercase", () => {
-    expect(expectOk(parseJson('{"port":"80","Api_Key":"secret"}'))).toEqual([
-      { key: "PORT", value: "80" },
-      { key: "API_KEY", value: "secret" },
+  it("keeps each JSON key's case", () => {
+    expect(expectOk(parseJson('{"http_proxy":"x","Api_Key":"secret"}'))).toEqual([
+      { key: "http_proxy", value: "x" },
+      { key: "Api_Key", value: "secret" },
     ]);
   });
 
@@ -188,7 +187,7 @@ describe("parseJson", () => {
     expect(expectOk(parseJson("   \n  "))).toEqual([]);
   });
 
-  it("merges keys that collide after upper-casing, keeping the last value", () => {
+  it("merges keys that differ only in case, keeping the last", () => {
     expect(expectOk(parseJson('{"foo":"1","FOO":"2"}'))).toEqual([
       { key: "FOO", value: "2" },
     ]);
@@ -196,9 +195,9 @@ describe("parseJson", () => {
 });
 
 describe("findDuplicateEnvKeys", () => {
-  it("reports upper-cased keys appearing more than once, ignoring noise", () => {
+  it("reports keys appearing more than once in any case, ignoring noise", () => {
     expect(
-      findDuplicateEnvKeys("FOO=1\nfoo=2\nBAR=x\n# comment\nnot a line"),
+      findDuplicateEnvKeys("foo=1\nFOO=2\nBAR=x\n# comment\nnot a line"),
     ).toEqual(["FOO"]);
   });
 
@@ -237,6 +236,17 @@ describe("diffVariables", () => {
     expect(diff.deletes).toEqual(["id-REMOVE"]);
   });
 
+  it("updates a variable typed in another case under the name it has", () => {
+    const diff = diffVariables(parseEnvOk("database_url=new\nhttp_proxy=x"), [plain("DATABASE_URL", "old")]);
+    expect(diff.creates).toEqual([{ key: "http_proxy", value: "x" }]);
+    expect(diff.updates).toEqual([{ variableId: "id-DATABASE_URL", key: "DATABASE_URL", value: "new" }]);
+    expect(diff.deletes).toEqual([]);
+  });
+
+  it("keeps a line ticked Sealed when only its key's case changes", () => {
+    const diff = diffVariables(parseEnvOk("APIKEY=s3cret"), [], new Set(["apiKey"]));
+    expect(diff.creates).toEqual([{ key: "APIKEY", value: "s3cret", sealed: true }]);
+  });
 });
 
 describe("findSealedVariableNameCollisions", () => {

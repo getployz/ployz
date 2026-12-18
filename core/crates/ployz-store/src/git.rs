@@ -23,7 +23,7 @@ use crate::error;
 use crate::followup::FollowUp;
 use crate::id::ServiceLineageId;
 use crate::scope::EnvironmentRef;
-use crate::settings::{Apply, Needs, ServiceSetting, Spec, access, command};
+use crate::settings::{Apply, Needs, ServiceSetting, Spec, access, command_line};
 use crate::storage::Tx;
 use crate::{Actor, ServiceStaged, Trusted};
 
@@ -199,7 +199,7 @@ impl GitSetting {
                 needs: Needs::Built,
                 default: |_| Value::Null,
                 unset: None,
-                expected: command,
+                expected: command_line,
                 examples: || json!(["npm run build"]),
             },
         }
@@ -335,6 +335,7 @@ impl GitSetting {
                         version: 1,
                         root_dir: root_dir.clone(),
                     };
+                    config.update = None;
                 }
                 Ok(())
             }

@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{Admission, ContainerObservation, QualifiedService, ServiceContainer};
+use crate::{ContainerObservation, QualifiedService, ServiceContainer};
 
 /// The `cluster` key prefix of a name that ran signed. One row per Qualified Service,
 /// inserted once and never updated or deleted, so replicas only ever add rows.
@@ -77,12 +77,4 @@ pub fn signed_view(containers: &[ServiceContainer], kept: &KeptNames) -> Vec<Ser
         .filter(|container| kept.admits(container.as_observation()))
         .cloned()
         .collect()
-}
-
-impl crate::ContainerObservationParts {
-    /// Whether its Machine reports it admitted signed, which keeps its name.
-    #[must_use]
-    pub fn signed(&self) -> bool {
-        self.admission == Some(Admission::Signed)
-    }
 }

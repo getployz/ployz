@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { prefetchStoreViews } from "#/modules/config-store/store.route-data";
@@ -20,7 +21,9 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_proje
 function RouteComponent() {
   return (
     <div className="@container flex h-full min-h-0 flex-col">
-      <StoreDeploymentPage deploymentId={Route.useParams().deploymentId} search={Route.useSearch()} />
+      <Suspense fallback={<DeploymentsPagePending title="Deployment" />}>
+        <StoreDeploymentPage deploymentId={Route.useParams().deploymentId} search={Route.useSearch()} />
+      </Suspense>
     </div>
   );
 }

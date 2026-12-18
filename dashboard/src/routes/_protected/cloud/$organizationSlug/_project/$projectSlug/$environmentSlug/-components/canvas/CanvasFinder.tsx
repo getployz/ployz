@@ -44,27 +44,29 @@ export function CanvasFinder({ nodes }: { nodes: NavigationNode[] }) {
         Find
         <Kbd>/</Kbd>
       </Button>
-      <CommandDialog open={open} onOpenChange={setOpen} title="Find a resource"
+      <CommandDialog open={open} onOpenChange={setOpen} modal="trap-focus" title="Find a resource"
         description="Open a service, volume or config" className="max-w-md">
-        <Command label="Resources">
-          <CommandInput placeholder="Find a service, volume or config…" />
-          <CommandList>
-            <CommandEmpty>No matching resources</CommandEmpty>
-            <CommandGroup>
-              {nodes.map((node) => {
-                const Icon = nodeIcons[node.type];
-                return (
-                  <CommandItem key={node.id} value={`${node.name} ${node.id}`} onSelect={() => {
-                    setOpen(false);
-                    void navigate(nodeDestination(params, node));
-                  }}>
-                    <Icon />{node.name}
-                  </CommandItem>
-                );
-              })}
-            </CommandGroup>
-          </CommandList>
-        </Command>
+        {open ? (
+          <Command label="Resources">
+            <CommandInput placeholder="Find a service, volume or config…" />
+            <CommandList>
+              <CommandEmpty>No matching resources</CommandEmpty>
+              <CommandGroup>
+                {nodes.map((node) => {
+                  const Icon = nodeIcons[node.type];
+                  return (
+                    <CommandItem key={node.id} value={`${node.name} ${node.id}`} onSelect={() => {
+                      setOpen(false);
+                      void navigate(nodeDestination(params, node));
+                    }}>
+                      <Icon />{node.name}
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            </CommandList>
+          </Command>
+        ) : null}
       </CommandDialog>
     </>
   );

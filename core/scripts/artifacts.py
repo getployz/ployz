@@ -50,7 +50,7 @@ class Kind:
 SDK = "crates/ployz-sdk"
 SDK_FILES = ("ployz-sdk.node", "generated/payloads.d.ts", "generated/capabilities.d.ts", "generated/capabilities.js",
              "generated/capabilities.mjs", "generated/cloud-contract.d.ts", "generated/cloud-contract.js",
-             "generated/cloud-contract.mjs", "generated/catalog.json", "generated/database-presets.d.ts", "generated/database-presets.js", "generated/database-presets.mjs", "generated/config-wasm.mjs", "generated/config_wasm_bg.wasm",
+             "generated/cloud-contract.mjs", "generated/catalog.json", "generated/config-wasm.mjs", "generated/config_wasm_bg.wasm",
              "generated/native.d.ts")
 KINDS = {
     "sdk": Kind("cloud-sdk", ("ployz-sdk", "ployz-config-wasm"), SDK_FILES,
@@ -58,9 +58,9 @@ KINDS = {
                 tuple(f"{SDK}/{name}" for name in SDK_FILES if name.startswith("generated/")),
                 (f"{SDK}/src", f"{SDK}/index.d.ts", f"{SDK}/index.js", f"{SDK}/wrap.js",
                  f"{SDK}/scripts/native-dts.mjs", f"{SDK}/config.d.ts",
-                 "crates/ployz-store/src/settings", "crates/ployz-store/src/variables.rs", "crates/ployz-store/src/database.rs",
-                 "crates/ployz-core/src/rpc_catalog.rs", "crates/ployz-core/src/cloud_contract.rs",
-                 "crates/ployz-core/src/authority/session.rs", "crates/ployz-core/src/authority/validity.rs"),
+                 "crates/ployz-store/src/settings", "crates/ployz-store/src/variables.rs", "crates/ployz-store/src/template_catalog.rs", "crates/ployz-store/src/template.rs",
+                 "crates/ployz-model/src/rpc_catalog.rs", "crates/ployz-core/src/cloud_contract.rs",
+                 "crates/ployz-authority/src/authority/session.rs", "crates/ployz-authority/src/authority/validity.rs"),
                 ("config-wasm",), ("ts_rs", "TS")),
     # Part of the SDK, cached on its own so the addon can rebuild without it. CI never uploads it alone.
     "config-wasm": Kind("config-wasm", ("ployz-config-wasm",), ("generated/config-wasm.mjs", "generated/config_wasm_bg.wasm"), "wasm-v2",
@@ -70,7 +70,9 @@ KINDS = {
 }
 WORKSPACE = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain.toml")
 # Files outside core/ a crate's build script embeds, keyed by crate.
-EMBEDDED = {"ployz-agent-tools": ("../docs/user",)}
+EMBEDDED = {
+    "ployz-agent-tools": ("../docs/user",),
+}
 # A Linux host's Incus VMs share its arch; every Boat sandbox is x86_64.
 MACHINE_ARCH = platform.machine() if platform.system() == "Linux" else "x86_64"
 
@@ -207,7 +209,8 @@ def run(args, **kwargs):
 
 # Harness builds strip their binaries, so DWARF is wasted work: a third of an edit rebuild. kache
 # strips incremental flags unless told to keep them, which makes a one-line edit recompile whole crates.
-HARNESS_ENV = {"CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_DEV_STRIP": "debuginfo", "KACHE_PRESERVE_INCREMENTAL": "1"}
+HARNESS_ENV = {"CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_DEV_STRIP": "debuginfo",
+               **({} if os.environ.get("CI") else {"KACHE_PRESERVE_INCREMENTAL": "1"})}
 BUILD_SLOTS = 2  # concurrent harness builds per machine; worktrees beyond that wait rather than thrash the cores
 
 

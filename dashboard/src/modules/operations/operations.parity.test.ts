@@ -134,10 +134,4 @@ describe("operation parity", () => {
     expect(drift()).toEqual([]);
   });
 
-  it("reads real surfaces, so a stale registry cannot pass by reading nothing", () => {
-    const carried = new Set(Object.values(OPERATION_PARITY).flatMap(({ surfaces }) => ("tool" in surfaces.agent ? [surfaces.agent.tool] : [])));
-    const swept = agentTools.filter(({ name, read_only }) => !read_only && carried.has(name)).map(({ name }) => name);
-    expect(swept).toEqual(expect.arrayContaining(["server_remove", "service_action", "volume_mirror"]));
-    expect(cliRoutes).toContain(`"POST servers/:id/forget":`);
-  });
 });

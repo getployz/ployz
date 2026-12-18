@@ -6,6 +6,29 @@ use super::super::store::scope_args;
 use crate::cli::Rerun;
 use crate::failure::Failure;
 use crate::failure::{Detail, Diagnostic, LogTail};
+#[cfg(test)]
+pub(crate) fn state_from_row(state: &ployz_store::RowState) -> State {
+    match state {
+        ployz_store::RowState::Pending => State::Pending,
+        ployz_store::RowState::Running { phase, .. } => State::Running(*phase),
+        ployz_store::RowState::Completed => State::Completed,
+        ployz_store::RowState::Failed {
+            stopped_by: ployz_store::StoppedBy::Cancel,
+            ..
+        } => State::Cancelled,
+        ployz_store::RowState::Failed {
+            stopped_by: ployz_store::StoppedBy::LostRunner,
+            ..
+        } => State::Interrupted,
+        ployz_store::RowState::Failed { .. } => State::Failed,
+        ployz_store::RowState::NotAttempted => State::NotAttempted,
+        ployz_store::RowState::Unknown => State::Unknown,
+        ployz_store::RowState::Unrecognized => {
+            State::Running(ployz_core::deploy_progress::RowPhase::Unrecognized)
+        }
+    }
+}
+
 use crate::ui::progress::{Frame, Row, Run, State, Subject, Timing, Work};
 use ployz_core::config::{RuntimeFailureKind, RuntimeOutcomeSummary};
 use ployz_core::error_chain;
@@ -154,7 +177,7 @@ pub(super) fn frame(view: &DeploymentView) -> Frame {
         )
     };
     Frame {
-        run: Run::Stored(deployment.id.clone()),
+        run: Run::Stored(deployment.id.as_str().to_owned()),
         title,
         rows,
         notices: notices(view),
@@ -1064,10 +1087,15 @@ fn failure(view: &DeploymentView, again: Again<'_>, command: impl Fn(&[&str]) ->
     // where a fresh upload is that change.
     if matches!(
         &view.deployment.outcome,
-        Some(ployz_store::Outcome::NotExecuted {
-            same_again: true,
-            ..
-        })
+        Some(
+            ployz_store::Outcome::NotExecuted {
+                same_again: true,
+                ..
+            } | ployz_store::Outcome::Executed {
+                same_again: true,
+                ..
+            }
+        )
     ) {
         return failure;
     }
@@ -1904,6 +1932,7 @@ mod tests {
                 compensation: Vec::new(),
                 cancelled: false,
                 waiting: Vec::new(),
+                same_again: false,
             });
             let rows = &mut view.nodes.first_mut().unwrap().rows;
             rows.truncate(1);
@@ -2157,6 +2186,25 @@ mod tests {
     fn a_refusal_that_fails_the_same_way_again_never_says_to_deploy_again() {
         let mut view = view();
         refused(&mut view, true);
+        assert_eq!(
+            hints(&failure(&view, Again::Services(&["web"]), command)),
+            [""; 0]
+        );
+    }
+
+    #[test]
+    fn a_server_refusal_that_holds_until_a_person_acts_never_says_to_deploy_again() {
+        let mut view = view();
+        view.nodes.clear();
+        view.deployment.outcome = Some(
+            serde_json::from_value(json!({
+                "type": "executed",
+                "summary": {},
+                "reason": "web: The CI key abc may not mount web's volume data.",
+                "same_again": true
+            }))
+            .unwrap(),
+        );
         assert_eq!(
             hints(&failure(&view, Again::Services(&["web"]), command)),
             [""; 0]
@@ -2527,6 +2575,7 @@ mod tests {
                 reason: "Volume data has no writer; fsn-2 holds its only copy".to_owned(),
                 regions: Default::default(),
             }],
+            same_again: false,
         });
         assert_eq!(
             waiting(&view),
@@ -3465,7 +3514,7 @@ mod tests {
             panic!("two rows: {:?}", web.rows);
         };
         assert_eq!(running.state, RowState::Unrecognized);
-        assert_eq!(State::from(&running.state).word(), "working");
+        assert_eq!(state_from_row(&running.state).word(), "working");
         assert!(matches!(
             failed.state,
             RowState::Failed {

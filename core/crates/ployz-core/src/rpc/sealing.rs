@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::evidence::Evidence;
+use crate::rpc_error::Evidence;
 use crate::{MachineId, SealedSealingKey, SealingPublicKey, WireGuardPublicKey};
 
 /// Ask a Participating Machine without a Sealing Key to generate one and publish its
@@ -87,6 +87,8 @@ pub enum SealingRefusal {
     Unopenable,
     /// The sealed key opened to a different Sealing Key than the caller named.
     SealedAnother,
+    /// The Cluster's backups open only with the lost key, so a new one is refused.
+    BackupsHeld,
 }
 
 impl Evidence for SealingRefusal {

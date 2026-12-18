@@ -1,19 +1,19 @@
 import "@tanstack/react-start/server-only";
 import { createHash, createPublicKey, verify } from "node:crypto";
-import type { PasskeyAssertion } from "@ployz/sdk";
+import type { PasskeyAssertion, Signed } from "@ployz/sdk";
 import { and, eq } from "drizzle-orm";
-import { Context, Effect, Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import type { PasskeyKey } from "#/modules/passkeys/passkey-key";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
-import { entryTrust, relyingPartyOf, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
+import { PasskeyTrust, relyingPartyOf } from "#/modules/passkeys/passkeys.server";
+import { type Purpose, signingInput, statementChallenge } from "#/modules/passkeys/passkey-statement";
 import { passkey } from "#/modules/passkeys/tables";
+import { readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
 import { AppConfig } from "#/server/config.server";
 import type { DeviceAnswer } from "#/modules/proposals/proposal-decision";
 import { Database } from "#/server/database.server";
 
-export const PasskeyTrust = Context.Reference<{ readonly entry: typeof entryTrust; readonly trusted: typeof trustedPasskeys }>("ployz/PasskeyTrust", {
-  defaultValue: () => ({ entry: entryTrust, trusted: trustedPasskeys }),
-});
+export { PasskeyTrust } from "#/modules/passkeys/passkeys.server";
 
 const ClientData = Schema.fromJsonString(Schema.Struct({
   type: Schema.String,
@@ -23,8 +23,7 @@ const ClientData = Schema.fromJsonString(Schema.Struct({
 }));
 const decodeClientData = Schema.decodeUnknownOption(ClientData);
 
-const USER_PRESENT = 0x01;
-const USER_VERIFIED = 0x04;
+export const USER_PRESENT = 0x01;
 
 /** The key a Server stores as a public key Node can verify with. */
 const publicKeyOf = (key: PasskeyKey) => {
@@ -34,10 +33,6 @@ const publicKeyOf = (key: PasskeyKey) => {
     : createPublicKey({ key: { kty: "EC", crv: "P-256", x: bytes.subarray(1, 33).toString("base64url"), y: bytes.subarray(33, 65).toString("base64url") }, format: "jwk" });
 };
 
-/**
- * Whether `assertion` is `key`'s user-verified answer to `challenge`, made on `rp`'s origin: the check a Server runs
- * in `Passkey::verify_assertion`.
- */
 export function answers(key: PasskeyKey, assertion: PasskeyAssertion, challenge: Uint8Array, rp: { readonly id: string; readonly origin: string }) {
   const clientJson = Buffer.from(assertion.client_data_json, "base64url");
   const client = decodeClientData(clientJson.toString("utf8"));
@@ -47,7 +42,7 @@ export function answers(key: PasskeyKey, assertion: PasskeyAssertion, challenge:
   const data = Buffer.from(assertion.authenticator_data, "base64url");
   const flags = data[32];
   if (flags === undefined || !data.subarray(0, 32).equals(createHash("sha256").update(rp.id).digest())) return false;
-  if ((flags & USER_PRESENT) === 0 || (flags & USER_VERIFIED) === 0) return false;
+  if ((flags & USER_PRESENT) === 0) return false;
   const signed = Buffer.concat([data, createHash("sha256").update(clientJson).digest()]);
   const signature = Buffer.from(assertion.signature, "base64url");
   try {
@@ -96,6 +91,42 @@ export const passkeyRefusal = Effect.fn("Passkeys.refusal")(function* (
   const answered = servers.flatMap(({ passkeys }) => passkeys ?? []);
   if (servers.every(({ passkeys }) => passkeys === null)) return UNREACHED;
   return answered.some((passkey) => passkey.code === row.code) ? null : UNTRUSTED(UNTRUSTED_PASSKEY);
+});
+
+const decodeGrant = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
+  cluster: Schema.String, key: Schema.String, issued_at: Schema.Number, expires_at: Schema.Number,
+})));
+
+const ed25519Signs = (key: string, signature: string, input: Uint8Array) => {
+  try {
+    const publicKey = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(key, "hex").toString("base64url") }, format: "jwk" });
+    return verify(null, input, publicKey, Buffer.from(signature, "hex"));
+  } catch {
+    return false;
+  }
+};
+
+export const SESSION_OVER = "The session that approved this ended. Approve it again.";
+
+export const sessionRefusal = Effect.fn("Passkeys.sessionRefusal")(function* (
+  organizationId: string,
+  userId: string,
+  signed: Signed,
+  purpose: Purpose,
+  mismatch: string,
+) {
+  const grant = signed.session;
+  const terms = grant === undefined ? undefined : Option.getOrUndefined(decodeGrant(grant.body));
+  const assertion = grant?.assertions?.[0];
+  const [signature] = signed.signatures;
+  if (grant === undefined || terms === undefined || assertion === undefined || signature === undefined) return { message: mismatch };
+  const cluster = (yield* readOrganizationSealingKey(organizationId))?.publicKey;
+  if (cluster === undefined || terms.cluster !== cluster) return { message: mismatch };
+  const now = Date.now();
+  if (now < terms.issued_at || now > terms.expires_at) return { message: SESSION_OVER };
+  if (signature.key !== terms.key || !ed25519Signs(terms.key, signature.signature, signingInput(signed.body, purpose))) return { message: mismatch };
+  const challenge = yield* Effect.promise(() => statementChallenge(grant.body, "session"));
+  return yield* passkeyRefusal(organizationId, userId, assertion, challenge, mismatch);
 });
 
 export function deviceAnswers(answer: DeviceAnswer, input: Uint8Array) {

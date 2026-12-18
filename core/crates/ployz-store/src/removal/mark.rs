@@ -239,6 +239,17 @@ pub(crate) fn in_trash(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Mark>, RpcErr
     .collect()
 }
 
+/// A SQL expression, 1 or 0: whether an unfinished removal names the Environment whose ID
+/// `environment_column` reads, or the Project whose ID `project_column` reads. A
+/// cancelled one's tombstone doesn't count.
+pub(crate) fn removing(environment_column: &str, project_column: &str) -> String {
+    format!(
+        "CAST(CASE WHEN EXISTS (SELECT 1 FROM config_removal_mark removing_mark \
+         WHERE removing_mark.{UNFINISHED} AND (removing_mark.environment_id = {environment_column} \
+         OR removing_mark.project_id = {project_column})) THEN 1 ELSE 0 END AS BIGINT)"
+    )
+}
+
 pub(crate) fn untrashed(target: &str, column: &str) -> String {
     format!(
         "NOT EXISTS (SELECT 1 FROM config_removal_mark trashed_mark \

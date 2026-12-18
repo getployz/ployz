@@ -1,8 +1,3 @@
-//! Volume runs: a Mirror, full Sync, Mirror removal, Move, Release, Restore or resize of one Volume,
-//! which Ployz Cloud runs across its Servers. The CLI starts one, reads them back, and with `--wait`
-//! follows one until it ends. A plain Sync is no run: Cloud hands the Mirror its pull and answers.
-//! Without Cloud there are none: Volumes stay put, and only a Restore runs, from the CLI.
-
 use crate::cloud;
 use crate::ui::Next;
 use std::time::Duration;
@@ -176,16 +171,8 @@ pub(crate) struct RunRequest {
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum RunAsk {
-    Mirror {
-        to: MachineName,
-    },
     Sync {
         full: Full,
-    },
-    DeleteMirror {
-        slot: MachineName,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        confirm: Option<String>,
     },
     /// `--if-old-copy`: a kind of its own, so a Cloud from before it refuses the request
     /// rather than dropping the restriction and deleting a live mirror.
@@ -210,26 +197,11 @@ pub(crate) enum RunAsk {
 pub(crate) struct Full;
 
 impl RunAsk {
-    /// A removal's slot, its typed confirmation, and whether it is limited to an old copy.
-    fn removal(&self) -> Option<(&MachineName, Option<&str>, bool)> {
-        match self {
-            Self::DeleteMirror { slot, confirm, .. } => Some((slot, confirm.as_deref(), false)),
-            Self::DeleteOldCopy { slot, confirm, .. } => Some((slot, confirm.as_deref(), true)),
-            Self::Mirror { .. }
-            | Self::Sync { .. }
-            | Self::Move { .. }
-            | Self::Release
-            | Self::Restore { .. }
-            | Self::Resize { .. } => None,
-        }
-    }
-
     /// What names this run in the lines that start and end it, as in "Started the {it}".
     fn started(&self, volume: &VolumeName) -> String {
         match self {
-            Self::Mirror { to, .. } => format!("Mirror of Volume {volume} onto {to}"),
             Self::Sync { .. } => format!("full Sync of Volume {volume}'s Mirror"),
-            Self::DeleteMirror { slot, .. } | Self::DeleteOldCopy { slot, .. } => {
+            Self::DeleteOldCopy { slot, .. } => {
                 format!("deletion of Mirror {}", MirrorName::new(volume, slot))
             }
             Self::Move { to, .. } => format!("Move of Volume {volume} onto {to}"),
@@ -503,15 +475,20 @@ pub(crate) fn restore_command(command: Command) -> Command {
     store::scoped(
         command.about("Make a Server's copy of a Volume its writer when no Server holds one"),
     )
-    .arg(positional("volume", true).help("Volume name"))
+    .arg(
+        positional("volume", false)
+            .required_unless_present("backup")
+            .help("Volume name"),
+    )
     .arg(
         value("from", None)
             .value_name("SERVER")
-            .required(true)
+            .required_unless_present("backup")
             .help("The Server whose copy becomes the writer; it must hold the Volume's only copy"),
     )
     .arg(crate::cli::yes("Restore without asking"))
     .arg(wait_flag())
+    .args(super::backup::restore_args())
 }
 
 pub(crate) fn runs_command(command: Command) -> Command {
@@ -552,13 +529,8 @@ fn located(
 }
 
 pub(crate) fn mirror(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
-    let matches = leaf_matches(root);
-    let volume = store::volume_name(matches, "volume")?;
-    let to = server_name(matches, "to")?;
-    if let Backend::Local(..) = store::store(root)?.backend() {
-        return super::mirror::add(root, out, &to);
-    }
-    start_located(root, out, &volume, RunAsk::Mirror { to })
+    let to = server_name(leaf_matches(root), "to")?;
+    super::mirror::add(root, out, &to)
 }
 
 pub(crate) fn sync(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -636,6 +608,7 @@ fn hand_off(
             crate::ui::stream(format_args!("{line}"));
         }
     })
+    .map_err(Into::into)
 }
 
 pub(crate) fn move_volume(
@@ -659,6 +632,9 @@ pub(crate) fn release(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
 
 pub(crate) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
+    if matches.get_one::<String>("backup").is_some() {
+        return super::backup::restore(root, out);
+    }
     let volume = store::volume_name(matches, "volume")?;
     let from = server_name(matches, "from")?;
     let store = store::store(root)?;
@@ -734,17 +710,18 @@ pub(crate) fn remove_mirror(
         &mirror,
         matches.get_one::<String>("on").map(String::as_str),
     )?;
-    if let Backend::Local(..) = store.backend() {
+    if !if_old_copy || matches!(store.backend(), Backend::Local(..)) {
         return super::mirror::remove(root, out, &volume, &slot);
     }
-    cloud(store.backend())?;
     let found = located(&store, matches, &volume)?;
-    let ask = if if_old_copy {
-        RunAsk::DeleteOldCopy { slot, confirm }
-    } else {
-        RunAsk::DeleteMirror { slot, confirm }
-    };
-    request(root, out, &store, &volume, found, ask)
+    request(
+        root,
+        out,
+        &store,
+        &volume,
+        found,
+        RunAsk::DeleteOldCopy { slot, confirm },
+    )
 }
 
 /// Start `ask` on the Volume `found`, saying what started it by `ask.started`.
@@ -783,10 +760,12 @@ fn request(
     if !matches.get_flag("wait") {
         let started_run = Started { run: &run };
         let followed = Next::new(&started_run, Some(follow));
-        return out.reply(&followed, || {
-            crate::ui::stream(format_args!("Started the {started}: run {}.", run.id));
-            followed.say();
-        });
+        return out
+            .reply(&followed, || {
+                crate::ui::stream(format_args!("Started the {started}: run {}.", run.id));
+                followed.say();
+            })
+            .map_err(Into::into);
     }
     crate::ui::note(format_args!(
         "Started the {started}: run {}. Waiting for it to end.",
@@ -811,12 +790,14 @@ pub(super) fn ended(
     follow: String,
 ) -> Result<crate::ui::Done, Error> {
     if run.state == MaybeKnown::Known(VolumeRunState::Done) {
-        return out.reply(&Started { run }, || {
-            crate::ui::stream(format_args!("The {started} is done: run {}.", run.id));
-            if let Some(message) = &run.message {
-                crate::ui::stream(format_args!("{message}."));
-            }
-        });
+        return out
+            .reply(&Started { run }, || {
+                crate::ui::stream(format_args!("The {started} is done: run {}.", run.id));
+                if let Some(message) = &run.message {
+                    crate::ui::stream(format_args!("{message}."));
+                }
+            })
+            .map_err(Into::into);
     }
     let why = run.message.as_deref().unwrap_or("Cloud gave no reason");
     let code = match run.state {
@@ -865,9 +846,7 @@ fn refused(
 ) -> Error {
     let confirm = matches!(&error, StoreCallError::Refused(refusal) if refusal.code == RpcErrorCode::ConfirmationRequired);
     let failure = store.fail(error);
-    if let Some((_, None, _)) = ask.removal()
-        && confirm
-    {
+    if matches!(ask, RunAsk::DeleteOldCopy { confirm: None, .. }) && confirm {
         return failure.hint(store.again().set("confirm", volume.as_str()));
     }
     failure
@@ -894,7 +873,9 @@ pub(crate) fn runs(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
                 )),
             );
         }
-        return out.fields(&OneRun { run: run.clone() }, &record(&run));
+        return out
+            .fields(&OneRun { run: run.clone() }, &record(&run))
+            .map_err(Into::into);
     }
     let runs = runtime
         .block_on(list(credential, &found.volume_id, &found.environment.id))
@@ -913,7 +894,7 @@ pub(crate) fn runs(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
             Cell::from(run.message.clone().unwrap_or_default()),
         ]);
     }
-    out.list(&Runs { runs }, &table)
+    out.list(&Runs { runs }, &table).map_err(Into::into)
 }
 
 fn record(run: &VolumeRun) -> Fields {

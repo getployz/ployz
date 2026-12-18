@@ -13,6 +13,10 @@
     "./package.json": "./package.json",
     "./index.d.ts": "./index.d.ts",
     "./catalog.json": "./generated/catalog.json",
+    "./warm": {
+      "types": "./warm.d.ts",
+      "default": "./warm.mjs"
+    },
     "./config": {
       "types": "./config.d.ts",
       "default": "./config.mjs"
@@ -25,11 +29,6 @@
       "types": "./generated/capabilities.d.ts",
       "import": "./generated/capabilities.mjs",
       "default": "./generated/capabilities.js"
-    },
-    "./database-presets": {
-      "types": "./generated/database-presets.d.ts",
-      "import": "./generated/database-presets.mjs",
-      "default": "./generated/database-presets.js"
     },
     "./cloud-contract": {
       "types": "./generated/cloud-contract.d.ts",
@@ -54,6 +53,8 @@
     "config.d.ts",
     "authority.mjs",
     "authority.d.ts",
+    "warm.mjs",
+    "warm.d.ts",
     "wasm.browser.mjs",
     "wasm.node.mjs"
   ],

@@ -11,7 +11,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "#/components/ui/avatar";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import { toErrorMessage } from "#/lib/error-message";
-import { type ConnectNotice, type ConnectReturn, githubConnectHref } from "#/modules/github/github-connect";
+import { type ConnectNotice, githubConnectHref } from "#/modules/github/github-connect";
 import { acceptGithubOfferServerFn, disconnectGithubAccountServerFn } from "#/modules/github/github-connect.functions";
 import { githubOfferQueryOptions, organizationGithubQueryOptions } from "#/modules/github/github-connect.queries";
 import { githubKeys } from "#/modules/github/github.queries";
@@ -25,10 +25,9 @@ const NOTICES = {
   failed: { title: "GitHub didn't finish", description: "Nothing was connected. Try again.", tone: "destructive" },
 } satisfies Record<ConnectNotice, { title: string; description: string; tone: "default" | "destructive" }>;
 
-export function GithubSettings({ organizationSlug, notice, offer, clearConnectSearch, returnTo = "settings" }: {
+export function GithubSettings({ organizationSlug, notice, offer, clearConnectSearch }: {
   organizationSlug: string;
   /** The page a connect started here lands back on. */
-  returnTo?: ConnectReturn;
   notice: ConnectNotice | undefined;
   offer: string | undefined;
   clearConnectSearch: () => void;
@@ -67,7 +66,7 @@ export function GithubSettings({ organizationSlug, notice, offer, clearConnectSe
       {data.accounts.length === 0 ? (
         <SettingsEmpty
           title="No GitHub accounts yet"
-          actions={data.canManage ? <ConnectButtons organizationSlug={organizationSlug} returnTo={returnTo} primary /> : undefined}
+          actions={data.canManage ? <ConnectButtons organizationSlug={organizationSlug} primary /> : undefined}
         >
           {data.canManage ? "Connect one to build from its repositories." : "An owner or admin can connect one."}
         </SettingsEmpty>
@@ -80,7 +79,7 @@ export function GithubSettings({ organizationSlug, notice, offer, clearConnectSe
       )}
       {data.canManage && data.accounts.length > 0 ? (
         <SettingsFoot>
-          <ConnectButtons organizationSlug={organizationSlug} returnTo={returnTo} />
+          <ConnectButtons organizationSlug={organizationSlug} />
         </SettingsFoot>
       ) : null}
     </SettingsSection>
@@ -88,14 +87,14 @@ export function GithubSettings({ organizationSlug, notice, offer, clearConnectSe
 }
 
 /** Connect is the empty card's one call to action; beside a list of accounts it steps back to the foot's outline. */
-function ConnectButtons({ organizationSlug, returnTo, primary }: { organizationSlug: string; returnTo: ConnectReturn; primary?: boolean }) {
+function ConnectButtons({ organizationSlug, primary }: { organizationSlug: string; primary?: boolean }) {
   return (
     <>
-      <Button variant={primary ? "default" : "outline"} size="sm" nativeButton={false} render={<a href={githubConnectHref(organizationSlug, false, returnTo)} />}>
+      <Button variant={primary ? "default" : "outline"} size="sm" nativeButton={false} render={<a href={githubConnectHref(organizationSlug, false)} />}>
         <GitHubMarkIcon data-icon="inline-start" />
         Connect GitHub
       </Button>
-      <Button variant="ghost" size="sm" nativeButton={false} render={<a href={githubConnectHref(organizationSlug, true, returnTo)} />}>
+      <Button variant="ghost" size="sm" nativeButton={false} render={<a href={githubConnectHref(organizationSlug, true)} />}>
         Use existing
       </Button>
     </>

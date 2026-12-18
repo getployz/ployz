@@ -84,7 +84,6 @@ function PrEnvironmentMenu({ organizationSlug, store, environment }: {
         </DropdownMenuContent>
       </DropdownMenu>
       {shutting.dialog}
-      {tap.sheet}
     </>
   );
 }

@@ -135,6 +135,7 @@ pub(super) fn org_list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, E
         &serde_json::json!({ "organizations": organizations }),
         &table,
     )
+    .map_err(Into::into)
 }
 
 pub(super) fn org_build_order(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -167,6 +168,7 @@ pub(super) fn org_build_order(root: &ArgMatches, out: ui::Answer) -> Result<ui::
         (None, None) => ui::stream(format_args!("Auto: builds try {builders}.")),
         (None, Some(_)) => ui::stream(format_args!("Builds try {builders}.")),
     })
+    .map_err(Into::into)
 }
 
 pub(super) fn org_use(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -183,6 +185,7 @@ pub(super) fn org_use(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
             organization.slug
         ))
     })
+    .map_err(Into::into)
 }
 
 pub(super) fn org_new(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -217,6 +220,7 @@ pub(super) fn org_new(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
             organization.slug
         ))
     })
+    .map_err(Into::into)
 }
 
 /// Leave the Organization through Cloud's `org_leave`. Cloud refuses a device everything
@@ -275,6 +279,7 @@ pub(super) fn org_leave(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, 
         ui::stream(format_args!("Left Organization {organization}."));
         report_move(&acting);
     })
+    .map_err(Into::into)
 }
 
 /// Where a device that stopped acting in an Organization acts now: the one it moved

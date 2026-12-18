@@ -77,8 +77,10 @@ impl VersionedValue {
                 }],
                 names
             )),
-            VariableValue::Sealed { .. } => json!({ "secret": true }),
-            VariableValue::Pending { .. } | VariableValue::NotSet => json!({ "secret": false }),
+            VariableValue::Sealed { .. } | VariableValue::Pending { .. } => {
+                json!({ "secret": true })
+            }
+            VariableValue::AwaitsInput { .. } | VariableValue::NotSet => json!({ "secret": false }),
         }
     }
 }
@@ -109,16 +111,20 @@ impl Compared {
 }
 /// In the order a Service's rows list them, but for managed hostnames, which list
 /// after its routes.
-const COMPARED: [Compared; 17] = [
+const COMPARED: [Compared; 21] = [
     Compared::of(ServiceSetting::PreDeployCommand),
+    Compared::of(ServiceSetting::PreDeployTimeout),
     Compared::of(ServiceSetting::StartCommand),
+    Compared::of(ServiceSetting::ReplaceEntrypoint),
     Compared::of(ServiceSetting::Healthcheck),
     Compared::of(ServiceSetting::RestartPolicy),
     Compared::of(ServiceSetting::MaxRetries),
     Compared::of(ServiceSetting::UpdateOrder),
+    Compared::of(ServiceSetting::Update),
     Compared::of(ServiceSetting::StopSignal),
     Compared::of(ServiceSetting::StopGracePeriod),
     Compared::of(ServiceSetting::SnapshotBeforeStart),
+    Compared::of(ServiceSetting::After),
     Compared::of(ServiceSetting::Replicas),
     Compared::of(ServiceSetting::Placement),
     Compared::of(ServiceSetting::CpuLimit),
@@ -382,7 +388,7 @@ impl Plan {
                     service
                         .variables
                         .iter()
-                        .find(|variable| variable.key == key.as_str())
+                        .find(|variable| key.names(&variable.key))
                 })
                 .cloned()
         };
@@ -397,11 +403,16 @@ impl Plan {
             defaults.description = None;
             before = Some(defaults);
         }
+        let stored = after
+            .as_ref()
+            .or(before.as_ref())
+            .map_or(key.as_str(), |variable| variable.key.as_str())
+            .to_owned();
         let mut effects = Vec::new();
         variable_changes(
             &mut effects,
             &node.id,
-            key.as_str(),
+            &stored,
             before.as_ref(),
             after.as_ref(),
             false,
@@ -734,7 +745,10 @@ fn service_changes(
         version,
         source,
         pre_deploy_command: _,
+        pre_deploy_timeout: _,
         start_command: _,
+        replace_entrypoint: _,
+        after: _,
         healthcheck: _,
         restart_policy: _,
         max_retries: _,
@@ -751,6 +765,7 @@ fn service_changes(
         managed_hostnames: _,
         build: _,
         template,
+        update: _,
     } = config;
     invariant(
         *version == before.config.version,
@@ -1772,6 +1787,7 @@ impl Plan {
                     settings: Vec::new(),
                     data: None,
                     restarts: Vec::new(),
+                    public_domains: Vec::new(),
                 });
             }
             let change = changes
@@ -2285,6 +2301,7 @@ fn keep_sealed(
                         | VariableValue::Pending { generator } => VariableValue::Pending {
                             generator: generator.clone(),
                         },
+                        awaiting @ VariableValue::AwaitsInput { .. } => awaiting.clone(),
                         VariableValue::Plain { .. }
                         | VariableValue::Generated { .. }
                         | VariableValue::Arriving { .. }
@@ -2559,6 +2576,15 @@ fn selector_path(
     baseline: &SavedEnvironmentIntent,
 ) -> Result<String, RpcError> {
     let (name, _) = node_info(node, working, baseline)?;
+    let spelled = |key: &crate::variables::VariableKey| {
+        [working, baseline]
+            .into_iter()
+            .flat_map(|intent| &intent.services)
+            .filter(|service| service.id == node.id)
+            .flat_map(|service| &service.variables)
+            .find(|variable| key.names(&variable.key))
+            .map_or_else(|| key.to_string(), |variable| variable.key.clone())
+    };
     if let Some(field) = path.node_field() {
         return Ok(match field {
             crate::settings::NodeField::Volume(field) => format!("volumes.{name}.{}", field.name()),
@@ -2583,9 +2609,9 @@ fn selector_path(
         },
         Some(Target::Source) => format!("{name}.source"),
         Some(Target::Domains) => format!("{name}.domains"),
-        Some(Target::Variable(key)) => format!("{name}.env.{key}"),
-        Some(Target::Exported(key)) => format!("{name}.env.{key}.exported"),
-        Some(Target::Description(key)) => format!("{name}.env.{key}.description"),
+        Some(Target::Variable(key)) => format!("{name}.env.{}", spelled(key)),
+        Some(Target::Exported(key)) => format!("{name}.env.{}.exported", spelled(key)),
+        Some(Target::Description(key)) => format!("{name}.env.{}.description", spelled(key)),
         Some(Target::Mount(volume)) => format!("{name}.mounts.{volume}"),
         Some(Target::ConfigMount(config)) => format!(
             "{name}.configs.@{}",
@@ -2667,7 +2693,22 @@ fn lifecycle_rows(
                     | Place::Mount { .. }
                     | Place::ConfigMount { .. } => true,
                 })
-                .map(|row| super::service_row(row, name, lineage, &lookup))
+                .map(|(mut change, place)| {
+                    if let Place::Variable(key) = &place
+                        && record.variables.iter().any(|variable| {
+                            &variable.key == key
+                                && matches!(variable.value, VariableValue::Pending { .. })
+                        })
+                    {
+                        let side = if removed {
+                            &mut change.before
+                        } else {
+                            &mut change.after
+                        };
+                        *side = json!({ "kind": "secret", "valued": true });
+                    }
+                    super::service_row((change, place), name, lineage, &lookup)
+                })
                 .collect()
         }
         Effect::ConfigLifecycle(change) => change
@@ -2752,15 +2793,19 @@ mod tests {
             config: AuthoredServiceConfig {
                 version: 2,
                 source,
-                pre_deploy_command: Some("migrate".to_owned()),
-                start_command: Some("serve".to_owned()),
+                pre_deploy_command: Some("migrate".into()),
+                pre_deploy_timeout: None,
+                start_command: Some("serve".into()),
+                replace_entrypoint: None,
                 healthcheck: ServiceHealthcheck::None,
                 restart_policy: ServiceRestartPolicy(RestartPolicy::UnlessStopped),
                 max_retries: 10,
                 update_order: None,
                 stop_signal: None,
                 stop_grace_period: None,
+                update: None,
                 snapshot_before_start: Vec::new(),
+                after: Vec::new(),
                 replicas: Replicas::Count(1),
                 placement: None,
                 cpu_limit: None,
@@ -2840,14 +2885,17 @@ mod tests {
         let template = ServiceTemplate {
             id: ServiceTemplateId::parse("redis").unwrap(),
             version: NonZeroU32::new(3).unwrap(),
+            variant: None,
         };
         let http = ServiceHealthcheck::Http {
             path: "/up".to_owned(),
+            port: None,
             timeout_seconds: 5,
         };
         let hostname = ServiceManagedHostname {
             prefix: "app".to_owned(),
             target_port: Some(8080),
+            login: None,
         };
         vec![
             case(

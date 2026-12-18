@@ -39,12 +39,32 @@ pub(crate) struct Enrollment<'a, Install> {
     pub(crate) plan: &'a EnrollPlan,
     pub(crate) token: &'a CloudEnrollToken,
     pub(crate) cloud_url: &'a str,
-    /// The Organization this computer minted `token` in, when it did. A Cluster this
-    /// founds over a connection the person chose is pinned for it.
-    pub(crate) organization: Option<&'a str>,
+    pub(crate) from: TokenFrom<'a>,
     pub(crate) passkeys: &'a [ployz_core::authority::Passkey],
     pub(crate) install: &'a Install,
     pub(crate) progress: &'a dyn Fn(&ui::Follow, EnrollStage),
+    pub(crate) first_key: Option<LineFirstKey<'a>>,
+}
+
+/// Where `token` came from.
+#[derive(Clone, Copy)]
+pub(crate) enum TokenFrom<'a> {
+    /// In this Organization, by this computer: a Cluster this founds over a connection the
+    /// person chose is pinned for it.
+    Here {
+        organization: &'a str,
+    },
+    /// From an install code, with the Servers page where a person approves this Server.
+    ByCode {
+        servers_page: Option<&'a str>,
+    },
+    Elsewhere,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct LineFirstKey<'a> {
+    pub(crate) data_dir: &'a std::path::Path,
+    pub(crate) line: &'a ployz_core::first_key::LineKey,
 }
 
 const APPROVAL_POLL: std::time::Duration = std::time::Duration::from_secs(10);
@@ -66,14 +86,12 @@ where
     /// Enroll, reporting Joining only after the daemon accepts enrollment, then send Cloud
     /// the best-effort setup report for the outcome.
     pub(crate) async fn run(&self, out: ui::Follow) -> Result<Enrolled, Error> {
+        let report_url = CloudOrigin::new(self.cloud_url).report_url();
+        crate::setup_report::send_started(&report_url, self.token).await;
         let mut report = SetupReport::start();
         let setup = self.steps(out, &mut report).await;
         report
-            .send(
-                &CloudOrigin::new(self.cloud_url).report_url(),
-                self.token,
-                setup.as_ref().err(),
-            )
+            .send(&report_url, self.token, setup.as_ref().err())
             .await;
         setup
     }
@@ -102,6 +120,7 @@ where
                 remote,
                 &plan.shaping().version(),
                 &requested_storage,
+                &plan.docker_consent(),
             )
             .instrument(crate::trace::phase("install"))
             .await?;
@@ -123,6 +142,9 @@ where
         }
         if plan.shaping().reset() {
             client = ensure_uninitialized(plan, client).await?;
+        }
+        if let Some(first_key) = self.first_key {
+            crate::first_key_line::arm(first_key.data_dir, first_key.line)?;
         }
         report.step(Step::Enroll);
         let (identified, outcome) = self
@@ -274,14 +296,18 @@ where
                 } else if !dials_this_host(plan) {
                     return Err(unpinnable_join(&name));
                 } else if plan.waits_for_approval() {
-                    ui::note(format_args!(
-                        "Approve this Server in Ployz Cloud, under Waiting for approval. Its join code is {}.",
-                        ployz_core::authority::join::code(
+                    super::output::ask_approval(
+                        match self.from {
+                            TokenFrom::ByCode { servers_page } => servers_page,
+                            TokenFrom::Here { .. } | TokenFrom::Elsewhere => None,
+                        },
+                        &ployz_core::authority::join::code(
                             machine_token.id,
-                            machine_token.public_key
+                            machine_token.public_key,
                         ),
-                    ));
-                    loop {
+                    );
+                    let wait = super::output::ApprovalWait::start();
+                    let enrolled = loop {
                         tokio::time::sleep(APPROVAL_POLL).await;
                         match cloud::enroll::enroll(&url, token, &asking)
                             .instrument(crate::trace::phase("cloud.enroll"))
@@ -292,7 +318,9 @@ where
                                     == Some(ployz_core::JOIN_APPROVAL_CAPABILITY) => {}
                             result => break result?,
                         }
-                    }
+                    };
+                    wait.approved();
+                    enrolled
                 } else {
                     return Err(Error::from(error).hint(Hint::Next(format!(
                         "ployz device approve --join {}",
@@ -354,8 +382,10 @@ where
         {
             return Err(refuse_another_cluster(join));
         }
-        if !initial_policy.matches(&assigned)
-            || local.is_some_and(|machine| !initial_policy.matches(machine))
+        if ployz_core::InitialMachinePolicy::from(&assigned) != initial_policy
+            || local.is_some_and(|machine| {
+                ployz_core::InitialMachinePolicy::from(machine) != initial_policy
+            })
         {
             return Err(undoable(Error::conflict(
                 "initial policy differs from the currently observed Server; enrollment does not edit an existing Server",
@@ -477,7 +507,7 @@ where
             serde_json::json!({ "server": super::output::server_json(&assigned), "founded": false }),
             catch_up.map_err(|error| {
                 super::catch_up::joined_catch_up_error(error, &assigned, |args| {
-                    plan.reach().rerun(args)
+                    Hint::from(plan.reach().rerun(args))
                 })
             }),
         );
@@ -586,7 +616,7 @@ where
             }
         };
         if let FounderLocalState::Resume { machine } = &state
-            && !initial_policy.matches(machine)
+            && ployz_core::InitialMachinePolicy::from(&**machine) != initial_policy
         {
             return Err(Error::conflict(
                 "initial policy differs from the currently observed Server; enrollment does not edit an existing Server",
@@ -662,7 +692,11 @@ where
             let elsewhere = error.only_elsewhere(&machine.id);
             let error = ingress_incomplete(
                 plan,
-                super::output::ingress_hints(error.into(), |args| plan.reach().rerun(args)),
+                super::output::ingress_hints(
+                    error.into(),
+                    |args| Hint::from(plan.reach().rerun(args)),
+                    |args| plan.reach().rerun(args).line(),
+                ),
             );
             if !elsewhere {
                 return Err(error);
@@ -675,7 +709,6 @@ where
                 None => partial = Some(error),
             }
         }
-        let sealing = sealing(&mut ready).await?;
         let shown = super::recovery::shows_code(
             plan.shows_recovery_code(),
             ui::json(),
@@ -688,11 +721,23 @@ where
                 None
             }
             Some(Recovery::Seed(_)) => {
-                ui::note("This Server needs access to the Sealing Key; ployz recover restores it.");
+                let awaits = format!(
+                    "This Server waits for your Sealing Key. Give it the key from the computer you signed in on: {}",
+                    crate::recovery_copy::RECOVER_LINE
+                );
+                match crate::recovery_copy::recover(&mut ready, &plan.reach().config()).await {
+                    Ok(Some(_)) => ui::note("Recovered your Sealing Key."),
+                    Ok(None) => ui::note(awaits),
+                    Err(error) => {
+                        tracing::debug!(%error, "this Device's recovery copy didn't recover the key");
+                        ui::note(awaits);
+                    }
+                }
                 None
             }
             None => None,
         };
+        let sealing = sealing(&mut ready).await?;
         let backup = match &code {
             Some(code) => Some(wrap_sealing_key(&mut ready, code).await?),
             None => None,
@@ -735,7 +780,7 @@ where
         {
             return Err(Error::unavailable(RECOVERY_CODE_NOT_SAVED));
         }
-        if let Some(organization) = self.organization {
+        if let TokenFrom::Here { organization } = self.from {
             let pins = crate::sealing_pin::Pins::beside(&plan.reach().config());
             if let Err(error) =
                 crate::sealing_pin::pin_founded(&mut ready, &pins, organization).await
@@ -971,8 +1016,6 @@ pub(crate) fn ingress_incomplete(plan: &EnrollPlan, error: Error) -> Error {
     )
 }
 
-/// The first Server's result. Founding it, Cloud deploys the Organization's saved
-/// Environments to it, as Deployments admitted after this returns.
 fn founder_result(
     machine: &Machine,
     founding: bool,
@@ -982,10 +1025,10 @@ fn founder_result(
     for passkey in passkeys {
         ui::stream(format_args!("Your servers trust passkey {passkey}."));
     }
-    let next = founding.then_some("ployz deployment ls");
+    let next = founding.then_some("ployz deploy");
     if founding {
         ui::stream(format_args!(
-            "Initialised Server {}; Cloud now deploys any saved Environments to it.",
+            "Initialised Server {}. To deploy saved Environments to it, run ployz deploy or press Deploy in Ployz Cloud.",
             machine.name
         ));
     } else {
@@ -994,7 +1037,6 @@ fn founder_result(
     let mut result = serde_json::json!({
         "server": super::output::server_json(machine),
         "founded": founding,
-        "deploys_saved_environments": founding,
         "trusted_passkeys": passkeys,
         "next": next,
     });
@@ -1021,7 +1063,7 @@ fn founder_result(
         }
     }
     if let Some(next) = next {
-        ui::hint(&Hint::Inspect(next.to_owned()));
+        ui::hint(&Hint::Next(next.to_owned()));
     }
     Ok(result)
 }
@@ -1258,7 +1300,7 @@ fn retry_local_connect(error: &ConnectError) -> bool {
 async fn wait_client(plan: &EnrollPlan) -> Result<Client, Error> {
     crate::setup_retry::run(
         &mut (),
-        &crate::ui::WaitNotices,
+        &crate::setup_retry::WaitNotices,
         "Waiting for local daemon",
         crate::setup_retry::WAIT,
         retry_local_connect,
@@ -1285,7 +1327,7 @@ async fn ensure_uninitialized(plan: &EnrollPlan, mut client: Client) -> Result<C
         ));
     }
     machine::confirm(
-        (!plan.shaping().yes()).then(|| plan.reach().again().switch("yes")),
+        (!plan.shaping().yes()).then(|| Hint::from(plan.reach().again().switch("yes"))),
         "Reset this Server before joining the Cluster?",
     )?;
     machine::leave(&mut client, &details).await?;
@@ -1314,7 +1356,7 @@ async fn wait_phase(
     let (phase, observer, wait): (_, &dyn crate::setup_retry::Observer, _) = match awaited {
         Awaited::Uninitialized => (
             LocalMachinePhase::Uninitialized,
-            &crate::ui::WaitNotices,
+            &crate::setup_retry::WaitNotices,
             Duration::from_secs(60),
         ),
         // The daemon restarts after it enrolls (#3581), then joins; `Joining` says which.

@@ -80,7 +80,7 @@ export const readClaim = Effect.fn("Identity.readClaim")(function* (secret: stri
     return (mine ? { state: "claimed", organization: { slug: found.slug } } : { state: "taken" }) satisfies Claim;
   }
   if (!found.live || found.expiresAt === null) return { state: "expired" } satisfies Claim;
-  const [servers, { projects }] = yield* Effect.all([countOrganizationMachines(found.id), readStore(found.id, { query: "projects" })]);
+  const [servers, { projects }] = yield* Effect.all([countOrganizationMachines(found.id), readStore(found.id, { query: "projects" })], { concurrency: "unbounded" });
   return {
     state: "pending",
     organization: { name: found.name, slug: found.slug },

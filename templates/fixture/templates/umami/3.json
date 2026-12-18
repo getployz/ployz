@@ -1,0 +1,124 @@
+{
+  "appVersion": "3",
+  "category": "analytics",
+  "description": "Privacy-friendly website analytics without cookies, backed by PostgreSQL.",
+  "groups": [
+    {
+      "children": [],
+      "members": [
+        "umami",
+        "postgres"
+      ],
+      "name": "Umami"
+    }
+  ],
+  "icon": "umami",
+  "id": "umami",
+  "name": "Umami",
+  "services": [
+    {
+      "env": {
+        "APP_SECRET": {
+          "value": "${{ secret(64, \"0-9a-f\") }}"
+        },
+        "DATABASE_TYPE": {
+          "value": "postgresql"
+        },
+        "DATABASE_URL": {
+          "value": "${{ postgres.DATABASE_URL }}"
+        },
+        "PORT": {
+          "value": "3000"
+        }
+      },
+      "healthcheck": {
+        "path": "/api/heartbeat",
+        "timeoutSeconds": 60
+      },
+      "key": "umami",
+      "public": {
+        "port": 3000
+      },
+      "source": {
+        "image": "ghcr.io/umami-software/umami:3",
+        "kind": "image"
+      },
+      "template": {
+        "id": "umami",
+        "version": 3
+      }
+    },
+    {
+      "env": {
+        "DATABASE_URL": {
+          "exported": true,
+          "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+        },
+        "PGDATA": {
+          "exported": true,
+          "value": "/var/lib/postgresql/data/pgdata"
+        },
+        "PGDATABASE": {
+          "exported": true,
+          "value": "${{ POSTGRES_DB }}"
+        },
+        "PGHOST": {
+          "exported": true,
+          "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+        },
+        "PGPASSWORD": {
+          "exported": true,
+          "value": "${{ POSTGRES_PASSWORD }}"
+        },
+        "PGPORT": {
+          "exported": true,
+          "value": "5432"
+        },
+        "PGUSER": {
+          "exported": true,
+          "value": "${{ POSTGRES_USER }}"
+        },
+        "POSTGRES_DB": {
+          "exported": true,
+          "value": "umami"
+        },
+        "POSTGRES_PASSWORD": {
+          "exported": true,
+          "value": "${{ secret(32, \"a-zA-Z\") }}"
+        },
+        "POSTGRES_USER": {
+          "exported": true,
+          "value": "postgres"
+        },
+        "SSL_CERT_DAYS": {
+          "exported": true,
+          "value": "820"
+        }
+      },
+      "healthcheck": {
+        "command": "pg_isready -h 127.0.0.1 -p 5432"
+      },
+      "key": "postgres",
+      "source": {
+        "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+        "kind": "image"
+      },
+      "template": {
+        "id": "postgres",
+        "version": 2
+      }
+    }
+  ],
+  "version": 3,
+  "volumes": [
+    {
+      "key": "postgres-data",
+      "mounts": [
+        {
+          "path": "/var/lib/postgresql/data",
+          "service": "postgres"
+        }
+      ]
+    }
+  ]
+}

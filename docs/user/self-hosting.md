@@ -235,12 +235,18 @@ address, `/mcp` and `/connect` answer `404`, and agents use
 
 ## Keep logs and metrics in Cloud (optional)
 
-By default your servers keep their own logs, and Ployz Cloud keeps no logs and no metrics, so
-charts say **Metrics aren't enabled**. Servers keep no metrics history at all. The
-`observe` profile adds ClickHouse and a Collector, so Cloud can keep a copy of the logs, and
-the only copy of the metrics, that a server sends to it over the address it already uses. Neither is published on a port.
-Servers don't send them yet, so turning the profile on prepares Cloud and collects nothing until
-they do.
+Every server connected to your Cloud sends it what the server sees: each service's log lines,
+with [Sealed values masked](observe/logs.md#secrets-in-logs) as far as Ployz can, CPU, memory,
+network and disk use for the server and each service every 10 seconds, crashes, and, where
+[analytics](observe/analytics.md) is on, the requests to your domains. It sends them over the
+address it already uses. A server keeps a service's logs only as long as Docker keeps its
+container, and no metrics history, so Cloud is where that history lives.
+
+Without the `observe` profile, your Cloud has nowhere to keep them. Charts say
+**Metrics aren't enabled**, and the Logs page says **Log history isn’t set up**: it shows live
+output and searches only the lines it loaded. The profile adds ClickHouse and a Collector, neither
+published on a port. Cloud then keeps 30 days of history. Search past logs with **Search logs** on
+the Logs page or [`ployz logs --history --grep TEXT`](observe/logs.md#read-logs-from-the-cli).
 
 1. Set `CLICKHOUSE_PASSWORD` in `.env` to a generated secret:
 
@@ -258,9 +264,6 @@ they do.
    `ps` and `logs`, so they include the new services. Without the profile, a server that sends
    to your Cloud gets a `503` and keeps what it has.
 
-With the profile on, the Logs page reads older lines and search from ClickHouse. Without it, the
-page says **Log history isn’t set up** and live output still works.
-
 Ployz Cloud keeps each record for 30 days from the time the server stamped on it, and files it
 under the organization that owns the server that sent it. A server can't claim another
 organization's name. Cloud answers a server once its Collector has put the batch on disk, in the
@@ -269,6 +272,16 @@ the Collector sends the batch when ClickHouse is back. The queue holds up to 2 G
 full, Cloud answers `503` and the server keeps the batch and sends it again. Keep that volume
 through upgrades, since it holds what ClickHouse hasn't written yet. Back up the
 `ployz-cloud-self-host_clickhouse-data` volume if you want to keep the history.
+
+ClickHouse keeps its own query, part, error and crash logs for 3 days and writes none of its
+other internal logs. An install that ran the profile before this release still holds the old
+ones. To free that space, drop them once after upgrading:
+
+```sh
+docker compose --profile observe up -d --wait clickhouse
+docker compose --profile observe exec -T clickhouse clickhouse-client -q "SELECT 'DROP TABLE system.' || name || ' SYNC;' FROM system.tables WHERE database = 'system' AND match(name, '_log(_[0-9]+)?\$') AND engine LIKE '%MergeTree' FORMAT TSVRaw" \
+  | docker compose --profile observe exec -T clickhouse clickhouse-client --multiquery --max_table_size_to_drop=0
+```
 
 Ployz masks the values it sealed from what a server sends, but only on a best-effort basis.
 A secret that is encoded, shorter than 6 bytes, split by a very long line, or not one Ployz

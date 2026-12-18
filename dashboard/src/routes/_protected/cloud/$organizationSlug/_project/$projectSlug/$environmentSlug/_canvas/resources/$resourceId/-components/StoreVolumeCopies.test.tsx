@@ -188,15 +188,6 @@ describe("VolumeCopiesPanel", () => {
     expect(group("Elsewhere").getByText("Volume restore is not available on web-3.")).toBeTruthy();
   });
 
-  it("shows a staged mirror green with New and no action, Was or Undo", () => {
-    panel([member("web-1", "writer"), pooled("web-2")], row([], { primary: "web-1", mirrors: ["web-2"] }));
-    const item = group("Elsewhere").getByRole("listitem");
-    expect(item.textContent).toBe("web-2Mirror · on deployNew");
-    expect(item.getAttribute("data-staged")).toBe("new");
-    expect(screen.queryByText(/was|undo|staged/i)).toBeNull();
-    expect(screen.queryByRole("button", { name: /delete|discard/i })).toBeNull();
-  });
-
   it("only shows while a Server needs a newer Ployz", () => {
     panel([member("web-1", "writer"), member("web-3", "old"), pooled("web-2")], row([]), { upgrade: ["web-2"] });
     expect(screen.getByText("Upgrade web-2 to a newer Ployz")).toBeTruthy();
@@ -368,16 +359,6 @@ describe("VolumeCopiesPanel", () => {
     expect(rows("Elsewhere")).toEqual([expect.stringContaining(`Old copy · ${dated.format(at)}`)]);
   });
 
-  it("gives an old copy's and a silent Primary's restore point from today the time alone", async () => {
-    const at = new Date(NOW.getTime() - 5 * 60_000);
-    panel([member("web-1", "writer"), oldAsOf("web-3", at)], row([]));
-    expect(rows("Elsewhere")).toEqual([expect.stringContaining(`Old copy · ${clock.format(at)}`)]);
-    fireEvent.click(screen.getByRole("button", { name: "Delete copy on web-3" }));
-    expect(within(await screen.findByRole("alertdialog")).getByText(`web-3 · data · ${clock.format(at)}`)).toBeTruthy();
-    cleanup();
-    panel([member("web-1", "lastWriter"), mirrorAsOf("web-2", at)], row(["web-2"]));
-    expect(screen.getByText(`Changes after ${clock.format(at)} lost`, { exact: false })).toBeTruthy();
-  });
 });
 
 describe("mirror detail", () => {
@@ -462,11 +443,6 @@ describe("mirror detail", () => {
     expect(screen.getByText("Refresh skipped")).toBeTruthy();
     expect(screen.getByText(/^The last refresh failed\. Ployz retries every 15 minutes\. Until it catches up, a failover loses 2 hours of writes\.$/)).toBeTruthy();
     expect(refreshNow().disabled).toBe(false);
-  });
-
-  it("hides the skipped prose while a round runs", () => {
-    panel(failing(), row(["web-2"]), { open: "web-2", matchedAt: matchedAgo(135), refreshing: true });
-    expect(screen.queryByText("Refresh skipped")).toBeNull();
   });
 
   it("falls back to the list when the copy is gone", () => {

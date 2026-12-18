@@ -428,6 +428,7 @@ impl Model for BatonPast {
         };
         let x = Host {
             record: Some(Record::Held(Held {
+                never_started: false,
                 number: Number::FIRST,
                 branch: None,
                 owner: Run::R0,

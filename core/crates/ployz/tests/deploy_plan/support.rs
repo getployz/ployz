@@ -5,8 +5,8 @@ pub(super) use std::{
 
 pub(super) use ployz::deploy::{
     DeployIntent, DeployOperation, DeployPreview, DeploySnapshot, EliminatingConstraint,
-    EliminatingConstraints, PlanError, PlanOptions, ReplacementOperation, ServiceAttempt,
-    VolumeSnapshot, preview_deploy,
+    EliminatingConstraints, FailoverHold, PlanError, PlanOptions, ReplacementOperation,
+    ServiceAttempt, VolumeSnapshot, preview_deploy,
 };
 
 pub(super) fn plan_deploy<'a>(

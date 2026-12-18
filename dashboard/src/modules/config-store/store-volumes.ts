@@ -1,7 +1,7 @@
-import type { Change, ConfigCommand, DiffView, EnvironmentRef, EnvironmentView, ServiceListing, VolumeListing, VolumeKind } from "@ployz/sdk";
+import type { Change, ConfigCommand, DiffView, EnvironmentRef, EnvironmentView, ServiceListing, SettingRow, VolumeListing, VolumeKind } from "@ployz/sdk";
 import { Option, Schema } from "effect";
-import { settingText } from "./store-services";
-import { mountPath } from "./setting-paths";
+import { settingRowsByService, settingText } from "./store-services";
+import { isMountSetting, mountPath, mountVolumeOf } from "./setting-paths";
 
 /** Mounts `volume` on `service` at `path`, or detaches it (`null`), which keeps the Volume and its data. */
 export function mountChange(service: string, volume: string, path: string | null): Change {
@@ -9,14 +9,83 @@ export function mountChange(service: string, volume: string, path: string | null
   return path === null ? { op: "unset", path: at } : { op: "set", path: at, value: path };
 }
 
+const mountRowsCache = new WeakMap<EnvironmentView, Map<string, Map<string, SettingRow>>>();
+
+function mountRowsByVolume(view: EnvironmentView) {
+  const cached = mountRowsCache.get(view);
+  if (cached) return cached;
+  const byVolume = new Map<string, Map<string, SettingRow>>();
+  for (const [serviceName, rows] of settingRowsByService(view)) {
+    for (const [setting, row] of rows) {
+      if (!isMountSetting(setting)) continue;
+      const volumeName = mountVolumeOf(setting);
+      let byService = byVolume.get(volumeName);
+      if (!byService) {
+        byService = new Map();
+        byVolume.set(volumeName, byService);
+      }
+      if (!byService.has(serviceName)) byService.set(serviceName, row);
+    }
+  }
+  mountRowsCache.set(view, byVolume);
+  return byVolume;
+}
+
+const effectiveVolumesCache = new WeakMap<
+  EnvironmentView,
+  WeakMap<readonly VolumeListing[], WeakMap<readonly ServiceListing[], VolumeListing[]>>
+>();
+
 /** Listings with the writer's pending mount Settings, including new and unset rows. */
 export function effectiveVolumes(volumes: readonly VolumeListing[], services: readonly ServiceListing[], view: EnvironmentView): VolumeListing[] {
-  return volumes.map((volume) => ({ ...volume, mounts: services.flatMap((service) => {
-    if (service.change === "delete" || volume.change === "delete") return [];
-    const row = view.settings.find((setting) => setting.path === mountPath(service.name, volume.name));
-    const path = row ? settingText(row.value ?? row.default) : volume.mounts.find((mount) => mount.service === service.name)?.path;
-    return path ? [{ service: service.name, path }] : [];
-  }) }));
+  let byVolumes = effectiveVolumesCache.get(view);
+  let byServices = byVolumes?.get(volumes);
+  const cached = byServices?.get(services);
+  if (cached) return cached;
+
+  const activeServiceIndex = new Map<string, number>();
+  for (let i = 0; i < services.length; i++) {
+    const service = services[i];
+    if (service && service.change !== "delete" && !activeServiceIndex.has(service.name)) {
+      activeServiceIndex.set(service.name, i);
+    }
+  }
+  const mountsByVolume = mountRowsByVolume(view);
+
+  const result = volumes.map((volume) => {
+    if (volume.change === "delete") return { ...volume, mounts: [] };
+    const byService = new Map<string, string>();
+    for (const mount of volume.mounts) {
+      if (activeServiceIndex.has(mount.service) && !byService.has(mount.service)) {
+        byService.set(mount.service, mount.path);
+      }
+    }
+    const volumeRows = mountsByVolume.get(volume.name);
+    if (volumeRows) {
+      for (const [serviceName, row] of volumeRows) {
+        if (!activeServiceIndex.has(serviceName)) continue;
+        const path = settingText(row.value ?? row.default);
+        if (path) byService.set(serviceName, path);
+        else byService.delete(serviceName);
+      }
+    }
+    const mounts = [...byService].map(([service, path]) => ({ service, path }));
+    if (mounts.length > 1) {
+      mounts.sort((a, b) => (activeServiceIndex.get(a.service) ?? 0) - (activeServiceIndex.get(b.service) ?? 0));
+    }
+    return { ...volume, mounts };
+  });
+
+  if (!byVolumes) {
+    byVolumes = new WeakMap();
+    effectiveVolumesCache.set(view, byVolumes);
+  }
+  if (!byServices) {
+    byServices = new WeakMap();
+    byVolumes.set(volumes, byServices);
+  }
+  byServices.set(services, result);
+  return result;
 }
 
 /** Mounts of `volume` that the next Deploy removes, by Service and deployed path: detached, their data kept. */

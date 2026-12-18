@@ -327,11 +327,17 @@ mod tests {
             let mut rest = schema.as_object().unwrap().clone();
             rest.remove("anyOf");
             // An alternative's own fields replace the shared ones, as additionalProperties does.
-            return options.iter().any(|one| {
-                let mut both = rest.clone();
-                both.extend(one.as_object().unwrap().clone());
-                satisfies(value, &Value::Object(both))
-            });
+            let shared =
+                !rest.contains_key("type") || satisfies(value, &Value::Object(rest.clone()));
+            return shared
+                && options.iter().any(|one| {
+                    let mut both = rest.clone();
+                    both.extend(one.as_object().unwrap().clone());
+                    satisfies(value, &Value::Object(both))
+                });
+        }
+        if schema.as_object().is_some_and(serde_json::Map::is_empty) {
+            return true;
         }
         if let Some(constant) = schema.get("const") {
             return value == constant;
@@ -404,7 +410,7 @@ mod tests {
     fn a_mistyped_path_names_the_fix() {
         let error = explain("web.replica").unwrap_err();
         assert_eq!(error.details["did_you_mean"], "replicas");
-        assert_eq!(error.details["valid_children"][0], "cpuLimit");
+        assert_eq!(error.details["valid_children"][0], "after");
         let error = explain("web.cpu_limit").unwrap_err();
         assert_eq!(error.details["did_you_mean"], "cpuLimit");
         let error = explain("web.zzzzzz").unwrap_err();
@@ -449,6 +455,7 @@ mod tests {
             complete("web.re"),
             [
                 "web.registryCredential",
+                "web.replaceEntrypoint",
                 "web.replicas",
                 "web.restartPolicy",
                 "web.repository"

@@ -26,11 +26,12 @@ private image.
 
 1. In the bottom bar, click **Details** to review each change. Add a
    **Message (optional)** if you like.
-2. Click **Deploy changes**. **Deploy** in the bottom bar skips the review.
+2. Click **Deploy changes**. **Deploy** in the bottom bar deploys without opening Details; when
+   your changes hold something risky, the bar lists just those lines first, with **Confirm**.
 
 ![Details: a message box, each staged change, and Discard all, Save only and Deploy changes](../images/review-changes.png)
 
-Ployz opens the new deployment's page. A deploy covers the whole environment, not only what you
+The bottom bar shows the deploy's progress, and **Logs** opens its page. A deploy covers the whole environment, not only what you
 changed: every GitHub service moves to the newest commit on its Git branch, and if you've added
 or lost a server, replicas spread over the servers you have now (if a service's volume was on a
 lost server, see [When a server goes down](../services/scaling.md#when-a-server-goes-down)).
@@ -156,27 +157,41 @@ Run `ployz deploy` on that device. It works out what each service will run, prin
 for each service, and asks before it signs with your device key:
 
 ```text
-web  Image 1.27-alpine → 1.29-alpine, 1 variable added
-worker  New service
-  Host       adds NET_ADMIN, host port 9000
+! web     acme.com  Ployz login  on → off
+! web     Variables  sealed ~SENTRY_DSN  ~LOG_LEVEL
+! worker  Host access  adds NET_ADMIN  host port 9000
+  web     Image  nginx:1.27-alpine → nginx:1.29-alpine  65645c7
+  worker  Image  ghcr.io/acme/worker:2  9f2c1e0
+          New service
 Add --show-signed to see every detail and the exact text your key signs.
 Deploy web, worker to shop-production? [y/N]
 ```
 
-Each service shows what changes since the version you last approved, or `New service`, and
-anything it asks of the server. `--show-signed` adds its image, variables, storage, placement,
-start command and health check in words, against an approved version only what differs. A sealed value shows by the name it was sealed as
-and the service it comes from, never its value. Since the approval shows a sealed value's name and
-not its contents, Ployz Cloud could replace a sealed value before a deploy you approve. `Host`
-lists anything the service asks of the server: privileged mode, devices and GPUs, added
-capabilities, PID mode, sysctls, host ports, bind mounts, Docker volumes it names itself or gives a
-driver or options beyond a plain or tmpfs volume, the ingress network and its pre-deploy hook.
-Labels Ployz Cloud sets for itself and the default stop timeout don't show.
+Each service lists one line per change since the version you last approved, or each of its
+settings with `New service` when there is none. Lines that can lose data or open up access come
+first, marked `!`: a volume whose data needs your yes, a domain's Ployz login turned off or held to
+fewer paths, open paths added, a domain added or routed elsewhere, a sealed variable changed or
+replaced, and anything new the service asks of its server. Variables and the pre-deploy hook's
+variables show by name, `+` added, `~` changed, `-` removed, never their values. Configs show by
+file name with where each is mounted, volumes with their path and whether they're read-only, ports as `hostname:public → container/protocol`,
+and an image with the start of its digest. When no version you approved checks out against your
+servers' keys, the service lists every setting, as a new one does, and ends with `First signed version`.
+
+`--show-signed` adds its image, variables, storage, placement, start command and health check in
+words. A sealed value shows by the name it was sealed as and the service it comes from, never its
+value. Since the approval shows a sealed value's name and not its contents, Ployz Cloud could
+replace a sealed value before a deploy you approve. `Host` lists anything the service asks of the
+server: privileged mode, devices and GPUs, added capabilities, PID mode, sysctls, host ports, bind
+mounts, Docker volumes it names itself or gives a driver or options beyond a plain or tmpfs volume,
+the ingress network, and the pre-deploy hook when it runs privileged or the service reaches the
+host anyway. A plain hook on a contained service shows only as `Pre-deploy command`. Labels Ployz
+Cloud sets for itself and the default stop timeout don't show.
 
 `--show-signed` also prints the exact text your key signs: every setting the signature covers that
 isn't Ployz's default, by its name in the spec. An image named by digest shows its whole digest,
 and a tag your CLI resolved itself shows the tag and the start of its digest. A setting added to
-Ployz later shows there too. The dashboard shows the same summary under **Show** on each service.
+Ployz later shows there too. The dashboard shows the same lines, its risky ones first and the rest
+under **Show** on each service.
 The question names the namespace the signature is for. A deploy for a
 [copy](../environments/environments.md) names the copy's own namespace, so if it names
 another environment's, answer no.
@@ -296,7 +311,7 @@ Ployz Cloud refuses its deploy before anything is queued and names the update to
 
 ```text
 This ployz signs deploys in an older form this Config Store no longer takes, so nothing was deployed. Update ployz, then deploy again.
-next: curl -fsSL https://ployz.sh | sh -s -- beta
+next: curl -fsSL https://ployz.sh | sh
 ```
 
 A server also keeps which devices approved each container it made, and checks they're still
@@ -362,53 +377,63 @@ with their passkey. Under a coding agent it names only the link, and with `--for
 
 ### Deploy from CI with a key
 
-A CI key ships a new image of a version a person approved, without a device. Make one from your
-approved device with `ployz key add --ci --env ENV`; see
+A CI key ships a new image, variables and start command of a version a person approved, without
+a device. Make one from your approved device with `ployz key add --ci --env ENV`; see
 [Add a CI or agent key](../servers/manage-servers.md#add-a-ci-or-agent-key). It prints
 `PLOYZ_KEY=...` once. Store that value as a secret in your CI, and deploy with `--image`. The key
 also acts in Ployz Cloud, so CI needs no other secret:
 
 ```yaml
 # GitHub Actions
-- run: ployz deploy web --image web=ghcr.io/acme/web:${{ github.sha }}
+- run: ployz deploy web --image web=ghcr.io/acme/web:${{ github.sha }} --var web.APP_VERSION=${{ github.sha }}
   env:
     PLOYZ_KEY: ${{ secrets.PLOYZ_KEY }}
 ```
 
-With `PLOYZ_KEY` set, `ployz deploy --image` signs with the key instead of a device. It signs a
-new version only of each service `--image` names: the last version a person approved of it, with
-only its image changed. It saves the image to the service's settings and prints the lines it
-signs. Anything else changed in a service you name, such as a variable or a volume, stops the
-deploy and names what changed. Every other service the deploy ships keeps the versions it already
-runs under, so when any other change waits to deploy, in any service, volume or config, the
-deploy stops before it signs:
+With `PLOYZ_KEY` set, `ployz deploy` signs with the key instead of a device. It signs a new
+version only of each service that these flags name, changing only what they say:
+
+- `--image SERVICE=IMAGE` runs a new image.
+- `--var SERVICE.NAME=VALUE` sets a variable, as plain text. Repeat it for more.
+- `--start-command SERVICE=COMMAND` sets the start command.
+
+A service that runs its image by a tag needs `--image` in the same deploy, so the key never ships
+an older image of that tag.
+
+Each deploy starts again from the last version a person approved, so name every variable and start
+command the key changed since then, as a CI job that runs the same command each time does. One you
+leave out stops the deploy and names what differs.
+
+Each starts from the last version a person approved of the service, saves what it changes to the
+service's settings and prints the lines it signs. Anything else changed in a service you name,
+such as another variable, a volume, a domain or a port, stops the deploy and names what changed.
+Every other service the deploy ships keeps the versions it already runs under, so when any other
+change waits to deploy, in any service, volume or config, the deploy stops before it signs:
 
 ```text
-error: api has a staged change at api.startCommand. CI and agent keys ship only the images --image names, so deploy it from a Device or discard it first. Nothing signed or deployed.
-next: ployz discard api.startCommand --project shop --env production
-retry: ployz deploy web --image web=ghcr.io/acme/web:4f2c1d9 --approve link
+error: api has a staged change at api.healthcheck. CI and agent keys ship only what --image, --var and --start-command name, so deploy it from a Device or discard it first. Nothing signed or deployed.
+next: ployz discard api.healthcheck --project shop --env production
 ```
 
-Deploy that change from a device, discard it with the command `next:` names, or run the deploy
-again with `--approve link`: it prints a link for a person to approve with their passkey, and
-waits for them. Discarding drops the change for everyone in the environment. `--forget-older`
-always needs a device.
+The deploy exits 1 and asks nobody to approve it, since an approval would ship that change too.
+Deploy the change from a device, or discard it with the command `next:` names. Discarding drops
+the change for everyone in the environment. `--forget-older` always needs a device.
 
-If you set an image with `ployz set web.image=...`, deploy it with `--image web=...` in the same
-command: a deploy that ships a saved image `--image` doesn't name stops before it signs. A service
-built from source, by an automatic deploy rule, or deployed before Ployz signed deploys has no
-approved version to start from. Switch it to an image and deploy it once on a device first.
+If you set an image, variable or start command with `ployz set`, deploy it with the matching flag
+in the same command: a deploy that ships a saved change no flag names stops before it signs. A
+service built from source, by an automatic deploy rule, or deployed before Ployz signed deploys has
+no approved version to start from. Switch it to an image and deploy it once on a device first.
 
 A deploy that stops while it signs or uploads, such as one that says `Nothing signed or
-deployed.`, sets back each image it saved over another image. It warns instead when it can't: for
-a service that had no image, since the new image replaced its source, or when setting it back
-fails. If someone else edits the environment just as the deploy stages its images, the deploy
-stops with nothing staged and asks you to run it again. `ployz diff` then shows what is
-staged. Once the deploy is sent to be queued, the image you named stays in the service's settings
-even if the deploy is refused or fails, and the next deploy ships it.
+deployed.`, sets back each setting it saved over another. It warns instead when it can't: for
+a service that had no image, since the new image replaced its source, for a secret it replaced, or
+when setting it back fails. If someone else edits the environment just as the deploy stages its
+changes, the deploy stops with nothing staged and asks you to run it again. `ployz diff` then shows
+what is staged. Once the deploy is sent to be queued, what you named stays in the service's
+settings even if the deploy is refused or fails, and the next deploy ships it.
 
-A server runs a CI key's version only when it builds on one a person approved, and only
-within the environments, services and volumes the key was given, so a leaked CI key can't start a
+A server runs a CI key's version only when it builds on one a person approved, changes nothing
+of it but the image, variables and start command, and stays within the environments, services and volumes the key was given, so a leaked CI key can't start a
 service no person approved. Every server needs the current version of Ployz for this, and
 `ployz deploy` names any older one so you can upgrade it. Removing the device that approved a
 version stops CI deploys built on it, and stops scaling and moving the services that run it, until
@@ -475,9 +500,9 @@ deploy of a service that ran unsigned asks for a signature, even one that only s
 Deploy each such service once: **Deploy** in the dashboard signs it, and so does `ployz deploy`.
 
 A container from a release that kept no record of who approved it starts again only over its own
-server's SSH, or from a deploy an approved device signed. A start through any other server says
-`This container was made before this server's upgrade ...`. Run it again with
-`--connect ssh://root@<that server>`, or deploy that service again from an approved device.
+server's SSH, or when the deploy that stopped it brings it back. Any other start says
+`This container was made before this server's upgrade ...`. Start it with
+`ployz service start <service> --connect ssh://root@<that server>`.
 
 Upgrading from 0.4.0-beta.2 or earlier, upgrade every server first, then deploy each environment
 once with your passkey or `ployz deploy`. That deploy restarts each service once, including ones
@@ -496,24 +521,39 @@ ployz deploy --connect ssh://root@<server>
 It asks `Use the data marked above?` for each of those volumes, then `Approve …?`. Answer `y` to
 both. It asks `Approve …?` only on an approved device. If your computer isn't one, approve it first
 with `ployz device approve --this-device --connect ssh://root@<server>`, or the servers you didn't
-connect to refuse the deploy. That signed deploy is the version later deploys compare with, so afterwards:
+connect to refuse the deploy. That signed deploy also records where each of those volumes' data
+began, on the server whose containers use it, so afterwards they work like any volume made on 0.4:
 
-- Deploys from CI with a key work through Ployz Cloud.
-- **Deploy** in the dashboard works.
-- `ployz deploy` of a service without a volume, like `ployz deploy web`, works through Ployz
-  Cloud.
+- Deploys from CI with a key, **Deploy** in the dashboard and `ployz deploy` all work through
+  Ployz Cloud.
+- `ployz service move`, `ployz volume mirror` and `ployz volume failover` work on them.
 
-A `ployz deploy` of a service with one of those volumes, or of the whole environment, still stops
-through Ployz Cloud with `data from before Ployz recorded where data began`. Your laptop can't
-check the data through Ployz Cloud alone. Keep adding `--connect ssh://root@<server>` to those
-deploys.
+A Mirror made before that deploy keeps the old data and never becomes ready to take over. Once the
+deploy is done, remove it with `ployz volume mirror rm <volume> --on <server>` and mirror the
+volume again.
+
+The deploy records it only when every server answers and the containers using a volume run on
+one server. Otherwise the volume keeps working as before but can't move or fail over, and a
+`ployz deploy` that mounts it still needs `--connect ssh://root@<server>`. Run the SSH deploy
+again once every server answers.
 
 ### Deploy from the dashboard
 
-**Deploy** at the bottom of an environment asks for your passkey once for the services it
-deploys. A dialog lists each service with what changes, and **Show** opens its
-image with its digest, variables, storage and settings. Ployz Cloud looks up the digest of each
-tag, so check it. **Deploy** signs them all in one prompt, and the deploy starts.
+**Deploy** at the bottom of an environment deploys your changes with one press. When they hold a
+risky change, such as one that loses data, removes a service, opens up access, changes a sealed
+variable, your automatic deploy rule or a picked commit, the bar grows to list just those lines and
+its button reads **Confirm**. **Cancel** keeps your changes staged. **Details** lists every change as
+in `ployz deploy`: risky lines always show, and **Show** opens the rest. A config's **View diff**
+shows its changed lines. **Deploy** in **Details** is the approval itself and skips the bar's list.
+
+When your servers need a signature, the browser's passkey prompt opens at once: one prompt covers
+every service. The bar then shows the deploy queued, then each service as it deploys
+(`Deploying web · 1 of 2`), then **Live**. If the deploy is refused, your changes come back staged
+and the message says why, ending `Nothing deployed.`
+
+For 15 minutes after you use your passkey, **Deploy** in that browser doesn't ask again, even when
+it also signs your automatic deploy rule or a picked commit; see
+[This browser](../account/security.md#this-browser).
 
 When what the deploy saves isn't what your
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) approves, the same prompt
@@ -542,25 +582,28 @@ Deploy stops and says why, and deploys nothing, when:
   **Open Security**, which shows how to approve it. Until then, `ployz deploy` from an approved device works.
 
 If your changes moved after you looked, Deploy asks nothing and says
-`Your changes moved since you looked. Check them, then deploy again.` If the Config Store refuses
-the signed deploy and your passkey must sign again, the sheet shows what you would sign now and
-offers **Sign and deploy again**. If no passkey is needed now, the deploy starts.
-**Cancel** deploys nothing and keeps your changes staged. A deploy that deletes data asks you to
-confirm that too, and your one prompt covers it. Cancel that and the next deploy asks for your
-passkey again.
-
-If Ployz Cloud doesn't answer after you approve, the sheet says
-`Couldn't reach Ployz Cloud. Try again.` **Try again** doesn't ask for your passkey.
+`Your changes moved since you looked. Check them, then deploy again.` A deploy that deletes data
+asks one last time, after you approve it: **Deletes data** lists what goes, and you type the
+environment, like `shop/production`. Your one prompt covers it. Cancel that and the next deploy asks
+for your passkey again.
 
 **Deploy again** after a sync and **Redeploy** on a log card ask the same way.
 
-A [switch to or from a Cloudflare Tunnel](../services/cloudflare-tunnel.md) stops at a service
-that needs your passkey. Deploy that service from the dashboard, then switch again.
+A [switch to or from a Cloudflare Tunnel](../services/cloudflare-tunnel.md) asks for your passkey
+when you click **Switch**, for the services it redeploys under their new addresses.
 
-A server refuses a container from any deploy nothing signed:
+Ployz Cloud refuses a deploy nothing signed before it queues, and names the services:
 
 ```
-Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule. To approve this computer, run ployz device approve --this-device --connect ssh://root@HOST.
+Nothing signed what web would run now, so no server would start it. Nothing was deployed.
+```
+
+**Redeploy** of such a deploy is refused the same way. Deploy from the dashboard, run `ployz deploy`
+on an approved device, or push under an automatic deploy rule instead. A server refuses a container
+nothing signed too:
+
+```
+Nothing signed this deploy, so this server won't run it.
 ```
 
 The deployment page shows why, and what already runs keeps running. A service with a volume stops

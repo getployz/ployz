@@ -101,15 +101,15 @@ fn shown_assignment(typed: &str) -> Option<Shown> {
         None => (typed, None),
     };
     let path = SettingPath::parse(path).ok()?;
-    let named = Shown::of(&path);
+    let named = crate::cli::shown::of(&path);
     let Some(value) = value else {
         return Some(named);
     };
     let value = References::parse(value)
-        .map(|references| Shown::of(&references))
+        .map(|references| crate::cli::shown::of(&references))
         .or_else(|| {
             path.plain_value(&Value::String(value.to_owned()))
-                .map(|plain| Shown::of(&plain))
+                .map(|plain| crate::cli::shown::of(&plain))
         })
         .unwrap_or_else(|| Shown::placeholder("VALUE"));
     Some(Shown::joined(named, "=", value))
@@ -130,7 +130,7 @@ fn shown_patch(typed: &str) -> Option<Shown> {
             Some((setting, plain.as_json().clone()))
         })
         .collect::<Option<serde_json::Map<_, _>>>()?;
-    Some(Shown::of(&crate::cli::shown::PlainPatch(plain)))
+    Some(crate::cli::shown::of(&crate::cli::shown::PlainPatch(plain)))
 }
 
 pub(super) fn unset_command(command: Command) -> Command {
@@ -239,6 +239,7 @@ pub(super) fn get(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
             )),
         }
     })
+    .map_err(Into::into)
 }
 
 /// Each distinct note once, in order: Settings that share a caveat say it once.
@@ -600,8 +601,6 @@ fn set_from_env_file(root: &ArgMatches, file: &str, out: ui::Answer) -> Result<u
         }
         other @ (InputError::Unreadable { .. } | InputError::TooLong { .. }) => other.into(),
     })?;
-    // A key the file repeats takes its last value, in its first place; variables are
-    // uppercase, so case doesn't make a new key.
     let mut variables: Vec<(String, String)> = Vec::new();
     for (key, value) in env_file(&text)? {
         match variables
@@ -634,7 +633,7 @@ fn set_from_env_file(root: &ArgMatches, file: &str, out: ui::Answer) -> Result<u
     let changes = variables
         .into_iter()
         .map(|(key, value)| {
-            let sealed = seal_all || secret.contains(&key.to_ascii_uppercase());
+            let sealed = seal_all || secret.iter().any(|set| set.eq_ignore_ascii_case(&key));
             Ok(Change::Set {
                 path: SettingPath::parse(&format!("{service}.env.{key}"))?,
                 value: if sealed {
@@ -669,6 +668,36 @@ fn lowercase_first(text: &str) -> String {
     chars.next().map_or_else(String::new, |first| {
         first.to_lowercase().chain(chars).collect()
     })
+}
+
+pub(super) fn update_command(command: Command) -> Command {
+    scoped(command.about("Stage a Service's update to its newest image or commit"))
+        .arg(positional("service", true).help("The Service to update"))
+        .arg(expect())
+}
+
+pub(super) fn update(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let named = matches
+        .get_one::<String>("service")
+        .map(String::as_str)
+        .unwrap_or_default();
+    let service = ployz_core::ServiceName::parse(named)?;
+    let view = store(root)?.read(&ployz_store::SourcesQuery {
+        environment: environment(matches)?,
+    })?;
+    let Some(available) = super::deploy::latest::available(&view, &service) else {
+        return Err(Error::detailed(
+            RpcErrorCode::Conflict,
+            format!("{service} has no update to stage."),
+            serde_json::json!({ "service": service }),
+        ));
+    };
+    let change = Change::Set {
+        path: SettingPath::parse(&format!("{service}.update"))?,
+        value: serde_json::json!({ "to": available.to, "from": available.from }),
+    };
+    edit(root, vec![change], out)
 }
 
 pub(super) fn unset(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {

@@ -32,6 +32,92 @@ pub struct ServersAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub new_environment_region: Option<Region>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub adding: Option<Vec<AddingServer>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct AddingServer {
+    /// Its enrollment, for `ployz server add --wait`.
+    pub enrollment: String,
+    /// The name it asked to join with, once it got that far.
+    pub name: Option<String>,
+    pub since: Timestamp,
+    pub step: AddingStep,
+    pub failure: Option<SetupFailure>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AddingStep {
+    Installing,
+    Joining,
+    #[serde(other)]
+    Unrecognized,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct SetupFailure {
+    pub at: Timestamp,
+    pub step: SetupStep,
+    #[serde(default)]
+    pub headline: Option<String>,
+    pub error: String,
+    pub blockers: Vec<SetupBlocker>,
+    pub fix: Option<SetupFix>,
+    #[serde(default)]
+    pub fix_note: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupStep {
+    Install,
+    Enroll,
+    Storage,
+    Join,
+    #[serde(other)]
+    Unrecognized,
+}
+
+impl SetupStep {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Install => "install",
+            Self::Enroll => "enroll",
+            Self::Storage => "storage",
+            Self::Join => "join",
+            Self::Unrecognized => "setup",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupFix {
+    ReplaceDocker,
+    #[serde(other)]
+    Unrecognized,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct SetupBlocker {
+    pub code: String,
+    pub message: String,
+    #[serde(default)]
+    pub summary: Option<String>,
+}
+
+impl SetupFailure {
+    #[must_use]
+    pub const fn fix_flag(&self) -> Option<&'static str> {
+        match self.fix {
+            Some(SetupFix::ReplaceDocker) => Some("--replace-docker"),
+            Some(SetupFix::Unrecognized) | None => None,
+        }
+    }
 }
 
 /// One Server as it last reported.
@@ -56,6 +142,19 @@ pub struct ServerReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub capabilities: Option<BTreeSet<String>>,
+    /// Absent from an older Server or answerer, which claims nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub health: Option<ployz_core::MachineHealth>,
+    /// Absent from an older Server or answerer, which claims nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub memory_total_bytes: Option<u64>,
+    /// Absent from an older Server or answerer, and before its first reading, which
+    /// claims nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub host_posture: Option<ployz_core::HostPosture>,
     pub settings: ServerSettings,
 }
 
@@ -315,6 +414,9 @@ pub struct ActivityEvent {
     pub deployment: Option<u64>,
     /// Who started the Deployment, on its start row, when Cloud knows.
     pub actor: Option<String>,
+    /// Who staged the changes, when someone other than `actor` or an agent did.
+    #[serde(default)]
+    pub staged_by: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -352,6 +454,23 @@ pub struct PlacedMirror {
     pub state: String,
     /// When its newest point was taken; none until it holds a whole copy.
     pub newest_at: Option<Timestamp>,
+}
+
+/// The answer to `CloudQuery::Backups`: one Volume's backups in the Cluster's bucket,
+/// newest first, or none when no bucket is set.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct BackupsAnswer {
+    pub bucket: Option<String>,
+    pub backups: Vec<BackupEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct BackupEntry {
+    pub digest: String,
+    #[ts(type = "'hourly' | 'daily' | 'weekly' | 'monthly'")]
+    pub tier: String,
+    pub taken_at: Timestamp,
+    pub kept_until: Timestamp,
 }
 
 /// The answer to `CloudQuery::Snapshots`.

@@ -56,6 +56,9 @@ volumes in the same deploy. To make room, remove the new volumes, deploy, then a
 A deleted volume's data waits in its server's trash for 7 days and keeps its space until then.
 Ployz never grows a server's storage to hold its trash: when a volume fits only once the trash
 is emptied, the deploy fails and says how much the trash holds, until when, and how to empty it.
+On a server whose volumes live on its main disk, that storage keeps the space its volumes once
+needed. Once its last volume is deleted and its trash is empty, Ployz gives that space back to the
+disk within the hour.
 A server whose own disk has no room left to grow its storage says only that.
 `--size` refuses a limit under 0.1 GB, whether you add a volume or change one.
 
@@ -203,19 +206,76 @@ ployz volume retire data-2 --on web-1
 Retire is signed like a failover. It stops whatever runs on web-1 on the volume, keeps its data
 there read-only and not in use, and the old copy never starts again.
 
-### When a deploy handed it to a server that stopped answering
+Once web-1 has learned a failover went past it, a deploy doesn't start the service there either,
+even after web-1 restarts. It asks the failover's server first. While that server still has the
+service, the deploy fails with `db failed over to another Server, so it doesn't start here.` When
+that server doesn't answer, the deploy fails until it does, and if it's gone for good, see
+[When the failover's server is gone for good](#when-the-failovers-server-is-gone-for-good). If the
+service moved on from there, the next deploy asks the server it moved to. Once the failover is
+retired, web-1 deploys as before; retiring a failover that never started tells web-1 right away when
+it answers.
 
-If a deploy moved the service and the server it moved to stopped answering, start it again where
-it was, on its own data:
+### When the failover never started
+
+If the failover's copy on web-3 never started and web-1 came back, web-1 holds the newest data and
+nothing was lost. While `db` runs on web-1, a deploy doesn't start the failover: it leaves `db` on
+web-1, deploys your other services and says `db still runs on web-1, and its failover to web-3
+never started, so this deploy leaves db on web-1.` Keep it there by retiring the failover:
 
 ```sh
+ployz volume retire data-2 --on web-3
+```
+
+This drops the failover and discards it, so `db` mounts `data` again and the next deploy leaves it
+running on web-1. If the failover was dropped another way and is still staged, deploys keep
+leaving `db` on web-1 until you run the same command, which then only discards it. To run `db` on
+web-3 after that, [move it](move-a-volume.md) there.
+
+If `db` isn't running on web-1, a deploy finishes the failover: it starts `db` on web-3 from the
+mirror's point and keeps the copy on web-1 stopped. To keep web-1's newer data instead, retire the
+failover the same way before you deploy, then deploy to start `db` on web-1 again.
+
+Retiring the copy on web-1 instead is refused, since web-1 holds the newest data. If web-1's copy
+was already retired and web-1 was the last server to run `db` before the failover, retire the
+failover first, then start web-1 again:
+
+```sh
+ployz volume retire data-2 --on web-3
 ployz volume start-anyway data --on web-1
+```
+
+It starts from web-1's own data, so nothing is lost. Deploy next. A deploy names this case too: `db's
+failover to web-3 never started, and its copy on web-1 was retired.`
+
+If the failover starts after you checked, web-3 refuses the retire, since it now holds the newest
+data.
+
+### When a deploy handed it to a server that stopped answering
+
+If a deploy moved the service and the server it moved to stopped answering, the deploy fails. When it
+can't tell where the service is, it says:
+
+```
+db is stopped on web-1: web-2 stopped answering during the move, so Ployz can't tell if db is there. Deploy again once web-2 answers, or start db on web-1 by running ployz volume start-anyway data-2 --on web-1 in this deploy's Project and Environment.
+```
+
+When web-2 stops answering after the service started there, the deploy names the same command in
+the line about the old copy it couldn't bring back, and `ployz status` names it for the stopped
+copy on web-1 instead of `ployz service start`.
+
+If the deploy or `ployz status` printed that, deploy again once web-2 answers, or start it again
+where it was, on its own data:
+
+```sh
+ployz volume start-anyway data-2 --on web-1
 ```
 
 It asks first, names the point it starts from, and says that anything the silent server wrote
 after it may be lost. It refuses while the server it moved to still answers. If no answer comes
-back, run it again: it sends the same signed Start anyway. Deploy next. A mirror the silent
-server holds from before the move shows under **Copies** as an old copy, not as a mirror.
+back, run it again: it sends the same signed Start anyway. Deploy next. While web-2 is away,
+a deploy holds back only the services that mount a volume web-2 may hold, and deploys the rest.
+A mirror the silent server holds from before the move shows under **Copies** as an old copy, not
+as a mirror.
 
 A failover and Start anyway take a service that mounts one managed volume. A service on two or
 more is refused before anything is signed.
@@ -224,12 +284,34 @@ more is refused before anything is signed.
 
 A server that only lost its network and never restarted keeps its old copy running until you
 retire it once it answers. A server that restarts while every server that went past it is away
-starts its old copy as before, after 3 seconds of asking. And a server a deploy in flight was
+starts its old copy as before, after 3 seconds of asking, and a deploy can start it there too
+until that server has heard about the failover from another server. And a server a deploy in flight was
 handing the service to may run a copy too: the failover question names it as a server where the
 service may still be running.
 
 To keep deploying your other services meanwhile, see
 [When a server goes down](scaling.md#when-a-server-goes-down).
+
+#### When the failover's server is gone for good
+
+If the server a failover went to is gone for good, web-1 keeps refusing to deploy the service:
+`db failed over past this Server, and web-3 doesn't answer, so it doesn't start here.` The
+refusal ends with web-3's server ID. Ployz has no command for this yet. To deploy on web-1 again:
+
+1. Make sure web-3 never runs `db` again, and that it didn't hand `db` to another server that
+   still runs it. If web-3 is still in the cluster, forget it with `ployz server forget web-3` so it
+   can't come back.
+2. On web-1, as root, delete the marks that name web-3, using the ID from the refusal:
+
+   ```sh
+   sqlite3 /var/lib/ployz/machine.db "DELETE FROM passed_over WHERE json_extract(mark, '$.holder') = 'WEB3_ID'"
+   ```
+
+3. Deploy. `db` starts on web-1 from web-1's own data.
+
+> [!WARNING]
+> If web-3, or a server it handed `db` to, still runs `db`, web-1 now runs a second copy, and
+> whatever one of them writes is lost. Anything web-3 wrote after the failover is lost either way.
 
 > [!WARNING]
 > A volume lives on one server. Add a [mirror](mirror-a-volume.md) to keep a backup
@@ -238,7 +320,7 @@ To keep deploying your other services meanwhile, see
 > volume's own server and is lost with it.
 >
 > A mirror isn't an offsite backup either. Your servers often share one provider and one account.
-> For a copy that survives losing them, see [Back up a database](databases.md#back-up-a-database).
+> For a copy that survives losing them, [back up your volumes](backups.md) to your own bucket.
 
 ## Snapshots
 
@@ -284,6 +366,9 @@ The new volume is named like `data-2`. The old volume stays, not in use, with al
 and snapshots, until you delete it. A name the volume has no snapshot of is refused; see them with
 `ployz volume snapshots data`. A deploy started before the restore finished is refused. A volume
 more than one container writes can't be rolled back.
+
+In Ployz Cloud, an owner or admin opens the volume's **Snapshots**, chooses **Roll back** on a
+snapshot and confirms. Cancel when it asks for your passkey and nothing changes.
 
 ## Copies
 
@@ -434,30 +519,47 @@ already have created it. Saving or deploying its deletion asks first, the same w
 
 ### Get deleted data back
 
-Each server keeps its own trash. In Ployz Cloud, open the server under **Servers** and find
-**Trash**. Pick entries, then click **Restore**, or **Delete** and type the server's name. Your
-passkey approves only the entries you picked, on that server. A server on an older Ployz shows
-its trash only on the server.
+In Ployz Cloud, open **Settings → Trash** for your organization to recover deleted projects,
+environments, and deleted volumes from one place. Deleted projects and environments list the
+primary volume data waiting on your servers that comes back when you restore the project or
+environment and deploy it. Mirror copies, volumes deleted before their project was trashed, and
+volumes from projects deleted for good appear under **Deleted volumes**. Click **Restore…** to
+restore their data as a new volume in any live environment. The new volume stays unmounted on that
+server until you attach it to a service and deploy.
+
+Each server also keeps its own **Trash** section under **Servers**. It shows what each entry
+belongs to, lets you free disk space with **Delete** after typing the server's name, links to
+**Settings → Trash** when the entry comes back with a trashed project or environment on deploy, and
+opens **Restore…** for every other deleted volume or mirror copy. Through Ployz Cloud (the
+dashboard and `ployz volume trash restore --server …`), restoring a trashed project's volume, a
+deleted project's volume, or a deleted volume in place without a live volume is refused. Your
+passkey approves only the entries you picked, on that server. A server on an older Ployz shows its
+trash only on the server.
 
 From a terminal, run these on the server with `sudo`, or from your computer with
-`--connect ssh://USER@HOST`. A context that reaches several servers is refused: pick one with
+`--connect ssh://USER@HOST`. A context that reaches several servers is refused. Pick one with
 `--connect`.
 
 ```sh
 sudo ployz volume trash ls
 ```
 
-From your computer, you can also reach a server's trash through Ployz Cloud, with no SSH: add
-`--server` and the server's name. `restore` and `empty` sign an approval of exactly the entries
-they name, on that server, with your computer's device key, so run them from a computer you
-approved with `ployz login`. Through Ployz Cloud, `empty` takes only the IDs you name, restoring
-ones included, and lists them before it asks.
+From your computer, you can also reach a server's trash through Ployz Cloud, with no SSH. Add
+`--server` and the server's name. `restore` and `empty` sign an approval of the entries they name
+on that server with your computer's device key, so run them from a computer you approved with
+`ployz login`. Through Ployz Cloud, `empty` takes only the IDs you name, restoring ones included,
+and lists them before it asks.
 
 ```sh
 ployz volume trash ls --server web-1
 ployz volume trash restore ID --server web-1
+ployz volume trash restore ID --server web-1 --into data-restored --project my-app --env production
 ployz volume trash empty ID --server web-1
 ```
+
+Pass `--into` with `--server`, `--project`, and `--env` to restore any trash entry into a live
+environment as a new volume. Ployz creates the volume on that server with the trashed data and
+leaves it unmounted until you attach it to a service and deploy.
 
 Each entry names its volume by project, environment and volume ID, like
 `shop-production_vol-0500e190-…`, and says when the trash deletes it.
@@ -488,12 +590,33 @@ otherwise the volume's Namespace.
 
 A mirror or a mirror's old data comes back as an old copy.
 
+A deploy of a volume whose data is in its server's trash, as after you restore an environment,
+puts that data back instead of starting the volume empty. If the trash holds two deleted copies
+of it, the deploy stops and names both: restore the one to keep, then deploy again. A deploy that
+says the server has no room for the volume beside its trash counts the deleted data twice: restore
+it with `ployz volume trash restore ID` first, then deploy.
+
 `sudo ployz volume trash empty` deletes everything in the server's trash for good, after you
 confirm, except entries being restored. Name entry IDs to delete only those, restoring ones
 included, or add `--keep-restoring` to leave those out. An entry Ployz can't read stays in the trash, and
 `trash ls` and `trash empty` print the command that deletes it and exit with code 3. Without a
 terminal, `trash empty` with no IDs deletes nothing and prints the command naming each entry it
 can read. It exits with code 4, or 3 while an entry it can't read remains.
+
+### When a volume came back empty
+
+If a volume started empty while its earlier data waited in the trash, as a restored environment's
+deploy did before Ployz 0.4.0, put the data back in its place:
+
+```sh
+ployz volume trash restore ID --server web-1 --replace
+```
+
+It stops the services on `web-1` that use the volume, moves the empty copy to the trash, puts the
+data back and starts them again. The run names the trash entry the empty copy went to, where it
+stays for 7 days. If that copy holds more than 1 MB, it may hold writes made since, so the restore
+refuses and changes nothing. Add `--even-with-data` to replace it anyway; its data goes to the
+trash too.
 
 ## Good to know
 

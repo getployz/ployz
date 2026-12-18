@@ -102,6 +102,15 @@ describe("HealthcheckSettings", () => {
     expect((screen.getByLabelText("Healthcheck path") as HTMLInputElement).value).toBe("/up");
   });
 
+  it("keeps the check's own port through a path edit", () => {
+    const set = vi.fn((_: JsonValue | null) => saved);
+    render(<HealthcheckSettings value={{ path: "/up", port: 9000, timeoutSeconds: 30 }} change={undefined} set={set} />);
+    expect((screen.getByLabelText("Healthcheck port") as HTMLInputElement).value).toBe("9000");
+    type("Healthcheck path", "/ready");
+
+    expect(set).toHaveBeenCalledExactlyOnceWith({ path: "/ready", port: 9000, timeoutSeconds: 30 });
+  });
+
   it("discards a check typed but not yet saved when it is removed, and saves nothing", () => {
     const set = vi.fn((_: JsonValue | null) => saved);
     render(<HealthcheckSettings value={null} change={undefined} set={set} />);

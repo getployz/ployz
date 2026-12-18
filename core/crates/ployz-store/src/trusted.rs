@@ -83,6 +83,11 @@ pub struct Trusted {
     #[serde(default)]
     #[ts(optional)]
     pub user: Option<String>,
+    /// The agent `user` wrote through, as Cloud identified it: who the changes this write
+    /// stages are staged by. None for a person writing themselves.
+    #[serde(default)]
+    #[ts(optional)]
+    pub agent: Option<crate::StagingAgent>,
     /// Whether a human must approve a publication that destroys something, and what they
     /// approved.
     #[serde(default)]
@@ -97,6 +102,12 @@ pub struct Trusted {
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     pub from_cli: bool,
+    /// Whether the Servers that run what this Store admits create a Container only under
+    /// a signature, as each does for a runner that isn't root on it: Cloud's. False for
+    /// the hidden local Store, whose CLI runs its Deployments as root on each Server.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub runs_signed: bool,
     /// The Servers a preview may open on, as Cloud read them: each takes Services and
     /// serves previews. A preview whose Server isn't listed closes, and its pull request
     /// opens one on a listed Server. None when Cloud didn't look, which opens no preview
@@ -106,10 +117,15 @@ pub struct Trusted {
     pub preview_homes: Option<Vec<MachineId>>,
     /// The Cluster's Sealing public key, as Cloud read it: what the Store seals a
     /// generated secret to. None when the Cluster has no Server yet, which refuses a
-    /// generated secret.
+    /// generated secret unless `awaits_server`.
     #[serde(default)]
     #[ts(optional)]
     pub sealing: Option<SealingRecipient>,
+    /// Cloud read that the Organization has no Server yet, so no Sealing key: a generated
+    /// secret waits as Pending, made in a person's browser or CLI at Deploy.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub awaits_server: bool,
     /// The keys a Server of the Cluster trusts, as Cloud read them from it: a preview
     /// rule's signature checks against them before the Store keeps it. None when Cloud
     /// didn't read them, which keeps no preview rule.
@@ -259,6 +275,7 @@ impl Trusted {
         crate::client_sealed::Sealer {
             organization: &who.organization,
             recipient: self.sealing.as_ref(),
+            awaits_server: self.awaits_server,
             from_cli: self.from_cli,
         }
     }
@@ -280,6 +297,14 @@ impl Trusted {
         } else {
             Cow::Borrowed(self)
         }
+    }
+
+    pub(crate) fn staged_by(&self, who: &crate::Actor) -> Option<crate::StagedBy> {
+        Some(crate::StagedBy {
+            user: self.user.clone()?,
+            name: who.principal.clone()?,
+            agent: self.agent.clone(),
+        })
     }
 
     /// Whether the caller holds `permission`, as [`Self::admit`] checks it.

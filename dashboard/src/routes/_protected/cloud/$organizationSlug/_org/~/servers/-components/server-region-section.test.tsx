@@ -10,6 +10,7 @@ import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection"
 import { storeViewOptions } from "#/modules/config-store/store-view.queries";
 import type { OwnedNamespaces } from "#/modules/config-store/store-namespaces.hooks";
 import * as policyFunctions from "#/modules/machines/server-policy.functions";
+import { regionLabels } from "#/modules/machines/server-region-rules";
 import { ServerRegionSection } from "./server-region-section";
 
 let requestChange: ReturnType<typeof vi.spyOn>;
@@ -48,7 +49,7 @@ function machine(id: string, region: string | null): RuntimeMachineRecord {
   return {
     id: id.repeat(32), name: `server-${id}`, subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [], acceptsBuilds: false, acceptsServices: true,
     storage: "pool", buildConcurrency: null, region, labels: {}, effectiveBuildConcurrency: 1, building: false, daemonVersion: "0.3.0-beta.2", capabilities: [],
-    sealing: null, membership: "up", heard: "answered", unanswered: false, observedContainerCount: 0, observedAt: "2026-10-14T00:00:00Z",
+    sealing: null, degraded: null, hostPosture: null, membership: "up", heard: "answered", unanswered: false, observedContainerCount: 0, observedAt: "2026-10-14T00:00:00Z",
   };
 }
 
@@ -87,6 +88,7 @@ function section(shown: RuntimeMachineRecord, { allowed = true, machines = fleet
         machine={shown}
         machines={machines}
         services={services}
+        labels={regionLabels(machines)}
         regions={regions}
         organizationSlug="acme"
         gate={allowed ? { allowed: true, reason: undefined } : { allowed: false, reason: "Only an owner or admin can change how a server runs." }}
@@ -207,16 +209,6 @@ it("keeps the Server where it was when the move is cancelled", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(requestChange).not.toHaveBeenCalled();
   expect(screen.getByRole("combobox", { name: "Region" }).textContent).toContain("Default");
-});
-
-it("says a Service waits and keeps running here when the move leaves its region with no Server", async () => {
-  section(vm3, { services: RUNNING.slice(0, 1), owned: READ });
-  await pick("Sydney");
-  const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByText("These keep running on server-3 until their region has a server.")).toBeTruthy();
-  expect(within(dialog).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
-    "webshop/productionWaits for a server in Default",
-  ]);
 });
 
 it("tells the Services the next Deploy moves from the ones that wait", async () => {

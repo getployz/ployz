@@ -1,109 +1,24 @@
-//! A Server's Trash: the data its Pool kept from each Volume copy it deleted, and the three
-//! routes that list, restore and empty it. An Operator lists it; it restores or empties only
-//! with a person's [`TrashApproval`] of those entries on that Server.
+//! A Server's Trash: the data its Pool kept from each Volume copy it deleted, and the routes
+//! that list, restore and empty it. An Operator lists it; it restores or empties only with a
+//! person's [`TrashApproval`] of those entries on that Server, and restores one into a new
+//! Volume only with a person's [`TrashIntoApproval`] of that entry, Volume and birth.
 
-use std::{fmt, str::FromStr};
+use crate::Replace;
+use crate::TrashId;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    DockerVolumeName, ValueError, VolumeOrigin, WriterEpoch,
-    authority::{Signed, TrashApproval},
+    DockerVolumeName, ProvisionedVolumeMaximumBytes, ValueError, VolumeBirth, VolumeOrigin,
+    WriterEpoch,
+    authority::{Signed, TrashApproval, TrashIntoApproval},
 };
 
 /// How many hourly sweeps a Trash entry waits before the sweep destroys it: 7 days of
 /// hours the Server ran.
 pub const TRASH_SWEEP_HOURS: u64 = 168;
-
-/// Lowercase RFC 4648 base32, which ZFS takes in a dataset name.
-const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
-const ID_LEN: usize = 26;
-
-/// One Trash entry's name under `<pool>/ployz-trash`: 16 random bytes in base32. The Server
-/// that made the entry minted it and never reuses one.
-#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
-#[serde(try_from = "String", into = "String")]
-#[ts(type = "string")]
-pub struct TrashId([u8; ID_LEN]);
-
-impl TrashId {
-    /// The ID of `bytes`.
-    #[must_use]
-    pub fn from_bytes(bytes: [u8; 16]) -> Self {
-        // 128 bits fill 26 five-bit characters with two bits to spare, padded with zeros.
-        let bits = u128::from_be_bytes(bytes);
-        let mut id = [0; ID_LEN];
-        for (at, character) in id.iter_mut().enumerate() {
-            let shift = 5 * (ID_LEN - 1 - at);
-            let value = if shift >= 2 {
-                bits >> (shift - 2)
-            } else {
-                bits << (2 - shift)
-            };
-            *character = ALPHABET.get((value & 31) as usize).copied().unwrap_or(b'a');
-        }
-        Self(id)
-    }
-
-    /// # Errors
-    /// Returns a [`ValueError`] for anything but 26 lowercase base32 characters.
-    pub fn parse(value: impl AsRef<str>) -> Result<Self, ValueError> {
-        let value = value.as_ref();
-        let mut id = [0; ID_LEN];
-        if value.len() != ID_LEN || !value.bytes().all(|byte| ALPHABET.contains(&byte)) {
-            return Err(ValueError::new(
-                "trash ID",
-                value,
-                "26 characters from a-z and 2-7",
-            ));
-        }
-        id.copy_from_slice(value.as_bytes());
-        Ok(Self(id))
-    }
-
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.0).expect("a trash ID is ASCII")
-    }
-}
-
-impl fmt::Display for TrashId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-impl fmt::Debug for TrashId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_tuple("TrashId")
-            .field(&self.as_str())
-            .finish()
-    }
-}
-
-impl FromStr for TrashId {
-    type Err = ValueError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Self::parse(value)
-    }
-}
-
-impl TryFrom<String> for TrashId {
-    type Error = ValueError;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        Self::parse(value)
-    }
-}
-
-impl From<TrashId> for String {
-    fn from(id: TrashId) -> Self {
-        id.as_str().to_owned()
-    }
-}
 
 /// Which copy of a Volume an entry was before its delete.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -172,6 +87,11 @@ pub struct TrashEntry {
     pub expires_at: i64,
     #[ts(type = "number")]
     pub used_bytes: u64,
+    /// The Volume bound its data had, which a restore into a new Volume starts from. `None`
+    /// from a Server that doesn't say, or for data that carries no bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub bound_bytes: Option<u64>,
     /// A restore pinned it: it waits to become the Volume's data, and `expires_at` counts
     /// from the restore's last attempt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -195,6 +115,10 @@ pub struct RestoreTrashRequest {
     /// Make the pinned root the Volume's data, at the epoch its pin holds.
     #[serde(default)]
     pub promote: bool,
+    /// Whether the promote puts a copy this Server holds of the same data into the Trash
+    /// first, and which.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace: Option<Replace>,
     /// A person's approval of restoring `id` on this Machine, which an Operator's restore
     /// needs and a Full caller's doesn't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -208,6 +132,9 @@ pub struct TrashRestored {
     pub name: DockerVolumeName,
     pub place: TrashPlace,
     pub state: TrashRestore,
+    /// The entry the copy it replaced went to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<TrashId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -220,6 +147,31 @@ pub enum TrashRestore {
     /// The root is the Volume's data at `epoch`. It says only that the restore committed:
     /// the root may have changed since.
     Restored { epoch: WriterEpoch },
+}
+
+/// Any entry's data made the root of a new Volume `into`, born as `birth`, bounded at
+/// `bound`: a root, a mirror or old copy's slot, or a copy a refresh replaced alike. The
+/// entry leaves the Trash, and the root waits for Docker's Create of `into` by a version that
+/// expects `birth`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RestoreTrashIntoRequest {
+    pub id: TrashId,
+    pub into: DockerVolumeName,
+    pub birth: VolumeBirth,
+    pub bound: ProvisionedVolumeMaximumBytes,
+    /// A person's approval of restoring `id` into `into` as `birth` on this Machine, which
+    /// an Operator's restore needs and a Full caller's doesn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Signed<TrashIntoApproval>>,
+}
+
+/// A restore of entry `id` that made the root of `into`, carrying `origin`. It says only that
+/// the restore committed: the root waits for Docker's Create, and may have changed since.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct TrashRestoredInto {
+    pub id: TrashId,
+    pub into: DockerVolumeName,
+    pub origin: VolumeOrigin,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -253,6 +205,24 @@ pub struct TrashEmptied {
 pub struct TrashFailure {
     pub id: TrashId,
     pub reason: String,
+}
+
+impl<'a> From<&'a RestoreTrashRequest> for crate::authority::TrashAsk<'a> {
+    fn from(request: &'a RestoreTrashRequest) -> Self {
+        Self::Restore {
+            id: request.id,
+            replace: request.replace,
+        }
+    }
+}
+
+impl<'a> From<&'a EmptyTrashRequest> for crate::authority::TrashAsk<'a> {
+    fn from(request: &'a EmptyTrashRequest) -> Self {
+        Self::Empty {
+            ids: &request.ids,
+            bulk: request.bulk,
+        }
+    }
 }
 
 #[cfg(test)]

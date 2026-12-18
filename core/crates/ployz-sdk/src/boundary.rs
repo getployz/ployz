@@ -5,7 +5,7 @@
 //! a method still takes and returns `serde_json::Value`, and decodes through these.
 
 use napi::bindgen_prelude::*;
-use ployz::sdk;
+use ployz_client::sdk;
 use ployz_core::RpcError;
 
 /// The Cluster a connect must reach, as JavaScript names it.
@@ -20,12 +20,12 @@ struct ClusterExpectationInput {
 /// The Cluster a dial expects its entry in, as JavaScript names it; None or null expects none.
 pub(crate) fn parse_expect(
     expect: Option<serde_json::Value>,
-) -> Result<Option<ployz::connect::ClusterExpectation>> {
+) -> Result<Option<ployz_client::connect::ClusterExpectation>> {
     expect
         .filter(|value| !value.is_null())
         .map(|value| {
             from_js::<ClusterExpectationInput>(value)
-                .map(|input| ployz::connect::ClusterExpectation {
+                .map(|input| ployz_client::connect::ClusterExpectation {
                     sealing_public_key: input.sealing_public_key,
                     allow_unverified: input.allow_unverified,
                 })
@@ -43,13 +43,16 @@ pub(crate) fn parse_expect(
 /// Returns InvalidArgument for a malformed descriptor or, outside `eval`, a unix one.
 pub(crate) fn parse_connections(
     connections: serde_json::Value,
-) -> Result<Vec<ployz::context::Connection>> {
-    let connections: Vec<ployz::context::Connection> =
+) -> Result<Vec<ployz_client::context::Connection>> {
+    let connections: Vec<ployz_client::context::Connection> =
         from_js(connections).map_err(|_| invalid_argument("invalid management connections"))?;
     if !cfg!(feature = "eval")
-        && connections
-            .iter()
-            .any(|connection| matches!(connection.transport(), ployz::context::Transport::Unix(_)))
+        && connections.iter().any(|connection| {
+            matches!(
+                connection.transport(),
+                ployz_client::context::Transport::Unix(_)
+            )
+        })
     {
         return Err(invalid_argument("invalid management connections"));
     }

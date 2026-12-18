@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   isEmptyPolicyChange,
   machineUpdateForPolicyChange,
-  policyChangeObserved,
   ServerPolicyChangeSchema,
 } from "#/modules/machines/server-policy";
+import { policyChangeObserved } from "./server-policy.hooks";
 import { Schema } from "effect";
 
 describe("Server Policy", () => {

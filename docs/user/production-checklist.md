@@ -14,9 +14,8 @@ list. Each item links to the page that does it.
 
 - **Back up your data.** Add a [mirror](services/mirror-a-volume.md) to each volume
   you can't lose, so it has a backup on another of your servers that you can
-  [restore](services/restore-a-volume.md). A mirror isn't offsite, so also dump your databases on
-  a schedule and keep the dumps off your servers. See
-  [Back up a database](services/databases.md#back-up-a-database).
+  [restore](services/restore-a-volume.md). A mirror isn't offsite, so also
+  [back up your volumes](services/backups.md) to your own bucket.
   Or keep your hosted database and [point your app at it](services/databases.md#use-a-managed-database-instead).
 - **Add a health check.** Without one, a new replica gets traffic about a second after it starts,
   ready or not. A crash after that second doesn't fail the deploy, and `ployz status` names the
@@ -39,7 +38,8 @@ list. Each item links to the page that does it.
   Ubuntu). If you add a firewall, keep [these ports](servers/add-a-server.md#open-the-firewall)
   open. A reboot stops the services on that server until it's back.
 - **Watch your app.** Ployz Cloud shows each service's [metrics](observe/metrics.md) and
-  [logs](observe/logs.md), and emails each member when a service keeps crashing. With
+  [logs](observe/logs.md), and emails each member when a service keeps crashing, a server goes
+  offline, or a server's disk or a volume passes 90% full. With
   [Production](account/organizations.md#billing) it also checks every service with a public
   address, shows its [uptime](observe/uptime.md), and emails each member when it goes down or
   comes back up. Each person turns these on or off for themselves in

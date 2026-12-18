@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import { check, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import type { PostedVersion } from "@ployz/sdk";
+import { check, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { createdAt, sqlStringLiterals, updatedAt } from "#/db/tables";
 import { user } from "#/modules/identity/tables";
 import { organization } from "#/modules/organization/tables";
@@ -13,6 +14,8 @@ import {
   type DoorsState,
   type DoorsWant,
 } from "#/modules/ingress/doors.states";
+
+export type SwitchSigned = Readonly<Record<string, readonly PostedVersion[]>>;
 
 const timestamptz = (name: string) => timestamp(name, { mode: "date", withTimezone: true });
 
@@ -54,6 +57,7 @@ export const ingressDoorsAttempt = pgTable("ingress_doors_attempt", {
   stage: text("stage").$type<DoorsStage>(),
   inngestRunId: text("inngest_run_id"),
   failure: text("failure"),
+  signed: jsonb("signed").$type<SwitchSigned>().default({}).notNull(),
   requestedAt: timestamptz("requested_at").defaultNow().notNull(),
   startedAt: timestamptz("started_at"),
   endedAt: timestamptz("ended_at"),

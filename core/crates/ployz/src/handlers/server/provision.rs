@@ -56,6 +56,7 @@ pub(super) async fn provision(
         &crate::enrollment::plan::remote_target(root),
         &version,
         storage,
+        &crate::enrollment::plan::docker_consent(root),
     )
     .await
 }

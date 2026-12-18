@@ -33,7 +33,9 @@ function MountsSection({ noun, header, ownerActive, rows, detached, choices, def
   const pending = useRef(new Set<string>());
   const trigger = useRef<HTMLButtonElement | null>(null);
   const anchor = useRef<HTMLSpanElement | null>(null);
-  const available = choices.filter((choice) => !rows.some((row) => row.counterpart === choice.id));
+  const mountedIds = new Set(rows.map((row) => row.counterpart));
+  const available = choices.filter((choice) => !mountedIds.has(choice.id));
+  const availableIds = new Set(available.map((choice) => choice.id));
 
   function closeEditor() {
     // The Add button unmounts while its form is open, so focus falls back to the one the foot renders again.
@@ -90,7 +92,7 @@ function MountsSection({ noun, header, ownerActive, rows, detached, choices, def
       {editor ? (
         <SettingsWorkspace label={<span ref={anchor}>{editor.editing ? "Edit directory" : "Mount on a service"}</span>}>
           <MountEditor key={`${editor.editing}:${editor.counterpart}`}
-            choices={choices.filter((choice) => choice.id === editor.counterpart || available.some((one) => one.id === choice.id))} initial={editor}
+            choices={choices.filter((choice) => choice.id === editor.counterpart || availableIds.has(choice.id))} initial={editor}
             onClose={closeEditor} submit={(id, directory) => submit(id, directory, editor.editing)} />
         </SettingsWorkspace>
       ) : ownerActive && available.length ? (
@@ -117,12 +119,15 @@ export function StoreVolumeMounts({ resourceId, organizationSlug, environment, s
   const replicasOf = (service: string) => desiredReplicas(replicas(service)) ?? 1;
   const fixedVolume = volumes.find((volume) => volume.id === resourceId);
   const ownerActive = fixedVolume !== undefined && fixedVolume.change !== "delete";
+  const serviceByName = new Map(services.map((one) => [one.name, one]));
   const rows = fixedVolume?.mounts.flatMap((mount) => {
-    const service = services.find((one) => one.name === mount.service);
-    return service ? [{
+    const service = serviceByName.get(mount.service);
+    if (!service) return [];
+    const count = replicasOf(service.name);
+    return [{
       service, directory: mount.path, counterpart: service.id,
-      hint: <>{path(mount.path)}{replicasOf(service.name) > 1 ? ` · ${replicasOf(service.name)} replicas` : null}</>,
-    }] : [];
+      hint: <>{path(mount.path)}{count > 1 ? ` · ${count} replicas` : null}</>,
+    }];
   }) ?? [];
   const detached = (fixedVolume ? detachedMounts(diff, fixedVolume.name) : []).map((mount) => ({
     key: mount.service, service: mount.service,
@@ -182,8 +187,9 @@ export function StoreConfigMounts({ resourceId, organizationSlug, environment, s
   const fixedConfig = configs.find((config) => config.id === resourceId);
   const ownerActive = fixedConfig !== undefined && fixedConfig.change !== "delete";
   const defaultDirectory = `/etc/${fixedConfig?.name ?? "app"}`;
+  const serviceByName = new Map(services.map((one) => [one.name, one]));
   const rows = fixedConfig?.mounts.flatMap((mount) => {
-    const service = services.find((one) => one.name === mount.service);
+    const service = serviceByName.get(mount.service);
     return service ? [{ service, directory: mount.dir, counterpart: service.id, hint: <>{path(mount.dir)} · Read-only</> }] : [];
   }) ?? [];
   const detached = (fixedConfig ? detachedConfigMounts(diff, fixedConfig.id) : []).map((mount) => ({

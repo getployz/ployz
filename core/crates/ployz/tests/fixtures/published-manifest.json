@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "48c8051e015a",
+  "revision": "92ad91ef40df",
   "permissions": [
     "org:read",
     "org:settings",
@@ -817,7 +817,7 @@
         "member",
         "rm"
       ],
-      "about": "Remove a member from the Organization, or revoke a pending invite. Removing a member permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers. A revoked invite's link stops working at once; inviting again makes a new link.",
+      "about": "Remove a member from the Organization, or revoke a pending invite. Removing a member permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers through Ployz Cloud. Their passkeys and devices stay trusted on its Servers until you remove them with ployz device rm --left. A revoked invite's link stops working at once; inviting again makes a new link.",
       "title": "Remove a member or invite",
       "examples": [
         "ployz org member rm bob@example.com",
@@ -1376,6 +1376,30 @@
               "none"
             ],
             "description": "Crashed Services: email or none. Leave it out to keep it as it is"
+          },
+          "offline": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ],
+            "description": "Offline Servers: email or none. Leave it out to keep it as it is"
+          },
+          "volumes": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ],
+            "description": "Volumes past 90% full: email or none. Leave it out to keep it as it is"
+          },
+          "disks": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ],
+            "description": "Server disks past 90% full: email or none. Leave it out to keep it as it is"
           }
         },
         "additionalProperties": false,
@@ -1411,13 +1435,37 @@
               "email",
               "none"
             ]
+          },
+          "offline": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ]
+          },
+          "volumes": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ]
+          },
+          "disks": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ]
           }
         },
         "required": [
           "uptime",
           "deploys",
           "upgrades",
-          "crashes"
+          "crashes",
+          "offline",
+          "volumes",
+          "disks"
         ],
         "additionalProperties": false
       },
@@ -2276,56 +2324,6 @@
               "null"
             ]
           },
-          "deploy": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "project": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "environment": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "services": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "version": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "at": {
-                    "type": "object",
-                    "additionalProperties": {
-                      "type": "string"
-                    }
-                  }
-                },
-                "required": [
-                  "project",
-                  "environment",
-                  "services",
-                  "version",
-                  "at"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "statement": {
             "type": "string"
           },
@@ -2361,7 +2359,6 @@
           "asked_at",
           "steps",
           "reason",
-          "deploy",
           "statement",
           "removes"
         ],

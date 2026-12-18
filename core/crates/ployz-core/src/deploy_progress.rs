@@ -556,6 +556,13 @@ impl Failure {
                     vec![error.message.clone()],
                 )
             }
+            ExecutionError::Machine { error, .. }
+                if error
+                    .gate()
+                    .is_some_and(|gate| gate.capability == crate::SIGNED_VERSION_CAPABILITY) =>
+            {
+                (error.message.clone(), Vec::new())
+            }
             ExecutionError::Machine { error, .. } if let Some(refusal) = error.refusal() => {
                 let name = operations
                     .iter()
@@ -713,6 +720,14 @@ impl Failure {
                     format!(
                         "The connection to {server} dropped during {action}, so it may have happened anyway"
                     ),
+                    cause,
+                )
+            }
+            ExecutionError::Machine { error, .. } if lacks_shell(error) => {
+                let mut cause = vec![error.message.clone()];
+                cause.extend(crate::error_chain::causes(error));
+                (
+                    "This image has no shell. Run the command directly".to_owned(),
                     cause,
                 )
             }
@@ -875,9 +890,17 @@ impl Failure {
         Self {
             reason,
             cause,
-            same_again: false,
+            same_again: same_again(error),
         }
     }
+}
+
+fn same_again(error: &ExecutionError) -> bool {
+    if let ExecutionError::TakenBack { cause, .. } = error {
+        return same_again(cause);
+    }
+    matches!(error, ExecutionError::Machine { error, .. }
+        if error.gate().and_then(|gate| gate.reason) == Some(crate::GateReason::VolumeNotGranted))
 }
 
 type Key = (ServiceName, MachineId);
@@ -1159,3 +1182,11 @@ fn state(
 #[cfg(test)]
 #[path = "deploy_progress_tests.rs"]
 mod tests;
+
+fn lacks_shell(error: &crate::RpcError) -> bool {
+    std::iter::once(error.message.clone())
+        .chain(crate::error_chain::causes(error))
+        .any(|text| {
+            text.contains("exec: \"/bin/sh\"") && text.contains("no such file or directory")
+        })
+}

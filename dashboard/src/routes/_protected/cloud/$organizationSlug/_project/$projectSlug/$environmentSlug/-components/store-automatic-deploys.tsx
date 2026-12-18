@@ -1,18 +1,23 @@
 import { useState } from "react";
-import type { AutoDeployRule, RuleView, Signed } from "@ployz/sdk";
-import { TriangleAlertIcon } from "lucide-react";
+import type { AutoDeployRule, EnvironmentRef, RuleView, Signed } from "@ployz/sdk";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { SettingsEmpty } from "#/components/settings/settings-list";
 import { Button } from "#/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
 import { Spinner } from "#/components/ui/spinner";
 import { ruleQuery, useStoreView } from "#/modules/config-store/store-view.queries";
-import { useStoreWriter } from "#/modules/config-store/store-write";
+import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
+import { StoreRefused } from "#/lib/refusal";
+import { prepareSaveTapServerFn } from "#/modules/deploy-approval/deploy-tap.functions";
+import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
 import { keptRules, sourceName } from "#/modules/deploy-approval/source-step";
+import type { Approval } from "#/modules/passkeys/browser-session";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
-import type { Problem } from "#/modules/passkeys/passkey-trouble";
-import { answerRule, draftEnd, RuleRefused } from "./auto-deploy-rule";
+import { type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
+import { writeFailure } from "#/modules/previews/preview-writes";
+import { approveRuleEnd, RuleRefused } from "./auto-deploy-rule";
 
 type Place = { organizationSlug: string; projectSlug: string; environmentSlug: string };
 
@@ -42,10 +47,8 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
         return (
           <SettingsRow
             key={rule.rule}
-            label={held.length > 0
-              ? <span className="flex items-center gap-2"><TriangleAlertIcon className="size-4 shrink-0 text-warning" /><span>{deploys(rule)} on hold</span></span>
-              : <span className={rule.ended ? "text-muted-foreground" : undefined}>{deploys(rule)}{rule.ended ? " · Revoked" : null}</span>}
-            hint={held.length > 0 ? `${listed(held)} changed. Your next deploy resumes it.`
+            label={<span className={rule.ended ? "text-muted-foreground" : undefined}>{deploys(rule)}{rule.ended ? " · Revoked" : null}</span>}
+            hint={held.length > 0 ? `New ${"branch" in source ? "pushes" : "images"} wait for your next deploy.`
               : rule.ended ? "Your next deploy starts it again."
               : `Deploys ${listed(rule.services.map((service) => service.name))}.`}
             commit="none"
@@ -59,41 +62,64 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
           : <SettingsEmpty title="No automatic deploys">Turn on Auto-deploy for a service. It starts with your next deploy.</SettingsEmpty>
       ) : null}
       {ending !== null ? (
-        <RevokeDialog organizationSlug={organizationSlug} view={view} rule={ending} onClose={() => setEnding(null)}
-          commit={async (signed) => { await writer.commit({ command: "approve_rule", environment, rule: signed }); }} />
+        <RevokeDialog organizationSlug={organizationSlug} environment={environment} view={view} rule={ending} onClose={() => setEnding(null)}
+          commit={async (signed) => {
+            const write = writer.commit({ command: "approve_rule", environment, rule: signed });
+            showRefusalInline(write);
+            await write;
+          }} />
       ) : null}
     </SettingsSection>
   );
 }
 
-function RevokeDialog({ organizationSlug, view, rule, onClose, commit }: {
+async function ruleGate(organizationSlug: string, environment: EnvironmentRef) {
+  const read = await prepareSaveTapServerFn({ data: { organizationSlug, environment, gate: true } }).catch(() => null);
+  const tap = read?.kind === "view" ? read.tap : null;
+  if (tap?.kind === "refused" && tap.passkey === "untrusted") throw new PasskeyDeclined(tap);
+  return tap?.kind === "ready" ? tap : null;
+}
+
+function RevokeDialog({ organizationSlug, environment, view, rule, onClose, commit }: {
   organizationSlug: string;
+  environment: EnvironmentRef;
   view: RuleView;
   rule: AutoDeployRule;
   onClose: () => void;
   commit: (rule: Signed) => Promise<void>;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"passkey" | "revoking" | null>(null);
   const [failed, setFailed] = useState<Problem | null>(null);
+  const [unanswered, setUnanswered] = useState(false);
+  const [revocations] = useState(() => keptAnswer<Approval<Signed>>());
+  const owner = useSessionOwner(organizationSlug);
 
   const end = async () => {
-    if (busy) return;
-    setBusy(true);
+    if (busy !== null) return;
+    setBusy("passkey");
     setFailed(null);
     try {
-      await commit(await answerRule(await draftEnd(view, rule)));
+      const signed = await revocations.of(rule.rule, async () => approveRuleEnd(owner, await ruleGate(organizationSlug, environment), view, rule));
+      setBusy("revoking");
+      await signed.send(commit);
       onClose();
     } catch (error) {
-      // The Store's refusal toasts by itself; a passkey's or the draft's shows here.
-      if (error instanceof PasskeyDeclined) setFailed(error.problem);
-      else if (error instanceof RuleRefused) setFailed({ message: error.message });
+      setUnanswered(false);
+      if (error instanceof PasskeyDeclined) return setFailed(error.problem);
+      if (error instanceof RuleRefused) return setFailed({ message: error.message });
+      if (error instanceof StoreRefused) {
+        revocations.drop();
+        return setFailed({ ...refusalProblem(error), message: writeFailure(error) });
+      }
+      setUnanswered(true);
+      setFailed({ message: writeFailure(error) });
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
   return (
-    <Dialog open onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
+    <Dialog open onOpenChange={(next) => { if (!next && busy === null) onClose(); }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Revoke automatic deploys?</DialogTitle>
@@ -103,10 +129,10 @@ function RevokeDialog({ organizationSlug, view, rule, onClose, commit }: {
         </DialogHeader>
         {failed !== null ? <ProblemAlert problem={failed} organizationSlug={organizationSlug} from="rule" /> : null}
         <DialogFooter>
-          <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
-          <Button disabled={busy} onClick={() => void end()}>
-            {busy ? <Spinner data-icon="inline-start" /> : null}
-            Revoke
+          <DialogClose render={<Button variant="outline" disabled={busy !== null} />}>Cancel</DialogClose>
+          <Button disabled={busy !== null} onClick={() => void end()}>
+            {busy === null ? null : <Spinner data-icon="inline-start" />}
+            {busy === "revoking" ? "Revoking…" : unanswered ? "Try again" : "Revoke"}
           </Button>
         </DialogFooter>
       </DialogContent>

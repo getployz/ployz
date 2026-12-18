@@ -1,15 +1,15 @@
 import { Effect } from "effect";
 import {
-  beginStoreDeploymentRun, deployToFirstServer, failStoreDeploymentUnrun, forgetStoreDeploymentRun, publishedEnvironments, recordStoreDeploymentRun, runStoreDeployment, type StoreServices,
+  beginStoreDeploymentRun, failStoreDeploymentUnrun, forgetStoreDeploymentRun, recordStoreDeploymentRun, runStoreDeployment, type StoreServices,
   staleStoreDeploymentRuns, storeDeploymentRunner, storeDeploymentRunOf, unclaimedStoreDeployments,
 } from "#/modules/config-store/store-deployment.server";
-import { mailGithubDeployTrouble } from "#/modules/config-store/deploy-failed-mail.server";
+import { notifyGithubDeployTrouble, resolveCleanDeployNotifications } from "#/modules/config-store/deploy-failed-mail.server";
 import { deploymentTrouble } from "#/modules/config-store/store-deployments";
 import { inngestRunStatus, type PloyzInngest } from "#/modules/inngest/client";
 import { decodeInngestEnvelope } from "#/modules/inngest/envelope";
 import { githubBuildRunCompleted } from "#/modules/github/github.events";
 import { inngestFunctionCancelledEnvelopeSchema, inngestFunctionCancelledEventType, inngestFunctionFinishedEventType } from "#/modules/inngest/events";
-import { type ConfigDeploymentAdmittedEventData, configDeploymentAdmitted, configDeploymentStopRequested, configFirstServerJoined, createConfigDeploymentStartedEvent } from "#/modules/config-store/config-store.events";
+import { type ConfigDeploymentAdmittedEventData, configDeploymentAdmitted, configDeploymentStopRequested, createConfigDeploymentStartedEvent } from "#/modules/config-store/config-store.events";
 import { stopRun } from "#/modules/config-store/store-deployment-stop.inngest";
 import { clusterDomainSyncRequested } from "#/modules/cluster-domain/cluster-domain.events";
 import {
@@ -53,7 +53,7 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
         const { organizationId, deploymentId } = event.data.event.data;
         await runEffect(finishDeployVolumes(event.data.run_id, "failed"));
         const stopped = await stopRun(step, runEffect, { organizationId, deploymentId, runId: event.data.run_id, round: 0 });
-        await runEffect(mailGithubDeployTrouble(event.data.event.data));
+        await runEffect(notifyGithubDeployTrouble(event.data.event.data));
         return stopped;
       },
     },
@@ -73,7 +73,7 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
       if (!servers.checked || servers.lacking.length > 0) {
         const failure = servers.checked ? upgradeFirst(servers.lacking) : SERVERS_UNCHECKED;
         const failed = await step.run("servers-failed", () => runEffect(failStoreDeploymentUnrun(event.data.organizationId, event.data.environmentId, event.data.deploymentId, runId, failure)));
-        await step.run("mail-failure", () => runEffect(mailGithubDeployTrouble(event.data)));
+        await step.run("mail-failure", () => runEffect(notifyGithubDeployTrouble(event.data)));
         return failed;
       }
       const github = await step.run("plan-builds", () => runEffect(planStoreGithubBuilds(event.data, runner)));
@@ -92,7 +92,7 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
       const storage = await walkPlacement(event.data, step, runEffect);
       if (storage.kind === "failed") {
         const failed = await step.run("storage-failed", () => runEffect(failStoreDeploymentUnrun(event.data.organizationId, event.data.environmentId, event.data.deploymentId, runId, storage.message, storage.restore)));
-        await step.run("mail-failure", () => runEffect(mailGithubDeployTrouble(event.data)));
+        await step.run("mail-failure", () => runEffect(notifyGithubDeployTrouble(event.data)));
         return failed;
       }
       if (storage.kind === "done") {
@@ -126,7 +126,9 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
         })));
       }
       if ("ran" in ran && deploymentTrouble(ran.ran) !== null) {
-        await step.run("mail-failure", () => runEffect(mailGithubDeployTrouble(event.data)));
+        await step.run("mail-failure", () => runEffect(notifyGithubDeployTrouble(event.data)));
+      } else if (applied) {
+        await step.run("resolve-deploy-notifications", () => runEffect(resolveCleanDeployNotifications(organizationId, environmentId, deploymentId)));
       }
       return ran;
     },
@@ -269,26 +271,3 @@ async function walkPlacement(data: ConfigDeploymentAdmittedEventData, step: Step
   }
   return { kind: "failed", message: "Its Volumes were still copying after a day. Deploy again once they finish." };
 }
-
-/**
- * The Organization's first Server joined: each Environment with published state deploys to it. Each admission's id is
- * minted in its own step, so a retry after an unrecorded commit replays that admission rather than admitting again.
- */
-export const createDeployToFirstServer = (inngest: PloyzInngest, runEffect: EffectRunner<StoreServices> = runInngestEffect) =>
-  inngest.createFunction(
-    {
-      id: "deploy-to-first-server", retries: 3, triggers: [{ event: configFirstServerJoined.eventType }],
-      concurrency: [{ key: "event.data.organizationId", limit: 1 }],
-    },
-    async ({ event, step }) => {
-      const { organizationId } = event.data;
-      const environments = await step.run("published", () => runEffect(publishedEnvironments(organizationId)));
-      const deployed = [];
-      for (const environment of environments) {
-        const name = `${environment.project}/${environment.environment}`;
-        const id = await step.run(`admission-${name}`, () => crypto.randomUUID());
-        deployed.push({ environment: name, ...await step.run(`deploy-${name}`, () => runEffect(deployToFirstServer(organizationId, environment, id))) });
-      }
-      return deployed;
-    },
-  );

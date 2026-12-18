@@ -8,11 +8,11 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::evidence::Evidence;
+use crate::rpc_error::Evidence;
 use crate::{
-    EnrollRequest, PasskeyCopy, RecoveryCode, RecoverySeed, SealedSealingKey, SealingKeyBackup,
+    EnrollRequest, RecoveryCode, RecoveryCopy, RecoverySeed, SealedSealingKey, SealingKeyBackup,
     SealingPublicKey,
-    authority::{PasskeyRecover, RecoveryDeclaration, Signed},
+    authority::{Recover, RecoveryDeclaration, Signed},
 };
 
 /// Found a Cluster whose Sealing Key is recovered from a backup instead of generated.
@@ -42,9 +42,15 @@ pub struct SealingKeyWrapped {
 pub struct RecoverSealingKeyRequest {
     #[ts(type = "string")]
     pub code: RecoveryCode,
-    /// Absent on a founder that holds the backup it was founded with.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backup: Option<SealingKeyBackup>,
+    pub from: CopyFrom,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CopyFrom {
+    Sent { backup: SealingKeyBackup },
+    Seed,
+    Bucket { bucket: super::BucketAccess },
 }
 
 /// The Sealing Key this Machine now holds, answered by Recover.
@@ -54,18 +60,18 @@ pub struct SealingKeyRecovered {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct WrapSealingKeyForPasskeyRequest {
+pub struct WrapRecoveryCopyRequest {
     pub declaration: Signed<RecoveryDeclaration>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct WrapSealingKeyForPasskeyResponse {
-    pub copy: PasskeyCopy,
+pub struct WrapRecoveryCopyResponse {
+    pub copy: RecoveryCopy,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct RecoverSealingKeyWithPasskeyRequest {
-    pub statement: Signed<PasskeyRecover>,
+pub struct RecoverWithCopyRequest {
+    pub statement: Signed<Recover>,
     pub sealed: SealedSealingKey,
 }
 
@@ -90,7 +96,7 @@ pub enum RecoveryRefusal {
     WrongCode,
     /// The Machine already holds a different Sealing Key.
     HeldAnother,
-    /// The passkey declared a newer recovery key for this Sealing Key.
+    /// Its holder declared a newer recovery key for this Sealing Key.
     Superseded,
     /// The Sealing Key handed to the Machine does not open as the key it awaits.
     Unopenable,

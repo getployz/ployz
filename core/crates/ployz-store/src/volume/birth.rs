@@ -6,13 +6,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::authority::{Births, CopyStep, PlannedVolume, PlannedVolumes};
-use ployz_core::config::SavedEnvironmentIntent;
-use ployz_core::{DockerVolumeName, Namespace, RpcError, VolumeBirth};
+use ployz_core::config::{RestoredFrom, SavedEnvironmentIntent};
+use ployz_core::{DockerVolumeName, MachineId, Namespace, RpcError, VolumeBirth, VolumeOrigin};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
+use ts_rs::TS;
 
-use crate::error;
-use crate::id::EnvironmentId;
+use crate::id::{EnvironmentId, VolumeId};
 use crate::storage::Tx;
+use crate::{Actor, error, scope};
 
 /// Each recorded birth of `environment`'s Volumes, by Volume ID.
 pub(crate) fn born(
@@ -37,6 +39,7 @@ pub(crate) fn planned(
     intent: &SavedEnvironmentIntent,
 ) -> Result<PlannedVolumes, RpcError> {
     let held = Held::read(tx, environment, intent)?;
+    let forgotten = forgotten_at(tx, environment)?;
     intent
         .volumes
         .iter()
@@ -49,11 +52,54 @@ pub(crate) fn planned(
                     moved: volume
                         .restored_from
                         .as_ref()
-                        .is_some_and(|from| from.moved.is_some()),
+                        .is_some_and(|from| moves(from, forgotten)),
                 },
             ))
         })
         .collect()
+}
+
+pub(crate) fn drop_ended_moves(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+    intent: &mut SavedEnvironmentIntent,
+) -> Result<BTreeMap<String, MachineId>, RpcError> {
+    let forgotten = forgotten_at(tx, environment)?;
+    let removed = crate::deployment::removed_volumes(tx, environment)?;
+    let mut landed = BTreeMap::new();
+    for volume in &mut intent.volumes {
+        let Some(from) = &volume.restored_from else {
+            continue;
+        };
+        let Some(moved) = from.moved else {
+            continue;
+        };
+        if removed
+            .get(&volume.resource_id)
+            .is_some_and(|on| on.len() == 1 && on.contains(&moved.to))
+        {
+            landed.insert(volume.resource_id.clone(), moved.to);
+        } else if moves(from, forgotten) {
+            continue;
+        }
+        volume.restored_from = None;
+    }
+    Ok(landed)
+}
+
+fn moves(from: &RestoredFrom, forgotten: Option<i64>) -> bool {
+    from.moved.is_some()
+        && forgotten.is_none_or(|forgotten| i64::try_from(from.at).is_ok_and(|at| at > forgotten))
+}
+
+fn forgotten_at(tx: &mut dyn Tx, environment: &EnvironmentId) -> Result<Option<i64>, RpcError> {
+    tx.query(
+        "SELECT MAX(cluster_forgotten_at) FROM config_environment WHERE organization_id = \
+         (SELECT organization_id FROM config_environment WHERE id = ?1)",
+        &[environment.as_str().into()],
+    )?
+    .first()
+    .map_or(Ok(None), |row| row.optional_int(0))
 }
 
 /// Record `births`, which an approval minted for Volumes of `intent` in `namespace`. A
@@ -104,7 +150,17 @@ pub(crate) fn record(
                     json!({ "volume": volume.name }),
                 ));
             }
-            None if !held.unborn(&volume.resource_id) => {
+            None if held.unborn(&volume.resource_id) && birth.adopts.is_some() => {
+                return Err(error::invalid(
+                    format!(
+                        "{} holds no data yet, so this approval can't record where it began. \
+                         Approve again.",
+                        volume.name
+                    ),
+                    json!({ "volume": volume.name }),
+                ));
+            }
+            None if !held.unborn(&volume.resource_id) && birth.adopts.is_none() => {
                 return Err(error::invalid(
                     format!(
                         "{} already holds data, so this approval can't make it a new volume. \
@@ -168,11 +224,16 @@ pub(crate) fn record_copies(
             ));
         }
         let restores = volume.restored_from.as_ref().is_some_and(|from| {
-            from.at.checked_mul(1000) == Some(copy.taken_at.as_millis())
-                && intent.volumes.iter().any(|source| {
-                    source.resource_id == from.volume
-                        && physical(&source.resource_id).ok().as_ref() == Some(&copy.source)
-                })
+            from.trash.is_none()
+                && from.at.checked_mul(1000) == Some(copy.taken_at.as_millis())
+                && from.backup == copy.backup.map(|backup| backup.manifest)
+                && match copy.backup {
+                    Some(_) => physical(&from.volume).ok().as_ref() == Some(&copy.source),
+                    None => intent.volumes.iter().any(|source| {
+                        source.resource_id == from.volume
+                            && physical(&source.resource_id).ok().as_ref() == Some(&copy.source)
+                    }),
+                }
         });
         if !restores {
             return Err(error::invalid(
@@ -214,6 +275,84 @@ pub(crate) fn record_copies(
     Ok(())
 }
 
+/// Record `birth` for `volume`, which a Server's Trash entry became. A birth already
+/// recorded stays, so a retry posting it again changes nothing.
+///
+/// # Errors
+/// Returns `conflict` when another approval recorded a different birth first, and
+/// `invalid_argument` when a Deploy already applied the Volume, so its data is no
+/// Trash entry's.
+pub(crate) fn record_trash(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+    intent: &SavedEnvironmentIntent,
+    volume: &ployz_core::config::SavedVolumeIntent,
+    birth: &VolumeBirth,
+) -> Result<(), RpcError> {
+    let held = Held::read(tx, environment, intent)?;
+    match held.born.get(&volume.resource_id) {
+        Some(recorded) if recorded == birth => return Ok(()),
+        Some(_) => {
+            return Err(error::conflict(
+                format!(
+                    "Another approval already made {} a new volume. Restore again.",
+                    volume.name
+                ),
+                json!({ "volume": volume.name }),
+            ));
+        }
+        None if held.applied.contains(&volume.resource_id) => {
+            return Err(error::invalid(
+                format!(
+                    "{} already holds data, so the Trash can't be restored into it.",
+                    volume.name
+                ),
+                json!({ "volume": volume.name }),
+            ));
+        }
+        None => {}
+    }
+    insert(tx, environment, &volume.resource_id, birth)
+}
+
+/// A copy of a Volume, carrying `origin`, that Cloud's restore run makes its writer.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct VolumeRestored {
+    pub environment: EnvironmentId,
+    pub volume: VolumeId,
+    pub origin: VolumeOrigin,
+}
+
+pub(crate) fn take_back_forgotten_birth(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    restored: &VolumeRestored,
+) -> Result<(), RpcError> {
+    let environment = scope::lock_id(tx, who, &restored.environment)?;
+    let namespace = crate::deployment::namespace(tx, who, &environment.summary)?;
+    let volume = restored.volume.as_str();
+    let forgotten = tx
+        .query(
+            "SELECT birth FROM config_volume_forgotten_birth \
+             WHERE environment_id = ?1 AND volume_id = ?2",
+            &[environment.summary.id.as_str().into(), volume.into()],
+        )?
+        .iter()
+        .map(|row| row.json::<VolumeBirth>(0, "Volume birth"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(birth) = forgotten.into_iter().find(|birth| {
+        birth.namespace == namespace && VolumeOrigin::of(birth).ok() == Some(restored.origin)
+    }) else {
+        return Ok(());
+    };
+    tx.execute(
+        "DELETE FROM config_volume_birth WHERE environment_id = ?1 AND volume_id = ?2",
+        &[environment.summary.id.as_str().into(), volume.into()],
+    )?;
+    insert(tx, &environment.summary.id, volume, &birth)
+}
+
 pub(super) fn insert(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
@@ -247,6 +386,7 @@ pub(crate) fn mint(
         name: name.to_string(),
         made_at: ployz_core::authority::Timestamp::now(),
         nonce: ployz_core::BirthNonce::from_bytes(nonce),
+        adopts: None,
     })
 }
 

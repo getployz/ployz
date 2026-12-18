@@ -10,21 +10,6 @@ use super::{Store, next};
 use crate::cli::Rerun;
 use crate::cloud::account::StoreCallError;
 
-impl From<StoreCallError> for Error {
-    fn from(error: StoreCallError) -> Self {
-        match error {
-            StoreCallError::Refused(mut error) => {
-                if error.code == RpcErrorCode::Conflict {
-                    Stale::keep_version(&mut error.details);
-                }
-                error.into()
-            }
-            StoreCallError::Cloud(error) => error.into(),
-            StoreCallError::Stopped(failure) => failure,
-        }
-    }
-}
-
 impl Store<'_> {
     /// This command's failure for a Store error: an ambiguous Project is fixed by
     /// linking this directory to one, after which the same command runs as typed.

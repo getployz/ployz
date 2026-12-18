@@ -75,11 +75,7 @@ export type VolumeRunArgs = {
     readonly role?: SlotRole | "any";
     readonly discard?: Discard;
   };
-  /**
-   * `holder` is a drain's: the Server it drains and the Container it saw run the Service there. The move takes only that
-   * Container, so one replaced or stopped before the cut ends the move before anything stops.
-   */
-  move: Destination & { readonly holder?: { readonly machine: MachineId; readonly container: ContainerId } };
+  move: Destination;
   /**
    * `follows` marks a Deploy's release: it is admitted only while the Volume still finishes on that Machine.
    */

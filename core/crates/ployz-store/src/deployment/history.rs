@@ -25,6 +25,31 @@ pub(crate) fn history(
     .collect()
 }
 
+pub(crate) fn removed_volumes(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+) -> Result<BTreeMap<String, BTreeSet<MachineId>>, RpcError> {
+    let mut removed: BTreeMap<String, BTreeSet<MachineId>> = BTreeMap::new();
+    for row in tx.query(
+        &format!(
+            "SELECT nodes FROM config_deployment WHERE environment_id = ?1 AND saved_revision = {}",
+            NOTHING.0
+        ),
+        &[environment.as_str().into()],
+    )? {
+        let nodes: Vec<TargetNode> = row.json(0, "Deployment")?;
+        for node in nodes {
+            if let TargetNode::Volume { id, deletes, .. } = node {
+                removed
+                    .entry(id.as_str().to_owned())
+                    .or_default()
+                    .extend(deletes.into_iter().flatten().map(|copy| copy.machine_id));
+            }
+        }
+    }
+    Ok(removed)
+}
+
 /// Applied State: each node as its latest confirmed Deployment applied it, as one
 /// document shaped like `like`.
 pub(crate) fn applied_state(

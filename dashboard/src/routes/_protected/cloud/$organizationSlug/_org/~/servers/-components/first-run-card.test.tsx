@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { tolerateForeignDom } from "#/lib/foreign-dom";
 import { asTestDouble } from "#/lib/test-double";
 import type { ClusterNameControl } from "#/modules/cluster-name/cluster-name.hooks";
 import * as doorsFunctions from "#/modules/ingress/doors.functions";
+import type { MachineId } from "@ployz/sdk";
+import type { InstallCodeServer } from "#/modules/machines/add-server/install-code";
 import * as installCodeFunctions from "#/modules/machines/add-server/install-code.functions";
+import type { PendingJoin } from "#/modules/machines/add-server/join-refusal";
+import * as passkeyJoinFunctions from "#/modules/machines/add-server/passkey-join.functions";
 import * as memberFunctions from "#/modules/organization/members.functions";
 import { membersKey } from "#/modules/organization/members.queries";
 import { forgetCloudflare, holdCloudflare, readHeldCloudflare } from "#/modules/ingress/cloudflare-setup";
@@ -58,8 +63,13 @@ const minted = () => vi.spyOn(installCodeFunctions, "mintInstallCodeServerFn").m
   saved.order.push("mint");
   return Promise.resolve(code(data.servers));
 });
-const progress = (servers: { connectedAt: string; claimedAt: string | null; joined: boolean; name: string | null }[] = []) =>
-  vi.spyOn(installCodeFunctions, "installCodeProgressServerFn").mockResolvedValue({ claimed: servers.length, servers });
+const progress = (servers: Omit<InstallCodeServer, "machineId">[] = [], machineIds: (string | null)[] = []) =>
+  vi.spyOn(installCodeFunctions, "installCodeProgressServerFn").mockResolvedValue({
+    claimed: servers.length,
+    servers: servers.map((server, index) => ({ ...server, machineId: (machineIds[index] ?? null) as MachineId | null })),
+  });
+const waitingFor = (...joins: { id: string; name: string }[]) => vi.spyOn(passkeyJoinFunctions, "pendingPasskeyJoinsServerFn").mockResolvedValue(joins.map(({ id, name }) =>
+  asTestDouble<PendingJoin>()({ join: { machine: { id, name } }, code: `code-${id}`, expected: null, credentialId: null, cliApproving: false })));
 const LINE = `curl -fsSL https://ployz.sh | sh -s -- 1.2.3 join ${CODE}`;
 
 it("makes a code once your role allows it, without a click", async () => {
@@ -71,7 +81,7 @@ it("makes a code once your role allows it, without a click", async () => {
   expect(create).not.toHaveBeenCalled();
   await act(async () => resolve({ members: [{ you: true, role: "owner", name: "Ada", email: "ada@example.com", joined_at: "2026-10-01T00:00:00Z" }], invites: [], mail: false, support: false }));
   expect(await screen.findByText(LINE, { exact: false })).toBeTruthy();
-  expect(create).toHaveBeenLastCalledWith({ data: { organizationSlug: "ada", servers: 1 } });
+  expect(create).toHaveBeenLastCalledWith({ data: { organizationSlug: "ada", servers: 1, resume: true } });
   expect(screen.getByText("Works for one server, for 24 hours")).toBeTruthy();
 });
 
@@ -100,7 +110,7 @@ it("makes a new code for as many servers as Options asks", async () => {
   fireEvent.change(screen.getByLabelText("Servers"), { target: { value: "5" } });
   fireEvent.blur(screen.getByLabelText("Servers"));
   expect(await screen.findByText("Works for 5 servers, for 24 hours")).toBeTruthy();
-  expect(create).toHaveBeenLastCalledWith({ data: { organizationSlug: "ada", servers: 5 } });
+  expect(create).toHaveBeenLastCalledWith({ data: { organizationSlug: "ada", servers: 5, resume: false } });
   fireEvent.change(screen.getByLabelText("Servers"), { target: { value: "101" } });
   fireEvent.blur(screen.getByLabelText("Servers"));
   expect(create).toHaveBeenCalledTimes(2);
@@ -120,12 +130,90 @@ it("keeps a copied code, and founds with public ports when no plan was chosen", 
 
 it("follows the server through its steps", async () => {
   minted();
-  progress([{ connectedAt: "2026-10-23T10:00:00Z", claimedAt: "2026-10-23T10:01:00Z", joined: false, name: "web-1" }]);
+  progress([{ connectedAt: "2026-10-23T10:00:00Z", claimedAt: "2026-10-23T10:01:00Z", joined: false, name: "web-1", failure: null }]);
   render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
   expect(await screen.findByText("Server connected")).toBeTruthy();
   expect(screen.getByText("Installing Ployz")).toBeTruthy();
   const starting = screen.getByText("Starting your cluster").closest("li");
   expect(starting?.querySelector('[data-slot="spinner"]')).not.toBeNull();
+});
+
+const failedAt = (failure: Partial<NonNullable<InstallCodeServer["failure"]>>) => ({
+  connectedAt: "2026-10-23T10:00:00Z", claimedAt: null, joined: false, name: null,
+  failure: { at: "2026-10-23T10:02:00Z", step: "install" as const, error: "Docker 26.1.5 is too old", blockers: [], fix: null, ...failure },
+});
+
+it("leads a failed step with the headline and short lines, the fix first, and only the full blocker messages under Details", async () => {
+  minted();
+  progress([failedAt({
+    headline: "Docker on this server is too old",
+    error: "Ployz can't install on this Server until 2 problems are fixed:\ncause: docker.io 26.1.5+dfsg1",
+    blockers: [
+      { code: "docker_too_old", summary: "Docker 26.1 (needs 29.2+)", message: "Docker 26.1.5+dfsg1 from Debian's docker.io package is too old." },
+      { code: "buildx_too_old", summary: "Buildx 0.13 (needs 0.18+)", message: "Docker Buildx 0.13.1+ds1 from the docker-buildx package is too old." },
+    ],
+    fix: "replace_docker",
+    fixNote: "Replaces Debian's Docker packages with Docker's own",
+  })]);
+  const copy = vi.fn().mockResolvedValue(undefined);
+  Object.assign(navigator, { clipboard: { writeText: copy } });
+  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
+  await screen.findByText("Docker on this server is too old");
+  const installing = screen.getByText("Installing Ployz").closest("li");
+  expect(installing?.querySelector('[data-slot="spinner"]')).toBeNull();
+  expect(screen.getByText("Buildx 0.13 (needs 0.18+)")).toBeTruthy();
+  expect(screen.getByText("Replaces Debian's Docker packages with Docker's own")).toBeTruthy();
+  expect(installing?.textContent).not.toContain("docker-buildx package");
+  expect(installing?.textContent).not.toContain("Run the command again");
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(await screen.findByText(/from the docker-buildx package is too old/u)).toBeTruthy();
+  expect(installing?.querySelector("pre")?.textContent).not.toContain("Ployz can't install on this Server");
+  fireEvent.click(screen.getByRole("button", { name: "Copy fix command" }));
+  await waitFor(() => expect(copy).toHaveBeenCalledWith(`${LINE} --replace-docker`));
+});
+
+it("heads a failed download with its first line and keeps the cause under Details", async () => {
+  minted();
+  progress([failedAt({ step: "storage", error: "Could not download bootstrap release checksums.\ncause: operation timed out" })]);
+  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
+  await screen.findByText("Could not download bootstrap release checksums.");
+  expect(screen.getByText("Run the command again on the server.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Copy fix command" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(await screen.findByText("cause: operation timed out")).toBeTruthy();
+});
+
+it("makes one code per open when React runs effects twice", async () => {
+  const create = minted();
+  progress();
+  render(<StrictMode><QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider></StrictMode>);
+  await screen.findByText(LINE, { exact: false });
+  expect(create).toHaveBeenCalledTimes(1);
+});
+
+it("asks for the code a server is still running only when the card opens", async () => {
+  const create = minted();
+  progress();
+  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Options" }));
+  fireEvent.change(screen.getByLabelText("Servers"), { target: { value: "2" } });
+  fireEvent.blur(screen.getByLabelText("Servers"));
+  await screen.findByText("Works for 2 servers, for 24 hours");
+  expect(create.mock.calls.map(([call]) => call.data)).toEqual([
+    { organizationSlug: "ada", servers: 1, resume: true },
+    { organizationSlug: "ada", servers: 2, resume: false },
+  ]);
+});
+
+it("offers Approve for the server that waits, told apart from another with its name", async () => {
+  minted();
+  const claimed = { connectedAt: "2026-10-23T10:00:00Z", claimedAt: "2026-10-23T10:01:00Z", joined: false, name: "web-1", failure: null };
+  progress([claimed, claimed], ["a011a011a011a011a011a011a011a011", "b022b022b022b022b022b022b022b022"]);
+  waitingFor({ id: "c033c033c033c033c033c033c033c033", name: "web-1" }, { id: "a011a011a011a011a011a011a011a011", name: "web-1" });
+  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
+  expect(await screen.findByText("Approve web-1")).toBeTruthy();
+  expect(screen.getByText("Join code code-a011a011a011a011a011a011a011a011")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
 });
 
 /** Does to the page what Chrome's translate does: each text node is swapped for `<font><font>translated</font></font>`. */

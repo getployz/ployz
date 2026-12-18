@@ -8,6 +8,7 @@ import { storeChangeSources } from "#/modules/config-store/store.change-sources"
  */
 export const changeSources = {
   organization: { organizationColumn: "id", key: ["id"] },
+  environment_canvas_group: { key: ["id"] },
   environment_canvas_node_position: { key: ["resource_type", "resource_id"] },
   organization_pairing: { key: ["organization_id"] },
   organization_cluster_domain: { key: ["organization_id"] },

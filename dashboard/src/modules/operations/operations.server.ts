@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { createHash } from "node:crypto";
 import type { AcceptedLoss, Act, DestructiveEffect, EnvironmentRef, MachineId, MachineName, ServerRef, ServiceVerb, Signed } from "@ployz/sdk";
-import { Effect } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
 import { agentRefusal, gateOperation, hasApprover, OPERATION_MOVED, operationDigest } from "#/modules/operations/gate.server";
 import { proposeCall, type ProposalPlace } from "#/modules/proposals/proposal-link.server";
@@ -17,7 +17,7 @@ import { admitOperation, type Admission, bodyDigest, replayed } from "#/modules/
 import { OPERATIONS, type RequestScope, VOLUME_ACTIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
 import { decide, kindOf, type Lands, landsIn, type Operation } from "#/modules/policy/decide";
-import type { Permission } from "#/modules/organization/permissions";
+import { type Permission, refusalFor } from "#/modules/organization/permissions";
 import { activeServiceAct, busyRefusal, requestServiceAct } from "#/modules/service-act/service-act.server";
 import { requestServiceMove, type ServiceMoveInput } from "#/modules/service-move/service-move.server";
 import { environmentAsks, environmentIdOf } from "#/modules/config-store/store-lookup.server";
@@ -221,6 +221,32 @@ export const removeServer = (
       }).pipe(Effect.map((started) => ({ ok: true, id: started.id }) as const));
     }));
   }));
+
+const Linked = Schema.Struct({ url: Schema.String });
+
+const askRefusal = (caller: Caller, requires: Permission) => {
+  if (caller.via !== "dashboard" || kindOf(caller) !== "full") return "Ask from the dashboard, signed in as yourself.";
+  if (decide(caller, "approvals:answer").effect === "deny") return refusalFor("approvals:answer");
+  return decide(caller, requires, { lands: "organization" }).effect === "deny" ? null : "You can do this yourself.";
+};
+
+export const askRemoval = (caller: Caller, machineId: MachineId, confirmed: readonly DataLossIdentity[] | null) =>
+  Effect.gen(function* () {
+    const forget = confirmed === null;
+    const action = forget ? "server.forget" : "server.remove";
+    const { requires } = OPERATIONS[action];
+    const refused = askRefusal(caller, requires);
+    if (refused !== null) return yield* new Forbidden({ message: refused, userFacing: true });
+    const plan = yield* planRemove(caller.organization.id, machineId, confirmed);
+    if (plan === null) return yield* new NotFound({ message: "The server was not found." });
+    if (plan.last) return yield* new Conflict({ userFacing: true, message: "Only an owner or admin can remove your only server." });
+    const act = removalActOf(OPERATIONS[action].idempotency, forget, { machine: machineId, name: plan.name }, plan);
+    const asked = yield* proposeCall(caller, null, {
+      verb: "call", call: { act }, title: operationTitle(plan.verb, plan.name), effects: plan.effects, digest: operationDigest(plan), lacks: requires,
+    });
+    const linked = Schema.decodeUnknownOption(Linked)(asked.details);
+    return Option.isSome(linked) ? { url: linked.value.url } : yield* Effect.die("a proposal answered no link");
+  });
 
 /** The ID of the Environment `environment` names, or null when the Store finds none, which only an unlimited caller passes. */
 export const knownEnvironmentId = (organizationId: string, environment: EnvironmentRef) =>

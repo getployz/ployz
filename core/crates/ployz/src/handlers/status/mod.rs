@@ -10,7 +10,7 @@ use clap::{ArgMatches, Command};
 use ployz_core::{RpcErrorCode, error_chain};
 use ployz_store::{
     DeploymentStatus, DeploymentSummary, DeploymentsQuery, DiffQuery, EnvironmentSummary,
-    NamespaceQuery, SourcesQuery,
+    NamespaceQuery, SourcesQuery, VolumesQuery,
 };
 use serde::Serialize;
 
@@ -166,11 +166,23 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
             environment: scope.at(),
         }) {
             Ok(view) => {
+                let volumes = store
+                    .try_read(&VolumesQuery {
+                        environment: scope.at(),
+                    })
+                    .map(|volumes| {
+                        super::status_servers::start_anyway_volumes(
+                            &view.namespace,
+                            &volumes.volumes,
+                        )
+                    })
+                    .unwrap_or_default();
                 let servers = super::status_servers::attention(
                     root,
                     &view.namespace,
                     &view.services,
                     view.authored.as_ref(),
+                    volumes,
                     &deploying,
                 );
                 attention.extend(servers.attention);
@@ -183,25 +195,26 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
         }
     }
     let mut behind = Vec::new();
-    if let (Some(store), Some(_)) = (&store, &diff)
+    if let (Some(store), Some(diff)) = (&store, &diff)
         && let Ok(view) = store.try_read(&SourcesQuery {
             environment: scope.at(),
         })
     {
-        let commits = view
-            .sources
-            .iter()
-            .filter_map(|state| Some((&state.service, super::deploy::latest::behind(state)?)));
-        let images = view
-            .images
-            .iter()
-            .filter_map(|image| Some((&image.service, super::deploy::latest::new_image(image)?)));
-        behind = commits
-            .chain(images)
-            .map(|(service, message)| Behind {
-                message,
-                next: next(matches, &["deploy", service.as_str(), "--latest"]),
-                service: service.clone(),
+        let staged = |service: &ployz_core::ServiceName| {
+            let path = format!("{service}.update");
+            (diff.changes.iter()).any(|node| node.settings.iter().any(|row| row.path == path))
+        };
+        let services = (view.sources.iter().map(|state| &state.service))
+            .chain(view.images.iter().map(|image| &image.service));
+        behind = services
+            .filter(|service| !staged(service))
+            .filter_map(|service| {
+                let available = super::deploy::latest::available(&view, service)?;
+                Some(Behind {
+                    message: available.line,
+                    next: next(matches, &["update", service.as_str()]),
+                    service: service.clone(),
+                })
             })
             .collect();
     }
@@ -386,7 +399,8 @@ fn status_record(status: &Status) -> Fields {
             Some(
                 Subject::Away { machine }
                 | Subject::DiskFull { machine, .. }
-                | Subject::UnderBuildFloor { machine, .. },
+                | Subject::UnderBuildFloor { machine, .. }
+                | Subject::StorageNotAnswering { machine },
             ) => Cow::Owned(crate::ui::escaped(&machine.to_string())),
             Some(Subject::Unanswered { .. }) | None => Cow::Borrowed("needs attention"),
         };

@@ -14,10 +14,12 @@ web       web           image    -
 [2mmemLimit[0m               No limit (default)
 [2mplacement[0m              - (default)
 [2mpreDeployCommand[0m       - (default)
+[2mpreDeployTimeout[0m       300 (default)
 [2mprivateDns[0m             "web" (default)
 [2mregistryCredential[0m     - (default)
 [2mreplicas[0m               2 (default 1)
 [2mrestartPolicy[0m          "unless-stopped" (default)
+[2msnapshotBeforeStart[0m    None (default)
 [2mstartCommand[0m           "sh -c 'echo started; while true; do echo tick; sleep 2; done'" (no default)
 [2mstopGracePeriod[0m        30 (default)
 [2mstopSignal[0m             Auto (default)
@@ -35,17 +37,17 @@ web       web           image    -
   "changes": [],
   "domains": [],
   "environment": {
-    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
+    "id": "8648e073-2beb-4071-835f-51e48bddc845",
     "name": "production",
     "project": "shop",
     "revision": 10
   },
-  "id": "8b4343a1-39ee-459f-af24-09629169a2ac",
-  "lineage": "8b4343a1-39ee-459f-af24-09629169a2ac",
+  "id": "d1415329-5cea-4941-80df-4c5b55456fa8",
+  "lineage": "d1415329-5cea-4941-80df-4c5b55456fa8",
   "name": "web",
   "private_dns": "web",
   "rollout": null,
-  "row": "8b4343a1-39ee-459f-af24-09629169a2ac:node",
+  "row": "d1415329-5cea-4941-80df-4c5b55456fa8:node",
   "settings": [
     {
       "apply": "staged",
@@ -91,6 +93,12 @@ web       web           image    -
     },
     {
       "apply": "staged",
+      "default": 300,
+      "path": "web.preDeployTimeout",
+      "value": 300
+    },
+    {
+      "apply": "staged",
       "default": "web",
       "path": "web.privateDns",
       "value": "web"
@@ -112,6 +120,12 @@ web       web           image    -
       "default": "unless-stopped",
       "path": "web.restartPolicy",
       "value": "unless-stopped"
+    },
+    {
+      "apply": "staged",
+      "default": null,
+      "path": "web.snapshotBeforeStart",
+      "value": null
     },
     {
       "apply": "staged",
@@ -153,7 +167,7 @@ web       web           image    -
       "apply": "staged",
       "default": null,
       "path": "web.env.GREETING",
-      "row": "8b4343a1-39ee-459f-af24-09629169a2ac:variables.GREETING",
+      "row": "d1415329-5cea-4941-80df-4c5b55456fa8:variables.GREETING",
       "value": "hello"
     },
     {
@@ -172,6 +186,7 @@ web       web           image    -
     },
     "image": "alpine:3.23.3",
     "maxRetries": 10,
+    "preDeployTimeout": 300,
     "privateDns": "web",
     "replicas": 2,
     "restartPolicy": "unless-stopped",

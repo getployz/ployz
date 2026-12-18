@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { Schema } from "effect";
 import { KeyRoundIcon, LogOutIcon } from "lucide-react";
 import { useSignOut } from "#/auth/auth.hooks";
 import { PloyzMark } from "#/components/icons/ployz-logo";
@@ -6,7 +7,8 @@ import { Button } from "#/components/ui/button";
 import { buttonVariants } from "#/components/ui/button-variants";
 import { Spinner } from "#/components/ui/spinner";
 import { AddPasskeyFailed } from "#/modules/passkeys/add-passkey-failed";
-import { requireNoPasskey } from "#/modules/passkeys/passkeys.route-data";
+import { carriedIntent, IntentSearch } from "#/modules/onboarding/intent";
+import { onward, requireNoPasskey } from "#/modules/passkeys/passkeys.route-data";
 import { useAddPasskey } from "#/modules/passkeys/use-add-passkey";
 
 /**
@@ -14,7 +16,9 @@ import { useAddPasskey } from "#/modules/passkeys/use-add-passkey";
  * page sends them on once they do.
  */
 export const Route = createFileRoute("/_protected/cloud/passkey")({
-  loader: ({ context }) => requireNoPasskey(context),
+  validateSearch: Schema.toStandardSchemaV1(IntentSearch),
+  loaderDeps: ({ search }) => ({ intent: carriedIntent(search) }),
+  loader: ({ context, deps }) => requireNoPasskey(context, deps.intent),
   component: PasskeyPage,
 });
 
@@ -26,8 +30,9 @@ const REASONS = [
 
 function PasskeyPage() {
   const navigate = useNavigate();
+  const intent = Route.useSearch();
   const signOut = useSignOut();
-  const { add, failure } = useAddPasskey({ onAdded: () => void navigate({ to: "/cloud", replace: true }) });
+  const { add, failure } = useAddPasskey({ onAdded: () => void navigate(onward(intent)) });
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3 md:px-4">

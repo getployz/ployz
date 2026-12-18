@@ -2,9 +2,9 @@ import "@tanstack/react-start/server-only";
 import type { ConfigStore, DeploymentStep } from "@ployz/sdk";
 import { Effect, Option } from "effect";
 import { cloudStore, deployDialOf, refusedWith, storeTry } from "#/modules/config-store/store-sdk.server";
-import { callStore, readStore, requestChecks } from "#/modules/config-store/config-store.server";
+import { requestChecks } from "#/modules/config-store/config-store.server";
 import { cancelStoreGithubBuilds, newerAttempt } from "#/modules/config-store/store-github-builds.server";
-import { fromGithub, pinStoreSources, sourceIdentity, SourceUnreadable } from "#/modules/config-store/store-sources.server";
+import { fromGithub, githubReaders, pinStoreSources, sourceIdentity, SourceUnreadable } from "#/modules/config-store/store-sources.server";
 import { deploymentRun } from "#/modules/config-store/tables";
 import { discardFailedRestore, type FailedRestore, releasePlacementClaims } from "#/modules/volume-placement/volume-placement.deploy.server";
 import { extractUpload, releaseUploads, uploadOwner } from "#/modules/config-store/upload.server";
@@ -21,7 +21,6 @@ import type { GithubApi } from "#/modules/github/github-observation.api";
 import type { AppConfig } from "#/server/config.server";
 import type { SecretEncryption } from "#/utils/encrypted-secret.server";
 import type { CloudStore } from "#/modules/config-store/store-sdk.server";
-import { admitDeploy } from "./admit-deploy";
 
 /** What Cloud's Store workers need from Cloud. */
 export type StoreServices = AppConfig | Database | SecretEncryption | GithubApi | GithubSources | GithubAuthority | CloudStore | InngestClient | OrganizationRuntime | Polar;
@@ -47,26 +46,6 @@ const checkoutSources = Effect.fn("StoreDeployment.checkoutSources")(function* (
   return Object.fromEntries(checkouts.flat());
 });
 
-const githubReader = Effect.fn("StoreDeployment.githubReader")(function* (store: ConfigStore, deploymentId: string) {
-  const sources = yield* storeTry(() => store.deploymentSources(deploymentId)).pipe(Effect.orElseSucceed(() => []));
-  const first = sources.find((source) => source.access.type !== "public");
-  if (first === undefined || first.access.type === "public") return null;
-  const installationId = first.access.installationId;
-  const repositoryIds = [...new Set(sources.flatMap((source) =>
-    source.access.type !== "public" && source.access.installationId === installationId ? [source.repository_id] : []))];
-  const authority = yield* GithubAuthority;
-  return yield* authority.readToken(installationId, { repositoryIds, permissions: { contents: "read", pull_requests: "read" } }).pipe(
-    Effect.catch((error) => Effect.logWarning("Could not mint a head reader for a Deployment.", error).pipe(Effect.as(null))),
-  );
-});
-
-/**
- * Run an admitted Deployment as `runner` on the Organization's Servers, all inside the Rust SDK, with its Git Services
- * checked out at their pinned commits and its upload, while Cloud holds it, extracted. It claims first: a Deployment
- * without an upload of its own takes the one its Services last ran as it starts. Resolves to the Deployment's
- * summary, or to what the Store said when there is nothing to run; a source Cloud can't read is recorded as why nothing
- * ran; any other failure is retried. Once it has ended, the uploads it replaced go.
- */
 export const runStoreDeployment = Effect.fn("StoreDeployment.run")(function* (
   data: ConfigDeploymentAdmittedEventData,
   runner: string,
@@ -79,6 +58,7 @@ export const runStoreDeployment = Effect.fn("StoreDeployment.run")(function* (
     const preparing: DeploymentStep = { name: "preparing", started_at: admittedAt ?? fetching.started_at };
     const sources = yield* Effect.all({
       checkouts: checkoutSources(store, data.organizationId, data.deploymentId, runner).pipe(ended(fetching)),
+      readers: storeTry(() => store.deploymentSources(data.deploymentId)).pipe(Effect.flatMap(githubReaders)),
       upload: storeTry(() => store.claimDeployment(data.organizationId, data.deploymentId, runner)).pipe(
         ended(preparing),
         Effect.flatMap(() => uploadOwner(store, data.organizationId, data.deploymentId)),
@@ -88,10 +68,8 @@ export const runStoreDeployment = Effect.fn("StoreDeployment.run")(function* (
       Effect.catchTag("SourceUnreadable", (error) => Effect.succeed({ failure: error.message })),
       Effect.ensuring(recordSteps(store, data.deploymentId, [preparing, fetching])),
     );
-    const reader = yield* githubReader(store, data.deploymentId);
-    const withReader = "failure" in sources || reader === null ? sources : { ...sources, reader };
     return yield* storeTry(async () => ({
-      ran: await store.runDeployment(data.organizationId, data.deploymentId, runner, connections, withReader, expect),
+      ran: await store.runDeployment(data.organizationId, data.deploymentId, runner, connections, sources, expect),
     }));
   }).pipe(
     Effect.scoped,
@@ -283,27 +261,4 @@ export const unclaimedStoreDeployments = Effect.fn("StoreDeployment.unclaimed")(
   return unclaimed.filter((found) => !held.has(found.environment)).map((found): ConfigDeploymentAdmittedEventData => ({
     organizationId: found.organization, environmentId: found.environment, deploymentId: found.deployment, trigger: "user",
   }));
-});
-
-/** The Organization's Environments with published (Saved) state: what a first Server runs as soon as it joins. */
-export const publishedEnvironments = Effect.fn("StoreDeployment.published")(function* (organizationId: string) {
-  const { projects } = yield* readStore(organizationId, { query: "projects" });
-  const environments = projects.flatMap((project) => project.environments.map((environment) => ({ project: project.name, environment })));
-  const saved = yield* Effect.forEach(environments, (environment) =>
-    readStore(organizationId, { query: "diff", environment }).pipe(Effect.map((diff) => diff.saved === null ? [] : [environment])));
-  return saved.flat();
-});
-
-/**
- * Deploy `environment` to the Organization's first Server as Deployment `id`, as its Deploy button would; no member
- * admits it and nothing uploads. `services` narrows it to those Services, as the Deploy button's "only these" does;
- * empty deploys the whole Environment. A refusal (a Deploy that would delete data asks first) leaves it for the user.
- */
-export const deployToFirstServer = Effect.fn("StoreDeployment.deployToFirstServer")(function* (
-  organizationId: string, environment: { project: string; environment: string }, id: string, services: readonly string[] = [],
-) {
-  const result = yield* callStore(organizationId, null, { operation: "write", command: admitDeploy(environment, id, { services }) });
-  if (result.ok) return { admitted: true };
-  yield* Effect.logInfo(`Not deploying ${environment.project}/${environment.environment} to the first Server: ${result.refusal.message}`);
-  return { refused: result.refusal.code, message: result.refusal.message };
 });

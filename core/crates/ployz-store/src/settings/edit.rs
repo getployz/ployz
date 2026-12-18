@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ployz_core::config::{ClientSealedValue, Replicas};
+use ployz_core::config::{ClientSealedValue, Generator, Replicas};
 use ployz_core::{Region, RegistryAuth, RpcError, SealedLogin, ServiceName};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -97,6 +97,44 @@ impl Edit {
                 )));
             };
             *slot = found.secret.sealed(&sealed);
+        }
+        Ok(())
+    }
+
+    /// Whether this edit carries a generated secret request (`{"secret": {"generate": true}}`),
+    /// or holds one in an edit the Store refuses.
+    #[must_use]
+    pub fn carries_generated_secret(&self) -> bool {
+        !matches!(self.generated_secrets(), Ok(found) if found.is_empty())
+    }
+
+    /// Each generated secret request this edit carries, replaced where the edit holds it
+    /// by what `seal` makes of it (with `generated` metadata preserved), beside a
+    /// keypair's public half; `None` leaves the request for the Store to generate and seal.
+    ///
+    /// # Errors
+    /// What `seal` refuses, and, through `refuse`, the Store's refusal of an edit or
+    /// value that holds a generated secret request.
+    pub fn map_generated_secrets<E>(
+        &mut self,
+        refuse: impl Fn(RpcError) -> E,
+        mut seal: impl FnMut(GeneratedSecret<'_>) -> Result<Option<variables::SealedGenerated>, E>,
+    ) -> Result<(), E> {
+        for found in self.generated_secrets().map_err(&refuse)? {
+            let secret = GeneratedSecret {
+                service: &found.service,
+                key: &found.key,
+                generator: found.secret.generator(),
+            };
+            let Some(variables::SealedGenerated { sealed, public }) = seal(secret)? else {
+                continue;
+            };
+            let Some(slot) = found.origin.slot(&mut self.changes) else {
+                return Err(refuse(error::internal(
+                    "A secret's place in the edit moved",
+                )));
+            };
+            *slot = found.secret.sealed(&sealed, public.as_deref());
         }
         Ok(())
     }
@@ -249,6 +287,47 @@ impl Edit {
         }
         Ok(found)
     }
+
+    fn generated_secrets(&self) -> Result<Vec<FoundGenerated>, RpcError> {
+        let holds = self.changes.iter().any(|change| match change {
+            Change::Set { value, .. } | Change::Patch { value, .. } => {
+                variables::holds_generated_secret(value)
+            }
+            Change::Unset { .. } | Change::Rename { .. } => false,
+        });
+        if !holds {
+            return Ok(Vec::new());
+        }
+        let mut found = Vec::new();
+        for (path, step, origin) in expand_from(&self.changes)? {
+            let (Some(Target::Variable(key)), Step::Set(value), Some(origin)) =
+                (path.target(), &step, origin)
+            else {
+                continue;
+            };
+            if !variables::holds_generated_secret(value) {
+                continue;
+            }
+            let Some(secret) = variables::new_generated_secret(key, value)? else {
+                continue;
+            };
+            found.push(FoundGenerated {
+                service: path.settings_of()?.clone(),
+                key: key.clone(),
+                secret,
+                origin,
+            });
+        }
+        Ok(found)
+    }
+}
+
+/// A generated secret request the Store reads from an edit, and where the edit holds it.
+struct FoundGenerated {
+    service: ServiceName,
+    key: VariableKey,
+    secret: variables::NewGeneratedSecret,
+    origin: Origin,
 }
 
 /// A new secret's plain text the Store reads from an edit, and where the edit holds it.
@@ -309,6 +388,38 @@ impl PlaintextSecret<'_> {
     pub fn admit(&self) -> Result<&str, RpcError> {
         variables::admit_secret(self.key, self.text)?;
         Ok(self.text)
+    }
+}
+
+/// A generated secret slot in an [`Edit`], for the Service and variable it lands in.
+pub struct GeneratedSecret<'edit> {
+    service: &'edit ServiceName,
+    key: &'edit VariableKey,
+    generator: &'edit Generator,
+}
+
+impl GeneratedSecret<'_> {
+    #[must_use]
+    pub const fn service(&self) -> &ServiceName {
+        self.service
+    }
+
+    #[must_use]
+    pub fn key(&self) -> &str {
+        self.key.as_str()
+    }
+
+    #[must_use]
+    pub const fn generator(&self) -> &Generator {
+        self.generator
+    }
+
+    /// A fresh value matching [`Self::generator`], and a keypair's public half.
+    ///
+    /// # Errors
+    /// `unavailable` when there is no randomness to draw from.
+    pub fn generate(&self) -> Result<variables::MadeSecret, RpcError> {
+        variables::make_secret(self.generator)
     }
 }
 
@@ -422,6 +533,14 @@ pub(crate) fn edit(
     let environment = scope::lock(tx, who, &edit.environment)?;
     environment.expect(edit.expect)?;
     refuse_twice(&steps, &environment)?;
+    let mut notes = Vec::<SettingNote>::new();
+    for (path, step) in &mut steps {
+        if let (Step::Set(_), Some(Target::Variable(key))) = (&*step, path.target()) {
+            variables::refuse_reserved(key)?;
+        }
+        let existed = spell_as_stored(path, &environment, &mut notes)?;
+        note_kept_case(path, step, existed, &environment, &mut notes);
+    }
     let before = environment.working.clone();
     // Each Setting set, judged against the source the whole edit leaves.
     let mut set = Vec::new();
@@ -492,7 +611,6 @@ pub(crate) fn edit(
     for (service, volume) in &mounted {
         crate::volume::refuse_shared_path(&editing.environment, service, volume)?;
     }
-    let mut notes = Vec::<SettingNote>::new();
     // Each Service a variable was set on, by the environment the whole edit leaves.
     for service in &grown {
         if let Some(note) = variables::environment_note(&editing.environment, service)? {
@@ -541,20 +659,26 @@ pub(crate) fn edit(
 fn refuse_twice(steps: &[(SettingPath, Step)], environment: &Environment) -> Result<(), RpcError> {
     let mut written: Vec<SettingPath> = Vec::new();
     for (path, step) in steps {
-        let mut writes = vec![(identity(path, environment), path.clone())];
-        let also = match (step, path.target()) {
-            (Step::Rename { to, .. }, _) => Some(Target::Variable(to.clone())),
+        let own = matching_path(path, environment);
+        let mut writes = vec![(own.clone(), path.clone())];
+        let mut also = match (step, path.target()) {
+            (Step::Rename { to, .. }, _) => vec![Target::Variable(to.clone())],
             (Step::Set(Value::Object(fields)), Some(Target::Variable(key)))
                 if fields.contains_key("exported") =>
             {
-                Some(Target::Exported(key.clone()))
+                vec![Target::Exported(key.clone())]
             }
-            _ => None,
+            _ => Vec::new(),
         };
-        if let Some(also) = also {
+        if let (Step::Set(value), Some(Target::Variable(_))) = (step, path.target())
+            && let Some(public) = variables::keypair_public_written(value)
+        {
+            also.push(Target::Variable(public));
+        }
+        for also in also {
             let also = SettingPath::at(path.settings_of()?, also);
-            if also != *path {
-                writes.push((also.clone(), also));
+            if matching_path(&also, environment) != own {
+                writes.push((matching_path(&also, environment), also));
             }
         }
         for (identity, named) in writes {
@@ -570,9 +694,96 @@ fn refuse_twice(steps: &[(SettingPath, Step)], environment: &Environment) -> Res
     Ok(())
 }
 
-/// `path`, with a Config it mounts named by ID. A Config no ID matches stays as named;
-/// applying the change refuses it.
-fn identity(path: &SettingPath, environment: &Environment) -> SettingPath {
+fn spell_as_stored(
+    path: &mut SettingPath,
+    environment: &Environment,
+    notes: &mut Vec<SettingNote>,
+) -> Result<bool, RpcError> {
+    let (
+        Some(service),
+        Some(Target::Variable(key) | Target::Exported(key) | Target::Description(key)),
+    ) = (path.service(), path.target())
+    else {
+        return Ok(false);
+    };
+    let Some(stored) = environment
+        .service(service)
+        .ok()
+        .and_then(|node| {
+            node.variables
+                .iter()
+                .find(|variable| key.names(&variable.key))
+        })
+        .map(|variable| VariableKey::parse(&variable.key))
+        .transpose()?
+    else {
+        return Ok(false);
+    };
+    if stored != *key {
+        let service = service.clone();
+        notes.push(SettingNote {
+            path: SettingPath::at(&service, Target::Variable(stored.clone())),
+            note: format!("{service} has {stored}, so this changed {stored}, not a new {key}"),
+        });
+        let respelled = match path.target() {
+            Some(Target::Exported(_)) => Target::Exported(stored),
+            Some(Target::Description(_)) => Target::Description(stored),
+            _ => Target::Variable(stored),
+        };
+        *path = SettingPath::at(&service, respelled);
+    }
+    Ok(true)
+}
+
+fn note_kept_case(
+    path: &SettingPath,
+    step: &Step,
+    existed: bool,
+    environment: &Environment,
+    notes: &mut Vec<SettingNote>,
+) {
+    let (Some(service), Some(Target::Variable(key))) = (path.service(), path.target()) else {
+        return;
+    };
+    let new = match step {
+        Step::Set(_) if !existed => Some(key),
+        Step::Rename { to, .. }
+            if !environment.service(service).is_ok_and(|node| {
+                node.variables
+                    .iter()
+                    .any(|variable| variable.key == to.as_str())
+            }) =>
+        {
+            Some(to)
+        }
+        Step::Set(_) | Step::Unset | Step::Rename { .. } => None,
+    };
+    if let Some(new) = new.filter(|new| new.as_str().chars().any(|c| c.is_ascii_lowercase())) {
+        notes.push(SettingNote {
+            path: SettingPath::at(service, Target::Variable(new.clone())),
+            note: format!(
+                "{service} gets {new} exactly as typed, not {}",
+                new.as_str().to_ascii_uppercase()
+            ),
+        });
+    }
+}
+
+fn matching_path(path: &SettingPath, environment: &Environment) -> SettingPath {
+    let folded = |key: &VariableKey| VariableKey::parse(&key.as_str().to_ascii_uppercase());
+    match (path.service(), path.target()) {
+        (Some(service), Some(Target::Variable(key))) => {
+            if let Ok(key) = folded(key) {
+                return SettingPath::at(service, Target::Variable(key));
+            }
+        }
+        (Some(service), Some(Target::Exported(key))) => {
+            if let Ok(key) = folded(key) {
+                return SettingPath::at(service, Target::Exported(key));
+            }
+        }
+        _ => {}
+    }
     let (Some(service), Some(Target::ConfigMount(config))) = (path.service(), path.target()) else {
         return path.clone();
     };

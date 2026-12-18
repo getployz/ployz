@@ -1,7 +1,7 @@
+use ployz::cluster::ClientExt as _;
 use std::{collections::BTreeSet, path::Path, process, time::Duration};
 
-#[path = "support/containers.rs"]
-mod containers;
+use crate::support::containers;
 
 use ployz::operator::{
     LogInput, exec_options,

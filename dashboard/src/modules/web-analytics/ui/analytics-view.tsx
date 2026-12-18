@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { XIcon } from "lucide-react";
 import { type ReactNode, Suspense, useDeferredValue } from "react";
 import { MetricChart, useMetricCursor } from "#/components/metrics/metric-chart";
@@ -24,7 +24,7 @@ import {
   type RangeSpec,
   viewsPerVisit,
 } from "./analytics-model";
-import { type AnalyticsScope, type AnalyticsView, analyticsViewQueryOptions, type RequestRead, useAnalyticsView } from "./analytics.queries";
+import { type AnalyticsScope, type AnalyticsView, analyticsViewQueryOptions, apiViewQueryOptions, errorsViewQueryOptions, type RequestRead, useAnalyticsView } from "./analytics.queries";
 import { AnalyticsGoals } from "./analytics-goals";
 import { type AnalyticsSearch } from "./analytics-search";
 import { ApiView } from "./api-view";
@@ -41,13 +41,24 @@ const VIEW_LABELS = { web: "Web", api: "API", errors: "Errors" } as const satisf
 
 /** Visits, routes, or failures: each view keeps its own controls, and the plan and the Environment's switch gate all three. */
 export function AnalyticsPage({ scope, search, onSearch }: AnalyticsPageProps) {
+  const queryClient = useQueryClient();
+  const read = { window: search.window, service: search.service };
+  const preloadView = (view: AnalyticsViewKind) => {
+    if (view === search.view) return;
+    if (view === "api") void queryClient.prefetchQuery(apiViewQueryOptions(scope, read));
+    else if (view === "errors") void queryClient.prefetchQuery(errorsViewQueryOptions(scope, read));
+    else void queryClient.prefetchQuery(analyticsViewQueryOptions(scope, search.range, search.page));
+  };
   const toggle = (
     <ToggleGroup variant="outline" size="sm" spacing={0} value={[search.view]} aria-label="View"
       onValueChange={([next]) => { if (next !== undefined && isAnalyticsView(next)) onSearch({ ...search, view: next }); }}>
-      {ANALYTICS_VIEWS.map((view) => <ToggleGroupItem key={view} value={view}>{VIEW_LABELS[view]}</ToggleGroupItem>)}
+      {ANALYTICS_VIEWS.map((view) => (
+        <ToggleGroupItem key={view} value={view} onPointerEnter={() => preloadView(view)} onFocus={() => preloadView(view)}>
+          {VIEW_LABELS[view]}
+        </ToggleGroupItem>
+      ))}
     </ToggleGroup>
   );
-  const read = { window: search.window, service: search.service };
   const onRead = (next: RequestRead) => {
     const { service: _service, ...rest } = search;
     onSearch({ ...rest, window: next.window, ...(next.service !== undefined && { service: next.service }) });

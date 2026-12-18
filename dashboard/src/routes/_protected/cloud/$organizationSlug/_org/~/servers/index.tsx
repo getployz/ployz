@@ -1,11 +1,14 @@
+import { lazy, Suspense } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { DashboardPage } from "#/components/dashboard-page";
 import { OPERATE_REFUSED } from "#/modules/machines/server-policy.hooks";
-import { regionLabels } from "#/modules/machines/server-region-rules";
-import { useRegions } from "#/modules/machines/server-regions.hooks";
+import { useMachineRegions } from "#/modules/machines/server-regions.hooks";
 import { useServers } from "#/modules/machines/use-servers";
-import { NEWEST_RELEASE } from "#/modules/server-upgrade/server-upgrade";
-import { channelReleaseQueryOptions, latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
+import { channelReleasesQueryOptions, latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
+import { clusterIngressQueryOptions } from "#/modules/ingress/doors.queries";
+import { claimsLiveQueryOptions } from "#/modules/machines/add-server/passkey-join.queries";
+import { organizationServerMetersQueryOptions } from "#/modules/metrics/metrics.queries";
+import { runtimeSnapshotQueryOptions } from "#/modules/runtime/runtime-snapshot.queries";
 import { prefetchRemote } from "#/collections/route-data";
 import { AddServerDialog } from "#/modules/machines/add-server/add-server-dialog";
 import { FirstRun } from "./-components/first-run-card";
@@ -19,17 +22,21 @@ import { ServersSkeleton } from "./-components/servers-skeleton";
 import { ServersStaleAlert, ServersUnreachable } from "./-components/servers-unreachable";
 import { ServersUpgradeBar, useServersUpgrade } from "./-components/servers-upgrade";
 import { organizationMembersQueryOptions, useRoleGate } from "#/modules/organization/members.queries";
-import { RenameRegionDialog } from "./-components/rename-region-dialog";
+
+const RenameRegionDialog = lazy(() => import("./-components/rename-region-dialog").then(({ RenameRegionDialog }) => ({ default: RenameRegionDialog })));
 
 export const Route = createFileRoute(
   "/_protected/cloud/$organizationSlug/_org/~/servers/",
 )({
   staticData: { section: "servers" },
-  // The release on the Servers' own line waits for the versions they report.
   loader: ({ params, context }) => prefetchRemote(
     context,
+    runtimeSnapshotQueryOptions(params.organizationSlug),
+    organizationServerMetersQueryOptions(params.organizationSlug),
+    clusterIngressQueryOptions(params.organizationSlug),
+    claimsLiveQueryOptions(params.organizationSlug),
     latestServerUpgradesQueryOptions(params.organizationSlug),
-    channelReleaseQueryOptions(NEWEST_RELEASE),
+    channelReleasesQueryOptions(params.organizationSlug),
     organizationMembersQueryOptions(params.organizationSlug),
   ),
   component: RouteComponent,
@@ -39,8 +46,7 @@ function RouteComponent() {
   const { organizationSlug } = Route.useParams();
   const { state, servers, unreachableReason } = useServers(organizationSlug);
   const upgrades = useServersUpgrade(organizationSlug, servers);
-  const labels = regionLabels(servers.map(({ machine }) => machine));
-  const regions = useRegions(organizationSlug, labels);
+  const { labels, regions } = useMachineRegions(organizationSlug, servers.map(({ machine }) => machine));
   const operate = useRoleGate(organizationSlug, "servers:operate", OPERATE_REFUSED);
   const page = serversPageState({ list: state, servers: servers.length });
   const upgrade = page.kind === "fleet" && !page.stale ? upgrades : null;
@@ -50,8 +56,8 @@ function RouteComponent() {
   return (
     <DashboardPage width="content" title="Servers" actions={<>
       {upgrade === null ? null : <ServersUpgradeBar organizationSlug={organizationSlug} upgrade={upgrade} />}
-      {page.kind === "fleet" && regions !== undefined && regions.length > 0
-        ? <RenameRegionDialog organizationSlug={organizationSlug} regions={regions} labels={labels} gate={operate} />
+      {page.kind === "fleet" && labels !== undefined && regions !== undefined && regions.length > 0
+        ? <Suspense fallback={null}><RenameRegionDialog organizationSlug={organizationSlug} regions={regions} labels={labels} gate={operate} /></Suspense>
         : null}
       {page.kind === "first-run" ? null : (
         <AddServerDialog
@@ -62,7 +68,7 @@ function RouteComponent() {
     </>}>
       <SealingAlerts organizationSlug={organizationSlug} servers={servers} />
       {page.kind === "fleet" ? <FirstTunnelStatus organizationSlug={organizationSlug} /> : null}
-      {page.kind === "fleet" ? <PendingJoins organizationSlug={organizationSlug} joins={joins.filter((join) => !join.cliApproving)} /> : null}
+      {page.kind === "fleet" || page.kind === "first-run" ? <PendingJoins organizationSlug={organizationSlug} joins={joins.filter((join) => !join.cliApproving)} /> : null}
       {page.kind === "loading" ? (
         <ServersSkeleton />
       ) : page.kind === "unreachable" ? (

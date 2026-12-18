@@ -4,10 +4,10 @@ import type { EffectDrizzleQueryError } from "drizzle-orm/effect-core";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { Data, Effect } from "effect";
 import { projections } from "./registry.server";
-import type { CollectionRead, CollectionReadInput } from "./read.contract";
+import { collectionNames, type CollectionName, type CollectionRead, type CollectionReadInput, type OrgStoreBatchRead, type OrgStoreBatchReadInput } from "./read.contract";
 import type { Actor } from "#/modules/identity/actor";
 import { changeSources } from "#/collections/change-log/change-log.sources";
-import { readChangeWindow, type OrganizationChangeLogFailure } from "#/collections/change-log/change-log.server";
+import { currentChangeCursor, readChangeWindow, type OrganizationChangeLogFailure } from "#/collections/change-log/change-log.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { Database } from "#/server/database.server";
 
@@ -59,6 +59,34 @@ export const readCollection = Effect.fn("Collections.read")(function* (
     const keys = [...new Set([...window.changed, ...window.deleted])];
     const rows = keys.length === 0 ? [] : yield* readRows(keys);
     return { full: false, rows, deleted: window.deleted, cursor };
+  });
+  return yield* read.pipe(Effect.mapError((cause) => new CollectionReadFailure({ cause })));
+});
+
+export const readOrgStoreBatch = Effect.fn("Collections.readOrgStoreBatch")(function* (
+  actor: Actor,
+  data: OrgStoreBatchReadInput,
+) {
+  if (actor.userId !== data.userId) {
+    return yield* new CollectionReadDenied({ message: "Collection not found." });
+  }
+  const { organization } = yield* requireAccess(actor, data.organizationSlug, "org:read").pipe(
+    Effect.mapError((cause) => cause._tag === "NotFound" || cause._tag === "Forbidden"
+      ? new CollectionReadDenied({ message: "Organization not found." })
+      : new CollectionReadFailure({ cause })),
+  );
+  const read = Effect.gen(function* () {
+    // The horizon is read before the rows, so every table's rows are at least as new as its cursor.
+    const horizonCursor = yield* currentChangeCursor();
+    const cursor = `${organization.id}.${horizonCursor}`;
+    const scoped = (table: PgTable & { organizationId: AnyPgColumn }) => eq(table.organizationId, organization.id);
+    const readTable = (table: CollectionName) => Effect.gen(function* () {
+      const rows = yield* projections[table].project(scoped);
+      return [table, { full: true as const, rows, cursor }] as const;
+    });
+    const entries = yield* Effect.all(collectionNames.map(readTable), { concurrency: "unbounded" });
+    // SAFETY: `collectionNames` enumerates every `CollectionName` key.
+    return Object.fromEntries(entries) as OrgStoreBatchRead;
   });
   return yield* read.pipe(Effect.mapError((cause) => new CollectionReadFailure({ cause })));
 });

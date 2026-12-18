@@ -10,7 +10,7 @@ import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.serv
 import { PloyzProviderError, type PloyzSdkError, type PloyzSession, type ServiceCopies } from "#/modules/runtime/ployz.server";
 import type { ServiceActLeg } from "#/modules/service-act/service-act";
 import { createActService } from "#/modules/service-act/service-act.inngest";
-import { actOnContainer, requestServiceAct, serviceOperations } from "#/modules/service-act/service-act.server";
+import { actOnContainer, latestEnvironmentServiceActs, requestServiceAct, serviceOperations } from "#/modules/service-act/service-act.server";
 import type { Database } from "#/server/database.server";
 import { makeInngestEffectRunner, type runInngestEffect } from "#/modules/inngest/run.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
@@ -312,6 +312,27 @@ describe("act-service", () => {
         { server: "beta", stopped: "no", reason: "beta needs a newer Ployz to stop it." },
       ],
     });
+  });
+
+  it("returns the latest act per service for one environment only", async () => {
+    const firstWeb = await request("stop");
+    if (!firstWeb.ok) throw new Error("refused");
+    await act(firstWeb.id);
+    const secondWeb = await request("restart");
+    if (!secondWeb.ok) throw new Error("refused");
+    const api = await runEffect(requestServiceAct(caller, {
+      attemptId: crypto.randomUUID(), environmentId: "env-1", service: "api", namespace: "acme-prod", runtime: "api", verb: "start", only: null, digest: "start",
+    }));
+    if (!api.ok) throw new Error("refused");
+    const otherEnv = await runEffect(requestServiceAct(caller, {
+      attemptId: crypto.randomUUID(), environmentId: "env-2", service: "worker", namespace: "acme-staging", runtime: "worker", verb: "stop", only: null, digest: "stop",
+    }));
+    if (!otherEnv.ok) throw new Error("refused");
+
+    const byService = await runEffect(latestEnvironmentServiceActs(organizationId, "env-1"));
+    expect(Object.keys(byService).sort()).toEqual(["api", "web"]);
+    expect(byService["web"]).toMatchObject({ id: secondWeb.id, verb: "restart" });
+    expect(byService["api"]).toMatchObject({ id: api.id, verb: "start" });
   });
 
 });

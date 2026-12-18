@@ -7,4 +7,5 @@ export const parseRegion = value => request({ operation: 'parse_region', value }
 export const firstServerRegion = servers => request({ operation: 'first_server_region', servers });
 export const parseRegionName = value => request({ operation: 'parse_region_name', value });
 export const parseGenerator = value => request({ operation: 'parse_generator', value });
+export const makeKeypair = (value, seed) => request({ operation: 'make_keypair', value, seed: Array.from(seed) });
 export const templateTokens = text => request({ operation: 'template_tokens', text });

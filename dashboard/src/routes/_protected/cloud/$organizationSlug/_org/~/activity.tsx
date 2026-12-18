@@ -65,7 +65,7 @@ function ActivityRows() {
       return (
         <Item key={`${event.at}-${index}`} size="sm">
           <ItemContent className="min-w-0">
-            <ItemTitle className="w-full"><span className="truncate">{event.actor ? `${event.text} by ${event.actor}` : event.text}</span></ItemTitle>
+            <ItemTitle className="w-full"><span className="truncate">{[event.actor ? `${event.text} by ${event.actor}` : event.text, event.staged_by && `staged by ${event.staged_by}`].filter(Boolean).join(" · ")}</span></ItemTitle>
             <ItemDescription className="truncate">{where}</ItemDescription>
           </ItemContent>
           <ItemActions className="text-sm text-muted-foreground"><RelativeTime date={new Date(event.at * 1000)} /></ItemActions>

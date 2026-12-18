@@ -106,6 +106,7 @@ pub(crate) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
                     ui::rows(&table);
                 }
             })
+            .map_err(Into::into)
         })
     })
 }
@@ -154,6 +155,7 @@ pub(crate) fn use_doors_on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Don
                     ui::rows(&table);
                 }
             })
+            .map_err(Into::into)
         })
     })
 }
@@ -206,6 +208,7 @@ fn set_up_cloudflare(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
         ui::hint(&Hint::Next("ployz cluster web-traffic cloudflare".into()));
     }
     out.done(&SetUp { cloudflare: set }, sentence)
+        .map_err(Into::into)
 }
 
 async fn pick_zone(

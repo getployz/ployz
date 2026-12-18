@@ -63,6 +63,7 @@ fn tool(store: &ConfigStore, who: &Actor, name: &str, input: Value) -> ToolResul
                     .map(|view| serde_json::to_value(view).unwrap()),
                 Ask::Cloud(query) => panic!("no Cloud in this test: {query:?}"),
                 Ask::Command(run) => panic!("no Cloud in this test: {run:?}"),
+                Ask::Catalog(query) => panic!("no catalog in this test: {query:?}"),
             })
             .collect();
         (step, state) = resume(state, answers);

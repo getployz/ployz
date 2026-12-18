@@ -34,10 +34,10 @@ runs:
           echo "::error::A cache-writing run has no R2 write credentials, so the compiler cache would not be saved."
           exit 1
         fi
-    - uses: kunobi-ninja/kache-action@78ff455251aa37139061201a39113a1924994035 # v1
+    - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029 # v1
       if: inputs.remote-cache == 'true'
       with:
-        version: 0.18.0
+        version: 2.4.0
         s3-bucket: ${{ env.KACHE_S3_BUCKET }}
         s3-region: ${{ env.KACHE_S3_REGION }}
         s3-endpoint: ${{ env.KACHE_S3_ENDPOINT }}
@@ -45,12 +45,7 @@ runs:
         s3-secret-access-key: ${{ env.KACHE_S3_SECRET_ACCESS_KEY }}
         s3-prefix: ployz2/kache-v1
         manifest-key: ${{ inputs.cache-key }}-${{ runner.os }}-${{ runner.arch }}
-        cache-key-prefix: kache-${{ inputs.cache-key }}
-        # GitHub wipes runner.temp each job; self-hosted runners keep their tool cache, so kache stays warm.
-        cache-dir: ${{ runner.environment == 'github-hosted' && runner.temp || runner.tool_cache }}/kache
         cache-executables: true
         cache-c-cpp: true
-        warm: true
-        sync: false
         save-cache: ${{ env.KACHE_WRITER == 'true' }}
         pr-comment: false

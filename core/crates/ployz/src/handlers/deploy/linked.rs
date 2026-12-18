@@ -266,7 +266,8 @@ pub(super) fn awaited(
     }
     .followed_by(store);
     let Some(id) = read.proposal.deployment_id else {
-        return decided(out, (runtime, credential), &linked).map(|()| Awaited::Approved);
+        return decided(out, (runtime, credential), &linked)
+            .map(|admitted| admitted.map_or(Awaited::Approved, Awaited::Deployment));
     };
     let id =
         DeploymentId::parse(id).map_err(|error| StoreCallError::Stopped(Error::from(error)))?;
@@ -278,10 +279,10 @@ fn decided(
     out: &crate::ui::Follow,
     (runtime, credential): (&tokio::runtime::Runtime, &Credential),
     linked: &Linked,
-) -> Result<(), StoreCallError> {
+) -> Result<Option<Box<DeploymentSummary>>, StoreCallError> {
     let until = chrono::Local::now() + WAIT;
     crate::ui::note(format_args!(
-        "Waiting until {} for a person to approve it:",
+        "Waiting until {} for a person to deploy it:",
         until.format("%H:%M")
     ));
     crate::ui::note(format_args!("  {}", linked.url));
@@ -299,7 +300,7 @@ fn decided(
     let ended = runtime.block_on(async {
         tokio::select! {
             () = interrupted.cancelled() => None,
-            lost = settled(WAIT, &mut last, async |last| stand(credential, linked, None, last).await) => Some(lost),
+            lost = settled(WAIT, &mut last, async |_| stand(credential, linked, None).await) => Some(lost),
         }
     });
     let waiting = || format!("Nothing ran yet. It waits for approval at {}.", linked.url);
@@ -314,11 +315,19 @@ fn decided(
                 "Nothing ran.",
             ))))
         }
-        (Stand::Waiting | Stand::Approved | Stand::Admitted(_), None) => {
+        (Stand::Admitted(deployment), _) => {
+            match &deployment.admitted_by {
+                Some(by) => crate::ui::note(format_args!("{by} deployed it.")),
+                None => crate::ui::note("Approved."),
+            }
+            linked.event(out, "approved", json!({}));
+            Ok(Some(deployment))
+        }
+        (Stand::Waiting | Stand::Approved, None) => {
             linked.event(out, "stopped", json!({}));
             Err(linked.not_yet(unapproved(waiting()).interrupted()))
         }
-        (Stand::Waiting | Stand::Approved | Stand::Admitted(_), Some(lost)) => {
+        (Stand::Waiting | Stand::Approved, Some(lost)) => {
             linked.event(
                 out,
                 if lost.is_none() {
@@ -335,7 +344,7 @@ fn decided(
         }
         (Stand::ApprovedWithoutDeployment, _) => {
             linked.event(out, "approved", json!({}));
-            Ok(())
+            Ok(None)
         }
     }
 }
@@ -367,7 +376,7 @@ fn followed(
     let ended = runtime.block_on(async {
         tokio::select! {
             () = interrupted.cancelled() => None,
-            lost = settled(WAIT, &mut last, async |last| stand(credential, linked, Some(id), last).await) => Some(lost),
+            lost = settled(WAIT, &mut last, async |_| stand(credential, linked, Some(id)).await) => Some(lost),
         }
     });
     let state = match (&last, &ended) {
@@ -433,15 +442,10 @@ async fn settled(
         };
         match looked {
             Ok(stand) => {
-                // An approval is followed at once by a read of its Deployment.
-                let approved = matches!(stand, Stand::Approved) && !matches!(last, Stand::Approved);
                 *last = stand;
                 lost = None;
                 if !last.open() {
                     return None;
-                }
-                if approved {
-                    continue;
                 }
             }
             Err(error) if temporary(&error) => lost = Some(error),
@@ -465,13 +469,10 @@ fn temporary(error: &StoreCallError) -> bool {
     }
 }
 
-/// One look past `last`: the proposal's decision, and once it is approved, first its
-/// Deployment, which the Store admits.
 async fn stand(
     credential: &Credential,
     linked: &Linked,
     id: Option<&DeploymentId>,
-    last: &Stand,
 ) -> Result<Stand, StoreCallError> {
     #[derive(Deserialize)]
     struct Read {
@@ -481,6 +482,8 @@ async fn stand(
     struct Proposal {
         status: Status,
         reason: Option<String>,
+        #[serde(default)]
+        deployment_id: Option<DeploymentId>,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "snake_case")]
@@ -490,26 +493,26 @@ async fn stand(
         #[serde(other)]
         Waiting,
     }
-    if let (Stand::Approved, Some(id)) = (last, id) {
-        let query = DeploymentQuery { id: id.clone() };
-        match StoreClient::Cloud(credential)
-            .read(&query, &Trusted::default())
-            .await
-        {
-            Ok(view) => return Ok(Stand::Admitted(Box::new(view.deployment))),
-            // Not admitted yet, or denied when its step couldn't start: the proposal says.
-            Err(StoreCallError::Refused(refused)) if refused.code == RpcErrorCode::NotFound => {}
-            Err(error) => return Err(error),
-        }
-    }
     let path = format!("proposals/{}", linked.proposal_id);
     let read: Read = account::refusable(credential, Method::GET, &path, None).await?;
-    Ok(match read.proposal.status {
-        Status::Waiting => Stand::Waiting,
-        Status::Denied => Stand::Denied(read.proposal.reason),
-        Status::Approved if id.is_some() => Stand::Approved,
-        Status::Approved => Stand::ApprovedWithoutDeployment,
-    })
+    let shipped = match read.proposal.status {
+        Status::Waiting => return Ok(Stand::Waiting),
+        Status::Denied => return Ok(Stand::Denied(read.proposal.reason)),
+        Status::Approved => match read.proposal.deployment_id.or_else(|| id.cloned()) {
+            Some(shipped) => shipped,
+            None => return Ok(Stand::ApprovedWithoutDeployment),
+        },
+    };
+    match StoreClient::Cloud(credential)
+        .read(&DeploymentQuery { id: shipped }, &Trusted::default())
+        .await
+    {
+        Ok(view) => Ok(Stand::Admitted(Box::new(view.deployment))),
+        Err(StoreCallError::Refused(refused)) if refused.code == RpcErrorCode::NotFound => {
+            Ok(Stand::Approved)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]

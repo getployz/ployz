@@ -1,4 +1,5 @@
 use ployz::connect::Call;
+use ployz::deploy::DeployClientExt as _;
 use std::{
     collections::{BTreeMap, BTreeSet},
     process::{self, Command},
@@ -6,10 +7,7 @@ use std::{
     time::Duration,
 };
 
-#[path = "support/big_stack.rs"]
-mod big_stack;
-#[path = "support/containers.rs"]
-mod containers;
+use crate::support::{big_stack, containers};
 
 use ployz::deploy::plan_deploy;
 use ployz::drain::{DrainOutcome, Remaining, ServiceDrain};
