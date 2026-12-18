@@ -133,7 +133,7 @@ pub fn docker_blockers(docker: &DockerFacts, os: &OsRelease) -> Vec<Blocker> {
 fn too_old_docker(version: &str, origin: Option<&DockerOrigin>, os: &OsRelease) -> String {
     let needs = format!("Ployz needs Docker {MINIMUM_DOCKER_RELEASE} or newer");
     match origin {
-        Some(DockerOrigin::Package { system, distro }) if has_distro_engine(distro) => {
+        Some(DockerOrigin::Package { system, distro, .. }) if has_distro_engine(distro) => {
             let engine = distro
                 .iter()
                 .find(|package| has_distro_engine(std::slice::from_ref(package)))
@@ -175,7 +175,7 @@ fn too_old_buildx(buildx: &str, origin: Option<&DockerOrigin>, engine_goes: bool
 }
 
 fn distro_buildx(origin: &DockerOrigin) -> Option<(PackageSystem, String)> {
-    let DockerOrigin::Package { system, distro } = origin else {
+    let DockerOrigin::Package { system, distro, .. } = origin else {
         return None;
     };
     let names = match system {
@@ -210,7 +210,12 @@ fn install_command(system: PackageSystem, package: &str) -> String {
 #[must_use]
 pub fn docker_fix(docker: &DockerFacts, blockers: &[Blocker]) -> Option<Vec<DockerStep>> {
     let DockerFacts::Present {
-        origin: Some(DockerOrigin::Package { system, distro }),
+        origin:
+            Some(DockerOrigin::Package {
+                system,
+                distro,
+                takes,
+            }),
         ..
     } = docker
     else {
@@ -229,6 +234,7 @@ pub fn docker_fix(docker: &DockerFacts, blockers: &[Blocker]) -> Option<Vec<Dock
     {
         return Some(vec![DockerStep::Replace {
             remove: distro.clone(),
+            takes: takes.clone(),
         }]);
     }
     let mut steps = Vec::new();

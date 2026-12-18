@@ -133,7 +133,7 @@ async fn docker_step(paths: &InstallPaths) -> Result<(), String> {
     if let Some(blocker) = assess(&facts).blockers.into_iter().next() {
         return Err(blocker.message);
     }
-    install_docker(paths).await.map_err(message)?;
+    install_docker(paths, false).await.map_err(message)?;
     // install_docker keeps a Docker that already exists; only asking it proves it answers.
     verify_docker(paths).map_err(message)
 }

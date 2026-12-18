@@ -160,6 +160,9 @@ pub enum DockerOrigin {
     Package {
         system: PackageSystem,
         distro: Vec<String>,
+        /// The other installed packages removing `distro` removes with it, as `system` resolves it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        takes: Vec<String>,
     },
     Snap,
     /// No package owns it, such as a static binary or a build from source.
@@ -186,9 +189,12 @@ pub struct Assessment {
 /// One change `--replace-docker` makes.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum DockerStep {
-    /// Remove the packages in `remove` and install Docker's own.
+    /// Remove the packages in `remove`, and the others in `takes` that need them, and install
+    /// Docker's own.
     Replace {
         remove: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        takes: Vec<String>,
     },
     /// Remove the packages in `remove` and install Docker's `docker-buildx-plugin`.
     SwapBuildx {

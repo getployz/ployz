@@ -1155,6 +1155,7 @@ fn deb(packages: &[&str]) -> Option<DockerOrigin> {
             .iter()
             .map(|package| (*package).to_owned())
             .collect(),
+        takes: Vec::new(),
     })
 }
 
@@ -1222,6 +1223,7 @@ fn debian_13s_docker_lists_every_problem_and_names_its_packages() {
             ]
             .map(str::to_owned)
             .to_vec(),
+            takes: Vec::new(),
         }])
     );
 }
@@ -1277,12 +1279,34 @@ fn the_docker_fix_is_the_smallest_change_for_each_state() {
             ),
             Some(vec![DockerStep::Replace {
                 remove: vec!["docker.io".into(), "docker-buildx".into()],
+                takes: Vec::new(),
+            }]),
+        ),
+        // Removing it would take another package that needs it: that's named to go too.
+        (
+            docker(
+                "26.1.5",
+                "1.45",
+                "0.13.1",
+                true,
+                Some(DockerOrigin::Package {
+                    system: PackageSystem::Deb,
+                    distro: vec!["docker.io".into(), "runc".into()],
+                    takes: vec!["podman".into()],
+                }),
+            ),
+            Some(vec![DockerStep::Replace {
+                remove: vec!["docker.io".into(), "runc".into()],
+                takes: vec!["podman".into()],
             }]),
         ),
         // Docker CE too old upgrades from Docker's packages, removing nothing.
         (
             docker("25.0.3", "1.44", "v0.12.1", true, ce()),
-            Some(vec![DockerStep::Replace { remove: Vec::new() }]),
+            Some(vec![DockerStep::Replace {
+                remove: Vec::new(),
+                takes: Vec::new(),
+            }]),
         ),
         // A snap, or a Docker no package owns, is never replaced.
         (

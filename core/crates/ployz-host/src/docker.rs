@@ -198,9 +198,12 @@ fn origin(dockerd: &Path) -> DockerOrigin {
                 PackageSystem::Deb => &DISTRO_DOCKER_DEB[..],
                 PackageSystem::Rpm => &DISTRO_DOCKER_RPM[..],
             };
+            let distro = installed(system, distro);
+            let takes = removal_takes(system, &distro);
             return DockerOrigin::Package {
                 system,
-                distro: installed(system, distro),
+                distro,
+                takes,
             };
         }
     }
@@ -251,6 +254,89 @@ fn deb_installed(line: &str) -> Option<&str> {
     }
 }
 
+/// The other installed packages removing `packages` removes with them, as `system`'s package
+/// manager resolves it without changing anything. A manager that can't be asked names none.
+#[must_use]
+pub fn removal_takes(system: PackageSystem, packages: &[String]) -> Vec<String> {
+    if packages.is_empty() {
+        return Vec::new();
+    }
+    let removed = match system {
+        PackageSystem::Deb => Command::new("apt-get")
+            .args(["-s", "remove"])
+            .args(packages)
+            .env("LC_ALL", "C")
+            .output()
+            .map(|output| apt_removals(&String::from_utf8_lossy(&output.stdout)))
+            .unwrap_or_default(),
+        PackageSystem::Rpm => rpm_removals(packages),
+    };
+    removed
+        .into_iter()
+        .filter(|package| !packages.contains(package))
+        .collect()
+}
+
+/// The packages an `apt-get -s remove` would remove, from its `Remv name [version]` lines.
+fn apt_removals(simulated: &str) -> Vec<String> {
+    simulated
+        .lines()
+        .filter_map(|line| line.strip_prefix("Remv "))
+        .filter_map(|rest| rest.split_whitespace().next())
+        .map(|package| package.split(':').next().unwrap_or(package).to_owned())
+        .collect()
+}
+
+/// `packages` and every installed package that needs one of them, following rpm's own test
+/// removal until nothing new needs what goes, as dnf would remove them together.
+fn rpm_removals(packages: &[String]) -> Vec<String> {
+    let mut going = packages.to_vec();
+    for _ in 0..8 {
+        let Ok(test) = Command::new("rpm")
+            .args(["-e", "--test"])
+            .args(&going)
+            .env("LC_ALL", "C")
+            .output()
+        else {
+            break;
+        };
+        let before = going.len();
+        for name in rpm_needed_by(&String::from_utf8_lossy(&test.stderr)) {
+            if !going.contains(&name) {
+                going.push(name);
+            }
+        }
+        if going.len() == before {
+            break;
+        }
+    }
+    going
+}
+
+/// The names of the installed packages an `rpm -e --test` refused over, from lines such as
+/// `\tcontainerd is needed by (installed) podman-5:4.9.4-1.el9.x86_64`.
+fn rpm_needed_by(refused: &str) -> Vec<String> {
+    let mut needing: Vec<String> = Vec::new();
+    for package in refused
+        .lines()
+        .filter_map(|line| line.split_once("is needed by (installed) "))
+        .filter_map(|(_, rest)| rest.split_whitespace().next())
+        .filter_map(rpm_name)
+    {
+        if !needing.iter().any(|known| known == package) {
+            needing.push(package.to_owned());
+        }
+    }
+    needing
+}
+
+/// The name in an rpm `name-[epoch:]version-release.arch`; only the name may hold a `-`.
+fn rpm_name(nevra: &str) -> Option<&str> {
+    let (name_version, _release) = nevra.rsplit_once('-')?;
+    let (name, _version) = name_version.rsplit_once('-')?;
+    Some(name)
+}
+
 /// Whether `distro` holds a distribution's own Docker Engine, rather than only parts of one
 /// beside Docker's own packages.
 pub(crate) fn has_distro_engine(distro: &[String]) -> bool {
@@ -262,6 +348,25 @@ pub(crate) fn has_distro_engine(distro: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_simulated_removal_names_what_goes() {
+        let apt = "NOTE: This is only a simulation!\n\
+            Remv podman [5.4.2+ds1-2]\n\
+            Remv docker.io [26.1.5+dfsg1-9+deb13u1+b1]\n\
+            Remv runc:amd64 [1.1.15+ds1-2+deb13u1]\n\
+            Inst crun (1.21-1 Debian:13.8/stable [amd64])\n";
+        assert_eq!(apt_removals(apt), ["podman", "docker.io", "runc"]);
+        let rpm = "error: Failed dependencies:\n\
+            \tcontainerd is needed by (installed) podman-5:4.9.4-1.el9.x86_64\n\
+            \trunc is needed by (installed) podman-5:4.9.4-1.el9.x86_64\n\
+            \trunc >= 1.1 is needed by (installed) buildah-2:1.33.7-1.el9.x86_64\n\
+            \tcontainerd is needed by (installed) container-selinux-3:2.229.0-1.el9.noarch\n";
+        assert_eq!(
+            rpm_needed_by(rpm),
+            ["podman", "buildah", "container-selinux"]
+        );
+    }
 
     #[test]
     fn dpkg_status_lines_name_only_packages_with_files() {

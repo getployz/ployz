@@ -49,6 +49,7 @@ fn debian_docker() -> DockerFacts {
                 "docker-cli".into(),
                 "docker-buildx".into(),
             ],
+            takes: Vec::new(),
         }),
         running_containers: Some(2),
         images: Some(7),
@@ -165,5 +166,18 @@ fn what_happens_names_the_packages_and_what_restarts() {
             &debian_docker()
         ),
         "Ployz swaps docker-buildx for Docker's docker-buildx-plugin. Nothing restarts. Volumes stay."
+    );
+    assert!(
+        what_happens(
+            &[DockerStep::Replace {
+                remove: vec!["docker.io".into(), "runc".into()],
+                takes: vec!["podman".into(), "buildah".into()],
+            }],
+            &debian_docker()
+        )
+        .starts_with(
+            "Ployz removes docker.io, runc and installs Docker's own packages. \
+             This also removes podman, buildah, which need them."
+        )
     );
 }

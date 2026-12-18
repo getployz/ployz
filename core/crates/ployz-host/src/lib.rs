@@ -21,7 +21,7 @@ pub use assess::{
 pub use command::command_exists;
 pub use docker::{
     DISTRO_BUILDX_DEB, DISTRO_BUILDX_RPM, DISTRO_DOCKER_DEB, DISTRO_DOCKER_RPM, at_least, dockerd,
-    installed, read_docker,
+    installed, read_docker, removal_takes,
 };
 pub use facts::{
     HostPaths, filesystem_space, read_disks, read_facts, read_memory_total, read_root_filesystem,

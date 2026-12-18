@@ -106,15 +106,22 @@ pub(super) fn what_happens(steps: &[DockerStep], docker: &DockerFacts) -> String
     let mut restarts = false;
     for step in steps {
         match step {
-            DockerStep::Replace { remove } if remove.is_empty() => {
+            DockerStep::Replace { remove, .. } if remove.is_empty() => {
                 said.push("Ployz upgrades Docker from Docker's own packages.".to_owned());
                 restarts = true;
             }
-            DockerStep::Replace { remove } => {
+            DockerStep::Replace { remove, takes } => {
                 said.push(format!(
                     "Ployz removes {} and installs Docker's own packages.",
                     remove.join(", ")
                 ));
+                if !takes.is_empty() {
+                    let need = if takes.len() == 1 { "needs" } else { "need" };
+                    said.push(format!(
+                        "This also removes {}, which {need} them.",
+                        takes.join(", ")
+                    ));
+                }
                 restarts = true;
             }
             DockerStep::SwapBuildx { remove } if remove.is_empty() => {

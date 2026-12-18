@@ -175,6 +175,7 @@ fn a_document_reads_back_what_was_written() {
                 origin: Some(DockerOrigin::Package {
                     system: PackageSystem::Deb,
                     distro: vec!["docker.io".into(), "docker-buildx".into()],
+                    takes: vec!["podman".into()],
                 }),
                 running_containers: Some(2),
                 images: Some(9),
@@ -192,6 +193,7 @@ fn a_document_reads_back_what_was_written() {
             docker_fix: Some(vec![
                 DockerStep::Replace {
                     remove: vec!["docker.io".into()],
+                    takes: vec!["podman".into()],
                 },
                 DockerStep::SwapBuildx {
                     remove: vec!["docker-buildx".into()],

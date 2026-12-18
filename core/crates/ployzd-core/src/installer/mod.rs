@@ -388,8 +388,8 @@ async fn install_locked(
         activate_units()?;
     }
     finished("Installed the Ployz units", started);
-    if matches!(request.mode, InstallMode::PrepareHost { .. }) {
-        install_docker(paths).await?;
+    if let InstallMode::PrepareHost { replace_docker, .. } = &request.mode {
+        install_docker(paths, *replace_docker).await?;
     }
 
     if !installation_only && !restart_required {

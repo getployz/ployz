@@ -119,7 +119,8 @@ next: sudo ployz server add --code ... --replace-docker
 
 When Docker came from a package manager, run the `next:` line: `--replace-docker` fixes every
 problem listed in one run. In a terminal, Ployz asks first instead. It names the packages it
-removes and how many running containers restart. Images and containers made before the
+removes, any other package that needs them and would go too (such as `podman`), and how many
+running containers restart. Images and containers made before the
 containerd image store was on stay on disk, hidden until you turn the store off. Volumes stay.
 
 To fix Docker yourself instead:
@@ -140,6 +141,11 @@ To fix Docker yourself instead:
 
   On Amazon Linux, run `sudo dnf remove docker`. Then run the command again, and Ployz installs
   Docker. If you already removed only `docker.io`, Ployz removes what's left before it installs.
+
+- `Docker's packages can't install beside ..., left from an earlier Docker. Removing them would also remove ...`
+
+  Another package, such as `podman`, needs what the earlier Docker left behind. Run the command
+  again with `--replace-docker` to remove them all, or remove them yourself first.
 
 - `Docker Buildx ... from the docker-buildx package is too old: Ployz needs Buildx 0.18 or newer.`
 

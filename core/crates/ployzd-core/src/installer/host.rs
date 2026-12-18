@@ -408,13 +408,13 @@ pub(super) fn write_file_atomically(
     atomic_write(path, content.as_bytes(), 0o644).map_err(|source| Error::Io { stage, source })
 }
 
-pub(super) async fn install_docker(paths: &InstallPaths) -> Result<(), Error> {
+pub(super) async fn install_docker(paths: &InstallPaths, replace: bool) -> Result<(), Error> {
     // A retained Docker passed `check_docker` before the install changed anything.
     if ployz_host::dockerd().is_some() {
         return enable_live_restore(paths);
     }
     let started = std::time::Instant::now();
-    remove_leftovers()?;
+    remove_leftovers(replace)?;
     install_docker_packages(paths).await?;
     configure_and_restart(paths)?;
     super::finished("Installed Docker", started);
@@ -423,8 +423,8 @@ pub(super) async fn install_docker(paths: &InstallPaths) -> Result<(), Error> {
 
 /// Removes what a distribution's Docker left installed after its engine was removed, such as
 /// Debian 13's docker-cli and docker-buildx: Docker's packages hold the same files, so its
-/// installer fails on them.
-fn remove_leftovers() -> Result<(), Error> {
+/// installer fails on them. Other packages that need them go too only when `replace` agrees.
+fn remove_leftovers(replace: bool) -> Result<(), Error> {
     let (system, distro) = if command_exists("dpkg-query") {
         (PackageSystem::Deb, &ployz_host::DISTRO_DOCKER_DEB[..])
     } else if command_exists("rpm") {
@@ -436,11 +436,33 @@ fn remove_leftovers() -> Result<(), Error> {
     if leftovers.is_empty() {
         return Ok(());
     }
-    println!(
-        "Removing {}, left from an earlier Docker",
-        leftovers.join(", ")
-    );
-    remove_packages(&leftovers)
+    let takes = ployz_host::removal_takes(system, &leftovers);
+    println!("{}", leftover_note(&leftovers, &takes, replace)?);
+    remove_packages(&[leftovers, takes].concat())
+}
+
+/// What removing `leftovers` says, or the refusal when it would also remove `takes`, packages
+/// that aren't Docker's, and `replace` didn't agree.
+fn leftover_note(leftovers: &[String], takes: &[String], replace: bool) -> Result<String, Error> {
+    let left = format!("{}, left from an earlier Docker", leftovers.join(", "));
+    if takes.is_empty() {
+        return Ok(format!("Removing {left}"));
+    }
+    if replace {
+        return Ok(format!("Removing {left}, and {}", which_need(takes)));
+    }
+    Err(refuse(
+        STAGE,
+        format!(
+            "Docker's packages can't install beside {left}. Removing them would also remove {}. Run this again with --replace-docker to remove them all.",
+            which_need(takes)
+        ),
+    ))
+}
+
+fn which_need(takes: &[String]) -> String {
+    let need = if takes.len() == 1 { "needs" } else { "need" };
+    format!("{}, which {need} them", takes.join(", "))
 }
 
 fn package_manager() -> PackageManager {
@@ -535,11 +557,15 @@ pub(super) async fn fix_docker(paths: &InstallPaths, steps: &[DockerStep]) -> Re
     let mut restart = false;
     for step in steps {
         match step {
-            DockerStep::Replace { remove } => {
-                if !remove.is_empty() {
-                    println!("Removing {}", remove.join(", "));
+            DockerStep::Replace { remove, takes } => {
+                match (remove.is_empty(), takes.is_empty()) {
+                    (true, _) => {}
+                    (false, true) => println!("Removing {}", remove.join(", ")),
+                    (false, false) => {
+                        println!("Removing {}, and {}", remove.join(", "), which_need(takes));
+                    }
                 }
-                remove_packages(remove)?;
+                remove_packages(&[remove.as_slice(), takes.as_slice()].concat())?;
                 install_docker_packages(paths).await?;
                 restart = true;
             }
@@ -864,6 +890,34 @@ fn require_running_version(observed: &str, target: &MachineVersion) -> Result<()
 mod tests {
     use super::*;
 
+    /// Leftovers go with a note; other packages that need them go only with --replace-docker.
+    #[test]
+    fn leftovers_take_other_packages_only_when_agreed() {
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>()
+        };
+        let leftovers = names(&["docker-cli", "runc"]);
+        assert_eq!(
+            leftover_note(&leftovers, &[], false).unwrap(),
+            "Removing docker-cli, runc, left from an earlier Docker"
+        );
+        assert_eq!(
+            leftover_note(&leftovers, &names(&["podman"]), true).unwrap(),
+            "Removing docker-cli, runc, left from an earlier Docker, and podman, which needs them"
+        );
+        let refused = leftover_note(&leftovers, &names(&["podman", "buildah"]), false);
+        assert!(
+            matches!(&refused, Err(Error::Refused { stage, message })
+                if stage == STAGE
+                    && message.contains("would also remove podman, buildah, which need them")
+                    && message.ends_with("--replace-docker to remove them all.")),
+            "{refused:?}"
+        );
+    }
+
     #[test]
     fn machine_api_socket_unit_listens_where_the_daemon_serves() {
         let layout = ployz_core::MachineLayout::production();
@@ -1148,11 +1202,11 @@ RestrictNamespaces=true
             let case = DOCKER_CASES.iter().find(|case| case.name == name).unwrap();
             let result = if case.retained {
                 match check_docker(&InstallPaths::at(&root), false) {
-                    Ok(_) => install_docker(&InstallPaths::at(&root)).await,
+                    Ok(_) => install_docker(&InstallPaths::at(&root), false).await,
                     Err(refused) => Err(refused),
                 }
             } else {
-                install_docker(&InstallPaths::at(&root)).await
+                install_docker(&InstallPaths::at(&root), false).await
             };
             match case.refusal {
                 None => result.unwrap(),
