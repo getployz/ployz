@@ -255,8 +255,6 @@ pub enum Ask<'a> {
     Recovery,
     Removal,
     MirrorStop,
-    Confirmation,
-    Retire,
     Login,
 }
 
@@ -284,8 +282,6 @@ impl Ask<'_> {
             Self::Recovery => "the Sealing Key's recovery",
             Self::Removal => "a Server's removal",
             Self::MirrorStop => "a mirror's removal",
-            Self::Confirmation => "a start that may lose data",
-            Self::Retire => "stopping an old copy for good",
             Self::Login => "a login to a domain",
         }
     }
@@ -301,9 +297,7 @@ impl Ask<'_> {
             | Self::Selected
             | Self::Copy
             | Self::Trash
-            | Self::MirrorStop
-            | Self::Confirmation
-            | Self::Retire => CapSet::bit(Cap::Spec),
+            | Self::MirrorStop => CapSet::bit(Cap::Spec),
             Self::Key | Self::Recovery => CapSet::bit(Cap::Key),
             Self::Join | Self::PrivateAccess | Self::Backups | Self::Restore | Self::TrashInto => {
                 CapSet::bit(Cap::Join)

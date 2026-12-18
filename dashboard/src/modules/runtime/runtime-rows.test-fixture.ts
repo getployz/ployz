@@ -41,6 +41,7 @@ export function machineFixture(
     subnet: "10.0.0.0/24",
     public_ip: null,
     public_key: [1],
+    waypost_key: Array.from({ length: 32 }, () => 2),
     labels: {},
     accepts_builds: true,
     accepts_services: true,

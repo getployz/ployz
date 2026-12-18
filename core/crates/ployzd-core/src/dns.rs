@@ -1,22 +1,22 @@
-//! Observer-local Internal DNS serving and answer projection.
-
-use std::time::Duration;
+//! Internal DNS: the daemon publishes answers, and `ployzd dns` serves the last
+//! admitted publication on the Machine gateway whether or not the daemon runs.
 
 mod forward;
-mod listeners;
-mod machines;
 mod process;
 mod projection;
+mod publication;
 mod query;
 mod service;
-mod spec;
 
-pub use process::{ABDICATED, DnsExit, serve};
+pub use process::serve;
+pub use publication::Binding;
 pub use service::DnsService;
+pub(crate) use service::Publish;
 
 pub const PORT: u16 = 53;
-const TCP_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-const TCP_RESPONSE_BUFFER: usize = 32;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use tests::serving::Helper as TestHelper;

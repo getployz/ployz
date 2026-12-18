@@ -34,6 +34,8 @@ export const ENROLLMENT_REFUSALS = {
   other_organization: "This Server's Cluster is already connected to another Organization in Ployz Cloud. Contact "
     + "Ployz support to move it.",
   sealing_key_changed: "Your Organization already holds a Sealing Key from another Cluster. Contact Ployz support.",
+  sealing_key_not_awaited: "This command names a Sealing Key your Organization doesn't hold, so nothing was given up. "
+    + "Copy the current command from Start over in Ployz Cloud.",
   no_founding: "This Server has no unfinished start of a Cluster to let go of.",
   founding_moved_on: "Your Organization's first Server has moved on. Reset it in Ployz Cloud.",
 } as const;

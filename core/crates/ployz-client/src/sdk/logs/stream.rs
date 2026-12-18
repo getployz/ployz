@@ -204,18 +204,22 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio_stream::wrappers::ReceiverStream;
 
-    async fn streaming_session() -> (
+    /// A session entered at `machine`, serving one log stream fed by the returned sender.
+    async fn streaming_session(
+        machine: MachineId,
+    ) -> (
         Session,
         mpsc::Sender<Result<OpaquePayload, tonic::Status>>,
         tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
     ) {
         let (sender, receiver) = mpsc::channel(4);
         let receiver = Arc::new(std::sync::Mutex::new(Some(receiver)));
-        let (client, server) = rpc_stream_client(move |_| {
+        let (mut client, server) = rpc_stream_client(move |_| {
             let receiver = receiver.lock().unwrap().take().unwrap();
             async move { Ok(tonic::Response::new(ReceiverStream::new(receiver))) }
         })
         .await;
+        client.enter_at(machine);
         let session = Session {
             inner: Arc::new(SessionInner {
                 client: std::sync::Mutex::new(Some(client)),
@@ -227,10 +231,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn silent_live_reader_waits_for_its_next_line() {
-        let (session, sender, server) = streaming_session().await;
+        let machine = MachineId::random();
+        let (session, sender, server) = streaming_session(machine).await;
         let reader = session
             .container_logs(ContainerLogInput {
-                machine_id: MachineId::random(),
+                machine_id: machine,
                 container_id: ContainerId::parse("a".repeat(64)).unwrap(),
                 tail: 0,
                 follow: true,

@@ -19,7 +19,7 @@ async fn a_refused_container_tail_names_the_capability_and_the_machine() {
     let session = UnixSession::start().await;
     let mut service = DiscoveryService::new(description.clone());
     service.tail_failure = Some(tonic::Status::unimplemented(""));
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = timeout(
         Duration::from_secs(5),
         unix_session::connect(&session.directory, description.machine_id.as_str()),
@@ -64,7 +64,7 @@ async fn connect_about_returns_contract_and_branches_on_capability_names() {
     let description = advertised_description();
     let session = UnixSession::start().await;
     let _machine = session
-        .spawn_machine(
+        .spawn_fleet(
             description.machine_id,
             DiscoveryService::new(description.clone()),
         )
@@ -92,7 +92,7 @@ async fn close_drops_the_session_and_repeated_lifecycle_works() {
     let description = advertised_description();
     let session = UnixSession::start().await;
     let _machine = session
-        .spawn_machine(
+        .spawn_fleet(
             description.machine_id,
             DiscoveryService::new(description.clone()),
         )
@@ -126,7 +126,7 @@ async fn deploy_returns_success_for_a_completed_run() {
     let session = UnixSession::start().await;
     let service = DiscoveryService::new(description.clone());
     service.open_with_rows(Vec::new());
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = unix_session::connect(&session.directory, description.machine_id.as_str())
         .await
         .unwrap();
@@ -164,7 +164,7 @@ async fn deploy_reports_volume_ensure_as_the_container_operation_failure() {
     let mut service = DiscoveryService::new(description.clone());
     service.open_with_rows(Vec::new());
     service.create_container_error = Some(RpcError::conflict("Volume Ensure failed"));
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = unix_session::connect(&session.directory, description.machine_id.as_str())
         .await
         .unwrap();
@@ -215,7 +215,7 @@ async fn deploy_planning_error_is_a_typed_rpc_error() {
     let description = advertised_description();
     let session = UnixSession::start().await;
     let _machine = session
-        .spawn_machine(description.machine_id, {
+        .spawn_fleet(description.machine_id, {
             let mut service = DiscoveryService::new(description.clone());
             service.machines.clear();
             service
@@ -248,7 +248,7 @@ async fn preview_planning_error_is_a_typed_rpc_error() {
     let description = advertised_description();
     let session = UnixSession::start().await;
     let _machine = session
-        .spawn_machine(description.machine_id, {
+        .spawn_fleet(description.machine_id, {
             let mut service = DiscoveryService::new(description.clone());
             service.machines.clear();
             service
@@ -282,7 +282,7 @@ async fn preview_namespace_removal_reserved_is_a_typed_rpc_error() {
     let description = advertised_description();
     let session = UnixSession::start().await;
     let _machine = session
-        .spawn_machine(
+        .spawn_fleet(
             description.machine_id,
             DiscoveryService::new(description.clone()),
         )
@@ -309,7 +309,7 @@ async fn preview_then_confirm_executes_the_shown_plan() {
     let session = UnixSession::start().await;
     let service = DiscoveryService::new(description.clone());
     service.open_with_rows(Vec::new());
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = unix_session::connect(&session.directory, description.machine_id.as_str())
         .await
         .unwrap();
@@ -345,7 +345,7 @@ async fn confirm_after_close_fails_closed() {
     let description = advertised_description();
     let session = UnixSession::start().await;
     let _machine = session
-        .spawn_machine(
+        .spawn_fleet(
             description.machine_id,
             DiscoveryService::new(description.clone()),
         )
@@ -373,7 +373,7 @@ async fn confirm_after_the_preview_closed_does_not_claim_it_ran() {
     let description = advertised_description();
     let session = UnixSession::start().await;
     let _machine = session
-        .spawn_machine(
+        .spawn_fleet(
             description.machine_id,
             DiscoveryService::new(description.clone()),
         )
@@ -423,7 +423,7 @@ async fn node_smoke_covers_connect_about_preview_run_and_close() {
         leaving: false,
     });
     let created = service.created_containers.clone();
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     session
         .assert_sdk_script(
             "node_smoke.js",
@@ -481,7 +481,7 @@ async fn node_agent_asks_the_servers() {
                 health: ployz_core::HealthObservation::Healthy,
             },
         ));
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     session
         .assert_sdk_script("node_agent.js", description.machine_id, &[])
         .await;
@@ -562,7 +562,7 @@ async fn sdk_storage_shortage_preserves_numbers_and_actions_without_mutating() {
         copies: Default::default(),
     });
     let target_id = service.machines.first().unwrap().machine.id;
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = unix_session::connect(&session.directory, description.machine_id.as_str())
         .await
         .unwrap();
@@ -650,7 +650,7 @@ async fn sdk_preview_recovers_pool_before_observing_existing_docker_volume() {
         }],
     );
     service.recover_volume_on_storage_inspect = Some(volume);
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = unix_session::connect(&session.directory, description.machine_id.as_str())
         .await
         .unwrap();
@@ -677,7 +677,7 @@ async fn sdk_close_interrupts_blocked_data_loss_read() {
     let received = std::sync::Arc::new(tokio::sync::Notify::new());
     let mut service = DiscoveryService::new(description.clone());
     service.list_machines_blocked = Some(received.clone());
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = unix_session::connect(&session.directory, description.machine_id.as_str())
         .await
         .unwrap();
@@ -705,7 +705,7 @@ async fn sdk_close_interrupts_running_deploy_with_uncertain_error() {
     let mut service = DiscoveryService::new(description.clone());
     service.open_with_rows(Vec::new());
     service.create_container_blocked = Some(received.clone());
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = unix_session::connect(&session.directory, description.machine_id.as_str())
         .await
         .unwrap();

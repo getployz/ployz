@@ -36,7 +36,6 @@ pub struct TailLogsRequest {
 pub enum MachineLogService {
     Ployz,
     Docker,
-    Corrosion,
 }
 
 impl MachineLogService {
@@ -45,7 +44,6 @@ impl MachineLogService {
         match self {
             Self::Ployz => "ployz",
             Self::Docker => "docker",
-            Self::Corrosion => "corrosion",
         }
     }
 }
@@ -63,8 +61,7 @@ impl FromStr for MachineLogService {
         match value {
             "ployz" => Ok(Self::Ployz),
             "docker" => Ok(Self::Docker),
-            "corrosion" => Ok(Self::Corrosion),
-            _ => Err("expected ployz, docker, or corrosion"),
+            _ => Err("expected ployz or docker"),
         }
     }
 }

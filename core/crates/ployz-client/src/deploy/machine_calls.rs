@@ -215,9 +215,6 @@ pub trait CopyLifecycle: Session {
             .await?;
         answer_of(&read, 0)
     }
-    /// Best-effort parallel push of fresher Container observations to live Ingress Proxy
-    /// Machines so Caddy reloads without waiting for Corrosion gossip.
-    async fn push_route_hints(&self, proxies: &[MachineId], observations: &[ContainerObservation]);
 }
 
 pub fn answer_of(read: &LiveRoutesRead, index: usize) -> Result<RoutesRead, RpcError> {
@@ -274,22 +271,13 @@ pub trait DeployOperations: Session {
     async fn snapshot_volume(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::baton::SnapshotVolumeRequest,
-    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError>;
-    async fn baton_status(
-        &self,
-        machine_id: &MachineId,
-    ) -> Result<ployz_core::baton::BatonStatus, RpcError>;
+        request: ployz_core::mirror::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::mirror::VolumeSnapshotTaken, RpcError>;
     async fn mirror_volume(
         &self,
         machine_id: &MachineId,
         request: ployz_core::MirrorVolumeRequest,
-    ) -> Result<ployz_core::baton::VolumeMirrors, RpcError>;
-    async fn baton_hand(
-        &self,
-        machine_id: &MachineId,
-        request: ployz_core::BatonHandRequest,
-    ) -> Result<ployz_core::baton::BatonHanded, RpcError>;
+    ) -> Result<ployz_core::mirror::VolumeMirrors, RpcError>;
 }
 
 /// Placing the Ingress Proxy's doors and the Private Access router on a Machine.
@@ -413,6 +401,7 @@ impl CopyLifecycle for Client {
             .clone()
             .call::<op::ListContainers>(
                 ListContainersRequest {
+                    observed: None,
                     environment: EnvironmentValues::Redacted,
                     namespace: Some(service.namespace.clone()),
                 },
@@ -556,30 +545,14 @@ impl CopyLifecycle for Client {
         .await
         .map_err(crate::connect::rpc_error)
     }
-
-    async fn push_route_hints(&self, proxies: &[MachineId], observations: &[ContainerObservation]) {
-        Client::push_route_hints(self, proxies.iter().copied(), observations.to_vec()).await;
-    }
 }
 
 impl DeployOperations for Client {
-    async fn baton_status(
-        &self,
-        machine_id: &MachineId,
-    ) -> Result<ployz_core::baton::BatonStatus, RpcError> {
-        self.call_shared::<op::BatonStatus>(
-            ployz_core::baton::BatonStatusRequest::default(),
-            Call::once().to(&MachineTarget::from(machine_id)),
-        )
-        .await
-        .map_err(crate::connect::rpc_error)
-    }
-
     async fn mirror_volume(
         &self,
         machine_id: &MachineId,
         request: ployz_core::MirrorVolumeRequest,
-    ) -> Result<ployz_core::baton::VolumeMirrors, RpcError> {
+    ) -> Result<ployz_core::mirror::VolumeMirrors, RpcError> {
         self.call_shared::<op::MirrorVolume>(
             request,
             Call::once().to(&MachineTarget::from(machine_id)),
@@ -588,23 +561,11 @@ impl DeployOperations for Client {
         .map_err(crate::connect::rpc_error)
     }
 
-    async fn baton_hand(
-        &self,
-        machine_id: &MachineId,
-        request: ployz_core::BatonHandRequest,
-    ) -> Result<ployz_core::baton::BatonHanded, RpcError> {
-        self.call_shared::<op::BatonHand>(
-            request,
-            Call::once().to(&MachineTarget::from(machine_id)),
-        )
-        .await
-        .map_err(crate::connect::rpc_error)
-    }
     async fn snapshot_volume(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::baton::SnapshotVolumeRequest,
-    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
+        request: ployz_core::mirror::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::mirror::VolumeSnapshotTaken, RpcError> {
         self.call_shared::<op::SnapshotVolume>(
             request,
             Call::once().to(&MachineTarget::from(machine_id)),
@@ -1005,38 +966,15 @@ impl CopyLifecycle for Approved {
             .read_live_routes(observer, questions, within)
             .await
     }
-
-    async fn push_route_hints(&self, proxies: &[MachineId], observations: &[ContainerObservation]) {
-        CopyLifecycle::push_route_hints(&self.client, proxies, observations).await;
-    }
 }
 
 impl DeployOperations for Approved {
-    async fn baton_status(
-        &self,
-        machine_id: &MachineId,
-    ) -> Result<ployz_core::baton::BatonStatus, RpcError> {
-        self.client.baton_status(machine_id).await
-    }
-
     async fn mirror_volume(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::MirrorVolumeRequest,
-    ) -> Result<ployz_core::baton::VolumeMirrors, RpcError> {
-        self.client.mirror_volume(machine_id, request).await
-    }
-
-    async fn baton_hand(
-        &self,
-        machine_id: &MachineId,
-        mut request: ployz_core::BatonHandRequest,
-    ) -> Result<ployz_core::baton::BatonHanded, RpcError> {
-        if let ployz_core::BatonAsk::Pass {
-            signed: Some(signed),
-            ..
-        } = &mut request.ask
-        {
+        mut request: ployz_core::MirrorVolumeRequest,
+    ) -> Result<ployz_core::mirror::VolumeMirrors, RpcError> {
+        if let ployz_core::MirrorAsk::Land { signed, .. } = &mut request.ask {
             let carry = async |want: &ContainerWant| {
                 let carried: std::pin::Pin<Box<dyn Future<Output = Carried> + Send + '_>> =
                     Box::pin(self.approvals.carried(want));
@@ -1045,13 +983,14 @@ impl DeployOperations for Approved {
             let want = signed.want.clone();
             **signed = Box::pin(self.client.ensure_request(want, carry)).await?;
         }
-        self.client.baton_hand(machine_id, request).await
+        self.client.mirror_volume(machine_id, request).await
     }
+
     async fn snapshot_volume(
         &self,
         machine_id: &MachineId,
-        request: ployz_core::baton::SnapshotVolumeRequest,
-    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
+        request: ployz_core::mirror::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::mirror::VolumeSnapshotTaken, RpcError> {
         self.client.snapshot_volume(machine_id, request).await
     }
 
@@ -1279,6 +1218,7 @@ impl MachineCallsExt for Client {
             .clone()
             .call::<op::ListContainers>(
                 ListContainersRequest {
+                    observed: None,
                     environment: EnvironmentValues::Included,
                     namespace: Some(slot.namespace.clone()),
                 },

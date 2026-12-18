@@ -171,10 +171,7 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
                         environment: scope.at(),
                     })
                     .map(|volumes| {
-                        super::status_servers::start_anyway_volumes(
-                            &view.namespace,
-                            &volumes.volumes,
-                        )
+                        super::status_servers::moved_volumes(&view.namespace, &volumes.volumes)
                     })
                     .unwrap_or_default();
                 let servers = super::status_servers::attention(

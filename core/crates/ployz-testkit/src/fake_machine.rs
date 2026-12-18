@@ -115,7 +115,6 @@ impl Proxies {
 pub fn live_routes(
     questions: &[RouteQuestion],
     complete: bool,
-    down: BTreeSet<MachineId>,
     mut routes: impl FnMut(&QualifiedService) -> BTreeMap<MachineId, Option<BTreeSet<ContainerId>>>,
 ) -> LiveRoutesRead {
     let answers = questions
@@ -152,11 +151,7 @@ pub fn live_routes(
                 .collect(),
         })
         .collect();
-    LiveRoutesRead {
-        answers,
-        complete,
-        down,
-    }
+    LiveRoutesRead { answers, complete }
 }
 
 /// Serves a [`FakeMachine`] as the Machine API.

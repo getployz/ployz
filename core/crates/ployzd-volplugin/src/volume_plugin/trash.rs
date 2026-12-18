@@ -43,9 +43,9 @@ use std::fmt;
 use axum::{Json, extract::State};
 use chrono::DateTime;
 use ployz_core::{
-    EmptyTrashRequest, REPLACE_EMPTY_BYTES, Replace, RestoreTrashRequest, RpcError, SlotRole,
+    EmptyTrashRequest, REPLACE_EMPTY_BYTES, Replace, RestoreTrashRequest, RpcError,
     TRASH_SWEEP_HOURS, TrashEmptied, TrashEntry, TrashFailure, TrashId, TrashList, TrashPlace,
-    TrashRestore, TrashRestored, TrashRestoredInto, UnreadableTrash, WriterEpoch,
+    TrashRestore, TrashRestored, TrashRestoredInto, UnreadableTrash,
 };
 use ring::rand::{SecureRandom as _, SystemRandom};
 
@@ -113,7 +113,7 @@ impl Was {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Pin {
     id: TrashId,
-    epoch: WriterEpoch,
+    epoch: u32,
 }
 
 impl Pin {
@@ -121,7 +121,7 @@ impl Pin {
         let (id, epoch) = value.split_once(':')?;
         Some(Self {
             id: TrashId::parse(id).ok()?,
-            epoch: WriterEpoch::new(epoch.parse().ok()?),
+            epoch: epoch.parse().ok()?,
         })
     }
 }
@@ -156,7 +156,7 @@ struct Entry<'datasets> {
 
 impl Entry<'_> {
     /// The epoch a restore of this entry pinned it at; a pin naming another ID is stale.
-    fn pinned(&self) -> Option<WriterEpoch> {
+    fn pinned(&self) -> Option<u32> {
         self.pin
             .filter(|pin| pin.id == self.id)
             .map(|pin| pin.epoch)
@@ -309,7 +309,7 @@ impl VolumeStorage {
                 Write::Set(Mark::TrashedAt, self.now_seconds().to_string()),
             ])
             .await?;
-        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Marked"), None);
+        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Marked"));
         let mut bytes = [0; 16];
         SystemRandom::new()
             .fill(&mut bytes)
@@ -317,7 +317,7 @@ impl VolumeStorage {
         let id = TrashId::from_bytes(bytes);
         let entry = DatasetLayout::new(pool).trash_entry(&id);
         self.rename_into(&parent, dataset, &entry).await?;
-        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Renamed"), None);
+        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Renamed"));
         self.settle_entry(&entry).await?;
         self.bury(&entry, true).await?;
         Ok(id)
@@ -783,7 +783,7 @@ impl VolumeStorage {
                 entry.id
             )));
         }
-        let epoch = self.restore_epoch(entry).await?;
+        let epoch = entry.pinned().unwrap_or(1);
         let hours = self.sweep_hours(&layout.trash_parent()).await?;
         let pin = Pin {
             id: entry.id,
@@ -802,27 +802,6 @@ impl VolumeStorage {
             place: entry.place,
             state: TrashRestore::Pinned { epoch },
             replaced: None,
-        })
-    }
-
-    async fn restore_epoch(&self, entry: &Entry<'_>) -> std::result::Result<WriterEpoch, RpcError> {
-        if let Some(epoch) = entry.pinned() {
-            return Ok(epoch);
-        }
-        let held = self.marks(&entry.dataset.name).local(Mark::Epoch).await?;
-        let next = match held.as_deref() {
-            None => Some(1),
-            Some(held) => held
-                .parse::<u32>()
-                .ok()
-                .and_then(|held| held.checked_add(1)),
-        };
-        next.map(WriterEpoch::new).ok_or_else(|| {
-            RpcError::conflict(format!(
-                "{}'s deleted copy shows epoch {}, the highest there is.",
-                entry.name,
-                held.unwrap_or_default()
-            ))
         })
     }
 
@@ -894,7 +873,7 @@ impl VolumeStorage {
             self.set_verified(&entry.dataset.name, "refquota", &requested.to_string())
                 .await?;
         }
-        let epoch = self.restore_epoch(&entry).await.map_err(refused)?;
+        let epoch = entry.pinned().unwrap_or(1);
         let entry = Entry {
             pin: Some(Pin {
                 id: entry.id,
@@ -920,11 +899,11 @@ impl VolumeStorage {
         let name = &entry.name;
         let path = &entry.dataset.name;
         let layout = DatasetLayout::of(pool);
-        let Some(epoch) = entry.pinned() else {
+        if entry.pinned().is_none() {
             return Err(RpcError::conflict(format!(
                 "Trash entry {id} isn't being restored any more."
             )));
-        };
+        }
         if Self::dataset(datasets, pool, name)?.is_some() {
             return Err(RpcError::conflict(format!(
                 "Volume {name} already has a copy on this Server; delete it, then run this again."
@@ -934,11 +913,8 @@ impl VolumeStorage {
         // A delete stopped before it settled the entry left it mountable.
         self.settle_entry(path).await?;
         let mut marks = vec![
-            Write::Set(Mark::Epoch, epoch.to_string()),
             Write::Set(Mark::TrashRestored, id.to_string()),
             Write::Inherit(Mark::TrashRestoring),
-            Write::Inherit(Mark::Cut),
-            Write::Inherit(Mark::Promote),
             Write::Inherit(Mark::Seed),
         ];
         if hidden {
@@ -947,15 +923,15 @@ impl VolumeStorage {
             marks.push(Write::Inherit(Mark::Restored));
         }
         self.marks(path).apply(&marks).await?;
-        self.zfs(&["set", "readonly=off", path]).await?;
+        self.zfs(&["inherit", "readonly", path]).await?;
         if !hidden {
             entry.was.put_back(self, path).await?;
         }
         self.ensure_root(datasets, &layout.root_parent()).await?;
-        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Readied"), None);
+        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Readied"));
         let root = layout.root(name);
         self.zfs(&["rename", path, &root]).await?;
-        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Promoted"), None);
+        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Promoted"));
         self.finish_restore(&layout, &root, id).await
     }
 
@@ -1006,7 +982,6 @@ impl VolumeStorage {
         id: TrashId,
     ) -> std::result::Result<TrashRestored, RpcError> {
         self.finish_promote(root).await?;
-        let marks = self.marks(root);
         let Place::Root(name) = layout.place(root) else {
             return Err(PluginError::from(format!("{root} is not a Volume root")).into());
         };
@@ -1017,9 +992,7 @@ impl VolumeStorage {
             id,
             name: name.wire(),
             place: TrashPlace::Root,
-            state: TrashRestore::Restored {
-                epoch: marks.epoch().await?,
-            },
+            state: TrashRestore::Restored { epoch: 1 },
             replaced: None,
         })
     }
@@ -1036,7 +1009,7 @@ impl VolumeStorage {
                 ))
             })?;
             was.put_back(self, root).await?;
-            crate::faults::kill_inside(crate::faults::Point::Verb("Trash.WasBack"), None);
+            crate::faults::kill_inside(crate::faults::Point::Verb("Trash.WasBack"));
         }
         self.unmark(root).await
     }
@@ -1156,7 +1129,6 @@ impl VolumeStorage {
         if entry.place == TrashPlace::Slot {
             self.marks(path)
                 .apply(&[
-                    Write::Set(Mark::Role, SlotRole::OldCopy.as_str().to_owned()),
                     Write::Inherit(Mark::Pull),
                     Write::Inherit(Mark::MirrorHome),
                     Write::Inherit(Mark::MirrorRequest),
@@ -1183,14 +1155,11 @@ impl VolumeStorage {
                 self.create_marked_slot(
                     &parent,
                     dataset.refquota,
-                    &[
-                        (Mark::Role, SlotRole::OldCopy.as_str().to_owned()),
-                        (Mark::TrashRestoring, id.to_string()),
-                    ],
+                    &[(Mark::TrashRestoring, id.to_string())],
                 )
                 .await?;
             }
-            crate::faults::kill_inside(crate::faults::Point::Verb("Trash.SlotMade"), None);
+            crate::faults::kill_inside(crate::faults::Point::Verb("Trash.SlotMade"));
             entry.was.put_back(self, path).await?;
             self.zfs(&["rename", path, &layout.slot_fs(name)]).await?;
             let slot_fs = layout.slot_fs(name);
@@ -1408,7 +1377,7 @@ impl VolumeStorage {
                 Write::Set(Mark::TrashRestoring, id.to_string()),
             ])
             .await?;
-        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.IntoReadied"), None);
+        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.IntoReadied"));
         let root = layout.root(&into);
         if let Err(error) = self.zfs(&["rename", path, &root]).await {
             let _ = self
@@ -1421,7 +1390,7 @@ impl VolumeStorage {
                 .await;
             return Err(error.into());
         }
-        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.IntoRenamed"), None);
+        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.IntoRenamed"));
         self.finish_restore_into(
             &layout,
             &root,
@@ -1474,16 +1443,9 @@ impl VolumeStorage {
         // earlier ZFS mark write has committed.
         self.marks(root)
             .apply(&[
-                Write::Inherit(Mark::Cut),
-                Write::Inherit(Mark::Promote),
                 Write::Inherit(Mark::Seed),
                 Write::Inherit(Mark::CopyStep),
                 Write::Inherit(Mark::TrashPin),
-                Write::Inherit(Mark::Pulled),
-                Write::Inherit(Mark::Image),
-                Write::Inherit(Mark::Arrived),
-                Write::Inherit(Mark::Departed),
-                Write::Set(Mark::Epoch, "1".to_owned()),
                 Write::Set(Mark::Origin, origin.to_string()),
                 Write::Set(Mark::Restored, "on".to_owned()),
                 Write::Set(Mark::TrashRestored, id.to_string()),

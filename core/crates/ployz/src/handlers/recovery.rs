@@ -757,7 +757,6 @@ mod tests {
             machine: None,
             phase: ployz_core::LocalMachinePhase::Participating,
             advertised_endpoints: Vec::new(),
-            store_version: Default::default(),
             rtts: Vec::new(),
             management_clients: Vec::new(),
             passkeys: Vec::new(),

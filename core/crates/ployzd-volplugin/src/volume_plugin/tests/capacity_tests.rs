@@ -23,11 +23,11 @@ async fn device_pool_recovery_preserves_volumes_through_every_admission_route() 
                 &format!(
                     r#"  zpool)
     case "$*" in
-      import) printf '   pool: ployz-device\n'; exit 0 ;;
+      import) printf '   pool: ployz-device\ncomment: ployz-v1\n'; exit 0 ;;
       'import -N ployz-device') touch '{}/device-imported'; exit 0 ;;
-      'list -Hp -o name,guid,size,allocated,free,health,readonly')
+      'list -Hp -o name,guid,size,allocated,free,health,readonly,comment')
         if [ -e '{}/device-imported' ]; then
-          printf 'ployz-device\t7\t8589934592\t0\t8589934592\tONLINE\toff\n'
+          printf 'ployz-device\t7\t8589934592\t0\t8589934592\tONLINE\toff\tployz-v1\n'
         fi
         exit 0 ;;
     esac
@@ -246,16 +246,16 @@ async fn batch_preparation_reserves_capacity_before_docker_creates_volumes() {
 }
 
 fn snapshotted(test: &TestDir, dataset: &str) {
-    super::inspect_tests::set_property(test, dataset, "used", "3000");
-    super::inspect_tests::set_property(test, dataset, "usedbydataset", "1000");
-    super::inspect_tests::set_property(test, dataset, "referenced", "2000");
+    super::harness::set_property(test, dataset, "used", "3000");
+    super::harness::set_property(test, dataset, "usedbydataset", "1000");
+    super::harness::set_property(test, dataset, "referenced", "2000");
 }
 
 #[tokio::test]
 async fn a_root_reports_the_bytes_it_references_not_what_its_snapshots_hold() {
     let test = test_dir();
     snapshotted(&test, "tank/ployz/data");
-    let (socket, server) = super::inspect_tests::start(&test, USABLE_POOL, &["root", "volume"]);
+    let (socket, server) = super::harness::start(&test, USABLE_POOL, &["root", "volume"]);
 
     let get = post(&socket, "/VolumeDriver.Get", json!({"Name":"data"})).await;
     assert_eq!(
@@ -275,7 +275,7 @@ async fn a_root_reports_the_bytes_it_references_not_what_its_snapshots_hold() {
 #[tokio::test]
 async fn a_slot_reports_the_bytes_its_copy_references() {
     let test = test_dir();
-    let (socket, server) = super::inspect_tests::start(&test, USABLE_POOL, &["root", "mirror"]);
+    let (socket, server) = super::harness::start(&test, USABLE_POOL, &["root", "mirror"]);
     let capacity = post(&socket, "/Storage.Inspect", json!(null)).await;
     assert_eq!(
         capacity.pointer("/Ok/copies/data/used_bytes").unwrap(),
@@ -295,22 +295,6 @@ async fn a_slot_reports_the_bytes_its_copy_references() {
         capacity.pointer("/Ok/copies/data/used_bytes").unwrap(),
         2000,
         "{capacity}"
-    );
-    server.abort();
-}
-
-#[tokio::test]
-async fn a_cut_root_answers_get_with_the_bytes_its_slot_references() {
-    let test = test_dir();
-    fs::write(test.0.join("mirror-fs"), "").unwrap();
-    snapshotted(&test, "tank/ployz-mirror/data/fs");
-    super::inspect_tests::set_property(&test, "tank/ployz-mirror/data/fs", "ployz:cut", "on");
-    let (socket, server) = super::inspect_tests::start(&test, USABLE_POOL, &["root", "mirror"]);
-    let get = post(&socket, "/VolumeDriver.Get", json!({"Name":"data"})).await;
-    assert_eq!(
-        get.pointer("/Volume/Status/used_bytes").unwrap(),
-        2000,
-        "{get}"
     );
     server.abort();
 }
@@ -345,9 +329,9 @@ fn committed_pool_with_slot(
                 &format!(
                     r#"  zpool)
     case "$*" in
-      import) printf '   pool: ployz-device\n'; exit 0 ;;
-      'list -Hp -o name,guid,size,allocated,free,health,readonly')
-        printf 'ployz-device\t7\t{}\t{}\t0\tONLINE\toff\n'
+      import) printf '   pool: ployz-device\ncomment: ployz-v1\n'; exit 0 ;;
+      'list -Hp -o name,guid,size,allocated,free,health,readonly,comment')
+        printf 'ployz-device\t7\t{}\t{}\t0\tONLINE\toff\tployz-v1\n'
         exit 0 ;;
     esac
 "#,

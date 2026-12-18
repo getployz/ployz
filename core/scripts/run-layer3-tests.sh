@@ -95,8 +95,8 @@ run_suite cluster cargo test --locked --no-fail-fast \
     --test cluster \
     -- --ignored --test-threads=1
 
-run_suite replicated_store cargo test --locked --no-fail-fast --package ployzd-core --lib \
-    corrosion::integration_tests::replicated_store_preserves_partial_and_contradictory_observations \
+run_suite subnet_conflict cargo test --locked --no-fail-fast --package ployz-testkit --lib \
+    subnet_conflict::forget_restores_only_the_surviving_holder \
     -- --ignored --exact --test-threads=1
 
 run_suite deploy_execution cargo test --locked --no-fail-fast --package ployz --lib \

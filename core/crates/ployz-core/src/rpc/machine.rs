@@ -13,8 +13,8 @@ use crate::{
     AdvertisedEndpoint, CapabilityName, Machine, MachineId, MachineName, MachineRuntime,
     MachineUpdate, PinnedAddresses, SelectedEndpoint, StorageChoice, WireGuardPublicKey,
     authority::{
-        AutoDeployRule, CommitApproval, EndSession, ProposalApproval, RemovalApproval,
-        SessionAdmission, Signed, Timestamp,
+        AutoDeployRule, CommitApproval, EndSession, ProposalApproval, ReceiptProof, ReceiptTrust,
+        RemovalApproval, SessionAdmission, Signed, Timestamp,
     },
 };
 
@@ -176,10 +176,14 @@ pub enum SessionSigned {
     Bundle(Signed<ProposalApproval>),
 }
 
+/// A Server's witness of what a session signed: when it verified it live, and its receipt
+/// to carry as that statement's `witness`, or for a step, its bundle's. A resend answers
+/// the same kept receipt.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SessionWitnessed {
     pub at: Timestamp,
+    pub receipt: ReceiptProof,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -188,10 +192,23 @@ pub struct AdmittedVersionsRequest {
     pub versions: Vec<SessionAdmission>,
 }
 
-/// When a Server admitted each version asked while its session was live, in order, or none.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+/// A Server's admission of each version asked while its session was live, in order, or
+/// none, and the Members whose receipts it takes now.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
 pub struct VersionsAdmitted {
-    pub admitted_at: Vec<Option<Timestamp>>,
+    pub admitted: Vec<Option<SessionAdmitted>>,
+    /// This Server's installation and current Members, `None` while it has no roster.
+    pub trust: Option<ReceiptTrust>,
+}
+
+/// When a Server admitted one version while its session was live, and its receipt to carry
+/// as that version's `admission`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SessionAdmitted {
+    pub at: Timestamp,
+    pub receipt: ReceiptProof,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -215,6 +232,7 @@ pub struct RegisterRequest {
     pub name: MachineName,
     pub storage: StorageChoice,
     pub public_key: WireGuardPublicKey,
+    pub waypost_key: crate::WaypostPublicKey,
     #[serde(default)]
     pub public_ip: Option<IpAddr>,
     pub advertised_endpoints: Vec<AdvertisedEndpoint>,
@@ -342,7 +360,7 @@ pub enum ListedProjection {
     Doors,
     /// The enrollment snapshot's network and Machines; the listing's own Machines are empty.
     Allocation,
-    /// The enrollment snapshot's network and store versions only.
+    /// The enrollment snapshot's network only.
     Versions,
 }
 
@@ -409,9 +427,7 @@ pub struct UpdateMachineRequest {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct Registered {
     pub assigned_machine: Machine,
-    pub visible_peers: Vec<Machine>,
-    pub target_versions: BTreeMap<String, i64>,
-    /// Absent from an issuer that holds no Sealing Key, or predates it.
+    /// Cloud omits the capsule when returning an existing directory member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub sealing_key: Option<crate::SealedSealingKey>,
@@ -477,8 +493,8 @@ pub struct MachineUpdated {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Departed {
-    /// It answered Leave with [`Left::Left`]: its reset committed. `row_warning` is that
-    /// reply's `reset_warning`, why its own row removal failed after the reset.
+    /// Leave confirmed the reset. A warning remains if the old Cluster might
+    /// still list this Machine and no subsequent Forget confirmed its removal.
     Reset { row_warning: Option<String> },
     /// Its Leave failed as unavailable or unreachable, so no successful Leave reply confirmed
     /// the reset: it may have reset and lost its reply. Its row was forgotten anyway.
@@ -583,6 +599,7 @@ impl RegisterRequest {
                 .assigned_subnet
                 .is_none_or(|subnet| allocation.subnet == subnet)
             && allocation.public_key == self.public_key
+            && allocation.waypost_key == self.waypost_key
             && allocation.public_ip == self.public_ip
             && allocation.advertised_endpoints == self.advertised_endpoints
             && allocation.policy == self.initial_policy

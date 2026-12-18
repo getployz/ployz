@@ -7,7 +7,6 @@ import { cachedDiffVersion } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { StoreRefused } from "#/lib/refusal";
 import { useVolumeLossCheck, type VolumeLossCheck } from "#/modules/config-store/use-volume-loss-check";
-import type { PlacementLoss } from "#/modules/volume-placement/volume-placement.review";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
 import type { RiskLine } from "#/modules/deploy-approval/change-rows";
@@ -16,7 +15,6 @@ import { type Confirm, useDeployTap } from "#/modules/deploy-approval/deploy-she
 import type { Ask } from "#/modules/deploy-approval/deploy-tap";
 import { useSaveTap } from "#/modules/deploy-approval/save-sheet";
 type Action = "deploy" | "publish";
-const NO_PLACEMENT_LOSS: PlacementLoss = { items: [], losesWrites: false, accept: [], version: (version) => version };
 /** A Deploy's own words: what it ships (optional; the Store trims it). */
 type Message = string | null;
 /** Whether a Deploy keeps the Services the Environment runs but doesn't hold; by default it removes them. */
@@ -34,10 +32,8 @@ type Outcome = { status: "done" } | { status: "failed" } | { status: "asks"; los
  * each in the Environment's write queue after its pending edits, so the CLI and this tab share one queue of Deployments.
  *
  * When a Deploy or Save only would delete Volume data the Servers hold, the Store refuses with `confirmation_required`;
- * the user reads every Volume that goes, types where, and it runs again accepting exactly those. A Deploy whose staged
- * copy changes delete a copy or drop a restore's writes asks the same way before it goes, from `placementLoss` when this
- * tab has it, else from Cloud's refusal, which checks the copies again at admission. Any other refusal (Servers that
- * can't be checked, a newer version) is the writer's toast. An admitted Deploy opens its page.
+ * the user reads every Volume that goes, types where, and it runs again accepting exactly those. Any other refusal
+ * (Servers that can't be checked, a newer version) is the writer's toast. An admitted Deploy opens its page.
  *
  * Pressing Deploy in a field with a dirty setting edit waits for the blur-triggered edit(s) to settle and then
  * deploys seamlessly against the updated review version (aborting without deploying if an edit fails or is refused).
@@ -46,7 +42,7 @@ type Outcome = { status: "done" } | { status: "failed" } | { status: "asks"; los
  */
 export function useStoreChangeActions(organizationSlug: string, environment: EnvironmentRef,
   /** The version of the review the user sees: every action acts on exactly it, and a newer one is refused. */
-  version: string, onAdmitted: (deploymentId: string) => void, placementLoss: PlacementLoss = NO_PLACEMENT_LOSS,
+  version: string, onAdmitted: (deploymentId: string) => void,
   removed: readonly string[] = []) {
   const writer = useStoreWriter(organizationSlug);
   const tap = useDeployTap(organizationSlug);
@@ -89,7 +85,6 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
 
   /** Deploys or saves; resolves with how it went, holding what it would delete when the Store asks first. */
   const extra: RiskLine[] = [
-    ...placementLoss.items.map((item): RiskLine => ({ key: `loss:${item.name}`, subject: item.name, label: "Deletes data", risk: "loss", detail: item.detail })),
     ...removed.map((name): RiskLine => ({ key: `removed:${name}`, subject: name, label: "Removed", risk: "loss" })),
   ];
   const confirm: Confirm = (ask) => {
@@ -179,13 +174,6 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
       inFlight.current = false;
       setReview(null);
     };
-    if (placementLoss.items.length > 0) {
-      const check = { items: placementLoss.items, evidence: { accept: placementLoss.accept, version: placementLoss.version(version) }, losesWrites: placementLoss.losesWrites };
-      void tap.approve(deployCommand(crypto.randomUUID(), { accept: [], version }, message, choice), asks)
-        .then((signed) => { if (signed) setLoss({ action: "deploy", check, message, choice }); })
-        .finally(done);
-      return;
-    }
     void run("deploy", { accept: [], version }, message, choice, asks).then(ask).finally(done);
   }
 

@@ -242,11 +242,12 @@ it.live("a join to a Cluster that doesn't answer fails at once, naming Forget Se
 
 function identity(machineId: string) {
   return {
-    protocolVersion: 1 as const,
+    protocolVersion: 2 as const,
     machineId: Schema.decodeUnknownSync(rustMachineIdSchema)(machineId),
     initialPolicy: { labels: {}, accepts_builds: true, accepts_services: true, accepts_ingress: true },
     name: `server-${machineId.slice(0, 4)}`,
-    publicKey: createHash("sha256").update(machineId).digest("base64"),
+    publicKey: [...createHash("sha256").update(machineId).digest()],
+    waypostKey: [...createHash("sha256").update("waypost").update(machineId).digest()],
     advertisedEndpoints: ["10.0.0.9:51820"],
     requestedStorage: "none" as const,
   };

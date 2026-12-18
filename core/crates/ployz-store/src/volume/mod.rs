@@ -4,7 +4,6 @@
 //! needs its destructive review (see `crate::removal`).
 
 pub(crate) mod birth;
-pub(crate) mod failover;
 pub(crate) mod first_copy;
 pub(crate) mod query;
 pub(crate) mod size;
@@ -28,9 +27,6 @@ use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
 use crate::settings::{SettingPath, Target};
 use crate::storage::Tx;
 use crate::storage::json_text;
-pub use failover::{
-    FailoverRecorded, RecordFailover, RecordStartAnyway, Remounted, StartAnywayRecorded,
-};
 pub(crate) use size::{StorageRule, check_storage};
 
 /// Create a Volume, optionally mounted into Services.
@@ -282,6 +278,10 @@ pub struct RestoreVolume {
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
     pub keep_as_new: bool,
+    /// The Server that holds the point and lands the copy: the only one whose copy starts
+    /// the new Volume's first writer.
+    #[ts(type = "string")]
+    pub machine: ployz_core::MachineId,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -339,7 +339,7 @@ pub(crate) fn stage_restore(
     drop(environment);
     let namespace = crate::deployment::reserve_namespace(tx, who, &summary)?;
     let source_birth = birth::born(tx, &summary.id)?.remove(&old.resource_id);
-    let restore_birth = birth::mint(&namespace, &name)?;
+    let restore_birth = birth::mint(&namespace, &name, restore.machine)?;
     let created = create_volume(
         tx,
         who,
@@ -404,6 +404,10 @@ pub struct RestoreBackup {
     pub origin: ployz_core::VolumeOrigin,
     #[ts(type = "string")]
     pub manifest: ployz_core::backup::ManifestDigest,
+    /// The Server that seeds the copy: the only one whose copy starts the new Volume's
+    /// first writer.
+    #[ts(type = "string")]
+    pub machine: ployz_core::MachineId,
     pub bound: ployz_core::ProvisionedVolumeMaximumBytes,
     pub at: ployz_core::authority::Timestamp,
     pub made_at: ployz_core::authority::Timestamp,
@@ -494,6 +498,8 @@ pub(crate) fn stage_backup_restore(
         made_at: restore.made_at,
         nonce: restore.nonce,
         adopts: None,
+        first_on: Some(restore.machine),
+        restored: true,
     };
     let from = restore.origin.to_string();
     let created = create_volume(
@@ -642,6 +648,13 @@ pub(crate) fn stage_trash_restore(
     restore: &RestoreTrash,
     trusted: &Trusted,
 ) -> Result<RestoreStaged, RpcError> {
+    // Only a person's Device approves the Server's half, so an agent's draft would stay behind.
+    if trusted.agent.is_some() {
+        return Err(error::forbidden(
+            "A Trash restore needs a person. Do it in Ployz Cloud (or with ployz).",
+            json!({}),
+        ));
+    }
     let environment = scope::lock(tx, who, &restore.environment)?;
     crate::removal::unless_trashed(tx, &environment)?;
     let summary = environment.summary.clone();
@@ -653,6 +666,8 @@ pub(crate) fn stage_trash_restore(
         made_at: restore.made_at,
         nonce: restore.nonce,
         adopts: None,
+        first_on: Some(restore.machine),
+        restored: true,
     };
     let created = create_volume(
         tx,

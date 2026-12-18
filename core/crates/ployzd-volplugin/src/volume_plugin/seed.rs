@@ -33,8 +33,8 @@ use crate::{
 use axum::{Json, extract::State};
 use ployz_core::authority::{StepDigest, Timestamp};
 use ployz_core::{
-    CopyRefusal, DockerVolumeName, RpcError, SeedVolumeRequest, SetVolumeCopyRefused, Snapshot,
-    SnapshotGuid, SwitchError, VolumeCopyView, VolumeGen, VolumeOrigin,
+    DockerVolumeName, RpcError, SeedVolumeRequest, Snapshot, SnapshotGuid, SwitchError,
+    VolumeCopyView, VolumeOrigin,
 };
 use tokio::{io::AsyncWriteExt as _, process::Command};
 
@@ -66,7 +66,7 @@ enum SeedProgress {
     Landed,
     /// No root, and the registry's receive of `into` is alive, or a child it dropped is,
     /// whatever its target and whether or not a slot of `into` exists:
-    /// [`super::transfer::Receives::seed_failure`] answers [`Busy`] before it compares
+    /// [`super::transfer::Receives::take_failure`] answers [`Busy`] before it compares
     /// targets.
     Copying,
     /// No root, and the registry's receive of `into` ended failed, with no child it dropped
@@ -111,7 +111,7 @@ impl Renamed {
             )));
         }
         storage.zfs(&["inherit", "mountpoint", root]).await?;
-        storage.zfs(&["set", "readonly=off", root]).await?;
+        storage.zfs(&["inherit", "readonly", root]).await?;
         if let Some(parent) = &self.parent {
             storage.destroy(parent, Holds::Nothing).await?;
         }
@@ -154,7 +154,6 @@ impl Copied {
                     SwitchError::DockerUnavailable.rpc_error(copy_unlisted(into, &cause))
                 }
             })?;
-        // The slot may be a mirror that pulled this point; landed, it is no received copy.
         storage
             .marks(fs)
             .land(guid, copy.map(|copy| &copy.step))
@@ -196,14 +195,6 @@ impl Stale {
         into: &VolumeName,
         bound: u64,
     ) -> Result<(), RpcError> {
-        if let Some(fs) = &self.fs
-            && storage.written_here(fs).await?
-        {
-            return Err(SwitchError::Precondition.rpc_error(format!(
-                "Volume {into} is held in slot {}; promote or restore it before seeding it",
-                self.parent
-            )));
-        }
         let mut commitment = Commitment::of(pool, datasets, bound)?;
         commitment.bytes = commitment.bytes.saturating_sub(self.bound);
         commitment.requested = commitment.requested.saturating_sub(self.bound);
@@ -236,12 +227,6 @@ impl Stale {
         let Some(fs) = &self.fs else {
             return Ok(());
         };
-        if storage.written_here(fs).await? {
-            return Err(SwitchError::Precondition.rpc_error(format!(
-                "Volume {into} is held in slot {}; promote or restore it before seeding it",
-                self.parent
-            )));
-        }
         storage.discard_copy(&self.parent, fs, into, None).await?;
         Ok(())
     }
@@ -388,28 +373,13 @@ impl VolumeStorage {
         let into = VolumeName::try_from(&request.into)?;
         let guid = request.guid;
         let held = self.admit_mutation().await?;
-        if let Err(newest) = self.receives.admit_seed(&into, request.r#gen) {
-            return Err(SetVolumeCopyRefused {
-                reason: CopyRefusal::Stale,
-                copy: None,
-                floor: Some(newest),
-                holder: None,
-            }
-            .rpc_error(format!(
-                "a later seed of Volume {into} reached this Machine, at lane {newest}"
-            )));
-        }
         let pool = match copy.map(|copy| copy.from) {
             Some(CopySource::Backup { bound }) => self.first_pool(bound, &into).await?,
             Some(CopySource::Point) | None => self.one_pool().await?,
         };
         let datasets = self.datasets(&pool).await?;
-        // A reply records a run only for a failure its decision answered. A receive ends
-        // outside the mutation, so a failure the decision found still running is not shown.
-        // A failed receive whose dropped child the decision found alive is shown as
-        // receiving with its failure, recording no run, so Cloud can end the run.
         let view = match self
-            .seed_progress(&held, &pool, &datasets, &into, (guid, copy), request.r#gen)
+            .seed_progress(&held, &pool, &datasets, &into, (guid, copy))
             .await?
         {
             SeedProgress::Taken => Err(SwitchError::Precondition.rpc_error(match copy {
@@ -532,7 +502,7 @@ impl VolumeStorage {
     }
 
     /// The one read of [`SeedProgress`], under the mutation `_held`, for a Seed of the seed
-    /// run `run`. Its only registry read is [`super::transfer::Receives::seed_failure`],
+    /// run `run`. Its only registry read is [`super::transfer::Receives::take_failure`],
     /// which answers and records `run`, or for a later run than the failure was answered
     /// to clears, in one step: a receive task ends outside the mutation, so two reads could
     /// each see a different side of that end. Under `copy`, a root of `into` the seed goes
@@ -545,7 +515,6 @@ impl VolumeStorage {
         datasets: &[Dataset],
         into: &VolumeName,
         (guid, copy): (SnapshotGuid, Option<&CopyBinding>),
-        run: Option<VolumeGen>,
     ) -> Result<SeedProgress, RpcError> {
         let birth = copy.map(|copy| copy.birth);
         let root = DatasetLayout::of(pool).root(into);
@@ -604,7 +573,7 @@ impl VolumeStorage {
         } else {
             None
         };
-        match self.receives.seed_failure(into, pulling.as_ref(), run) {
+        match self.receives.take_failure(into, pulling.as_ref()) {
             Err(Busy) if bound => return Ok(SeedProgress::Copying),
             Ok(Some(failure)) if bound => return Ok(SeedProgress::Failed(failure)),
             Err(Busy) | Ok(Some(_)) => return Ok(SeedProgress::Taken),

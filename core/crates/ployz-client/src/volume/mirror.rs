@@ -2,10 +2,10 @@
 
 use chrono::Utc;
 use ployz_core::{
-    DockerVolumeName, Hint, MachineId, MachineTarget, MirrorVolumeRequest, RpcErrorCode,
-    SealingPublicKey, SlotId, SlotRole, VolumeCopy,
+    DockerVolumeName, Hint, MachineId, MachineTarget, MirrorAsk, MirrorVolumeRequest, RpcErrorCode,
+    SealingPublicKey, SlotId, VolumeCopy,
     authority::{MirrorStopStep, Signed},
-    baton::{MirrorAsk, VolumeMirror, VolumeMirrors, VolumeUsage},
+    mirror::{VolumeMirror, VolumeMirrors, VolumeUsage},
     op,
 };
 use serde::Serialize;
@@ -13,7 +13,6 @@ use serde::Serialize;
 use super::restore::{Seen, Unseen, copies};
 use crate::cluster::{Call, Deadline};
 use crate::connect::TARGET_RPC_TIMEOUT;
-use crate::failover::{FailoverChoice, offered};
 use crate::failure::Failure as Error;
 use crate::ui::Tone;
 use ployz_core::Bytes;
@@ -29,14 +28,27 @@ impl Servers {
     /// The Server `target` names: its Machine ID, else its name.
     ///
     /// # Errors
-    /// Returns `not_found` when no Server in the Cluster matches `target`.
+    /// Returns `not_found` when no Server in the Cluster matches `target`, and `ambiguous`
+    /// when several share the name.
     pub fn named(&self, target: &str) -> Result<&Seen, Error> {
         let id = MachineId::parse(target).ok();
-        self.seen
+        if let Some(seen) = self.seen.iter().find(|seen| Some(seen.id) == id) {
+            return Ok(seen);
+        }
+        let named = self
+            .seen
             .iter()
-            .find(|seen| Some(seen.id) == id)
-            .or_else(|| self.seen.iter().find(|seen| seen.name == target))
-            .ok_or_else(|| Error::not_found(format!("No Server {target} is in this Cluster.")))
+            .filter(|seen| seen.name == target)
+            .collect();
+        match ployz_core::NameMatches::from_matches(named) {
+            ployz_core::NameMatches::One(seen) => Ok(seen),
+            ployz_core::NameMatches::None => Err(Error::not_found(format!(
+                "No Server {target} is in this Cluster."
+            ))),
+            several @ ployz_core::NameMatches::Ambiguous { .. } => {
+                Err(ambiguous(target, several.iter().map(|seen| seen.id)))
+            }
+        }
     }
 
     /// # Errors
@@ -173,11 +185,14 @@ pub async fn seen_on(
 pub fn mirrors(answer: VolumeMirrors) -> Vec<VolumeMirror> {
     match answer {
         VolumeMirrors::Mirrors { mirrors, .. } => mirrors,
-        VolumeMirrors::Started { .. } | VolumeMirrors::Stopped => Vec::new(),
+        VolumeMirrors::Started { .. }
+        | VolumeMirrors::Stopped
+        | VolumeMirrors::Fenced
+        | VolumeMirrors::Landed => Vec::new(),
     }
 }
 
-const LAGGING_AFTER_SECONDS: i64 = 3 * ployz_core::baton::MIRROR_PULL_EVERY.as_secs() as i64;
+const LAGGING_AFTER_SECONDS: i64 = 3 * ployz_core::mirror::MIRROR_PULL_EVERY.as_secs() as i64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
@@ -254,17 +269,10 @@ pub fn state_at(
     }
 }
 
-#[must_use]
-pub fn takes_over(offered: &[FailoverChoice], machine: MachineId, slot: SlotId) -> bool {
-    offered
-        .iter()
-        .any(|choice| choice.server == machine && choice.slot == slot && choice.blocked.is_none())
-}
-
 fn within_a_pull() -> String {
     format!(
         "next pull within {} min",
-        ployz_core::baton::MIRROR_PULL_EVERY.as_secs() / 60
+        ployz_core::mirror::MIRROR_PULL_EVERY.as_secs() / 60
     )
 }
 
@@ -322,7 +330,10 @@ pub async fn start(
             false => refused,
         })? {
         VolumeMirrors::Started { slot } => slot,
-        VolumeMirrors::Stopped | VolumeMirrors::Mirrors { .. } => {
+        VolumeMirrors::Stopped
+        | VolumeMirrors::Mirrors { .. }
+        | VolumeMirrors::Fenced
+        | VolumeMirrors::Landed => {
             return Err(Error::coded(
                 RpcErrorCode::Conflict,
                 format!("{to} stopped this Mirror of {volume} already; run the command again."),
@@ -379,6 +390,15 @@ pub async fn remove_on(
     let mirror = servers.mirror_on(volume, server.as_str())?;
     let writer = servers.home.0;
     servers.stop(docker, mirror, approval, Some(writer)).await
+}
+
+/// Several Servers share the name `target`, so none is picked: each goes by its Machine ID.
+pub fn ambiguous(target: &str, ids: impl Iterator<Item = MachineId>) -> Error {
+    let ids = ids.map(|id| id.to_string()).collect::<Vec<_>>();
+    Error::ambiguous(format!(
+        "Several Servers are named {target}. Name one by its Machine ID: {}.",
+        ids.join(", ")
+    ))
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -453,14 +473,6 @@ fn tone_word<S: serde::Serializer>(tone: &Tone, serializer: S) -> Result<S::Ok, 
 }
 
 impl Places {
-    pub fn demote_unoffered(&mut self, offered: &[FailoverChoice]) {
-        for placed in &mut self.mirrors {
-            if placed.kind == Kind::Live && !takes_over(offered, placed.machine, placed.slot) {
-                (placed.state, placed.tone, placed.kind) = not_ready();
-            }
-        }
-    }
-
     pub fn say_when_ready(&mut self) {
         if !self.pulls() {
             return;
@@ -516,7 +528,7 @@ pub async fn places(
     client: &crate::connect::Client,
     rows: &ployz_core::RuntimeView,
     volume: &ployz_store::VolumeName,
-    (docker, moved_from): (&DockerVolumeName, Option<&DockerVolumeName>),
+    docker: &DockerVolumeName,
 ) -> Places {
     let seen = copies(client, rows, docker, false).await;
     let mut places = Places {
@@ -573,43 +585,6 @@ pub async fn places(
         ));
     }
     sort(&mut places, volume, &seen, listed.as_deref(), &left);
-    let live = places
-        .mirrors
-        .iter()
-        .filter(|placed| placed.kind == Kind::Live)
-        .map(|placed| offered(client, placed.machine, placed.server.clone(), docker));
-    let offered: Vec<_> = futures_util::future::join_all(live)
-        .await
-        .into_iter()
-        .flatten()
-        .collect();
-    places.demote_unoffered(&offered);
-    if places.server.is_none() {
-        let left = match moved_from {
-            Some(from) => copies(client, rows, from, false)
-                .await
-                .into_iter()
-                .map(|seen| (seen, from))
-                .collect(),
-            None => Vec::new(),
-        };
-        let roots = seen
-            .iter()
-            .map(|seen| (seen, docker))
-            .chain(left.iter().map(|(seen, from)| (seen, *from)));
-        places.handed_to = handed_to(client, roots).await.map(|to| {
-            let server = seen
-                .iter()
-                .find(|seen| seen.id == to)
-                .map_or_else(|| to.to_string(), |seen| seen.name.clone());
-            let answering = !places.silent.iter().any(|kept| kept.server == server);
-            HandedTo {
-                server,
-                machine: to,
-                answering,
-            }
-        });
-    }
     places.say_when_ready();
     places
 }
@@ -638,13 +613,6 @@ pub fn sort(
                 why: "read-only; no Server writes it".to_owned(),
             }),
             Ok(Some(VolumeCopy::Root { .. })) => {}
-            Ok(Some(VolumeCopy::Slot {
-                role: Some(SlotRole::OldCopy),
-                ..
-            })) => places.not_in_use.push(Kept {
-                server: name,
-                why: "an old copy a move left".to_owned(),
-            }),
             Ok(Some(VolumeCopy::Slot { slot, .. })) if left.contains(&(seen.id, *slot)) => {
                 places.not_in_use.push(Kept {
                     server: name,
@@ -735,67 +703,4 @@ pub fn sort(
             ready_when: None,
         });
     }
-}
-
-async fn handed_to<'a>(
-    client: &crate::connect::Client,
-    roots: impl Iterator<Item = (&'a Seen, &'a DockerVolumeName)>,
-) -> Option<MachineId> {
-    use ployz_core::baton::BatonStatusRequest;
-    for (seen, name) in roots {
-        let Ok(Some(VolumeCopy::Root {
-            readonly: true,
-            origin,
-            ..
-        })) = &seen.copy
-        else {
-            continue;
-        };
-        let Ok(status) = client
-            .call_shared::<op::BatonStatus>(
-                BatonStatusRequest::default(),
-                Call::once()
-                    .to(&MachineTarget::from(&seen.id))
-                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
-            )
-            .await
-        else {
-            continue;
-        };
-        let origin = origin.unwrap_or_else(|| ployz_core::VolumeOrigin::legacy(name));
-        if let Some(to) = status
-            .batons
-            .iter()
-            .find_map(|kept| hands_to(&kept.record, origin, seen.id))
-        {
-            return Some(to);
-        }
-    }
-    None
-}
-
-#[must_use]
-pub fn hands_to(
-    record: &ployz_core::baton::Record<ployz_core::baton::MachineIds>,
-    origin: ployz_core::VolumeOrigin,
-    me: MachineId,
-) -> Option<MachineId> {
-    use ployz_core::baton::{Record, To};
-    let (to, gave): (Option<MachineId>, Vec<ployz_core::VolumeOrigin>) = match record {
-        Record::Passed(passed) => (passed.successor, passed.gave.clone()),
-        Record::Passing(passing) => match passing.pass.to {
-            To::Machine(to) => (
-                Some(to),
-                passing
-                    .held
-                    .volumes
-                    .iter()
-                    .map(|mount| mount.volume)
-                    .collect(),
-            ),
-            To::Itself | To::Nobody => (None, Vec::new()),
-        },
-        Record::Held(_) => (None, Vec::new()),
-    };
-    to.filter(|to| *to != me && gave.contains(&origin))
 }

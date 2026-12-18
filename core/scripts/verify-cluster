@@ -437,7 +437,8 @@ def power(run, backend, node, on):
     if address != node["address"]:
         raise RuntimeError(f"{node['name']}: booted with address {address}, not {node['address']}")
     deadline = time.monotonic() + 180
-    while backend.exec(node, ["systemctl", "is-active", "--quiet", "ployz", "docker"], check=False, timeout=10).returncode:
+    ready = ["sh", "-ec", "systemctl is-active --quiet ployz && docker info >/dev/null"]
+    while backend.exec(node, ready, check=False, timeout=10).returncode:
         if time.monotonic() >= deadline:
             raise RuntimeError(f"{node['name']}: ployz and docker were not active 180s after boot")
         time.sleep(1)
@@ -584,14 +585,21 @@ def doctor(run, commands, backend):
         binaries = daemon_binaries(run, daemon)
         names = [name for name in binaries if name != "ployzd"]
         result = backend.exec(node, ["bash", "-ec", """
-observe=
-if systemctl cat ployz-observe.service >/dev/null 2>&1; then observe=ployz-observe.service; fi
-systemctl is-active --quiet docker ssh ployz ployz.socket ployz-volume-plugin.socket ployz-dns $observe
+for unit in docker ployz ployz.socket ployz-volume-plugin.socket; do
+    systemctl is-active --quiet "$unit"
+done
+systemctl is-active --quiet ssh.service ssh.socket
+for unit in ployz-observe.service ployz-dns.service; do
+    if systemctl cat "$unit" >/dev/null 2>&1; then systemctl is-active --quiet "$unit"; fi
+done
+docker info >/dev/null
 pid=$(systemctl show ployz.service -p MainPID --value)
 sha256sum "/proc/$pid/exe" "$@"
 "/proc/$pid/exe" version
 test -d /sys/module/zfs
-zfs version
+zfs version >/dev/null
+wg show ployz-wg public-key
+wg show ployz-wg peers
 """, "doctor", *("/usr/local/bin/" + name for name in names)])
         lines = result.stdout.decode().splitlines()
         hashes = [line.split()[0] for line in lines[:1 + len(names)]]
@@ -602,11 +610,29 @@ zfs version
             raise RuntimeError(f"{node['name']}: running daemon reports {lines[1 + len(names)].strip()}, not its {label}")
         result = cli(run, commands, ["--json", "--connect", "ssh://" + node["ssh"], "server", "ls"])
         servers = json.loads(result.stdout)["servers"]
-        expected_ids = {item["machine_id"] for item in run["machines"]}
-        if {item["machine"]["id"] for item in servers} != expected_ids or any(item["membership"] != "up" for item in servers):
-            raise RuntimeError(f"{node['name']}: expected {len(run['machines'])} reachable Machines")
-        return {"machine": node["name"], "daemon": {**daemon, "running_sha256": binaries["ployzd"]}, "servers": servers}
+        own, *peers = lines[2 + len(names):]
+        return {"machine": node["name"], "daemon": {**daemon, "running_sha256": binaries["ployzd"]}, "servers": servers,
+                "wireguard": {"public_key": own, "peers": sorted(peers)}}
     observations = parallel(inspect, run["machines"])
+    keys = {node["machine_id"]: view["wireguard"]["public_key"] for node, view in zip(run["machines"], observations)}
+    if len(set(keys.values())) != len(run["machines"]) or "(none)" in keys.values():
+        raise RuntimeError("Expected a distinct WireGuard public key on every Machine")
+    subnets = None
+    for node, view in zip(run["machines"], observations):
+        servers = view["servers"]
+        machines = {item["machine"]["id"]: item["machine"] for item in servers}
+        if len(servers) != len(keys) or machines.keys() != keys.keys() or any(item["membership"] != "up" for item in servers):
+            raise RuntimeError(f"{node['name']}: expected {len(keys)} reachable Machines")
+        if {identity: machine["public_key"] for identity, machine in machines.items()} != keys:
+            raise RuntimeError(f"{node['name']}: listed WireGuard keys differ from the live interfaces")
+        listed = {identity: machine["subnet"] for identity, machine in machines.items()}
+        if subnets is None:
+            subnets = listed
+        if listed != subnets or len(set(listed.values())) != len(keys):
+            raise RuntimeError(f"{node['name']}: expected all entries to agree on a distinct subnet for each Server")
+        expected = sorted(key for identity, key in keys.items() if identity != node["machine_id"])
+        if view["wireguard"]["peers"] != expected:
+            raise RuntimeError(f"{node['name']}: expected WireGuard peers {expected}, got {view['wireguard']['peers']}")
     overdue = overdue_drains(run, commands, backend)
     if overdue:
         raise RuntimeError("\n".join(overdue))
@@ -626,22 +652,30 @@ zfs version
 
 
 def overdue_drains(run, commands, backend):
-    node = run["machines"][0]
-    containers = json.loads(cli(run, commands, ["--json", "--connect", "ssh://" + node["ssh"], "ps"]).stdout)["containers"]
-    draining = {}
-    for container in containers:
-        if container.get("draining"):
-            draining.setdefault(container["machine_id"], []).append(container)
-    lines = []
-    for holder in run["machines"]:
-        if holder["machine_id"] not in draining:
-            continue
+    ids = {node["machine_id"] for node in run["machines"]}
+
+    def inspect(holder):
+        owner = holder["machine_id"]
+        result = cli(run, commands, ["--json", "--connect", "ssh://" + holder["ssh"], "ps"], check=False)
+        if result.returncode not in (0, 3):
+            raise RuntimeError(f"{holder['name']}: ps failed with status {result.returncode}")
+        report = json.loads(result.stdout)
+        failures = report.get("failures", [])
+        unrouted = {failure["machine_id"] for failure in failures
+                    if failure["error"].get("details", {}).get("route") == "none"}
+        expected = ids - {owner} if result.returncode == 3 else set()
+        if report.get("omitted") or len(failures) != len(expected) or unrouted != expected:
+            raise RuntimeError(f"{holder['name']}: incomplete local Container inspection")
+        draining = [row for row in report["containers"] if row["machine_id"] == owner and row.get("draining")]
+        if not draining:
+            return []
         log = backend.exec(holder, ["bash", "-c", "journalctl -u ployz --no-pager -o cat | grep -F -e 'retire clock started' -e 'forcing retire' || true"]).stdout.decode()
         forced = forced_retirements(log)
-        lines += [f"{holder['name']}: {container['resolved_spec']['name']} Container {container['container_id'][:12]} "
-                  f"still drains past 300 s; see journalctl -u ployz"
-                  for container in draining[holder["machine_id"]] if container["container_id"] in forced]
-    return lines
+        return [f"{holder['name']}: {container['resolved_spec']['name']} Container {container['container_id'][:12]} "
+                f"still drains past 300 s; see journalctl -u ployz"
+                for container in draining if container["container_id"] in forced]
+
+    return [line for lines in parallel(inspect, run["machines"]) for line in lines]
 
 
 def forced_retirements(log):
@@ -787,7 +821,7 @@ def preflight(args):
             raise RuntimeError("--memory and --disk size Incus VMs; every Boat sandbox is the small type, so add --provider incus")
         if not shutil.which(module.cli()[0]):
             raise RuntimeError("The boat CLI is not on PATH; install it, set BOAT_CLI, or add --provider incus")
-        module.preflight(args.machines, CORE)
+        module.preflight(args.machines)
         return
     if args.provider == "aws":
         if args.memory or args.disk:

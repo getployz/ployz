@@ -5,21 +5,22 @@ use std::fmt;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 
-use crate::{ClientKey, ValueError, separation};
+use crate::ValueError;
 
 /// The only relay the management transport is configured with. Public relays are never used.
 pub const DEFAULT_RELAY_URL: &str = "https://relay.ployz.dev";
 
-/// ALPN of the Machine RPC stream on the management transport. The client opens one
-/// bidirectional stream, writes its [`ManagementProof`], then speaks HTTP/2 on it.
+/// ALPN of the Machine RPC stream on the management transport. The client starts a
+/// bidirectional stream with Waypost's 96-byte [client key proof](crate::separation::MANAGEMENT_PROOF),
+/// then speaks HTTP/2 on it.
 pub const MANAGEMENT_ALPN: &[u8] = b"ployz/rpc/2";
 
-/// ALPN of a port-forward tunnel on the management transport: one connection per TCP
-/// stream, admitted by the same Management Client keys as [`MANAGEMENT_ALPN`].
+/// ALPN of a port-forward tunnel on the management transport. Each TCP stream gets
+/// one connection, admitted by the same Management Client keys as [`MANAGEMENT_ALPN`].
 ///
-/// The client opens one bidirectional stream and writes its [`ManagementProof`], then a
-/// one-byte length followed by the target `ip:port` in ASCII. The Machine answers [`TUNNEL_OPEN`] once it is
-/// connected, then relays bytes; otherwise it closes the connection with
+/// The client starts a bidirectional stream with the same proof, then a one-byte
+/// length followed by the target `ip:port` in ASCII. The Machine answers [`TUNNEL_OPEN`]
+/// once connected and relays bytes. On failure it closes the connection with
 /// [`TUNNEL_FAILED`] and the reason.
 pub const TUNNEL_ALPN: &[u8] = b"ployz/tunnel/2";
 
@@ -51,52 +52,6 @@ pub const SEGMENTATION_OFFLOAD: bool = false;
 /// The [`TUNNEL_FAILED`] close reason for a client below `Full` scope, matched whole. A
 /// v0.3.4 CLI prints it as it is, and knows no other close code, so it names the way on.
 pub const TUNNEL_NEEDS_FULL: &str = "tunnels need Full access: run `ployz login` on your computer";
-
-/// A Management Client's proof that it holds its client key on one connection: the
-/// client public key and its Ed25519 signature over [`ManagementProof::message`].
-///
-/// Each process dials under a fresh transport key, so many processes holding one
-/// capability never share a relay identity. The Machine admits the key this proves.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ManagementProof {
-    pub client: ClientKey,
-    pub signature: [u8; 64],
-}
-
-impl ManagementProof {
-    /// Encoded size: the client public key, then the signature.
-    pub const LEN: usize = 96;
-    /// Bytes of keying material both ends export under [`separation::MANAGEMENT_PROOF`]. The exporter is unique to one
-    /// connection's handshake, so a proof verifies on no other connection.
-    pub const EXPORTER_LEN: usize = 32;
-
-    /// What the client signs: the label, then the connection's exported keying material.
-    #[must_use]
-    pub fn message(exporter: &[u8; Self::EXPORTER_LEN]) -> Vec<u8> {
-        [separation::MANAGEMENT_PROOF, exporter.as_slice()].concat()
-    }
-
-    #[must_use]
-    pub fn to_bytes(&self) -> [u8; Self::LEN] {
-        let mut bytes = [0; Self::LEN];
-        bytes[..32].copy_from_slice(self.client.as_bytes());
-        bytes[32..].copy_from_slice(&self.signature);
-        bytes
-    }
-
-    #[must_use]
-    pub fn from_bytes(bytes: &[u8; Self::LEN]) -> Self {
-        let (client, signature) = bytes.split_at(32);
-        Self {
-            client: ClientKey::from_bytes(
-                client.try_into().expect("split at 32 of a 96-byte proof"),
-            ),
-            signature: signature
-                .try_into()
-                .expect("split at 32 of a 96-byte proof"),
-        }
-    }
-}
 
 const PREFIX: &str = "ployz1:";
 const BODY_LEN: usize = 64;

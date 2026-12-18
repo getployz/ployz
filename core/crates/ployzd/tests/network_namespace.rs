@@ -9,7 +9,7 @@ use std::{
 use defguard_wireguard_rs::{
     Kernel, WGApi, WireguardInterfaceApi, host::Peer, key::Key, net::IpAddrMask,
 };
-use ployz_core::{CORROSION_GOSSIP_PORT, MACHINE_API_PORT, ManagementAddress, UNREGISTRY_PORT};
+use ployz_core::{MACHINE_API_PORT, ManagementAddress, UNREGISTRY_PORT, WAYPOST_PORT};
 use ployzd::network::{BridgeFence, NetworkError, Retired, apply_firewall_rules, fence_builder};
 
 const TEST_NAME: &str = "network_namespace::mesh_firewall_policy";
@@ -376,9 +376,9 @@ fn mesh_firewall_policy() {
     connect(&source, "fdcc::1", "fdcc::2", MACHINE_API_PORT);
     assert_eq!(management_api.peer(), "fdcc::1");
 
-    let mut gossip = datagram_server(&target, "fdcc::2", CORROSION_GOSSIP_PORT);
-    send_datagram(&source, "fdcc::1", "fdcc::2", CORROSION_GOSSIP_PORT);
-    assert_eq!(gossip.peer(), "fdcc::1");
+    let mut waypost = datagram_server(&target, "fdcc::2", WAYPOST_PORT);
+    send_datagram(&source, "fdcc::1", "fdcc::2", WAYPOST_PORT);
+    assert_eq!(waypost.peer_within(5).as_deref(), Some("fdcc::1"));
 
     let mut local_ingest = stream_server(&target, "fdcc::2", UNREGISTRY_PORT);
     connect(&target, "fdcc::2", "fdcc::2", UNREGISTRY_PORT);
@@ -399,13 +399,35 @@ fn mesh_firewall_policy() {
     let _management_api = stream_server(&target, "fdcc::2", MACHINE_API_PORT);
     assert_connection_denied(&container, "fd00::2", "fdcc::2", MACHINE_API_PORT);
 
-    let mut gossip = datagram_server(&target, "fdcc::2", CORROSION_GOSSIP_PORT);
-    send_datagram(&container, "fd00::2", "fdcc::2", CORROSION_GOSSIP_PORT);
+    let mut waypost = datagram_server(&target, "fdcc::2", WAYPOST_PORT);
+    send_datagram(&container, "fd00::2", "fdcc::2", WAYPOST_PORT);
     assert_eq!(
-        gossip.peer_within(1),
+        waypost.peer_within(1),
         None,
-        "gossip arrived from outside the mesh"
+        "Waypost accepted a datagram from outside the mesh"
     );
+
+    for (namespace, device, ip) in [
+        (&source, "source-net", "2001:db8:31::1/64"),
+        (&internet, "internet-if", "2001:db8:31::2/64"),
+    ] {
+        ns(
+            namespace,
+            "ip",
+            &["-6", "address", "add", ip, "dev", device, "nodad"],
+        );
+    }
+    for table in ["iptables", "ip6tables"] {
+        ns(&source, table, &["-P", "INPUT", "DROP"]);
+    }
+    for (contact, joiner) in [
+        ("198.51.100.1", "198.51.100.2"),
+        ("2001:db8:31::1", "2001:db8:31::2"),
+    ] {
+        let mut bootstrap = datagram_server(&source, contact, WAYPOST_PORT);
+        send_datagram(&internet, joiner, contact, WAYPOST_PORT);
+        assert_eq!(bootstrap.peer_within(5).as_deref(), Some(joiner));
+    }
 }
 
 #[test]

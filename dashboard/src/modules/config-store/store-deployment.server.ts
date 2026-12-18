@@ -6,7 +6,6 @@ import { requestChecks } from "#/modules/config-store/config-store.server";
 import { cancelStoreGithubBuilds, newerAttempt } from "#/modules/config-store/store-github-builds.server";
 import { fromGithub, githubReaders, pinStoreSources, sourceIdentity, SourceUnreadable } from "#/modules/config-store/store-sources.server";
 import { deploymentRun } from "#/modules/config-store/tables";
-import { discardFailedRestore, type FailedRestore, releasePlacementClaims } from "#/modules/volume-placement/volume-placement.deploy.server";
 import { extractUpload, releaseUploads, uploadOwner } from "#/modules/config-store/upload.server";
 import { eq, lt } from "drizzle-orm";
 import { sourcePaths } from "#/modules/github/github-source.server";
@@ -129,21 +128,18 @@ const failUnclaimed = Effect.fn("StoreDeployment.failUnclaimed")(function* (
 });
 
 /**
- * Run `runId` stopped before it claimed its Deployment, because its Volumes could not move, a Server can't run it, or
- * GitHub can't take its builds: the Store records it failed with `failure`. A `restore` whose copy failed is then
- * discarded. The run is forgotten unless `keepRun`: one that still has GitHub builds to stop forgets itself after.
+ * Run `runId` stopped before it claimed its Deployment, because a Server can't run it or GitHub can't take its builds:
+ * the Store records it failed with `failure`. The run is forgotten unless `keepRun`: one that still has GitHub builds
+ * to stop forgets itself after.
  */
 export const failStoreDeploymentUnrun = Effect.fn("StoreDeployment.failUnrun")(function* (
-  organizationId: string, environmentId: string, deploymentId: string, runId: string, failure: string, restore?: FailedRestore,
-  keepRun = false,
+  organizationId: string, environmentId: string, deploymentId: string, runId: string, failure: string, keepRun = false,
 ) {
   const store = yield* cloudStore;
   const failed = yield* failUnclaimed(store, organizationId, deploymentId, runId, failure, failure).pipe(
     Effect.ensuring(released(store, organizationId)),
   );
   yield* recheck(store, organizationId, environmentId);
-  if (restore !== undefined) yield* discardFailedRestore(organizationId, restore);
-  yield* releasePlacementClaims(organizationId, deploymentId);
   if (!keepRun) yield* forgetStoreDeploymentRun(runId);
   return failed;
 });
@@ -187,7 +183,6 @@ export const stopStoreDeploymentRun = Effect.fn("StoreDeployment.stopRun")(funct
     Effect.ensuring(released(store, organizationId)),
   );
   yield* cancelStoreGithubBuilds(deploymentId, runner).pipe(Effect.catchIf(newerAttempt, () => Effect.succeed(0)));
-  yield* releasePlacementClaims(organizationId, deploymentId);
   yield* forgetStoreDeploymentRun(runId);
   return stopped;
 });

@@ -180,9 +180,21 @@ async fn matching_daemon_installs_nothing() {
 }
 
 #[tokio::test]
+async fn a_daemon_on_another_line_is_left_in_place() {
+    for version in ["0.4.0", "2.0.0", ""] {
+        let (result, calls, _) = enroll_locally(version, InstallOutcome::UpdateDaemon).await;
+        assert_eq!(
+            result.unwrap_err().report().code,
+            ployz_core::RpcErrorCode::Unsupported
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
 async fn mismatched_daemon_is_reinstalled_without_preparing_storage() {
     let (result, calls, connections) =
-        enroll_locally("0.0.0-old", InstallOutcome::UpdateDaemon).await;
+        enroll_locally("0.5.0-beta.0", InstallOutcome::UpdateDaemon).await;
 
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -195,7 +207,7 @@ async fn mismatched_daemon_is_reinstalled_without_preparing_storage() {
 #[tokio::test]
 async fn installer_failure_is_returned_before_enrollment() {
     let (result, calls, _) =
-        enroll_locally("0.0.0-old", InstallOutcome::Fail("installer failed")).await;
+        enroll_locally("0.5.0-beta.0", InstallOutcome::Fail("installer failed")).await;
 
     assert_eq!(result.unwrap_err().to_string(), "installer failed");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -203,12 +215,12 @@ async fn installer_failure_is_returned_before_enrollment() {
 
 #[tokio::test]
 async fn stale_daemon_after_installation_is_rejected() {
-    let (result, _, _) = enroll_locally("0.0.0-old", InstallOutcome::LeaveStale).await;
+    let (result, _, _) = enroll_locally("0.5.0-beta.0", InstallOutcome::LeaveStale).await;
 
     assert_eq!(
         result.unwrap_err().to_string(),
         format!(
-            "daemon version remained 0.0.0-old after installing CLI version {}",
+            "daemon version remained 0.5.0-beta.0 after installing CLI version {}",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -218,7 +230,7 @@ async fn stale_daemon_after_installation_is_rejected() {
 async fn remote_mismatch_is_rejected_without_mutating_the_local_machine() {
     let registration = registration();
     let daemon = JoinDaemon::new(registration);
-    daemon.set_daemon_version("0.0.0-old");
+    daemon.set_daemon_version("0.5.0-beta.0");
     let address = serve_machine(daemon.clone()).await;
     let connect = format!("tcp://{address}");
     let calls = Arc::<AtomicUsize>::default();

@@ -94,6 +94,7 @@ impl<'unasked> PlacementReservations<'unasked> {
                     ) || matches!(
                         machine.membership,
                         ployz_core::MembershipObservation::Unknown
+                            | ployz_core::MembershipObservation::Conflict
                             | ployz_core::MembershipObservation::Unrecognized(_)
                     )
                 })

@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const os = require("node:os");
 const path = require("node:path");
+const fleetConnections = require("./fleet-connections");
 const expectRpcError = require("./expect-rpc-error");
 
 const addon = process.env.PLOYZ_SDK_ADDON;
@@ -32,7 +33,7 @@ async function expectCode(code, promise) {
 }
 
 (async () => {
-  const client = await sdk.connect({ connections: [{ unix: path.join(socketDirectory, `${machineId}.sock`) }] });
+  const client = await sdk.connect({ connections: fleetConnections(socketDirectory, machineId) });
 
   const { servers, seen } = await client.agentAsk({ query: "servers", only: null });
   assert.deepEqual(seen.unanswered, []);

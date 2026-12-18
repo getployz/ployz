@@ -2,8 +2,9 @@
 
 pub use ployz_connect::dns::temporary_dns;
 pub use ployz_connect::setup_retry::{
-    Error, Expected, Notice, Observer, STARTING, WAIT, WaitNotices, run, run_expecting,
+    Error, Expected, Notice, Observer, STARTING, WAIT, run, run_expecting,
 };
+pub use ployz_connect::transport::WaitNotices;
 
 use ployz_core::RpcErrorCode;
 

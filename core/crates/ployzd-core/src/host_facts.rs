@@ -62,13 +62,12 @@ pub fn local_runtime_blocking(data_dir: &Path) -> MachineRuntime {
         building: None,
         legacy_running_builds: 0,
         sealing: None,
-        // Corrosion syncs each commit; on tmpfs a sync reaches only memory.
+        // On tmpfs a sync reaches only memory.
         store_syncs_commits: store_filesystem.as_deref().map(|name| name != "tmpfs"),
         store_filesystem,
         capabilities: ployz_core::served_capabilities(),
         device_enforcement: None,
         management_identity: None,
-        leaving: false,
         storage: None,
         docker_disk_flags: None,
         legacy_docker_disk: None,
@@ -103,11 +102,7 @@ pub(crate) fn time_one_sync(path: &Path) -> io::Result<Duration> {
 }
 
 fn store_filesystem(data_dir: &Path) -> Option<String> {
-    let store = crate::corrosion::CorrosionPaths::data_dir_under(data_dir);
-    let stat = match rustix::fs::statfs(&store) {
-        Err(rustix::io::Errno::NOENT) => rustix::fs::statfs(data_dir),
-        stat => stat,
-    };
+    let stat = rustix::fs::statfs(data_dir);
     // Filesystem magic numbers are 32 bits; f_type's width and sign vary by target.
     stat.ok().map(|stat| filesystem_name(stat.f_type as u32))
 }
@@ -304,11 +299,9 @@ mod tests {
     }
 
     #[test]
-    fn store_filesystem_is_named_before_and_after_the_store_exists() {
+    fn store_filesystem_is_named_only_for_an_existing_data_directory() {
         let root = tempfile::tempdir().unwrap();
         let expected = filesystem_name(rustix::fs::statfs(root.path()).unwrap().f_type as u32);
-        assert_eq!(store_filesystem(root.path()), Some(expected.clone()));
-        fs::create_dir(root.path().join("corrosion")).unwrap();
         assert_eq!(store_filesystem(root.path()), Some(expected));
         assert_eq!(store_filesystem(&root.path().join("missing")), None);
     }

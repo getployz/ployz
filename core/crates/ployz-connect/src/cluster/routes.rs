@@ -1,19 +1,29 @@
-//! The Full-scope connections a Client may dial itself. A Full RPC to a named Machine goes
-//! over a connection of Full scope to that Machine, not through the entry: see
-//! `Client::direct_client`. The entry stays the last Machine a Device mutation reaches,
-//! as the Machine-local authority of each Server asks.
+//! The connections a Client sends a targeted call over. A call to a named Machine goes over
+//! this client's own connection to that exact Machine ID, never through the entry or any
+//! other Server. See `Client::routed`.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use ployz_core::MachineId;
 
+use super::Client;
 use crate::context::{Connection, Transport};
 
-/// What a command that needs Full scope holds: a connection to each Server it may dial, and
-/// whether it reaches only the entry that way.
+/// A route's dialled client, shared by every clone of the routes so a target is dialled
+/// once and its connection reused. Empty until the first call, and again after a redial
+/// drops it.
+pub(super) type Held = Arc<tokio::sync::Mutex<Option<Client>>>;
+
+/// The connection to each Server a command may call directly, and whether it reaches
+/// only the entry with Full scope.
 #[derive(Clone, Default)]
-pub struct FullRoutes {
+pub struct Routes {
     connections: Arc<Vec<Connection>>,
+    /// One slot per exact Machine ID a connection names, the first such connection's.
+    held: Arc<BTreeMap<MachineId, (usize, Held)>>,
     /// Whether only the entry Machine is reachable with Full scope, however many
     /// connections name others.
     single: bool,
@@ -32,24 +42,32 @@ enum Origin {
     Cloud,
 }
 
-impl FullRoutes {
+impl Routes {
     /// Routes the person chose: `--connect`, a saved context, or the local socket.
     #[must_use]
     pub fn chosen(connections: Vec<Connection>, single: bool) -> Self {
-        Self {
-            connections: Arc::new(connections),
-            single,
-            origin: Origin::Chosen,
-        }
+        Self::new(connections, single, Origin::Chosen)
     }
 
     /// Routes Cloud's Server Access handed over.
     #[must_use]
     pub fn from_cloud(connections: Vec<Connection>, single: bool) -> Self {
+        Self::new(connections, single, Origin::Cloud)
+    }
+
+    fn new(connections: Vec<Connection>, single: bool, origin: Origin) -> Self {
+        let mut held = BTreeMap::new();
+        for (index, connection) in connections.iter().enumerate() {
+            if let Some(machine) = connection.machine_id() {
+                held.entry(*machine)
+                    .or_insert_with(|| (index, Held::default()));
+            }
+        }
         Self {
             connections: Arc::new(connections),
+            held: Arc::new(held),
             single,
-            origin: Origin::Cloud,
+            origin,
         }
     }
 
@@ -78,13 +96,16 @@ impl FullRoutes {
         self.single
     }
 
-    /// The connection of Full scope that names `machine`.
-    pub(super) fn to(&self, machine: &str) -> Option<&Connection> {
-        self.connections.iter().find(|connection| {
-            connection
-                .machine_id()
-                .is_some_and(|id| id.as_str() == machine)
-        })
+    pub(super) fn to(&self, machine: &str) -> Option<(&Connection, &Held)> {
+        let machine = MachineId::parse(machine).ok()?;
+        let (index, held) = self.held.get(&machine)?;
+        Some((self.connections.get(*index)?, held))
+    }
+
+    pub(super) async fn redial(&self, machine: &str) {
+        if let Some((_, held)) = self.to(machine) {
+            held.lock().await.take();
+        }
     }
 
     /// The Machines reached with Full scope: the entry and each Machine a connection names.

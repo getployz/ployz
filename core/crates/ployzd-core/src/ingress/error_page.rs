@@ -12,23 +12,9 @@ const ERROR_PAGE: &str = include_str!("error_page.html");
 /// error route, and the `data-error` and `data-for` selectors of `error_page.html`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ErrorPage {
-    /// Nothing is deployed at the hostname.
     NotDeployed,
     /// The hostname is published but has no endpoint to proxy to.
     NotRunning,
-}
-
-pub(super) fn stylesheet() -> &'static str {
-    let start = ERROR_PAGE
-        .find("<style>")
-        .expect("the error page has a stylesheet");
-    let end = ERROR_PAGE
-        .find("</style>")
-        .expect("the error page has a stylesheet")
-        + "</style>".len();
-    ERROR_PAGE
-        .get(start..end)
-        .expect("the stylesheet lies within the page")
 }
 
 impl ErrorPage {
@@ -48,7 +34,6 @@ impl ErrorPage {
         }
     }
 
-    /// The route that answers with this page.
     pub(super) fn route(self) -> Value {
         json!({"handle": [{"handler": "error", "error": self.as_str(), "status_code": self.status()}]})
     }
@@ -160,61 +145,4 @@ pub(super) fn errors_route(machine: &MachineId) -> Value {
         ])]})])],
         "terminal": true,
     })
-}
-
-#[cfg(test)]
-#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
-mod tests {
-    use super::{ERROR_PAGE, ErrorPage, errors_route};
-    use ployz_core::MachineId;
-
-    #[test]
-    fn the_route_maps_each_page_and_retries_only_a_stopped_app() {
-        let route = errors_route(&MachineId::parse("a".repeat(32)).unwrap());
-        let steps = &route["handle"][0]["routes"][0]["handle"][0]["routes"];
-        let codes = &steps[0]["handle"][0];
-        assert_eq!(
-            codes["source"],
-            "{http.error.status_code} {http.error.message}"
-        );
-        let mappings = codes["mappings"].as_array().unwrap();
-        for (mapping, page) in mappings.iter().zip(ErrorPage::ALL) {
-            assert_eq!(
-                mapping["input"],
-                format!("{} {}", page.status(), page.as_str())
-            );
-            assert_eq!(mapping["outputs"][0], page.as_str());
-        }
-        assert_eq!(mappings[2]["input_regexp"], "^50[234]");
-        let retry = steps
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|step| step["handle"][0]["response"]["set"]["Retry-After"].is_array())
-            .expect("a retry step");
-        assert_eq!(
-            retry["match"][0]["vars"]["{ployz_error}"],
-            serde_json::json!([ErrorPage::NotRunning.as_str()])
-        );
-        assert!(
-            route
-                .to_string()
-                .contains(&serde_json::to_string(ERROR_PAGE.strip_suffix('\n').unwrap()).unwrap())
-        );
-    }
-
-    #[test]
-    fn the_html_shows_each_page() {
-        for page in ErrorPage::ALL {
-            let code = page.as_str();
-            assert!(
-                ERROR_PAGE.contains(&format!("[data-error=\"{code}\"]")),
-                "{code}"
-            );
-            assert!(
-                ERROR_PAGE.contains(&format!("data-for=\"{code}\"")),
-                "{code}"
-            );
-        }
-    }
 }

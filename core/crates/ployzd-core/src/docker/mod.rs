@@ -1,11 +1,8 @@
-pub(crate) mod baton_gate;
 mod checks;
 mod create;
 mod doors;
-pub use doors::Doors;
+pub use doors::{Door, DoorEntry, Doors};
 mod error;
-pub use doors::Door;
-pub(crate) use doors::DoorEntry;
 #[cfg(test)]
 pub(crate) use doors::{DoorFacts, NetnsId};
 pub(crate) mod holder;
@@ -23,11 +20,11 @@ mod lifecycle;
 pub(crate) use lifecycle::PreviewImage;
 pub use lifecycle::{Lifecycle, VolumeDisposal};
 mod limits;
-mod list_cache;
 mod live_stats;
 mod managed_service;
 mod observe;
 pub(crate) use observe::published_spec;
+pub use observe::{Scans, redacted_container};
 mod peer_pull;
 mod peer_sent;
 mod placement;
@@ -92,10 +89,10 @@ use create::effective_healthcheck;
 pub use lifecycle::ContainerCreated;
 pub(crate) use lifecycle::{ContainerRequest, require_eligible, same_creation};
 pub use limits::UnappliedLimits;
-pub(crate) use managed_service::{DesiredContainer, Ensure, ManagedService, ProcessIdentity};
+pub(crate) use managed_service::{DesiredContainer, Ensure, ManagedService};
 pub(crate) use peer_pull::pull_from_ingest;
 use ployz_core::{LimitsRefusal, PlacementRefusal};
-pub use spec_store::{Error as SpecStoreError, FloorTurn, Handoff, MachineSpecStore};
+pub use spec_store::{Error as SpecStoreError, Handoff, MachineSpecStore};
 pub(crate) use unregistry::IMAGE as UNREGISTRY_IMAGE;
 pub use unregistry::{ImageIngest, ProcessUnread};
 
@@ -297,7 +294,6 @@ impl LocalDocker {
         .await
     }
 
-    /// Whether an Ingress Proxy container runs here, paused or restarting included.
     pub(crate) async fn runs_ingress_proxy(&self) -> Result<bool, Error> {
         let ingress = QualifiedService::system_ingress();
         Ok(!self
@@ -389,7 +385,7 @@ impl RotationTurn<'_> {
         &self.rotation
     }
 
-    /// Record `rotation` and republish observations at once, without a Docker event.
+    /// Record `rotation` and wake the local observer, without a Docker event.
     ///
     /// # Errors
     ///
@@ -406,7 +402,6 @@ impl RotationTurn<'_> {
             .set_rotation_from(&self.container_id, self.read.as_ref(), rotation, handoff)
             .await?
         {
-            self.runtime.invalidate_list_cache();
             Ok(())
         } else {
             Err(Error::RotationMoved(self.container_id))
@@ -436,6 +431,7 @@ pub struct ContainerRuntime {
     doors: Doors,
     lifecycle: Lifecycle,
     first_synced: watch::Sender<bool>,
+    scans: watch::Sender<Scans>,
 }
 
 /// What the builders set, which the handles are assembled from.
@@ -476,8 +472,7 @@ impl ContainerRuntime {
 
     /// The handles over one Docker client and spec store, each given what it reads.
     fn assemble(docker: LocalDocker, specs: MachineSpecStore, settings: Settings) -> Self {
-        let list_cache = list_cache::ListCache::new(docker.client.clone());
-        let standing = Standing::new(list_cache.invalidator());
+        let standing = Standing::default();
         let observation = Observation {
             docker: docker.clone(),
             specs: specs.clone(),
@@ -486,7 +481,7 @@ impl ContainerRuntime {
             sealing: settings.sealing.clone(),
         };
         let images = Images::new(docker.clone());
-        let volumes = Volumes::new(docker.clone(), specs.clone());
+        let volumes = Volumes::new(docker.clone());
         let doors = Doors::new(docker.clone(), observation.clone());
         let lifecycle = Lifecycle {
             docker: docker.clone(),
@@ -499,7 +494,6 @@ impl ContainerRuntime {
             recovery: IngressRecovery::default(),
             collector: settings.collector.clone(),
             departure: lifecycle::Departure::default(),
-            list_cache,
         };
         Self {
             images,
@@ -511,6 +505,7 @@ impl ContainerRuntime {
             specs,
             settings,
             first_synced: watch::Sender::new(false),
+            scans: watch::Sender::new(Scans::default()),
         }
     }
 
@@ -595,12 +590,6 @@ impl ContainerRuntime {
     #[must_use]
     pub fn spec_store_path_for_test(&self) -> &std::path::Path {
         self.specs.path_for_test()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn floor_writes_for_test(&self) -> tokio::sync::watch::Receiver<usize> {
-        self.specs.floor_writes_for_test()
     }
 
     #[must_use]
@@ -814,39 +803,6 @@ impl Observation {
             }
         }
         Ok(listed.into_iter().map(|(id, _)| id).collect())
-    }
-
-    pub(crate) async fn restored_unjudged(
-        &self,
-        id: &ContainerId,
-    ) -> Result<Option<ContainerId>, Error> {
-        Ok(self.specs.restored_unjudged(id).await?)
-    }
-
-    pub(crate) async fn judged_restored(&self, id: &ContainerId) -> Result<(), Error> {
-        Ok(self.specs.judged_restored(id).await?)
-    }
-
-    pub(crate) async fn adopt_if_restored(&self, id: &ContainerId) -> Result<(), Error> {
-        let listed = self.managed_slots().await?;
-        let Some(slot) = listed
-            .iter()
-            .find(|(listed, _)| listed == id)
-            .and_then(|(_, slot)| slot.clone())
-        else {
-            return Ok(());
-        };
-        if !self.specs.unrecorded_slots(listed).await?.contains(&slot) {
-            return Ok(());
-        }
-        let _claim = self.specs.claim_slot(&slot).await;
-        let (listed, _) = self.claimed_slots(Vec::new(), Some(&slot)).await?;
-        if self.specs.record_creations(listed.clone()).await? {
-            for (old, new) in self.specs.adopt_restored(listed).await? {
-                eprintln!("adopted restored container {new}, which replaces {old}");
-            }
-        }
-        Ok(())
     }
 
     /// A Service Container with no gen label was created by a daemon from before
@@ -1617,8 +1573,14 @@ pub enum Error {
     Sealed(#[from] crate::sealed_env::OpenError),
     #[error(transparent)]
     SpecStore(#[from] SpecStoreError),
-    #[error(transparent)]
-    ReplicatedStore(#[from] crate::corrosion::Error),
+    #[error("could not inspect managed Container {id} during inventory")]
+    ContainerUnread {
+        id: ContainerId,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("could not inspect local Volume copies")]
+    VolumeCopiesUnread(#[source] Box<RpcError>),
     #[error("managed container is missing {0}")]
     MissingField(&'static str),
     #[error("managed container is missing label {0}")]
@@ -1673,9 +1635,6 @@ pub enum Error {
         /// The running holder's Service, or its Docker name when Ployz didn't make it.
         holder: String,
     },
-    /// A Baton record here governs the Container's Volumes and doesn't let it start.
-    #[error("{0}")]
-    BatonRefused(String),
     /// The volume plugin did not say which origin a Provisioned Volume carries.
     #[error("could not read which data Volume '{name}' holds")]
     VolumeOriginUnread {
@@ -1871,7 +1830,6 @@ impl Error {
             | Self::ForeignVolume { .. }
             | Self::VolumeNotWritable(_)
             | Self::VolumeHeld { .. }
-            | Self::BatonRefused(_)
             | Self::VolumeInUse { .. }
             | Self::SlotNameOccupied(_)
             | Self::RotationMoved(_)
@@ -1882,6 +1840,8 @@ impl Error {
             | Self::WorkNotAccepted => RpcErrorCode::Conflict,
             Self::ProvisionedStorageUnsupported | Self::UnsupportedImageStore => RpcErrorCode::Unsupported,
             Self::VolumeCreatedButUnverified { .. }
+            | Self::ContainerUnread { .. }
+            | Self::VolumeCopiesUnread(_)
             | Self::StorageUnobservable
             | Self::VolumePluginListFailed(_)
             | Self::VolumeIncarnationUnread { .. }
@@ -1927,7 +1887,6 @@ impl Error {
             | Self::AdmissionUnread(_)
             | Self::Network(_)
             | Self::SpecStore(_)
-            | Self::ReplicatedStore(_)
             | Self::Clock(_)
             | Self::LimitsUnapplied { .. }
             | Self::StoppedAfterLimitsUpdate(_)
@@ -3620,7 +3579,7 @@ async fn a_container_bollard_cannot_decode_is_still_started_and_stopped() {
 mod sealed_output_tests {
     use ployz_core::{
         ContainerDetails, EnvValue, LastHealthCheck, LogBody, LogEntry, LogsOptions, Machine,
-        OpaquePayload, Row, RowOp, RuntimeChange, SealedScope,
+        SealedScope,
     };
 
     use super::test_support::{FakeDocker, container_request, fake_runtime_with, machine};
@@ -3895,12 +3854,6 @@ mod sealed_output_tests {
         )
         .await;
         let published = observe::redacted_container(&details.container);
-        let frame = OpaquePayload::from_json(&RuntimeChange::Rows {
-            ops: vec![RowOp::Put(Row::Container(published.clone()))],
-            at: chrono::Utc::now().to_rfc3339(),
-        })
-        .unwrap();
-
         assert!(matches!(
             details.container.runtime,
             ContainerRuntimeObservation::Unknown { .. }
@@ -3909,10 +3862,6 @@ mod sealed_output_tests {
             serde_json::to_string(&details.container).unwrap(),
             details.container.runtime.to_string(),
             serde_json::to_string(&published).unwrap(),
-            frame
-                .decode_json::<serde_json::Value>()
-                .unwrap()
-                .to_string(),
         ] {
             assert!(!shown.contains(OPENED), "{shown}");
             assert!(shown.contains("future-status"), "{shown}");

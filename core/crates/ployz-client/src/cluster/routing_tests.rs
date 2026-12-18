@@ -1,6 +1,6 @@
-//! Where each kind of send goes: which daemon answers it and whether it carries the target
-//! header. A fleet of three fake daemons, `a` the entry and `b` reached by a Full connection,
-//! logs every request it receives, so a change to how the Client routes shows as a different log.
+//! How the Client confirms its entry, bounds the reads that list Machines, and reports a read
+//! fan-out. A fleet of three fake daemons, `a` the entry and `b` reached by a route of its
+//! own, logs every request it receives.
 
 use std::{
     collections::BTreeMap,
@@ -8,13 +8,10 @@ use std::{
     time::Duration,
 };
 
-use ployz_core::{
-    InspectRequest, ListMachinesRequest, MembershipObservation, ONE_TARGET_HEADER, OpaquePayload,
-    RpcRequestBody,
-};
+use ployz_core::{MembershipObservation, ONE_TARGET_HEADER, OpaquePayload, RpcRequestBody};
 use tonic::{Request, Response, Status, Streaming, transport::Channel};
 
-use ployz_core::{MachineTarget, Rpc, op};
+use ployz_core::op;
 
 use super::*;
 use crate::connect::{BoxProxyStream, Connector};
@@ -137,7 +134,6 @@ fn connection(id: char) -> Connection {
 
 struct Pinned {
     client: Client,
-    log: Log,
     fleet: Arc<Fleet>,
 }
 
@@ -165,24 +161,16 @@ async fn pinned(full: bool) -> (Pinned, Vec<Seen>) {
     .await
     .unwrap();
     if full {
-        client = client.with_full_routes(FullRoutes::chosen(vec![connection('b')], false));
+        client = client.with_routes(Routes::chosen(vec![connection('b')], false));
     }
     let confirmed = std::mem::take(&mut *log.lock().unwrap());
-    (Pinned { client, log, fleet }, confirmed)
+    (Pinned { client, fleet }, confirmed)
 }
 
 impl Pinned {
-    fn seen(&self) -> Vec<Seen> {
-        std::mem::take(&mut *self.log.lock().unwrap())
-    }
-
     fn dials(&self) -> Vec<MachineId> {
         std::mem::take(&mut *self.fleet.dials.lock().unwrap())
     }
-}
-
-fn target(id: char) -> MachineTarget {
-    MachineTarget::from(&machine_id(id))
 }
 
 #[tokio::test]
@@ -196,226 +184,6 @@ async fn the_entry_is_confirmed_by_describing_itself_and_no_full_connection_is_d
         );
         assert_eq!(pinned.dials(), [machine_id('a')], "full: {full}");
     }
-}
-
-#[tokio::test]
-async fn a_unary_call_goes_direct_only_on_a_full_route_and_only_to_a_target_a_full_connection_names()
- {
-    let (pinned, _) = pinned(true).await;
-    let client = &pinned.client;
-    let _ = pinned.dials();
-
-    // A Full route to `b`: dialed itself, confirmed first, sent with no target header.
-    let _ = client
-        .call_shared::<op::SetDevice>(removal(), Call::once().to(&target('b')))
-        .await;
-    assert_eq!(
-        pinned.seen(),
-        [
-            at('b', "describe_contract", None),
-            at('b', "set_device", None)
-        ]
-    );
-    assert_eq!(pinned.dials(), [machine_id('b')]);
-
-    // Each call dials anew.
-    for _ in 0..2 {
-        let _ = client
-            .call_shared::<op::SetDevice>(removal(), Call::once().to(&target('b')))
-            .await;
-    }
-    assert_eq!(
-        pinned.seen(),
-        [
-            at('b', "describe_contract", None),
-            at('b', "set_device", None),
-            at('b', "describe_contract", None),
-            at('b', "set_device", None),
-        ]
-    );
-    assert_eq!(pinned.dials(), [machine_id('b'), machine_id('b')]);
-
-    // An Operator route is forwarded by the entry, with the target named.
-    let _ = client
-        .call_shared::<op::ListMachines>(
-            ListMachinesRequest::default(),
-            Call::once().to(&target('b')),
-        )
-        .await;
-    assert_eq!(
-        pinned.seen(),
-        [at('a', "list_machines", Some(&target('b').to_string()))]
-    );
-    assert!(pinned.dials().is_empty());
-
-    // A Full route to the entry itself, or to a Machine no Full connection names, is the
-    // entry's too, naming the target.
-    for id in ['a', 'c'] {
-        let _ = client
-            .call_shared::<op::SetDevice>(removal(), Call::once().to(&target(id)))
-            .await;
-        assert_eq!(
-            pinned.seen(),
-            [at('a', "set_device", Some(&target(id).to_string()))],
-            "{id}"
-        );
-    }
-
-    // No target: the entry, no header, whatever the route.
-    let _ = client
-        .call_shared::<op::Inspect>(InspectRequest::default(), Call::once())
-        .await;
-    let _ = client
-        .call_shared::<op::SetDevice>(removal(), Call::once())
-        .await;
-    assert_eq!(
-        pinned.seen(),
-        [at('a', "inspect", None), at('a', "set_device", None)]
-    );
-    assert!(pinned.dials().is_empty());
-}
-
-#[tokio::test]
-async fn a_client_with_no_full_connection_sends_every_route_through_the_entry() {
-    let (pinned, _) = pinned(false).await;
-    let _ = pinned.dials();
-    let _ = pinned
-        .client
-        .call_shared::<op::SetDevice>(removal(), Call::once().to(&target('b')))
-        .await;
-    assert_eq!(
-        pinned.seen(),
-        [at('a', "set_device", Some(&target('b').to_string()))]
-    );
-    assert!(pinned.dials().is_empty());
-}
-
-#[tokio::test]
-async fn a_raw_call_routes_by_scope_as_a_unary_one_does() {
-    let (pinned, _) = pinned(true).await;
-    let _ = pinned.dials();
-    let request = op::SetDevice::into_request(removal());
-    let _ = pinned
-        .client
-        .call_raw(&request, op::SetDevice::PATH, Call::once().to(&target('b')))
-        .await;
-    assert_eq!(
-        pinned.seen(),
-        [
-            at('b', "describe_contract", None),
-            at('b', "set_device", None)
-        ]
-    );
-}
-
-fn no_input() -> impl tokio_stream::Stream<Item = OpaquePayload> + Send + 'static {
-    tokio_stream::empty::<OpaquePayload>()
-}
-
-fn nothing() -> OpaquePayload {
-    OpaquePayload::from_json(&serde_json::json!({})).unwrap()
-}
-
-#[tokio::test]
-async fn a_stream_opens_where_its_route_goes() {
-    let (pinned, _) = pinned(true).await;
-    let client = &pinned.client;
-    let named = |id: char| Some(target(id).to_string());
-    let _ = pinned.dials();
-
-    // Exec is a Full route: dialed itself, with no target header, as a unary Full call is.
-    client
-        .open_stream::<op::Exec>(Some(&target('b')), no_input())
-        .await
-        .unwrap();
-    assert_eq!(
-        pinned.seen(),
-        [at('b', "describe_contract", None), at('b', "stream", None)]
-    );
-    assert_eq!(pinned.dials(), [machine_id('b')]);
-
-    // To the entry itself, or a Machine no Full connection names, it goes through the entry.
-    for id in ['a', 'c'] {
-        client
-            .open_stream::<op::Exec>(Some(&target(id)), no_input())
-            .await
-            .unwrap();
-        assert_eq!(
-            pinned.seen(),
-            [at('a', "stream", named(id).as_deref())],
-            "{id}"
-        );
-    }
-
-    // A Build is submitted through the entry, naming its target, whatever Full connections
-    // are held.
-    client
-        .open_stream::<op::Build>(Some(&target('b')), no_input())
-        .await
-        .unwrap();
-    assert_eq!(pinned.seen(), [at('a', "stream", named('b').as_deref())]);
-
-    // Logs go through the entry, naming their target.
-    client
-        .open_stream::<op::TailLogs>(Some(&target('b')), tokio_stream::once(nothing()))
-        .await
-        .unwrap();
-    assert_eq!(pinned.seen(), [at('a', "stream", named('b').as_deref())]);
-
-    // Runtime changes are the entry's own, with no target.
-    client
-        .open_stream::<op::RuntimeChanges>(None, tokio_stream::once(nothing()))
-        .await
-        .unwrap();
-    assert_eq!(pinned.seen(), [at('a', "stream", None)]);
-    assert!(pinned.dials().is_empty());
-}
-
-#[tokio::test]
-async fn an_exec_with_no_full_connection_goes_through_the_entry_naming_its_target() {
-    let (pinned, _) = pinned(false).await;
-    pinned
-        .client
-        .open_stream::<op::Exec>(Some(&target('b')), no_input())
-        .await
-        .unwrap();
-    assert_eq!(
-        pinned.seen(),
-        [at('a', "stream", Some(&target('b').to_string()))]
-    );
-}
-
-fn removal() -> ployz_core::SetDeviceRequest {
-    ployz_core::SetDeviceRequest::Remove {
-        code: ployz_core::DeviceKey::from_bytes([1; 32]).code(),
-    }
-}
-
-/// The paths a call to a named Machine dials itself, as the catalog and the authorization
-/// table say. A route joining or leaving this list changes where a command's request goes.
-/// A Build is on it, yet a Build is submitted through the entry whatever the connections.
-const DIRECT: &[&str] = &[
-    "WrapSealingKey",
-    "RecoverSealingKey",
-    "SetDevice",
-    "SetKey",
-    "Leave",
-    "SeedVolume",
-    "KeepKeyCopy",
-    "ReadBucketKeyCopy",
-    "ReadBucketRecord",
-    "Exec",
-    "Build",
-];
-
-#[test]
-fn the_routes_a_call_dials_itself_are_the_ones_pinned_here() {
-    let direct: Vec<&str> = ployz_core::rpc::ROUTES
-        .iter()
-        .filter(|route| dials_direct(route.path))
-        .map(|route| route.path.rsplit('/').next().unwrap())
-        .collect();
-    assert_eq!(direct, DIRECT);
 }
 
 /// A daemon that answers `ListMachines` with no Machines after `delay`, and anything else with
@@ -528,6 +296,67 @@ async fn machines_and_machine_list_give_up_after_the_machine_list_deadline() {
             .unwrap_err(),
     );
     silent_server.abort();
+}
+
+/// An SDK Session holds each connection it was handed as the route to that Server: a call to
+/// a Server's one name goes over that Server's own connection, and a name two Servers share is
+/// refused before either is dialled.
+#[tokio::test]
+async fn an_sdk_session_calls_a_server_by_its_one_name_over_its_own_connection() {
+    let listed: Vec<_> = [('a', "entry"), ('b', "web"), ('c', "twin"), ('d', "twin")]
+        .into_iter()
+        .map(|(id, name)| {
+            MachineObservation::new(
+                crate::global_fixtures::machine(id, name),
+                MembershipObservation::Up,
+            )
+        })
+        .collect();
+    let mut channels = BTreeMap::new();
+    for id in ['a', 'b', 'c', 'd'] {
+        let listed = listed.clone();
+        let lister = move |rpc: Request<OpaquePayload>| {
+            let listed = listed.clone();
+            async move {
+                let RpcRequestBody::ListMachines(_) =
+                    rpc.into_inner().decode_request().unwrap().body
+                else {
+                    return Err(Status::unimplemented("pinned"));
+                };
+                let list = ployz_core::MachineList {
+                    enrollment: None,
+                    machines: listed,
+                };
+                Ok(Response::new(
+                    ployz_core::RpcResponse::from(list).encode().unwrap(),
+                ))
+            }
+        };
+        let channel = crate::connect::test_support::machine_channel(machine_id(id), lister).await;
+        channels.insert(machine_id(id), channel);
+    }
+    let fleet = Arc::new(Fleet {
+        channels,
+        dials: Mutex::default(),
+    });
+    let connections = ['a', 'b', 'c', 'd'].map(connection).to_vec();
+    let session = crate::sdk::connect_connections(connections, fleet.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        std::mem::take(&mut *fleet.dials.lock().unwrap()),
+        [machine_id('a')]
+    );
+
+    assert!(!session.machine_supports("web", "none").await.unwrap());
+    assert_eq!(
+        std::mem::take(&mut *fleet.dials.lock().unwrap()),
+        [machine_id('b')]
+    );
+
+    let refused = session.machine_supports("twin", "none").await.unwrap_err();
+    assert_eq!(refused.code, ployz_core::RpcErrorCode::Ambiguous);
+    assert!(fleet.dials.lock().unwrap().is_empty());
 }
 
 fn observed(id: char, membership: MembershipObservation) -> MachineObservation {

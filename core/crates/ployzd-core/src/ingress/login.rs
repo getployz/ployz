@@ -1,7 +1,9 @@
 use std::{
     collections::HashMap,
+    fs,
     future::Future,
     io,
+    os::unix::fs::PermissionsExt,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -39,7 +41,7 @@ pub(crate) const URI_HEADER: &str = "Ployz-Login-Uri";
 pub(crate) const METHOD_HEADER: &str = "Ployz-Login-Method";
 pub(crate) const REQUEST_HEADER: &str = "Ployz-Request-Id";
 pub(crate) const USER_HEADER: &str = "Ployz-User";
-pub(crate) const APP_COOKIES_WITHOUT_LOGIN_HEADER: &str = "Ployz-Cookie";
+pub(crate) const APP_COOKIES_WITHOUT_LOGIN_HEADER: &str = "ployz-cookie";
 
 pub trait Authority: Send + Sync + 'static {
     fn trusted(&self) -> TrustedKeys;
@@ -85,8 +87,10 @@ pub async fn run<A: Authority>(
     let directory = socket
         .parent()
         .ok_or_else(|| io::Error::other("the login gate socket has no parent"))?;
-    super::projection::prepare_directory(directory)?;
-    match std::fs::remove_file(&socket) {
+    fs::create_dir_all(directory)?;
+    fs::set_permissions(directory, fs::Permissions::from_mode(0o750))?;
+    crate::filesystem::set_ployz_group(directory)?;
+    match fs::remove_file(&socket) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
@@ -218,7 +222,10 @@ fn passed(user: Option<&PasskeyAccount>, cookies: &str) -> Response {
     if let Ok(cookies) = HeaderValue::from_str(cookies)
         && !cookies.is_empty()
     {
-        headers.insert(HeaderName::from_static("ployz-cookie"), cookies);
+        headers.insert(
+            HeaderName::from_static(APP_COOKIES_WITHOUT_LOGIN_HEADER),
+            cookies,
+        );
     }
     response
 }

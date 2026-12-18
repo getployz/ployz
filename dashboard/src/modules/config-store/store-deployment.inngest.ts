@@ -8,7 +8,7 @@ import { deploymentTrouble } from "#/modules/config-store/store-deployments";
 import { inngestRunStatus, type PloyzInngest } from "#/modules/inngest/client";
 import { decodeInngestEnvelope } from "#/modules/inngest/envelope";
 import { githubBuildRunCompleted } from "#/modules/github/github.events";
-import { inngestFunctionCancelledEnvelopeSchema, inngestFunctionCancelledEventType, inngestFunctionFinishedEventType } from "#/modules/inngest/events";
+import { inngestFunctionCancelledEnvelopeSchema, inngestFunctionCancelledEventType } from "#/modules/inngest/events";
 import { type ConfigDeploymentAdmittedEventData, configDeploymentAdmitted, configDeploymentStopRequested, createConfigDeploymentStartedEvent } from "#/modules/config-store/config-store.events";
 import { stopRun } from "#/modules/config-store/store-deployment-stop.inngest";
 import { clusterDomainSyncRequested } from "#/modules/cluster-domain/cluster-domain.events";
@@ -18,13 +18,7 @@ import {
 } from "#/modules/config-store/store-github-builds.server";
 import { followUp } from "#/modules/config-store/store-github.inngest";
 import { sweepStore } from "#/modules/config-store/store-pull-request.server";
-import { refreshMirrors } from "#/modules/volume-copies/mirror-sync/mirror-sync.round.server";
-import { advancePlacement, type PlacementAdvance, type PlacementWait } from "#/modules/volume-placement/volume-placement.deploy.server";
 import { syncUptimeChecks } from "#/modules/uptime/uptime-sync.server";
-import { fenceDeployVolume, finishDeployVolumes, placeDeployVolumes, releaseFollowed } from "#/modules/volume-run/volume-run.deploy.server";
-import { finishedVolumeRun } from "#/modules/volume-run/volume-run.inngest";
-import { cleanOrphans, scansForOrphansNow } from "#/modules/volume-run/volume-run.orphans.server";
-import { closeVolumeRun } from "#/modules/volume-run/volume-run.rows.server";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
 
 export const RUN_STORE_DEPLOYMENT_FUNCTION_ID = "run-store-deployment";
@@ -51,7 +45,6 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
       concurrency: [{ key: "event.data.environmentId", limit: 1 }],
       onFailure: async ({ event, step }) => {
         const { organizationId, deploymentId } = event.data.event.data;
-        await runEffect(finishDeployVolumes(event.data.run_id, "failed"));
         const stopped = await stopRun(step, runEffect, { organizationId, deploymentId, runId: event.data.run_id, round: 0 });
         await runEffect(notifyGithubDeployTrouble(event.data.event.data));
         return stopped;
@@ -81,7 +74,7 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
       const walked = await Promise.all(github.map((target, index) => walkGithub(event.data.organizationId, target, started[index], runner, step, runEffect)));
       const disconnected = walked.find((failed) => failed !== null);
       if (disconnected !== undefined) {
-        const failed = await step.run("github-failed", () => runEffect(failStoreDeploymentUnrun(event.data.organizationId, event.data.environmentId, event.data.deploymentId, runId, disconnected, undefined, true)));
+        const failed = await step.run("github-failed", () => runEffect(failStoreDeploymentUnrun(event.data.organizationId, event.data.environmentId, event.data.deploymentId, runId, disconnected, true)));
         // Failed, the Deployment takes no more runs, so the Store ends what GitHub still holds and owes each run a
         // cancel. The run is forgotten only once that settled, or once the Store says a newer attempt holds it.
         await step.run("github-stop", () => runEffect(cancelStoreGithubBuilds(event.data.deploymentId, runner).pipe(
@@ -89,23 +82,8 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
         await step.run("forget-run", () => runEffect(forgetStoreDeploymentRun(runId)));
         return failed;
       }
-      const storage = await walkPlacement(event.data, step, runEffect);
-      if (storage.kind === "failed") {
-        const failed = await step.run("storage-failed", () => runEffect(failStoreDeploymentUnrun(event.data.organizationId, event.data.environmentId, event.data.deploymentId, runId, storage.message, storage.restore)));
-        await step.run("mail-failure", () => runEffect(notifyGithubDeployTrouble(event.data)));
-        return failed;
-      }
-      if (storage.kind === "done") {
-        await step.run("refresh-mirrors", () => runEffect(refreshMirrors(event.data.organizationId, event.data.environmentId)));
-      }
       const { organizationId, environmentId, deploymentId } = event.data;
-      const lanes = await step.run("place-volumes", () => runEffect(placeDeployVolumes(organizationId, environmentId, deploymentId, runId)));
-      for (const lane of lanes) await step.run(`fence-${lane.run.volumeId}`, () => runEffect(fenceDeployVolume(lane, runId)));
       const ran = await step.run("run-deployment", () => runEffect(runStoreDeployment(event.data, storeDeploymentRunner(runId), event.ts)));
-      if (lanes.some((lane) => lane.kind === "follow" && lane.ended)) {
-        await step.run("release-followed", () => runEffect(releaseFollowed(environmentId, runId, lanes)));
-      }
-      await step.run("finish-volumes", () => runEffect(finishDeployVolumes(runId, "done")));
       const applied = "ran" in ran && ran.ran.status === "applied";
       // A failed Deployment can still have advanced Applied State, so the checks follow it either way. Only an applied
       // one is probed: a failed one may have stopped partway, and the schedule still checks what it reached.
@@ -118,12 +96,6 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
       // A deleted Environment whose removal applied goes now, without its closer coming back for it.
       if (applied && ran.ran.remove) {
         await followUp(step, await step.run("sweep", () => runEffect(sweepStore(event.data.organizationId, new Date()))), runEffect);
-      }
-      if (applied) {
-        const removed = ran.ran.remove;
-        await step.run("delete-orphan-mirrors", () => runEffect(Effect.gen(function* () {
-          return (yield* scansForOrphansNow(organizationId, deploymentId, removed)) ? yield* cleanOrphans(organizationId) : [];
-        })));
       }
       if ("ran" in ran && deploymentTrouble(ran.ran) !== null) {
         await step.run("mail-failure", () => runEffect(notifyGithubDeployTrouble(event.data)));
@@ -164,7 +136,6 @@ export const createCancelStoreDeployment = (inngest: PloyzInngest, runEffect: Ef
     async ({ event, step }) => {
       // Only the worker's runs are recorded, so any other function's cancellation finds nothing to stop.
       const cancelled = decodeInngestEnvelope(inngestFunctionCancelledEnvelopeSchema)(event);
-      await step.run("finish-volumes", () => runEffect(finishDeployVolumes(cancelled.data.run_id, "cancelled")));
       const run = await step.run("find-run", () => runEffect(storeDeploymentRunOf(cancelled.data.run_id)));
       if (run === null) return { skipped: true };
       return stopRun(step, runEffect, { ...run, runId: cancelled.data.run_id, round: 0 });
@@ -245,29 +216,4 @@ export async function walkGithub(
     if (found === "done") return null;
     if (found !== "waiting") return found.failed;
   }
-}
-
-const PLACEMENT_PULLS = 144;
-const PLACEMENT_PULL_WAIT = "10m";
-
-/**
- * The finished event names how the run ended, so the Deploy closes the row itself rather than wait for the closer; a wait
- * that times out looks at the row again, since the event can be lost.
- */
-async function walkPlacement(data: ConfigDeploymentAdmittedEventData, step: Step, runEffect: EffectRunner<StoreServices>): Promise<PlacementAdvance> {
-  let waited: PlacementWait | null = null;
-  for (let pull = 0; pull < PLACEMENT_PULLS; pull += 1) {
-    const last = waited;
-    const advanced = await step.run(`placement-${pull}`, () => runEffect(advancePlacement(data.organizationId, data.deploymentId, last)));
-    if (advanced.kind !== "wait") return advanced;
-    waited = advanced.wait;
-    const finished = await step.waitForEvent(`placement-pull-${pull}`, {
-      event: inngestFunctionFinishedEventType, if: `async.data.event.data.runId == '${advanced.wait.runId}'`, timeout: PLACEMENT_PULL_WAIT,
-    });
-    if (finished !== null) {
-      const { runId, end } = finishedVolumeRun(finished);
-      await step.run(`placement-close-${pull}`, () => runEffect(closeVolumeRun(runId, end)));
-    }
-  }
-  return { kind: "failed", message: "Its Volumes were still copying after a day. Deploy again once they finish." };
 }

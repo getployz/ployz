@@ -49,5 +49,5 @@ impl Service<http::Request<Body>> for EchoService {
 }
 
 impl NamedService for EchoService {
-    const NAME: &'static str = "ployz.rpc.v1.MachineRpc";
+    const NAME: &'static str = "ployz.rpc.v2.MachineRpc";
 }

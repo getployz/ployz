@@ -334,11 +334,8 @@ async fn joining_admits_direct_create() {
 }
 
 #[tokio::test]
-async fn removal_warning_restarts_and_keeps_recovery_available_without_container_admission() {
-    use crate::{
-        corrosion::{AdminClient, fake_cluster},
-        docker::test_support::{FakeDocker, fake_runtime_with},
-    };
+async fn reset_restarts_and_keeps_recovery_available_without_container_admission() {
+    use crate::docker::test_support::{FakeDocker, fake_runtime_with};
     use ployz_core::{
         AdvertisedEndpoint, ContainerKind, LeaveRequest, Left, LocalMachinePhase, MachineName,
     };
@@ -359,9 +356,7 @@ async fn removal_warning_restarts_and_keeps_recovery_available_without_container
             pinned: Default::default(),
         })
         .unwrap();
-    let (replicated, server) = fake_cluster::store().await;
-    server.abort();
-    let _ = server.await;
+    store.trust_members(Vec::new()).unwrap();
     let (runtime, _) = fake_runtime_with(FakeDocker::default()).await;
     let owner = RecordOwner::spawn(store).unwrap();
     let restarting = owner.restart_requested();
@@ -373,14 +368,18 @@ async fn removal_warning_restarts_and_keeps_recovery_available_without_container
     let (plugin, _plugin_server) = plugin.serve(&data_dir);
     let local = LocalMachine::new(owner)
         .with_containers(Some(runtime))
-        .with_cluster(Some((replicated, AdminClient::new("/no/such/admin.sock"))))
         .with_plugin(plugin);
+    assert!(local.peer_containers(None).await.unwrap().is_empty());
     let left = local.leave(LeaveRequest {}).await.unwrap();
+    assert!(matches!(
+        local.peer_containers(None).await,
+        Err(LocalMachineError::Unavailable(_))
+    ));
     assert!(
         matches!(
             left,
             Left::Left {
-                reset_warning: Some(_),
+                reset_warning: None,
                 ..
             }
         ),
@@ -921,6 +920,13 @@ async fn a_racing_create_that_adopts_an_exited_hook_does_not_start_it() {
     std::fs::remove_dir_all(data_dir).unwrap();
 }
 
+fn as_device(mut store: LocalMachineStore) -> LocalMachine {
+    let signer = ployz_core::authority::Signer::from_seed(&[21; 32]);
+    let key = ployz_core::DeviceKey::from(signer.public());
+    store.approve_device(key).unwrap();
+    LocalMachine::new(RecordOwner::spawn(store).unwrap()).with_management_client(key.into())
+}
+
 mod settled {
     use std::{
         collections::BTreeMap,
@@ -975,13 +981,13 @@ mod settled {
                 pinned: Default::default(),
             })
             .unwrap();
-        let owner = RecordOwner::spawn(store).unwrap();
+
         let (runtime, fake) = fake_runtime_with(fake).await;
         let runtime = match sealing {
             Some(dir) => runtime.with_sealing_key(dir),
             None => runtime,
         };
-        let local = LocalMachine::new(owner)
+        let local = as_device(store)
             .with_containers(Some(runtime))
             .with_zpool("true");
         Settling {
@@ -989,14 +995,6 @@ mod settled {
             fake,
             data_dir,
         }
-    }
-
-    /// `local` with a replica of its own, where an Operator's unsigned create looks up
-    /// the names kept signed.
-    async fn with_replica(local: LocalMachine) -> (LocalMachine, tokio::task::JoinHandle<()>) {
-        let (replicated, server) = crate::corrosion::fake_cluster::store().await;
-        let admin = crate::corrosion::AdminClient::new("/no/such/admin.sock");
-        (local.with_cluster(Some((replicated, admin))), server)
     }
 
     fn new_container(answer: &str) -> NewContainer {
@@ -1789,219 +1787,24 @@ esac
             .count()
     }
 
-    /// Ployz Cloud never learns of a create this Server's own socket admitted, so it keeps
-    /// no name a later Cloud deploy of the Service would be refused under, and reports
-    /// free like one.
     #[tokio::test]
-    async fn a_create_this_servers_socket_admits_keeps_no_name() {
+    async fn the_copy_a_trusted_device_creates_reports_its_signed_admission() {
         let Settling {
             local, data_dir, ..
         } = settling().await;
-        let (local, _replica) = with_replica(local).await;
-        let new = new_container("settled");
-        let admitted =
-            super::super::AdmittedSpec::test_signed(&new.slot.namespace, &new.resolved_spec);
-        assert_eq!(admitted.admission(), ployz_core::Admission::Free);
-
         let reply = local
-            .ensure_container(run(new), Some(admitted))
+            .ensure_full_access(run(new_container("settled")))
             .await
             .unwrap();
 
-        assert!(
-            matches!(reply, EnsuredContainer::Ensured { .. }),
-            "{reply:?}"
-        );
-        assert!(
-            !local
-                .replicated()
-                .unwrap()
-                .signed_service_kept(&ployz_core::QualifiedService::parse("app/api").unwrap())
-                .await
-                .unwrap()
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    fn volume_start(
-        new: &NewContainer,
-        login: Option<ployz_core::SealedLogin>,
-    ) -> ployz_core::Start {
-        ployz_core::Start::Create {
-            namespace: new.slot.namespace.clone(),
-            resolved_spec: new.resolved_spec.clone(),
-            creation_key: "move-1".to_owned().try_into().unwrap(),
-            r#gen: new.r#gen,
-            rotation: RunRotation::Pending,
-            versions: Vec::new(),
-            rule: None,
-            registry_login: login,
-            check: false,
-        }
-    }
-
-    fn images(fake: &FakeDocker) -> Vec<String> {
-        let containers = fake.named_containers.as_ref().unwrap().lock().unwrap();
-        containers
-            .values()
-            .map(|container| container["Image"].as_str().unwrap().to_owned())
-            .collect()
-    }
-
-    // Catches a moved Volume's start running whatever the Service's name points at
-    // here rather than the image its admission resolved, as a registry rule's pull
-    // does, and a resend running the image its promote recorded when the admission now
-    // resolves another.
-    #[tokio::test]
-    async fn a_volume_start_runs_the_image_its_admission_resolved() {
-        let Settling {
-            local,
-            fake,
-            data_dir,
-        } = settling().await;
-        let resolved =
-            ployz_core::ImageDigest::parse(format!("sha256:{}", "a".repeat(64))).unwrap();
-        let other = format!("sha256:{}", "b".repeat(64));
-        let new = new_container("settled");
-        let admitted = || {
-            super::super::AdmittedSpec::test_pinned(
-                &new.slot.namespace,
-                &new.resolved_spec,
-                resolved.clone(),
-            )
+        let EnsuredContainer::Ensured {
+            now: ContainerNow::Present(copy),
+            ..
+        } = reply
+        else {
+            panic!("expected a created Container, got {reply:?}");
         };
-        let place = |recorded: Option<&str>| {
-            local.place_holder_image(
-                new.resolved_spec.clone(),
-                admitted(),
-                recorded.map(str::to_owned),
-                None,
-            )
-        };
-
-        let disagreeing = place(Some(&other)).await.map(|placed| placed.id);
-        assert!(
-            matches!(
-                disagreeing,
-                Err(super::super::Error::Docker(
-                    crate::docker::Error::PlacedImageDisagrees { .. }
-                ))
-            ),
-            "{disagreeing:?}"
-        );
-        assert_eq!(
-            place(Some(resolved.as_str())).await.unwrap().id,
-            resolved.as_str()
-        );
-
-        let placed = place(None).await.unwrap();
-        local
-            .start_volume_holder(
-                volume_start(&new, None),
-                "app_data".parse().unwrap(),
-                ployz_core::VolumeGen::new(1),
-                Some(placed),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(images(&fake), [resolved.as_str()]);
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    // Catches a moved Volume's start that a signed version admitted, with no image
-    // resolved, pulling its private image with no login on a Machine that lacks it.
-    #[tokio::test]
-    async fn a_volume_start_pulls_its_absent_private_image_with_the_services_login() {
-        let cluster = crate::sealed_env::test_support::Cluster::new();
-        let mut new = new_container("settled");
-        new.resolved_spec.container.image = "acme/private:1".to_owned();
-        new.resolved_spec.container.pull_policy = ployz_core::PullPolicy::Never;
-        let image = new.resolved_spec.container.image.clone();
-        let Settling {
-            local,
-            fake,
-            data_dir,
-        } = settling_with(
-            FakeDocker {
-                named_containers: Some(Arc::new(Mutex::new(BTreeMap::new()))),
-                private: Arc::new(Mutex::new([image.clone()].into())),
-                images: Arc::new(Mutex::new([(image.clone(), None)].into())),
-                ..Default::default()
-            },
-            Some(cluster.dir.0.clone()),
-        )
-        .await;
-        let login = cluster.seal_login(
-            ployz_core::DOCKER_HUB,
-            &ployz_core::RegistryAuth {
-                username: Some("bot".into()),
-                password: "token".into(),
-            },
-        );
-        let placed = local
-            .place_holder_image(
-                new.resolved_spec.clone(),
-                super::super::AdmittedSpec::test_signed(&new.slot.namespace, &new.resolved_spec),
-                None,
-                Some(login.clone()),
-            )
-            .await
-            .unwrap();
-        local
-            .start_volume_holder(
-                volume_start(&new, Some(login)),
-                "app_data".parse().unwrap(),
-                ployz_core::VolumeGen::new(1),
-                Some(placed),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        let pulled = fake.images.lock().unwrap().get(&image).cloned().flatten();
-        assert_eq!(images(&fake), [pulled.expect("the start pulled the image")]);
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    // Catches a moved Volume's start opening the Service's login for an image it already
-    // holds, which a Docker Hub mirror makes this Server refuse though nothing is pulled.
-    #[tokio::test]
-    async fn a_volume_start_opens_no_login_for_an_image_it_holds() {
-        let cluster = crate::sealed_env::test_support::Cluster::new();
-        let mut new = new_container("settled");
-        let held = format!("acme/private@sha256:{}", "c".repeat(64));
-        new.resolved_spec.container.image.clone_from(&held);
-        new.resolved_spec.container.pull_policy = ployz_core::PullPolicy::Never;
-        let Settling {
-            local,
-            fake: _,
-            data_dir,
-        } = settling_with(
-            FakeDocker {
-                named_containers: Some(Arc::new(Mutex::new(BTreeMap::new()))),
-                mirrors: Arc::new(Mutex::new(vec!["https://mirror.example".to_owned()])),
-                ..Default::default()
-            },
-            Some(cluster.dir.0.clone()),
-        )
-        .await;
-        let login = cluster.seal_login(
-            ployz_core::DOCKER_HUB,
-            &ployz_core::RegistryAuth {
-                username: Some("bot".into()),
-                password: "token".into(),
-            },
-        );
-        let placed = local
-            .place_holder_image(
-                new.resolved_spec.clone(),
-                super::super::AdmittedSpec::test_signed(&new.slot.namespace, &new.resolved_spec),
-                None,
-                Some(login),
-            )
-            .await
-            .map(|placed| placed.id);
-        assert!(placed.is_ok(), "{placed:?}");
+        assert_eq!(copy.admission, Some(ployz_core::Admission::Signed));
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
@@ -2042,60 +1845,6 @@ esac
                 registry_auth: None,
             })
             .await;
-        assert!(placed.is_ok(), "{placed:?}");
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    // Catches a Volume start that found its image here, skipped the login, and then pulled
-    // anonymously once the image was gone before the pull's own check.
-    #[tokio::test]
-    async fn a_volume_start_answers_the_image_it_found_or_pulls_it_with_the_login() {
-        let cluster = crate::sealed_env::test_support::Cluster::new();
-        let mut new = new_container("settled");
-        let held = "acme/private:1".to_owned();
-        let gate = Arc::new(tokio::sync::Barrier::new(2));
-        new.resolved_spec.container.image.clone_from(&held);
-        new.resolved_spec.container.pull_policy = ployz_core::PullPolicy::Missing;
-        let Settling {
-            local,
-            fake,
-            data_dir,
-        } = settling_with(
-            FakeDocker {
-                named_containers: Some(Arc::new(Mutex::new(BTreeMap::new()))),
-                image_barrier: Some(gate.clone()),
-                private: Arc::new(Mutex::new([held.clone()].into())),
-                ..Default::default()
-            },
-            Some(cluster.dir.0.clone()),
-        )
-        .await;
-        let login = cluster.seal_login(
-            ployz_core::DOCKER_HUB,
-            &ployz_core::RegistryAuth {
-                username: Some("bot".into()),
-                password: "token".into(),
-            },
-        );
-        let task = tokio::spawn(async move {
-            for inspect in 1.. {
-                gate.wait().await;
-                if inspect == 2 {
-                    fake.images.lock().unwrap().insert(held.clone(), None);
-                }
-                gate.wait().await;
-            }
-        });
-        let placed = local
-            .place_holder_image(
-                new.resolved_spec.clone(),
-                super::super::AdmittedSpec::test_signed(&new.slot.namespace, &new.resolved_spec),
-                None,
-                Some(login),
-            )
-            .await
-            .map(|placed| placed.id);
-        task.abort();
         assert!(placed.is_ok(), "{placed:?}");
         std::fs::remove_dir_all(data_dir).unwrap();
     }
@@ -2161,59 +1910,6 @@ esac
             std::fs::remove_dir_all(data_dir).unwrap();
         }
     }
-
-    // Catches a preview Writer's start pulling its image with no login, which a private
-    // registry refuses though the start carried the Service's sealed login.
-    #[tokio::test]
-    async fn a_preview_start_pulls_with_the_services_login() {
-        let cluster = crate::sealed_env::test_support::Cluster::new();
-        let image = "acme/private:1".to_owned();
-        let Settling {
-            local,
-            fake,
-            data_dir,
-        } = settling_with(
-            FakeDocker {
-                named_containers: Some(Arc::new(Mutex::new(BTreeMap::new()))),
-                private: Arc::new(Mutex::new([image.clone()].into())),
-                images: Arc::new(Mutex::new([(image.clone(), None)].into())),
-                ..Default::default()
-            },
-            Some(cluster.dir.0.clone()),
-        )
-        .await;
-        let home = ployz_core::PreviewHome::of(&local.record().id());
-        let namespace = Namespace::parse(format!("pv-0123456789abcdef-{home}-00c0ffee")).unwrap();
-        let mut spec = new_container("settled").resolved_spec;
-        spec.container.image.clone_from(&image);
-        spec.container.pull_policy = ployz_core::PullPolicy::Always;
-        let login = cluster.seal_login(
-            ployz_core::DOCKER_HUB,
-            &ployz_core::RegistryAuth {
-                username: Some("bot".into()),
-                password: "token".into(),
-            },
-        );
-        let start: ployz_core::Start = serde_json::from_value(json!({"kind": "create",
-            "namespace": namespace, "resolved_spec": spec, "creation_key": "move-1",
-            "gen": 2, "rotation": "pending", "registry_login": login}))
-        .unwrap();
-
-        let admitted = local
-            .admit_volume_start(&format!("{namespace}_data").parse().unwrap(), &start)
-            .await;
-
-        let pulled = fake.images.lock().unwrap().get(&image).cloned().flatten();
-        let inspected = admitted
-            .as_ref()
-            .ok()
-            .and_then(Option::as_ref)
-            .and_then(|admitted| admitted.preview_image())
-            .map(|preview| preview.id().to_owned());
-        assert!(pulled.is_some(), "the start didn't pull: {admitted:?}");
-        assert_eq!(inspected, pulled, "{admitted:?}");
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
 }
 
 mod stopped_on_request {
@@ -2278,7 +1974,7 @@ mod stopped_on_request {
                     pinned: Default::default(),
                 })
                 .unwrap();
-            let owner = RecordOwner::spawn(store).unwrap();
+
             let (runtime, fake) = fake_runtime_with(FakeDocker {
                 named_containers: Some(Arc::new(Mutex::new(BTreeMap::new()))),
                 stamp_starts: true,
@@ -2286,7 +1982,7 @@ mod stopped_on_request {
                 ..Default::default()
             })
             .await;
-            let local = LocalMachine::new(owner)
+            let local = as_device(store)
                 .with_containers(Some(runtime.clone()))
                 .with_zpool("true")
                 .with_proc_root(data_dir.join("proc"));
@@ -3421,14 +3117,14 @@ mod anonymous_volumes {
                     pinned: Default::default(),
                 })
                 .unwrap();
-            let owner = RecordOwner::spawn(store).unwrap();
+
             let (runtime, fake) = fake_runtime_with(FakeDocker {
                 named_containers: Some(Arc::new(Mutex::new(BTreeMap::new()))),
                 list_named: true,
                 ..Default::default()
             })
             .await;
-            let local = LocalMachine::new(owner)
+            let local = as_device(store)
                 .with_containers(Some(runtime))
                 .with_zpool("true");
             Self {
@@ -3500,8 +3196,7 @@ mod anonymous_volumes {
             }
         }
 
-        /// Record `id` at `rotation`, the write an In, Held or Out want ends with. An In
-        /// want also reads the Cluster's replicated copies, which this Machine has none of.
+        /// Record `id` at `rotation`, the write an In, Held or Out want ends with.
         async fn rotate(&self, id: ContainerId, rotation: CopyRotation) {
             let lifecycle = self.local.docker().unwrap().lifecycle();
             let turn = lifecycle.rotation_turn(&id).await.unwrap();

@@ -39,7 +39,7 @@ use self::{
         activate_units, check_docker, create_user_and_directories, fix_docker, install_docker,
         install_prerequisites, install_units, verify_running_daemon, verify_software_prerequisites,
     },
-    release::{ReleaseSource, install_binaries, installed_release, resolve_release},
+    release::{ReleaseSource, install_binaries, release_to_replace, resolve_release},
     storage::prepare_storage,
 };
 
@@ -94,6 +94,8 @@ pub struct InstallOutcome {
 /// Installation failures name the first stage that did not complete.
 #[derive(Debug, Error)]
 pub enum Error {
+    #[error(transparent)]
+    MachineState(Box<crate::machine::StoreError>),
     #[error("run this command with sudo")]
     NotRoot,
     #[error("another Ployz installation is active")]
@@ -144,6 +146,12 @@ pub enum Error {
     UpgradeReconciliation(#[source] Box<upgrade::Error>),
 }
 
+impl From<crate::machine::StoreError> for Error {
+    fn from(error: crate::machine::StoreError) -> Self {
+        Self::MachineState(Box::new(error))
+    }
+}
+
 impl From<ployz_host::Error> for Error {
     fn from(error: ployz_host::Error) -> Self {
         match error {
@@ -154,7 +162,6 @@ impl From<ployz_host::Error> for Error {
         }
     }
 }
-
 /// The waits the installer bounds itself with. `Default` is production's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Pacing {
@@ -207,7 +214,7 @@ impl InstallPaths {
             pacing: Pacing::default(),
             bin_dir: PathBuf::from(DEFAULT_BIN_DIR),
             systemd_dir: PathBuf::from(DEFAULT_SYSTEMD_DIR),
-            layout: MachineLayout::production_in(run_dir, data_dir),
+            layout: MachineLayout::new(run_dir, data_dir),
             docker_config: PathBuf::from("/etc/docker/daemon.json"),
             man_db_auto_update: PathBuf::from("/var/lib/man-db/auto-update"),
             modprobe_dir: PathBuf::from("/etc/modprobe.d"),
@@ -255,7 +262,7 @@ impl InstallPaths {
     fn at(root: &Path) -> Self {
         Self {
             pacing: test_support::quick_pacing(),
-            layout: MachineLayout::new(root.join("run"), root.join("data"), root.join("etc")),
+            layout: MachineLayout::new(root.join("run"), root.join("data")),
             bin_dir: root.join("bin"),
             systemd_dir: root.join("systemd"),
             docker_config: root.join("docker/daemon.json"),
@@ -331,12 +338,18 @@ async fn install_at(
     paths: InstallPaths,
 ) -> Result<InstallOutcome, Error> {
     require_root()?;
+    release::check_request(&request.release)?;
     let admission = mutation::MutationGate::new(paths.layout.run_dir(), paths.layout.data_dir());
     let lock = admission.try_installation().map_err(map_admission_error)?;
+    let record = crate::machine::LocalMachineStore::check_data_dir(paths.layout.data_dir())?;
+    let installed = release_to_replace(&paths, record.is_some()).await?;
     upgrade::reconcile_for_install(&admission, paths.layout.data_dir())
         .await
         .map_err(map_upgrade_reconciliation)?;
-    install_locked(source, request, &paths, &lock, |_| Ok(())).await
+    install_locked(source, request, &paths, &lock, installed.as_ref(), |_| {
+        Ok(())
+    })
+    .await
 }
 
 async fn install_locked(
@@ -344,12 +357,12 @@ async fn install_locked(
     request: InstallRequest,
     paths: &InstallPaths,
     _lock: &mutation::InstallationGuard,
+    installed: Option<&MachineVersion>,
     mut progress: impl FnMut(MachineUpgradeStage) -> Result<(), Error>,
 ) -> Result<InstallOutcome, Error> {
     let installation_only = matches!(request.mode, InstallMode::InstallationOnly);
     verify_system(installation_only)?;
-    let installed = installed_release(paths).await?;
-    let target = resolve_release(&request.release, source, installed.as_ref()).await?;
+    let target = resolve_release(&request.release, source, installed).await?;
 
     progress(MachineUpgradeStage::Preparing)?;
     match &request.mode {
@@ -381,12 +394,9 @@ async fn install_locked(
         }
     }
 
-    let downgrade = installed
-        .as_ref()
-        .is_some_and(|installed| target < *installed);
+    let downgrade = installed.is_some_and(|installed| target < *installed);
     let mut restart_required = !paths.systemd_dir.join(Unit::Ployz.name()).is_file();
-    restart_required |=
-        install_binaries(source, paths, installed.as_ref(), &target, &mut progress).await?;
+    restart_required |= install_binaries(source, paths, installed, &target, &mut progress).await?;
     let started = Instant::now();
     install_units(paths).await?;
     if !installation_only {
@@ -664,7 +674,7 @@ mod tests {
     async fn system_install_rejects_nonstandard_machine_paths_before_mutation() {
         let fixture = fixture("nonstandard-paths");
         let request = InstallRequest {
-            release: MachineRelease::Exact(MachineVersion::parse("1.2.3").unwrap()),
+            release: MachineRelease::Exact(MachineVersion::parse("0.5.3").unwrap()),
             mode: InstallMode::InstallationOnly,
         };
         let standard = MachineLayout::production();
@@ -705,6 +715,11 @@ mod tests {
             "rejected-executable",
             "hung-executable",
             "busy",
+            "earlier-line-over-record",
+            "earlier-line-alone",
+            "earlier-line-record",
+            "earlier-line-request",
+            "later-line-over-record",
         ] {
             let fixture = fixture(case);
             create_installation_fixture(fixture.path(), case);
@@ -797,9 +812,25 @@ mod tests {
         fs::create_dir_all(&paths.bin_dir).unwrap();
         let existing = match case {
             "success" | "install-only" | "installed-units" | "failed-units" => None,
-            "same-target" => Some(write_existing_daemon(&paths, "1.2.3")),
-            _ => Some(write_existing_daemon(&paths, "1.2.2")),
+            "same-target" => Some(write_existing_daemon(&paths, "0.5.3")),
+            "later-line-over-record" => Some(write_existing_daemon(&paths, "2.0.0")),
+            case if case.starts_with("earlier-line") => {
+                Some(write_existing_daemon(&paths, "0.4.0"))
+            }
+            _ => Some(write_existing_daemon(&paths, "0.5.2")),
         };
+        // An earlier line's installer replaced the daemon and left this line's record alone.
+        let record_file = paths.layout.data_dir().join("machine.json");
+        if case != "earlier-line-alone" && case.contains("-line-") {
+            drop(crate::machine::LocalMachineStore::open(paths.layout.data_dir()).unwrap());
+        }
+        if case == "earlier-line-record" {
+            let earlier = fs::read_to_string(&record_file)
+                .unwrap()
+                .replacen("body_v1", "body", 1);
+            fs::write(&record_file, earlier).unwrap();
+        }
+        let record = fs::read(&record_file).ok();
         if case == "install-only" {
             fs::remove_file(root.join("commands/dockerd")).unwrap();
         }
@@ -810,8 +841,13 @@ mod tests {
             fs::create_dir_all(&paths.systemd_dir).unwrap();
         }
 
+        let requested = if case == "earlier-line-request" {
+            "0.4.1"
+        } else {
+            "0.5.3"
+        };
         let request = InstallRequest {
-            release: MachineRelease::Exact(MachineVersion::parse("1.2.3").unwrap()),
+            release: MachineRelease::Exact(MachineVersion::parse(requested).unwrap()),
             mode: InstallMode::InstallationOnly,
         };
         let source = ReleaseSource::Local(root.join("release"));
@@ -827,7 +863,7 @@ mod tests {
         match case {
             "success" | "install-only" => {
                 let outcome = result.unwrap();
-                assert_eq!(outcome.target, "1.2.3");
+                assert_eq!(outcome.target, "0.5.3");
                 assert_eq!(outcome.readiness, Readiness::InstallationOnly);
                 assert!(paths.bin_dir.join("ployzd").is_file());
                 assert!(paths.systemd_dir.join("ployz.service").is_file());
@@ -845,7 +881,7 @@ mod tests {
             "installed-units" => {
                 result.unwrap();
                 let written = format!(
-                    "written by installed 1.2.3 for {} {}\n",
+                    "written by installed 0.5.3 for {} {}\n",
                     paths.bin_dir.display(),
                     paths.layout.run_dir().display()
                 );
@@ -870,10 +906,28 @@ mod tests {
             }
             "same-target" => {
                 let outcome = result.unwrap();
-                assert_eq!(outcome.target, "1.2.3");
+                assert_eq!(outcome.target, "0.5.3");
                 assert!(!paths.bin_dir.join("ployzd.previous").exists());
             }
             "busy" => assert!(matches!(result, Err(Error::Busy))),
+            "earlier-line-over-record" => {
+                assert_eq!(result.unwrap().target, "0.5.3");
+                assert_eq!(
+                    fs::read(paths.daemon()).unwrap(),
+                    fs::read(root.join("payload/ployzd")).unwrap()
+                );
+                assert_eq!(fs::read(&record_file).ok(), record);
+                return;
+            }
+            "earlier-line-alone" | "earlier-line-request" | "later-line-over-record" => {
+                assert!(
+                    matches!(result, Err(Error::ReleaseSelection(ref message)) if message.contains("another release line")),
+                    "{case}: {result:?}"
+                );
+            }
+            "earlier-line-record" => {
+                assert!(matches!(result, Err(Error::MachineState(_))), "{result:?}")
+            }
             "missing-tar" => assert!(matches!(
                 result,
                 Err(Error::Command { stage, message })
@@ -901,7 +955,7 @@ mod tests {
                         && message.contains("expected")
             )),
             "unsigned" => assert!(
-                matches!(result, Err(Error::Unsigned(ref version)) if version.to_string() == "1.2.3"),
+                matches!(result, Err(Error::Unsigned(ref version)) if version.to_string() == "0.5.3"),
                 "an unsigned release was accepted: {result:?}"
             ),
             "tampered-checksums" => assert!(
@@ -921,6 +975,10 @@ mod tests {
         if let Some(existing) = existing {
             assert_eq!(fs::read(paths.bin_dir.join("ployzd")).unwrap(), existing);
         }
+        assert_eq!(fs::read(&record_file).ok(), record);
+        if case.contains("-line-") {
+            assert!(!paths.systemd_dir.exists());
+        }
     }
 
     pub(super) fn create_installation_fixture(root: &Path, case: &str) {
@@ -938,12 +996,12 @@ mod tests {
 
         let daemon = match case {
             "rejected-executable" => "case \"$1\" in version) echo 9.9.9 ;; esac",
-            "hung-executable" => "case \"$1\" in version) sleep 1; echo 1.2.3 ;; esac",
+            "hung-executable" => "case \"$1\" in version) sleep 1; echo 0.5.3 ;; esac",
             "installed-units" => INSTALLED_UNITS_DAEMON,
             "failed-units" => {
-                "case \"$1\" in version) echo 1.2.3 ;; install-units) echo 'units: permission denied' >&2; exit 1 ;; *) exit 2 ;; esac"
+                "case \"$1\" in version) echo 0.5.3 ;; install-units) echo 'units: permission denied' >&2; exit 1 ;; *) exit 2 ;; esac"
             }
-            _ => "case \"$1\" in version) echo 1.2.3 ;; *) exit 2 ;; esac",
+            _ => "case \"$1\" in version) echo 0.5.3 ;; *) exit 2 ;; esac",
         };
         write_script(&payload.join("ployzd"), daemon);
         write_script(&payload.join("ployz-uninstall"), "exit 0");
@@ -1020,7 +1078,7 @@ mod tests {
                 release.join("checksums.txt.minisig"),
                 ployz_testkit::release_key::sign_release(
                     &checksums,
-                    &MachineVersion::parse("1.2.3").unwrap(),
+                    &MachineVersion::parse("0.5.3").unwrap(),
                 ),
             )
             .unwrap();
@@ -1034,14 +1092,14 @@ mod tests {
     }
 
     const INSTALLED_UNITS_DAEMON: &str = r#"case "$1" in
-  version) echo 1.2.3 ;;
+  version) echo 0.5.3 ;;
   install-units)
     while [ $# -gt 1 ]; do
       case "$1" in --bin-dir) bin=$2 ;; --run-dir) run=$2 ;; --systemd-dir) dir=$2 ;; esac
       shift
     done
     for unit in ployz.service ployz.socket ployz-volume-plugin.socket ployz-volume-plugin.service; do
-      echo "written by installed 1.2.3 for $bin $run" > "$dir/$unit"
+      echo "written by installed 0.5.3 for $bin $run" > "$dir/$unit"
     done ;;
   *) exit 2 ;;
 esac"#;

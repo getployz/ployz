@@ -4,11 +4,10 @@
 use std::num::NonZeroU64;
 
 use ployz_core::{
-    ContainerNotFoundReason, ContainerRefusal, ContainerRefusalReason, CopyRefusal, Departure,
-    DiskFull, Evidence, ImageIngestReason, LimitsRefusal, MachineId, MachineName, PlacementRefusal,
+    ContainerNotFoundReason, ContainerRefusal, ContainerRefusalReason, Departure, DiskFull,
+    Evidence, ImageIngestReason, LimitsRefusal, MachineId, MachineName, PlacementRefusal,
     ProvisionedVolumeMaximumBytes, PullPolicy, RecoveryRefusal, RpcError, RpcErrorCode,
-    SealingRefusal, SetVolumeCopyRefused, SetVolumeSizeRefused, SizeRefusal, StorageCapacityError,
-    SwitchError, VolumeGen,
+    SealingRefusal, SetVolumeSizeRefused, SizeRefusal, StorageCapacityError, SwitchError,
 };
 use serde_json::{Value, json};
 
@@ -380,77 +379,6 @@ fn a_switch_refusal_is_the_reason_object() {
 }
 
 #[test]
-fn a_copy_refusal_keeps_a_null_copy_on_the_wire() {
-    for (reason, code, wire) in [
-        (CopyRefusal::Mismatch, RpcErrorCode::Conflict, "mismatch"),
-        (
-            CopyRefusal::NoTransition,
-            RpcErrorCode::Conflict,
-            "no_transition",
-        ),
-        (CopyRefusal::Busy, RpcErrorCode::Conflict, "busy"),
-        (
-            CopyRefusal::NoCapacity,
-            RpcErrorCode::Unavailable,
-            "no_capacity",
-        ),
-        (CopyRefusal::Behind, RpcErrorCode::Conflict, "behind"),
-        (CopyRefusal::Written, RpcErrorCode::Conflict, "written"),
-        (CopyRefusal::NoSource, RpcErrorCode::Conflict, "no_source"),
-        (CopyRefusal::Stale, RpcErrorCode::Conflict, "stale"),
-        (CopyRefusal::Foreign, RpcErrorCode::Conflict, "foreign"),
-        (
-            CopyRefusal::DockerUnavailable,
-            RpcErrorCode::Unavailable,
-            "docker_unavailable",
-        ),
-    ] {
-        let refusal = SetVolumeCopyRefused {
-            reason,
-            copy: None,
-            floor: None,
-            holder: None,
-        };
-        let error = refusal.clone().rpc_error("m");
-        assert_eq!(error.code, code);
-        assert_eq!(error.details, json!({ "reason": wire, "copy": null }));
-        assert_eq!(read::<SetVolumeCopyRefused>(&error.details), Some(refusal));
-    }
-    let stale = SetVolumeCopyRefused {
-        reason: CopyRefusal::Stale,
-        copy: None,
-        floor: Some(VolumeGen::new(7)),
-        holder: None,
-    }
-    .rpc_error("m");
-    assert_eq!(
-        stale.details,
-        json!({ "reason": "stale", "copy": null, "floor": 7 })
-    );
-    assert_eq!(
-        read::<SetVolumeCopyRefused>(&json!({ "reason": "stale" })),
-        Some(SetVolumeCopyRefused {
-            reason: CopyRefusal::Stale,
-            copy: None,
-            floor: None,
-            holder: None,
-        }),
-        "a refusal without its copy key reads as no copy"
-    );
-    assert_eq!(
-        read::<SetVolumeCopyRefused>(&json!({ "reason": "from_a_later_release", "copy": null })),
-        Some(SetVolumeCopyRefused {
-            reason: CopyRefusal::Unrecognized,
-            copy: None,
-            floor: None,
-            holder: None,
-        }),
-        "a reason from a later release still reads as a refusal"
-    );
-    assert_eq!(read::<SetVolumeCopyRefused>(&json!({ "copy": null })), None);
-}
-
-#[test]
 fn a_storage_capacity_refusal_adds_its_shortfall_to_the_body() {
     let insufficient = StorageCapacityError::InsufficientStorage {
         required_growth_bytes: 10_000_000_000,
@@ -565,7 +493,6 @@ fn sealing_and_recovery_refusals_sit_under_their_own_keys() {
     for (refusal, name) in [
         (SealingRefusal::Unreadable, "unreadable"),
         (SealingRefusal::Published, "published"),
-        (SealingRefusal::AwaitsRecovery, "awaits_recovery"),
         (SealingRefusal::NotHeld, "not_held"),
         (SealingRefusal::HeldAnother, "held_another"),
         (SealingRefusal::UnknownMachine, "unknown_machine"),
@@ -575,7 +502,6 @@ fn sealing_and_recovery_refusals_sit_under_their_own_keys() {
         ),
         (SealingRefusal::Unopenable, "unopenable"),
         (SealingRefusal::SealedAnother, "sealed_another"),
-        (SealingRefusal::BackupsHeld, "backups_held"),
     ] {
         assert_eq!(refusal.to_details(), json!({ "sealing": name }));
         let error = RpcError::conflict("m").with_details(refusal.to_details());
@@ -776,60 +702,6 @@ fn the_status_codec_keeps_its_asymmetries() {
     assert_eq!(ployz_core::status_details(b"[1]"), None);
     assert_eq!(ployz_core::status_causes(br#"{"cause":"disk"}"#), None);
     assert_eq!(ployz_core::status_causes(b"opaque"), None);
-
-    // The router's markers ride in metadata and leave the body alone.
-    let unanswered = ployz_core::target_unanswered_status(&wrapped);
-    assert_eq!(unanswered.code(), tonic::Code::Unavailable);
-    assert_eq!(unanswered.message(), "wrapped");
-    assert_eq!(unanswered.details(), br#"{"cause":["disk"]}"#);
-    assert_eq!(
-        unanswered
-            .metadata()
-            .get("ployz-target-unanswered")
-            .unwrap(),
-        "1"
-    );
-    assert!(
-        unanswered
-            .metadata()
-            .get("ployz-target-unreached")
-            .is_none()
-    );
-    let unreached = ployz_core::target_unreached_status(&bare);
-    assert!(unreached.details().is_empty());
-    assert_eq!(
-        unreached.metadata().get("ployz-target-unanswered").unwrap(),
-        "1"
-    );
-    assert_eq!(
-        unreached.metadata().get("ployz-target-unreached").unwrap(),
-        "1"
-    );
-
-    // Large-packets marking edits the status in place.
-    let dropped = ployz_core::large_packets_dropped_status(unanswered.clone(), "mtu".into());
-    assert_eq!(dropped.code(), unanswered.code());
-    assert_eq!(dropped.message(), unanswered.message());
-    assert_eq!(
-        dropped.details(),
-        br#"{"cause":["disk","mtu"],"reason":"large_packets_dropped"}"#
-    );
-    assert_eq!(
-        dropped.metadata().get("ployz-target-unanswered").unwrap(),
-        "1"
-    );
-    let from_nothing = ployz_core::large_packets_dropped_status(
-        ployz_core::target_unanswered_status(&bare),
-        "mtu".into(),
-    );
-    assert_eq!(
-        from_nothing.details(),
-        br#"{"cause":["mtu"],"reason":"large_packets_dropped"}"#
-    );
-    assert_eq!(
-        ployz_core::status_details(from_nothing.details()),
-        Some(json!({ "reason": "large_packets_dropped" }))
-    );
 }
 
 #[test]

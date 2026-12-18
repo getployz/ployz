@@ -158,23 +158,23 @@ ployz device approve mmg42-klgyq-p3w7d-xa5re
 `approve` takes the code with or without dashes, in any case. The device must have run
 `ployz login` in the last 24 hours, and runs it again afterwards to start using the device.
 
-To approve your computer's own device, run this on your computer, connecting to any one of your
-servers:
+To approve your computer's own device over SSH, run this on your computer for each server
+you want to trust the device.
 
 ```sh
 ployz device approve --this-device --connect ssh://root@HOST
 ```
 
-It makes the device key if your computer has none and adds it to every server it reaches through
-that one. With
-`--connect`, the server's first key trusts only your computer and the server's SSH. Run on a
-server's own terminal, it refuses: a device made there would stay trusted after the server is
-gone.
+The CLI creates the device key once and adds it to the server you name. It lists other servers
+it knows about as omitted. With `--connect`, the server's first key trusts only your computer
+and the server's SSH. The CLI refuses to create the device on a server's own terminal because
+the device would stay trusted after the server is gone.
 
 `approve` refuses a key from Ployz Cloud that doesn't hash to the code you typed. It says the
 device gets Full access to every server you approve it on, and asks first. Pass `--yes` to skip
 the question. Take the code from the person who ran `ployz login`, not from a web page.
-It then adds the device to every server and lists what each server did. A server that's down when you approve doesn't get the device.
+It then adds the device to each server it can reach directly and lists what each server did.
+A server that's down when you approve doesn't get the device.
 Run `approve` again once it's back.
 
 ```sh
@@ -382,8 +382,8 @@ ployz key scope mmg42klgyq --add-volume db/data-2
 ```
 
 A key's volume is one particular volume, so a service that moves to a new one leaves the key
-behind. When you run `ployz service move` and deploy it, `ployz volume failover`,
-`ployz volume start-anyway` or `ployz volume rollback` from the CLI, each key that could mount
+behind. When you run `ployz service move` and deploy it, `ployz volume rollback` or, on 0.4,
+`ployz volume failover` or `ployz volume start-anyway` from the CLI, each key that could mount
 the old volume moves to the new one, signed by your device, and the command prints
 `Key <code> now mounts <new> in place of <old>.` The same operation from the dashboard leaves the
 key on the old volume. Its next deploy then refuses with the `ployz key scope --add-volume` line
@@ -476,8 +476,8 @@ service that already runs, deleting a service, a volume or an environment, upgra
 Release Channel, and mirroring, syncing, restoring or resizing a volume. Each still asks what it asked before: your yes, or, for an agent, what the
 [approval settings](../account/permissions.md#choose-what-asks-first) say.
 
-`ployz volume move` needs no signature either, unless the volume's service runs in a region and
-the move leaves it. See [Move a volume](../services/move-a-volume.md).
+A volume moves with its service through `ployz service move` and a deploy. See
+[Move a volume](../services/move-a-volume.md).
 
 `ployz server rm` and `ployz server forget <server>` work only from an approved device or over
 SSH on a server. Elsewhere they stop before changing anything and name the server that needs an
@@ -690,8 +690,16 @@ server holds port 80, the switch goes back off and the section says why: **Could
 traffic · Port 80 is in use on web-1. Free it, then try again.** Fix the cause and click **Retry**.
 If it still can't start, the section says why again and the switch stays off.
 
-A deploy waits for the new replicas to be routed only on servers that take web traffic or still run
-a web server.
+When you deploy a service with a domain, every server must confirm its private DNS answers.
+A server that takes web traffic must also confirm that its web server loaded the new routes.
+If you turn web traffic off, that server must confirm that its web server has stopped or
+disabled the routes. A server that doesn't answer can hold up the deploy even with web traffic off.
+
+In the private 0.5 preview, the server signs its web traffic setting. The same setting
+decides whether it serves your domains and whether other servers can send it certificates.
+It survives a restart. If a command also changes the server's name or labels and reports
+an error, check **Takes web traffic** before trying again. The server may already have
+saved that part of the change.
 
 From the CLI, `ployz server set web-1 --accepts-ingress=false` does what the switch does: it turns the
 role off, then removes the web server and says `Removed the web server on web-1.` If the web server
@@ -884,8 +892,24 @@ From the CLI, `ployz server upgrade-policy show` reads the same two settings, an
 
 ### New release lines
 
-Upgrades stay on your servers' release line: `0.4.x` while Ployz is below 1.0, since each 0.x minor
-can break, then `1.x`. When a new line like 0.5 or 1.0 is published, the top of the **Servers** page
+> [!WARNING]
+> The private 0.5 preview requires fresh servers. A 0.5 installer refuses a 0.4
+> installation, and 0.4 and 0.5 servers can't join the same cluster. Keep existing
+> servers and their data on their current line. There is no migration to the preview.
+> Uninstalling Ployz leaves its storage pool on disk. The preview refuses to use
+> a pool left by 0.4 or earlier, even on a disk you've moved to another server.
+
+Use the preview CLI with the preview Cloud and servers. An older CLI can install
+a 0.4 daemon over a preview server and stop it. If that happened, keep the server's
+data directory and storage intact. Repair requires a signed 0.5 release for your
+server. When one is available, verify the archive against the signed checksums
+and run `sudo ./ployzd install --version <0.5 version>` from the extracted
+directory, using the exact version. The installer checks the server's saved 0.5
+record before replacing the older daemon. If it refuses, keep the files and check
+which release line created the server.
+
+Upgrades stay on your servers' release line: `0.4.x`, `0.5.x` and so on while Ployz is below 1.0,
+since each 0.x minor can break, then `1.x`. When a new line like 0.6 or 1.0 is published, the top of the **Servers** page
 links **Ployz 0.5 is out** to its release notes. Nothing installs the new line for you: your servers
 stay on their line and keep getting its upgrades.
 
@@ -909,12 +933,12 @@ Ployz Cloud runs the upgrade, so it follows your organization's channel. Naming 
 release on that channel and never moves a server to an older release than it runs. To get
 prereleases, [choose Beta](#choose-stable-or-beta-releases).
 
-With `--connect` and a server's SSH address, the upgrade runs from your computer instead of Ployz
-Cloud. There you can name an exact version like `0.3.0-beta.7`, even one older than the server
-runs:
+With `--connect` and a server's SSH address, the upgrade runs from your computer. Choose an exact
+version on the same release line as the CLI and the server. You can also choose an older release
+on that line. For example, with a 0.4 CLI and a 0.4 server, you can run
 
 ```sh
-ployz server upgrade 0.3.0-beta.7 web-1 --connect ssh://root@203.0.113.10
+ployz server upgrade 0.4.3 web-1 --connect ssh://root@203.0.113.10
 ```
 
 Only SSH, the server itself, or an [approved device](#approve-a-device) can name an exact version.
@@ -1001,6 +1025,8 @@ the command follows the upgrade that's running.
 
 ### Upgrading a server from 0.4.0-beta.5 or earlier
 
+This cleanup applies only to servers staying on 0.4. Skip it on the private 0.5 preview.
+
 Earlier releases left a firewall fence between containers, build containers, a build cache and
 unnamed images that Ployz no longer removes. Until the fence goes, it can block traffic between
 containers. Once the server runs the new release, run this as root on it. It removes only what
@@ -1036,6 +1062,9 @@ It's safe to run again: each line skips what's already gone.
 
 ## Servers on different versions
 
+The compatibility details below cover 0.4 and earlier. The private 0.5 preview
+accepts only other servers on the 0.5 line.
+
 Ployz Cloud and the CLI keep working with servers that run an older Ployz release, back to the
 first release after 0.3.0-beta.6. The **Servers** page shows each one and offers its upgrade, as in
 [Upgrade Ployz on a server](#upgrade-ployz-on-a-server). A server on 0.2 or 0.3.0-beta.6 and earlier is
@@ -1050,21 +1079,8 @@ When a server's release can't serve a feature, the feature names that server:
   [Logs](../observe/logs.md).
 - **Copies** on a volume names the servers to upgrade before any volume moves or mirrors. See
   [Move a volume](../services/move-a-volume.md).
-- **`ployz volume move`** onto such a server fails. If the server already runs the newest release
-  on your channel, a later release brings the feature, and the message reads:
-
-  ```text
-  Volume move is not in Ployz 0.2.4 on web-2 yet.
-  ```
-  Every volume move, mirror, sync, release, restore and mirror removal, and a Deploy that restores
-  a volume onto a new server, also needs every server that holds or receives the volume to run a
-  Ployz new enough to refuse a request from an older run. The message names what you ran and the
-  server: "Volume move needs a newer Ployz on web-1, which runs 0.3.0. Upgrade it to 0.3.1." when
-  that server's release is behind your channel's. When Ployz can't tell, it says only what is
-  missing: "Mirror removal is not in Ployz 0.3.0 on web-2."
-  A volume move onto a server on 0.3.0-beta.6 is refused before any data moves: that release can
-  take the volume, but can't put the moved service back in web traffic. A move that already reached
-  such a server waits at "Starting" until you upgrade it, then finishes.
+- **A volume resize** on such a server fails and names it: "Volume resize needs a newer Ployz on
+  web-1." Upgrade it, then resize again.
 - **Drain** in Ployz Cloud names the servers to upgrade before it changes anything:
   "Drains need a newer Ployz on web-1".
 - **Deploy** through Ployz Cloud names the server to upgrade before it runs anything:
@@ -1198,8 +1214,8 @@ alone isn't enough here: the rerun with the old `ployz` puts the old daemon back
 
 > [!WARNING]
 > Removing a server takes it out of your cluster and revokes its keys. A volume whose only copy is
-> on that server is lost to your cluster with it. Ployz never reaches the removed server: it keeps
-> running its containers, and its disk stays as it is. Copy off any data you need first.
+> on that server is lost to your cluster with it. Removal leaves its containers running and its
+> data on disk. Copy off any data you need first.
 
 1. Open the server and click **Remove server**.
 2. Ployz lists the volumes only that server holds: each of your volumes by its name and its
@@ -1233,10 +1249,17 @@ other replicated services may now run short of replicas. A deploy that still has
 server when the removal finishes fails on its turn with `Server machine-2 was removed while the
 deploy ran`, and the deploy's web traffic check doesn't count the removed server as unchecked.
 That needs Ployz 0.3.4 or later on the server the CLI connects through; an older one names the
-server's ID instead. While the removal runs, a deploy doesn't add a missing web server to the
-leaving server, and its web traffic check doesn't count the leaving server as unchecked when it
-stops answering partway through the removal. That needs Ployz 0.3.4 or later on the server being
-removed and on the server the CLI connects through. Once the removal is done, `ployz ps` and the other listings that were still asking it
+server's ID instead.
+
+In the private 0.5 preview, a deploy checks every listed server until its removal reaches
+the server you connected to. If a server stops answering partway through removal, wait
+for it to disappear from the list and run the deploy again.
+
+From 0.3.4 through 0.4, a deploy skips web server repairs on a server marked as leaving,
+even if the server stops answering. Both the server being removed and the one the CLI
+connects through need that version or later.
+
+Once the removal is done, `ployz ps` and the other listings that were still asking it
 warn `machine-2 was removed while this ran; its rows are missing.` and exit 3; that needs 0.3.4 or
 later on the server the CLI connects through. With `--json` the removal lists every
 service left short as `under_replicated`. It also lists a service as `no_copies` when every other
@@ -1273,8 +1296,11 @@ any `ployz` command on the server starts Ployz again through it. Your services, 
 the private network and the server's place among your servers keep running until the server reboots or
 you remove it.
 
-There is one way to take a server out while others remain: another server forgets it, so it's
-never sent anything. `ployz server rm` and `ployz server forget` do this from your approved device
+While other servers remain, one of them records the removal. In the 0.5 preview, the removed
+server can learn of its own removal when it reconnects and drop its private routes. An isolated
+server can keep running a database, so check the old writer before starting another copy.
+
+`ployz server rm` and `ployz server forget` request removal from your approved device
 (see [What needs an approved device](#what-needs-an-approved-device)), and answering y, or passing `--yes`, is your yes. The
 **Remove server** and **Forget server** dialogs do it through Ployz Cloud: confirm the dialog,
 then choose **Use passkey** on the **Verify your identity** card. Your passkey approves that one
@@ -1313,8 +1339,8 @@ wait for the upgrade or install to finish and run it again. Nothing was removed.
 
 ## Forget a server that is gone
 
-If a server is gone, forget it. Forgetting takes it out of your cluster as a removal does, and
-never reaches it. The volumes it held come back only where they have a
+If a server is gone, forget it. Forgetting takes it out of your cluster even when the server
+can't answer. The volumes it held come back only where they have a
 [mirror](../services/volumes.md#when-its-server-goes-down); the rest are lost with it.
 
 When the server is offline, its page shows **Forget web-2** under **Danger**. Click **Forget

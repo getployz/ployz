@@ -17,6 +17,7 @@ import {
   PAIRING_CHECK_FAILURE_LIMIT,
   RECORD_REASK_CEILING_MS,
   RECORD_REASK_MS,
+  RUNTIME_ROWS_TIMEOUT_MS,
   OrganizationRuntime,
   type PairingWitness,
   type RuntimeRecord,
@@ -29,7 +30,6 @@ import { makePloyzLayer, PloyzProviderError, RpcError } from "#/modules/runtime/
 import { containerFixture, machineFixture, machineRowFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import type { RuntimeTap } from "#/modules/runtime/runtime-hub.server";
 import { changesOf, fakeRuntimeRows } from "#/test/runtime-rows-fake";
-import { namedMachines } from "#/modules/volume-run/volume-run.rows.server";
 
 const connections: Connection[] = [
   { management: "ployz1:preferred" },
@@ -512,6 +512,14 @@ it.effect("returns rows by the caller's deadline without waiting on their write,
   }),
 );
 
+/** Each Server's id and name, as one pinned read of the Cluster's rows reports them. */
+const namedMachines = (organizationId: string) => Effect.gen(function* () {
+  const session = yield* (yield* OrganizationRuntime).open(organizationId);
+  if (session.status !== "connected") return [];
+  const { machines } = yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS).pipe(clusterRead);
+  return machines.map(({ machine }) => ({ id: machine.id, name: machine.name }));
+}).pipe(Effect.scoped);
+
 it.live("records a rename a pinned read sees, with no tab attached", () =>
   Effect.gen(function* () {
     let reported = named("web-1");
@@ -936,7 +944,7 @@ it.effect("shares one enrollment session among callers that overlap, and opens a
         return asTestDouble<Client>()({
           close: async () => { closed += 1; },
           observeEnrollment: async () => {
-            if (answering) return { machines: [], target_versions: [] };
+            if (answering) return { machines: [] };
             throw new RpcError({ code: "internal", message: "transport error", details: null });
           },
           register: async () => {

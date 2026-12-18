@@ -68,6 +68,10 @@
     "error": "Your Organization already holds a Sealing Key from another Cluster. Contact Ployz support."
   },
   {
+    "reason": "sealing_key_not_awaited",
+    "error": "This command names a Sealing Key your Organization doesn't hold, so nothing was given up. Copy the current command from Start over in Ployz Cloud."
+  },
+  {
     "reason": "no_founding",
     "error": "This Server has no unfinished start of a Cluster to let go of."
   },

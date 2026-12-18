@@ -30,6 +30,9 @@ pub enum EnvironmentValues {
 /// List this Machine's managed Containers; environment values stay redacted unless the caller requests them.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ListContainersRequest {
+    /// Select only this complete, redacted owner scan. A miss refuses the read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed: Option<[u8; 32]>,
     /// Real or redacted environment values; see [`EnvironmentValues`].
     #[serde(default)]
     pub environment: EnvironmentValues,

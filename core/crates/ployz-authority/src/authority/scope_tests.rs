@@ -507,6 +507,7 @@ fn joiner() -> JoinAllocation {
         name: crate::MachineName::parse("joining").unwrap(),
         subnet: "10.210.1.0/24".parse().unwrap(),
         public_key: WireGuardPublicKey([7; 32]),
+        waypost_key: crate::WaypostPublicKey([8; 32]),
         public_ip: None,
         advertised_endpoints: vec![crate::AdvertisedEndpoint(
             "192.0.2.2:51820".parse().unwrap(),

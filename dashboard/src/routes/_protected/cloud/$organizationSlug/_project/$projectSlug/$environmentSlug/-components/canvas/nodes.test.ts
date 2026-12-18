@@ -185,12 +185,6 @@ describe("Config Store nodes", () => {
     expect(canvasNodeOf(nodes, "unknown")).toBeNull();
   });
 
-  it("finds a mirror by the node that shows its Volume", () => {
-    const nodes = buildStoreNodes(store, [], "e");
-    expect(canvasNodeOf(nodes, `shared~${"b2".padEnd(32, "0")}`)).toBe("s1");
-    expect(canvasNodeOf(nodes, `loose~${"b3".padEnd(32, "0")}`)).toBe("loose");
-  });
-
   it("emits parent groups before nested child groups and leaf nodes with relative positions, no parent extent, and layered zIndex", () => {
     const outer: CanvasGroup = {
       id: "g-outer",
@@ -300,13 +294,12 @@ describe("Config Store nodes", () => {
     expect({ x: s2WorldX, y: s2WorldY }).toEqual({ x: 700 + dx, y: 240 + dy });
   });
 
-  it("resolves hidden selections against the full store including mounted trays and mirrors", () => {
+  it("resolves hidden selections against the full store including mounted trays", () => {
     expect(storeNodeForSelection(store, "s1")).toEqual({ resourceType: "service", resourceId: "s1" });
     expect(storeNodeForSelection(store, "shared")).toEqual({ resourceType: "service", resourceId: "s1" });
     expect(storeNodeForSelection(store, "sentry")).toEqual({ resourceType: "service", resourceId: "s2" });
     expect(storeNodeForSelection(store, "loose")).toEqual({ resourceType: "volume", resourceId: "loose" });
     expect(storeNodeForSelection(store, "spare")).toEqual({ resourceType: "config", resourceId: "spare" });
-    expect(storeNodeForSelection(store, `shared~${"b2".padEnd(32, "0")}`)).toEqual({ resourceType: "service", resourceId: "s1" });
     expect(storeNodeForSelection(store, "unknown")).toBeNull();
   });
 });

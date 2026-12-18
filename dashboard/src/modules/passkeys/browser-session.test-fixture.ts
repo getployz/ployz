@@ -3,9 +3,11 @@ import { vi } from "vitest";
 import type { Approval, HeldSession, SessionStore } from "./browser-session";
 import * as statement from "./passkey-statement";
 
+export const RECEIPT = "ab".repeat(96);
+
 export function memorySessions(
   cloudNow: () => Promise<number> = async () => Date.now(),
-  witness: SessionStore["witness"] = async () => true,
+  witness: SessionStore["witness"] = async () => RECEIPT,
 ): SessionStore & { readonly held: Map<string, HeldSession> } {
   const held = new Map<string, HeldSession>();
   return {

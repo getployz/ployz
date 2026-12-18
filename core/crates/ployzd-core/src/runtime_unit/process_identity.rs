@@ -40,11 +40,6 @@ impl InstalledExe {
         self.identity
     }
 
-    pub(crate) fn changed(&self) -> Option<Identity> {
-        let identity = identity_of(&self.path).ok()?;
-        (self.identity != Some(identity)).then_some(identity)
-    }
-
     pub(crate) fn adopt(&mut self, identity: Identity) {
         self.identity = Some(identity);
     }
@@ -110,22 +105,23 @@ mod tests {
         }
     }
 
+    /// A release swaps the binary beneath the daemon, which keeps the identity it started
+    /// from, as Internal DNS's unit does by adopting it onto the path's new one.
     #[test]
-    fn an_installed_exe_changes_only_when_its_file_is_replaced() {
+    fn an_installed_exe_keeps_its_start_identity_across_a_swap() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("exe");
         fs::write(&path, b"one").unwrap();
-        let mut exe = InstalledExe::at(path.clone()).unwrap();
-        assert_eq!(exe.changed(), None);
-        let first = exe.identity().unwrap();
+        let started = InstalledExe::at(path.clone()).unwrap();
+        let first = started.identity().unwrap();
 
         fs::write(dir.path().join("next"), b"two").unwrap();
         fs::rename(dir.path().join("next"), &path).unwrap();
-        let swapped = exe.changed().unwrap();
-        assert_ne!(swapped, first);
+        assert_eq!(started.identity(), Some(first));
+        let mut reread = InstalledExe::at(path).unwrap();
+        assert_ne!(reread.identity(), Some(first));
 
-        exe.adopt(swapped);
-        assert_eq!(exe.identity(), Some(swapped));
-        assert_eq!(exe.changed(), None);
+        reread.adopt(first);
+        assert_eq!(reread.identity(), Some(first));
     }
 }

@@ -32,83 +32,27 @@ fn waiting(public_key: ployz_core::authority::PasskeyPublicKey) -> ployz_core::a
     }
 }
 
-#[tokio::test]
-async fn automatic_join_approval_refuses_clouds_substituted_recipient() {
-    use ployz_core::{
-        PendingJoins, RegisterRequest, SealingPublicKey,
-        authority::{JoinApproval, Signer, Timestamp, join::JoinAllocation},
+#[test]
+fn automatic_join_approval_refuses_either_substituted_key() {
+    let signing = DeviceSigning::from_seed(&[1; 32]);
+    let cluster = ployz_core::SealingPublicKey::from_bytes([2; 32]);
+    let (expected, body) =
+        relayed_join(&machine('a', "joiner"), vec![signing.device_key()], cluster);
+    let entry = JoinEntry::Relayed {
+        pin: Some(crate::sealing_pin::Pin {
+            public_key: cluster,
+            server: MachineName::parse("entry").unwrap(),
+        }),
     };
-    let directory = tempfile::tempdir().unwrap();
-    let config = directory.path().join("config.yaml");
-    super::key::store(&super::key::path(&config), &[1; 32]).unwrap();
-    let expected_machine = machine('a', "joiner");
-    let expected = RegisterRequest {
-        join_approval: None,
-        join_confirmation: None,
-        machine_id: expected_machine.id,
-        assigned_subnet: Some(expected_machine.subnet),
-        initial_policy: Default::default(),
-        name: expected_machine.name.clone(),
-        storage: ployz_core::StorageChoice::None,
-        public_key: expected_machine.public_key,
-        public_ip: expected_machine.public_ip,
-        advertised_endpoints: expected_machine.advertised_endpoints.clone(),
-        runtime: Default::default(),
-        capabilities: Vec::new(),
-        first_key: None,
-        adding_cli_approves: false,
-    };
-    let mut allocation = JoinAllocation::from(&expected_machine);
-    allocation.public_key = ployz_core::WireGuardPublicKey([9; 32]);
-    let signer = Signer::from_seed(&[1; 32]);
-    let issued_at = Timestamp::now();
-    let body = JoinApproval {
-        cluster: SealingPublicKey::from_bytes([2; 32]),
-        machine: allocation,
-        network: "10.210.0.0/16".parse().unwrap(),
-        sealing_recipient: ployz_core::WireGuardPublicKey([9; 32]),
-        devices: vec![signer.public().into()],
-        bootstrap: Vec::new(),
-        passkeys: Vec::new(),
-        admitting_machines: vec![id('b')],
-        issued_at,
-        expires_at: issued_at.plus(900_000),
-        signer: signer.public().into(),
-        proposal: None,
-        grants: Vec::new(),
-    };
-    let (mut client, server) =
-        crate::connect::test_support::rpc_client(move |request: Request<OpaquePayload>| {
-            let body = body.clone();
-            async move {
-                assert!(
-                    matches!(
-                        request.into_inner().decode_request().unwrap().body,
-                        RpcRequestBody::PendingJoins(_)
-                    ),
-                    "a substituted key must never reach ApproveJoin"
-                );
-                Ok(Response::new(
-                    RpcResponse::from(PendingJoins {
-                        joins: vec![body],
-                        ..Default::default()
-                    })
-                    .encode()
-                    .unwrap(),
-                ))
-            }
-        })
-        .await;
-    let error = sign_waiting_join(
-        &mut client,
-        &config,
-        &expected,
-        JoinEntry::Relayed { pin: None },
-    )
-    .await
-    .unwrap_err();
-    assert!(error.to_string().contains("does not match"));
-    server.abort();
+    let mut rekeyed = body.clone();
+    rekeyed.machine.public_key = ployz_core::WireGuardPublicKey([9; 32]);
+    rekeyed.sealing_recipient = rekeyed.machine.public_key;
+    let mut redirected = body.clone();
+    redirected.machine.waypost_key = ployz_core::WaypostPublicKey([9; 32]);
+    for changed in [rekeyed, redirected] {
+        assert!(sign_offered_join(&signing, &expected, changed, &entry).is_err());
+    }
+    assert!(sign_offered_join(&signing, &expected, body, &entry).is_ok());
 }
 
 fn relayed_join(
@@ -129,6 +73,7 @@ fn relayed_join(
         name: joiner.name.clone(),
         storage: ployz_core::StorageChoice::None,
         public_key: joiner.public_key,
+        waypost_key: joiner.waypost_key,
         public_ip: joiner.public_ip,
         advertised_endpoints: joiner.advertised_endpoints.clone(),
         runtime: Default::default(),
@@ -182,7 +127,7 @@ async fn sign_relayed(
     devices: Vec<DeviceKey>,
     cluster: ployz_core::SealingPublicKey,
 ) -> (
-    Result<bool, Error>,
+    Result<Option<MachineId>, Error>,
     Vec<ployz_core::authority::Signed<ployz_core::authority::JoinApproval>>,
 ) {
     use std::sync::{Arc, Mutex};
@@ -248,6 +193,19 @@ async fn a_relayed_join_to_a_cluster_this_computer_never_pinned_is_refused_unsig
         sent.is_empty(),
         "nothing may be signed for an unknown Cluster"
     );
+}
+
+#[tokio::test]
+async fn a_signed_join_routes_back_to_the_server_named_in_the_approval() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("config.yaml");
+    super::key::store(&super::key::path(&config), &[1; 32]).unwrap();
+    let own = super::key::public(&[1; 32]);
+    let cluster = ployz_core::SealingPublicKey::from_bytes([3; 32]);
+    pin_cluster(&config, cluster);
+
+    let (signed, _) = sign_relayed(&config, vec![own], cluster).await;
+    assert_eq!(signed.unwrap(), Some(id('b')));
 }
 
 /// One Device can be trusted in two Organizations. A join relayed while it is signed in to

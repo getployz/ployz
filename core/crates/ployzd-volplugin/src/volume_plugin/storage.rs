@@ -34,6 +34,7 @@ pub(super) struct VolumeStorage {
     pub(super) receives: super::transfer::Receives,
     /// Where a writer Machine serves send streams; tests point it at a local server.
     pub(super) send_port: u16,
+    pub(super) disconnected: Disconnected,
     pub(super) receive_stall: Duration,
     /// How long a departure waits for every receive to stop. Demote answers within its
     /// 120 s timeout even when ZFS hangs one of them.
@@ -46,6 +47,9 @@ pub(super) struct VolumeStorage {
     /// The wall clock a Copy step's window is read against.
     pub(super) now: Clock,
 }
+
+type Disconnected =
+    Arc<dyn Fn(ployz_core::ManagementAddress) -> crate::volume_send::Removal + Send + Sync>;
 
 /// A wall clock; tests set the time it reads.
 pub(super) type Clock = Arc<dyn Fn() -> ployz_core::authority::Timestamp + Send + Sync>;
@@ -61,7 +65,7 @@ pub(super) fn committed_bytes(dataset: &Dataset, pool: &str) -> u64 {
         | Place::Slot {
             at: SlotAt::Parent, ..
         } => dataset.refquota,
-        Place::Slot { .. } | Place::Trash(_) | Place::Outside => 0,
+        Place::Fenced(_) | Place::Slot { .. } | Place::Trash(_) | Place::Outside => 0,
     }
 }
 
@@ -139,9 +143,14 @@ pub(super) enum CapacityAdmission {
 }
 
 impl VolumeStorage {
-    pub(super) fn new(data_dir: impl Into<PathBuf>, run_dir: impl Into<PathBuf>) -> Self {
+    pub(super) fn new(
+        data_dir: impl Into<PathBuf>,
+        run_dir: impl Into<PathBuf>,
+        disconnected: Disconnected,
+    ) -> Self {
         let data_dir = data_dir.into();
         Self {
+            disconnected,
             copies: data_dir.join(COPIES_DIR),
             now: Arc::new(ployz_core::authority::Timestamp::now),
             pool: PoolStorage::new("zpool"),
@@ -177,6 +186,7 @@ impl VolumeStorage {
             receive_stall: RECEIVE_STALL,
             stop_deadline: STOP_DEADLINE,
             holders: super::holders::Holders::none(),
+            disconnected: Arc::new(|_| Box::pin(std::future::pending())),
             copies: fixture.join("admission-data").join(COPIES_DIR),
             now: Arc::new(ployz_core::authority::Timestamp::now),
         }
@@ -240,7 +250,7 @@ impl VolumeStorage {
             return if restored {
                 self.register_restored(&existing.name).await
             } else {
-                self.register(&existing.name).await
+                Ok(())
             };
         }
 
@@ -248,6 +258,14 @@ impl VolumeStorage {
         if datasets.iter().any(|dataset| dataset.name == slot) {
             return Err(PluginError::from(format!(
                 "Volume {name} is held in slot {slot}; promote or restore it before creating it again"
+            )));
+        }
+        // A fenced copy's data moved on; a fresh root under its name here would be a second
+        // writer of that Volume.
+        let fenced = layout.fenced(name);
+        if datasets.iter().any(|dataset| dataset.name == fenced) {
+            return Err(PluginError::from(format!(
+                "Volume {name} was fenced on this Server for a move ({fenced}); it isn't made again here"
             )));
         }
 
@@ -301,17 +319,7 @@ impl VolumeStorage {
         Ok(())
     }
 
-    async fn register(&self, root: &str) -> Result<()> {
-        let marks = self.marks(root);
-        if marks.unregistered().await? {
-            marks.clear_promote().await?;
-            crate::faults::kill_inside(crate::faults::Point::Verb("Create"), None);
-        }
-        Ok(())
-    }
-
     pub(super) async fn register_restored(&self, root: &str) -> Result<()> {
-        self.register(root).await?;
         self.finish_promote(root).await?;
         self.marks(root)
             .apply(&[
@@ -385,6 +393,8 @@ impl VolumeStorage {
             "create",
             "-o",
             "canmount=off",
+            "-o",
+            "readonly=off",
             "-o",
             &format!("mountpoint={MOUNT_ROOT}"),
             root,
@@ -605,12 +615,9 @@ impl Held<'_> {
         }
     }
 
-    /// Whether a Volume Run has the Volume mid-switch on this Machine. A root switches
-    /// while [`Dataset::switching`], the split [`ployz_decide::volume_root::RootCopy::parse`] takes
-    /// too, so every root it parses as read-only switches. A slot switches only while a
-    /// receive runs into it: its pull mark stays until a later pull settles, and its copy's
-    /// cut mark until a pull or a promote clears it, so a mark alone says nothing about a
-    /// step in progress.
+    /// Whether the Volume is mid-switch on this Machine. A root switches while
+    /// [`Dataset::switching`]; a slot switches only while a receive runs into it, because
+    /// its pull mark stays until a later pull settles.
     pub(super) fn switching(&self) -> bool {
         match self {
             Self::Root(root) => root.switching(),
