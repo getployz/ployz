@@ -86,8 +86,8 @@ async fn another_attempt_is_refused() {
 #[tokio::test]
 async fn upgrade_cli_describes_same_version() {
     upgrade_cli_case(
-        "1.2.3",
-        "Server machine-1 already runs 1.2.3.",
+        "0.5.3",
+        "Server machine-1 already runs 0.5.3.",
         Some("unchanged"),
     )
     .await;
@@ -96,8 +96,8 @@ async fn upgrade_cli_describes_same_version() {
 #[tokio::test]
 async fn upgrade_cli_describes_downgrade() {
     upgrade_cli_case(
-        "1.2.4",
-        "Downgraded Server machine-1 from 1.2.4 to 1.2.3.",
+        "0.5.4",
+        "Downgraded Server machine-1 from 0.5.4 to 0.5.3.",
         Some("downgraded"),
     )
     .await;
@@ -106,8 +106,8 @@ async fn upgrade_cli_describes_downgrade() {
 #[tokio::test]
 async fn upgrade_cli_describes_upgrade() {
     upgrade_cli_case(
-        "1.2.2",
-        "Upgraded Server machine-1 to 1.2.3.",
+        "0.5.2",
+        "Upgraded Server machine-1 to 0.5.3.",
         Some("upgraded"),
     )
     .await;
@@ -115,7 +115,7 @@ async fn upgrade_cli_describes_upgrade() {
 
 #[tokio::test]
 async fn upgrade_cli_does_not_guess_direction_without_a_prior_version() {
-    upgrade_cli_case("", "Server machine-1 now runs 1.2.3.", None).await;
+    upgrade_cli_case("", "Server machine-1 now runs 0.5.3.", None).await;
 }
 
 async fn upgrade_cli_case(running: &str, phrase: &str, change: Option<&str>) {
@@ -126,7 +126,7 @@ async fn upgrade_cli_case(running: &str, phrase: &str, change: Option<&str>) {
         server.machine.accepts_ingress = false;
         service.machines = vec![server];
         service.upgrade_outcome = Some(MachineUpgradeOutcome::Succeeded {
-            version: ployz_core::MachineVersion::parse("1.2.3").unwrap(),
+            version: ployz_core::MachineVersion::parse("0.5.3").unwrap(),
         });
         let fleet = super::support::serve_fleet(service).await;
         let home = tempfile::tempdir().unwrap();
@@ -139,7 +139,7 @@ async fn upgrade_cli_case(running: &str, phrase: &str, change: Option<&str>) {
             .args([
                 "server",
                 "upgrade",
-                "1.2.3",
+                "0.5.3",
                 "machine-1",
                 "--allow-downgrade",
             ]);
@@ -182,7 +182,7 @@ async fn upgrade_cli_reports_a_missing_release_as_not_found() {
     service.machines = vec![server];
     service.upgrade_outcome = Some(MachineUpgradeOutcome::Failed {
         stage: ployz_core::MachineUpgradeStage::Acquiring,
-        error: "release selection: no such release 1.99.99".into(),
+        error: "release selection: no such release 0.5.99".into(),
     });
     let fleet = super::support::serve_fleet(service).await;
     let home = tempfile::tempdir().unwrap();
@@ -191,7 +191,7 @@ async fn upgrade_cli_reports_a_missing_release_as_not_found() {
         .env("HOME", home.path())
         .env_remove("PLOYZ_KEY")
         .args(fleet.args())
-        .args(["--json", "server", "upgrade", "1.99.99", "machine-1"])
+        .args(["--json", "server", "upgrade", "0.5.99", "machine-1"])
         .output()
         .await
         .unwrap();
@@ -205,7 +205,7 @@ async fn upgrade_cli_reports_a_missing_release_as_not_found() {
     );
     assert_eq!(
         result.pointer("/follow_up_error/message"),
-        Some(&serde_json::json!("No Ployz release 1.99.99.")),
+        Some(&serde_json::json!("No Ployz release 0.5.99.")),
         "{result}"
     );
     drop(fleet);

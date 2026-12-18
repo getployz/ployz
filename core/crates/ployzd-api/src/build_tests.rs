@@ -509,7 +509,7 @@ async fn active_build_refuses_upgrade_but_not_machine_mutations() {
         .local
         .request_machine_upgrade(ployz_core::RequestMachineUpgradeRequest {
             attempt_id: ployz_core::MachineUpgradeAttemptId::random(),
-            release: ployz_core::MachineRelease::parse("1.2.3").unwrap(),
+            release: ployz_core::MachineRelease::parse(env!("CARGO_PKG_VERSION")).unwrap(),
         })
         .await
         .unwrap_err();
@@ -803,7 +803,7 @@ async fn retained_build_images_do_not_block_same_machine_mutation() {
         .local
         .request_machine_upgrade(ployz_core::RequestMachineUpgradeRequest {
             attempt_id: ployz_core::MachineUpgradeAttemptId::random(),
-            release: ployz_core::MachineRelease::parse("1.2.3").unwrap(),
+            release: ployz_core::MachineRelease::parse(env!("CARGO_PKG_VERSION")).unwrap(),
         })
         .await
         .unwrap_err();

@@ -1150,7 +1150,7 @@ impl FakeMachine for DiscoveryService {
             target: match body.release {
                 ployz_core::MachineRelease::Exact(version) => version,
                 ployz_core::MachineRelease::Stable | ployz_core::MachineRelease::Beta => {
-                    ployz_core::MachineVersion::parse("1.2.3").unwrap()
+                    ployz_core::MachineVersion::parse("0.5.3").unwrap()
                 }
             },
             outcome: self

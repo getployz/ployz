@@ -126,7 +126,7 @@ fn server_upgrade_requires_explicit_targets_in_order() {
             "ployz",
             "server",
             "upgrade",
-            "1.2.3-beta.4",
+            "0.5.3-beta.4",
             "edge-a",
             "0123456789abcdef0123456789abcdef",
         ])
@@ -141,7 +141,7 @@ fn server_upgrade_requires_explicit_targets_in_order() {
             .get_one::<ployz_core::MachineRelease>("version")
             .map(ToString::to_string)
             .as_deref(),
-        Some("1.2.3-beta.4")
+        Some("0.5.3-beta.4")
     );
     assert_eq!(
         upgrade
