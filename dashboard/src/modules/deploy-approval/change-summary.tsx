@@ -6,7 +6,6 @@ import { Button } from "#/components/ui/button";
 import { type ServiceNames, ServiceRows } from "./change-rows";
 import type { PlannedPick } from "./deploy-tap";
 
-
 export function ChangeList({ draft, names, rule, picks = [] }: {
   draft: VersionsDraft | null; names: ServiceNames; rule?: { label: string; details: ReactNode };
   picks?: readonly PlannedPick[];
@@ -42,7 +41,6 @@ export function ChangeList({ draft, names, rule, picks = [] }: {
     </ul>
   );
 }
-
 
 function PickRows({ pick }: { pick: PlannedPick }) {
   const services = [pick.builder_service, ...pick.run_services.filter((service) => service !== pick.builder_service)];

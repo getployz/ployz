@@ -217,7 +217,6 @@ function ConnectStep({ scope, view, onBack, onConnected }: {
   );
 }
 
-
 export function switchLabel(plan: Pick<SwitchPlan, "to" | "moves">) {
   const count = plan.moves.length;
   if (plan.to === "tunnel") return count === 0 ? "Switch and close ports" : `Switch ${plural(count, "address", "addresses")} and close ports`;

@@ -34,7 +34,6 @@ export function useRequestUpgrade(
   return { pending, upgrade };
 }
 
-
 type Change = { readonly automatic: boolean } | { readonly channel: ReleaseChannel };
 
 /**

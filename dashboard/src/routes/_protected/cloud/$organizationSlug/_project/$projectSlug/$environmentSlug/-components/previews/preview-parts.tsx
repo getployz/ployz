@@ -20,7 +20,6 @@ export function useServerName(organizationSlug: string) {
   return (id: string) => servers.find((server) => server.machine.id === id)?.name ?? id.slice(0, 8);
 }
 
-
 /** Where a live preview answers, as a link opens it. */
 export const addressHref = (address: string) => (address.includes("://") ? address : `https://${address}`);
 

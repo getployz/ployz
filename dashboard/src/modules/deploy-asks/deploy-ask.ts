@@ -61,7 +61,6 @@ const VIA_LABEL = {
 
 export const viaLabel = (via: AgentVia) => VIA_LABEL[via];
 
-
 const reasonText = (reason: DeployAskReason, environment: string) => {
   switch (reason) {
     case "remote": return "Remote MCP can't deploy";

@@ -16,7 +16,6 @@ import { PreferencesView } from "./preferences-view";
 const loadList = () => import("./needs-you-list").then((module) => module.default);
 type List = Awaited<ReturnType<typeof loadList>>;
 
-
 function inboxSummary(waiting: number, unread: number) {
   return [
     waiting > 0 ? `${waiting} waiting on you` : null,

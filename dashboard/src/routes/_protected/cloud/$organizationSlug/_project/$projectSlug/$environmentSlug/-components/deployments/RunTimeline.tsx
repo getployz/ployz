@@ -28,7 +28,6 @@ const ROW = "grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)_3.5rem] items-center g
 const FOLD = 8;
 const at = (seconds: number, span: number) => `${(Math.max(0, Math.min(seconds, span)) / span) * 100}%`;
 
-
 /**
  * A Deployment's Run: its steps on one time axis, then everything it ran, what needs a look first. A row opens in
  * Architecture's panel: beside the run on a wide screen, over it on a phone.
