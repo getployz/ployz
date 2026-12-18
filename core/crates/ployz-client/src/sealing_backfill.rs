@@ -348,7 +348,7 @@ impl BackfillClient for Client {
                 machine: recipient,
                 public_key,
             },
-            Call::keyed()
+            Call::converging()
                 .to(&MachineTarget::from(&holder))
                 .budget(crate::connect::target_read_timeout()),
         )
@@ -371,7 +371,7 @@ impl BackfillClient for Client {
                 public_key,
                 replaces: None,
             },
-            Call::keyed()
+            Call::converging()
                 .to(&MachineTarget::from(&recipient))
                 .budget(crate::connect::target_read_timeout()),
         )

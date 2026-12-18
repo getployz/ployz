@@ -114,7 +114,7 @@ pub(in crate::handlers) fn init(
                 let copy = target
                     .call::<op::ReadBucketKeyCopy>(
                         ReadBucketKeyCopyRequest { bucket },
-                        Call::keyed().waiting(Wait::standard()),
+                        Call::read().waiting(Wait::standard()),
                     )
                     .await?;
                 machine::enroll_for_recovery(

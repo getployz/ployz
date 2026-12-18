@@ -186,7 +186,7 @@ fn recover_from_bucket(
                 code,
                 from: CopyFrom::Bucket { bucket },
             },
-            Call::keyed().waiting(Wait::standard()),
+            Call::converging().waiting(Wait::standard()),
         ))
         .map_err(|refused| match refusal(&refused) {
             Some(RecoveryRefusal::NoBackup) => Error::conflict(
@@ -302,7 +302,7 @@ fn rotate_for(
                     backup: wrapped.backup.clone(),
                     generation: rotated.generation,
                 },
-                Call::keyed().waiting(Wait::standard()),
+                Call::converging().waiting(Wait::standard()),
             )
             .await;
         if let Err(error) = kept {
@@ -453,7 +453,7 @@ async fn recover_with(
                 code: code.clone(),
                 from,
             },
-            Call::keyed().waiting(Wait::standard()),
+            Call::converging().waiting(Wait::standard()),
         )
         .await?;
     Ok(recovered.public_key)

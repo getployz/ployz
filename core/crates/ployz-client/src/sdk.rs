@@ -1,4 +1,4 @@
-use crate::cluster::{Call, Deadline, Repeat};
+use crate::cluster::{Call, Deadline, Repeat, Replays};
 use crate::cluster::{ClientExt as _, ClientInternalExt as _};
 use crate::cluster_teardown::TeardownClientExt as _;
 use crate::deploy::{DeployClientExt as _, DeployClientInternalExt as _};
@@ -589,7 +589,7 @@ impl Session {
     async fn unary<T: Rpc>(
         &self,
         request: T::Request,
-        replay: Repeat<'static>,
+        replay: Repeat<'static, impl Replays<T::ResendKind>>,
     ) -> Result<T::Response, RpcError> {
         Ok(self.unary_answered::<T>(request, replay).await?)
     }
@@ -597,7 +597,7 @@ impl Session {
     async fn unary_answered<T: Rpc>(
         &self,
         request: T::Request,
-        replay: Repeat<'static>,
+        replay: Repeat<'static, impl Replays<T::ResendKind>>,
     ) -> Result<T::Response, CallError> {
         let mut client = self.client()?;
         self.until_closed_answered(async {
@@ -673,9 +673,12 @@ impl Session {
             op::SetPushTarget::PATH,
         )
         .await?;
-        self.unary::<op::SetPushTarget>(ployz_core::SetPushTargetRequest { url }, Call::keyed())
-            .await
-            .map(drop)
+        self.unary::<op::SetPushTarget>(
+            ployz_core::SetPushTargetRequest { url },
+            Call::converging(),
+        )
+        .await
+        .map(drop)
     }
 
     /// Name the Cluster through the entry Machine. The last name written wins across the
@@ -693,8 +696,11 @@ impl Session {
             op::SetClusterName::PATH,
         )
         .await?;
-        self.unary::<op::SetClusterName>(ployz_core::SetClusterNameRequest { name }, Call::keyed())
-            .await
+        self.unary::<op::SetClusterName>(
+            ployz_core::SetClusterNameRequest { name },
+            Call::converging(),
+        )
+        .await
     }
 
     /// Set `label`'s Management Client slot to a fresh client key and return its Management
@@ -713,7 +719,7 @@ impl Session {
                 client
                     .call::<op::SetManagementClient>(
                         ployz_core::SetManagementClientRequest::Set { label },
-                        Call::keyed(),
+                        Call::converging(),
                     )
                     .await
                     .map_err(|error| {
@@ -794,7 +800,7 @@ impl Session {
     ) -> Result<ployz_core::SessionWitnessed, RpcError> {
         self.unary::<op::WitnessSession>(
             ployz_core::WitnessSessionRequest { signed },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
     }
@@ -807,9 +813,12 @@ impl Session {
         &self,
         approval: ployz_core::authority::Signed<ployz_core::authority::JoinApproval>,
     ) -> Result<(), RpcError> {
-        self.unary::<op::ApproveJoin>(ployz_core::ApproveJoinRequest { approval }, Call::keyed())
-            .await
-            .map(drop)
+        self.unary::<op::ApproveJoin>(
+            ployz_core::ApproveJoinRequest { approval },
+            Call::converging(),
+        )
+        .await
+        .map(drop)
     }
 
     /// Inspect the selected Machine, including its Management Client labels.
@@ -904,7 +913,7 @@ impl Session {
                 })?;
                 let holder = MachineTarget::from(&holder);
                 Ok(client
-                    .call::<op::PublishCertificateMaterial>(request, Call::keyed().to(&holder))
+                    .call::<op::PublishCertificateMaterial>(request, Call::converging().to(&holder))
                     .await?)
             })
             .await?)

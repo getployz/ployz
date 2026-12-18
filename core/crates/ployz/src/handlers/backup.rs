@@ -284,7 +284,7 @@ async fn set_bucket(
     Ok(client
         .call::<op::SetBackupBucket>(
             SetBackupBucketRequest { approval, key_copy },
-            Call::keyed().waiting(Wait::standard()),
+            Call::converging().waiting(Wait::standard()),
         )
         .await?)
 }
