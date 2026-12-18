@@ -4,7 +4,7 @@
 - `dashboard/` owns Ployz Cloud: web, worker, durable workflows, and self-host packaging. Run pnpm there.
 - `minter/` holds the GitHub App's key for hosted Cloud and gives Cloud only read tokens and narrow build operations. It sits outside Cloud's trust domain and never imports Cloud code. Run pnpm there.
 - Before designing Engine behavior, including Cloud code that drives it, read the bets in `core/DESIGN.md`. Dashboard UI follows `dashboard/DESIGN.md`.
-- `docs/user/` describes shipped behavior from the user's point of view. Check it before deciding how something works today, and update it when user-visible behavior changes.
+- `docs/user/` is what users see, one job per page (budgets in STYLE.md). When it changes, rewrite the owning paragraph, don't add a qualifier or section, and cut what's untrue.
 - Prove changes on the real artifact: dashboard UI with the `verify-dashboard` skill (add `SERVERS=1` for runtime UI), and anything needing real Machines (daemon, Docker, WireGuard, ZFS, moves) with the `verify-server` skill, before reaching for cloud VMs.
 
 # Change workflow
