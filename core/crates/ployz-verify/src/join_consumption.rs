@@ -58,7 +58,7 @@ enum Row {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Turn {
     Idle,
-    Admitted { approval: Approval, sealed: bool },
+    Admitted { approval: Approval, key: ClusterKey },
     Recorded(Approval),
     Replied(Approval),
     Publishing { late: bool },
@@ -138,10 +138,15 @@ impl State {
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum ClusterKey {
+    Held,
+    Missing,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Action {
     Approve(Approval),
-    /// Whether the entry holds the Cluster's Sealing Key (`held_cluster_key`).
-    Register(bool),
+    Register(ClusterKey),
     Consume,
     SecondWrite,
     Confirm(bool),
@@ -192,7 +197,7 @@ impl JoinConsumption {
 
     /// `ConsumptionLog::consume_join`: refuse a stored answer, keep the floored clock,
     /// check the window there, then write the answer and unapprove the draft.
-    fn consume(self, state: &mut State, approval: Approval, sealed: bool) -> bool {
+    fn consume(self, state: &mut State, approval: Approval, key: ClusterKey) -> bool {
         if state.join.is_some() {
             return false;
         }
@@ -202,7 +207,7 @@ impl JoinConsumption {
             return false;
         }
         state.join = Some(approval);
-        state.unsealed |= !sealed;
+        state.unsealed |= key == ClusterKey::Missing;
         if !self.has(Change::TwoFiles) {
             state.unapprove_draft();
         }
@@ -231,7 +236,7 @@ impl JoinConsumption {
     /// `publish_assignment` up to the consume, with the members turn held. A fresh join
     /// reads the Cluster's Sealing Key once before `require_unused` and `admit_join`, and
     /// refuses with `JoinNeedsClusterKey` when the entry holds none.
-    fn register(self, state: &mut State, key_held: bool) {
+    fn register(self, state: &mut State, key: ClusterKey) {
         let confirmed = state.row != Row::Absent;
         if !confirmed && self.give_way(state).is_none() {
             return;
@@ -248,16 +253,13 @@ impl JoinConsumption {
                     state.draft = Draft::Unapproved;
                 }
             }
-            None if !key_held && !self.has(Change::KeyReadAfterConsume) => {}
+            None if key == ClusterKey::Missing && !self.has(Change::KeyReadAfterConsume) => {}
             // `require_unused`: X's own id is already in the record.
             None if confirmed => {}
             None => match state.draft {
                 Draft::Approved(approval) => {
                     if state.check(approval, self.keeps()) {
-                        state.turn = Turn::Admitted {
-                            approval,
-                            sealed: key_held,
-                        };
+                        state.turn = Turn::Admitted { approval, key };
                     }
                 }
                 Draft::None | Draft::Unapproved => state.draft = Draft::Unapproved,
@@ -337,8 +339,8 @@ impl Model for JoinConsumption {
                         actions.push(Action::Approve(approval));
                     }
                 }
-                actions.push(Action::Register(true));
-                actions.push(Action::Register(false));
+                actions.push(Action::Register(ClusterKey::Held));
+                actions.push(Action::Register(ClusterKey::Missing));
                 if state.join.is_some() {
                     actions.push(Action::Confirm(true));
                     actions.push(Action::Confirm(false));
@@ -389,15 +391,15 @@ impl Model for JoinConsumption {
                 state.keep_floor(state.floored());
                 state.draft = Draft::Approved(approval);
             }
-            Action::Register(key_held) => self.register(&mut state, key_held),
+            Action::Register(key) => self.register(&mut state, key),
             Action::Consume => {
-                let Turn::Admitted { approval, sealed } = state.turn else {
+                let Turn::Admitted { approval, key } = state.turn else {
                     return None;
                 };
                 state.turn = if self.has(Change::ReplyBeforeRecord) {
                     state.mint(approval);
                     Turn::Replied(approval)
-                } else if !self.consume(&mut state, approval, sealed) {
+                } else if !self.consume(&mut state, approval, key) {
                     Turn::Idle
                 } else if self.has(Change::TwoFiles) {
                     Turn::Recorded(approval)
@@ -412,7 +414,7 @@ impl Model for JoinConsumption {
                     state.mint(approval);
                 }
                 Turn::Replied(approval) => {
-                    self.consume(&mut state, approval, true);
+                    self.consume(&mut state, approval, ClusterKey::Held);
                 }
                 Turn::Idle | Turn::Admitted { .. } | Turn::Publishing { .. } => return None,
             },
@@ -545,10 +547,10 @@ fn story(path: &[(State, Option<Action>)]) -> String {
 fn reads_as(action: Action) -> String {
     match action {
         Action::Approve(approval) => format!("approve_join with {approval:?}"),
-        Action::Register(true) => {
+        Action::Register(ClusterKey::Held) => {
             "Register: give way, enter, then replay, admit or draft".to_owned()
         }
-        Action::Register(false) => {
+        Action::Register(ClusterKey::Missing) => {
             "Register with no Cluster key: give way, enter, then replay or refuse".to_owned()
         }
         Action::Consume => "Register: consume_join, then the reply".to_owned(),
