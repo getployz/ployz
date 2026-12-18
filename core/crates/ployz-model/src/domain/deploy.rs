@@ -1515,7 +1515,7 @@ impl Display for DeployWarning {
                     None => write!(f, " {left_on} didn't say whether that copy wrote anything after the move."),
                 }
             }
-            Self::StorageHeadroom { machine_id, remaining_bytes } => write!(f, "Machine {machine_id} has only {remaining_bytes} bytes of disk headroom after storage preparation and the OS reserve"),
+            Self::StorageHeadroom { machine_id, remaining_bytes } => write!(f, "Machine {machine_id} has only {} of disk headroom after storage preparation and the OS reserve", crate::Bytes(*remaining_bytes)),
             Self::RetiredDiskDisclaimer => f.write_str("Storage admission covers provisioned Volumes; image pulls and application writes may need additional disk space."),
             Self::ObservationFailed { kind, machine_id, machine_name, message, gap } => match (gap, machine_name) {
                 (Some(gap), _) => write!(f, "Could not fully observe {kind}s on Server {}: {message}", gap.machine_name),

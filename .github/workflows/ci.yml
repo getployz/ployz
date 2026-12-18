@@ -102,6 +102,8 @@ jobs:
         run: python3 scripts/test-membership-lint.py && python3 scripts/membership-lint.py
       - name: Keep quorums and majorities out of the Engine
         run: python3 scripts/quorum-lint.py
+      - name: Say sizes in GB, not raw byte counts
+        run: python3 scripts/test-bytes-lint.py && python3 scripts/bytes-lint.py
       - name: Keep generated SDK files out of git
         run: test -z "$(git ls-files -- core/crates/ployz-sdk/generated)"
       - run: bash core/scripts/check-layer3-runner.sh

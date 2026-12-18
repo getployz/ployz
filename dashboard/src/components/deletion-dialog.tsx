@@ -22,6 +22,7 @@ import type { DeletionCheck, DeletionItem } from "#/modules/config-store/deletio
 import { keptAnswer, type Kept } from "#/modules/passkeys/kept-answer";
 import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { lossMoment } from "#/utils/relative-time";
+import { bytesText } from "#/lib/size";
 
 type Deletes<Evidence> = () => Promise<void | DeletionCheck<Evidence>>;
 
@@ -256,7 +257,7 @@ function DeletionList({ items, fresh, checking }: { items: readonly DeletionItem
           <li key={`group:${row.kind}`} className="flex items-center gap-3 text-sm">
             <span className="flex text-muted-foreground [&_svg]:size-4">{KIND_ICON[row.kind]}</span>
             <span className="min-w-0 flex-1 truncate">{row.label}</span>
-            {row.bytes !== undefined ? <span className="text-muted-foreground">{formatBytes(row.bytes)}</span> : null}
+            {row.bytes !== undefined ? <span className="text-muted-foreground">{bytesText(row.bytes)}</span> : null}
             <Button type="button" variant="link" className="h-auto p-0 text-muted-foreground" aria-expanded={shown}
               aria-label={`${shown ? "Hide" : "Show"} ${row.label}`}
               onClick={() => setOpen((current) => {
@@ -289,7 +290,7 @@ function ItemRow({ item, isNew }: { item: DeletionItem; isNew: boolean }) {
       {isNew ? <Badge variant="outline" className="border-warning-border bg-warning-soft text-warning-foreground">New</Badge> : null}
       {item.lostAfter ? <LostAfter detail={item.detail} at={item.lostAfter} />
         : item.detail ? <span className="text-muted-foreground">{item.detail}</span> : null}
-      {item.bytes !== undefined ? <span className="text-muted-foreground">{formatBytes(item.bytes)}</span> : null}
+      {item.bytes !== undefined ? <span className="text-muted-foreground">{bytesText(item.bytes)}</span> : null}
     </li>
   );
 }
@@ -299,14 +300,3 @@ function LostAfter({ detail, at }: { detail: string | undefined; at: Date }) {
   return <span className="text-muted-foreground">{[detail, `changes after ${lossMoment(at, now)}`].filter(Boolean).join(" · ")}</span>;
 }
 
-const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
-
-export function formatBytes(bytes: number) {
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${new Intl.NumberFormat("en-US", { maximumFractionDigits: unit > 0 && value < 100 ? 1 : 0 }).format(value)} ${BYTE_UNITS[unit]}`;
-}

@@ -73,6 +73,7 @@ pub(super) fn committed_bytes(dataset: &Dataset, pool: &str) -> u64 {
 /// Pool bytes no managed dataset accounts for. The one place admission adds bounds up.
 pub(super) struct Commitment {
     pub(super) bytes: u64,
+    pub(super) requested: u64,
     pub(super) unmanaged_used_bytes: u64,
     /// The part of the unmanaged bytes the Trash's entries hold: admission never grows a
     /// Pool for them ([`VolumeStorage::ensure_pool_capacity`]).
@@ -96,6 +97,7 @@ impl Commitment {
             .ok_or("Dataset occupancy overflows u64")?;
         Ok(Self {
             bytes,
+            requested,
             unmanaged_used_bytes: pool.used_bytes().saturating_sub(managed_used),
             trash_bytes: Self::trash_of(pool, datasets),
         })
@@ -747,8 +749,9 @@ impl Dataset {
             return Ok(());
         }
         Err(format!(
-            "Volume {name} already has a {}-byte bound, below the {requested} bytes requested; creating a Volume never grows its bound",
-            self.refquota
+            "Volume {name} already has a {} bound, below the {} requested; creating a Volume never grows its bound",
+            ployz_core::Bytes(self.refquota),
+            ployz_core::Bytes(requested)
         )
         .into())
     }

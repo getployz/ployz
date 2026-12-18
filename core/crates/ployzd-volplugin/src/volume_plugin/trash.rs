@@ -194,14 +194,10 @@ impl fmt::Display for TrashHeld {
             (true, Some(until)) => format!(", kept while restoring or until {until}"),
             (_, None) => ", kept while restoring".to_owned(),
         };
-        let held = if self.bytes < 100_000_000 {
-            format!("{} MB", self.bytes.div_ceil(1_000_000))
-        } else {
-            format!("{:.1} GB", self.bytes as f64 / 1e9)
-        };
         write!(
             formatter,
-            "{held} is in this Server's Trash{when}. Run `sudo ployz volume trash empty` on this Server to free it."
+            "{} is in this Server's Trash{when}. Run `sudo ployz volume trash empty` on this Server to free it.",
+            ployz_core::Bytes(self.bytes)
         )
     }
 }
@@ -691,9 +687,9 @@ impl VolumeStorage {
         if replace == Replace::Empty && current.referenced_bytes > REPLACE_EMPTY_BYTES {
             return Err(RpcError::conflict(format!(
                 "Volume {name} holds {} of its own, and Trash entry {} holds {} from before. Nothing changed. To keep the Trash entry's data, run this again with --even-with-data: the current data goes to this Server's Trash for 7 days.",
-                bytes(current.referenced_bytes),
+                ployz_core::Bytes(current.referenced_bytes),
                 entry.id,
-                bytes(entry.dataset.referenced_bytes),
+                ployz_core::Bytes(entry.dataset.referenced_bytes),
             )));
         }
         let within = format!("{}/", current.name);
@@ -1291,8 +1287,8 @@ impl VolumeStorage {
                 if bound < current.referenced_bytes {
                     return Err(RpcError::conflict(format!(
                         "Trash entry {id} holds {}, more than the {} bound asked for {into}.",
-                        bytes(current.referenced_bytes),
-                        bytes(bound),
+                        ployz_core::Bytes(current.referenced_bytes),
+                        ployz_core::Bytes(bound),
                     )));
                 }
                 if bound > current.refquota {
@@ -1352,8 +1348,8 @@ impl VolumeStorage {
         if bound < source.referenced_bytes {
             return Err(RpcError::conflict(format!(
                 "Trash entry {id} holds {}, more than the {} bound asked for {into}.",
-                bytes(source.referenced_bytes),
-                bytes(bound),
+                ployz_core::Bytes(source.referenced_bytes),
+                ployz_core::Bytes(bound),
             )));
         }
         self.admit_holders(wire, Some(origin))
@@ -1741,14 +1737,6 @@ pub(super) async fn sweep(
     State(storage): State<VolumeStorage>,
 ) -> Json<std::result::Result<TrashSwept, RpcError>> {
     Json(storage.sweep_trash().await.map_err(RpcError::from))
-}
-
-fn bytes(held: u64) -> String {
-    match held {
-        0..1_000_000 => format!("{} KB", held.div_ceil(1_000)),
-        1_000_000..100_000_000 => format!("{} MB", held.div_ceil(1_000_000)),
-        _ => format!("{:.1} GB", held as f64 / 1e9),
-    }
 }
 
 /// Refuses unless the Pool a restore writes to is the one a proof reads, `ONLINE` and the

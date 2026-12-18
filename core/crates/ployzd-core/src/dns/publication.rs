@@ -306,7 +306,11 @@ impl PublicationFile {
         if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("{} is over {MAX_BYTES} bytes", self.path.display()),
+                format!(
+                    "{} is over {}",
+                    self.path.display(),
+                    ployz_core::Bytes(MAX_BYTES)
+                ),
             ));
         }
         serde_json::from_slice(&bytes)

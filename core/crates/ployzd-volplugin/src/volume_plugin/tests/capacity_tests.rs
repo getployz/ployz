@@ -398,7 +398,7 @@ async fn committable(fixed: bool) -> u64 {
 #[tokio::test]
 async fn committable_bytes_is_exactly_what_volume_creation_admits() {
     for (fixed, refusal) in [
-        (true, "cannot grow automatically"),
+        (true, "The storage pool has room for"),
         (false, "Not enough disk space"),
     ] {
         let committable = committable(fixed).await;

@@ -10,12 +10,12 @@ use ployz_core::{
 };
 use serde::Serialize;
 
-use super::format_size as size;
 use super::restore::{Seen, Unseen, copies};
 use crate::cluster::{Call, Deadline};
 use crate::connect::TARGET_RPC_TIMEOUT;
 use crate::failure::Failure as Error;
 use crate::ui::Tone;
+use ployz_core::Bytes;
 
 pub struct Servers {
     pub client: crate::connect::Client,
@@ -248,9 +248,9 @@ pub fn state_at(
     if let Some(copying) = &mirror.copying {
         let of = copying
             .total
-            .map_or_else(String::new, |total| format!(" of {}", size(total)));
+            .map_or_else(String::new, |total| format!(" of {}", Bytes(total)));
         return (
-            format!("Copying {}{of}", size(copying.sent)),
+            format!("Copying {}{of}", Bytes(copying.sent)),
             Tone::Change,
             Kind::Copying,
         );
@@ -494,11 +494,11 @@ impl Places {
         let usage = self.usage.as_ref()?;
         let of = usage
             .limit_bytes
-            .map_or_else(String::new, |limit| format!(" of {}", size(limit)));
+            .map_or_else(String::new, |limit| format!(" of {}", Bytes(limit)));
         Some(format!(
             "{}{of} · snapshots {}",
-            size(usage.used_bytes),
-            size(usage.snapshot_bytes)
+            Bytes(usage.used_bytes),
+            Bytes(usage.snapshot_bytes)
         ))
     }
 
@@ -580,8 +580,8 @@ pub async fn places(
     {
         places.warning = Some(format!(
             "Nearly full: {} of {}",
-            size(usage.used_bytes),
-            size(limit)
+            Bytes(usage.used_bytes),
+            Bytes(limit)
         ));
     }
     sort(&mut places, volume, &seen, listed.as_deref(), &left);

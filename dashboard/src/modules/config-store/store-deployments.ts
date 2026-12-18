@@ -11,6 +11,7 @@ import { replicaChange, whereText } from "./replica-rows";
 import { branchText, sourceChange } from "./store-branches";
 import { volumeStorageText } from "./store-volumes";
 import { configSettingOf, envKeyOf, isConfigMountSetting, isConfigSetting, isEnvSetting, isMountSetting, mountVolumeOf, nodePath, REGION_PATH, settingWithin } from "./setting-paths";
+import { bytesText } from "#/lib/size";
 
 /** A Config file in a change. `content` is missing where the reader may not see it: Ployz support, unless the Organization shows it. */
 const reviewFile = Schema.Struct({ content: Schema.optional(Schema.String), mode: Schema.String, uid: Schema.Number, gid: Schema.Number });
@@ -483,7 +484,7 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
         return `${found.machine ?? "The Server this deployment connects to"} didn't answer a route check in time, so this deployment checked again`;
       // The planner warns only below 1 GiB.
       case "storage_headroom":
-        return `Only ${Math.round(found.remaining_bytes / 2 ** 20)} MiB of disk left on ${name ?? found.machine_id} after Volumes and the OS reserve`;
+        return `Only ${bytesText(found.remaining_bytes)} of disk left on ${name ?? found.machine_id} after Volumes and the OS reserve`;
       case "storage_observation_unknown":
         return `${found.machine_name ?? found.machine_id} didn't report its storage, so this deployment put no Managed volume on it`;
       case "ingress_hostname":
@@ -513,7 +514,7 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
         const kept = `${name ?? found.service} went back to ${found.on}. Its copy on ${found.left_on} never took traffic, and its data stays there as ${found.volume}, not in use`;
         if (found.written_bytes === 0) return kept;
         if (found.written_bytes === undefined) return `${kept}. ${found.left_on} didn't say whether that copy wrote anything after the move`;
-        return `${kept}. That copy wrote ${Math.ceil(found.written_bytes / 2 ** 20)} MiB after the move; none of it is on ${found.on}`;
+        return `${kept}. That copy wrote ${bytesText(found.written_bytes)} after the move; none of it is on ${found.on}`;
       }
       // A newer Ployz reported a kind this build doesn't know.
       case "unrecognized":

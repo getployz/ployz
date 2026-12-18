@@ -6591,17 +6591,17 @@ fn a_staged_change_reports_the_same_way_whichever_noun_changed() {
     );
     said(
         &["config", "put", "app", "b.yml", "--from", from],
-        "Staged Config app in shop/production.\n  app.yml (9 bytes, mode 0444)\n  b.yml (9 bytes, mode 0444)\n",
+        "Staged Config app in shop/production.\n  app.yml (9 B, mode 0444)\n  b.yml (9 B, mode 0444)\n",
         "",
     );
     said(
         &["config", "rm-file", "app", "b.yml"],
-        "Staged Config app in shop/production.\n  app.yml (9 bytes, mode 0444)\n",
+        "Staged Config app in shop/production.\n  app.yml (9 B, mode 0444)\n",
         "",
     );
     said(
         &["config", "unmount", "web", "app"],
-        "Staged unmount of Config app in shop/production.\n  app.yml (9 bytes, mode 0444)\n",
+        "Staged unmount of Config app in shop/production.\n  app.yml (9 B, mode 0444)\n",
         "",
     );
     said(

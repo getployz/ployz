@@ -260,9 +260,9 @@ pub enum RowsError {
     /// The snapshot outgrew [`RuntimeLimits`]. The fold drops it and keeps the rows it
     /// showed last.
     #[error(
-        "The runtime snapshot is larger than {} rows or {} bytes",
+        "The runtime snapshot is larger than {} rows or {}",
         limits.rows,
-        limits.bytes
+        crate::Bytes(u64::try_from(limits.bytes).unwrap_or(u64::MAX))
     )]
     TooLarge { limits: RuntimeLimits },
 }
