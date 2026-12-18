@@ -44,11 +44,12 @@ class AgentDocsTest(unittest.TestCase):
             "core/crates/ployz/src/handlers/env/mod.rs": '"keep" => "env keep is gone: nothing closes it.",\n',
             "dashboard/src/modules/org/invite.commands.server.ts": 'path: ["org", "invite", "ls"],\n',
             ".agents/feature-map/account.md": "`ployz org invite ls`; `ployz org invite revoke bob`; `ployz --json org ls`;\n"
-                                              "`ployz env keep`; `ployz env rm x`; `ployz help`; `ployz can't pin it`\n"
+                                              "`ployz env keep`; `ployz env rm x`; `ployz help`; `ployz can't pin it`; `PLOYZ_KEY=k ployz --json token ls`\n"
                                               "```sh\nployz token rm 7\n```\n",
         })
         self.assertEqual(docs["check"](root), [
             ".agents/feature-map/account.md:1: `ployz org invite revoke` is not a command; `ployz org invite` takes ls",
+            ".agents/feature-map/account.md:2: `ployz token` is not a command",
             ".agents/feature-map/account.md:4: `ployz token` is not a command",
         ])
 

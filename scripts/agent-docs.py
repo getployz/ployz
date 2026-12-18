@@ -35,7 +35,8 @@ SKILL_SCRATCH_TEST_PREFIX = "scratch_"
 BETTER_AUTH_SYMBOLS = {"consumeOne", "createSession"}
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 CODE = re.compile(r"```.*?```|`[^`\n]+`", re.S)
-CALL = re.compile(r"(?:^|(?<=[`$|&;(])|(?<=[$|&;(] )|(?<=sudo )|(?<=next: ))ployz((?: +[a-z][a-z0-9-]*(?=$|[\s`\"),;]))+)", re.M)
+CALL = re.compile(r"(?:^|[`$|&;(] ?|sudo |[A-Za-z]+: |[A-Z_]+=\S+ )ployz(?: +--json| +--(?:why|context|connect)[ =](?:'[^']*'|\S+))*"
+                  r"((?: +[a-z][a-z0-9-]*(?=$|[\s`\"),;]))+)", re.M)
 VERB = re.compile(r":\s*Verb\s*=\s*Verb::\w+\(\s*\"([^\"]+)\"")
 PUBLISHED = re.compile(r"path: \[[^]]+\]")
 GONE = re.compile(r"\"(ployz )?([a-z][a-z-]*( [a-z][a-z-]*)*)( --[a-z-]+)? is gone")
@@ -91,7 +92,7 @@ def command_paths(root: Path) -> set[str]:
     found = set(VERB.findall(verbs.read_text())) if verbs.exists() else set()
     found.add("help")
     found |= {" ".join(re.findall(r'"([^"]+)"', line)) for line in grep(PUBLISHED, "dashboard/src/*.commands.server.ts")}
-    gone = {GONE.search(line).group(2) for line in grep(GONE, "core/crates/*.rs")}
+    gone = {GONE.search(line).group(2) for line in grep(GONE, "core/crates/*.rs", ":!*test*")}
     live_roots = {path.split()[0] for path in found}
     return found | {path for path in gone if path.split()[0] in live_roots}
 
