@@ -382,7 +382,7 @@ ployz key scope mmg42klgyq --add-volume db/data-2
 ```
 
 A key's volume is one particular volume, so a service that moves to a new one leaves the key
-behind. When you run `ployz service move` and deploy it, `ployz volume rollback` or, on 0.x,
+behind. When you run `ployz service move` and deploy it, `ployz volume rollback` or, on 0.4,
 `ployz volume failover` or `ployz volume start-anyway` from the CLI, each key that could mount
 the old volume moves to the new one, signed by your device, and the command prints
 `Key <code> now mounts <new> in place of <old>.` The same operation from the dashboard leaves the
@@ -695,7 +695,7 @@ A server that takes web traffic must also confirm that its web server loaded the
 If you turn web traffic off, that server must confirm that its web server has stopped or
 disabled the routes. A server that doesn't answer can hold up the deploy even with web traffic off.
 
-In the private 1.0 preview, the server signs its web traffic setting. The same setting
+In the private 0.5 preview, the server signs its web traffic setting. The same setting
 decides whether it serves your domains and whether other servers can send it certificates.
 It survives a restart. If a command also changes the server's name or labels and reports
 an error, check **Takes web traffic** before trying again. The server may already have
@@ -893,23 +893,23 @@ From the CLI, `ployz server upgrade-policy show` reads the same two settings, an
 ### New release lines
 
 > [!WARNING]
-> The private 1.0 preview requires fresh servers. A 1.x installer refuses a 0.x
-> installation, and 0.x and 1.x servers can't join the same cluster. Keep existing
+> The private 0.5 preview requires fresh servers. A 0.5 installer refuses a 0.4
+> installation, and 0.4 and 0.5 servers can't join the same cluster. Keep existing
 > servers and their data on their current line. There is no migration to the preview.
 > Uninstalling Ployz leaves its storage pool on disk. The preview refuses to use
-> a pool left by 0.x, even on a disk you've moved to another server.
+> a pool left by 0.4 or earlier, even on a disk you've moved to another server.
 
 Use the preview CLI with the preview Cloud and servers. An older CLI can install
-a 0.x daemon over a preview server and stop it. If that happened, keep the server's
-data directory and storage intact. Repair requires a signed 1.x release for your
+a 0.4 daemon over a preview server and stop it. If that happened, keep the server's
+data directory and storage intact. Repair requires a signed 0.5 release for your
 server. When one is available, verify the archive against the signed checksums
-and run `sudo ./ployzd install --version <1.x version>` from the extracted
-directory, using the exact version. The installer checks the server's saved 1.x
+and run `sudo ./ployzd install --version <0.5 version>` from the extracted
+directory, using the exact version. The installer checks the server's saved 0.5
 record before replacing the older daemon. If it refuses, keep the files and check
 which release line created the server.
 
-Upgrades stay on your servers' release line: `0.4.x` while Ployz is below 1.0, since each 0.x minor
-can break, then `1.x`. When a new line like 0.5 or 1.0 is published, the top of the **Servers** page
+Upgrades stay on your servers' release line: `0.4.x`, `0.5.x` and so on while Ployz is below 1.0,
+since each 0.x minor can break, then `1.x`. When a new line like 0.6 or 1.0 is published, the top of the **Servers** page
 links **Ployz 0.5 is out** to its release notes. Nothing installs the new line for you: your servers
 stay on their line and keep getting its upgrades.
 
@@ -1025,7 +1025,7 @@ the command follows the upgrade that's running.
 
 ### Upgrading a server from 0.4.0-beta.5 or earlier
 
-This cleanup applies only to servers staying on 0.4. Skip it on the private 1.0 preview.
+This cleanup applies only to servers staying on 0.4. Skip it on the private 0.5 preview.
 
 Earlier releases left a firewall fence between containers, build containers, a build cache and
 unnamed images that Ployz no longer removes. Until the fence goes, it can block traffic between
@@ -1062,8 +1062,8 @@ It's safe to run again: each line skips what's already gone.
 
 ## Servers on different versions
 
-The compatibility details below cover the 0.x releases. The private 1.0 preview
-accepts only other servers on the 1.x line.
+The compatibility details below cover 0.4 and earlier. The private 0.5 preview
+accepts only other servers on the 0.5 line.
 
 Ployz Cloud and the CLI keep working with servers that run an older Ployz release, back to the
 first release after 0.3.0-beta.6. The **Servers** page shows each one and offers its upgrade, as in
@@ -1264,11 +1264,11 @@ deploy ran`, and the deploy's web traffic check doesn't count the removed server
 That needs Ployz 0.3.4 or later on the server the CLI connects through; an older one names the
 server's ID instead.
 
-In the private 1.0 preview, a deploy checks every listed server until its removal reaches
+In the private 0.5 preview, a deploy checks every listed server until its removal reaches
 the server you connected to. If a server stops answering partway through removal, wait
 for it to disappear from the list and run the deploy again.
 
-On 0.x from 0.3.4, a deploy skips web server repairs on a server marked as leaving,
+From 0.3.4 through 0.4, a deploy skips web server repairs on a server marked as leaving,
 even if the server stops answering. Both the server being removed and the one the CLI
 connects through need that version or later.
 
@@ -1309,7 +1309,7 @@ any `ployz` command on the server starts Ployz again through it. Your services, 
 the private network and the server's place among your servers keep running until the server reboots or
 you remove it.
 
-While other servers remain, one of them records the removal. In the 1.0 preview, the removed
+While other servers remain, one of them records the removal. In the 0.5 preview, the removed
 server can learn of its own removal when it reconnects and drop its private routes. An isolated
 server can keep running a database, so check the old writer before starting another copy.
 

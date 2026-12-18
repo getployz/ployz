@@ -165,12 +165,12 @@ again. A
 ## When its server goes down
 
 > [!WARNING]
-> In the private 1.0 preview, a server that's cut off can still be writing. Forgetting
+> In the private 0.5 preview, a server that's cut off can still be writing. Forgetting
 > it won't stop it. Keep the copies and restore contact with the writer. If a move
 > lost its reply, reconnect the destination and deploy again to finish the move.
 > For a separate copy of the data, [restore a backup into a new volume](backups.md#restore-a-backup).
 > Check the backup time and keep the two databases separate until you've accounted for
-> any newer writes. The offline failover and **Start anyway** steps below apply only to 0.x.
+> any newer writes. The offline failover and **Start anyway** steps below apply only to 0.4.
 
 The services that mount the volume stop until the server is back. Nothing moves to another
 server on its own, and neither the CLI nor Ployz Cloud [moves](move-a-volume.md) a volume while
@@ -261,10 +261,10 @@ data.
 ### When a deploy handed it to a server that stopped answering
 
 > [!IMPORTANT]
-> In the private 1.0 preview, reconnect the destination server and deploy
+> In the private 0.5 preview, reconnect the destination server and deploy
 > again. If the server is gone for good, keep the old copy intact and
 > [restore a backup to a separate volume](backups.md#restore-a-backup).
-> Only 0.x offers the **Start anyway** option described below.
+> Only 0.4 offers the **Start anyway** option described below.
 
 If a deploy moved the service and the server it moved to stopped answering, the deploy fails. When it
 can't tell where the service is, it says:
@@ -429,13 +429,13 @@ server. See [Move a volume](move-a-volume.md).
 ## When a volume has no writer
 
 > [!WARNING]
-> In the private 1.0 preview, finding a single copy doesn't prove that its
+> In the private 0.5 preview, finding a single copy doesn't prove that its
 > server can write to it. A server can resume a copy it set aside only if it
 > hasn't handed that point to another server. A mirror needs a handoff from
 > the writer. If a move stopped partway through, reconnect both servers and
 > retry it. Keep the copies intact. If you can't recover the writer, [restore
 > a backup to a new volume](backups.md#restore-a-backup) and check which writes
-> the backup includes. The steps below describe 0.x.
+> the backup includes. The steps below describe 0.4.
 
 Each volume has one writer, the server that mounts it. A server you remove or reinstall turns
 every volume it held into a copy, so the volume keeps its data but has no writer. A deploy does
@@ -472,9 +472,9 @@ next: ployz deploy
 
 Run it again and it says `data's writer is already on web-2; nothing to restore.` and exits 0.
 
-On 0.x, when the surviving copy is a mirror of a service's volume, fail over to it with
+On 0.4, when the surviving copy is a mirror of a service's volume, fail over to it with
 `ployz volume failover` instead, see [When its server goes down](#when-its-server-goes-down). In
-the private 1.0 preview, reconnect the writer or [restore a backup into a new volume](backups.md#restore-a-backup). While one of your servers is offline, the deploy can't tell whether that
+the private 0.5 preview, reconnect the writer or [restore a backup into a new volume](backups.md#restore-a-backup). While one of your servers is offline, the deploy can't tell whether that
 server holds the writer, so it names that server instead and suggests no restore. See
 [When its server goes down](#when-its-server-goes-down).
 If several servers hold copies, it names them. Keep the newest. In Ployz Cloud, the volume's

@@ -498,8 +498,8 @@ gone.
 2. Run the line on the server and paste the token when it asks. See
    [Add a server](../servers/add-a-server.md).
 
-To take Ployz off the server instead, run the 0.x installation's `sudo ployz-uninstall`.
-The private 1.0 preview doesn't support Fleet Token installs or clean up their files.
+To take Ployz off the server instead, run the 0.4 installation's `sudo ployz-uninstall`.
+The private 0.5 preview doesn't support Fleet Token installs or clean up their files.
 
 ## Another program holds UDP port 51820
 
@@ -603,7 +603,7 @@ start over, stop or erase your servers, then forget them as in step 2.
 
 ## Two servers show `conflict`
 
-In the 1.0 preview, two servers can approve the same subnet while they can't reach each other.
+In the 0.5 preview, two servers can approve the same subnet while they can't reach each other.
 Once they compare approvals, `ployz server ls` on either approving server shows both newcomers
 as `conflict`. Neither can take a new placement. A newcomer may still say it's joining, or
 it may have joined and then lost its private routes.
@@ -679,11 +679,6 @@ A server that answers but refuses says so instead, with its own reason:
 `Server web-1 couldn't give this command access: Cluster store is not available`. It is running, so
 don't forget it. Read why in its logs with `sudo journalctl -u ployz -n 200`.
 
-`error: Corrosion HTTP request failed`, with the cause `Connection refused`, means the server
-answered but its cluster store wasn't running. If it was stopped, as by
-`docker stop ployz-corrosion`, Ployz starts it again within a few seconds, including while the
-daemon is still starting; try again then.
-
 ## The CLI says a server needs an upgrade
 
 ```text
@@ -713,26 +708,6 @@ The server can't finish deploys or service and volume changes from your CLI, so 
 Reads and `ployz server upgrade` still work, so this usually shows up right after an upgrade.
 Upgrade the CLI, then run the command again.
 
-## A server's cluster store was lost
-
-```text
-error: this Server's Cluster store holds no other Server: it was recreated and can't reach them yet
-```
-
-A server keeps the cluster's shared state in `/var/lib/ployz/corrosion/store.db`. If that file is
-lost, for example after a power loss or a manual wipe, Ployz starts an empty one. The server keeps
-its tunnels to the other servers, and the empty store refills from them, usually within a minute.
-Until then, commands through that server fail with this error. Commands through another server
-still work.
-
-1. Wait a minute and try again.
-2. If it persists, run `ployz server ls` through another server. If this one shows `down` there,
-   make sure UDP 51820 is open between your servers, then restart Ployz on it with
-   `sudo systemctl restart ployz`.
-
-If you still have the old `store.db`, you don't need it back: the refilled store holds the same
-state.
-
 ## A server shows Offline
 
 The server's page says **Can't reach web-2**. Services that run only there are down.
@@ -751,7 +726,7 @@ server: it keeps its place among your servers until it reboots or you remove it.
 
    See [When a server goes down](../services/scaling.md#when-a-server-goes-down) for which
    services come back, and [When its server goes down](../services/volumes.md#when-its-server-goes-down)
-   for volume recovery. Only 0.x supports `ployz volume failover` while the writer is offline.
+   for volume recovery. Only 0.4 supports `ployz volume failover` while the writer is offline.
 
 ## A server shows Degraded
 
@@ -1040,8 +1015,8 @@ only CPU or memory limits, keeps it.
 A service on the server gets `NXDOMAIN` or a timeout for a name like `postgres.app.internal`,
 while `ployz service ls` shows the target running.
 
-1. Run `sudo systemctl status ployz-dns`. Its Status line says `serving`, `loading`, or
-   `waiting for the Corrosion token` while it works. `idle` means it has no names to answer.
+1. Run `sudo systemctl status ployz-dns`. Its Status line says `serving` or `loading` while it
+   works. `idle` means it has no names to answer.
    Either the server isn't in an organization yet, or it couldn't read its list of names. In
    the second case its logs say why, and it starts answering once the list is readable.
 2. If the Status line says `waiting for port 53 on 10.210.0.1` (your server's private address),

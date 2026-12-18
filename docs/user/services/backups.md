@@ -38,18 +38,18 @@ never sees them.
 Use a bucket only Ployz writes to, and don't add lifecycle rules to it: Ployz deletes old backups
 itself, and a rule that deletes earlier can break the backups that build on them.
 
-In the private 1.0 preview, a server keeps using the bucket it has already
+In the private 0.5 preview, a server keeps using the bucket it has already
 verified if you remove the device that approved it. A new server, or one
 that missed a bucket change, needs approval from a device it still trusts.
 Approve the current bucket again on a trusted device. A server that learns
 of a newer destination stops sending backups to the old one.
 
-Use a separate, empty bucket and separate credentials for the private 1.0
+Use a separate, empty bucket and separate credentials for the private 0.5
 preview. The preview leaves another installation's backup record and recovery
-key untouched. It can't adopt a 0.x bucket or restore its backups. Keep the
-0.x bucket and its recovery code for use with 0.x.
+key untouched. It can't adopt a 0.4 bucket or restore its backups. Keep the
+0.4 bucket and its recovery code for use with 0.4.
 
-Never give a 0.x cluster access to the preview's bucket. An older server can
+Never give a 0.4 cluster access to the preview's bucket. An older server can
 replace its backup record and recovery key, leaving you unable to recover
 the backups even if the data files are still there.
 
@@ -128,10 +128,10 @@ ployz set db.mounts.data-restored=/var/lib/postgresql/data
 ployz deploy
 ```
 
-In the private 1.0 preview, retry a restore on the server you originally
+In the private 0.5 preview, retry a restore on the server you originally
 approved. Run the same command or click **Try again** in the dashboard.
 The new volume can start only after that server has received the copy.
 To change servers, discard the pending restore and start a new one.
 
-On 0.x, if a restore from the terminal stops partway, discard the restored
+On 0.4, if a restore from the terminal stops partway, discard the restored
 volume and restore again. In the dashboard, click **Try again**.

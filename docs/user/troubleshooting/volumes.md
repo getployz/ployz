@@ -9,7 +9,7 @@ restoring a volume. The examples move the volume `data` from `web-1` to `web-2`.
 
 ## The original server is writing again
 
-In the private 1.0 preview, a failed `ployz service move` can leave a copy on
+In the private 0.5 preview, a failed `ployz service move` can leave a copy on
 the target after the original server resumes writing. Follow these steps only
 when the deploy says the original volume has its writer again. If the target
 stopped answering during the handoff, [reconnect it first](../services/volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
