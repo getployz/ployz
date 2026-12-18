@@ -295,7 +295,6 @@ function isBuildRun(run: unknown): boolean {
   return isRecord(run) && run["path"] === BUILD_WORKFLOW_PATH;
 }
 
-/** A run of the build workflow in this repository, or a refusal: the run routes never touch another workflow's runs. */
 async function buildRun(github: Github, token: string, repositoryId: number, runId: number): Promise<unknown> {
   const run = await github.json("fetch_run", token, "GET", `/repositories/${repositoryId}/actions/runs/${runId}`);
   if (!isBuildRun(run)) throw new Refusal("the run is not of the build workflow");

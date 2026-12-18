@@ -13,8 +13,8 @@ import {
 import { AppConfig, type GithubMinterAuth } from "#/server/config.server";
 
 /**
- * Everything Cloud does in GitHub with the App's own authority: the App JWT, installation tokens, the build workflow's
- * runs, the Ployz check, the App's one comment on a pull request and the connect code. Nothing else in Cloud reads the App's key or client secret, mints a
+ * Everything Cloud does in GitHub with the App's own authority: the App JWT, installation tokens, dispatching and cancelling
+ * the build workflow, the Ployz check, the App's one comment on a pull request and the connect code. Nothing else in Cloud reads the App's key or client secret, mints a
  * token, or calls an Actions path, so one layer decides who holds that authority. The local layer holds it in Cloud,
  * as a Self-hosted Cloud does. The minter layer asks the minter, which holds the key outside Cloud and grants Cloud
  * only read tokens and the narrow operations below.
