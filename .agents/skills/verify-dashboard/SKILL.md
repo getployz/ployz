@@ -1,6 +1,24 @@
 ---
 name: verify-dashboard
 description: Run a seeded, signed-in Ployz Cloud dashboard for this checkout and prove a UI change works in a real browser. Use after changing dashboard/ UI, routes, loaders or Config Store writes, when asked to verify, screenshot or click through Ployz Cloud, or when a fresh worktree needs the dashboard running.
+covers:
+  - dashboard/src/components/shell/create-environment-dialog.tsx
+  - dashboard/src/components/shell/dashboard-navigation-model.ts
+  - dashboard/src/components/shell/environment-breadcrumbs.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorOverlay.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/DeploymentsList.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/store-settings.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/sync/
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreConfigDrawer.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/resources/$resourceId/-components/StoreVolumeDrawer.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreServiceDrawer.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/create-menu-items.ts
+  - dashboard/src/server/config.server.ts
+sync:
 ---
 
 # Verify the dashboard

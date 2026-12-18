@@ -1,6 +1,31 @@
 ---
 name: verify-approval-binding
 description: Model-check that a person's yes (an approved Proposal's carried digest, a Drain's yes, a Device's access on a Machine) is weighed against the plan and the keys as they stand when its effect runs, with the Stateright model in core/crates/ployz-verify/src/approval_binding.rs. Use when a change touches a carried yes or a shortcut past one: Approval::carried in ployz-store's trusted.rs; Gate, approve, approve_retry, approve_shut_down, approve_cancel, move_asks or approve_move in ployz-store's review/approval.rs; publish's early return in review/publish.rs; gate, guard, remove or cancel in removal/mod.rs; shut_down or ask_taking_off in removal/due.rs; the Admit::Retry arm in deployment/admit.rs; forgettable or cancel in deployment/lifecycle.rs; head's token in deployment/history.rs; handleConfigRequest in dashboard/src/routes/api/config/-config.handler.ts; gateOperation in dashboard/src/modules/operations/gate.server.ts; drainServer in operations.server.ts, stillCovered and executeDrainOnce in machines/server-drain.server.ts, drainPlan or drainRefusal in machines/server-operations.server.ts, or noteDrainStays in machines/server-drain-volumes.server.ts if a Drain starts moving Volumes again; the Engine drain's preflight, services_off or chosen_on in ployz/src/drain.rs; or ployzd's admission turns (turns.rs finish_*, exclusive_turn, admit_installation, require_management_access), departure.rs's admit_removal and exclusive_turn's takers in container.rs.
+covers:
+  - core/crates/ployz-client/src/drain.rs
+  - core/crates/ployz-core/src/service.rs
+  - core/crates/ployz-store/src/deployment/admit.rs
+  - core/crates/ployz-store/src/deployment/history.rs
+  - core/crates/ployz-store/src/deployment/lifecycle.rs
+  - core/crates/ployz-store/src/removal/due.rs
+  - core/crates/ployz-store/src/removal/mod.rs
+  - core/crates/ployz-store/src/review/approval.rs
+  - core/crates/ployz-store/src/review/publish.rs
+  - core/crates/ployz-store/src/trusted.rs
+  - core/crates/ployzd-core/src/machine/local_machine.rs
+  - core/crates/ployzd-core/src/machine/local_machine/admission.rs
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs
+  - core/crates/ployzd-core/src/machine/local_machine/departure.rs
+  - core/crates/ployzd-core/src/machine/local_machine/management_client.rs
+  - core/crates/ployzd-core/src/machine/local_machine/turns.rs
+  - dashboard/src/modules/machines/server-drain-volumes.server.ts
+  - dashboard/src/modules/machines/server-drain.server.ts
+  - dashboard/src/modules/machines/server-operations.server.ts
+  - dashboard/src/modules/operations/gate.server.ts
+  - dashboard/src/modules/operations/operations.server.ts
+  - dashboard/src/modules/service-act/service-act.server.ts
+  - dashboard/src/routes/api/config/-config.handler.ts
+sync: db6e1366e4170507b4a9da336b1b92399a28a520
 ---
 
 # Verify approval binding
@@ -85,7 +110,7 @@ When a change alters a gate on purpose, change the model in the same PR:
 2. A new guard gets a `Broken` flag that removes it and a test that breaks the property without it. A guard with no failing variant is untested.
 3. A new place a yes is weighed (a new Store write, a Cloud operation, a Machine route) becomes a `Write`, `Command` or `Route` with its edits, and joins `Command::ALL`.
 4. Before handing off, break a guard in the shipped model so it lets a carried yes through (for example make the model's `Write::Move` shortcut return `Ok(())` unconditionally), watch `the_code_binds_every_yes_to_its_plan_and_moment` go red, and put it back. Dropping only `carried &&` makes a shortcut stricter, so it stays green. A `sometimes` that names a window (`ENGINE_REFUSES_UNCHOSEN`, `OFF_REFUSED`, `UNANSWERED_REFUSES`) must check the window of its own change (`Landed::before`, `off`, `silent`), or closing it stays green: remove the change from that window, including from the attempt before an Inngest retry, and watch it go red.
-5. Move the sync commit below forward only after rereading every covered function against the model.
+5. Move the header's `sync:` forward only after rereading every covered function against the model.
 
 ## Bounds and blind spots
 
@@ -135,4 +160,4 @@ Reread these when a diff touches them:
 - `core/crates/ployzd-core/src/machine/local_machine/container.rs`: every `exclusive_turn()` call inside `finish_installed` work.
 - `core/crates/ployzd-core/src/machine/local_machine/management_client.rs`: `set_device`.
 
-Sync commit: `db6e1366e4170507b4a9da336b1b92399a28a520`, the `main` each function above was reread against. Code in the list that changed after it has not been rechecked.
+The header's `sync:` commit is the `main` each function above was reread against. Code in the list that changed after it has not been rechecked.

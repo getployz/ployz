@@ -1,6 +1,18 @@
 ---
 name: verify-build-handoff
 description: Model-check a Git build handed to a GitHub Actions run, between Cloud's walk following the run (github-open, github-wait and github-check steps, checkStoreGithubBuild's start limit, budget and ended looks, github_finish, cancelStoreGithubBuilds) and the runner's check-in, Build Steps reports and push, with the Deployment runner's report on the build, against a user cancelling the Deployment, GitHub ending the run, an unreachable or refusing grant Machine, a grant Machine losing the grant, and Inngest running a step again, with the Stateright model in core/crates/ployz-verify/src/build_handoff.rs. Use when a change touches dashboard/src/modules/config-store/store-github-builds.server.ts (startStoreGithubBuild, followPushRun, checkStoreGithubBuild, storeGithubBuildOpen, checkInStoreGithubBuild, grantRuleBuild, recordStoreGithubBuildSteps), walkGithub in dashboard/src/modules/config-store/store-deployment.inngest.ts, cancelStoreGithubBuilds, cancelDeploymentOwedRuns or heldGithubBuild in dashboard/src/modules/config-store/config-store.server.ts, core/crates/ployz-client/src/sdk/github_build.rs (github_check_in, mint, github_rule_grant, rule_build, github_report, github_finish, settle, inspect_grant, grant_read), core/crates/ployz-decide/src/github_build.rs (GithubLook, first, after_read, github_end_holds, github_check_in_holds, Why), or core/crates/ployz-store/src/build/github.rs (record, Stage, GithubHold, building_on, github_dispatched, github_build, github_authorize, github_check_in, github_report, github_end, github_stop, github_cancel_confirmed).
+covers:
+  - core/crates/ployz-client/src/sdk/github_build.rs
+  - core/crates/ployz-decide/src/github_build.rs
+  - core/crates/ployz-store/src/build/github.rs
+  - core/crates/ployz-store/src/deployment/lifecycle.rs
+  - core/crates/ployz-store/src/deployment/record.rs
+  - dashboard/src/modules/config-store/config-store.server.ts
+  - dashboard/src/modules/config-store/store-deployment.inngest.ts
+  - dashboard/src/modules/config-store/store-github-builds.server.ts
+  - dashboard/src/modules/inngest/outbox.server.ts
+  - dashboard/src/routes/api/github/-webhook.handler.ts
+sync: 48582970f957293b4e37d63c7620a5d620b4a24b
 ---
 
 # Verify the GitHub build hand-off
@@ -518,7 +530,7 @@ When a change alters a writer or reader of the build row's GitHub fields, or a s
 3. If the change alters what a look settles, keep `timed_out()` as the start limit before `GithubLook`, and keep its tests, since their printed paths are the record of what the start limit's look keeps out.
 4. If the change adds a branch, add a `COVERAGE` row whose predicate requires the branch it names (`took`).
 5. Every `State` field is read: `deployment`, `row`, `pushed` (by `finish`'s inspect), `cancelled` and `completed` (by `offers` and `runEnded`), `window_over`, `limit_owed` and `end_sent` (by `offers`, the walk's waits and `wake`), `walk`, `job`, `again`, `user`, `crashes` (by `offers`), `limit_took` (by `STARTED_RUN_KEPT`), `limit_waited` (by the rows), `granted_after_cancel` (by `NO_GRANT_AFTER_CANCEL`), `grant_replaced` (by `ONE_GRANT_PER_RUN`), `retried` (by the rows and `start`), `delayed` (by `offers`), `servers` (by `offers`), `server_on_github` (by `NO_SERVER_ON_GITHUB_BUILD`), `servers_refused` (by `SERVERS_REPORT_LANDS`), `recorded` and `swapped` (by `FROZEN_COMMIT_KEPT`), `key_after_cancel` (by `NO_KEY_FOR_CANCELLED`) and `took` (by the rows). On the code `recorded` is always `Frozen` and the two ghosts stay false, so they split no state and the counts above are unchanged. A field that is only written still splits states, so remove one that nothing reads.
-6. Move the sync commit below forward only after you confirmed each covered function still reads as the model says.
+6. Move the header's `sync:` forward only after you confirmed each covered function still reads as the model says.
 
 ## Coverage
 
@@ -535,4 +547,4 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployz-store/src/deployment/lifecycle.rs`: `cancel`.
 - `core/crates/ployz-store/src/deployment/record.rs`: `record`, the call for a runner's build report.
 
-Sync commit: `48582970f957293b4e37d63c7620a5d620b4a24b`, the commit this model was checked against, and every line cited above is at it. Code in the list above that changed after it has not been rechecked.
+The header's `sync:` commit is the commit this model was checked against, and every line cited above is at it. Code in the list above that changed after it has not been rechecked.

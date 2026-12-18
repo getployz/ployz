@@ -1,6 +1,21 @@
 ---
 name: verify-pool-ownership
 description: Model-check who owns a Machine's Machine Pool, between the installer's named-device path (install_at's installation gate, prepare_storage, create_device_pool, existing_device_pool, remember_device_pool, CONFIRMED marker) and the volume plugin's first Pool (VolumeStorage::create and a mirror's or backup restore's first_pool under lock_mutation and pool_or_gate, recover, has_device_pool, PoolStorage::create) plus ungated List/Inspect, against crashes, missing/returning disk, ZFS cache-file boot import, and local_storage, via core/crates/ployz-verify. Use when a change touches core/crates/ployzd-core/src/installer/storage.rs (prepare_storage, create_device_pool, existing_device_pool, remember_device_pool), core/crates/ployzd-core/src/installer/mod.rs (install_at, install_locked), core/crates/ployzd-core/src/installer/host.rs (activate_units), core/crates/ployzd/src/main.rs (--storage default), core/crates/ployzd-core/src/docker/observe.rs (volume rescan), core/crates/ployzd-volplugin/src/mutation.rs (MutationGate), core/crates/ployzd-volplugin/src/volume_plugin/pool.rs (VolumeStorage::create, lock_mutation, one_usable, admit, recover, has_device_pool, create), core/crates/ployzd-volplugin/src/volume_plugin/storage.rs (pool_or_gate, creation_gate), core/crates/ployzd-volplugin/src/volume_plugin/removal.rs (list, inspect), core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs (first_pool), core/crates/ployzd-volplugin/src/machine_pool.rs (one_usable, DevicePoolFiles, marker and backing paths), or core/crates/ployzd-core/src/host_facts.rs (local_storage).
+covers:
+  - core/crates/ployz-core/src/machine_layout.rs
+  - core/crates/ployzd-core/src/docker/observe.rs
+  - core/crates/ployzd-core/src/host_facts.rs
+  - core/crates/ployzd-core/src/installer/host.rs
+  - core/crates/ployzd-core/src/installer/mod.rs
+  - core/crates/ployzd-core/src/installer/storage.rs
+  - core/crates/ployzd-volplugin/src/machine_pool.rs
+  - core/crates/ployzd-volplugin/src/mutation.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/pool.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/removal.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/storage.rs
+  - core/crates/ployzd/src/main.rs
+sync: 48582970f957293b4e37d63c7620a5d620b4a24b
 ---
 
 # Verify Machine Pool ownership
@@ -285,7 +300,7 @@ When a change intentionally alters how the installer records a device Pool, when
 3. If the change ships the fix, model it as the code writes it and flip the finding tests as described under Run it. Do not delete them, since their printed paths are the record of what the fix keeps out.
 4. If a property's meaning changes, change its text and say why in the PR body. Narrow a property only when the code is right and the property was wrong about the design.
 5. If the change adds a branch, add a `COVERAGE` row naming it, or add it to `some_branches_need_a_broken_guard` if neither variant reaches it.
-6. Move the sync commit below forward only after you confirmed each covered function still reads as the model says.
+6. Move the header's `sync:` forward only after you confirmed each covered function still reads as the model says.
 
 ## Bounds and blind spots
 
@@ -342,4 +357,4 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployz-core/src/machine_layout.rs`: `machine_pool_file` and `device_pool_marker`.
 - `core/crates/ployzd-core/src/host_facts.rs`: `local_storage`.
 
-Sync commit: `48582970f957293b4e37d63c7620a5d620b4a24b`, `main` when the model was last checked against the code, and every line cited above is at it. Code in the list above that changed after it has not been rechecked.
+The header's `sync:` commit is `main` when the model was last checked against the code, and every line cited above is at it. Code in the list above that changed after it has not been rechecked.
