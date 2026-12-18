@@ -402,6 +402,12 @@ impl Client {
         self.inner.approve_join(approval).await.map_err(rpc_to_napi)
     }
 
+    /// The Machine confirmed on the current channel, or null if unconfirmed or closed.
+    #[napi(ts_return_type = "MachineId | null")]
+    pub fn entry_machine(&self) -> Result<serde_json::Value> {
+        to_json(&self.inner.entry_machine())
+    }
+
     /// What the dial confirmed about the entry's Cluster: null when the connect expected none.
     #[napi(ts_return_type = "{ verified: boolean; foreign: string[] } | null")]
     pub fn cluster(&self) -> Result<serde_json::Value> {

@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { inspect } from "node:util";
 import { testConfigEnvironment } from "#/test/config-environment";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
-import type { Client, ConfigCommand, ConfigStore, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, MachineRow, Row } from "@ployz/sdk";
+import { machineFixture } from "#/modules/runtime/runtime-rows.test-fixture";
+import type { Client, ConfigCommand, ConfigStore, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, JoinApproval, MachineId, MachineRow, Signed, Row } from "@ployz/sdk";
+import { approvePasskeyJoin, readPendingJoins } from "./add-server/passkey-join.server";
 import { enrollmentIdentitySchema, registerRequestFromEnrollmentIdentity } from "./enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { ConfigProvider, Effect, Exit, Layer, ManagedRuntime, Result, Schema } from "effect";
@@ -107,7 +109,7 @@ function identity(index: number) {
 function fakeSession(database: PostgresTestHarness["database"]) {
   let registerCalls = 0;
   let observations = 0;
-  const fail = { publish: false };
+  const fail = { publish: false, inspect: false, unconfirmed: false };
   const published: EnrollmentAssignment[] = [];
   const connected: ConnectOptions[] = [];
   const aborts = connectionAborts();
@@ -116,7 +118,10 @@ function fakeSession(database: PostgresTestHarness["database"]) {
     error: null as Error | null,
     closeHangs: false,
     beforeConnect: async (_options: ConnectOptions) => {},
-    beforeRegister: async (_assignment: EnrollmentAssignment) => {},
+    preferred: undefined as MachineId | undefined,
+    pending: (_entry?: MachineId): JoinApproval[] => [],
+    approve: (_approval: Signed, _entry?: MachineId) => {},
+    beforeRegister: async (_assignment: EnrollmentAssignment, _entry?: MachineId) => {},
     beforeObserve: async () => {},
   };
   /** The Machines each Runtime Watch frame reports, as `[id, name]`. */
@@ -127,7 +132,11 @@ function fakeSession(database: PostgresTestHarness["database"]) {
     aborts.watch(options.signal);
     await connection.beforeConnect(options);
     if (connection.error) throw connection.error;
+    const entry = options.connections.find((candidate) => candidate.machine_id === connection.preferred) ?? options.connections[0];
     return asTestDouble<Client>()({
+      pendingJoins: async () => ({ joins: connection.pending(entry?.machine_id) }),
+      approveJoin: async (approval: Signed) => connection.approve(approval, entry?.machine_id),
+      entryMachine: () => fail.unconfirmed ? null : entry?.machine_id ?? null,
       cluster: () => null,
       close: () => {
         closed += 1;
@@ -142,7 +151,7 @@ function fakeSession(database: PostgresTestHarness["database"]) {
         return { ...view, machines: [...view.machines, ...joined.flatMap((assignment) => joinedSnapshot(assignment).machines)] };
       },
       inspect: async () => {
-        const [entry] = options.connections;
+        if (fail.inspect) throw new Error("Docker unavailable");
         // An operational RPC activates the credential it came in on, as the daemon does.
         if (entry && "management" in entry) cluster.accepted = entry.management;
         return { id: cluster.inspectedId ?? (entry && "machine_id" in entry ? entry.machine_id : ""), management_clients: cluster.managementClients };
@@ -155,7 +164,7 @@ function fakeSession(database: PostgresTestHarness["database"]) {
       register: async (assignment: EnrollmentAssignment) => {
         registerCalls += 1;
         published.push(assignment);
-        await connection.beforeRegister(assignment);
+        await connection.beforeRegister(assignment, entry?.machine_id);
         if (fail.publish) throw new Error("Lost publication response");
         return { assigned_machine: assignment.machine, visible_peers: [], target_versions: {} };
       },
@@ -210,6 +219,8 @@ function enrollmentTestClient(
   disposeClients.push(() => runtime.dispose());
   return {
     inngest,
+    pending: () => runtime.runPromise(readPendingJoins({ userId }, organizationId)),
+    approve: (approval: Signed) => runtime.runPromise(Effect.result(approvePasskeyJoin({ userId }, { organizationSlug: "enroll", approval: JSON.stringify(approval) }))),
     disable: (id = organizationId) => runtime.runPromise(disableOrganizationPairing(id)),
     dropRemoved: (input: Parameters<typeof dropRemovedServer>[0]) => runtime.runPromise(dropRemovedServer(input)),
     /** `signal` aborts the publication as the callback route's request would. */
@@ -1999,6 +2010,95 @@ describe("organization enrollment coordinator", () => {
     expect(await fake.coordinator.publish({ ...attempt, capability: keyed(index) })).toMatchObject({ success: {} });
     return attempt;
   }
+
+  it("requires a confirmed entry for the first Register even when Inspect works", async () => {
+    const fake = fakeSession(harness.database);
+    await readyFounder(fake);
+    fake.fail.unconfirmed = true;
+    const input = { token: await issueToken(), identity: identity(1) };
+    expect(await fake.coordinator.enroll(input)).toMatchObject({ failure: { _tag: "Conflict", message: CLUSTER_UNREACHABLE } });
+    expect(fake.published).toEqual([]);
+  });
+
+  it("finds, approves and resumes a join on the Server that drafted it after the default entry changes", async () => {
+    const fake = fakeSession(harness.database);
+    fake.cluster.joins = true;
+    const founder = await readyFounder(fake);
+    const second = await joinedServer(fake, founder, 1);
+    await fake.coordinator.completeFounding(second);
+    fake.cluster.joins = false;
+    const input = { token: await issueToken(), identity: identity(2) };
+    const machineFor = (index: number) => {
+      const request = registerRequestFromEnrollmentIdentity(identity(index));
+      return machineFixture(request.machine_id, request.name, {
+        subnet: `10.42.${index}.0/24`,
+        public_key: request.public_key,
+        public_ip: request.public_ip,
+        advertised_endpoints: request.advertised_endpoints,
+        runtime: request.runtime,
+      });
+    };
+    const draft = asTestDouble<JoinApproval>()({ machine: machineFor(2), admitting_machines: [second.machineId] });
+    const approval = { body: JSON.stringify(draft, null, 2), signatures: [], proposal: { body: "signed bundle", signatures: [] } };
+    let approved: Signed | undefined;
+    fake.fail.inspect = true;
+    fake.connection.preferred = second.machineId;
+    fake.connection.beforeRegister = async (_, entry) => {
+      if (entry !== second.machineId || !approved) {
+        throw new RpcError({ code: "forbidden", message: "Approval required", details: { capability: "ployz.machine.join.device-approval.v1" } });
+      }
+    };
+    fake.connection.approve = (answer, entry) => {
+      if (entry === second.machineId) approved = answer;
+    };
+    expect(await fake.coordinator.enroll(input)).toMatchObject({ failure: { _tag: "JoinApprovalRequired" } });
+    fake.connection.preferred = founder.machineId;
+    const other = asTestDouble<JoinApproval>()({ machine: machineFor(3), admitting_machines: [founder.machineId] });
+    await fake.coordinator.enroll({ token: await issueToken(), identity: identity(3) });
+    fake.connection.pending = (entry) => entry === second.machineId
+      ? [draft, { ...other, admitting_machines: [second.machineId] }]
+      : [other, { ...draft, admitting_machines: [founder.machineId] }];
+    expect(await fake.coordinator.pending()).toMatchObject({ joins: expect.arrayContaining([
+      expect.objectContaining({ join: draft }), expect.objectContaining({ join: other }),
+    ]) });
+    fake.connection.pending = (entry) => entry === second.machineId ? [draft] : [other];
+    for (const admitting_machines of [[], [second.machineId, founder.machineId], ["invalid"]]) {
+      expect(await fake.coordinator.approve({ body: JSON.stringify({ admitting_machines }), signatures: [] }))
+        .toMatchObject({ failure: { _tag: "Validation" } });
+    }
+    await fake.coordinator.approve(approval);
+    expect(approved).toEqual(approval);
+    expect(await fake.coordinator.enroll(input)).toMatchObject({ success: { kind: "join" } });
+
+    await harness.pool.query("update machine_enrollment_token set expires_at = now() where token_hash = $1", [hashEnrollmentToken(input.token)]);
+    expect(await fake.coordinator.pending()).toMatchObject({ joins: [{ join: other }] });
+    expect(await fake.coordinator.enroll(input)).toMatchObject({ failure: { _tag: "Unauthorized" } });
+  });
+
+  it("keeps overlapping polls on different workers from drafting on two Servers", async () => {
+    const first = fakeSession(harness.database);
+    first.cluster.joins = true;
+    const founder = await readyFounder(first);
+    const second = await joinedServer(first, founder, 1);
+    await first.coordinator.completeFounding(second);
+    first.cluster.joins = false;
+    const other = fakeSession(harness.database);
+    first.connection.preferred = founder.machineId;
+    other.connection.preferred = second.machineId;
+    const input = { token: await issueToken(), identity: identity(2) };
+    const drafts = new Set<MachineId | undefined>();
+    first.connection.beforeRegister = other.connection.beforeRegister = async (_, entry) => { drafts.add(entry); };
+    first.connection.beforeObserve = async () => {
+      first.connection.beforeObserve = async () => {};
+      expect(await other.coordinator.enroll(input)).toMatchObject({ success: { kind: "join" } });
+    };
+    expect(await first.coordinator.enroll(input)).toMatchObject({ failure: { _tag: "Unavailable" } });
+    expect(await first.coordinator.enroll(input)).toMatchObject({ success: { kind: "join" } });
+    expect(drafts).toEqual(new Set([second.machineId]));
+    const approved = { ...input.identity, admittingMachineId: founder.machineId };
+    expect(await first.coordinator.enroll({ ...input, identity: approved })).toMatchObject({ success: { kind: "join" } });
+    expect(drafts.has(founder.machineId)).toBe(true);
+  });
 
   it("routes an approved join only to its admitting Server and lets the joiner retry when it is missing", async () => {
     const fake = fakeSession(harness.database);
