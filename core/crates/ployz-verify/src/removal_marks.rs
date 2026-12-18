@@ -477,9 +477,11 @@ impl RemovalMarks {
     /// Project lock first, then the Deployment, which only a removal still running
     /// or cancelling has to record. `record` picks `Applied` when the run succeeded
     /// and `Failed` otherwise, and `end` turns only `(Cancelling, Failed)` into
-    /// `Cancelled` (deployment/record.rs). A running removal that fails is out of
-    /// bounds: it leaves the Environment on the Servers, and no finisher gets past
-    /// `CheckServers`.
+    /// `Cancelled`, when the run never went live (deployment/record.rs). One that went
+    /// live ends `Failed`, which leaves the Environment on the Servers just as
+    /// `Cancelled` does, so the model folds it into `Cancelled`. A running removal
+    /// that fails is out of bounds: it leaves the Environment on the Servers, and no
+    /// finisher gets past `CheckServers`.
     fn records(state: &State) -> &'static [Removal] {
         if state.recorded.is_some() || !state.environment || state.held.project.is_some() {
             return &[];
