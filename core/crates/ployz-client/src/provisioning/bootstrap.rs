@@ -8,8 +8,8 @@ use std::{
 };
 
 use ployz_core::{
-    MachineVersion, RELEASE_PUBLIC_KEYS, RELEASE_SIGNATURE_ASSET, from_release_mirrors,
-    release_mirrors, verify_release_checksums,
+    Fetched, MachineVersion, RELEASE_PUBLIC_KEYS, RELEASE_SIGNATURE_ASSET, ReleaseCache,
+    ReleaseDownloadError, ReleaseDownloads, release_mirrors, verify_release_checksums,
 };
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -31,43 +31,113 @@ pub(super) struct Release {
 
 /// Where a [`Release`]'s archive is downloaded from.
 enum Mirrors {
-    /// The [`release_mirrors`]: GitHub or, when GitHub can't be reached, ployz.sh.
-    Published,
+    Published {
+        downloads: ReleaseDownloads,
+        kept: Kept,
+    },
     /// A local release directory, for tests.
     #[cfg(test)]
     Local(PathBuf),
 }
 
+struct Kept {
+    cache: ReleaseCache,
+    _scratch: Option<TempDir>,
+}
+
 const RELEASE: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
+fn this_version() -> Result<MachineVersion, ProvisionError> {
+    MachineVersion::parse(env!("CARGO_PKG_VERSION"))
+        .map_err(|error| ProvisionError::BootstrapVerification(error.to_string()))
+}
+
 impl Release {
-    /// Download this release's `checksums.txt` and its signature from the [`release_mirrors`]
-    /// and verify them, without the archive itself.
-    pub(super) async fn verify(architecture: &str) -> Result<Self, ProvisionError> {
+    pub(super) async fn verify_for_remote(architecture: &str) -> Result<Self, ProvisionError> {
+        let scratch = tempfile::Builder::new()
+            .prefix("ployz-release-")
+            .tempdir()
+            .map_err(|source| ProvisionError::BootstrapIo {
+                stage: "create bootstrap directory",
+                source,
+            })?;
+        let kept = Kept {
+            cache: ReleaseCache::new(scratch.path()),
+            _scratch: Some(scratch),
+        };
+        Self::published(architecture, kept).await
+    }
+
+    pub(super) async fn verify_here() -> Result<Self, ProvisionError> {
+        let kept = Kept {
+            cache: ReleaseCache::on_host(),
+            _scratch: None,
+        };
+        Self::published(std::env::consts::ARCH, kept).await
+    }
+
+    async fn published(architecture: &str, kept: Kept) -> Result<Self, ProvisionError> {
         let archive = daemon_archive(architecture)?;
-        let client = download_client()?;
-        let failed = |stage| move |source| ProvisionError::BootstrapDownload { stage, source };
-        let mirrors = release_mirrors();
-        let mirrors = mirrors.each_ref().map(String::as_str);
-        let checksums = from_release_mirrors(mirrors, &format!("{RELEASE}/checksums.txt"), |url| {
-            download(&client, url)
+        let version = this_version()?;
+        let downloads = ReleaseDownloads::published("ployz-bootstrap", |line| {
+            crate::ui::note(line);
         })
-        .await
-        .map_err(failed("download bootstrap release checksums"))?;
-        let signature = from_release_mirrors(
-            mirrors,
-            &format!("{RELEASE}/{RELEASE_SIGNATURE_ASSET}"),
-            |url| download_if_present(&client, url),
-        )
-        .await
-        .map_err(failed("download bootstrap release checksums signature"))?;
-        Self::from_checksums(
+        .map_err(|error| ProvisionError::BootstrapIo {
+            stage: "set up the release download",
+            source: io::Error::other(error),
+        })?;
+        if let Some(earlier) = kept.cache.signed_checksums(&version) {
+            match signed_archive_sha256(
+                &RELEASE_PUBLIC_KEYS,
+                archive,
+                &earlier.checksums,
+                Some(&earlier.signature),
+            ) {
+                Ok(sha256) => {
+                    return Ok(Self {
+                        archive,
+                        sha256,
+                        checksums: earlier.checksums,
+                        signature: earlier.signature,
+                        mirrors: Mirrors::Published { downloads, kept },
+                    });
+                }
+                Err(_) => kept.cache.forget(&version),
+            }
+        }
+        let checksums = downloads
+            .get(&format!("{RELEASE}/checksums.txt"))
+            .await
+            .and_then(|checksums| {
+                checksums.ok_or_else(|| ReleaseDownloadError::NotFound {
+                    asset: format!("{RELEASE}/checksums.txt"),
+                })
+            })
+            .map_err(download_failed)?;
+        let signature = downloads
+            .get(&format!("{RELEASE}/{RELEASE_SIGNATURE_ASSET}"))
+            .await
+            .map_err(download_failed)?;
+        let sha256 = signed_archive_sha256(
             &RELEASE_PUBLIC_KEYS,
             archive,
             &checksums,
             signature.as_deref(),
-            Mirrors::Published,
-        )
+        )?;
+        let signature = signature.unwrap_or_default();
+        kept.cache
+            .keep_signed_checksums(&version, &checksums, &signature)
+            .map_err(|source| ProvisionError::BootstrapIo {
+                stage: "keep the release checksums",
+                source,
+            })?;
+        Ok(Self {
+            archive,
+            sha256,
+            checksums,
+            signature,
+            mirrors: Mirrors::Published { downloads, kept },
+        })
     }
 
     /// A release directory's release, verified like a download.
@@ -90,29 +160,20 @@ impl Release {
                 source,
             }
         })?;
-        Self::from_checksums(
+        let archive = daemon_archive(architecture)?;
+        let signature = read_if_present(RELEASE_SIGNATURE_ASSET)?;
+        let sha256 = signed_archive_sha256(
             &[&ployz_testkit::release_key::release_public_key()],
-            daemon_archive(architecture)?,
+            archive,
             &checksums,
-            read_if_present(RELEASE_SIGNATURE_ASSET)?.as_deref(),
-            Mirrors::Local(release.to_owned()),
-        )
-    }
-
-    fn from_checksums(
-        public_keys: &[&str],
-        archive: &'static str,
-        checksums: &[u8],
-        signature: Option<&[u8]>,
-        mirrors: Mirrors,
-    ) -> Result<Self, ProvisionError> {
-        let signature = verify_signature(public_keys, checksums, signature)?;
+            signature.as_deref(),
+        )?;
         Ok(Self {
             archive,
-            sha256: checksum_for(checksums, archive)?,
-            checksums: checksums.to_vec(),
-            signature: signature.as_bytes().to_vec(),
-            mirrors,
+            sha256,
+            checksums,
+            signature: signature.unwrap_or_default(),
+            mirrors: Mirrors::Local(release.to_owned()),
         })
     }
 
@@ -137,7 +198,7 @@ impl Release {
     /// Where the archive can be downloaded, in the order to try them.
     pub(super) fn urls(&self) -> Vec<String> {
         match &self.mirrors {
-            Mirrors::Published => release_mirrors()
+            Mirrors::Published { .. } => release_mirrors()
                 .iter()
                 .map(|mirror| format!("{mirror}/{RELEASE}/{}", self.archive))
                 .collect(),
@@ -148,47 +209,67 @@ impl Release {
         }
     }
 
-    /// Download the archive here and extract its daemon, once its sha256 matches.
     pub(super) async fn download(&self) -> Result<Bootstrap, ProvisionError> {
-        let archive = match &self.mirrors {
-            Mirrors::Published => {
-                let client = download_client()?;
-                let mirrors = release_mirrors();
-                let mirrors = mirrors.each_ref().map(String::as_str);
-                from_release_mirrors(mirrors, &format!("{RELEASE}/{}", self.archive), |url| {
-                    download(&client, url)
-                })
-                .await
-                .map_err(|source| ProvisionError::BootstrapDownload {
-                    stage: "download bootstrap daemon archive",
-                    source,
-                })?
+        let path = match &self.mirrors {
+            Mirrors::Published { downloads, kept } => {
+                let path = kept
+                    .cache
+                    .archive(&this_version()?, &self.sha256, self.archive);
+                let fetched = downloads
+                    .archive(&format!("{RELEASE}/{}", self.archive), &path, &self.sha256)
+                    .await
+                    .map_err(download_failed)?;
+                if fetched == Fetched::Kept {
+                    crate::ui::note(format!(
+                        "Using Ployz {} downloaded earlier",
+                        env!("CARGO_PKG_VERSION")
+                    ));
+                }
+                path
             }
             #[cfg(test)]
-            Mirrors::Local(directory) => {
-                fs::read(directory.join(self.archive)).map_err(|source| {
-                    ProvisionError::BootstrapIo {
-                        stage: "read local bootstrap release",
-                        source,
-                    }
-                })?
-            }
+            Mirrors::Local(directory) => directory.join(self.archive),
         };
+        let archive = fs::read(&path).map_err(|source| ProvisionError::BootstrapIo {
+            stage: "read the bootstrap daemon archive",
+            source,
+        })?;
         Bootstrap::extract(self, &archive).await
     }
 }
 
-fn download_client() -> Result<reqwest::Client, ProvisionError> {
-    ployz_core::http_client_builder()
-        .https_only(true)
-        .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(30))
-        .user_agent("ployz-bootstrap")
-        .build()
-        .map_err(|source| ProvisionError::BootstrapDownload {
-            stage: "build bootstrap download client",
+fn download_failed(error: ReleaseDownloadError) -> ProvisionError {
+    match error {
+        ReleaseDownloadError::Io { source, .. } => ProvisionError::BootstrapIo {
+            stage: "keep the downloaded release",
             source,
-        })
+        },
+        ReleaseDownloadError::Mismatch { .. } | ReleaseDownloadError::NotFound { .. } => {
+            ProvisionError::BootstrapVerification(error.to_string())
+        }
+        ReleaseDownloadError::Unreachable(source) => ProvisionError::BootstrapDownload {
+            headline: source.headline(),
+            source,
+        },
+    }
+}
+
+pub(super) enum Installer {
+    Installed(PathBuf),
+    Downloaded(Bootstrap),
+}
+
+impl Installer {
+    pub(super) async fn for_this_host(installed: &Path) -> Result<Self, ProvisionError> {
+        let mut command = Command::new(installed);
+        command.arg("version");
+        if installed_is_current(command, VERSION_TIMEOUT).await? {
+            return Ok(Self::Installed(installed.to_owned()));
+        }
+        Ok(Self::Downloaded(
+            Release::verify_here().await?.download().await?,
+        ))
+    }
 }
 
 /// A verified copy of this CLI release's daemon, owned by a private directory that also holds
@@ -324,30 +405,13 @@ pub(super) async fn verify_command_version(
     }
 }
 
-async fn download(client: &reqwest::Client, url: String) -> Result<Vec<u8>, reqwest::Error> {
-    let response = client.get(url).send().await?.error_for_status()?;
-    Ok(response.bytes().await?.to_vec())
-}
-
-/// Download `url`, or `None` when the release does not publish it.
-async fn download_if_present(
-    client: &reqwest::Client,
-    url: String,
-) -> Result<Option<Vec<u8>>, reqwest::Error> {
-    let response = client.get(url).send().await?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    Ok(Some(response.error_for_status()?.bytes().await?.to_vec()))
-}
-
-fn verify_signature<'signature>(
+fn signed_archive_sha256(
     public_keys: &[&str],
+    archive: &str,
     checksums: &[u8],
-    signature: Option<&'signature [u8]>,
-) -> Result<&'signature str, ProvisionError> {
-    let version = MachineVersion::parse(env!("CARGO_PKG_VERSION"))
-        .map_err(|error| ProvisionError::BootstrapVerification(error.to_string()))?;
+    signature: Option<&[u8]>,
+) -> Result<String, ProvisionError> {
+    let version = this_version()?;
     let signature = signature.ok_or_else(|| ProvisionError::BootstrapUnsigned(version.clone()))?;
     let signature = std::str::from_utf8(signature).map_err(|error| {
         ProvisionError::BootstrapVerification(format!(
@@ -356,7 +420,7 @@ fn verify_signature<'signature>(
     })?;
     verify_release_checksums(public_keys, checksums, signature, &version)
         .map_err(ProvisionError::BootstrapSignature)?;
-    Ok(signature)
+    checksum_for(checksums, archive)
 }
 
 fn checksum_for(checksums: &[u8], archive_name: &str) -> Result<String, ProvisionError> {
@@ -435,62 +499,30 @@ pub(super) fn daemon_archive(architecture: &str) -> Result<&'static str, Provisi
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
-    async fn serve_status(status: &'static str) -> String {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = [0_u8; 1024];
-            let _ = stream.read(&mut request).await.unwrap();
-            let response =
-                format!("HTTP/1.1 {status}\r\ncontent-length: 4\r\nconnection: close\r\n\r\nbody");
-            stream.write_all(response.as_bytes()).await.unwrap();
-        });
-        format!("http://{addr}/checksums.txt.minisig")
+    fn daemon_reporting(directory: &Path, version: &str) -> PathBuf {
+        let daemon = directory.join("ployzd");
+        fs::write(&daemon, format!("#!/bin/sh\necho {version}\n")).unwrap();
+        fs::set_permissions(&daemon, fs::Permissions::from_mode(0o755)).unwrap();
+        daemon
     }
 
     #[tokio::test]
-    async fn missing_signature_reads_as_absent_and_other_failures_stay_errors() {
-        let client = ployz_core::http_client_builder()
-            .no_proxy()
-            .build()
-            .unwrap();
-
-        let url = serve_status("404 Not Found").await;
-        assert_eq!(download_if_present(&client, url).await.unwrap(), None);
-
-        let url = serve_status("200 OK").await;
-        let present = download_if_present(&client, url).await.unwrap();
-        assert_eq!(present.as_deref(), Some(b"body".as_slice()));
-
-        let url = serve_status("500 Internal Server Error").await;
-        let failed = download_if_present(&client, url).await.unwrap_err();
-        assert_eq!(
-            failed.status(),
-            Some(reqwest::StatusCode::INTERNAL_SERVER_ERROR)
-        );
+    async fn an_installed_daemon_of_this_release_downloads_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let installed = daemon_reporting(directory.path(), env!("CARGO_PKG_VERSION"));
+        let installer = Installer::for_this_host(&installed).await.unwrap();
+        assert!(matches!(installer, Installer::Installed(path) if path == installed));
     }
 
     #[tokio::test]
-    async fn the_bootstrap_falls_back_past_a_refused_mirror() {
-        let client = ployz_core::http_client_builder()
-            .no_proxy()
-            .build()
-            .unwrap();
-        let fallback = serve_status("200 OK").await;
-        let fallback = fallback.trim_end_matches("/checksums.txt.minisig");
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let refused = format!("http://{}", closed.local_addr().unwrap());
-        drop(closed);
-        let fetched = from_release_mirrors([&refused, fallback], "checksums.txt.minisig", |url| {
-            download(&client, url)
-        })
-        .await
-        .unwrap();
-        assert_eq!(fetched, b"body");
+    async fn an_installed_daemon_on_another_line_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let installed = daemon_reporting(directory.path(), "0.15.0");
+        let error = Installer::for_this_host(&installed).await;
+        assert!(matches!(error, Err(ProvisionError::IncompatibleDaemon(_))));
     }
 }

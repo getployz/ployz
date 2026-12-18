@@ -14,6 +14,7 @@ const SOCKET_NAME: &str = "ployz.sock";
 const FAULT_FILE_NAME: &str = "fault";
 const MACHINE_POOL_FILE_NAME: &str = "ployz-machine-pool";
 const DEVICE_POOL_MARKER_NAME: &str = "ployz-machine-pool.device";
+const RELEASE_CACHE_DIR_NAME: &str = "ployz-releases";
 const PREPARE_STATE_NAME: &str = "state.json";
 const PREPARE_LOCK_NAME: &str = "lock";
 const PREPARE_ZFS_DIR_NAME: &str = "zfs";
@@ -94,6 +95,13 @@ impl MachineLayout {
     #[must_use]
     pub fn device_pool_marker(&self) -> PathBuf {
         self.beside_data_dir(DEVICE_POOL_MARKER_NAME)
+    }
+
+    /// Where verified release downloads are kept, so a rerun or a resumed download reuses them.
+    /// Uninstall removes it.
+    #[must_use]
+    pub fn release_cache_dir(&self) -> PathBuf {
+        self.beside_data_dir(RELEASE_CACHE_DIR_NAME)
     }
 
     /// Where host preparation keeps its state. It survives a Machine reset.

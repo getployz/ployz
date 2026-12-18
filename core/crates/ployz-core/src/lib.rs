@@ -27,6 +27,8 @@ pub mod private_fs;
 pub mod probe_document;
 pub mod recovery_copy;
 mod release;
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+mod release_download;
 #[cfg(not(target_arch = "wasm32"))]
 mod release_mirror;
 #[cfg(not(target_arch = "wasm32"))]
@@ -59,6 +61,8 @@ pub use ployz_authority::authority;
 pub use ployz_model::*;
 pub use ports::*;
 pub use release::*;
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+pub use release_download::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use release_mirror::*;
 #[cfg(not(target_arch = "wasm32"))]

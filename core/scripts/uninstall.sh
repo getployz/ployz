@@ -163,7 +163,7 @@ EOF
     systemctl daemon-reload
     remove_fence
 
-    rm -rf "$PLOYZ_DATA_DIR"
+    rm -rf "$PLOYZ_DATA_DIR" "$PLOYZ_DATA_DIR-releases"
     # Preserve the locked inode until reboot; replacing it would bypass exclusion.
     find "$PLOYZ_RUN_DIR" -mindepth 1 -maxdepth 1 ! -name .install.lock -exec rm -rf -- {} +
     if id "$PLOYZ_USER" >/dev/null 2>&1; then userdel "$PLOYZ_USER"; fi

@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn production_layout_keeps_the_paths_installed_machines_use() {
     let layout = MachineLayout::production();
-    let table: [(&str, PathBuf, &str); 11] = [
+    let table: [(&str, PathBuf, &str); 12] = [
         ("run directory", layout.run_dir().into(), "/run/ployz"),
         ("data directory", layout.data_dir().into(), "/var/lib/ployz"),
         ("socket", layout.socket(), "/run/ployz/ployz.sock"),
@@ -20,6 +20,11 @@ fn production_layout_keeps_the_paths_installed_machines_use() {
             "device pool marker",
             layout.device_pool_marker(),
             "/var/lib/ployz-machine-pool.device",
+        ),
+        (
+            "release cache",
+            layout.release_cache_dir(),
+            "/var/lib/ployz-releases",
         ),
         (
             "prepare directory",
