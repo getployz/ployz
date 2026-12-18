@@ -83,7 +83,7 @@ describe("run waterfall", () => {
         "legacy runs here but isn't in this Environment. A full deploy without --no-prune removes it",
       ]],
       ["ingress", "Ingress", ["shop.example.com doesn't point at this Cluster"]],
-      ["server", "s001", ["Only 512 MiB of disk left on s001 after Volumes and the OS reserve"]],
+      ["server", "s001", ["Only 536.9 MB of disk left on s001 after Volumes and the OS reserve"]],
       ["node", "web", ["web started without waiting for db to be healthy"]],
     ]);
   });

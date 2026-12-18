@@ -546,10 +546,14 @@ pub(super) fn upload_and_ship(
             signed => (signed.map_err(|error| staged.unstage(store, error))?, None),
         },
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "authority: Cloud decides an agent's removals, so only a person's need --yes"
+    )]
+    let agent = ui::agent_issued();
     if listing.is_none()
         && services.is_empty()
-        && let Err(error) =
-            approve::removals_need_yes(matches, store, &environment, ui::unattended())
+        && let Err(error) = approve::removals_need_yes(matches, store, &environment, agent)
     {
         return Err(staged.unstage(store, error));
     }
@@ -653,7 +657,7 @@ fn approval(matches: &ArgMatches) -> linked::Approval {
     linked::Approval::of(
         crate::cli::approves_by_link(matches),
         crate::cli::stops_at_link(matches),
-        ui::mode() == ui::Mode::Interactive && !detaches(matches),
+        ui::unasked().is_none() && !detaches(matches),
     )
 }
 
@@ -1000,7 +1004,6 @@ impl<'a> WithApproved<'a> {
                 | ployz_core::DeployWarning::SnapshotMissed { .. }
                 | ployz_core::DeployWarning::Moved { .. }
                 | ployz_core::DeployWarning::WentBack { .. }
-                | ployz_core::DeployWarning::OldCopy { .. }
                 | ployz_core::DeployWarning::Unrecognized => None,
             })
             .collect();
@@ -3162,6 +3165,7 @@ mod tests {
             name: ployz_core::MachineName::parse(format!("s{seed}")).unwrap(),
             subnet: format!("10.210.{seed}.0/24").parse().unwrap(),
             public_key: ployz_core::WireGuardPublicKey([seed; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: Vec::new(),
             runtime: Default::default(),

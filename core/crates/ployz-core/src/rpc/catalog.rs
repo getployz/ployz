@@ -16,6 +16,38 @@ pub enum RouteShape {
     BidiStreaming,
 }
 
+/// How a Machine tells a resend of a route's request from a new request, which decides
+/// whether a caller may send it again after a lost reply.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Resend {
+    /// The route changes nothing.
+    Read,
+    /// The Machine dedupes by the caller-minted ID at this field path and answers a resend
+    /// as it answered the first.
+    Keyed(&'static str),
+    /// The request names a state, and a resend sets that same state again.
+    WantedState,
+    /// An expect, gen or incarnation the Machine checks guards the change, so a resend
+    /// after it landed is refused.
+    CompareAndSet,
+    /// Nothing tells a resend apart: it may do the work twice.
+    Once,
+}
+
+/// [`Resend`] as types, one per variant, so a caller's bound can name what a route declares.
+pub mod resend {
+    #[derive(Clone, Copy, Debug)]
+    pub struct Read;
+    #[derive(Clone, Copy, Debug)]
+    pub struct Keyed;
+    #[derive(Clone, Copy, Debug)]
+    pub struct WantedState;
+    #[derive(Clone, Copy, Debug)]
+    pub struct CompareAndSet;
+    #[derive(Clone, Copy, Debug)]
+    pub struct Once;
+}
+
 /// What the catalog names about one route.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RouteRow {
@@ -27,15 +59,16 @@ pub struct RouteRow {
     pub advertisement: CapabilityAdvertisement,
     pub scope: ManagementScope,
     pub shape: RouteShape,
+    pub resend: Resend,
 }
 
 macro_rules! define_capabilities {
     (
         package $package:literal
-        unary { $($unary_variant:ident: ($unary_method:ident, $unary_request:ty, $unary_response:ty, $unary_capability:ident, $unary_capability_name:literal, $unary_advertisement:ident, $unary_scope:ident $(, $($unary_more:tt)*)?),)+ }
-        progress_streaming { $($progress_variant:ident: ($progress_method:ident, $progress_request:ty, $progress_response:ty, $progress_capability:ident, $progress_capability_name:literal, $progress_advertisement:ident, $progress_scope:ident $(, $($progress_more:tt)*)?),)+ }
-        server_streaming { $($stream_variant:ident: ($stream_method:ident, $stream_request:ty, $stream_capability:ident, $stream_capability_name:literal, $stream_advertisement:ident, $stream_scope:ident $(, $($stream_more:tt)*)?),)+ }
-        bidi_streaming { $($bidi_variant:ident: ($bidi_method:ident, $bidi_capability:ident, $bidi_capability_name:literal, $bidi_advertisement:ident, $bidi_scope:ident $(, $($bidi_more:tt)*)?),)+ }
+        unary { $($unary_variant:ident: ($unary_method:ident, $unary_request:ty, $unary_response:ty, $unary_capability:ident, $unary_capability_name:literal, $unary_advertisement:ident, $unary_scope:ident, $unary_resend:ident $(($unary_key:literal))? $(, $($unary_more:tt)*)?),)+ }
+        progress_streaming { $($progress_variant:ident: ($progress_method:ident, $progress_request:ty, $progress_response:ty, $progress_capability:ident, $progress_capability_name:literal, $progress_advertisement:ident, $progress_scope:ident, $progress_resend:ident $(($progress_key:literal))? $(, $($progress_more:tt)*)?),)+ }
+        server_streaming { $($stream_variant:ident: ($stream_method:ident, $stream_request:ty, $stream_capability:ident, $stream_capability_name:literal, $stream_advertisement:ident, $stream_scope:ident, $stream_resend:ident $(($stream_key:literal))? $(, $($stream_more:tt)*)?),)+ }
+        bidi_streaming { $($bidi_variant:ident: ($bidi_method:ident, $bidi_capability:ident, $bidi_capability_name:literal, $bidi_advertisement:ident, $bidi_scope:ident, $bidi_resend:ident $(($bidi_key:literal))? $(, $($bidi_more:tt)*)?),)+ }
         capabilities { $($(#[$extra_meta:meta])* $extra_capability:ident: ($extra_capability_name:literal, $extra_advertisement:ident),)+ }
     ) => {
         /// Every route, unary then progress then server-streaming then bidi, in catalog order.
@@ -46,6 +79,7 @@ macro_rules! define_capabilities {
                 capability: $unary_capability,
                 advertisement: CapabilityAdvertisement::$unary_advertisement,
                 scope: ManagementScope::$unary_scope,
+                resend: Resend::$unary_resend $(($unary_key))?,
                 shape: RouteShape::Unary,
             },)+
             $(RouteRow {
@@ -54,6 +88,7 @@ macro_rules! define_capabilities {
                 capability: $progress_capability,
                 advertisement: CapabilityAdvertisement::$progress_advertisement,
                 scope: ManagementScope::$progress_scope,
+                resend: Resend::$progress_resend $(($progress_key))?,
                 shape: RouteShape::Progress,
             },)+
             $(RouteRow {
@@ -62,6 +97,7 @@ macro_rules! define_capabilities {
                 capability: $stream_capability,
                 advertisement: CapabilityAdvertisement::$stream_advertisement,
                 scope: ManagementScope::$stream_scope,
+                resend: Resend::$stream_resend $(($stream_key))?,
                 shape: RouteShape::ServerStreaming,
             },)+
             $(RouteRow {
@@ -70,6 +106,7 @@ macro_rules! define_capabilities {
                 capability: $bidi_capability,
                 advertisement: CapabilityAdvertisement::$bidi_advertisement,
                 scope: ManagementScope::$bidi_scope,
+                resend: Resend::$bidi_resend $(($bidi_key))?,
                 shape: RouteShape::BidiStreaming,
             },)+
         ];
@@ -83,18 +120,10 @@ macro_rules! define_capabilities {
 
 crate::rpc_catalog!(define_capabilities);
 
-fn route_at(path: &str) -> Option<&'static RouteRow> {
-    ROUTES.iter().find(|route| route.path == path)
-}
-
-/// Whether this exact RPC path accepts one buffered request for fan-out.
-/// Client-streaming methods (Exec and Build) require one selected Machine, and so does
-/// the question about one Machine's peer pull, which waits on that Machine alone.
+/// The catalog entry for an exact gRPC method path.
 #[must_use]
-pub fn supports_fanout(path: &str) -> bool {
-    use super::{Rpc, op};
-    path != op::AwaitPeerPullSent::PATH
-        && route_at(path).is_some_and(|route| route.shape != RouteShape::BidiStreaming)
+pub fn route_at(path: &str) -> Option<&'static RouteRow> {
+    ROUTES.iter().find(|route| route.path == path)
 }
 
 /// Whether the route at `path` streams progress before its one answer.

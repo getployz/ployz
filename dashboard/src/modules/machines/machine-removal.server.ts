@@ -11,7 +11,7 @@ import {
 import { type PloyzSdkError, rpcErrorCode, rpcErrorMessage, sdkFailureMessage } from "#/modules/runtime/ployz.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
-import type { EnqueueMachineRemoveInput, GetMachineRemoveAttemptInput, LoadMachineDataLossInput, MachineRemoveAttemptContext, RemoveMachineOutcome } from "#/modules/machines/machine-removal";
+import type { GetMachineRemoveAttemptInput, LoadMachineDataLossInput, MachineRemoveAttemptContext, RemoveMachineOutcome } from "#/modules/machines/machine-removal";
 import { removalLack } from "#/modules/machines/machine-removal";
 import {
   claimMachineRemoveAttempt,
@@ -29,10 +29,8 @@ import { NotFound, Validation } from "#/server/public-error";
 import { forgetEmptiedPairing } from "#/modules/machines/pairing-removal.server";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { loadOrganizationConnections } from "#/modules/runtime/connections.server";
-import { nameLostVolumes, planRemove } from "#/modules/machines/server-operations.server";
+import { nameLostVolumes } from "#/modules/machines/server-operations.server";
 import { storeSystem } from "#/modules/config-store/config-store.server";
-import { observeOrganization } from "#/modules/volume-run/volume-run.orphans.server";
-import { releaseLanesOff } from "#/modules/volume-run/volume-run.cluster.server";
 import { viewServers } from "#/modules/runtime/daemon-compat";
 
 export class MachineRemovalProviderFailure extends Data.TaggedError(
@@ -140,30 +138,6 @@ export const removeMachineActivity = Effect.fn("MachineRemoval.remove")(
     return { ...outcome, generation: access.generation };
   },
 );
-
-/**
- * The leaving Server's name and the Volumes it writes, read once. A Server whose copies don't answer writes nothing,
- * whatever its membership reads, so removing a dying Server never waits on it.
- */
-export const observeLeavingServerActivity = Effect.fn("MachineRemoval.observeLeaving")(function* (input: {
-  organizationId: string; machineId: MachineId;
-}, observe: typeof observeOrganization = observeOrganization) {
-  const id = input.machineId;
-  const runtime = yield* OrganizationRuntime;
-  const session = yield* runtime.open(input.organizationId);
-  if (session.status !== "connected") {
-    return yield* new MachineRemovalProviderFailure({ operation: "open organization runtime", cause: session });
-  }
-  const { machines } = yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS);
-  const leaving = machines.find(({ machine }) => machine.id === id);
-  const observed = yield* observe(input.organizationId);
-  const writes = observed.copies.flatMap((copy) => copy.machine_id === id && copy.role === "writer" ? [copy.name] : []);
-  return { machine: { id, name: leaving?.machine.name ?? null }, writes };
-}, Effect.scoped);
-
-export const releaseLeavingLanesActivity = (input: {
-  organizationId: string; machineId: MachineId; name: string | null; writes: readonly string[];
-}) => releaseLanesOff(input.organizationId, { id: input.machineId, name: input.name }, input.writes);
 
 /**
  * What a removed Server leaves of Cloud's hold. `dropRemovedServer` drops the Server's row of the witnessed pairing, its
@@ -295,25 +269,6 @@ const decodeRemoval = Schema.decodeUnknownEffect(Schema.fromJsonString(Removal))
 
 export const signedRemoval = (text: string | undefined) => text === undefined ? Effect.succeed(null)
   : decodeRemoval(text).pipe(Effect.mapError(() => new Validation({ message: "That approval didn't read. Try again." })));
-
-export const enqueueMachineRemove = Effect.fn("MachineRemoval.enqueue")(
-  function* (actor: Actor, input: EnqueueMachineRemoveInput) {
-    const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:remove");
-    // The same frame check an agent's removal runs: a Server Cloud doesn't see is never sent a removal.
-    const plan = yield* planRemove(organization.id, input.machineId, input.confirmDataLoss);
-    if (plan === null) {
-      return yield* new NotFound({ message: "The Server was not found." });
-    }
-    return yield* startMachineRemove({
-      approval: yield* signedRemoval(input.approval),
-      organizationId: organization.id,
-      requestedByUserId: actor.userId,
-      machineId: input.machineId,
-      serverName: plan.name,
-      confirmDataLoss: [...input.confirmDataLoss],
-    });
-  },
-);
 
 /**
  * Start the one durable removal of a Server, the dashboard's and `ployz server rm`'s alike; both follow its attempt.

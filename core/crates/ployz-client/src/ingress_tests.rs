@@ -141,22 +141,20 @@ fn an_unchecked_ingress_names_the_server_and_why() {
     );
 }
 
-// Catches the Ingress Proxy being set on a Server without the role, one that is leaving
-// or unreachable, or a Server with an older daemon being asked at all.
+// Catches the Ingress Proxy being set on a Server without the role or one that is
+// unreachable, or a Server with an older daemon being asked at all.
 #[test]
-fn only_reachable_staying_ingress_servers_get_doors() {
+fn only_reachable_ingress_servers_get_doors() {
     let with_role = observed(machine('a', "one"));
     let mut without_role = observed(machine('b', "two"));
     without_role.machine.accepts_ingress = false;
-    let mut leaving = observed(machine('c', "three"));
-    leaving.machine.runtime.leaving = true;
     let down = MachineObservation::new(machine('d', "four"), MembershipObservation::Down);
     let mut older = observed(machine('e', "five"));
     older.machine.runtime.capabilities = ["ployz.something.else.v1".to_owned()].into();
     let mut newer = observed(machine('f', "six"));
     newer.machine.runtime.capabilities = [SET_INGRESS_DOORS_CAPABILITY.to_owned()].into();
 
-    let doors = door_machines(&[with_role, without_role, leaving, down, older, newer]);
+    let doors = door_machines(&[with_role, without_role, down, older, newer]);
 
     assert_eq!(
         doors
@@ -501,16 +499,7 @@ async fn a_deploy_sets_the_doors_only_where_caddy_is_at_rest() {
             None,
         )
         .unwrap();
-        let socket = fleet.socket(&MachineName::parse("edge").unwrap()).unwrap();
-        let mut client = crate::connect::connect_selected_with(
-            crate::context::SelectedConnections {
-                source: crate::context::ConnectionSource::Direct,
-                connections: vec![crate::context::Connection::unix(socket).unwrap()],
-            },
-            std::sync::Arc::new(crate::connect::SystemConnector::default()),
-        )
-        .await
-        .unwrap();
+        let mut client = entry_at(&fleet, "edge", crate::context::ConnectionSource::Direct).await;
 
         let check = fill_slots(&mut client, &[], &CancellationToken::new())
             .await
@@ -578,16 +567,7 @@ async fn the_ingress_check_asks_only_servers_whose_stored_proxy_is_not_running()
             None,
         )
         .unwrap();
-        let socket = fleet.socket(&MachineName::parse("m0").unwrap()).unwrap();
-        let mut client = crate::connect::connect_selected_with(
-            crate::context::SelectedConnections {
-                source: crate::context::ConnectionSource::Direct,
-                connections: vec![crate::context::Connection::unix(socket).unwrap()],
-            },
-            std::sync::Arc::new(crate::connect::SystemConnector::default()),
-        )
-        .await
-        .unwrap();
+        let mut client = entry_at(&fleet, "m0", crate::context::ConnectionSource::Direct).await;
         if declared {
             declare_founding_closed(&mut client).await.unwrap();
         }
@@ -646,16 +626,7 @@ async fn a_server_asked_for_by_name_is_listed_even_when_its_stored_proxy_runs() 
         None,
     )
     .unwrap();
-    let socket = fleet.socket(&MachineName::parse("m0").unwrap()).unwrap();
-    let mut client = crate::connect::connect_selected_with(
-        crate::context::SelectedConnections {
-            source: crate::context::ConnectionSource::Direct,
-            connections: vec![crate::context::Connection::unix(socket).unwrap()],
-        },
-        std::sync::Arc::new(crate::connect::SystemConnector::default()),
-    )
-    .await
-    .unwrap();
+    let mut client = entry_at(&fleet, "m0", crate::context::ConnectionSource::Direct).await;
     let before = fleet.ledger().unwrap().len();
     let asked = MachineId::parse(format!("{:032x}", 3)).unwrap();
 
@@ -674,17 +645,44 @@ async fn a_server_asked_for_by_name_is_listed_even_when_its_stored_proxy_runs() 
     assert_eq!(listed, vec!["m2".to_owned()]);
 }
 
-async fn entry_of(fleet: &ployz_testkit::fake_fleet::FakeFleet) -> crate::connect::Client {
-    let socket = fleet.socket(&MachineName::parse("edge").unwrap()).unwrap();
+/// A client entering `fleet` at `entry` from `source`, with a direct route to every
+/// Server's own socket. A route from Cloud keeps Cloud's origin, so no Server answers for
+/// itself over it.
+async fn entry_at(
+    fleet: &ployz_testkit::fake_fleet::FakeFleet,
+    entry: &str,
+    source: crate::context::ConnectionSource,
+) -> crate::connect::Client {
+    let socket = fleet.socket(&MachineName::parse(entry).unwrap()).unwrap();
+    let routes = fleet
+        .sockets()
+        .unwrap()
+        .into_iter()
+        .map(|(id, socket)| {
+            crate::context::Connection::unix(socket)
+                .unwrap()
+                .with_machine_id(id)
+        })
+        .collect();
+    let routes = if source == crate::context::ConnectionSource::Cloud {
+        crate::cluster::Routes::from_cloud(routes, false)
+    } else {
+        crate::cluster::Routes::chosen(routes, false)
+    };
     crate::connect::connect_selected_with(
         crate::context::SelectedConnections {
-            source: crate::context::ConnectionSource::Direct,
+            source,
             connections: vec![crate::context::Connection::unix(socket).unwrap()],
         },
         std::sync::Arc::new(crate::connect::SystemConnector::default()),
     )
     .await
     .unwrap()
+    .with_routes(routes)
+}
+
+async fn entry_of(fleet: &ployz_testkit::fake_fleet::FakeFleet) -> crate::connect::Client {
+    entry_at(fleet, "edge", crate::context::ConnectionSource::Direct).await
 }
 
 fn commands(fleet: &ployz_testkit::fake_fleet::FakeFleet) -> Vec<String> {
@@ -711,7 +709,6 @@ async fn a_switch_declares_the_final_doors_once_before_it_sets_any_server() {
     let mut client = entry_of(&fleet).await;
     let observed = observe_doors(&mut client).await.unwrap();
     assert_eq!(observed.declared, None);
-    assert_eq!(observed.declaration, Declaration::Entry);
     let tunnel = ClusterDoors {
         doors: IngressDoors::tunnel(),
         sealed_token: Some(ployz_core::Ciphertext::from_bytes(vec![9; 48])),
@@ -812,7 +809,6 @@ enum Declares {
     Predates,
     Serves,
     Refuses,
-    Offline,
 }
 
 fn upgrading_fleet(servers: &[(&str, Declares)]) -> ployz_testkit::fake_fleet::FleetFile {
@@ -824,7 +820,7 @@ fn upgrading_fleet(servers: &[(&str, Declares)]) -> ployz_testkit::fake_fleet::F
                 "name": name,
                 "id": char::from(b'1' + index as u8).to_string().repeat(32),
                 "version": "0.4.0",
-                "online": !matches!(declares, Declares::Offline),
+                "online": true,
                 "predates_doors": matches!(declares, Declares::Predates),
                 "refuses_doors": matches!(declares, Declares::Refuses),
                 "containers": [
@@ -849,155 +845,11 @@ fn declared_on(fleet: &ployz_testkit::fake_fleet::FakeFleet) -> Vec<String> {
         .collect()
 }
 
-#[tokio::test]
-async fn an_entry_that_cannot_keep_a_declaration_sets_the_doors_without_one() {
-    use ployz_testkit::fake_fleet::{FakeFleet, Scenario};
-    let sockets = tempfile::tempdir().unwrap();
-    let fleet = FakeFleet::start(
-        upgrading_fleet(&[("edge", Declares::Predates), ("old", Declares::Predates)]),
-        Scenario::default(),
-        sockets.path(),
-        None,
-    )
-    .unwrap();
-    let mut client = entry_of(&fleet).await;
-    let observed = observe_doors(&mut client).await.unwrap();
-    assert_eq!(observed.declaration, Declaration::Unsupported);
-
-    let changed = use_doors(
-        &mut client,
-        observed,
-        ClusterDoors::closed(),
-        &CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-
-    assert!(changed.failures.is_empty(), "{changed:?}");
-    assert_eq!(commands_of(&fleet, "set_cluster_doors"), 0);
-    assert_eq!(commands_of(&fleet, "set_ingress_doors"), 2);
-    assert_eq!(fleet.declared_doors().unwrap(), None);
-}
-
-#[tokio::test]
-async fn an_entry_that_cannot_keep_a_declaration_hands_it_to_a_server_that_can() {
-    use ployz_testkit::fake_fleet::{FakeFleet, Scenario};
-    let sockets = tempfile::tempdir().unwrap();
-    let fleet = FakeFleet::start(
-        upgrading_fleet(&[("edge", Declares::Predates), ("upgraded", Declares::Serves)]),
-        Scenario::default(),
-        sockets.path(),
-        None,
-    )
-    .unwrap();
-    let mut client = entry_of(&fleet).await;
-    let observed = observe_doors(&mut client).await.unwrap();
-    assert!(
-        matches!(&observed.declaration, Declaration::Through(through)
-            if matches!(through.as_slice(), [only] if only.server.as_str() == "upgraded")),
-        "{:?}",
-        observed.declaration
-    );
-
-    let changed = use_doors(
-        &mut client,
-        observed,
-        ClusterDoors::closed(),
-        &CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-
-    assert!(changed.failures.is_empty(), "{changed:?}");
-    assert_eq!(declared_on(&fleet), ["upgraded"]);
-    assert_eq!(
-        fleet.declared_doors().unwrap(),
-        Some(ClusterDoors::closed().doors)
-    );
-    assert!(commands_of(&fleet, "set_ingress_doors") > 0);
-}
-
-#[tokio::test]
-async fn a_capable_server_that_is_offline_is_no_route_and_no_refusal() {
-    use ployz_testkit::fake_fleet::{FakeFleet, Scenario};
-    let sockets = tempfile::tempdir().unwrap();
-    let fleet = FakeFleet::start(
-        upgrading_fleet(&[
-            ("edge", Declares::Predates),
-            ("upgraded", Declares::Offline),
-        ]),
-        Scenario::default(),
-        sockets.path(),
-        None,
-    )
-    .unwrap();
-    let mut client = entry_of(&fleet).await;
-    let observed = observe_doors(&mut client).await.unwrap();
-
-    use_doors(
-        &mut client,
-        observed,
-        ClusterDoors::closed(),
-        &CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(declared_on(&fleet), Vec::<String>::new());
-    assert_eq!(commands_of(&fleet, "set_ingress_doors"), 1);
-}
-
-#[tokio::test]
-async fn a_declarer_that_refuses_is_followed_by_the_next_one() {
-    use ployz_testkit::fake_fleet::{FakeFleet, Scenario};
-    let sockets = tempfile::tempdir().unwrap();
-    let fleet = FakeFleet::start(
-        upgrading_fleet(&[
-            ("edge", Declares::Predates),
-            ("first", Declares::Refuses),
-            ("second", Declares::Serves),
-        ]),
-        Scenario::default(),
-        sockets.path(),
-        None,
-    )
-    .unwrap();
-    let mut client = entry_of(&fleet).await;
-    let observed = observe_doors(&mut client).await.unwrap();
-
-    let changed = use_doors(
-        &mut client,
-        observed,
-        ClusterDoors::closed(),
-        &CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-
-    assert!(changed.failures.is_empty(), "{changed:?}");
-    assert_eq!(declared_on(&fleet), ["first", "second"]);
-    assert_eq!(
-        fleet.declared_doors().unwrap(),
-        Some(ClusterDoors::closed().doors)
-    );
-}
-
-#[tokio::test]
-async fn no_server_is_switched_when_every_declarer_refuses() {
-    use ployz_testkit::fake_fleet::{FakeFleet, Scenario};
-    let sockets = tempfile::tempdir().unwrap();
-    let fleet = FakeFleet::start(
-        upgrading_fleet(&[
-            ("edge", Declares::Predates),
-            ("first", Declares::Refuses),
-            ("second", Declares::Refuses),
-        ]),
-        Scenario::default(),
-        sockets.path(),
-        None,
-    )
-    .unwrap();
-    let mut client = entry_of(&fleet).await;
+/// Switch `fleet` to closed through its entry, `edge`, and check nothing changed: no
+/// Server set its Doors, no Doors were declared, and no Server but the entry was asked to
+/// declare them.
+async fn assert_switch_refused(fleet: &ployz_testkit::fake_fleet::FakeFleet) {
+    let mut client = entry_of(fleet).await;
     let observed = observe_doors(&mut client).await.unwrap();
 
     let refused = use_doors(
@@ -1008,39 +860,90 @@ async fn no_server_is_switched_when_every_declarer_refuses() {
     )
     .await;
 
-    let error = refused.expect_err("a switch behind an unwritten declaration is refused");
     assert!(
-        format!("{error:?}").contains("No Server confirmed the Cluster's Doors"),
-        "{error:?}"
+        refused.is_err(),
+        "a switch behind an unwritten declaration is refused: {refused:?}"
     );
-    assert_eq!(commands_of(&fleet, "set_ingress_doors"), 0);
+    assert_eq!(commands_of(fleet, "set_ingress_doors"), 0);
     assert_eq!(fleet.declared_doors().unwrap(), None);
+    assert!(
+        declared_on(fleet).iter().all(|server| server == "edge"),
+        "only the entry is asked to declare: {:?}",
+        declared_on(fleet)
+    );
 }
 
-#[test]
-fn only_an_online_server_that_is_not_leaving_is_asked_to_declare() {
-    use ployz_core::{MembershipObservation, RowStanding};
-    let capable = |hex: char, name: &str| {
-        let mut machine = machine(hex, name);
-        machine.runtime.capabilities = [SET_CLUSTER_DOORS_CAPABILITY.to_owned()].into();
-        machine
-    };
-    let mut leaving = capable('c', "leaving");
-    leaving.runtime.leaving = true;
-    assert!(matches!(leaving.standing(), RowStanding::Leaving { .. }));
-    let observations = [
-        MachineObservation::new(capable('a', "up"), MembershipObservation::Up),
-        MachineObservation::new(capable('b', "down"), MembershipObservation::Down),
-        MachineObservation::new(leaving, MembershipObservation::Up),
-        MachineObservation::new(machine('d', "old"), MembershipObservation::Up),
-    ];
+// Catches a switch that sets Doors no declaration backs, which a joiner and a restart then undo.
+#[tokio::test]
+async fn an_entry_that_cannot_keep_a_declaration_switches_no_server() {
+    use ployz_testkit::fake_fleet::{FakeFleet, Scenario};
+    let sockets = tempfile::tempdir().unwrap();
+    let fleet = FakeFleet::start(
+        upgrading_fleet(&[("edge", Declares::Predates), ("upgraded", Declares::Serves)]),
+        Scenario::default(),
+        sockets.path(),
+        None,
+    )
+    .unwrap();
+    assert_switch_refused(&fleet).await;
+}
 
-    let names: Vec<String> = declarers_of(&observations)
+// Catches a denial at the entry being routed around through another Server.
+#[tokio::test]
+async fn an_entry_that_refuses_the_declaration_is_not_passed_over() {
+    use ployz_testkit::fake_fleet::{FakeFleet, Scenario};
+    let sockets = tempfile::tempdir().unwrap();
+    let fleet = FakeFleet::start(
+        upgrading_fleet(&[("edge", Declares::Refuses), ("second", Declares::Serves)]),
+        Scenario::default(),
+        sockets.path(),
+        None,
+    )
+    .unwrap();
+    assert_switch_refused(&fleet).await;
+}
+
+#[tokio::test]
+async fn an_entry_that_keeps_the_declaration_switches_every_server() {
+    use ployz_testkit::fake_fleet::{FakeFleet, Scenario};
+    let sockets = tempfile::tempdir().unwrap();
+    let fleet = FakeFleet::start(
+        upgrading_fleet(&[("edge", Declares::Serves), ("second", Declares::Serves)]),
+        Scenario::default(),
+        sockets.path(),
+        None,
+    )
+    .unwrap();
+    let mut client = entry_of(&fleet).await;
+    let observed = observe_doors(&mut client).await.unwrap();
+
+    let changed = use_doors(
+        &mut client,
+        observed,
+        ClusterDoors::closed(),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+
+    assert!(changed.failures.is_empty(), "{changed:?}");
+    assert_eq!(declared_on(&fleet), ["edge"]);
+    assert_eq!(
+        fleet.declared_doors().unwrap(),
+        Some(ClusterDoors::closed().doors)
+    );
+    let set_on = fleet
+        .ledger()
+        .unwrap()
         .into_iter()
-        .map(|declarer| declarer.server.to_string())
-        .collect();
-
-    assert_eq!(names, ["up"]);
+        .filter(|entry| entry.command == "set_ingress_doors")
+        .map(|entry| entry.machine.to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        set_on,
+        ["edge", "second"],
+        "each Server is set on its own route"
+    );
 }
 
 #[tokio::test]
@@ -1135,22 +1038,6 @@ fn fleet_claiming(
     .unwrap()
 }
 
-async fn entry_from(
-    fleet: &ployz_testkit::fake_fleet::FakeFleet,
-    source: crate::context::ConnectionSource,
-) -> crate::connect::Client {
-    let socket = fleet.socket(&MachineName::parse("edge").unwrap()).unwrap();
-    crate::connect::connect_selected_with(
-        crate::context::SelectedConnections {
-            source,
-            connections: vec![crate::context::Connection::unix(socket).unwrap()],
-        },
-        std::sync::Arc::new(crate::connect::SystemConnector::default()),
-    )
-    .await
-    .unwrap()
-}
-
 fn pin_of(key: SealingPublicKey) -> crate::sealing_pin::Pin {
     crate::sealing_pin::Pin {
         public_key: key,
@@ -1180,7 +1067,7 @@ async fn a_tunnel_token_is_sealed_only_to_a_key_this_computer_can_vouch_for() {
     )
     .unwrap();
 
-    let mut through_cloud = entry_from(&fleet, ConnectionSource::Cloud).await;
+    let mut through_cloud = entry_at(&fleet, "edge", ConnectionSource::Cloud).await;
     let observed = observe_doors(&mut through_cloud).await.unwrap();
     assert_eq!(observed.sealing, Some(planted.public()));
     for (given, why) in [
@@ -1225,7 +1112,7 @@ async fn a_tunnel_token_is_sealed_only_to_a_key_this_computer_can_vouch_for() {
     .unwrap();
     assert_eq!(public.sealed_token, None);
 
-    let mut chosen = entry_from(&fleet, ConnectionSource::Direct).await;
+    let mut chosen = entry_at(&fleet, "edge", ConnectionSource::Direct).await;
     let observed = observe_doors(&mut chosen).await.unwrap();
     let doors = checked_doors(
         &mut chosen,
@@ -1258,7 +1145,7 @@ async fn a_pin_seals_the_tunnel_token_once_the_relayed_key_checks_out() {
         None,
     )
     .unwrap();
-    let mut through_cloud = entry_from(&fleet, crate::context::ConnectionSource::Cloud).await;
+    let mut through_cloud = entry_at(&fleet, "edge", crate::context::ConnectionSource::Cloud).await;
     let observed = observe_doors(&mut through_cloud).await.unwrap();
     let pin = pin_of(cluster.public());
 

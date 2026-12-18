@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Schema } from "effect";
 import { useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
 import { Trash2Icon } from "lucide-react";
-import type { DiffView, EnvironmentRef, EnvironmentView, MachineId, ServiceListing, VolumeListing } from "@ployz/sdk";
+import type { DiffView, EnvironmentRef, EnvironmentView, ServiceListing, VolumeListing } from "@ployz/sdk";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { Empty, EmptyDescription } from "#/components/ui/empty";
@@ -21,18 +21,16 @@ import { Switch } from "#/components/ui/switch";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import { CommitRefusal, CommitSwitchRow } from "#/components/settings/commit-switch-row";
 import { settingRowsByService } from "#/modules/config-store/store-services";
-import { SHARED_VOLUME_WHY } from "#/modules/volume-placement/volume-placement";
+import { SHARED_VOLUME_WHY } from "#/modules/volumes/volumes";
 import { SettingsEmpty } from "#/components/settings/settings-list";
 import { SettingsDanger, SettingsRow, SettingsSection } from "#/components/settings/settings-section";
-import { useVolumeStorageHolders } from "./StoreVolumeCopies";
 import { Badge } from "#/components/ui/badge";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { cn } from "#/lib/utils";
-import type { FailoverChoice, ListedSnapshot, Places, RestoreStaged } from "@ployz/sdk";
+import type { ListedSnapshot, Places, RestoreStaged } from "@ployz/sdk";
 import { restoreVolumeCommand, stageMoveCommand } from "#/modules/volumes/move";
-import { notInUseOn, recoveryService, size, unprotected, usedText } from "#/modules/volumes/places";
-import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
-import { admitDeploy } from "#/modules/config-store/admit-deploy";
+import { notInUseOn, recoveryService, unprotected, usedText } from "#/modules/volumes/places";
+import { bytesText } from "#/lib/size";
 import { snapshotsQuery, useRestoreRun, useVolumeActions, useVolumePlaces } from "#/modules/volumes/volumes.queries";
 import { useMemberGate } from "#/modules/organization/members.queries";
 import { refusalFor } from "#/modules/organization/permissions";
@@ -46,7 +44,6 @@ import { VolumeBackups } from "./VolumeBackups";
 import { volumeBackupsQuery } from "#/modules/backups/backups.queries";
 import { VolumeRecovery } from "./VolumeRecovery";
 import { StoreVolumeSize } from "./StoreVolumeSize";
-import { useStagedPlacements } from "#/modules/volume-placement/volume-placement.hooks";
 import { VOLUME_PAGES, volumePageSchema } from "./volume-pages";
 import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
 import { CanvasInspectorNotFound, CanvasInspectorPending } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorRouteStates";
@@ -65,16 +62,11 @@ const RESOURCE_ROUTE_FROM = "/_protected/cloud/$organizationSlug/_project/$proje
 type VolumeResourceRouteParams = { organizationSlug: string; projectSlug: string; environmentSlug: string; resourceId: string };
 
 /**
- * A Volume in the Config Store, in two tabs. Copies: the live one and every place it survives a dead Server, with a
- * mirror opening in detail at its own address. Settings: its space, who mounts it, and its removal. Every edit is staged
- * like any other change, except deleting an old copy, which runs at once after a confirm.
+ * A Volume in the Config Store, in two tabs. Copies: the live one and every place it survives a dead Server. Settings:
+ * its space, who mounts it, and its removal. Every edit is staged like any other change.
  */
-export function StoreVolumeDrawer({ params, volumeId = params.resourceId, copy = null }: {
-  params: VolumeResourceRouteParams;
-  volumeId?: string;
-  /** The mirror open in detail, from its own resource address. */
-  copy?: MachineId | null;
-}) {
+export function StoreVolumeDrawer({ params }: { params: VolumeResourceRouteParams }) {
+  const volumeId = params.resourceId;
   const { store } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const { organizationSlug } = params;
   const canvas = requireView(useStoreView(organizationSlug, canvasQuery(store)));
@@ -85,13 +77,13 @@ export function StoreVolumeDrawer({ params, volumeId = params.resourceId, copy =
   const volume = volumes.find((candidate) => candidate.id === volumeId);
   const arriving = useStorePendingNodes(organizationSlug, store).arriving.some((ghost) => ghost.id === volumeId);
   // A stale link, or removed while open (a new Volume's removal, or from the CLI). Any resource id that isn't a Config
-  // lands here, a deleted Config's too, so only a mirror's own address is known to be a Volume.
-  if (!volume) return arriving ? <CanvasInspectorPending /> : <CanvasInspectorNotFound noun={copy === null ? "Resource" : "Volume"} />;
+  // lands here, a deleted Config's too.
+  if (!volume) return arriving ? <CanvasInspectorPending /> : <CanvasInspectorNotFound noun="Resource" />;
   return <VolumeDrawer params={params} environment={store} volume={volume} volumes={volumes} services={services}
-    settings={settings} diff={canvas.diff} copy={copy} />;
+    settings={settings} diff={canvas.diff} />;
 }
 
-function VolumeDrawer({ params, environment, volume, volumes, services, settings, diff, copy }: {
+function VolumeDrawer({ params, environment, volume, volumes, services, settings, diff }: {
   params: VolumeResourceRouteParams;
   environment: EnvironmentRef;
   volume: VolumeListing;
@@ -99,13 +91,12 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   services: readonly ServiceListing[];
   settings: EnvironmentView;
   diff: DiffView;
-  copy: MachineId | null;
 }) {
   const { organizationSlug } = params;
   const { tab } = useSearch({ from: RESOURCE_ROUTE_FROM });
   const navigate = useNavigate({ from: ENVIRONMENT_RESOURCE_ROUTE_TO });
   const writer = useStoreWriter(organizationSlug);
-  const page = copy !== null || !Schema.is(volumePageSchema)(tab) ? "mirrors" : tab;
+  const page = Schema.is(volumePageSchema)(tab) ? tab : "mirrors";
   // Staged counts count: a shared volume warns before the Deploy that would share it.
   const explicitByService = settingRowsByService(settings);
   const replicasOf = (service: string) => { const row = explicitByService.get(service)?.get("replicas"); return row?.value ?? row?.default ?? 1; };
@@ -137,12 +128,6 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   const home = where?.machine ?? null;
   const actions = useVolumeActions(organizationSlug, environment, volume.id);
   const restoreRun = useRestoreRun(organizationSlug, environment);
-  const tap = useDeployTap(organizationSlug);
-  async function deployAfter(service: string) {
-    const id = crypto.randomUUID();
-    const started = await tap.admit(admitDeploy(environment, id, { services: [service] })).then(() => true, () => false);
-    if (started) void navigate(deploymentDestination(params, id));
-  }
   const queryClient = useQueryClient();
   const owner = useSessionOwner(organizationSlug);
   const operateGate = useMemberGate(organizationSlug, "servers:operate", refusalFor("servers:operate"));
@@ -163,7 +148,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
 
   async function restore(snapshot: ListedSnapshot, keepAsNew: boolean) {
     if (home === null) throw new Error("Waiting for your servers.");
-    const staged = await writer.commit(restoreVolumeCommand({ environment, volume, at: snapshot.created_unix_seconds, keepAsNew }));
+    const staged = await writer.commit(restoreVolumeCommand({ environment, volume, at: snapshot.created_unix_seconds, keepAsNew, machine: home }));
     if (staged.written !== "restored") throw new Error("The restore wasn't staged. Try again.");
     const terms = {
       namespace: staged.namespace, machine: home, source: staged.source, into: staged.into, birth: staged.birth,
@@ -178,13 +163,6 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   }
 
   const undoRestore = (staged: RestoreStaged) => writer.commit(undoRestoreCommand(environment, staged, volume.name)).then(() => undefined, () => undefined);
-
-  async function stageFailover(choice: FailoverChoice): Promise<RestoreStaged> {
-    const staged = await writer.commit(restoreVolumeCommand({ environment, volume, at: Math.floor(choice.taken_at / 1000), keepAsNew: false }));
-    if (staged.written !== "restored") throw new Error("The restore wasn't staged. Try again.");
-    const { written: _, ...restore } = staged;
-    return restore;
-  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -204,8 +182,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
         <Tabs value={page}
           onValueChange={(value) => {
             if (!Schema.is(volumePageSchema)(value)) return;
-            if (copy !== null) void navigate({ params: { ...params, resourceId: volume.id }, search: (prev) => ({ ...prev, tab: value }), resetScroll: false });
-            else void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true, resetScroll: false });
+            void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true, resetScroll: false });
           }}
           className="flex min-h-0 flex-1 flex-col overflow-visible sm:overflow-clip">
           <TabsList variant="line" className="-mx-4 max-w-none shrink-0 overflow-x-auto sm:mx-0 sm:max-w-full">
@@ -214,9 +191,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           <TabsContent value="mirrors" className="mt-3 min-h-0 flex-1 overflow-clip">
             <TabBody>
               <VolumeRestore key={volume.id} organizationSlug={organizationSlug} environment={environment} volume={volume} volumes={volumes} gate={operateGate} />
-              {managed && where !== null ? <VolumeRecovery key={volume.id} organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} places={where}
-                servers={storageServers} stage={stageFailover} unstage={undoRestore} gate={operateGate} volumeName={volume.name} service={recoveryService(volume, volumes)} deploy={deployAfter}
-                place={`${diff.environment.project}/${diff.environment.name}`} /> : null}
+              {managed && where !== null ? <VolumeRecovery key={volume.id} places={where} service={recoveryService(volume, volumes)} /> : null}
               {managed ? <VolumeMirrors key={volume.id} organizationSlug={organizationSlug} volumeName={volume.name} places={places} servers={storageServers}
                 addMirror={{ run: (to) => actions.addMirror.mutateAsync(to).then(() => undefined), pending: actions.addMirror.isPending }}
                 removeGate={removeMirrorGate}
@@ -248,7 +223,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           <TabsContent value="settings" className="mt-3 min-h-0 flex-1 overflow-clip">
             <TabBody>
               <SettingsSection id="space" title="Space">
-                {where?.usage ? <SettingsRow label="Used" hint={`Snapshots ${size(where.usage.snapshot_bytes)}`} commit="none"
+                {where?.usage ? <SettingsRow label="Used" hint={`Snapshots ${bytesText(where.usage.snapshot_bytes)}`} commit="none"
                   control={<span className={cn("text-sm", where.warning ? "text-warning" : "text-muted-foreground")}>{where.warning ?? usedText(where)}</span>} /> : null}
                 <StoreVolumeStorage key={`${volume.id}:${JSON.stringify(volume.storage)}`} state={state} removing={removing} />
               </SettingsSection>
@@ -256,7 +231,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
                   <SettingsEmpty title="Removed on next deploy." />
                 </SettingsSection> : <StoreVolumeMounts key={volume.id} resourceId={volume.id} organizationSlug={organizationSlug} environment={environment}
                   services={services} volumes={volumes} diff={diff} replicas={replicasOf} split={split} />}
-              <StoreVolumeDanger key={volume.id} state={state} params={params} version={diff.version} environmentId={diff.environment.id} volumes={volumes} />
+              <StoreVolumeDanger key={volume.id} state={state} params={params} version={diff.version} />
             </TabBody>
           </TabsContent>
         </Tabs>
@@ -290,11 +265,10 @@ function VolumeSubtitle({ where, sharedWrites, backedUp }: { where: Places | nul
 }
 
 function GrowableVolumeStorage({ state, recorded }: { state: StoreVolume; recorded: number }) {
-  const { holders, running } = useVolumeStorageHolders(state.organizationSlug, state.environment, state.volume.id);
   return (
     <>
       <StoreVolumeSize organizationSlug={state.organizationSlug} environment={state.environment} volume={state.volume}
-        recorded={recorded} holders={holders} running={running} />
+        recorded={recorded} />
       <StoreSharedWrites state={state} />
     </>
   );
@@ -344,15 +318,14 @@ function StoreVolumeStorage({ state, removing }: { state: StoreVolume; removing:
   );
 }
 
-function StoreVolumeDanger({ state, params, version, environmentId, volumes }: {
-  state: StoreVolume; params: VolumeResourceRouteParams; version: string; environmentId: string; volumes: readonly VolumeListing[];
+function StoreVolumeDanger({ state, params, version }: {
+  state: StoreVolume; params: VolumeResourceRouteParams; version: string;
 }) {
   const writer = useStoreWriter(state.organizationSlug);
   const navigate = useNavigate();
-  const placements = useStagedPlacements(state.organizationSlug, state.environment, environmentId, volumes);
   // Its data goes with the Deploy that removes it, which asks first; that Deploy opens its page.
   const actions = useStoreChangeActions(state.organizationSlug, state.environment, version,
-    (deploymentId) => void navigate(deploymentDestination(params, deploymentId)), placements.loss);
+    (deploymentId) => void navigate(deploymentDestination(params, deploymentId)));
   const { volume } = state;
   const removing = volume.change === "delete";
   const mounts = volume.mounts.length;

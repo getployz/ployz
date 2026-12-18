@@ -20,7 +20,7 @@ pub struct Surroundings {
     pub stderr_is_terminal: bool,
     pub term_is_dumb: bool,
     pub ci: bool,
-    pub unattended: bool,
+    pub agent_issued: bool,
 }
 
 impl Surroundings {
@@ -31,15 +31,14 @@ impl Surroundings {
             stderr_is_terminal: super::stream::stderr_is_terminal(),
             term_is_dumb: std::env::var_os("TERM").is_some_and(|term| term == "dumb"),
             ci: std::env::var_os("CI").is_some(),
-            unattended: unattended(),
+            agent_issued: agent_issued(),
         }
     }
 }
 
-/// Whether nobody is there to answer: the agent login or a coding agent drives this
-/// process. Nothing then prompts, and nothing waits for a person.
+/// Whether an agent issues this run's commands: the agent login or a coding agent.
 #[must_use]
-pub fn unattended() -> bool {
+pub fn agent_issued() -> bool {
     super::agent::acting_as_agent_login() || super::agent::coding_agent().is_some()
 }
 
@@ -51,7 +50,7 @@ impl Mode {
         } else if around.stderr_is_terminal
             && !around.term_is_dumb
             && !around.ci
-            && !around.unattended
+            && !around.agent_issued
         {
             Self::Interactive
         } else {
@@ -99,7 +98,7 @@ mod tests {
         stderr_is_terminal: true,
         term_is_dumb: false,
         ci: false,
-        unattended: false,
+        agent_issued: false,
     };
 
     #[test]
@@ -125,7 +124,7 @@ mod tests {
         assert_eq!(resolve(dumb), Mode::Plain);
         assert_eq!(resolve(Surroundings { ci: true, ..PERSON }), Mode::Plain);
         let agent = Surroundings {
-            unattended: true,
+            agent_issued: true,
             ..PERSON
         };
         assert_eq!(resolve(agent), Mode::Plain);

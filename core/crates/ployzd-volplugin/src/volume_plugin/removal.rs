@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use super::{
     ErrorResponse, HangUp, PluginError, Result, VolumeName, VolumeRequest, VolumeStorage,
-    error_response, marks::Mark,
+    error_response,
 };
 
 impl VolumeStorage {
@@ -62,13 +62,6 @@ impl VolumeStorage {
         let dataset = Self::dataset(&datasets, &pool, name)?
             .expect("the requested dataset was just observed");
         dataset.require_provisioned(name)?;
-        // A root restored from the Trash that no Create took up goes back to the Trash.
-        if self.marks(&dataset.name).unregistered().await? {
-            return Err(PluginError::UnregisteredRoot {
-                name: name.to_string(),
-                dataset: dataset.name.clone(),
-            });
-        }
         self.discard(&dataset.name, TrashPlace::Root, name).await?;
         Ok(())
     }
@@ -80,7 +73,7 @@ impl VolumeStorage {
         };
         let datasets = self.datasets(&pool).await?;
         let Some(dataset) = Self::dataset(&datasets, &pool, name)? else {
-            return self.inspect_cut(&datasets, &pool, name).await;
+            return Ok(None);
         };
         dataset.require_provisioned(name)?;
         if self.marks(&dataset.name).hidden().await? {
@@ -98,39 +91,7 @@ impl VolumeStorage {
                 "{dataset} carries an unreadable guid {guid:?}: {error}"
             ))
         })?;
-        Ok(VolumeIncarnation::zfs(
-            guid,
-            self.marks(dataset).generation().await?,
-        ))
-    }
-
-    /// A root that SetVolumeCopy cut into the slot keeps Docker's record for the Volume
-    /// while it is away, so Get answers from the slot with no mountpoint. Mount still
-    /// refuses until the root is back.
-    async fn inspect_cut(
-        &self,
-        datasets: &[super::Dataset],
-        pool: &MachinePool,
-        name: &VolumeName,
-    ) -> Result<Option<PluginVolume>> {
-        let Some(fs) = Self::slot_fs(datasets, pool, name) else {
-            return Ok(None);
-        };
-        if !self.marks(&fs.name).is_set(Mark::Cut).await? {
-            return Ok(None);
-        }
-        let mut status = VolumePluginStatus {
-            bound_bytes: fs.refquota,
-            used_bytes: fs.referenced_bytes,
-            incarnation: None,
-            incarnation_error: None,
-        };
-        status.observe(self.incarnation(&fs.name).await);
-        Ok(Some(PluginVolume {
-            name: name.to_string(),
-            mountpoint: String::new(),
-            status,
-        }))
+        Ok(VolumeIncarnation::zfs(guid, 0))
     }
 
     async fn list(&self) -> Result<Vec<PluginVolume>> {

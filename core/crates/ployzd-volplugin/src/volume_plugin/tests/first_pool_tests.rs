@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::super::pool::{POOL_BACKING_FILE, PoolStorage};
-use super::copy_tests::{eventually, let_requests_act};
+use super::harness::{eventually, let_requests_act};
 use super::*;
 
 #[tokio::test]
@@ -23,11 +23,11 @@ async fn first_create_builds_the_pool_and_bounded_volume_in_one_request() {
     assert_eq!(log.matches("fallocate -l 1744830464 ").count(), 1);
     assert_eq!(log.matches("zpool create ").count(), 1);
     assert!(log.contains(
-        "-o ashift=13 -o autotrim=off -O canmount=off -O org.debian:periodic-trim=disable ployz"
+        "-o ashift=13 -o autotrim=off -o comment=ployz-v1 -O canmount=off -O org.debian:periodic-trim=disable ployz"
     ));
     assert!(!log.contains("zfs set org.debian:periodic-trim"), "{log}");
     assert_eq!(
-        log.matches("zfs create -o canmount=off -o mountpoint=/var/lib/ployz-volumes ployz/ployz")
+        log.matches("zfs create -o canmount=off -o readonly=off -o mountpoint=/var/lib/ployz-volumes ployz/ployz")
             .count(),
         1
     );
@@ -318,7 +318,7 @@ async fn growth_reserve_refusal_reports_the_shortfall_before_mutation() {
     let message = error(&response);
     assert_eq!(
         message,
-        "Not enough disk space: about 1.00 GiB more free space is needed, including storage overhead and OS reserve. Free disk space, expand the disk, or reduce requested volume sizes."
+        "Not enough disk space: about 1.1 GB more free space is needed, including storage overhead and OS reserve. Free disk space, expand the disk, or reduce requested volume sizes."
     );
     assert_eq!(
         fs::read_to_string(test.0.join("allocated")).unwrap(),
@@ -584,6 +584,7 @@ async fn concurrent_and_retried_first_creates_converge_on_one_pool() {
         installation: first.installation.clone(),
         receives: Default::default(),
         send_port: first.send_port,
+        disconnected: first.disconnected.clone(),
         receive_stall: first.receive_stall,
         stop_deadline: first.stop_deadline,
         holders: first.holders.clone(),
@@ -627,7 +628,7 @@ async fn concurrent_and_retried_first_creates_converge_on_one_pool() {
     assert_eq!(log.matches("zpool create ").count(), 1);
     assert_eq!(log.matches("zpool online -e ployz ").count(), 1);
     assert_eq!(
-        log.matches("zfs create -o canmount=off -o mountpoint=/var/lib/ployz-volumes ployz/ployz")
+        log.matches("zfs create -o canmount=off -o readonly=off -o mountpoint=/var/lib/ployz-volumes ployz/ployz")
             .count(),
         1
     );
@@ -657,6 +658,7 @@ async fn a_second_process_cannot_use_a_pool_before_its_owner_finishes() {
         installation: first.installation.clone(),
         receives: Default::default(),
         send_port: first.send_port,
+        disconnected: first.disconnected.clone(),
         receive_stall: first.receive_stall,
         stop_deadline: first.stop_deadline,
         holders: first.holders.clone(),
@@ -739,6 +741,50 @@ async fn valid_unimported_backing_pool_is_imported_and_reused() {
         fs::read_to_string(test.0.join(POOL_BACKING_FILE)).unwrap(),
         "existing Pool"
     );
+}
+
+/// A Pool file Ployz 0.4 or earlier left behind, after its uninstall, holds Volumes and Trash this
+/// line never takes: whether ZFS still has it imported or not, creating a Volume refuses
+/// before it imports, writes or creates anything, and the file stays as it was.
+#[tokio::test]
+async fn a_pool_file_an_earlier_ployz_left_is_kept_and_never_written() {
+    for imported in [false, true] {
+        let test = test_dir();
+        fs::write(test.0.join(POOL_BACKING_FILE), "0.x Pool").unwrap();
+        fs::write(test.0.join("allocated"), "2147483648").unwrap();
+        fs::write(test.0.join("importable"), "").unwrap();
+        fs::write(test.0.join("earlier"), "").unwrap();
+        if imported {
+            fs::write(test.0.join("pool"), "").unwrap();
+            fs::write(test.0.join("root"), "").unwrap();
+            fs::write(test.0.join("volume"), "0.x data").unwrap();
+            fs::write(test.0.join("volume-bound"), "1073741824").unwrap();
+        }
+
+        let response = create_first_volume(&test, 4096, "1g").await;
+
+        assert!(
+            error(&response).contains("wasn't created by Ployz 0.5"),
+            "imported {imported}: {response}"
+        );
+        let log = fs::read_to_string(test.0.join("commands")).unwrap();
+        assert!(!log.contains(" -f -N "), "{log}");
+        assert!(!log.contains("fallocate"), "{log}");
+        assert!(!log.contains("zpool create"), "{log}");
+        assert!(!log.contains("zpool destroy"), "{log}");
+        assert!(!log.contains("zfs create"), "{log}");
+        assert!(!log.contains("zfs set"), "{log}");
+        assert_eq!(
+            fs::read_to_string(test.0.join(POOL_BACKING_FILE)).unwrap(),
+            "0.x Pool"
+        );
+        if imported {
+            assert_eq!(
+                fs::read_to_string(test.0.join("volume")).unwrap(),
+                "0.x data"
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -853,7 +899,7 @@ async fn initial_capacity_uses_ten_percent_when_it_exceeds_one_gibibyte() {
     assert_eq!(log.matches("fallocate -l 13663364710 ").count(), 1);
     assert_eq!(log.matches("fallocate -l ").count(), 1);
     assert!(!log.contains("zpool online -e"));
-    assert!(log.contains("-o ashift=12 -o autotrim=off -O canmount=off"));
+    assert!(log.contains("-o ashift=12 -o autotrim=off -o comment=ployz-v1 -O canmount=off"));
 }
 
 #[tokio::test]
@@ -865,7 +911,7 @@ async fn first_create_refuses_before_mutation_when_root_reserve_would_be_broken(
 
     assert_eq!(
         error(&response),
-        "Not enough disk space: about 640.00 MiB more free space is needed, including storage overhead and OS reserve. Free disk space, expand the disk, or reduce requested volume sizes."
+        "Not enough disk space: about 671.1 MB more free space is needed, including storage overhead and OS reserve. Free disk space, expand the disk, or reduce requested volume sizes."
     );
     let log = fs::read_to_string(test.0.join("commands")).unwrap();
     assert!(!log.contains("fallocate"));
@@ -959,6 +1005,8 @@ pub(super) fn fake_first_pool(directory: &Path, physical_block_size: u64) -> Vol
     let pool_visible = directory.join("pool-visible");
     let continue_failure = directory.join("continue-failure");
     let foreign = directory.join("foreign");
+    // The backing file holds a Pool Ployz 0.4 or earlier made, whose label carries no comment.
+    let earlier = directory.join("earlier");
     let destroyed = directory.join("destroyed");
     let concurrent = directory.join("concurrent");
     let other = directory.join("other");
@@ -999,7 +1047,9 @@ case "$name" in
       import) : ;;
       'import -d {backing}')
         if [ -e '{foreign}' ]; then printf '   pool: foreign\n'
-        elif [ -e '{importable}' ]; then printf '   pool: ployz\n'
+        elif [ -e '{importable}' ]; then
+          printf '   pool: ployz\n'
+          [ -e '{earlier}' ] || printf 'comment: ployz-v1\n'
         fi
         ;;
       'import -D -d {backing}') [ ! -e '{destroyed}' ] || printf '   pool: ployz\n' ;;
@@ -1007,7 +1057,7 @@ case "$name" in
         [ ! -e '{fail_import}' ] || {{ echo 'import failed' >&2; exit 2; }}
         touch '{pool}'
         ;;
-      'list -Hp -o name,guid,size,allocated,free,health,readonly')
+      'list -Hp -o name,guid,size,allocated,free,health,readonly,comment')
         if [ -e '{concurrent}' ] && [ ! -e '{pool}' ]; then
           sleep 0.1
         else
@@ -1018,7 +1068,9 @@ case "$name" in
             [ ! -e '{pool_overhead}' ] || capacity=$((capacity - $(cat '{pool_overhead}')))
             used=0
             [ ! -e '{trash_entry}' ] || used=$(cut -d' ' -f2 '{trash_entry}')
-            printf 'ployz\t7\t%s\t%s\t%s\tONLINE\toff\n' "$capacity" "$used" "$((capacity - used))"
+            comment=ployz-v1
+            [ ! -e '{earlier}' ] || comment=-
+            printf 'ployz\t7\t%s\t%s\t%s\tONLINE\toff\t%s\n' "$capacity" "$used" "$((capacity - used))" "$comment"
           fi
         fi
         ;;
@@ -1068,7 +1120,7 @@ case "$name" in
           printf 'ployz/ployz-trash/%s\t0\t%s\t%s\t0\tnone\tno\toff\n' "$id" "$used" "$used"
         fi
         ;;
-      'create -o canmount=off -o mountpoint=/var/lib/ployz-volumes ployz/ployz') touch '{root}' ;;
+      'create -o canmount=off -o readonly=off -o mountpoint=/var/lib/ployz-volumes ployz/ployz') touch '{root}' ;;
       'create -o mountpoint=none -o canmount=off ployz/ployz-trash') touch '{other}.trash' ;;
       'create -o refquota='*' ployz/ployz/data')
         if [ -e '{pause_failed_volume}' ]; then
@@ -1142,6 +1194,7 @@ esac
         pool_visible = pool_visible.display(),
         continue_failure = continue_failure.display(),
         foreign = foreign.display(),
+        earlier = earlier.display(),
         destroyed = destroyed.display(),
         concurrent = concurrent.display(),
         other = other.display(),
@@ -1196,6 +1249,7 @@ esac
             directory.join("admission-data"),
         ),
         receives: Default::default(),
+        disconnected: std::sync::Arc::new(|_| Box::pin(std::future::pending())),
         send_port: ployz_core::VOLUME_SEND_PORT,
         receive_stall: super::super::transfer::RECEIVE_STALL,
         stop_deadline: super::super::transfer::STOP_DEADLINE,

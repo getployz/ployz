@@ -11,7 +11,7 @@ use ipnet::IpNet;
 use ployz_core::{
     AdvertisedEndpoint, Machine, MachineId, MachineName, SelectedEndpoint, WireGuardPublicKey,
 };
-pub use ployz_core::{CORROSION_GOSSIP_PORT, MACHINE_API_PORT, UNREGISTRY_PORT, WIREGUARD_PORT};
+pub use ployz_core::{MACHINE_API_PORT, UNREGISTRY_PORT, WIREGUARD_PORT};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
@@ -34,6 +34,7 @@ pub use linux::bridge::DOCKER_NETWORK_NAME;
 pub use linux::bridge::retired::Retired;
 pub use linux::{Leftover, NetworkPlane};
 pub use path::PathBook;
+pub(crate) use path::service_paths;
 
 pub const WIREGUARD_INTERFACE_NAME: &str = "ployz-wg";
 pub const WIREGUARD_KEEPALIVE_SECONDS: u16 = 25;
@@ -541,6 +542,7 @@ mod tests {
             name: MachineName::parse(format!("machine-{seed}")).unwrap(),
             subnet: format!("10.210.{seed}.0/24").parse().unwrap(),
             public_key: WireGuardPublicKey([seed; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: advertised,
             runtime: MachineRuntime::default(),

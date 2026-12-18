@@ -12,18 +12,18 @@ use crate::connect::test_support;
 #[test]
 fn an_unanswered_call_names_the_machine_in_its_deepest_line() {
     let machine = machine_id('a');
-    let lost = ployz_core::target_unanswered_status(&std::io::Error::new(
-        std::io::ErrorKind::TimedOut,
+    let silent = ConnectError::Rpc(crate::transport::TransportError::budget_expired(
         "deadline has elapsed",
     ));
 
-    let error = answered_by(&machine, ConnectError::from(lost));
+    let error = answered_by(&machine, silent);
 
     assert_eq!(error.code, RpcErrorCode::Unavailable);
     assert_eq!(
         error.message,
         format!("Machine {machine} did not answer: deadline has elapsed")
     );
+    assert!(error.timed_out(), "{error:?}");
     assert!(error.cause.is_empty(), "{:?}", error.cause);
     assert!(error.target_unanswered());
     assert_eq!(error.details.get("machine_id"), Some(&json!(machine)));
@@ -84,7 +84,7 @@ fn a_lost_entry_does_not_blame_the_target() {
     assert_eq!(error.message, "entry Machine reconnect timed out");
 }
 
-fn machine(hex: char) -> MachineObservation {
+pub(super) fn machine(hex: char) -> MachineObservation {
     MachineObservation::new(
         Machine {
             labels: Default::default(),
@@ -97,6 +97,7 @@ fn machine(hex: char) -> MachineObservation {
                 .parse()
                 .unwrap(),
             public_key: WireGuardPublicKey([hex as u8; 32]),
+            waypost_key: ployz_core::WaypostPublicKey([8; 32]),
             public_ip: None,
             advertised_endpoints: Vec::<AdvertisedEndpoint>::new(),
             runtime: Default::default(),
@@ -172,7 +173,7 @@ async fn redialed_into_a_refusal(bounded: bool) -> Option<MachineId> {
         client
             .call::<op::ListMachines>(
                 ListMachinesRequest::default(),
-                Call::target_read(&MachineTarget::parse("machine-a").unwrap()),
+                Call::target_read(&MachineTarget::from(&machine_id('a'))),
             )
             .await
     } else {
@@ -415,7 +416,6 @@ impl Resealing {
                         public_key: answering.public_key,
                         advertised_endpoints: Vec::new(),
                         machine: Some(answering),
-                        store_version: Default::default(),
                         rtts: Vec::new(),
                         passkeys: Vec::new(),
                         management_clients: Vec::new(),
@@ -629,12 +629,15 @@ async fn a_call_whose_redial_finds_another_cluster_ends_every_clone() {
             machine_id: machine_id('a')
         })
     );
-    let proxied = client.dial_proxy("tcp", "127.0.0.1:1").await.map(drop);
+    let proxied = client
+        .dial_proxy(&machine_id('a'), "tcp", "127.0.0.1:1")
+        .await
+        .map(drop);
     assert!(in_another_cluster(&proxied), "{proxied:?}");
     let target = machine_id('b');
     let full = client
         .clone()
-        .with_full_routes(FullRoutes::chosen(
+        .with_routes(Routes::chosen(
             vec![
                 Connection::unix("/scripted/full.sock")
                     .unwrap()
@@ -733,105 +736,18 @@ async fn a_redial_that_finishes_after_another_clone_is_refused_returns_the_refus
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_forget_whose_entry_reconnect_fails_says_to_run_it_again() {
-    let (mut client, server) =
-        test_support::rpc_client(|rpc: tonic::Request<OpaquePayload>| async move {
-            let body = rpc.into_inner().decode_request().unwrap().body;
-            if matches!(body, ployz_core::RpcRequestBody::DescribeContract(_)) {
-                tokio::time::sleep(std::time::Duration::from_millis(4900)).await;
-            }
-            Err(tonic::Status::unavailable("restarting"))
-        })
-        .await;
-    client.enter_at(machine_id('a'));
-
-    let error = client.reply(&machine('b')).await.unwrap_err();
-
-    assert_eq!(
-        error.message,
-        "Couldn't check whether Server machine-b answers. No changes made. Run the command \
-         again, one Server at a time if you're removing several."
-    );
-    assert_eq!(error.cause, ["entry Machine reconnect timed out"]);
-    server.abort();
-}
-
-/// A forget racing Cloud's finished removal, #3612: the entry no longer lists the Server
-/// by the time it is read, so it is gone rather than unchecked.
-#[tokio::test]
-async fn a_server_the_entry_no_longer_lists_reads_gone() {
-    let (client, server) =
-        test_support::rpc_client(|rpc: tonic::Request<OpaquePayload>| async move {
-            let body = rpc.into_inner().decode_request().unwrap().body;
-            assert!(
-                matches!(body, ployz_core::RpcRequestBody::InspectStorage(_)),
-                "{body:?}"
-            );
-            let id = machine_id('b').to_string();
-            Err(ployz_core::hinted_status(
-                tonic::Code::NotFound,
-                &std::io::Error::other(format!("No Server named {id:?}")),
-                json!({
-                    "inspect": ["ployz server ls"],
-                    "reason": ployz_core::NO_SUCH_SERVER_REASON,
-                    "targets": [id],
-                }),
-            ))
-        })
-        .await;
-
-    let held = client.reply(&machine('b')).await;
-
-    assert!(matches!(held, Ok(Reply::Gone(_))), "{held:?}");
-    server.abort();
-}
-
-/// Parallel forgets through one busy entry, #2934: the entry's router says the Server didn't
-/// answer, so the entry itself answered, and reconnecting to it would outlast the read.
-#[tokio::test(start_paused = true)]
-async fn a_server_the_entry_reports_silent_reads_dead_without_reconnecting_to_the_entry() {
-    let reconnects = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-    let counted = std::sync::Arc::clone(&reconnects);
-    let (mut client, server) =
-        test_support::rpc_client(move |rpc: tonic::Request<OpaquePayload>| {
-            let counted = std::sync::Arc::clone(&counted);
-            async move {
-                let body = rpc.into_inner().decode_request().unwrap().body;
-                if matches!(body, ployz_core::RpcRequestBody::DescribeContract(_)) {
-                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    tokio::time::sleep(std::time::Duration::from_millis(4900)).await;
-                    return Err(tonic::Status::unavailable("busy"));
-                }
-                Err(ployz_core::target_unanswered_status(&std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "deadline has elapsed",
-                )))
-            }
-        })
-        .await;
-    client.enter_at(machine_id('a'));
-
-    let held = client.reply(&machine('b')).await;
-
-    assert!(matches!(held, Ok(Reply::Dead)), "{held:?}");
-    assert_eq!(reconnects.load(std::sync::atomic::Ordering::SeqCst), 0);
-    server.abort();
-}
-
 #[test]
-fn an_unanswered_listing_keeps_whether_the_router_could_dial_the_target() {
-    let timed_out = std::io::Error::new(std::io::ErrorKind::TimedOut, "deadline has elapsed");
-    let silent = unanswered_kept(ConnectError::from(ployz_core::target_unanswered_status(
-        &timed_out,
-    )));
+fn an_unanswered_listing_keeps_whether_the_client_could_dial_the_target() {
+    let silent = unanswered_kept(ConnectError::Rpc(
+        crate::transport::TransportError::budget_expired("target Machine RPC timed out"),
+    ));
     assert!(
-        silent.target_unanswered() && !silent.undialed(),
+        silent.target_unanswered() && silent.timed_out() && !silent.undialed(),
         "{silent:?}"
     );
-    let refused = std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "connect refused");
-    let undialed = unanswered_kept(ConnectError::from(ployz_core::target_unreached_status(
-        &refused,
+    let undialed = unanswered_kept(ConnectError::Io(std::io::Error::new(
+        std::io::ErrorKind::ConnectionRefused,
+        "connect refused",
     )));
     assert!(
         undialed.target_unanswered() && undialed.undialed(),
@@ -854,10 +770,8 @@ async fn only_a_route_the_person_chose_answers_for_its_server() {
         ]
     };
 
-    let from_cloud = client
-        .clone()
-        .with_full_routes(FullRoutes::from_cloud(ssh(), false));
-    let chosen = client.with_full_routes(FullRoutes::chosen(ssh(), false));
+    let from_cloud = client.clone().with_routes(Routes::from_cloud(ssh(), false));
+    let chosen = client.with_routes(Routes::chosen(ssh(), false));
 
     assert!(
         from_cloud.reaches_full(&target, false),
@@ -882,7 +796,7 @@ async fn a_client_reaches_a_machine_with_full_scope_only_over_ssh_the_socket_or_
         [2; 32],
     );
     let over = |connection: Connection| {
-        client.clone().with_full_routes(FullRoutes::chosen(
+        client.clone().with_routes(Routes::chosen(
             vec![connection.with_machine_id(target)],
             false,
         ))
@@ -939,4 +853,119 @@ fn advice_names_each_ssh_destination_by_its_machine_without_its_user() {
             (v6, "ssh://<USER>@[2001:db8::1]".to_owned()),
         ])
     );
+}
+
+/// Removing Server `b` through entry `current`, whose Leave answers `leave` and whose
+/// Forget answers `forget`, with a route to `b` when `routed`. Returns what the removal
+/// reported and the calls made.
+async fn departed_through(
+    current: char,
+    routed: bool,
+    leave: Result<ployz_core::RpcResponse, tonic::Status>,
+    forget: ployz_core::RpcResponse,
+) -> (Result<LocalMachineRemoved, RpcError>, Vec<&'static str>) {
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (mut client, _server) = test_support::rpc_client({
+        let calls = calls.clone();
+        move |rpc: tonic::Request<OpaquePayload>| {
+            let calls = calls.clone();
+            let leave = leave.clone();
+            let forget = forget.clone();
+            async move {
+                let body = rpc.into_inner().decode_request().unwrap().body;
+                let answer = if matches!(body, ployz_core::RpcRequestBody::Leave(_)) {
+                    calls.lock().unwrap().push("Leave");
+                    leave?
+                } else if matches!(body, ployz_core::RpcRequestBody::Forget(_)) {
+                    calls.lock().unwrap().push("Forget");
+                    forget
+                } else if matches!(body, ployz_core::RpcRequestBody::DescribeContract(_)) {
+                    ployz_core::RpcResponse::from(ployz_core::ContractDescription {
+                        attest: None,
+                        machine_id: machine_id('b'),
+                        protocol_major: ployz_core::PROTOCOL_MAJOR,
+                        daemon_version: "test".into(),
+                        capabilities: Default::default(),
+                        sealing: None,
+                    })
+                } else {
+                    panic!("unexpected call {body:?}")
+                };
+                Ok(tonic::Response::new(answer.encode().unwrap()))
+            }
+        }
+    })
+    .await;
+    client.enter_at(machine_id(current));
+    let route = Connection::unix("/run/ployz/b.sock")
+        .unwrap()
+        .with_machine_id(machine_id('b'));
+    if routed {
+        client = client.with_routes(Routes::chosen(vec![route], false));
+    }
+    let departed = depart(&mut client, machine_id('b'), machine_id(current)).await;
+    let calls = calls.lock().unwrap().clone();
+    (departed, calls)
+}
+
+/// A reset's warning that its old Cluster may still list it stands until a Forget through
+/// another entry deletes that row. An entry removing itself sends no Forget, a Leave whose
+/// reset no reply confirmed keeps saying so, and a refused Forget fails the removal.
+#[tokio::test]
+async fn a_removal_drops_the_reset_warning_only_once_another_entry_forgot_the_row() {
+    let still_listed = "no removal of it had arrived, and it still listed a";
+    let reset = || {
+        ployz_core::RpcResponse::from(Left::Left {
+            phase: ployz_core::LeftPhase::Resetting,
+            reset_warning: Some(still_listed.into()),
+        })
+    };
+    let forgotten = || ployz_core::RpcResponse::from(Forgotten::Forgotten);
+    for (case, current, leave, departed, calls) in [
+        (
+            "forgotten through another entry",
+            'a',
+            Ok(reset()),
+            Departed::Reset { row_warning: None },
+            vec!["Leave", "Forget"],
+        ),
+        (
+            "the entry removing itself",
+            'b',
+            Ok(reset()),
+            Departed::Reset {
+                row_warning: Some(still_listed.into()),
+            },
+            vec!["Leave"],
+        ),
+        (
+            "a Leave the entry found no route for",
+            'a',
+            Err(tonic::Status::not_found("no such Machine")),
+            Departed::AlreadyForgotten,
+            vec!["Leave", "Forget"],
+        ),
+    ] {
+        let (removed, made) = departed_through(current, true, leave, forgotten()).await;
+        let removed = removed.unwrap_or_else(|error| panic!("{case}: {error:?}"));
+        assert_eq!(removed, LocalMachineRemoved::from(departed), "{case}");
+        assert_eq!(made, calls, "{case}");
+    }
+
+    let refused = ployz_core::RpcResponse::from(Forgotten::Refused {
+        now: ployz_core::MachineNow {
+            id: machine_id('a'),
+            phase: ployz_core::LocalMachinePhase::Participating,
+            machine: None,
+        },
+        error: RpcError::new(RpcErrorCode::InvalidArgument, "not yours"),
+    });
+    let (removed, made) = departed_through('a', true, Ok(reset()), refused).await;
+    assert!(removed.is_err(), "{removed:?}");
+    assert_eq!(made, vec!["Leave", "Forget"]);
+
+    // No route to the Server is no evidence it reset or left: nothing is sent or forgotten.
+    let (removed, made) = departed_through('a', false, Ok(reset()), forgotten()).await;
+    assert!(removed.is_err(), "{removed:?}");
+    assert!(made.is_empty(), "{made:?}");
 }

@@ -41,6 +41,10 @@ async fn session_observes_and_registers_saved_assignment_until_closed() {
     assert_eq!(registered.assigned_machine.name, identity.name);
     assert_eq!(registered.assigned_machine.public_key, identity.public_key);
     assert_eq!(
+        registered.assigned_machine.waypost_key,
+        identity.waypost_key
+    );
+    assert_eq!(
         registered.assigned_machine.advertised_endpoints,
         identity.advertised_endpoints
     );
@@ -120,6 +124,7 @@ fn joiner_identity() -> RegisterRequest {
         name: MachineName::parse("joiner").unwrap(),
         storage: StorageChoice::Zfs,
         public_key: WireGuardPublicKey([1; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.9:51820".parse().unwrap())],
         runtime: Default::default(),

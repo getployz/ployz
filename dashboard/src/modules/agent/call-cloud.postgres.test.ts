@@ -13,9 +13,8 @@ import { type Caller, ciGrant, READ_GRANT, type TokenGrant } from "#/modules/ide
 import { forgetEmptiedPairing } from "#/modules/machines/pairing-removal.server";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { requestMachineRemoveAttempt } from "#/modules/machines/machine-removal.repository";
-import { enqueueMachineRemove } from "#/modules/machines/machine-removal.server";
 import { requestCliServerDrain } from "#/modules/machines/server-drain.server";
-import { askRemoval, drainServer, forgetServer, forgetServerFromDashboard, removeServer } from "#/modules/operations/operations.server";
+import { askRemoval, drainServer, forgetServer, forgetServerFromDashboard, removeServer, removeServerFromDashboard } from "#/modules/operations/operations.server";
 import { machineEnrollmentToken, machineRemoveAttempt, organizationMachine, serverDrainAttempt } from "#/modules/machines/tables";
 import { type Admission, attemptIdOf, bodyDigest } from "#/modules/operations/keyed.server";
 import { OPERATIONS } from "#/modules/operations/operations";
@@ -419,7 +418,7 @@ describe("callCloud", () => {
     }));
 
   const dashboardRuns = [
-    ["remove", (caller: Caller) => enqueueMachineRemove(caller, { organizationSlug: "shop", machineId: MACHINE, confirmDataLoss: [] })],
+    ["remove", (caller: Caller) => removeServerFromDashboard({ ...caller, via: "dashboard" }, MACHINE, [], "00000000-0000-4000-8000-0000000000aa", undefined)],
     ["forget", (caller: Caller) => forgetServerFromDashboard({ ...caller, via: "dashboard" }, MACHINE, "forget-1", undefined)],
   ] as const;
   for (const [verb, start] of dashboardRuns) {
@@ -712,7 +711,7 @@ describe("callCloud", () => {
     }));
 
   // Catches a token without the permission told the Servers are missing or down, before it hears it may not act.
-  it.live("refuses a token its grant before looking for Servers, for a volume move or mirror and a removal", () =>
+  it.live("refuses a token its grant before looking for Servers, for a volume mirror and a removal", () =>
     Effect.gen(function* () {
       const services = yield* storeTestCloud();
       yield* seedStoreOrganization(ORGANIZATION).pipe(Effect.provide(services));
@@ -723,7 +722,7 @@ describe("callCloud", () => {
         ({ ok: false, refusal: { code: "forbidden", message: `This token's grant doesn't include ${permission}.`, details: { permission } } });
       for (const opened of [{ status: "unreachable", error: null }, { status: "no_connection" }] as const) {
         const opens: Array<string> = [];
-        for (const [run, permission] of [[{ run: "move", to }, "services:control"], [{ run: "mirror", to }, "servers:operate"]] as const) {
+        for (const [run, permission] of [[{ run: "mirror", to }, "servers:operate"]] as const) {
           expect(yield* callCloud(deployer, { act: volume(run) }).pipe(runtime(opened, opens), Effect.provide(services))).toEqual(lacking(permission));
         }
         expect(yield* callCloud(deployer, { act: REMOVE }).pipe(runtime(opened, opens), Effect.provide(services))).toEqual(lacking("servers:remove"));
@@ -1150,8 +1149,8 @@ describe("callCloud", () => {
     Effect.gen(function* () {
       const { services, drizzle, caller } = yield* deployedWeb;
       yield* drizzle.execute(sql`update config_environment set working = '{"from_the_future":true}' where id = ${ENVIRONMENT}`);
-      const sync: Act = { attempt: "8".repeat(32), digest: "d".repeat(64), action: { action: "volume", volume: VOLUME, run: { run: "sync", full: false } } };
-      const refused = yield* callCloud(caller, { act: sync }).pipe(Effect.provide(services));
+      const backUp: Act = { attempt: "8".repeat(32), digest: "d".repeat(64), action: { action: "volume", volume: VOLUME, run: { run: "back_up" } } };
+      const refused = yield* callCloud(caller, { act: backUp }).pipe(Effect.provide(services));
       expect(refused).toEqual({ ok: false, refusal: expect.objectContaining({
         code: "conflict",
         message: expect.stringContaining("can't read shop/production"),
@@ -1178,9 +1177,9 @@ describe("callCloud", () => {
         command: "admit", admit: "deploy", id: "00000000-0000-4000-8000-00000000c3f5", environment: zoo, services: [], version: null, accept_volume_loss: [],
       }, acmeWeb()));
       yield* drizzle.execute(sql`update config_environment set working = '{"from_the_future":true}' where id = ${ENVIRONMENT}`);
-      const sync: Act = { attempt: "7".repeat(32), digest: "d".repeat(64), action: { action: "volume", volume, run: { run: "sync", full: false } } };
-      const answered = yield* callCloud(caller, { act: sync }).pipe(Effect.provide(services));
-      // Whatever the sync makes of keep, it was found: neither refused over shop nor missing.
+      const backUp: Act = { attempt: "7".repeat(32), digest: "d".repeat(64), action: { action: "volume", volume, run: { run: "back_up" } } };
+      const answered = yield* callCloud(caller, { act: backUp }).pipe(Effect.provide(services));
+      // Whatever the backup makes of keep, it was found: neither refused over shop nor missing.
       const said = answered.ok ? "" : `${answered.refusal.code}: ${answered.refusal.message}`;
       expect(said).not.toContain("can't read");
       expect(said).not.toMatch(/^not_found/);

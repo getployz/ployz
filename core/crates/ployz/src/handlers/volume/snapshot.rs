@@ -1,7 +1,7 @@
 use clap::{ArgMatches, Command};
 use ployz_core::{
     MachineId, MachineTarget, RpcErrorCode, VolumeCopy,
-    baton::{ListSnapshotsRequest, SnapshotAsk, SnapshotKind, SnapshotVolumeRequest},
+    mirror::{ListSnapshotsRequest, SnapshotAsk, SnapshotKind, SnapshotVolumeRequest},
     op,
 };
 use ployz_store::VolumeQuery;
@@ -269,6 +269,7 @@ pub(in crate::handlers) fn rollback(
                 at,
                 name: None,
                 keep_as_new: false,
+                machine: writer.id,
             })?;
             Restoring {
                 name: staged.volume.name,
@@ -286,7 +287,6 @@ pub(in crate::handlers) fn rollback(
             name: staged.source.clone(),
             into: staged.into.clone(),
             guid: point.guid,
-            r#gen: None,
         },
         step: step.clone(),
     };
@@ -377,7 +377,7 @@ pub(super) struct Restoring {
     pub(super) birth: ployz_core::VolumeBirth,
 }
 
-pub(super) fn pending_restore(
+fn pending_restore(
     store: &store::Store<'_>,
     environment: &ployz_store::EnvironmentRef,
     volume: &ployz_store::VolumeName,
@@ -438,6 +438,17 @@ fn restore_step(
             ),
         ));
     }
+    // The copy lands on `machine`, so only a restored birth starting there may start its
+    // writer, and only on that copy.
+    if !staged.birth.restored || staged.birth.first_on != Some(machine) {
+        return Err(Error::coded(
+            RpcErrorCode::Conflict,
+            format!(
+                "The restore staged as {} would start on another Server than the one holding the snapshot, so this CLI won't sign it. Remove {} with ployz volume rm and roll back again.",
+                staged.name, staged.name
+            ),
+        ));
+    }
     let terms = CopyTerms {
         cluster,
         namespace: staged.namespace.clone(),
@@ -463,3 +474,7 @@ fn restore_step(
     )
     .map_err(Error::command)
 }
+
+#[cfg(test)]
+#[path = "snapshot_tests.rs"]
+mod tests;

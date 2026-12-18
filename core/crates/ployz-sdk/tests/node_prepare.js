@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const fleetConnections = require("./fleet-connections");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ployz-sdk-prepare-"));
 fs.copyFileSync(path.join(process.env.PLOYZ_SDK_PACKAGE, "index.js"), path.join(dir, "index.js"));
 fs.copyFileSync(path.join(process.env.PLOYZ_SDK_PACKAGE, "runtime-logs.js"), path.join(dir, "runtime-logs.js"));
@@ -12,7 +13,7 @@ require("./place-addon.js")(process.env.PLOYZ_SDK_ADDON, dir);
 const sdk = require(dir);
 
 (async () => {
-  const client = await sdk.connect({ connections: [{ unix: path.join(process.env.PLOYZ_SOCKET_DIRECTORY, `${process.env.PLOYZ_MACHINE_ID}.sock`) }] });
+  const client = await sdk.connect({ connections: fleetConnections(process.env.PLOYZ_SOCKET_DIRECTORY, process.env.PLOYZ_MACHINE_ID) });
   try {
     const checkout = path.join(dir, "checkout");
     fs.mkdirSync(path.join(checkout, "apps/api"), { recursive: true });

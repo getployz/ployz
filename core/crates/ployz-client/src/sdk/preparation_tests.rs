@@ -84,9 +84,9 @@ async fn session(
     crate::sdk::Session,
     tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
 ) {
-    let (address, server) = listening(service).await;
+    let (fleet, server) = serve_fleet(service).await;
     let session = crate::sdk::connect_connections(
-        vec![crate::context::Connection::tcp(address)],
+        fleet.connections(),
         Arc::new(crate::connect::SystemConnector::default()),
     )
     .await
@@ -1604,9 +1604,9 @@ fn build_targets(platforms: &[&str]) -> Vec<ployz_build::Target> {
 #[tokio::test]
 async fn sdk_reuses_unchanged_git_image_when_another_service_changes() {
     let (root, service, builds) = fixture();
-    let (address, server) = listening(service).await;
+    let (fleet, server) = serve_fleet(service).await;
     let session = crate::sdk::connect_connections(
-        vec![crate::context::Connection::tcp(address)],
+        fleet.connections(),
         Arc::new(crate::connect::SystemConnector::default()),
     )
     .await

@@ -704,6 +704,7 @@ impl RegionPlacement {
                             .parse()
                             .expect("a subnet"),
                         public_key: WireGuardPublicKey([u8::try_from(server + 1).unwrap_or(1); 32]),
+                        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                         public_ip: None,
                         advertised_endpoints: Vec::new(),
                         runtime: ployz_core::MachineRuntime {

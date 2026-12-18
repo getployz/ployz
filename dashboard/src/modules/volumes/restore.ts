@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { ConfigCommand, CopyTerms, EnvironmentRef, MachineId, OperationId, RestoreStaged, Signed, VolumeBirth } from "@ployz/sdk";
 import { mountSetting, volumeNodePath } from "#/modules/config-store/setting-paths";
 import type { Approval, SessionOwner } from "#/modules/passkeys/browser-session";
-import { type Approved, approvalTerms, approveStep, timedAt } from "#/modules/volumes/approval";
+import { type Approved, approvalTerms, approveStep, checkRestoreBirth, timedAt } from "#/modules/volumes/approval";
 
 export type RestoreTerms = {
   readonly namespace: string;
@@ -15,6 +15,7 @@ export type RestoreTerms = {
 };
 
 async function copyTerms(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms) {
+  checkRestoreBirth(terms.birth, terms.machine);
   const copy: CopyTerms = {
     ...await approvalTerms(queryClient, organizationSlug),
     namespace: terms.namespace,
@@ -30,14 +31,15 @@ async function copyTerms(queryClient: QueryClient, organizationSlug: string, ter
 }
 
 export async function approvedRestore(queryClient: QueryClient, organizationSlug: string, owner: SessionOwner | null, terms: RestoreTerms): Promise<Approved<Signed>> {
-  const { copyStep } = await import("@ployz/sdk/authority");
   const copy = await copyTerms(queryClient, organizationSlug, terms);
+  const { copyStep } = await import("@ployz/sdk/authority");
   return { approval: await approveStep(owner, copy.cluster, (signer, at) => copyStep(timedAt(copy, at), signer)), expiresAt: copy.expires_at };
 }
 
 export function restoreBackupCommand(
   environment: EnvironmentRef,
   name: string,
+  machine: MachineId,
   backup: { readonly origin: string; readonly manifest: string; readonly sizeLimit: number; readonly snappedAt: number },
   mounts?: { readonly replaces: string; readonly reviewed: number },
   now = Date.now(),
@@ -54,6 +56,7 @@ export function restoreBackupCommand(
     at: backup.snappedAt,
     made_at: now,
     nonce,
+    machine,
     ...mounts,
   };
 }
@@ -65,7 +68,6 @@ export async function approvedBackupRestore(
   machine: MachineId,
   backup: { readonly origin: string; readonly manifest: string; readonly record: string; readonly guid: string; readonly snappedAt: number },
 ): Promise<Approved<Signed>> {
-  const { copyStep } = await import("@ployz/sdk/authority");
   const copy: CopyTerms = {
     ...await copyTerms(queryClient, organizationSlug, {
       namespace: staged.namespace,
@@ -79,14 +81,15 @@ export async function approvedBackupRestore(
     backup: { manifest: backup.manifest, record: backup.record },
     origin: backup.origin,
   };
+  const { copyStep } = await import("@ployz/sdk/authority");
   return { approval: await approveStep(null, copy.cluster, (signer, at) => copyStep(timedAt(copy, at), signer), "passkey"), expiresAt: copy.expires_at };
 }
 
 export async function restoreSignedWithProposal(
   queryClient: QueryClient, organizationSlug: string, owner: SessionOwner | null, terms: RestoreTerms, operation: OperationId,
 ): Promise<Approval<Signed>> {
-  const { copyStep } = await import("@ployz/sdk/authority");
   const copy = { ...await copyTerms(queryClient, organizationSlug, terms), operation };
+  const { copyStep } = await import("@ployz/sdk/authority");
   return approveStep(owner, copy.cluster, (signer, at) => copyStep(timedAt(copy, at), signer));
 }
 

@@ -28,7 +28,6 @@ const onSave = vi.fn();
 let active: DeploymentSummary[] = [];
 /** The newest numbered Deployment: null before the first Deploy, undefined until it loads. */
 let latest: DeploymentSummary | null | undefined = null;
-let storage: (deploymentId: string) => string | null = () => null;
 /** Secrets without a value the next Deploy leaves out. */
 let notSet = 0;
 /** Edits not yet saved, and the latest Save when part of it is left to deploy. */
@@ -43,7 +42,6 @@ let settle: (lists: { active: DeploymentSummary[]; latest: DeploymentSummary | n
 beforeEach(() => {
   active = [];
   latest = null;
-  storage = () => null;
   notSet = 0;
   stagedChanges = undefined;
   undeployedSave = null;
@@ -73,7 +71,7 @@ function open(url: string, groups: ChangeGroup[] = [], totalChanges = 0, canSave
         {agent ? <aside aria-label="Agent"><div ref={setDock} /></aside> : null}
         <section aria-label="Canvas"><div ref={setSlot} /></section>
         <BottomBar groups={groups} totalChanges={totalChanges} stagedChanges={stagedChanges} undeployedSave={undeployedSave} ranNothingSave={ranNothingSave} canSave={canSave} onDeploy={onDeploy} onSave={onSave}
-          onDiscardAll={onDiscardAll} onDiscardNode={() => {}} onDiscardRow={() => {}} active={lists.active} latest={lists.latest} storage={storage} notSet={notSet} busy={busy} />
+          onDiscardAll={onDiscardAll} onDiscardNode={() => {}} onDiscardRow={() => {}} active={lists.active} latest={lists.latest} notSet={notSet} busy={busy} />
         <Outlet />
       </BottomBarSlot.Provider>
       </AgentDock.Provider>

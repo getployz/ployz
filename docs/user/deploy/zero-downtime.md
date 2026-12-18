@@ -97,6 +97,11 @@ and says why. When several services stopped partway, it names each one.
 
 ## When a server is cut off during a deploy
 
+For a service with a domain, Ployz checks the routes that each server has loaded before it
+takes the last serving replica out of traffic. This includes private DNS on servers where
+you turned off web traffic. If a server can't confirm the switch, the old replica can keep
+serving alongside the new version. Restore connectivity and deploy again.
+
 Ployz waits up to five minutes for each server to switch. If a server is cut off or powered off,
 the deploy keeps the new replicas, leaves the old one running there, exits 3, and says so. When
 web-2 was already down as the deploy started:

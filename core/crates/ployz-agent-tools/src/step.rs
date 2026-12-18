@@ -107,6 +107,10 @@ pub enum CatalogQuery {
 /// The one write a call may make.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "at", content = "write", rename_all = "snake_case")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one write per tool call, matched by its Store command in place"
+)]
 pub enum Write {
     /// A Config Store command.
     Store(Command),
@@ -226,7 +230,7 @@ pub enum Moment {
     At { at: Timestamp },
 }
 
-/// Log lines a Server's own process wrote: the Ployz daemon, Docker or Corrosion.
+/// Log lines a Server's own process wrote: the Ployz daemon or Docker.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ServerLogsQuery {
@@ -397,22 +401,7 @@ pub enum VolumeRun {
     Mirror {
         to: ServerRef,
     },
-    Sync {
-        full: bool,
-    },
-    Move {
-        to: ServerRef,
-    },
-    Release {
-        loss: Option<AcceptedLoss>,
-    },
-    RemoveMirror {
-        loss: Option<AcceptedLoss>,
-    },
-    Restore {
-        from: ServerRef,
-    },
-    /// Set a deployed Volume's size limit on every Server that holds a copy.
+    /// Set a deployed Volume's size limit on the Server that writes it.
     Resize {
         maximum_bytes: ployz_core::ProvisionedVolumeMaximumBytes,
     },

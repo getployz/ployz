@@ -9,14 +9,14 @@ use std::{
 
 use ployz_core::{
     CLOUDFLARE_EDGE_PORT, CLOUDFLARE_RANGES, ContractDescription, MANAGEMENT_PORT, MachineSubnet,
-    ManagementAddress, RETIRED_FENCE_CAPABILITY, VOLUME_SEND_PORT, mesh_cidr,
+    ManagementAddress, RETIRED_FENCE_CAPABILITY, VOLUME_SEND_PORT, WAYPOST_PORT, mesh_cidr,
 };
 
 use crate::dns;
 
 use super::{
-    CORROSION_GOSSIP_PORT, DOCKER_NETWORK_NAME, MACHINE_API_PORT, NetworkError,
-    TUNNEL_NETWORK_NAME, UNREGISTRY_PORT, WIREGUARD_INTERFACE_NAME, WIREGUARD_PORT,
+    DOCKER_NETWORK_NAME, MACHINE_API_PORT, NetworkError, TUNNEL_NETWORK_NAME, UNREGISTRY_PORT,
+    WIREGUARD_INTERFACE_NAME, WIREGUARD_PORT,
     bridge::retired::{Fenced, Retired},
     docker_firewall::{Dockerd, Ipv6Off},
 };
@@ -184,6 +184,7 @@ fn install(
     let gateway = subnet.gateway().0;
     let dns_port = dns::PORT;
     let mut ipv4 = mesh_ports();
+    ipv4.push(format!("-p udp --dport {WAYPOST_PORT} -j ACCEPT"));
     for protocol in ["udp", "tcp"] {
         ipv4.push(format!(
             "-i {DOCKER_NETWORK_NAME} -d {gateway} -p {protocol} --dport {dns_port} -j ACCEPT"
@@ -1054,7 +1055,11 @@ fn management_policy(management_address: ManagementAddress) -> Vec<String> {
     let management = format!("{}/128", management_address.0);
     let mesh = mesh_cidr();
     let mut rules = mesh_ports();
-    for (protocol, port) in [("tcp", MACHINE_API_PORT), ("udp", CORROSION_GOSSIP_PORT)] {
+    rules.push(format!(
+        "! -d {mesh} -p udp --dport {WAYPOST_PORT} -j ACCEPT"
+    ));
+    let mesh_only = [("tcp", MACHINE_API_PORT), ("udp", WAYPOST_PORT)];
+    for (protocol, port) in mesh_only {
         rules.push(format!(
             "-i {WIREGUARD_INTERFACE_NAME} -s {mesh} -p {protocol} --dport {port} -j ACCEPT"
         ));
@@ -1070,12 +1075,14 @@ fn management_policy(management_address: ManagementAddress) -> Vec<String> {
     rules.push(format!(
         "-i lo -d {management} -p tcp --dport {UNREGISTRY_PORT} -j ACCEPT"
     ));
-    for port in [MACHINE_API_PORT, UNREGISTRY_PORT, VOLUME_SEND_PORT] {
+    for (protocol, port) in mesh_only {
+        rules.push(format!(
+            "-d {management} -p {protocol} --dport {port} -j DROP"
+        ));
+    }
+    for port in [UNREGISTRY_PORT, VOLUME_SEND_PORT] {
         rules.push(format!("-d {management} -p tcp --dport {port} -j DROP"));
     }
-    rules.push(format!(
-        "-d {management} -p udp --dport {CORROSION_GOSSIP_PORT} -j DROP"
-    ));
     rules
 }
 

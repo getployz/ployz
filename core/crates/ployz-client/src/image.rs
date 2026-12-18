@@ -87,6 +87,22 @@ impl Coded for PushError {
     }
 }
 
+impl From<PushError> for RpcError {
+    fn from(error: PushError) -> Self {
+        match error {
+            PushError::Cluster(error) => rpc_error(error),
+            PushError::PeerPull(error) | PushError::ImageIngest(error) => error,
+            PushError::VariantUnavailable { .. }
+            | PushError::BuildIncomplete { .. }
+            | PushError::InvalidReference { .. }
+            | PushError::Cancelled
+            | PushError::InvalidSelector(_)
+            | PushError::Selector(_)
+            | PushError::UnsupportedImageStore => Self::new(error.code(), error.to_string()),
+        }
+    }
+}
+
 struct Cancellation<'token> {
     token: &'token tokio_util::sync::CancellationToken,
 }
@@ -385,7 +401,7 @@ async fn hold(client: &mut Client, source: &MachineId, image: &str) -> Result<()
                 registry_auth: None,
                 registry_login: None,
             },
-            Call::keyed().to(&MachineTarget::from(source)),
+            Call::converging().to(&MachineTarget::from(source)),
         )
         .await
         .map(drop)
@@ -445,7 +461,7 @@ async fn registry_pull(
                 registry_auth: None,
                 registry_login,
             },
-            Call::keyed().to(&MachineTarget::from(dest)),
+            Call::converging().to(&MachineTarget::from(dest)),
         )
         .await
         .or_else(|error| pulls_on_create(answered_by(dest, error).pulling(image, policy)))
@@ -561,13 +577,13 @@ pub async fn copy_running_image(
     };
     let source = PeerSource::open(&mut client, source.id)
         .await
-        .map_err(|error| ingest_error(rpc_error(error)))?;
+        .map_err(|error| ingest_error(answered_by(&source.id, error)))?;
     for pull in pulls {
         tokio::select! {
             biased;
             () = cancellation.cancelled() => return Err(PushError::Cancelled),
             pulled = source.pull_into(&mut client, &dest.id, pull, platform) => {
-                pulled.map_err(|error| PushError::PeerPull(rpc_error(error)))?;
+                pulled.map_err(|error| PushError::PeerPull(answered_by(&dest.id, error)))?;
             }
         }
     }
@@ -617,6 +633,7 @@ mod tests {
                 name: MachineName::parse(format!("machine-{seed}")).unwrap(),
                 subnet: format!("10.210.{seed}.0/24").parse().unwrap(),
                 public_key: WireGuardPublicKey([seed; 32]),
+                waypost_key: ployz_core::WaypostPublicKey([8; 32]),
                 public_ip: None,
                 advertised_endpoints: Vec::new(),
                 runtime: Default::default(),

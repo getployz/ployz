@@ -26,7 +26,7 @@ use crate::cloud::login::{CredentialStore, LoginError, Organization};
 use crate::cloud::origin::{CloudOrigin, DEFAULT_CLOUD};
 use crate::enrollment::EnrollPlan;
 use crate::enrollment::cloud::TokenFrom;
-use crate::enrollment::plan::Shaping;
+use crate::enrollment::plan::{ABANDON_SEALING_KEY, Shaping};
 use crate::env;
 use crate::provisioning::Installation;
 
@@ -94,6 +94,13 @@ pub(crate) fn command(command: Command) -> Command {
          open a Door after with ployz ingress use",
     ))
     .arg(switch("reset", None).help("Reset an initialized Server before enrollment"))
+    .arg(
+        value(ABANDON_SEALING_KEY, None)
+            .value_name("SEALING_KEY")
+            .value_parser(|key: &str| ployz_core::SealingPublicKey::try_from(key.to_owned()))
+            .help("Start a new Cluster in place of the one with this Sealing Key, which you no longer have; its sealed values can't be opened again")
+            .conflicts_with_all(["code", "wait", "standalone"]),
+    )
     .arg(
         switch("show-recovery-code", None)
             .help("Print the recovery code under --json when founding a Cluster"),
@@ -196,6 +203,12 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
     let founds = servers
         .as_ref()
         .is_ok_and(|answer| answer.servers.is_empty());
+    if matches.contains_id(ABANDON_SEALING_KEY) && !founds {
+        servers?;
+        return Err(Error::conflict(format!(
+            "--{ABANDON_SEALING_KEY} starts a new Cluster, and your Organization still has Servers, so nothing changed. If one of them is a new Cluster you already started and you never saw its recovery code, run ployz recovery rotate on it. If you are locked out of the old key, follow Start over in Ployz Cloud from its first step."
+        )));
+    }
     let releases = servers
         .map(|answer| {
             answer
@@ -205,7 +218,7 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
         })
         .into_iter()
         .flatten();
-    behind_the_cluster(env!("CARGO_PKG_VERSION"), releases)?;
+    check_install_version(env!("CARGO_PKG_VERSION"), releases)?;
     let founds_over_ssh = founds && matches.get_one::<String>("destination").is_some();
     let passkeys = if founds_over_ssh {
         let account = runtime.block_on(passkey::yours(
@@ -646,20 +659,25 @@ async fn paste(
     wait_joined(out, acting, &minted.id, another).await
 }
 
-/// A Server added from here runs this CLI's release, so a CLI older than the newest Server
-/// would add one behind the rest: refused. A release that isn't a published version, or
-/// a Cluster Cloud couldn't read, refuses nothing.
-fn behind_the_cluster(cli: &str, releases: impl Iterator<Item = String>) -> Result<(), Error> {
+fn check_install_version(cli: &str, releases: impl Iterator<Item = String>) -> Result<(), Error> {
     let Ok(cli) = MachineVersion::parse(cli) else {
         return Ok(());
     };
-    let Some(newest) = releases
-        .filter_map(|release| MachineVersion::parse(release).ok())
-        .max()
-        .filter(|newest| *newest > cli)
-    else {
+    let mut newest = cli.clone();
+    for server in releases.filter_map(|release| MachineVersion::parse(release).ok()) {
+        if server.line() != cli.line() {
+            return Err(Error::coded(
+                RpcErrorCode::Unsupported,
+                format!(
+                    "This Cluster includes a Server running Ployz {server}. Use a CLI from its release line or start a fresh Cluster."
+                ),
+            ));
+        }
+        newest = newest.max(server);
+    }
+    if newest == cli {
         return Ok(());
-    };
+    }
     let update = format!("curl -fsSL {INSTALLER_URL} | sh");
     Err(Error::coded(
         RpcErrorCode::Unsupported,
@@ -888,7 +906,7 @@ mod tests {
     use super::*;
 
     const SHAPING_SWITCHES: [&str; 3] = ["reset", "yes", "ingress-closed"];
-    const SHAPING_VALUES: [&str; 13] = [
+    const SHAPING_VALUES: [&str; 14] = [
         "name",
         "storage",
         "public-ip",
@@ -902,6 +920,7 @@ mod tests {
         "network",
         "cluster-name",
         "version",
+        ABANDON_SEALING_KEY,
     ];
 
     fn shaping_args(matches: &ArgMatches) -> Result<Vec<String>, Error> {
@@ -1023,7 +1042,7 @@ mod tests {
                 .into_iter()
         };
         let refused =
-            behind_the_cluster("0.4.0-beta.3", releases(&["0.4.0-beta.3", "0.4.0-beta.10"]))
+            check_install_version("0.4.0-beta.3", releases(&["0.4.0-beta.3", "0.4.0-beta.10"]))
                 .unwrap_err()
                 .report();
         assert!(
@@ -1033,18 +1052,20 @@ mod tests {
             "{}",
             refused.message
         );
+        let mixed = check_install_version("0.5.0", releases(&["0.4.0", "0.5.0"])).unwrap_err();
+        assert_eq!(mixed.report().code, RpcErrorCode::Unsupported);
         for allowed in [
             &["0.4.0-beta.3"][..],
-            &["0.3.19", "0.4.0-beta.2"],
+            &["0.4.0-beta.1", "0.4.0-beta.2"],
             &["dev", ""],
             &[],
         ] {
             assert!(
-                behind_the_cluster("0.4.0-beta.3", releases(allowed)).is_ok(),
+                check_install_version("0.4.0-beta.3", releases(allowed)).is_ok(),
                 "{allowed:?}"
             );
         }
-        assert!(behind_the_cluster("dev", releases(&["9.9.9"])).is_ok());
+        assert!(check_install_version("dev", releases(&["9.9.9"])).is_ok());
     }
 
     fn device_line() -> ployz_core::first_key::LineKey {
@@ -1120,7 +1141,9 @@ mod tests {
             "--cluster-name",
             "acme",
             "--version",
-            "0.3.0",
+            "0.5.3",
+            "--abandon-sealing-key",
+            "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
             "--reset",
             "--yes",
             "--ingress-closed",
@@ -1190,7 +1213,7 @@ mod tests {
 
     #[test]
     fn the_pasted_line_repeats_each_given_flag_as_the_command_line_wrote_it() {
-        let cases: [(&[&str], &[&str]); 18] = [
+        let cases: [(&[&str], &[&str]); 19] = [
             (&[], &[]),
             (&["--name", "web-1"], &["--name", "web-1"]),
             (&["--name=web-1"], &["--name", "web-1"]),
@@ -1234,8 +1257,19 @@ mod tests {
                 &["--storage", "zfs:/dev/disk/by-id/virtio data"],
                 &["--storage", "zfs:/dev/disk/by-id/virtio data"],
             ),
-            (&["--version", "0.3.0"], &["--version", "0.3.0"]),
+            (&["--version", "0.5.3"], &["--version", "0.5.3"]),
             (&["--cluster-name", "acme"], &["--cluster-name", "acme"]),
+            (
+                &[
+                    "--reset",
+                    "--abandon-sealing-key=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+                ],
+                &[
+                    "--abandon-sealing-key",
+                    "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+                    "--reset",
+                ],
+            ),
             (
                 &["--ingress-closed", "--yes", "--reset"],
                 &["--reset", "--yes", "--ingress-closed"],
@@ -1266,7 +1300,7 @@ mod tests {
                 "--ingress-closed",
                 "--yes",
                 "--version",
-                "0.3.0",
+                "0.5.3",
                 "--label-add",
                 "k=a b",
                 "--storage",
@@ -1276,7 +1310,7 @@ mod tests {
             ])
             .unwrap(),
             format!(
-                "curl -fsSL https://ployz.sh/ | sh -s -- {version} && sudo --preserve-env=PLOYZ_ENROLL_TOKEN ployz server add --key {} --name web-1 --storage 'zfs:/dev/x y' --label-add 'k=a b' --version 0.3.0 --yes --ingress-closed",
+                "curl -fsSL https://ployz.sh/ | sh -s -- {version} && sudo --preserve-env=PLOYZ_ENROLL_TOKEN ployz server add --key {} --name web-1 --storage 'zfs:/dev/x y' --label-add 'k=a b' --version 0.5.3 --yes --ingress-closed",
                 device_line()
             )
         );
@@ -1369,7 +1403,7 @@ mod tests {
                 "--network",
                 "10.9.0.0/16",
                 "--version",
-                "0.3.0",
+                "0.5.3",
             ],
             &[
                 "--token-stdin",
@@ -1414,7 +1448,7 @@ mod tests {
     fn an_environment_sourced_version_is_pasted_and_a_default_is_not() {
         const CHILD: &str = "PLOYZ_PIN_ENV_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            for (version, pasted_flag) in [(Some("9.9.9"), true), (None, false)] {
+            for (version, pasted_flag) in [(Some("0.5.9"), true), (None, false)] {
                 let mut child = std::process::Command::new(std::env::current_exe().unwrap());
                 child
                     .args([
@@ -1440,7 +1474,7 @@ mod tests {
         }
         let shape = shaped(&[]).unwrap();
         if std::env::var(CHILD).unwrap() == "given" {
-            assert_eq!(shape, ["--version", "9.9.9"]);
+            assert_eq!(shape, ["--version", "0.5.9"]);
         } else {
             assert!(shape.is_empty(), "{shape:?}");
         }

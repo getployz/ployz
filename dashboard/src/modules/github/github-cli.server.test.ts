@@ -96,7 +96,7 @@ it("withholds a binary or oversized file, with a note and no content", async () 
     contents("dump.sql", { type: "file", size: FILE_BYTES + 1, encoding: "none", content: "" }));
   expect(large._tag === "Success" && large.success).toEqual({
     repository: "acme/web", ref: "main", path: "dump.sql", size: FILE_BYTES + 1,
-    note: `dump.sql is ${FILE_BYTES + 1} bytes, over the 64 KiB github cat reads.`,
+    note: "dump.sql is over the 65.5 KB github cat reads.",
   });
 });
 

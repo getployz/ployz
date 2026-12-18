@@ -212,8 +212,8 @@ impl Walk {
     }
 }
 
-/// Random table writes reach an entry that is always subscribed; a reader takes live
-/// batches, snapshots cut short and full reconnects. After every message the reader's
+/// Random table writes reach an entry that is always subscribed; a reader takes the
+/// waiting live ops in batches, snapshots cut short and full reconnects. After every message the reader's
 /// mirror of the returned ops equals its view, and whenever it is live its view equals
 /// the entry's.
 #[test]
@@ -232,7 +232,7 @@ fn a_reader_converges_on_the_entry_through_any_walk() {
         entry_rows.apply(RuntimeChange::Ready).unwrap();
         let mut reader = RuntimeRows::new();
         let mut mirror = Mirror::new();
-        let mut outbox = RuntimeOutbox::default();
+        let mut waiting = Vec::new();
         let mut live = false;
         for _ in 0..60 {
             let mut changed = Vec::new();
@@ -247,9 +247,9 @@ fn a_reader_converges_on_the_entry_through_any_walk() {
                     }
                 });
             }
-            outbox.push(entry_rows.apply(rows(changed)).unwrap());
+            waiting.extend(entry_rows.apply(rows(changed)).unwrap());
             let emitted = match (live, walk.next(6)) {
-                (true, 0..=2) => reader.apply(rows(outbox.take())).unwrap(),
+                (true, 0..=2) => reader.apply(rows(std::mem::take(&mut waiting))).unwrap(),
                 (true, 3) => Vec::new(),
                 (_, 4) if reader.ready() => {
                     // A snapshot cut short by a reconnect.
@@ -267,7 +267,7 @@ fn a_reader_converges_on_the_entry_through_any_walk() {
                     Vec::new()
                 }
                 _ => {
-                    outbox = RuntimeOutbox::default();
+                    waiting.clear();
                     let mut emitted = reader
                         .apply(RuntimeChange::Snapshot { entry: entry() })
                         .unwrap();
@@ -289,7 +289,7 @@ fn a_reader_converges_on_the_entry_through_any_walk() {
                 held(reader.view()),
                 "seed {seed}: the mirror diverged from the view"
             );
-            if live && outbox.is_empty() {
+            if live && waiting.is_empty() {
                 assert_eq!(
                     held(reader.view()),
                     held(entry_rows.view()),
@@ -300,26 +300,102 @@ fn a_reader_converges_on_the_entry_through_any_walk() {
     }
 }
 
+fn snapshot_of(hosts: &[&str]) -> Vec<RowOp> {
+    hosts
+        .iter()
+        .map(|host| RowOp::Put(certificate(host, CertificateAvailability::Available)))
+        .collect()
+}
+
+/// A snapshot one row or one byte over the budget is dropped whole, at the page that
+/// crosses it, on the reader and on the entry alike. The rows shown before stay, the
+/// open snapshot is gone, and a later snapshot within the budget folds as usual.
 #[test]
-fn a_slow_reader_gets_each_keys_newest_state() {
-    let mut outbox = RuntimeOutbox::default();
-    let first = certificate("a.example.com", CertificateAvailability::Pending);
-    let second = certificate("a.example.com", CertificateAvailability::Available);
-    outbox.push([
-        RowOp::Put(first),
-        RowOp::Put(second.clone()),
-        incomplete("a.example.com"),
-        incomplete("a.example.com"),
-    ]);
-    outbox.push([del("b.example.com"), incomplete("b.example.com")]);
-    assert_eq!(
-        outbox.take(),
-        vec![
-            RowOp::Put(second),
-            incomplete("a.example.com"),
-            del("b.example.com"),
-            incomplete("b.example.com")
-        ]
-    );
-    assert!(outbox.is_empty());
+fn a_snapshot_over_the_budget_is_dropped_whole_and_the_last_view_stays() {
+    let shown = snapshot_of(&["a.example.com", "b.example.com"]);
+    let shown_bytes: usize = shown.iter().map(encoded_len).sum();
+    let over = snapshot_of(&["a.example.com", "b.example.com", "c.example.com"]);
+    let budgets = [
+        RuntimeLimits {
+            rows: 2,
+            bytes: usize::MAX,
+        },
+        RuntimeLimits {
+            rows: usize::MAX,
+            bytes: shown_bytes,
+        },
+    ];
+    for limits in budgets {
+        let mut reader = RuntimeRows::with_limits(limits);
+        reader
+            .apply(RuntimeChange::Snapshot { entry: entry() })
+            .unwrap();
+        reader.apply(rows(shown.clone())).unwrap();
+        reader.apply(RuntimeChange::Ready).unwrap();
+        let before = held(reader.view());
+
+        reader
+            .apply(RuntimeChange::Snapshot { entry: entry() })
+            .unwrap();
+        let mut pages = over.iter().cloned().map(|op| rows(vec![op]));
+        for page in pages.by_ref().take(2) {
+            assert_eq!(reader.apply(page), Ok(Vec::new()), "{limits:?}");
+        }
+        assert_eq!(
+            reader.apply(pages.next().unwrap()),
+            Err(RowsError::TooLarge { limits }),
+            "{limits:?}"
+        );
+        assert_eq!(held(reader.view()), before, "{limits:?}");
+        assert!(reader.ready(), "{limits:?}");
+        assert_eq!(
+            reader.apply(RuntimeChange::Ready),
+            Err(RowsError::ReadyWithoutSnapshot),
+            "{limits:?}: the dropped snapshot stays dropped"
+        );
+
+        let mut entry_rows = RuntimeRows::with_limits(limits);
+        let first = entry_rows
+            .publish(
+                entry(),
+                shown.clone(),
+                "2026-11-30T07:00:00Z",
+                RuntimeChangesRequest::default(),
+                ROWS_PAGE_BYTES,
+            )
+            .unwrap();
+        for message in first {
+            reader.apply(message).unwrap();
+        }
+        assert_eq!(
+            entry_rows.publish(
+                entry(),
+                over.clone(),
+                "2026-11-30T07:00:01Z",
+                RuntimeChangesRequest::default(),
+                1,
+            ),
+            Err(RowsError::TooLarge { limits }),
+            "{limits:?}: the entry refuses before it sends a page"
+        );
+        assert_eq!(held(entry_rows.view()), before, "{limits:?}");
+
+        let smaller = snapshot_of(&["c.example.com"]);
+        reader
+            .apply(RuntimeChange::Snapshot { entry: entry() })
+            .unwrap();
+        reader.apply(rows(smaller)).unwrap();
+        assert_eq!(
+            reader.apply(RuntimeChange::Ready).unwrap(),
+            vec![
+                del("a.example.com"),
+                del("b.example.com"),
+                RowOp::Put(certificate(
+                    "c.example.com",
+                    CertificateAvailability::Available
+                ))
+            ],
+            "{limits:?}"
+        );
+    }
 }

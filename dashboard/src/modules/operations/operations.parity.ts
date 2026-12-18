@@ -3,16 +3,14 @@ import { ClusterName, RenameClusterInput } from "#/modules/cluster-name/cluster-
 import { SetUpCloudflareInput, SwitchDoorsInput } from "#/modules/ingress/doors";
 import { DOORS_WANTS } from "#/modules/ingress/doors.states";
 import { PRIVATE_ACCESS_WANTS, SetPrivateAccessInput } from "#/modules/private-access/private-access";
-import { EnqueueMachineRemoveInput, ForgetServerInput, ForgetServersInput } from "#/modules/machines/machine-removal";
+import { RemoveServerInput, ForgetServerInput, ForgetServersInput } from "#/modules/machines/machine-removal";
 import { RemoveNamespaceInput } from "#/modules/machines/namespace-cleanup";
 import { RequestServerDrainInput } from "#/modules/machines/server-drain";
 import { RegionSchema } from "#/modules/machines/server-region-rules";
 import { BuildConcurrencyChangeSchema, RequestServerPolicyChangeInput } from "#/modules/machines/server-policy";
-import { CleanNamespace, DrainServer, ForgetServer, ForgetServers, RemoveServer, SetUpCloudflare, UpgradeServer, VOLUME_RUN_BODIES } from "#/modules/operations/cli-wire";
+import { CleanNamespace, DrainServer, ForgetServer, ForgetServers, RemoveServer, ResizeVolume, SetUpCloudflare, UpgradeServer } from "#/modules/operations/cli-wire";
 import { RequestServerUpgradeInput } from "#/modules/server-upgrade/server-upgrade";
-import { DeleteCopyInput, StageRestoreInput } from "#/modules/volume-placement/volume-placement";
-import { ResizeVolumeInput } from "#/modules/volume-run/resize";
-import { VolumeInput } from "#/modules/volume-run/volume-run";
+import { AddMirrorInput, ResizeVolumeInput } from "#/modules/volumes/volume-inputs";
 import { MoveServiceInput } from "#/modules/service-move/service-move";
 import { ActServiceInput } from "#/modules/service-act/service-act";
 import { BackUpVolumeInput } from "#/modules/backups/backups";
@@ -25,10 +23,10 @@ type Carries<O extends string> = { readonly [K in O]: Carried };
 type Struct = Schema.Struct<Schema.Struct.Fields>;
 type Surfaces<O extends string> = {
   /** `ployz` through `/api/cli`: `:id` is the route's id segment, the rest are body fields. */
-  readonly cli: { readonly route: string; readonly body: Struct | null; readonly options: Carries<O> } | Absent;
-  readonly agent: { readonly tool: string; readonly selects?: string; readonly options: Carries<O> } | Absent;
+  readonly cli: { readonly route: string; readonly body: Struct | null; readonly unkeyed?: Readonly<Record<string, string>>; readonly options: Carries<O> } | Absent;
+  readonly agent: { readonly tool: string; readonly selects?: string; readonly unkeyed?: string; readonly options: Carries<O> } | Absent;
   /** The dashboard's server fn and the input it validates. `ungated` says why it skips the approval gate. */
-  readonly ui: { readonly fn: string; readonly input: Struct; readonly ungated?: string; readonly options: Carries<O> } | Absent;
+  readonly ui: { readonly fn: string; readonly input: Struct; readonly ungated?: string; readonly unkeyed?: string; readonly options: Carries<O> } | Absent;
 };
 
 type Operation<F extends Schema.Struct.Fields> = {
@@ -48,8 +46,6 @@ const UI_FOLLOWS = { omitted: "The page follows the run live." } as const;
 const CLI_APPROVAL = { omitted: "The CLI asks for an approval, which shows the loss." } as const;
 const AGENT_ENVIRONMENT = { via: ["project", "environment"] } as const;
 const AGENT_LOSS = { via: ["accept_volume_loss", "version"] } as const;
-const STAGED = { absent: "The dashboard stages it in the Volume's placement, and the deploy runs it." } as const;
-const VOLUME_RUNS = "POST volumes/:id/runs";
 
 const SERVICE_ACT_SURFACES = {
   cli: { absent: "`ployz service` reaches the Servers through Server Access, not a Cloud run." },
@@ -112,8 +108,8 @@ export const OPERATION_PARITY = {
       },
       agent: { tool: "server_remove", options: { server: { via: "server" }, acceptLoss: AGENT_LOSS } },
       ui: {
-        fn: "enqueueMachineRemoveServerFn",
-        input: EnqueueMachineRemoveInput,
+        fn: "removeServerServerFn",
+        input: RemoveServerInput,
         ungated: "The human confirms in the page's own dialog.",
         options: { server: { via: "machineId" }, acceptLoss: { via: "confirmDataLoss" } },
       },
@@ -125,6 +121,7 @@ export const OPERATION_PARITY = {
       cli: {
         route: "POST servers/:id/forget",
         body: ForgetServer,
+        unkeyed: { "POST servers/:id/departed": "It records the Servers the Cluster no longer lists and answers whether Cloud still keeps this one, so a resend comes to the same answer." },
         options: { server: { via: ":id" } },
       },
       agent: { tool: "server_remove", selects: "forget", options: { server: { via: "server" } } },
@@ -214,6 +211,7 @@ export const OPERATION_PARITY = {
         fn: "requestServerPolicyChangeServerFn",
         input: RequestServerPolicyChangeInput,
         ungated: "The human is the one changing the Server.",
+        unkeyed: "It sets the values the person picked, so a resend sets the same values again.",
         options: {
           server: { via: "machineId" },
           acceptsBuilds: { via: "change" },
@@ -240,6 +238,7 @@ export const OPERATION_PARITY = {
         fn: "removeNamespaceServerFn",
         input: RemoveNamespaceInput,
         ungated: "The human confirms in the page's own dialog.",
+        unkeyed: "It removes the Namespace while the dialog waits and queues nothing, so a resend finds nothing left to remove.",
         options: { namespace: { via: "namespace" }, acceptLoss: { via: "confirmDataLoss" } },
       },
     },
@@ -247,162 +246,52 @@ export const OPERATION_PARITY = {
   "volume.mirror": operation({
     options: Schema.Struct({ volume: Name, environment: Name, to: Name, wait: Seconds }),
     surfaces: {
-      cli: {
-        route: VOLUME_RUNS,
-        body: VOLUME_RUN_BODIES.mirror,
-        options: { volume: { via: ":id" }, environment: { via: "environment" }, to: { via: "to" }, wait: CLI_FOLLOWS },
-      },
+      cli: { absent: "`ployz volume mirror` reaches the Servers through Server Access, not a Cloud run." },
       agent: {
         tool: "volume_mirror",
         options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT, to: { via: "server" }, wait: { via: "wait_seconds" } },
       },
-      ui: STAGED,
-    },
-  }),
-  "volume.sync": operation({
-    options: Schema.Struct({ volume: Name, environment: Name, full: Schema.Boolean, wait: Seconds }),
-    surfaces: {
-      cli: {
-        route: VOLUME_RUNS,
-        body: VOLUME_RUN_BODIES.sync,
-        options: { volume: { via: ":id" }, environment: { via: "environment" }, full: { via: "full" }, wait: CLI_FOLLOWS },
-      },
-      agent: {
-        tool: "volume_mirror",
-        options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT, full: { via: "full" }, wait: { via: "wait_seconds" } },
-      },
       ui: {
-        fn: "refreshMirrorServerFn",
-        input: VolumeInput,
+        fn: "addMirrorServerFn",
+        input: AddMirrorInput,
+        ungated: "A mirror only copies the Volume; it changes nothing a Service reads.",
         options: {
           volume: { via: "volumeId" },
           environment: { via: "environment" },
-          full: { omitted: "Sync now sends only what changed; a clean full send is a CLI or agent call." },
-          wait: UI_FOLLOWS,
+          to: { via: "to" },
+          wait: { omitted: "The page reads the mirror's progress from its Servers." },
         },
       },
     },
   }),
   "volume.move": operation({
-    options: Schema.Struct({ volume: Name, environment: Name, to: Name, wait: Seconds }),
+    options: Schema.Struct({ volume: Name, environment: Name, to: Name }),
     surfaces: {
-      cli: {
-        route: VOLUME_RUNS,
-        body: VOLUME_RUN_BODIES.move,
-        options: { volume: { via: ":id" }, environment: { via: "environment" }, to: { via: "to" }, wait: CLI_FOLLOWS },
-      },
+      cli: { absent: "`ployz volume mirror`, then `ployz service move` and `ployz deploy`; no Cloud run moves a Volume." },
       agent: {
         tool: "volume_move",
-        options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT, to: { via: "to" }, wait: { via: "wait_seconds" } },
+        options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT, to: { via: "to" } },
       },
-      ui: STAGED,
-    },
-  }),
-  "volume.release": operation({
-    options: Schema.Struct({ volume: Name, environment: Name, acceptLoss: Names, wait: Seconds }),
-    surfaces: {
-      cli: {
-        route: VOLUME_RUNS,
-        body: VOLUME_RUN_BODIES.release,
-        options: { volume: { via: ":id" }, environment: { via: "environment" }, acceptLoss: CLI_APPROVAL, wait: CLI_FOLLOWS },
-      },
-      agent: {
-        tool: "volume_release",
-        options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT, acceptLoss: AGENT_LOSS, wait: { via: "wait_seconds" } },
-      },
-      ui: { absent: "The dashboard has no release control." },
-    },
-  }),
-  "volume.remove_mirror": operation({
-    options: Schema.Struct({ volume: Name, environment: Name, slot: Name, confirmName: Name, ifOldCopy: Schema.Boolean, acceptLoss: Names }),
-    surfaces: {
-      cli: {
-        route: VOLUME_RUNS,
-        body: VOLUME_RUN_BODIES.delete_mirror,
-        options: { volume: { via: ":id" }, environment: { via: "environment" }, slot: { via: "slot" }, confirmName: { via: "confirm" }, ifOldCopy: { via: "kind" }, acceptLoss: CLI_APPROVAL },
-      },
-      agent: {
-        tool: "volume_mirror",
-        selects: "remove",
-        options: {
-          volume: { via: "volume" },
-          environment: AGENT_ENVIRONMENT,
-          slot: { omitted: "The agent removes the Volume's mirror and never names an old copy." },
-          confirmName: { omitted: "accept_volume_loss binds the loss instead of a typed name." },
-          ifOldCopy: { omitted: "The agent removes the Volume's mirror and never names an old copy." },
-          acceptLoss: AGENT_LOSS,
-        },
-      },
-      ui: {
-        fn: "deleteCopyServerFn",
-        input: DeleteCopyInput,
-        ungated: "The human confirms in the page's own dialog.",
-        options: {
-          volume: { via: "volumeId" },
-          environment: { via: "environment" },
-          slot: { via: "server" },
-          confirmName: { omitted: "The page's own dialog confirms." },
-          ifOldCopy: { omitted: "The page deletes only an old copy, so Cloud always admits it as one." },
-          // The copy the dialog showed, which Cloud deletes only while its Server still reports it.
-          acceptLoss: { via: "copy" },
-        },
-      },
-    },
-  }),
-  "volume.restore": operation({
-    options: Schema.Struct({ volume: Name, environment: Name, from: Name, wait: Seconds }),
-    surfaces: {
-      cli: {
-        route: VOLUME_RUNS,
-        body: VOLUME_RUN_BODIES.restore,
-        options: { volume: { via: ":id" }, environment: { via: "environment" }, from: { via: "from" }, wait: CLI_FOLLOWS },
-      },
-      agent: {
-        tool: "volume_restore",
-        options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT, from: { via: "from" }, wait: { via: "wait_seconds" } },
-      },
-      ui: STAGED,
+      ui: { absent: "The dashboard moves a Service with its Volume through service.move." },
     },
   }),
   "volume.resize": operation({
-    options: Schema.Struct({ volume: Name, environment: Name, size: Bytes, wait: Seconds }),
+    options: Schema.Struct({ volume: Name, environment: Name, size: Bytes }),
     surfaces: {
       cli: {
-        route: VOLUME_RUNS,
-        body: VOLUME_RUN_BODIES.resize,
-        options: { volume: { via: ":id" }, environment: { via: "environment" }, size: { via: "maximum_bytes" }, wait: CLI_FOLLOWS },
+        route: "POST volumes/:id/resize",
+        body: ResizeVolume,
+        options: { volume: { via: ":id" }, environment: { via: "environment" }, size: { via: "maximum_bytes" } },
       },
       agent: {
         tool: "volume_update",
-        options: {
-          volume: { via: "volume" },
-          environment: AGENT_ENVIRONMENT,
-          size: { via: "size" },
-          wait: { omitted: "The agent reads the run with volume_show." },
-        },
+        options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT, size: { via: "size" } },
       },
       ui: {
         fn: "resizeVolumeServerFn",
         input: ResizeVolumeInput,
-        ungated: "The human confirms in the page's own dialog; in a Protected Environment, someone who can't protect it requests the grow instead.",
-        options: {
-          volume: { via: "volumeId" },
-          environment: { via: "environment" },
-          size: { via: "maximumBytes" },
-          wait: { omitted: "The drawer follows the run itself." },
-        },
-      },
-    },
-  }),
-  "volume.seed": operation({
-    options: Schema.Struct({ volume: Name, environment: Name, guid: Name, name: Name, at: Schema.Number }),
-    surfaces: {
-      cli: { absent: "The CLI's restore copies from a Server (volume.restore); restoring a snapshot is the dashboard's." },
-      agent: { absent: "The agent rolls a Volume back to a snapshot through volume.rollback, which a person approves." },
-      ui: {
-        fn: "stageRestoreServerFn",
-        input: StageRestoreInput,
-        options: { volume: { via: "volumeId" }, environment: { via: "environment" }, guid: { via: "guid" }, name: { via: "name" }, at: { via: "at" } },
+        ungated: "The human confirms the size in the page's own field.",
+        options: { volume: { via: "volumeId" }, environment: { via: "environment" }, size: { via: "maximumBytes" } },
       },
     },
   }),
@@ -415,7 +304,7 @@ export const OPERATION_PARITY = {
         selects: "snapshot",
         options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT, snapshot: { via: "snapshot" } },
       },
-      ui: { absent: "The dashboard's Roll back stages the restore (volume.seed) and the person signs it on the page." },
+      ui: { absent: "The dashboard's Roll back stages the restore and the person signs it on the page." },
     },
   }),
   "volume.backup": operation({

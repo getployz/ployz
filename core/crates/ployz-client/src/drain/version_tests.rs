@@ -33,6 +33,7 @@ fn server(hex: char, accepts_services: bool, enforcing: bool) -> MachineObservat
             .parse()
             .unwrap(),
         public_key: WireGuardPublicKey([hex as u8; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([8; 32]),
         public_ip: None,
         advertised_endpoints: Vec::new(),
         runtime: Default::default(),

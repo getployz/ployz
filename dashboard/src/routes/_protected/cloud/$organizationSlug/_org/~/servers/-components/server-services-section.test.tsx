@@ -32,7 +32,7 @@ const view = (latest: LatestDrain | null, requested: string | null = null) => dr
   serverNames: new Map([[web1.id, web1.name], [web2.id, web2.name]]),
   requested,
 });
-const rows = (input: { view: DrainView; left?: DrainRow[]; acceptsServices?: boolean; lastToRunServices?: boolean; unavailable?: string | null; staged?: number; gate?: RoleGate }) => {
+const rows = (input: { view: DrainView; left?: DrainRow[]; acceptsServices?: boolean; lastToRunServices?: boolean; unavailable?: string | null; gate?: RoleGate }) => {
   const onDrain = vi.fn();
   const onAcceptsServices = vi.fn();
   render(
@@ -44,7 +44,6 @@ const rows = (input: { view: DrainView; left?: DrainRow[]; acceptsServices?: boo
       left={input.left ?? []}
       onDrain={onDrain}
       unavailable={input.unavailable ?? null}
-      staged={input.staged ?? 0}
       gate={input.gate ?? { allowed: true, reason: undefined }}
     />,
   );

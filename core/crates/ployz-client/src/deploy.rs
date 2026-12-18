@@ -354,8 +354,8 @@ pub enum HeldIngress<'snapshot> {
 /// ([`crate::connect::target_read_timeout`]) is an observation gap a Deploy goes on
 /// without, whatever its membership reads: Suspect, undialed while its daemon is stopped
 /// (#3396), behind a path dropping large packets (#3510), or Up with a daemon that took
-/// the call and never replied, as a frozen one does while its Corrosion keeps it Up. A
-/// Machine that answers within the deadline, even with an error, is no gap.
+/// the call and never replied. A Machine that answers within the deadline, even with an
+/// error, is no gap.
 #[must_use]
 pub fn listing_gap(error: &RpcError) -> bool {
     error.target_unanswered()
@@ -563,39 +563,6 @@ pub struct DeploySnapshot {
     /// cover, or the entry when those rows are unread. A prune skips on any.
     pub prune_unread: BTreeMap<MachineId, RpcError>,
     pub down_with_full_disk: BTreeSet<MachineId>,
-    pub failover_holds: BTreeMap<ServiceName, FailoverHold>,
-}
-
-fn failover_held(service: &ServiceName, volume: &str, hold: &FailoverHold) -> String {
-    let FailoverHold {
-        writer,
-        on,
-        running,
-        dropped,
-        ..
-    } = hold;
-    let retire = format!("ployz volume retire {volume} --on {on}");
-    match (dropped, running) {
-        (false, _) => format!(
-            "{service} still runs on {writer}, and its failover to {on} never started, so this deploy leaves {service} on {writer}. Keep it there with {retire}, which drops the failover and discards it; nothing is lost."
-        ),
-        (true, true) => format!(
-            "{service} still runs on {writer}, and its dropped failover to {on} is still staged, so this deploy leaves {service} on {writer}. Discard it with {retire}; nothing is lost."
-        ),
-        (true, false) => format!(
-            "{service}'s dropped failover to {on} is still staged, so this deploy doesn't start {service} there. Discard it with {retire}, then deploy to start {service} on {writer} again."
-        ),
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FailoverHold {
-    pub writer: String,
-    pub on: String,
-    pub on_id: MachineId,
-    pub running: bool,
-    pub dropped: bool,
-    pub origins: Vec<ployz_core::VolumeOrigin>,
 }
 
 /// A read of a Namespace on every Server that invites a call, made alongside a plan that
@@ -808,8 +775,8 @@ impl DeploySnapshot {
             })
     }
 
-    /// The Servers an Ingress Proxy belongs on. One whose daemon says it is leaving
-    /// is on its way out with its ingress role, so it gets no proxy and owes no check.
+    /// The Servers an Ingress Proxy belongs on: reachable, holding the ingress role, and
+    /// matching the proxy's placement.
     fn ingress_eligible(&self) -> impl Iterator<Item = &MachineObservation> {
         let placement = self
             .system_ingress()
@@ -818,7 +785,7 @@ impl DeploySnapshot {
             .map(|spec| spec.placement.clone())
             .unwrap_or_default();
         self.machines.iter().filter(move |machine| {
-            machine.can_be_asked()
+            machine.invites_rpc()
                 && machine.machine.accepts_ingress
                 && ployz_core::machine_matches_placement(&machine.machine, &placement)
         })
@@ -1075,7 +1042,7 @@ pub enum SharedHome {
 
 fn volume_outside_region(volume: &str, region: &Region, at: &Region) -> String {
     format!(
-        "its Volume {volume} is in {at}. Move it with ployz volume move {volume} --to <a server in {region}>, or run it in {at}"
+        "its Volume {volume} is in {at}. Move it with ployz volume mirror {volume} --to <a server in {region}>, then ployz service move to that server, or run it in {at}"
     )
 }
 
@@ -1214,7 +1181,7 @@ pub enum PlanError {
         service: ServiceName,
     },
     /// Every copy of a Managed Volume is a slot or mid-switch; nothing can mount it.
-    #[error("{}", crate::volume_recovery::no_writer_message(.name, .copies, *.operator, .trashed_on.as_ref()))]
+    #[error("{}", crate::volume_recovery::no_writer_message(.name, .copies, *.operator, .trashed_on.as_ref(), .restage.as_deref()))]
     NoWriter {
         /// The Volume without a writer, as its owner named it.
         name: String,
@@ -1225,6 +1192,9 @@ pub enum PlanError {
         /// The Server the Volume started on, when no Deploy holds it now, as after its
         /// Environment came back from Trash: its newest data may wait in that Server's Trash.
         trashed_on: Option<MachineName>,
+        /// The staged move this Volume's copies were left by, when its source writes
+        /// again: the way back stages a new move rather than finishing this one.
+        restage: Option<Box<crate::volume_recovery::Restage>>,
     },
     /// The Volume's writer is on a Machine that accepts no services, as after a drain.
     #[error(
@@ -1310,7 +1280,7 @@ pub enum PlanError {
         replicas: Option<std::num::NonZeroU32>,
     },
     #[error(
-        "its Volume {volume} is on {machine}, which its row of replicas doesn't match. Move it with ployz volume move {volume} --to <a server the row matches>, or set the row to match {machine}"
+        "its Volume {volume} is on {machine}, which its row of replicas doesn't match. Move it with ployz volume mirror {volume} --to <a server the row matches>, then ployz service move to that server, or set the row to match {machine}"
     )]
     VolumeOutsideRows {
         volume: String,
@@ -1353,12 +1323,10 @@ pub enum PlanError {
         machine: MachineName,
         unread: Unread,
     },
-    #[error("{}", failover_held(.service, .volume, .hold))]
-    FailoverNeverStarted {
-        service: ServiceName,
-        volume: String,
-        hold: Box<FailoverHold>,
-    },
+    #[error(
+        "Docker volume {name} was deployed, but none of the listed Servers reported it. Deploy again when the Server that holds it is visible."
+    )]
+    DockerVolumeUnseen { name: String },
     /// A Docker Volume this Deploy would create, which a Machine that did not answer
     /// its listing may already hold.
     #[error("{}", holder_unknown(.name, .machine, *.unheard))]
@@ -1614,6 +1582,8 @@ fn reconnect_disk_advice(machine: &MachineName) -> String {
 /// Why the Server a Volume's first copy was placed on can't take it now.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unfit {
+    /// The signed birth and the earlier plan name different first Servers.
+    DifferentTarget,
     /// The Cluster as this plan sees it doesn't list the Server.
     Unlisted,
     /// It can't run the Service.
@@ -1625,7 +1595,10 @@ pub enum Unfit {
 impl Unfit {
     fn place(self, machine: &str) -> String {
         match self {
-            Self::Unlisted => format!("a Server you removed (id {machine})"),
+            Self::DifferentTarget => {
+                format!("a different Server (id {machine}) from the one approved")
+            }
+            Self::Unlisted => format!("a Server missing from this view (id {machine})"),
             Self::Excluded => format!("{machine}, which can't run this service"),
             Self::Full => format!("{machine}, which has no room for it"),
         }
@@ -1634,6 +1607,9 @@ impl Unfit {
     fn remedy(self, volume: &str, machine: &str) -> String {
         let reset = format!("remove {volume} and add it again. It holds no data yet.");
         match self {
+            Self::DifferentTarget => {
+                format!("Check the first placement of {volume} before deploying it again.")
+            }
             Self::Unlisted => format!(
                 "Check that Server held no data in {volume} before you remove {volume} and add it again."
             ),
@@ -1746,7 +1722,6 @@ impl PlanError {
             | Self::StatefulVolumeCount { .. }
             | Self::CannotMove { .. }
             | Self::FirstCopyUnfit { .. }
-            | Self::FailoverNeverStarted { .. }
             | Self::VolumeOriginsUnchecked { .. }
             | Self::IngressLoginUnsupported { .. } => row(Conflict, Conflict, Internal, false),
             Self::RegionUnmatched { .. }
@@ -1754,9 +1729,9 @@ impl PlanError {
             | Self::VolumeOutsideRows { .. }
             | Self::VolumesApart { .. }
             | Self::VolumeSharedAcrossRegions { .. } => row(Conflict, Conflict, Invalid, false),
-            Self::CopiesUnknown { .. } | Self::VolumeHolderUnknown { .. } => {
-                row(Unavailable, Unavailable, Internal, false)
-            }
+            Self::CopiesUnknown { .. }
+            | Self::VolumeHolderUnknown { .. }
+            | Self::DockerVolumeUnseen { .. } => row(Unavailable, Unavailable, Internal, false),
         }
     }
 
@@ -1770,7 +1745,7 @@ impl PlanError {
                 source,
             } => {
                 let mut error = source.into_rpc_error();
-                error.message = format!("Machine {machine}: {}", error.message);
+                error.message = format!("Server {machine}: {}", error.message);
                 let details = error
                     .details
                     .as_object_mut()
@@ -1809,12 +1784,12 @@ impl PlanError {
             | Self::CapacityUnknown
             | Self::ProvisionedVolumeStorageUnknown { .. }
             | Self::CopiesUnknown { .. }
+            | Self::DockerVolumeUnseen { .. }
             | Self::VolumeHolderUnknown { .. }
             | Self::VolumeServerTakesNoServices { .. }
             | Self::StatefulVolumeCount { .. }
             | Self::CannotMove { .. }
             | Self::FirstCopyUnfit { .. }
-            | Self::FailoverNeverStarted { .. }
             | Self::VolumeOriginsUnchecked { .. }
             | Self::IngressLoginUnsupported { .. }
             | Self::RegionUnmatched { .. }
@@ -1845,13 +1820,6 @@ impl PlanError {
                 serde_json::json!({ "reason": "stateful_volume_count" })
             }
             Self::CannotMove { .. } => serde_json::json!({ "reason": "cannot_move" }),
-            Self::FailoverNeverStarted { volume, hold, .. } => serde_json::json!({
-                "reason": "failover_never_started",
-                "server": hold.writer,
-                "failover": hold.on,
-                "volume": volume,
-                "dropped": hold.dropped,
-            }),
             Self::VolumeOriginsUnchecked { names, .. }
             | Self::IngressLoginUnsupported { names, .. } => serde_json::json!({
                 "reason": "upgrade_required",
@@ -1944,6 +1912,7 @@ impl PlanError {
             | Self::CapacityUnknown
             | Self::ProvisionedVolumeStorageUnknown { .. }
             | Self::CopiesUnknown { .. }
+            | Self::DockerVolumeUnseen { .. }
             | Self::VolumeHolderUnknown { .. } => return None,
         })
     }

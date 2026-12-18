@@ -88,7 +88,7 @@ async fn server(
 ) -> (Client, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&calls);
-    let (client, server) = rpc_stream_client(move |request: tonic::Request<OpaquePayload>| {
+    let (mut client, server) = rpc_stream_client(move |request: tonic::Request<OpaquePayload>| {
         assert!(request.get_ref().asks_progress());
         counted.fetch_add(1, Ordering::SeqCst);
         let answer = answer.clone();
@@ -112,6 +112,7 @@ async fn server(
         }
     })
     .await;
+    client.enter_at(machine());
     let server = tokio::spawn(async move {
         let _ = server.await;
     });
@@ -179,7 +180,7 @@ async fn a_keyed_pull_whose_server_stops_reporting_is_not_resent() {
                 registry_auth: None,
                 registry_login: None,
             },
-            Call::keyed().to(&MachineTarget::from(&machine())),
+            Call::converging().to(&MachineTarget::from(&machine())),
         )
         .await
         .unwrap_err();

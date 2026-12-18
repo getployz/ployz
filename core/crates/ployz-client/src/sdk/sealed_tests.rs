@@ -51,7 +51,7 @@ async fn fake<const STREAMS: usize>(env: Option<&str>) -> (Fake, [Frames; STREAM
     let env = env.map(|value| BTreeMap::from([("TOKEN".to_owned(), value.to_owned())]));
     let env_failures = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let failing = Arc::clone(&env_failures);
-    let (client, server) = rpc_routes(
+    let (mut client, server) = rpc_routes(
         move |rpc: tonic::Request<OpaquePayload>| {
             let container = container.clone();
             let failed = failing
@@ -95,6 +95,7 @@ async fn fake<const STREAMS: usize>(env: Option<&str>) -> (Fake, [Frames; STREAM
         },
     )
     .await;
+    client.enter_at(machine_id());
     let session = Session {
         inner: Arc::new(SessionInner {
             client: std::sync::Mutex::new(Some(client)),

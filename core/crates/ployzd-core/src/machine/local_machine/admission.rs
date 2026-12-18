@@ -1,26 +1,21 @@
 use std::{io, sync::Arc};
 
 use ployz_core::{
-    AnswerWhen, ClientKey, ContainerId, ContainerKind, ContainerLocator, ContainerNow,
-    ContainerWant, DeviceCode, DockerVolumeName, Namespace, NewContainer, QualifiedService,
-    ResolvedServiceSpec, RunTarget, Sealing, SlotKey, Start,
+    ClientKey, ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerWant,
+    DeviceCode, Namespace, NewContainer, QualifiedService, ResolvedServiceSpec, RunTarget, Sealing,
     authority::{
-        Approver, AuthorityRefusal, Budget, GrantDigest, MismatchField, Reach, RuleId, RuleProof,
-        ServiceVersion, SessionClock, SessionWitness, Signed, SigningPublicKey, SourceBuilt,
-        Timestamp, TrustedKeys, ValueReach, VerifiedBuild, VersionFacts, Witnessed,
-        deploy::Creation, version,
+        Approver, AuthorityRefusal, Budget, MismatchField, Reach, RuleId, RuleProof,
+        ServiceVersion, Signed, SigningPublicKey, SourceBuilt, Timestamp, TrustedKeys, ValueReach,
+        VerifiedBuild, VersionBodyDigest, VersionFacts, deploy::Creation, version,
     },
 };
-use ployz_decide::{
-    service_floor::{self, Refused, Signature},
-    session_version::{self, Window},
-};
+use ployz_decide::service_floor::{self, Refused, Signature};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::{
     Caller, Checked, ConsumptionLog, Error, FullCaller, LocalMachine, LogUnavailable, RecordOwner,
-    Scope,
+    Scope, consumption::SessionAdmit, session_end::Issuer,
 };
 use crate::docker::ContainerRuntime;
 
@@ -60,6 +55,14 @@ pub enum AdmittedBy {
 }
 
 impl AdmittedBy {
+    fn allows_creation(&self, namespace: &Namespace) -> bool {
+        match self {
+            Self::Keys { .. } | Self::Rule { .. } => true,
+            Self::Local { .. } => *namespace == Namespace::system(),
+            Self::Legacy => false,
+        }
+    }
+
     pub(crate) fn admission(&self) -> ployz_core::Admission {
         match self {
             Self::Keys { .. } | Self::Rule { .. } | Self::Local { .. } => {
@@ -279,10 +282,6 @@ pub struct AdmittedSpec {
     /// A hash of the namespace and the whole spec. Every spec has one, where a spec
     /// holding a negative number has no [`PayloadDigest`].
     spec: [u8; 32],
-    /// The same hash with the spec's pull policy left out: what the spec runs, not how
-    /// its image is placed. A Writer start's recorded image binds to it, so a Release
-    /// that resends the Move's spec under another pull policy takes the same image.
-    placement: [u8; 32],
     by: AdmittedBy,
     standing: Option<Standing>,
     /// What this Machine issued for a rule build it checked online to admit the spec.
@@ -317,17 +316,6 @@ impl AdmittedSpec {
         Ok(Sha256::digest(&body).into())
     }
 
-    /// [`Self::hash`] of `spec` with its pull policy fixed, so it binds everything else
-    /// the spec says.
-    fn placement_hash(
-        namespace: &Namespace,
-        spec: &ResolvedServiceSpec,
-    ) -> Result<[u8; 32], AuthorityRefusal> {
-        let mut placed = spec.clone();
-        placed.container.pull_policy = ployz_core::PullPolicy::Never;
-        Self::hash(namespace, &placed)
-    }
-
     /// A reserved spec this daemon built itself, which no caller chose.
     ///
     /// # Errors
@@ -335,7 +323,6 @@ impl AdmittedSpec {
     pub(super) fn own(namespace: &Namespace, spec: &ResolvedServiceSpec) -> Result<Self, Error> {
         Ok(Self {
             spec: Self::hash(namespace, spec).map_err(Error::DeployRefused)?,
-            placement: Self::placement_hash(namespace, spec).map_err(Error::DeployRefused)?,
             by: AdmittedBy::Local {
                 service: QualifiedService::new(namespace.clone(), spec.name.clone()),
                 at: Timestamp::now(),
@@ -346,11 +333,6 @@ impl AdmittedSpec {
             preview_image: None,
             pin: None,
         })
-    }
-
-    /// The hash of the namespace and the spec this admits, its pull policy left out.
-    pub(crate) const fn placement(&self) -> [u8; 32] {
-        self.placement
     }
 
     /// Whether a signature or Full access stands behind the spec.
@@ -418,25 +400,16 @@ impl AdmittedSpec {
 
     /// Whether this is the admission of `spec` in `namespace`.
     pub(crate) fn covers(&self, namespace: &Namespace, spec: &ResolvedServiceSpec) -> bool {
-        Self::hash(namespace, spec) == Ok(self.spec)
+        self.by.allows_creation(namespace) && Self::hash(namespace, spec) == Ok(self.spec)
     }
 
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn test_signed(namespace: &Namespace, spec: &ResolvedServiceSpec) -> Self {
-        Self::own(namespace, spec).unwrap()
-    }
-
-    /// `spec` admitted with the image a registry rule's pull placed.
-    #[cfg(test)]
-    pub(crate) fn test_pinned(
-        namespace: &Namespace,
-        spec: &ResolvedServiceSpec,
-        pin: ployz_core::ImageDigest,
-    ) -> Self {
-        Self {
-            pin: Some(pin),
-            ..Self::test_signed(namespace, spec)
+        if *namespace == Namespace::system() {
+            Self::own(namespace, spec).unwrap()
+        } else {
+            Self::test_keyed(namespace, spec)
         }
     }
 
@@ -449,7 +422,8 @@ impl AdmittedSpec {
             by: AdmittedBy::Keys {
                 service: QualifiedService::new(namespace.clone(), spec.name.clone()),
                 keys: Vec::new(),
-                reach: None,
+                // The fixture can create either kind, so include the hook environment too.
+                reach: Some(Reach::of(ContainerKind::PreDeployHook, spec).unwrap()),
             },
             ..Self::own(namespace, spec).unwrap()
         }
@@ -461,7 +435,6 @@ impl AdmittedSpec {
     pub(crate) fn test_reaching(reach: Reach) -> Self {
         Self {
             spec: [0; 32],
-            placement: [0; 32],
             by: AdmittedBy::Keys {
                 service: QualifiedService::parse("app/web").unwrap(),
                 keys: Vec::new(),
@@ -481,7 +454,6 @@ impl AdmittedSpec {
     pub fn test_unbound(signed: bool) -> Self {
         Self {
             spec: [0; 32],
-            placement: [0; 32],
             by: if signed {
                 AdmittedBy::Local {
                     service: QualifiedService::parse("app/web").unwrap(),
@@ -507,8 +479,8 @@ impl LocalMachine {
     /// [`Checked::start_kept`].
     ///
     /// A version that admits the spec records its signers, so removing them stops a later
-    /// start. Short of one, a Full caller's creation is kept under who asked, and `rule`
-    /// is read only for an Operator. The scope is the caller's as the keys stand now, and
+    /// start. A rule can also admit the creation. Otherwise only a Full Device or a
+    /// local system creation qualifies. The scope is the caller's as the keys stand now, and
     /// what this keeps is checked again under the turn right before Docker creates, so a
     /// key removed in between makes nothing.
     ///
@@ -548,12 +520,9 @@ impl LocalMachine {
             Error::DeployRefused(refusal.naming_volume(&new.resolved_spec))
         };
         let spec = AdmittedSpec::hash(&new.slot.namespace, &new.resolved_spec).map_err(refused)?;
-        let placement = AdmittedSpec::placement_hash(&new.slot.namespace, &new.resolved_spec)
-            .map_err(refused)?;
         let admitted = |by, verified, hook, pin| {
             Ok(Some(AdmittedSpec {
                 spec,
-                placement,
                 by,
                 standing: Some(self.standing()),
                 verified,
@@ -610,45 +579,13 @@ impl LocalMachine {
                 field: MismatchField::Payload,
             })
         })?;
-        let by = self.full_access(full, service.clone(), reach).await?;
-        if self.name_refuses(&by, new.slot.kind, &service).await? {
+        let by = self.full_access(full, service, reach).await?;
+        if !by.allows_creation(&new.slot.namespace) {
             return Err(refused(
-                unapproved.unwrap_or(AuthorityRefusal::SignedName { service }),
+                unapproved.unwrap_or(AuthorityRefusal::NeedsSignature),
             ));
         }
         admitted(by, None, None, None)
-    }
-
-    /// Whether `service`'s name refuses a `kind` Container admitted `by`. A name that ran
-    /// signed answers only for a signed Container, so one no Device or rule signed never
-    /// takes it. A free one fails closed with no replica to read. One from this Server's
-    /// own socket is root's, so the refusal only saves a copy that would answer for
-    /// nothing, and it is skipped with no replica, as it is in the system Namespace.
-    ///
-    /// # Errors
-    /// Returns [`Error::ClusterStoreUnavailable`] for a free create with no replica, and the
-    /// replica's error when the name can't be read.
-    pub(super) async fn name_refuses(
-        &self,
-        by: &AdmittedBy,
-        kind: ContainerKind,
-        service: &QualifiedService,
-    ) -> Result<bool, Error> {
-        if kind != ContainerKind::ServiceContainer {
-            return Ok(false);
-        }
-        let replicated = match by {
-            AdmittedBy::Keys { .. } | AdmittedBy::Rule { .. } => return Ok(false),
-            AdmittedBy::Legacy => self.replicated()?,
-            AdmittedBy::Local { .. } if service.namespace == Namespace::system() => {
-                return Ok(false);
-            }
-            AdmittedBy::Local { .. } => match self.replicated() {
-                Ok(replicated) => replicated,
-                Err(_) => return Ok(false),
-            },
-        };
-        Ok(replicated.signed_service_kept(service).await?)
     }
 
     /// The admission of `new`'s spec under `versions`: every key that signed one of them,
@@ -728,85 +665,22 @@ impl LocalMachine {
         }
         let clock = match cluster {
             Some(cluster) if versions.iter().any(Signed::carries_session) => {
-                let mut clock = self
-                    .approvals
-                    .floor_and_read_session_clock(cluster, Timestamp::now)
-                    .await?;
-                for witness in versions.iter().filter_map(SessionWitness::of) {
-                    if clock.witnessed.iter().any(|seen| seen.witness == witness) {
-                        continue;
-                    }
-                    if let Some(seen_at) = self.witnessed_at(&witness).await {
-                        clock.witnessed.push(Witnessed { witness, seen_at });
-                    }
-                }
-                Some(clock)
+                Some(self.session_clock(&record, cluster, Timestamp::now).await?)
             }
             _ => None,
         };
-        let check = |versions: &[Signed<ServiceVersion>],
-                     clock: Option<SessionClock>,
-                     budget: &mut Budget| {
-            let trusted = match clock {
-                Some(clock) => record.trusted_keys().with_session_clock(clock),
-                None => record.trusted_keys(),
-            };
-            let facts = VersionFacts {
-                cluster,
-                trusted: &trusted,
-                namespace,
-                creation,
-                built,
-            };
-            version::verify(versions, &facts, budget)
+        let trusted = match &clock {
+            Some(clock) => record.trusted_keys().with_session_clock(clock.clone()),
+            None => record.trusted_keys(),
         };
-        let (clock, window, approved) = match clock {
-            None => (None, Window::Live, check(versions, None, budget)),
-            Some(live) => match session_over(versions, &live) {
-                None => (
-                    Some(live.clone()),
-                    Window::Live,
-                    check(versions, Some(live), budget),
-                ),
-                Some(over) => {
-                    let fresh: Vec<_> = versions
-                        .iter()
-                        .filter(|version| lapsed(version, &live).is_none())
-                        .cloned()
-                        .collect();
-                    let mut refused = over;
-                    let mut admitted = None;
-                    if !fresh.is_empty() {
-                        match check(&fresh, Some(live.clone()), budget) {
-                            Ok(approved) => {
-                                admitted = Some((Some(live.clone()), Window::Live, Ok(approved)))
-                            }
-                            Err(refusal) => refused = refusal,
-                        }
-                    }
-                    match admitted {
-                        Some(admitted) => admitted,
-                        None => match self.admitted_while_live(versions, &live).await {
-                            Some((kept, at)) => {
-                                let then = SessionClock {
-                                    now: at,
-                                    ended: Vec::new(),
-                                    cluster: live.cluster,
-                                    witnessed: Vec::new(),
-                                };
-                                (
-                                    Some(then.clone()),
-                                    Window::Over,
-                                    check(&kept, Some(then), budget),
-                                )
-                            }
-                            None => return Ok(Err(refused)),
-                        },
-                    }
-                }
-            },
+        let facts = VersionFacts {
+            cluster,
+            trusted: &trusted,
+            namespace,
+            creation,
+            built,
         };
-        let approved = match approved {
+        let approved = match version::verify(versions, &facts, budget) {
             Ok(approved) => approved,
             Err(refusal) => return Ok(Err(refusal)),
         };
@@ -816,53 +690,58 @@ impl LocalMachine {
         let signatures: Vec<_> = approved
             .by
             .iter()
-            .enumerate()
-            .map(|(index, approved)| Signature {
-                key: (KeptKey::from(approved.by.clone()), index),
+            .map(|approved| Signature {
+                key: KeptKey::from(approved.by.clone()),
                 at: approved.floor_at,
                 signed: approved.signed_at,
                 forget: approved.forget_older,
             })
             .collect();
-        let passed = match self
+        let sessions = (approved.by.iter().enumerate())
+            .filter_map(|(index, approved)| match &approved.by {
+                Approver::Session(held) => Some(SessionAdmit {
+                    index,
+                    issued_at: held.grant.issued_at,
+                    expires_at: held.grant.expires_at,
+                    witness: held.witness(),
+                    version: VersionBodyDigest::from_bytes(approved.body_digest),
+                    receipted: clock
+                        .as_ref()
+                        .is_some_and(|clock| held.receipt_holds(clock)),
+                }),
+                Approver::Signing(_) | Approver::Passkey(_) => None,
+            })
+            .collect();
+        let issuer = Issuer::of(&record, cluster);
+        let records = self.owner().watch();
+        let now = move || {
+            let current = records.borrow();
+            if !Arc::ptr_eq(&record, &current)
+                && (current.passkeys != record.passkeys
+                    || current.grants != record.grants
+                    || !current.devices().eq(record.devices())
+                    || clock.as_ref().is_some_and(|clock| {
+                        super::session_end::receipt_trust(&current, cluster) != clock.receipts
+                    }))
+            {
+                return Err(Error::DirectoryUnavailable);
+            }
+            Ok(Timestamp::now())
+        };
+        let keys = match self
             .approvals
-            .admit_versions(cluster, service, signatures, Timestamp::now(), admit)
+            .admit_versions(
+                cluster,
+                service,
+                (signatures, sessions),
+                now,
+                (admit, issuer),
+            )
             .await?
         {
-            Ok(passed) => passed,
-            Err(refused) => return Ok(Err(floor_refusal(refused))),
+            Ok(keys) => keys,
+            Err(refused) => return Ok(Err(refused)),
         };
-        let mut keys: Vec<(KeptKey, Timestamp)> = Vec::new();
-        for ((key, _), at) in &passed {
-            match keys.iter_mut().find(|(kept, _)| kept == key) {
-                Some((_, newest)) => *newest = (*at).max(*newest),
-                None => keys.push((*key, *at)),
-            }
-        }
-        if let Some(clock) = &clock
-            && session_version::leaves_evidence(window, admit == Admit::Record)
-        {
-            let admitted = passed
-                .iter()
-                .filter_map(|((_, index), _)| match &approved.by.get(*index)?.by {
-                    Approver::Session(held) => Some((
-                        held.digest,
-                        hex::encode(approved.by.get(*index)?.body_digest),
-                    )),
-                    Approver::Signing(_) | Approver::Passkey(_) => None,
-                })
-                .collect();
-            self.keep_session_admissions(admitted, clock.now).await;
-            let witnessed: Vec<_> = approved
-                .by
-                .iter()
-                .filter_map(|approved| match &approved.by {
-                    Approver::Session(held) => Some(held.witness()),
-                    Approver::Signing(_) | Approver::Passkey(_) => None,
-                })
-                .collect();
-            self.keep_witnesses(&witnessed, clock.now).await;
-        }
         tracing::info!(
             kind = %creation.kind,
             "{} admitted by signed version from {:?} digest={}",
@@ -875,74 +754,6 @@ impl LocalMachine {
             keys,
             reach: Some(approved.reach),
         }))
-    }
-
-    async fn admitted_while_live(
-        &self,
-        versions: &[Signed<ServiceVersion>],
-        live: &SessionClock,
-    ) -> Option<(Vec<Signed<ServiceVersion>>, Timestamp)> {
-        let mut kept = Vec::new();
-        let mut lapsed_grant: Option<(GrantDigest, Timestamp)> = None;
-        for version in versions {
-            let grants: Vec<GrantDigest> = grants_of(version).map(GrantDigest::of).collect();
-            let Some(grant) = grants.first() else {
-                kept.push(version.clone());
-                continue;
-            };
-            if lapsed(version, live).is_none()
-                || grants.iter().any(|other| other != grant)
-                || lapsed_grant
-                    .as_ref()
-                    .is_some_and(|(chosen, _)| chosen != grant)
-            {
-                continue;
-            }
-            if let Some(at) = self.admitted_at(grant, version).await {
-                let earliest = lapsed_grant.map_or(at, |(_, earliest)| earliest.min(at));
-                lapsed_grant = Some((*grant, earliest));
-                kept.push(version.clone());
-            }
-        }
-        lapsed_grant.map(|(_, at)| (kept, at))
-    }
-
-    async fn admitted_at(
-        &self,
-        grant: &GrantDigest,
-        version: &Signed<ServiceVersion>,
-    ) -> Option<Timestamp> {
-        let digest = hex::encode(Sha256::digest(version.body.as_bytes()));
-        match self
-            .replicated()
-            .ok()?
-            .session_admitted_at(grant, &digest)
-            .await
-        {
-            Ok(at) => at,
-            Err(error) => {
-                tracing::warn!(%error, "couldn't read the session admissions on this replica");
-                None
-            }
-        }
-    }
-
-    async fn keep_session_admissions(&self, admitted: Vec<(GrantDigest, String)>, at: Timestamp) {
-        let replicated = match self.replicated() {
-            Ok(replicated) => replicated,
-            Err(error) => {
-                tracing::warn!(%error, "couldn't keep a session's admission: no replica here");
-                return;
-            }
-        };
-        for (grant, version) in admitted {
-            if let Err(error) = replicated
-                .keep_session_admission(&grant, &version, at)
-                .await
-            {
-                tracing::warn!(%error, %grant, "couldn't keep a session's admission on the replica");
-            }
-        }
     }
 
     /// What a kept admission is checked against when it is used.
@@ -993,126 +804,6 @@ impl LocalMachine {
             .ok_or(Error::NeedsFullScope)
     }
 
-    /// Let a Writer's start through. Starting a Container the Machine already holds is
-    /// served, unless it is a hook an Operator names. A Create is admitted as
-    /// [`Self::admit_spec`] admits its spec, at the scope the caller holds now. An
-    /// Operator's needs a signature from the versions or rule proof it carries, and a spec
-    /// that mounts `volume`, so no signature of a spec opens another Volume. All of it is
-    /// checked again under the switch, by [`Checked::recheck_volume_start`]. A `check`
-    /// keeps nothing, and refuses a spec this Machine's placement doesn't take.
-    ///
-    /// # Errors
-    /// Returns [`Error::DeployRefused`] or [`Error::RuleDeployRefused`] for a refused start
-    /// and a hook, the placement's error for a check this Machine doesn't take, and
-    /// [`Error::DockerUnavailable`] or [`Error::Docker`] when the Container cannot be read.
-    pub(crate) async fn admit_volume_start(
-        &self,
-        volume: &DockerVolumeName,
-        start: &Start,
-    ) -> Result<Option<AdmittedSpec>, Error> {
-        let operator = matches!(self.scope_now()?, Scope::Operator);
-        let (namespace, resolved_spec, creation_key, r#gen, rotation, versions, rule, login, check) =
-            match start {
-                Start::Kept { container_id } => {
-                    if operator {
-                        self.refuse_hook_start(&ContainerLocator::Id(*container_id))
-                            .await?;
-                    }
-                    return Ok(None);
-                }
-                Start::Create {
-                    namespace,
-                    resolved_spec,
-                    creation_key,
-                    r#gen,
-                    rotation,
-                    versions,
-                    rule,
-                    registry_login,
-                    check,
-                } => (
-                    namespace,
-                    resolved_spec,
-                    creation_key,
-                    r#gen,
-                    rotation,
-                    versions,
-                    rule,
-                    registry_login,
-                    *check,
-                ),
-            };
-        if operator {
-            operator_start(volume, resolved_spec, versions, rule.as_deref())?;
-        }
-        let want = ContainerWant::Running {
-            container: RunTarget::New(NewContainer {
-                slot: SlotKey {
-                    namespace: namespace.clone(),
-                    service: resolved_spec.name.clone(),
-                    kind: ContainerKind::ServiceContainer,
-                    creation_key: creation_key.clone(),
-                },
-                resolved_spec: resolved_spec.clone(),
-                r#gen: *r#gen,
-                deployment_id: None,
-                registry_auth: None,
-                // A registry rule's pull opens it only for the image's own registry.
-                registry_login: login.clone(),
-                image_prepared: false,
-                answer: AnswerWhen::default(),
-                image_id: None,
-                replaces: None,
-                source_built: None,
-            }),
-            rotation: rotation.clone(),
-            run: None,
-        };
-        let admit = if check { Admit::Check } else { Admit::Record };
-        let admitted = self
-            .admit_spec(&want, rule.as_deref(), versions, admit)
-            .await?;
-        if operator && !admitted.as_ref().is_some_and(AdmittedSpec::signed) {
-            return Err(start_refused(resolved_spec, MismatchField::VolumeStart));
-        }
-        admit_preview_start(
-            &self.record().id(),
-            namespace,
-            resolved_spec,
-            admitted.as_ref(),
-        )?;
-        // Inspected once, here, before the cut or promote: the check under the switch and
-        // the create read this result, and the create runs this image by its ID.
-        let admitted = match admitted {
-            Some(mut admitted) if ployz_core::PreviewNamespace::of(namespace).is_some() => {
-                // A Service's login goes only with a signed spec, as its create sends it.
-                let login = login.as_ref().filter(|_| admitted.signed());
-                admitted.preview_image = self
-                    .docker()?
-                    .lifecycle()
-                    .prepare_preview_image(namespace, resolved_spec, (admitted.pin(), login))
-                    .await?;
-                if let Some(image) = &admitted.preview_image {
-                    image.tmpfs_mounts(namespace, resolved_spec)?;
-                }
-                Some(admitted)
-            }
-            admitted => admitted,
-        };
-        if check {
-            let record = self.record();
-            let machine = record.cluster_machine().ok_or(Error::NotParticipating)?;
-            let storage = self.observe_storage().await;
-            crate::docker::require_eligible(ployz_core::resolved_placement_eligibility(
-                resolved_spec,
-                namespace,
-                machine,
-                storage.as_ref(),
-            ))?;
-        }
-        Ok(admitted)
-    }
-
     /// A hook runs once, when it is created: no Operator starts one again.
     async fn refuse_hook_start(&self, locator: &ContainerLocator) -> Result<(), Error> {
         match self.container_now(locator).await? {
@@ -1134,63 +825,11 @@ impl LocalMachine {
 }
 
 impl Checked {
-    /// A Writer's `start`, admitted before the switch, checked again under it before the
-    /// promote: an Operator's as [`LocalMachine::admit_volume_start`] checks one, so a
-    /// caller that lost its Device slot while it queued starts only what an Operator may,
-    /// and a Create's admission only while it still stands.
-    ///
-    /// # Errors
-    /// Returns [`Error::DeployRefused`] for a start the scope held here refuses or an
-    /// admission that no longer stands, and [`Error::ApprovalRecord`] when the rule marks
-    /// cannot be read.
-    pub(super) async fn recheck_volume_start(
-        &self,
-        volume: &DockerVolumeName,
-        start: &Start,
-        admitted: Option<&AdmittedSpec>,
-    ) -> Result<(), Error> {
-        let (resolved_spec, versions, rule) = match start {
-            Start::Kept { container_id } => return self.refuse_operator_hook(container_id).await,
-            Start::Create {
-                namespace,
-                resolved_spec,
-                versions,
-                rule,
-                ..
-            } => {
-                admit_preview_start(&self.record().id(), namespace, resolved_spec, admitted)?;
-                if ployz_core::PreviewNamespace::of(namespace).is_some() {
-                    admitted
-                        .and_then(AdmittedSpec::preview_image)
-                        .ok_or_else(|| {
-                            Error::PreviewRefused(ployz_core::PreviewRefusal::ImageUnidentified {
-                                image: resolved_spec.container.image.clone(),
-                            })
-                        })?
-                        .tmpfs_mounts(namespace, resolved_spec)?;
-                }
-                (resolved_spec, versions, rule)
-            }
-        };
-        let operator = matches!(self.scope(), Scope::Operator);
-        if operator {
-            operator_start(volume, resolved_spec, versions, rule.as_deref())?;
-        }
-        let admitted = admitted
-            .filter(|admitted| !operator || admitted.signed())
-            .ok_or_else(|| start_refused(resolved_spec, MismatchField::VolumeStart))?;
-        admitted
-            .still_holds(Error::ApprovalRecord)
-            .await?
-            .map_err(Error::DeployRefused)
-    }
-
     /// Start `id`, refused on any Server but its home when it is a preview's. An Operator's
-    /// start is also refused when the admission kept with the
-    /// Container no longer stands here, as [`Standing::admits`] decides, and when this
-    /// Machine kept no admission for it. Docker's start refuses it beside another running
-    /// holder of its Provisioned Volume, as [`crate::docker::holder::start`] decides. A
-    /// Container the Baton governs starts only as [`Self::admit_baton`] decides for `run`.
+    /// start is also refused when the admission kept with the Container no longer stands
+    /// here, as [`Standing::admits`] decides, and when this Machine kept no admission for
+    /// it. Docker's start refuses it beside another running holder of its Provisioned
+    /// Volume, as [`crate::docker::holder::start`] decides.
     ///
     /// # Errors
     /// Returns [`Error::DeployRefused`] for a refused start, [`Error::ApprovalRecord`]
@@ -1220,7 +859,6 @@ impl Checked {
             tracing::warn!(container = %id, "start refused: {refusal}");
             return Err(Error::DeployRefused(refusal));
         }
-        self.admit_baton(containers, id, run).await?;
         containers
             .lifecycle()
             .start_unless(id, |inspected| {
@@ -1304,36 +942,6 @@ impl LocalMachine {
     }
 }
 
-/// What an Operator's Writer start carries beyond the admission of its spec: the versions
-/// or rule proof a signature comes from, and a spec that mounts `volume`, so no signature
-/// of a spec opens another Volume.
-///
-/// # Errors
-/// Returns [`Error::DeployRefused`] naming what the start lacks.
-fn operator_start(
-    volume: &DockerVolumeName,
-    resolved_spec: &ResolvedServiceSpec,
-    versions: &[Signed<ServiceVersion>],
-    rule: Option<&RuleProof>,
-) -> Result<(), Error> {
-    if versions.is_empty() && rule.is_none() {
-        return Err(start_refused(resolved_spec, MismatchField::VolumeStart));
-    }
-    if !resolved_spec
-        .volume_graph()
-        .mounted_provisioned_volumes()
-        .any(|mounted| mounted.source.docker_volume_name() == Some(volume))
-    {
-        return Err(start_refused(resolved_spec, MismatchField::StartedVolume));
-    }
-    Ok(())
-}
-
-fn start_refused(resolved_spec: &ResolvedServiceSpec, field: MismatchField) -> Error {
-    tracing::warn!("Volume start refused for {}: {field}", resolved_spec.name);
-    Error::DeployRefused(AuthorityRefusal::Mismatch { field })
-}
-
 /// Whether any of `versions` is a forget a key trusted here signed.
 fn asks_to_forget(versions: &[Signed<ServiceVersion>], trusted: &TrustedKeys) -> bool {
     versions
@@ -1349,38 +957,6 @@ fn creation(new: &NewContainer) -> Creation<'_> {
     }
 }
 
-fn session_over(
-    versions: &[Signed<ServiceVersion>],
-    clock: &SessionClock,
-) -> Option<AuthorityRefusal> {
-    versions.iter().find_map(|version| lapsed(version, clock))
-}
-
-fn lapsed(version: &Signed<ServiceVersion>, clock: &SessionClock) -> Option<AuthorityRefusal> {
-    if SessionWitness::of(version)
-        .is_some_and(|witness| clock.witnessed.iter().any(|seen| seen.witness == witness))
-    {
-        return None;
-    }
-    grants_of(version).find_map(|grant| {
-        if clock.ended.contains(&GrantDigest::of(grant)) {
-            return Some(AuthorityRefusal::SessionEnded);
-        }
-        (grant.open().ok()?.expires_at < clock.now).then_some(AuthorityRefusal::Expired)
-    })
-}
-
-fn grants_of(
-    version: &Signed<ServiceVersion>,
-) -> impl Iterator<Item = &Signed<ployz_core::authority::SessionGrant>> {
-    version.session.as_deref().into_iter().chain(
-        version
-            .proposal
-            .as_deref()
-            .and_then(|bundle| bundle.session.as_deref()),
-    )
-}
-
 pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
     let text = match refusal {
         AuthorityRefusal::Mismatch { field } => match field.deploy_refusal() {
@@ -1388,13 +964,7 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
             None => return format!("This server can't check the deploy's approval: {refusal}."),
         },
         AuthorityRefusal::NeedsSignature => {
-            "Nothing signed this deploy, so this server won't run it."
-        }
-        AuthorityRefusal::SignedName { service } => {
-            return format!(
-                "{} ran from a signed deploy before, so this server runs it only from a deploy an approved device signed.",
-                service.name
-            );
+            "Nothing signed this deploy, so this server won't run it. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule."
         }
         AuthorityRefusal::Unsigned { .. } => {
             "This server runs only deploys an approved device signed."
@@ -1466,21 +1036,6 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
         }
     };
     text.to_owned()
-}
-
-/// # Errors
-/// Returns [`Error::PreviewRefused`] for a refused preview start.
-fn admit_preview_start(
-    machine: &ployz_core::MachineId,
-    namespace: &Namespace,
-    spec: &ResolvedServiceSpec,
-    admitted: Option<&AdmittedSpec>,
-) -> Result<(), Error> {
-    let admission = admitted.map_or(ployz_core::Admission::Free, |admitted| {
-        admitted.by().admission()
-    });
-    ployz_core::authority::admit_preview(machine, namespace, admission, &spec.to_requested())
-        .map_err(Error::PreviewRefused)
 }
 
 #[cfg(test)]

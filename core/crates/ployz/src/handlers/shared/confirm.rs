@@ -14,7 +14,7 @@ pub(in crate::handlers) fn confirm<R: FnOnce(Unasked) -> Error>(
         return Ok(());
     }
     let (refusal, loss) = unconfirmed()?;
-    if ui::can_prompt() || !ui::json() {
+    if ui::unasked().is_none() || !ui::json() {
         ui::note_inline(&loss);
     }
     ui::confirm(question, refusal, "Cancelled. Nothing was removed.")

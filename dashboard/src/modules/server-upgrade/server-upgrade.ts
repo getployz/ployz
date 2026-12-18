@@ -108,6 +108,8 @@ export const RequestServerUpgradeInput = Schema.Struct({
   organizationSlug: Schema.String,
   /** Upgrade on a Server page names it; Upgrade on the Servers page upgrades every Server behind. */
   machineId: Schema.NullOr(rustMachineIdSchema),
+  /** Fresh per click, so a resent request admits one Upgrade. */
+  requestId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{8,64}$/)),
 });
 export type RequestServerUpgradeInput = typeof RequestServerUpgradeInput.Type;
 

@@ -36,7 +36,7 @@ use crate::{
         BoxProxyStream, CONNECT_CONFIRM_TIMEOUT, ClusterCheck, ClusterExpectation, ConnectError,
         Connector, ExpectedCluster, TARGET_RPC_TIMEOUT, TransportError, diagnostics,
         naming_local_refusal, observe_read_timeout, predates_sealing, rpc_error,
-        target_read_timeout, target_request,
+        target_read_timeout,
     },
 };
 
@@ -52,10 +52,10 @@ mod retry;
 pub mod routes;
 pub mod session;
 pub use call::setup_outcome;
-pub use call::{Budgeted, Call, Deadline, Once, Pacing, Repeat, Replay, Wait, Waiting};
+pub use call::{Budgeted, Call, Deadline, Once, Pacing, Repeat, Replays, Wait, Waiting, replay};
 pub use container_health::HealthWaitError;
 pub use fan_out::{fan_out, fan_out_entry_last};
-pub use routes::FullRoutes;
+pub use routes::Routes;
 pub use session::Refusal;
 use session::Session;
 
@@ -79,8 +79,8 @@ pub const LIVE_MUTATION_REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 pub struct Client {
     /// The connection to the entry and what was confirmed behind it.
     session: Session,
-    /// The Full-scope connections a Full call may dial.
-    routes: FullRoutes,
+    /// The connection to each Server a targeted call goes to directly.
+    routes: Routes,
     ssh_named: Arc<BTreeMap<MachineId, Shown>>,
     entry_sealing: Option<ployz_core::Sealing>,
 }
@@ -109,7 +109,7 @@ impl Client {
     ) -> Self {
         Self {
             session: Session::new(channel, connection, source, connector),
-            routes: FullRoutes::default(),
+            routes: Routes::default(),
             ssh_named: Arc::default(),
             entry_sealing: None,
         }
@@ -133,14 +133,14 @@ impl Client {
     }
 
     #[must_use]
-    pub fn with_full_routes(mut self, routes: FullRoutes) -> Self {
+    pub fn with_routes(mut self, routes: Routes) -> Self {
         self.routes = routes;
         self
     }
 
-    /// The Full-scope connections a Full call may dial.
+    /// The connection to each Server a targeted call goes to directly.
     #[must_use]
-    pub fn full_routes(&self) -> &FullRoutes {
+    pub fn routes(&self) -> &Routes {
         &self.routes
     }
 
@@ -151,7 +151,7 @@ impl Client {
 
     /// Whether this client reaches `machine` with Full scope: over SSH or the local
     /// socket, or over a Management connection dialled as a Device when `device` says one
-    /// is held. Only a client [`Self::with_full_routes`] built can.
+    /// is held. Only a client [`Self::with_routes`] built can.
     #[must_use]
     pub fn reaches_full(&self, machine: &MachineId, device: bool) -> bool {
         self.routes.reach(
@@ -196,19 +196,32 @@ impl Client {
         self.session.use_connector(connector);
     }
 
-    async fn full_client(&self, target: &MachineTarget) -> Result<Option<Self>, ConnectError> {
+    /// The client a call to `target` goes out on: this one for no target or the entry,
+    /// else the held client of the route to that exact Machine ID, dialled on first use and
+    /// confirmed to describe itself as that ID. A target no route names, a name among them,
+    /// is refused before anything is sent: no Server carries a call for another.
+    async fn routed(&self, target: Option<&MachineTarget>) -> Result<Option<Self>, ConnectError> {
         self.session.ended()?;
-        if self.routes.is_empty()
-            || self
-                .session
-                .entry()
-                .is_some_and(|id| id.as_str() == target.as_str())
-        {
-            return Ok(None);
-        }
-        let Some(connection) = self.routes.to(target.as_str()) else {
+        let Some(target) = target else {
             return Ok(None);
         };
+        if self.session.last_entry_is(target) {
+            return self
+                .session
+                .entry()
+                .map(|_| None)
+                .ok_or(ConnectError::EntryNotReady);
+        }
+        let Some((connection, held)) = self.routes.to(target.as_str()) else {
+            return Err(ConnectError::NoRoute {
+                target: MachineId::parse(target.as_str()).ok(),
+            });
+        };
+        let mut held = held.lock().await;
+        if let Some(client) = held.as_ref() {
+            client.session.ended()?;
+            return Ok(Some(client.clone()));
+        }
         let mut client = Box::pin(connect_one(
             connection,
             self.session.source(),
@@ -219,7 +232,19 @@ impl Client {
         .await?;
         client.session.ending_with(&self.session);
         self.session.ended()?;
+        *held = Some(client.clone());
         Ok(Some(client))
+    }
+
+    async fn release_failed_route(&self, route: &Self, error: &mut TransportError) {
+        if error.failed_route()
+            && let Some(machine) = route.session.entry()
+            && let Some((_, held)) = self.routes.to(machine.as_str())
+        {
+            held.lock()
+                .await
+                .take_if(|client| client.session.shares_channel(&route.session));
+        }
     }
 
     /// What the first dial confirmed about the entry's Cluster; None when it expected none.
@@ -372,12 +397,9 @@ impl Client {
         self.session.entry_id().await
     }
 
-    /// Open the stream `Op` names, on the connection its scope routes to.
-    ///
-    /// A Full RPC with a target dials that target directly, as [`Self::send`] does for a
-    /// unary one; the rest go through the entry with the target named. `input` is the one
-    /// request of a server stream, or the whole feed of a client stream. A client stream
-    /// stops reading its feed once this client ends.
+    /// Open the stream `Op` names on `target`'s own connection, as [`Self::send`] does for
+    /// a unary call. `input` is the one request of a server stream, or the whole feed of a
+    /// client stream. A client stream stops reading its feed once this client ends.
     ///
     /// # Errors
     ///
@@ -387,26 +409,25 @@ impl Client {
         target: Option<&MachineTarget>,
         input: impl tokio_stream::Stream<Item = OpaquePayload> + Send + 'static,
     ) -> Result<Streaming<OpaquePayload>, TransportError> {
-        let direct = if Op::ENTRY_ONLY {
-            None
-        } else {
-            self.direct_client(Op::PATH, target)
-                .await
-                .map_err(TransportError::client_ended)?
-        };
-        let sent_to = if direct.is_some() { None } else { target };
+        let routed = self
+            .routed(target)
+            .await
+            .map_err(TransportError::client_ended)?;
         let input: std::pin::Pin<Box<dyn tokio_stream::Stream<Item = OpaquePayload> + Send>> =
             if Op::CLIENT_STREAM {
                 Box::pin(self.session.until_ended(input))
             } else {
                 Box::pin(input)
             };
-        let opened = direct
+        let mut opened = routed
             .as_ref()
             .unwrap_or(self)
             .session
-            .open(Op::PATH, Op::GZIP, target_request(input, sent_to))
+            .open(Op::PATH, Op::GZIP, tonic::Request::new(input))
             .await;
+        if let (Some(route), Err(error)) = (&routed, &mut opened) {
+            self.release_failed_route(route, error).await;
+        }
         match target {
             Some(target) => opened.map_err(|error| error.name_refusal(Op::PATH, target)),
             None => opened,
@@ -503,36 +524,30 @@ impl Client {
             .map_err(ConnectError::Codec)
     }
 
-    /// The one attempt every unary call makes, answered by the daemon's own error when it
-    /// sent one. A Full RPC with a target goes straight to it; the rest enter by this
-    /// client's own channel with the target named.
+    /// The one attempt every unary call makes, on `target`'s own connection, answered by
+    /// the daemon's own error when it sent one.
     async fn send_path(
         &self,
         path: &'static str,
         payload: OpaquePayload,
         target: Option<&MachineTarget>,
     ) -> Result<ployz_core::RpcResponse, ConnectError> {
-        let direct = self.direct_client(path, target).await?;
-        let target = if direct.is_some() { None } else { target };
-        direct
+        let routed = self.routed(target).await?;
+        let answered = routed
             .as_ref()
             .unwrap_or(self)
             .session
-            .answered_once(path, payload, target)
-            .await
-    }
-
-    /// The client that dials `target` itself, when `path` is an RPC only a Full connection
-    /// may send and one is held for it.
-    async fn direct_client(
-        &self,
-        path: &str,
-        target: Option<&MachineTarget>,
-    ) -> Result<Option<Self>, ConnectError> {
-        match target {
-            Some(target) if dials_direct(path) => self.full_client(target).await,
-            _ => Ok(None),
-        }
+            .answered_once(path, payload, target);
+        let Some(route) = &routed else {
+            return answered.await;
+        };
+        // Only the error crosses the release, never the far larger response.
+        let mut error = match answered.await {
+            Err(ConnectError::Rpc(error)) => error,
+            response => return response,
+        };
+        self.release_failed_route(route, &mut error).await;
+        Err(ConnectError::Rpc(error))
     }
 
     /// List Docker Volumes on each Machine that invites an RPC.
@@ -748,17 +763,23 @@ impl Client {
         .await
     }
 
+    /// Open a tunnel to `address` on `machine`'s own connection, as a targeted call goes:
+    /// the entry's only when `machine` is the entry, else the held route to that exact ID.
+    /// No other Server's connection or scope stands in for it.
     pub async fn dial_proxy(
         &self,
+        machine: &MachineId,
         network: &str,
         address: &str,
     ) -> Result<BoxProxyStream, ConnectError> {
-        self.session.ended()?;
-        let stream = self
+        let routed = self.routed(Some(&MachineTarget::from(machine))).await?;
+        let client = routed.as_ref().unwrap_or(self);
+        let stream = client
             .session
             .connector()
-            .dial_proxy(self.session.connection(), network, address)
+            .dial_proxy(client.session.connection(), network, address)
             .await;
+        client.session.ended()?;
         self.session.ended()?;
         stream
     }
@@ -785,54 +806,68 @@ impl Client {
             .await
     }
 
-    /// When a Server admitted each of `versions` while its session was live, in order:
-    /// none for one never admitted, and for every one when the entry can't say.
-    pub async fn admitted_at(
+    /// Look up portable proofs at the entry and the directly reachable issuers
+    /// it currently trusts. Only the entry supplies the verification roster.
+    pub async fn admitted(
         &mut self,
         versions: Vec<ployz_core::authority::SessionAdmission>,
-    ) -> Vec<Option<ployz_core::authority::Timestamp>> {
-        let asked = versions.len();
-        let request = ployz_core::AdmittedVersionsRequest { versions };
-        let called = self.call::<op::AdmittedVersions>(request, Call::read());
-        let answered = match tokio::time::timeout(TARGET_RPC_TIMEOUT, called).await {
-            Ok(Ok(admitted)) => admitted.admitted_at,
-            Ok(Err(_)) | Err(_) => Vec::new(),
-        };
-        (answered.into_iter().chain(std::iter::repeat(None)))
-            .take(asked)
-            .collect()
-    }
+    ) -> Result<ployz_core::VersionsAdmitted, ConnectError> {
+        use futures_util::{StreamExt, stream};
 
-    /// Best-effort parallel push of fresher Container observations to `targets` so
-    /// Ingress Proxies can reload Caddy without waiting for Corrosion gossip. Older
-    /// daemons refusing `ployz.serving.routes.hint.v1` and transient errors are ignored.
-    pub async fn push_route_hints(
-        &self,
-        targets: impl IntoIterator<Item = MachineId>,
-        containers: Vec<ployz_core::ContainerObservation>,
-    ) {
-        if containers.is_empty() {
-            return;
+        let request = ployz_core::AdmittedVersionsRequest { versions };
+        let mut answer = self
+            .call::<op::AdmittedVersions>(request.clone(), Call::read().budget(TARGET_RPC_TIMEOUT))
+            .await?;
+        if answer.admitted.len() != request.versions.len() {
+            return Err(tonic::Status::data_loss("incomplete admission reply").into());
         }
-        const HINT_TIMEOUT: Duration = Duration::from_secs(1);
-        let request = ployz_core::PushRouteHintRequest { containers };
-        let _ = fan_out(targets, |machine_id| {
-            let client = self.clone();
-            let request = request.clone();
-            async move {
-                let target = MachineTarget::from(&machine_id);
-                let _ = client
-                    .call_shared::<op::PushRouteHint>(
-                        request,
-                        Call::once()
-                            .to(&target)
-                            .within(Deadline::Target(HINT_TIMEOUT)),
-                    )
-                    .await;
-                Ok::<Option<()>, std::convert::Infallible>(Some(()))
+        let Some(trust) = &answer.trust else {
+            return Ok(answer);
+        };
+        if answer.admitted.iter().all(Option::is_some) {
+            return Ok(answer);
+        }
+        let entry = self.entry_machine();
+        let routes = self.routes.machines(entry);
+        let issuers: Vec<_> = trust
+            .issuers
+            .iter()
+            .map(|member| member.id)
+            .filter(|&id| Some(id) != entry && routes.contains(&id))
+            .collect();
+        let mut reads = stream::iter(issuers)
+            .map(|id| {
+                let mut client = self.clone();
+                let request = request.clone();
+                async move {
+                    client
+                        .call::<op::AdmittedVersions>(
+                            request,
+                            Call::target_read(&MachineTarget::from(&id)),
+                        )
+                        .await
+                }
+            })
+            .buffer_unordered(8);
+        while let Some(read) = reads.next().await {
+            let Ok(other) = read else { continue };
+            if other.admitted.len() == answer.admitted.len()
+                && other
+                    .trust
+                    .is_some_and(|peer| peer.installation == trust.installation)
+            {
+                for (held, offered) in answer.admitted.iter_mut().zip(other.admitted) {
+                    if held.is_none() {
+                        *held = offered;
+                    }
+                }
+                if answer.admitted.iter().all(Option::is_some) {
+                    break;
+                }
             }
-        })
-        .await;
+        }
+        drop(reads);
+        Ok(answer)
     }
 
     async fn capped_list(
@@ -865,10 +900,7 @@ impl Client {
     ) -> std::collections::BTreeSet<MachineId> {
         let probes = machines
             .iter()
-            .filter(|observed| {
-                observed.membership == ployz_core::MembershipObservation::Down
-                    && !observed.unarrived()
-            })
+            .filter(|observed| observed.membership == ployz_core::MembershipObservation::Down)
             .map(|observed| async move {
                 let target = MachineTarget::from(&observed.machine.id);
                 let asked = self.call_shared::<op::Inspect>(
@@ -1104,7 +1136,7 @@ impl Client {
     }
 }
 
-/// A call the router or this client's own deadline shows went unanswered names the
+/// A call this client's own deadline shows went unanswered names the
 /// Machine in the deepest line, which is the one progress shows. Every other error
 /// keeps its own words.
 #[must_use]
@@ -1128,7 +1160,7 @@ pub fn answered_by(machine_id: &MachineId, error: ConnectError) -> RpcError {
     }
     // Named in the details too, as a lost reply is, so a refusal after it can still say
     // which Machine may have done the call.
-    let (timed_out, stalled) = (error.timed_out(), error.stalled());
+    let stalled = error.stalled();
     let mut silent = match stalled {
         Some(stalled) => {
             let error = rpc_error(error);
@@ -1139,8 +1171,7 @@ pub fn answered_by(machine_id: &MachineId, error: ConnectError) -> RpcError {
             .with_causes(error.cause)
             .stalled_call(stalled.0)
         }
-        None if timed_out => unanswered_by(machine_id, rpc_error(error)).timed_out_call(),
-        None => unanswered_by(machine_id, rpc_error(error)),
+        None => unanswered_by(machine_id, rpc_error(error)).timed_out_call(),
     };
     if let serde_json::Value::Object(details) = &mut silent.details {
         details.insert("machine_id".into(), machine_id.to_string().into());
@@ -1161,6 +1192,16 @@ pub fn unanswered_by(machine: impl std::fmt::Display, error: RpcError) -> RpcErr
 }
 
 fn status_error(status: tonic::Status, path: &str, target: Option<&MachineTarget>) -> ConnectError {
+    if path == op::DescribeContract::PATH
+        && status.code() == tonic::Code::Unimplemented
+        && status.message().is_empty()
+        && status.details().is_empty()
+    {
+        return tonic::Status::unimplemented(
+            "This Server does not serve this Ployz release line's Machine RPC. Use a CLI from the Server's release line.",
+        )
+        .into();
+    }
     let error = TransportError::from(status);
     ConnectError::Rpc(match target {
         Some(target) => error.name_refusal(path, target),
@@ -1643,9 +1684,6 @@ pub trait StreamRpc {
     const PATH: &'static str;
     /// Whether the caller feeds many requests, not one.
     const CLIENT_STREAM: bool;
-    /// Whether the stream is submitted through the entry even where a Full connection to
-    /// its target is held: a Build's submission is one-shot.
-    const ENTRY_ONLY: bool = false;
     /// Whether the frames come gzip-compressed.
     const GZIP: bool = false;
 }
@@ -1653,13 +1691,11 @@ pub trait StreamRpc {
 impl StreamRpc for op::Build {
     const PATH: &'static str = op::Build::PATH;
     const CLIENT_STREAM: bool = true;
-    const ENTRY_ONLY: bool = true;
 }
 
 impl StreamRpc for op::BuildSource {
     const PATH: &'static str = op::BuildSource::PATH;
     const CLIENT_STREAM: bool = true;
-    const ENTRY_ONLY: bool = true;
 }
 
 impl StreamRpc for op::Exec {
@@ -1678,27 +1714,19 @@ impl StreamRpc for op::RuntimeChanges {
     const GZIP: bool = true;
 }
 
-/// Whether a call on `path` to a named target goes to that target itself when a Full
-/// connection reaches it: a Full route, or one a Machine refuses every Operator, such as
-/// a build. A call forwarded over the mesh arrives as an Operator's.
-pub fn dials_direct(path: &str) -> bool {
-    ployz_core::scope_of(path) == Some(ployz_core::ManagementScope::Full)
-        || ployz_core::capability_of(path)
-            .is_some_and(ployz_core::authority::coverage::needs_full_caller)
-}
-
 /// Leave on `machine`, then Forget its row through the entry unless it is the entry. Both
 /// are idempotent. A Leave the entry can't route finds no row: Forget already ran, and
-/// whether the reset did is unknown, so it departed [`Departed::AlreadyForgotten`].
+/// whether the reset did is unknown, so it departed [`Departed::AlreadyForgotten`]. A reset's
+/// warning that its old Cluster may still list it is settled once that Forget succeeds.
 async fn depart(
     client: &mut Client,
     machine: MachineId,
     current: MachineId,
 ) -> Result<LocalMachineRemoved, RpcError> {
-    let departed = match client
+    let mut departed = match client
         .call::<op::Leave>(
             LeaveRequest {},
-            Call::keyed().to(&MachineTarget::from(&machine)),
+            Call::converging().to(&MachineTarget::from(&machine)),
         )
         .await
     {
@@ -1716,6 +1744,9 @@ async fn depart(
     };
     if machine != current {
         forget(client, machine, None).await?;
+        if let Departed::Reset { row_warning } = &mut departed {
+            *row_warning = None;
+        }
     }
     Ok(departed.into())
 }
@@ -1732,7 +1763,7 @@ pub async fn forget(
                 machine_id,
                 approval,
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .map_err(RpcError::from)?
@@ -1819,7 +1850,7 @@ async fn list_volumes_on_machine(
 ) -> Result<VolumeInventory, RpcError> {
     client
         .call::<op::ListVolumes>(
-            ListVolumesRequest {},
+            ListVolumesRequest::default(),
             Call::target_read(&MachineTarget::from(&machine_id)),
         )
         .await
@@ -1863,6 +1894,7 @@ pub async fn list_on_machine(
     client
         .call::<op::ListContainers>(
             ListContainersRequest {
+                observed: None,
                 environment,
                 namespace: None,
             },
@@ -1889,6 +1921,7 @@ pub async fn list_namespace_on(
     let listed = client
         .call::<op::ListContainers>(
             ListContainersRequest {
+                observed: None,
                 environment: EnvironmentValues::Redacted,
                 namespace: Some(namespace.clone()),
             },
@@ -1919,23 +1952,19 @@ fn only_this_namespace_from(
         .collect())
 }
 
-/// [`rpc_error`] in its own words, marked unanswered when the router or this client's
-/// deadline shows the target never answered, and undialed as well when the router
-/// couldn't dial it.
+/// [`rpc_error`] in its own words, marked unanswered when this client's deadline shows
+/// the target never answered.
 #[must_use]
 pub fn unanswered_kept(error: ConnectError) -> RpcError {
     if !error.target_unanswered() {
         return rpc_error(error);
     }
-    let (unreached, timed_out, stalled) =
-        (error.target_unreached(), error.timed_out(), error.stalled());
+    let stalled = error.stalled();
     let error = rpc_error(error);
     let kept = RpcError::unanswered_target(error.code, error.message).with_causes(error.cause);
-    match (unreached, stalled, timed_out) {
-        (true, _, _) => kept.undialed_target(),
-        (false, Some(ployz_core::Stalled(step)), _) => kept.stalled_call(step),
-        (false, None, true) => kept.timed_out_call(),
-        (false, None, false) => kept,
+    match stalled {
+        Some(ployz_core::Stalled(step)) => kept.stalled_call(step),
+        None => kept.timed_out_call(),
     }
 }
 
@@ -2021,7 +2050,7 @@ impl Client {
         let response = client
             .call::<op::SetManagementClient>(
                 ployz_core::SetManagementClientRequest::Set { label },
-                Call::keyed(),
+                Call::converging(),
             )
             .await?;
         response.capability.ok_or_else(|| {
@@ -2048,6 +2077,9 @@ impl Client {
     }
 }
 
+#[cfg(test)]
+#[path = "cluster/direct_tests.rs"]
+mod direct_tests;
 #[cfg(test)]
 #[path = "cluster_tests.rs"]
 mod tests;

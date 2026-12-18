@@ -1,15 +1,13 @@
 import { createHash } from "node:crypto";
 import { BASE32 } from "#/lib/base32";
 
-/**
- * The code `ployz device approve --join` takes for a joining Server: the first 100 bits of a SHA-256 over its Machine ID
- * and WireGuard public key, as 20 base32 digits. It matches `ployz_core::authority::join::code`.
- */
-export function joinCode(machineId: string, publicKey: readonly number[]): string {
+/** The join code shown to the approver must match `ployz_core::authority::join::code`. */
+export function joinCode(machineId: string, publicKey: readonly number[], waypostKey: readonly number[]): string {
   const digest = createHash("sha256")
-    .update("ployz-join-v1\n")
+    .update("ployz-join-v2\n")
     .update(machineId, "utf8")
     .update(Uint8Array.from(publicKey))
+    .update(Uint8Array.from(waypostKey))
     .digest();
   const bits = BigInt(`0x${digest.subarray(0, 16).toString("hex")}`);
   let code = "";

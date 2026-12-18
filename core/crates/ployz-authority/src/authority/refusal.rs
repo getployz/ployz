@@ -42,10 +42,6 @@ pub enum AuthorityRefusal {
     },
     #[error("nothing signed the spec")]
     NeedsSignature,
-    /// No Device or rule signed the spec, but its Service has run signed in this Cluster,
-    /// and such a name answers only for a signed Container.
-    #[error("{service} has run signed, and nothing signed this spec")]
-    SignedName { service: crate::QualifiedService },
     #[error("the approval names {field} this request does not match")]
     Mismatch { field: MismatchField },
     #[error(
@@ -252,7 +248,6 @@ pub enum MismatchField {
     TrashAction,
     /// The Volume, slot and Servers a Mirror's removal names.
     Mirror,
-    Confirmation,
     Session,
     /// A statement a session signed outside the session's window.
     SessionTime,
@@ -354,7 +349,6 @@ impl MismatchField {
             Self::TrashEntries => "the Trash entries",
             Self::TrashAction => "a Trash action",
             Self::Mirror => "the mirror",
-            Self::Confirmation => "the Servers and volumes to start on",
             Self::Session => "a session",
             Self::SessionTime => "a time outside its session",
         }
@@ -478,7 +472,6 @@ impl MismatchField {
             | Self::TrashEntries
             | Self::TrashAction
             | Self::Mirror
-            | Self::Confirmation
             | Self::Session
             | Self::SessionTime => return None,
         })
@@ -606,7 +599,6 @@ impl MismatchField {
             | Self::TrashEntries
             | Self::TrashAction
             | Self::Mirror
-            | Self::Confirmation
             | Self::Session
             | Self::SessionTime => return None,
         })

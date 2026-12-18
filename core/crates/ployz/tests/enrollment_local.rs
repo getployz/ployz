@@ -21,6 +21,7 @@ fn request(seed: u8) -> RegisterRequest {
         name: MachineName::parse("same-name").unwrap(),
         storage: StorageChoice::None,
         public_key: WireGuardPublicKey([seed; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([seed.wrapping_add(10); 32]),
         public_ip: None,
         advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.1:51820".parse().unwrap())],
         runtime: Default::default(),
@@ -34,7 +35,6 @@ fn snapshot(seed: u8) -> EnrollmentSnapshot {
     let mut snapshot = EnrollmentSnapshot {
         network: "10.210.0.0/22".parse().unwrap(),
         machines: vec![],
-        target_versions: Default::default(),
         doors: None,
     };
     snapshot.machines.push(

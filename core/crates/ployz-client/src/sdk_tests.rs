@@ -251,6 +251,8 @@ fn every_plan_refusals_code_and_retry_through_preparation() {
             source: StorageCapacityError::PoolCannotGrow {
                 required_bytes: 2,
                 capacity_bytes: 1,
+                committed_bytes: 1,
+                requested_bytes: 1,
             },
         },
         PlanError::NoWriter {
@@ -261,6 +263,7 @@ fn every_plan_refusals_code_and_retry_through_preparation() {
             }],
             operator: Operator::Cloud,
             trashed_on: None,
+            restage: None,
         },
         PlanError::VolumeServerTakesNoServices {
             volume: "app_data".into(),

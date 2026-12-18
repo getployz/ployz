@@ -1,0 +1,1 @@
+ALTER TABLE "machine_enrollment_token" ADD COLUMN "join_drafter" jsonb;

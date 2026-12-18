@@ -1,7 +1,6 @@
 use crate::test_dir;
 
 use std::{
-    collections::BTreeMap,
     fs,
     net::SocketAddr,
     os::unix::fs::PermissionsExt,
@@ -11,14 +10,14 @@ use std::{
 use ployz_core::{
     AdvertisedEndpoint, ClientKey, EnrollAs, EnrollRequest, Enrolled, InspectRequest, LeaveRequest,
     Left, LeftPhase, LocalMachinePhase, Machine, MachineId, MachineName, MachineRuntime,
-    MachineUpdate, ManagementClientLabel, PublicIpUpdate, Registered, SelectedEndpoint,
+    MachineUpdate, ManagementClientLabel, PublicIpUpdate, SelectedEndpoint,
     SetManagementClientRequest,
 };
 use ployzd::machine::{
     LocalMachine, LocalMachineBody, LocalMachineError, LocalMachinePrior, LocalMachineRecord,
-    LocalMachineStore, ParticipationOrigin, RecordOwner, StoreError,
+    LocalMachineStore, ParticipationOrigin, RecordOwner, RosterIdentity, StoreError,
+    test_support::{self, ApprovingCluster},
 };
-use ployzd::management::ManagementSecret;
 use ployzd::network::WireGuardPrivateKey;
 
 use test_dir::TestDir;
@@ -30,7 +29,6 @@ fn machine_record_is_created_once_and_reopened_with_private_permissions() {
     let machine_id = created.record().id();
 
     assert_eq!(created.record().phase(), LocalMachinePhase::Uninitialized);
-    assert!(created.record().min_store_version().is_empty());
     assert_eq!(
         fs::metadata(&dir.0).unwrap().permissions().mode() & 0o777,
         0o711
@@ -45,7 +43,10 @@ fn machine_record_is_created_once_and_reopened_with_private_permissions() {
     );
     drop(created);
 
-    let reopened = LocalMachineStore::open(&dir.0).unwrap();
+    let links = tempfile::tempdir().unwrap();
+    let link = links.path().join("disk");
+    std::os::unix::fs::symlink(&dir.0, &link).unwrap();
+    let reopened = LocalMachineStore::open(&link).unwrap();
     assert_eq!(reopened.record().id(), machine_id);
     assert_eq!(reopened.record().phase(), LocalMachinePhase::Uninitialized);
 }
@@ -154,26 +155,12 @@ async fn initialize_and_join_persist_the_only_supported_transitions() {
         RecordOwner::spawn(LocalMachineStore::open(&second_dir.0).unwrap()).unwrap(),
     )
     .without_docker_or_volume_plugin();
-    let original = second.record().clone();
-    let assigned = sample_machine(original.id(), original.private_key().public_key());
+    let original = second.record();
+    // A join signed and sealed by its Cluster still needs a pin or First Key naming the signer.
+    let registration = ApprovingCluster::new(1).registration(&original);
     assert!(matches!(
         second
-            .enroll(EnrollRequest {
-                role: EnrollAs::Member {
-                    pin: None,
-                    registration: Registered {
-                        assigned_machine: assigned,
-                        visible_peers: vec![initialized],
-                        target_versions: BTreeMap::from([("actor".into(), 4)]),
-                        sealing_key: None,
-                        devices: Vec::new(),
-                        grants: Vec::new(),
-                        restrictions: None,
-                    },
-                },
-                wireguard_mtu: None,
-                pinned: Default::default(),
-            })
+            .enroll(test_support::member(registration, None))
             .await,
         // Neither a pin nor a First Key names a key that may approve this join.
         Err(LocalMachineError::Store(StoreError::JoinUnanchored))
@@ -253,7 +240,7 @@ async fn record_written_by_a_later_daemon_reopens_with_every_known_value() {
     let path = dir.0.join("machine.json");
     let mut persisted: serde_json::Value =
         serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    for pointer in ["/body/machine", ""] {
+    for pointer in ["/body_v1/machine", ""] {
         persisted
             .pointer_mut(pointer)
             .and_then(serde_json::Value::as_object_mut)
@@ -388,30 +375,30 @@ async fn reopening_a_participating_machine_refreshes_runtime_metadata() {
 
     let path = dir.0.join("machine.json");
     let mut stale: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    *stale.pointer_mut("/body/machine/runtime").unwrap() = serde_json::to_value(MachineRuntime {
-        daemon_version: "stale".into(),
-        docker_version: "stale".into(),
-        hostname: "stale".into(),
-        architecture: "stale".into(),
-        os_pretty_name: "stale".into(),
-        kernel_version: "stale".into(),
-        memory_total_bytes: None,
-        building: None,
-        legacy_running_builds: 0,
-        sealing: None,
-        store_filesystem: None,
-        store_syncs_commits: None,
-        capabilities: Default::default(),
-        device_enforcement: None,
-        management_identity: None,
-        leaving: false,
-        storage: None,
-        docker_disk_flags: None,
-        legacy_docker_disk: None,
-        health: None,
-        host_posture: None,
-    })
-    .unwrap();
+    *stale.pointer_mut("/body_v1/machine/runtime").unwrap() =
+        serde_json::to_value(MachineRuntime {
+            daemon_version: "stale".into(),
+            docker_version: "stale".into(),
+            hostname: "stale".into(),
+            architecture: "stale".into(),
+            os_pretty_name: "stale".into(),
+            kernel_version: "stale".into(),
+            memory_total_bytes: None,
+            building: None,
+            legacy_running_builds: 0,
+            sealing: None,
+            store_filesystem: None,
+            store_syncs_commits: None,
+            capabilities: Default::default(),
+            device_enforcement: None,
+            management_identity: None,
+            storage: None,
+            docker_disk_flags: None,
+            legacy_docker_disk: None,
+            health: None,
+            host_posture: None,
+        })
+        .unwrap();
     fs::write(&path, serde_json::to_vec_pretty(&stale).unwrap()).unwrap();
 
     let reopened = LocalMachineStore::open(&dir.0).unwrap();
@@ -746,6 +733,7 @@ fn reset_stops_if_the_machine_record_changes() {
             }),
         },
         WireGuardPrivateKey::generate(),
+        test_support::WAYPOST_SECRET,
     )
     .unwrap();
     fs::write(
@@ -833,8 +821,11 @@ fn a_record_kept_aside_takes_no_restart_down_and_is_kept_once() {
 fn a_second_interrupted_write_is_kept_beside_the_first() {
     let dir = TestDir::new("ployzd-state");
     fs::create_dir_all(&dir.0).unwrap();
-    fs::write(dir.0.join(".machine.json.tmp.kept-1"), b"notes").unwrap();
-    fs::write(dir.0.join(".machine.json.tmp"), b"other notes").unwrap();
+    let written = new_record();
+    let first = written.get(..written.len() / 2).unwrap();
+    let second = written.get(..written.len() / 3).unwrap();
+    fs::write(dir.0.join(".machine.json.tmp.kept-1"), first).unwrap();
+    fs::write(dir.0.join(".machine.json.tmp"), second).unwrap();
 
     drop(LocalMachineStore::open(&dir.0).unwrap());
 
@@ -842,65 +833,129 @@ fn a_second_interrupted_write_is_kept_beside_the_first() {
     assert_eq!(
         kept_records(&dir.0),
         [
-            (".machine.json.tmp.kept-1".to_owned(), b"notes".to_vec()),
-            (
-                ".machine.json.tmp.kept-2".to_owned(),
-                b"other notes".to_vec()
-            ),
+            (".machine.json.tmp.kept-1".to_owned(), first.to_vec()),
+            (".machine.json.tmp.kept-2".to_owned(), second.to_vec()),
         ]
     );
 }
 
 #[test]
+fn incompatible_records_are_never_claimed_or_moved_aside() {
+    let v1 = String::from_utf8(new_record()).unwrap();
+    let old = v1.replacen("body_v1", "body", 1);
+    let unknown = v1.replacen("body_v1", "body_v2", 1);
+    let hybrid = v1.replacen('{', r#"{"body":{"phase":"uninitialized"},"#, 1);
+    let malformed = v1.replace("uninitialized", "private-text");
+    for name in ["machine.json", ".machine.json.tmp"] {
+        for bytes in [
+            &old,
+            old.get(..old.len() / 2).unwrap(),
+            &unknown,
+            &hybrid,
+            &malformed,
+            "notes",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            let Err(error) = LocalMachineStore::open(dir.path()) else {
+                panic!("claimed {name}")
+            };
+            assert!(!error.to_string().contains("private-text"));
+            assert_eq!(fs::read_to_string(path).unwrap(), bytes);
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+    }
+}
+
+#[test]
+fn the_record_and_setup_directory_must_not_be_symlinks() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = root.path().join("outside");
+    fs::write(&outside, new_record()).unwrap();
+    for name in [
+        "machine.json",
+        ".machine.json.tmp",
+        "prepare",
+        ".ployzd.lock",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join(name);
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert!(LocalMachineStore::open(dir.path()).is_err());
+        assert_eq!(fs::read_link(link).unwrap(), outside);
+    }
+}
+
+#[test]
 fn interrupted_initial_write_is_recovered_and_kept_aside() {
     let written = new_record();
-    let cut = written.get(..written.len() / 2).unwrap();
-    assert_eq!(open_with_staged(cut).as_deref(), Some(cut));
+    for len in [1, 7, written.len() / 2, written.len() - 2] {
+        let cut = written.get(..len).unwrap();
+        assert!(open_with_staged(cut).as_deref() == Some(cut));
+    }
 }
 
 #[test]
 fn a_new_record_staged_whole_is_cleared() {
-    assert_eq!(open_with_staged(&new_record()), None);
+    let written = new_record();
+    assert_eq!(open_with_staged(&written), None);
+    assert_eq!(open_with_staged(written.strip_suffix(b"\n").unwrap()), None);
 }
 
 #[test]
-fn a_staged_record_holding_what_ployz_never_writes_is_kept_aside() {
-    assert_eq!(open_with_staged(b"notes").as_deref(), Some(&b"notes"[..]));
-}
-
-#[test]
-fn completing_catch_up_persists_participation_and_clears_the_target() {
-    let dir = TestDir::new("ployzd-state");
-    fs::create_dir_all(&dir.0).unwrap();
-    let key = WireGuardPrivateKey::generate();
-    let assigned = sample_machine(MachineId::random(), key.public_key());
-    let record = LocalMachineRecord::parse(
-        LocalMachineBody::Joining {
-            machine: assigned,
-            bootstrap: vec![sample_machine(
-                MachineId::random(),
-                WireGuardPrivateKey::generate().public_key(),
-            )],
-            min_store_version: BTreeMap::from([("actor".to_owned(), 4)]),
-            awaits_restrictions: false,
-        },
-        key,
-    )
-    .unwrap();
-    fs::write(
-        dir.0.join("machine.json"),
-        serde_json::to_vec(&record).unwrap(),
-    )
-    .unwrap();
-
-    let mut store = LocalMachineStore::open(&dir.0).unwrap();
-    store.complete_catch_up().unwrap();
+fn a_signed_join_reopens_verified_and_waits_for_its_restrictions() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let (mut store, cluster) = enrolled_joiner(&data);
+    let roster = RosterIdentity {
+        root: cluster.admitting.id,
+        network: "10.210.0.0/16".parse().unwrap(),
+    };
+    let LocalMachineBody::Joining {
+        roster: joined,
+        awaits_restrictions: true,
+        ..
+    } = store.record().body().clone()
+    else {
+        panic!("a signed join installs Joining and awaits its admitting Server's restrictions");
+    };
+    assert_eq!(joined, roster);
+    assert!(matches!(
+        store.complete_catch_up(),
+        Err(StoreError::JoinRestrictionsPending)
+    ));
+    let body = store.record().body().clone();
     drop(store);
 
-    let reopened = LocalMachineStore::open(&dir.0).unwrap();
-    assert_eq!(reopened.record().phase(), LocalMachinePhase::Participating);
-    assert!(reopened.record().min_store_version().is_empty());
-    assert!(reopened.record().cluster_network().is_none());
+    // A restart verifies the signed membership history against the record.
+    let mut reopened = LocalMachineStore::open(&data).unwrap();
+    assert_eq!(reopened.record().body(), &body);
+    // A published assignment does not stand in for the restrictions.
+    reopened.trust_members(Vec::new()).unwrap();
+    assert!(matches!(
+        reopened.complete_catch_up(),
+        Err(StoreError::JoinRestrictionsPending)
+    ));
+    assert_eq!(reopened.record().phase(), LocalMachinePhase::Joining);
+    drop(reopened);
+
+    let record = data.join("machine.json");
+    let written = fs::read(&record).unwrap();
+    let mut swapped: serde_json::Value = serde_json::from_slice(&written).unwrap();
+    *swapped.pointer_mut("/body_v1/roster/root").unwrap() =
+        serde_json::to_value(MachineId::random()).unwrap();
+    fs::write(&record, swapped.to_string()).unwrap();
+    assert!(
+        LocalMachineStore::open(&data).is_err(),
+        "a roster the signed history doesn't name"
+    );
+    fs::write(&record, &written).unwrap();
+    fs::remove_file(data.join("members.json")).unwrap();
+    assert!(
+        LocalMachineStore::open(&data).is_err(),
+        "a join without its signed history"
+    );
 }
 
 #[test]
@@ -933,45 +988,32 @@ fn selected_endpoint_is_best_effort_local_state() {
 
 #[test]
 fn opening_joining_without_a_machine_or_key_fails() {
-    let dir = TestDir::new("ployzd-joining-without-machine");
-    fs::create_dir_all(&dir.0).unwrap();
-    let key = serde_json::to_value(WireGuardPrivateKey::generate()).unwrap();
-    fs::write(
-        dir.0.join("machine.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "body": {
-                "phase": "joining",
-                "bootstrap": [],
-                "min_store_version": { "actor": 1 }
-            },
-            "wireguard_private_key": key,
-            "management_secret": ManagementSecret::generate(),
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    assert!(LocalMachineStore::open(&dir.0).is_err());
-
-    let dir = TestDir::new("ployzd-joining-without-key");
-    fs::create_dir_all(&dir.0).unwrap();
-    let assigned = sample_machine(
-        MachineId::random(),
-        WireGuardPrivateKey::generate().public_key(),
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    drop(enrolled_joiner(&data));
+    let record = data.join("machine.json");
+    let valid: serde_json::Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    assert_eq!(
+        LocalMachineStore::open(&data).unwrap().record().phase(),
+        LocalMachinePhase::Joining
     );
-    fs::write(
-        dir.0.join("machine.json"),
-        serde_json::to_vec(&serde_json::json!({
-            "body": {
-                "phase": "joining",
-                "machine": assigned,
-                "bootstrap": [],
-                "min_store_version": { "actor": 1 }
-            }
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    assert!(LocalMachineStore::open(&dir.0).is_err());
+
+    for (path, field) in [
+        ("/body_v1", "machine"),
+        ("/body_v1", "roster"),
+        ("", "wireguard_private_key"),
+        ("", "waypost_secret"),
+    ] {
+        let mut missing = valid.clone();
+        missing
+            .pointer_mut(path)
+            .and_then(serde_json::Value::as_object_mut)
+            .unwrap()
+            .remove(field)
+            .unwrap();
+        fs::write(&record, missing.to_string()).unwrap();
+        assert!(LocalMachineStore::open(&data).is_err(), "without {field}");
+    }
 }
 
 #[test]
@@ -981,7 +1023,7 @@ fn uninitialized_cannot_persist_a_machine() {
     assert!(store.record().machine().is_none());
     let persisted: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.0.join("machine.json")).unwrap()).unwrap();
-    let body = persisted.get("body").expect("persisted body");
+    let body = persisted.get("body_v1").expect("persisted body");
     assert_eq!(
         body.get("phase").and_then(serde_json::Value::as_str),
         Some("uninitialized")
@@ -991,86 +1033,72 @@ fn uninitialized_cannot_persist_a_machine() {
 
 #[test]
 fn legal_bodies_round_trip() {
-    let key = WireGuardPrivateKey::generate();
-    let machine = sample_machine(MachineId::random(), key.public_key());
-    let peer = sample_machine(
-        MachineId::random(),
-        WireGuardPrivateKey::generate().public_key(),
-    );
+    let joined = joining(test_support::roster());
+    let LocalMachineBody::Joining {
+        roster, machine, ..
+    } = joined.body().clone()
+    else {
+        unreachable!("joining() builds a Joining record")
+    };
+    let key = joined.private_key().clone();
+    let parse = |body| LocalMachineRecord::parse(body, key.clone(), test_support::WAYPOST_SECRET);
+    let joined_origin = ParticipationOrigin::Join { roster };
     let records = [
-        LocalMachineRecord::parse(
-            LocalMachineBody::Uninitialized {
-                id: MachineId::random(),
-            },
-            key.clone(),
-        )
+        parse(LocalMachineBody::Uninitialized {
+            id: MachineId::random(),
+        })
         .unwrap(),
-        LocalMachineRecord::parse(
-            LocalMachineBody::Joining {
-                machine: machine.clone(),
-                bootstrap: vec![peer.clone()],
-                min_store_version: BTreeMap::from([("actor".into(), 4)]),
-                awaits_restrictions: false,
-            },
-            key.clone(),
-        )
+        joined,
+        parse(LocalMachineBody::Joining {
+            roster,
+            machine: machine.clone(),
+            awaits_restrictions: true,
+        })
         .unwrap(),
         {
-            let mut record = LocalMachineRecord::parse(
-                LocalMachineBody::Participating {
-                    machine: machine.clone(),
-                    origin: ParticipationOrigin::Founder {
-                        cluster: ployzd::machine::FoundingCluster {
-                            network: "10.210.0.0/16".parse().unwrap(),
-                            recovery: None,
-                            grant: None,
-                        },
+            let mut record = parse(LocalMachineBody::Participating {
+                machine: sample_machine(machine.id, key.public_key()),
+                origin: ParticipationOrigin::Founder {
+                    cluster: ployzd::machine::FoundingCluster {
+                        network: "10.210.0.0/16".parse().unwrap(),
+                        recovery: None,
+                        grant: None,
                     },
                 },
-                key.clone(),
-            )
+            })
             .unwrap();
             record.wireguard_mtu = Some(1400);
             record
         },
-        LocalMachineRecord::parse(
-            LocalMachineBody::Participating {
-                machine: machine.clone(),
-                origin: ParticipationOrigin::Join {
-                    bootstrap: vec![peer],
-                },
-            },
-            key.clone(),
-        )
+        parse(LocalMachineBody::Participating {
+            machine: machine.clone(),
+            origin: joined_origin.clone(),
+        })
         .unwrap(),
-        LocalMachineRecord::parse(
-            LocalMachineBody::Resetting {
-                prior: Box::new(LocalMachinePrior::Participating {
-                    machine,
-                    origin: ParticipationOrigin::Join {
-                        bootstrap: vec![sample_machine(
-                            MachineId::random(),
-                            WireGuardPrivateKey::generate().public_key(),
-                        )],
-                    },
-                }),
-            },
-            key,
-        )
+        parse(LocalMachineBody::Resetting {
+            prior: Box::new(LocalMachinePrior::Participating {
+                machine,
+                origin: joined_origin,
+            }),
+        })
         .unwrap(),
     ];
-    let founder = serde_json::to_value(&records[2]).unwrap();
-    let founder = founder.get("body").unwrap().as_object().unwrap();
+    let founder = serde_json::to_value(&records[3]).unwrap();
+    let founder = founder.get("body_v1").unwrap().as_object().unwrap();
     assert_eq!(
         founder.get("origin").and_then(serde_json::Value::as_str),
         Some("founder")
     );
-    assert!(founder.get("bootstrap").is_none());
-    let join = serde_json::to_value(&records[3]).unwrap();
-    let join = join.get("body").unwrap().as_object().unwrap();
+    assert!(founder.get("roster").is_none());
+    let join = serde_json::to_value(&records[4]).unwrap();
+    let join = join.get("body_v1").unwrap().as_object().unwrap();
     assert_eq!(
         join.get("origin").and_then(serde_json::Value::as_str),
         Some("join")
+    );
+    assert_eq!(
+        join.get("roster"),
+        Some(&serde_json::to_value(roster).unwrap())
     );
     assert!(join.get("cluster").is_none());
     for record in records {
@@ -1082,29 +1110,31 @@ fn legal_bodies_round_trip() {
 
 #[test]
 fn pre_616_participating_authority_shape_is_not_migrated() {
-    let key = WireGuardPrivateKey::generate();
-    let machine = sample_machine(MachineId::random(), key.public_key());
+    let joined = joining(test_support::roster());
+    let LocalMachineBody::Joining {
+        roster, machine, ..
+    } = joined.body().clone()
+    else {
+        unreachable!("joining() builds a Joining record")
+    };
     let record = LocalMachineRecord::parse(
         LocalMachineBody::Participating {
             machine,
-            origin: ParticipationOrigin::Join {
-                bootstrap: vec![sample_machine(
-                    MachineId::random(),
-                    WireGuardPrivateKey::generate().public_key(),
-                )],
-            },
+            origin: ParticipationOrigin::Join { roster },
         },
-        key,
+        joined.private_key().clone(),
+        test_support::WAYPOST_SECRET,
     )
     .unwrap();
     let mut legacy = serde_json::to_value(record).unwrap();
-    let body = legacy.get_mut("body").unwrap().as_object_mut().unwrap();
+    let body = legacy.get_mut("body_v1").unwrap().as_object_mut().unwrap();
     body.remove("origin");
     body.insert("founding_cluster".into(), serde_json::Value::Null);
 
     assert!(serde_json::from_value::<LocalMachineRecord>(legacy).is_err());
 }
 
+/// A Machine whose Waypost key is `test_support::WAYPOST_SECRET`'s.
 fn sample_machine(id: MachineId, public_key: ployz_core::WireGuardPublicKey) -> Machine {
     Machine {
         labels: Default::default(),
@@ -1115,6 +1145,7 @@ fn sample_machine(id: MachineId, public_key: ployz_core::WireGuardPublicKey) -> 
         name: MachineName::parse("machine").unwrap(),
         subnet: "10.210.1.0/24".parse().unwrap(),
         public_key,
+        waypost_key: test_support::WAYPOST_SECRET.public_key(),
         public_ip: None,
         advertised_endpoints: vec![AdvertisedEndpoint("192.0.2.1:51820".parse().unwrap())],
         runtime: Default::default(),
@@ -1123,34 +1154,57 @@ fn sample_machine(id: MachineId, public_key: ployz_core::WireGuardPublicKey) -> 
     }
 }
 
+/// A store at `data` that took a signed, sealed and pinned join from the returned Cluster.
+fn enrolled_joiner(data: &Path) -> (LocalMachineStore, ApprovingCluster) {
+    let mut store = LocalMachineStore::open(data).unwrap();
+    let cluster = ApprovingCluster::new(1);
+    let request = cluster.join(store.record());
+    store.enroll(request).unwrap();
+    (store, cluster)
+}
+
+/// A Joining record of `roster` whose Machine carries the signed approval naming its contact.
+fn joining(roster: RosterIdentity) -> LocalMachineRecord {
+    let key = WireGuardPrivateKey::generate();
+    LocalMachineRecord::parse(
+        LocalMachineBody::Joining {
+            roster,
+            machine: test_support::approved(sample_machine(MachineId::random(), key.public_key())),
+            awaits_restrictions: false,
+        },
+        key,
+        test_support::WAYPOST_SECRET,
+    )
+    .unwrap()
+}
+
 #[test]
 fn local_record_decoding_rejects_incoherent_identity_and_empty_join_payloads() {
-    let key = WireGuardPrivateKey::generate();
-    let machine = sample_machine(MachineId::random(), key.public_key());
-    let peer = sample_machine(
-        MachineId::random(),
-        WireGuardPrivateKey::generate().public_key(),
-    );
-    let valid = serde_json::json!({
-        "body": { "phase": "joining", "machine": machine, "bootstrap": [peer] },
-        "wireguard_private_key": key,
-        "management_secret": ManagementSecret::generate(),
-        "management_clients": {},
-    });
+    let joined = joining(test_support::roster());
+    let key = joined.private_key().clone();
+    let valid = serde_json::to_value(&joined).unwrap();
     assert!(serde_json::from_value::<LocalMachineRecord>(valid.clone()).is_ok());
     for (path, value) in [
         (
-            "/body/machine/public_key",
+            "/body_v1/machine/public_key",
             serde_json::to_value(WireGuardPrivateKey::generate().public_key()).unwrap(),
         ),
-        ("/body/machine/advertised_endpoints", serde_json::json!([])),
-        ("/body/bootstrap", serde_json::json!([])),
+        (
+            "/body_v1/machine/waypost_key",
+            serde_json::to_value(ployz_core::WaypostPublicKey([9; 32])).unwrap(),
+        ),
+        (
+            "/body_v1/machine/advertised_endpoints",
+            serde_json::json!([]),
+        ),
+        // A join without the signed approval naming its contact.
+        ("/body_v1/machine/join_approval", serde_json::Value::Null),
     ] {
         let mut malformed = valid.clone();
         *malformed.pointer_mut(path).unwrap() = value;
         for phase in ["joining", "participating", "resetting"] {
             let mut record = malformed.clone();
-            let body = record.get_mut("body").unwrap();
+            let body = record.get_mut("body_v1").unwrap();
             if phase == "participating" {
                 *body.get_mut("phase").unwrap() = serde_json::json!(phase);
                 body.as_object_mut()
@@ -1162,7 +1216,7 @@ fn local_record_decoding_rejects_incoherent_identity_and_empty_join_payloads() {
             }
             let body = serde_json::from_value::<LocalMachineBody>(body.clone()).unwrap();
             assert!(
-                LocalMachineRecord::parse(body, key.clone()).is_err(),
+                LocalMachineRecord::parse(body, key.clone(), test_support::WAYPOST_SECRET).is_err(),
                 "{phase} constructor accepted invalid {path}"
             );
             assert!(
@@ -1179,30 +1233,13 @@ async fn join_rejects_empty_local_endpoints_without_changing_the_durable_record(
     let local =
         LocalMachine::new(RecordOwner::spawn(LocalMachineStore::open(&dir.0).unwrap()).unwrap());
     let original = local.record();
-    let mut assigned = sample_machine(original.id(), original.private_key().public_key());
-    let peer = sample_machine(
-        MachineId::random(),
-        WireGuardPrivateKey::generate().public_key(),
-    );
-    assigned.advertised_endpoints.clear();
+    // A signed, sealed and pinned join whose assignment advertises no endpoint.
+    let cluster = ApprovingCluster::new(1);
+    let mut registration = cluster.registration(&original);
+    registration.assigned_machine.advertised_endpoints.clear();
     assert!(matches!(
         local
-            .enroll(EnrollRequest {
-                role: EnrollAs::Member {
-                    pin: None,
-                    registration: Registered {
-                        assigned_machine: assigned,
-                        visible_peers: vec![peer],
-                        target_versions: BTreeMap::new(),
-                        sealing_key: None,
-                        devices: Vec::new(),
-                        grants: Vec::new(),
-                        restrictions: None,
-                    },
-                },
-                wireguard_mtu: None,
-                pinned: Default::default(),
-            })
+            .enroll(test_support::member(registration, Some(cluster.pin())))
             .await,
         Err(LocalMachineError::Store(StoreError::MissingEndpoints))
     ));
@@ -1365,7 +1402,7 @@ async fn a_founding_keeps_what_granted_it_across_reopens() {
         let mut persisted: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let kept = persisted
-            .pointer_mut("/body/cluster")
+            .pointer_mut("/body_v1/cluster")
             .and_then(serde_json::Value::as_object_mut)
             .unwrap()
             .remove("grant");

@@ -27,9 +27,13 @@ async fn enforce(entry: &LocalMachine, signer: &Signer) {
         .unwrap();
 }
 
+fn assert_unpublished(entry: &LocalMachine, id: MachineId) {
+    assert!(!entry.record().assignments().iter().any(|row| row.id == id));
+}
+
 #[tokio::test]
 async fn enforced_register_refuses_unsigned_and_unknown_signers_without_publication_or_wrapping() {
-    let (entry, replicated, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let mut request = request("attacker", WireGuardPublicKey([2; 32]));
@@ -39,13 +43,7 @@ async fn enforced_register_refuses_unsigned_and_unknown_signers_without_publicat
             AuthorityRefusal::Unsigned { .. }
         ))
     ));
-    assert!(
-        replicated
-            .machine(request.machine_id.as_str())
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert_unpublished(&entry, request.machine_id);
     let mut body = entry
         .pending_joins(None)
         .await
@@ -62,33 +60,16 @@ async fn enforced_register_refuses_unsigned_and_unknown_signers_without_publicat
             AuthorityRefusal::UnknownKey { .. }
         ))
     ));
-    assert!(
-        replicated
-            .machine(request.machine_id.as_str())
-            .await
-            .unwrap()
-            .is_none()
-    );
-    server.abort();
+    assert_unpublished(&entry, request.machine_id);
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn a_pending_join_lists_the_passkeys_the_admitting_server_trusts() {
-    let (entry, _, _, directory, server) = participating().await;
-    enforce(&entry, &Signer::from_seed(&[1; 32])).await;
+    let (entry, _, directory) = participating();
     let passkey = ployzd_core::machine::test_support::passkey(5);
-    let trusted = ployz_core::authority::TrustedPasskey {
-        passkey: passkey.clone(),
-        approved_by: ployz_core::authority::PasskeyApprover::Server,
-    };
-    entry
-        .owner()
-        .mutate(move |store| store.approve_passkey(trusted))
-        .await
-        .unwrap()
-        .unwrap();
+    super::recovery_copy::trust_passkey(&entry, passkey.clone()).await;
     let joiner = request("joiner", WireGuardPublicKey([3; 32]));
     assert!(entry.register(joiner).await.is_err());
 
@@ -101,20 +82,20 @@ async fn a_pending_join_lists_the_passkeys_the_admitting_server_trusts() {
         .unwrap();
 
     assert_eq!(body.passkeys, [passkey]);
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn approved_join_uses_only_encrypted_approved_devices_and_cannot_be_redeemed_twice() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
     let mut joiner = LocalMachineStore::open(join_dir.path()).unwrap();
     let mut request = request("joiner", joiner.record().private_key().public_key());
     request.machine_id = joiner.record().id();
+    request.waypost_key = joiner.record().waypost_key();
     assert!(entry.register(request.clone()).await.is_err());
     let mut body = entry
         .pending_joins(None)
@@ -131,6 +112,14 @@ async fn approved_join_uses_only_encrypted_approved_devices_and_cannot_be_redeem
         })
         .await
         .unwrap();
+    let mut redirected = request.clone();
+    redirected.waypost_key = waypost_key();
+    assert!(matches!(
+        entry.register(redirected).await,
+        Err(LocalMachineError::JoinRefused(AuthorityRefusal::Mismatch {
+            field: MismatchField::MachineAllocation
+        }))
+    ));
     let mut registration = entry.register(request.clone()).await.unwrap();
     registration.devices = vec![DeviceKey::from_bytes([9; 32])];
     assert_eq!(
@@ -150,7 +139,6 @@ async fn approved_join_uses_only_encrypted_approved_devices_and_cannot_be_redeem
         joiner.record().devices().collect::<Vec<_>>(),
         vec![signer.public().into()]
     );
-    assert!(joiner.record().filters_peers());
     assert!(entry.register(request.clone()).await.is_ok());
     confirm(&entry, &request, &approval, join_dir.path()).await;
     assert!(matches!(
@@ -169,7 +157,7 @@ async fn approved_join_uses_only_encrypted_approved_devices_and_cannot_be_redeem
                 public_key: request.public_key
             })
             .await,
-        Err(LocalMachineError::JoinConsumed(_))
+        Err(LocalMachineError::Unavailable(_))
     ));
     drop(entry);
     let owner = RecordOwner::spawn(LocalMachineStore::open(&directory).unwrap()).unwrap();
@@ -178,7 +166,6 @@ async fn approved_join_uses_only_encrypted_approved_devices_and_cannot_be_redeem
         reopened.require_unused_join(request.machine_id).await,
         Err(LocalMachineError::JoinConsumed(_))
     ));
-    server.abort();
     drop(reopened);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -189,14 +176,16 @@ async fn approved_join_uses_only_encrypted_approved_devices_and_cannot_be_redeem
 /// the spent answer. Once the joiner confirms, the join is closed.
 #[tokio::test]
 async fn a_join_answered_under_another_key_heals_with_the_key_the_joiner_waits_for() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let wrong = Signer::from_seed(&[1; 32]);
     let right = Signer::from_seed(&[2; 32]);
     enforce(&entry, &wrong).await;
     enforce(&entry, &right).await;
-    let joiner = LocalMachineStore::open(tempfile::tempdir().unwrap().path()).unwrap();
+    let join_dir = tempfile::tempdir().unwrap();
+    let joiner = LocalMachineStore::open(join_dir.path()).unwrap();
     let mut request = request("joiner", joiner.record().private_key().public_key());
     request.machine_id = joiner.record().id();
+    request.waypost_key = joiner.record().waypost_key();
     let waits_for = ployz_core::first_key::FirstKeyHint::Device {
         code: DeviceKey::from(right.public()).code(),
     };
@@ -264,7 +253,6 @@ async fn a_join_answered_under_another_key_heals_with_the_key_the_joiner_waits_f
             .await,
         Err(LocalMachineError::JoinConsumed(_))
     ));
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -275,18 +263,19 @@ async fn a_join_answered_under_another_key_heals_with_the_key_the_joiner_waits_f
 /// for, and the old answer still stands until an approval under that key replaces it.
 #[tokio::test]
 async fn a_wrong_key_join_is_offered_again_after_its_draft_is_gone() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let wrong = Signer::from_seed(&[1; 32]);
     let right = Signer::from_seed(&[2; 32]);
     enforce(&entry, &wrong).await;
     enforce(&entry, &right).await;
-    let joiner = LocalMachineStore::open(tempfile::tempdir().unwrap().path()).unwrap();
+    let join_dir = tempfile::tempdir().unwrap();
+    let joiner = LocalMachineStore::open(join_dir.path()).unwrap();
     let mut request = request("joiner", joiner.record().private_key().public_key());
     request.machine_id = joiner.record().id();
+    request.waypost_key = joiner.record().waypost_key();
     let waits_for = ployz_core::first_key::FirstKeyHint::Device {
         code: DeviceKey::from(right.public()).code(),
     };
-    request.first_key = Some(waits_for);
     assert!(entry.register(request.clone()).await.is_err());
     let approve = async |signer: &Signer| {
         let mut body = entry
@@ -306,11 +295,10 @@ async fn a_wrong_key_join_is_offered_again_after_its_draft_is_gone() {
             .map(|_| approval)
     };
     let spent = approve(&wrong).await.unwrap();
+    // The draft has no hint, so consuming it leaves only the answer with the new hint.
+    request.first_key = Some(waits_for);
     entry.register(request.clone()).await.unwrap();
-    rusqlite::Connection::open(directory.join("consumption.db"))
-        .unwrap()
-        .execute("DELETE FROM join_drafts", [])
-        .unwrap();
+    assert!(entry.pending_joins(None).await.unwrap().joins.is_empty());
 
     let replayed = entry.register(request.clone()).await.unwrap();
 
@@ -327,7 +315,6 @@ async fn a_wrong_key_join_is_offered_again_after_its_draft_is_gone() {
     let fresh = approve(&right).await.unwrap();
     let healed = entry.register(request.clone()).await.unwrap();
     assert_eq!(healed.assigned_machine.join_approval, Some(fresh));
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -337,7 +324,7 @@ async fn a_wrong_key_join_is_offered_again_after_its_draft_is_gone() {
 /// included, and none lists it again.
 #[tokio::test]
 async fn a_forgotten_server_is_refused_on_every_join_route_even_with_its_old_approval() {
-    let (entry, replicated, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let request = request("joiner", WireGuardPublicKey([2; 32]));
@@ -402,10 +389,9 @@ async fn a_forgotten_server_is_refused_on_every_join_route_even_with_its_old_app
                 public_key: request.public_key,
             })
             .await,
-        Err(LocalMachineError::MemberRemoved(id)) if id == gone
+        Err(LocalMachineError::Unavailable(_))
     ));
-    assert!(replicated.machine(gone.as_str()).await.unwrap().is_none());
-    server.abort();
+    assert_unpublished(&entry, gone);
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -414,7 +400,7 @@ async fn a_forgotten_server_is_refused_on_every_join_route_even_with_its_old_app
 /// back later never reopens the window.
 #[tokio::test]
 async fn an_expired_join_still_raises_the_persisted_clock_floor() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let request = request("joiner", WireGuardPublicKey([2; 32]));
@@ -445,14 +431,13 @@ async fn an_expired_join_still_raises_the_persisted_clock_floor() {
         .unwrap();
     log.close();
     assert!(floor.as_millis() >= before.as_millis());
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn another_admitting_machine_or_changed_recipient_cannot_use_the_approval() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let request = request("joiner", WireGuardPublicKey([2; 32]));
@@ -501,43 +486,6 @@ async fn another_admitting_machine_or_changed_recipient_cannot_use_the_approval(
             field: MismatchField::SealingRecipient
         }))
     ));
-    server.abort();
-    drop(entry);
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-/// A Share with no join approval reaches a Machine this one pinned when it listed the row
-/// carrying the approval that admitted it, and no Machine without one.
-#[tokio::test]
-async fn an_unsigned_share_reaches_only_an_approved_member() {
-    let (entry, replicated, _, directory, server) = participating().await;
-    let joiner = request("joiner", WireGuardPublicKey([2; 32]));
-    register_published(&entry, &joiner).await.unwrap();
-    let stranger = request("stranger", WireGuardPublicKey([3; 32]));
-    let mut row = replicated
-        .machine(joiner.machine_id.as_str())
-        .await
-        .unwrap()
-        .unwrap();
-    row.id = stranger.machine_id;
-    row.public_key = stranger.public_key;
-    row.join_approval = None;
-    replicated.publish_local_machine(&row).await.unwrap();
-    entry.replicated().unwrap().machines().await.unwrap();
-    let unsigned = |machine: &RegisterRequest| ShareSealingKeyRequest {
-        join_approval: None,
-        machine: machine.machine_id,
-        public_key: machine.public_key,
-    };
-
-    assert!(entry.share_sealing_key(unsigned(&joiner)).await.is_ok());
-    assert!(matches!(
-        entry.share_sealing_key(unsigned(&stranger)).await,
-        Err(LocalMachineError::JoinRefused(
-            AuthorityRefusal::Unsigned { .. }
-        ))
-    ));
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -547,7 +495,7 @@ async fn enforcing_mesh_tcp_never_grants_full_scope_or_slot_administration() {
     use ployz_core::{MachineRpcClient, SetManagementClientRequest, op};
     use tokio_stream::wrappers::TcpListenerStream;
     use tonic::{Request, transport::Server};
-    let (entry, _, _, directory, cluster_server) = participating().await;
+    let (entry, _, directory) = participating();
     enforce(&entry, &Signer::from_seed(&[1; 32])).await;
     let owner = entry.owner().clone();
     let api = crate::machine_api::MachineApi::builder(owner.clone()).build();
@@ -600,13 +548,12 @@ async fn enforcing_mesh_tcp_never_grants_full_scope_or_slot_administration() {
     drop(client);
     drop(owner);
     drop(entry);
-    cluster_server.abort();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn join_approval_lifetime_and_issue_time_are_bounded_before_admission() {
-    let (entry, replicated, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let request = request("joiner", WireGuardPublicKey([2; 32]));
@@ -638,22 +585,15 @@ async fn join_approval_lifetime_and_issue_time_are_bounded_before_admission() {
             entry.approve_join(ApproveJoinRequest { approval }).await,
             Err(LocalMachineError::JoinRefused(_))
         ));
-        assert!(
-            replicated
-                .machine(request.machine_id.as_str())
-                .await
-                .unwrap()
-                .is_none()
-        );
+        assert_unpublished(&entry, request.machine_id);
     }
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn join_consumption_uses_the_shared_persisted_approval_clock_floor() {
-    let (entry, replicated, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     drop(entry);
@@ -663,10 +603,7 @@ async fn join_consumption_uses_the_shared_persisted_approval_clock_floor() {
         .unwrap();
     log.close();
     let owner = RecordOwner::spawn(LocalMachineStore::open(&directory).unwrap()).unwrap();
-    let entry = LocalMachine::new(owner).with_cluster(Some((
-        replicated.clone(),
-        ployzd_core::corrosion::AdminClient::new("/no/admin"),
-    )));
+    let entry = LocalMachine::new(owner);
     let request = request("joiner", WireGuardPublicKey([2; 32]));
     assert!(entry.register(request.clone()).await.is_err());
     let mut body = entry
@@ -686,14 +623,7 @@ async fn join_consumption_uses_the_shared_persisted_approval_clock_floor() {
         Err(LocalMachineError::JoinRefused(AuthorityRefusal::Expired))
     ));
     assert!(entry.register(request.clone()).await.is_err());
-    assert!(
-        replicated
-            .machine(request.machine_id.as_str())
-            .await
-            .unwrap()
-            .is_none()
-    );
-    server.abort();
+    assert_unpublished(&entry, request.machine_id);
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -701,8 +631,8 @@ async fn join_consumption_uses_the_shared_persisted_approval_clock_floor() {
 /// Cloud relays the pending body to the person, so it can add a Machine of its own to the
 /// bootstrap peers they sign. The admitter seals no capsule for it.
 #[tokio::test]
-async fn an_approval_naming_a_bootstrap_peer_this_machine_never_listed_is_refused() {
-    let (entry, _, _, directory, server) = participating().await;
+async fn register_requires_the_local_network_and_a_pinned_admitter_in_the_approved_bootstrap() {
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let request = request("joiner", WireGuardPublicKey([2; 32]));
@@ -715,9 +645,29 @@ async fn an_approval_naming_a_bootstrap_peer_this_machine_never_listed_is_refuse
         .pop()
         .unwrap();
     body.signer = signer.public().into();
+    let mut wrong_network = body.clone();
+    wrong_network.network = "10.0.0.0/8".parse().unwrap();
+    let mut missing = body.clone();
+    missing.bootstrap.clear();
+    let mut redirected = body.clone();
+    redirected.bootstrap.first_mut().unwrap().waypost_key = waypost_key();
+    for (invalid, expected) in [
+        (wrong_network, MismatchField::MachineAllocation),
+        (missing, MismatchField::BootstrapPeers),
+        (redirected, MismatchField::BootstrapPeers),
+    ] {
+        assert!(matches!(
+            entry.register(RegisterRequest {
+                join_approval: Some(Signed::sign(&invalid, &signer).unwrap()),
+                ..request.clone()
+            }).await,
+            Err(LocalMachineError::JoinRefused(AuthorityRefusal::Mismatch {field})) if field == expected
+        ));
+    }
     let mut clouds = body.bootstrap.first().unwrap().clone();
     clouds.id = MachineId::random();
     clouds.public_key = WireGuardPublicKey([7; 32]);
+    clouds.waypost_key = waypost_key();
     body.bootstrap.push(clouds);
     entry
         .approve_join(ApproveJoinRequest {
@@ -732,7 +682,6 @@ async fn an_approval_naming_a_bootstrap_peer_this_machine_never_listed_is_refuse
             field: MismatchField::BootstrapPeers
         }))
     ));
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -744,6 +693,7 @@ async fn approved_registration(
 ) -> (ployz_core::RegisterRequest, ployz_core::Registered) {
     let mut request = request("approved", joiner.record().private_key().public_key());
     request.machine_id = joiner.record().id();
+    request.waypost_key = joiner.record().waypost_key();
     assert!(entry.register(request.clone()).await.is_err());
     let mut body = entry
         .pending_joins(None)
@@ -783,8 +733,8 @@ async fn confirm(
 }
 
 #[tokio::test]
-async fn an_approved_row_is_published_only_once_the_joiner_confirms_its_capsule() {
-    let (entry, raw, _, directory, server) = participating().await;
+async fn only_the_correct_capsule_confirmation_publishes_the_approved_assignment() {
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
@@ -795,6 +745,7 @@ async fn an_approved_row_is_published_only_once_the_joiner_confirms_its_capsule(
     .await;
     let mut request = request("approved", joiner.record().private_key().public_key());
     request.machine_id = joiner.record().id();
+    request.waypost_key = joiner.record().waypost_key();
     assert!(entry.register(request.clone()).await.is_err());
     let mut body = entry
         .pending_joins(None)
@@ -812,13 +763,7 @@ async fn an_approved_row_is_published_only_once_the_joiner_confirms_its_capsule(
         .unwrap();
     let registration = entry.register(request.clone()).await.unwrap();
     assert!(registration.sealing_key.is_some());
-    assert!(
-        raw.machine(request.machine_id.as_str())
-            .await
-            .unwrap()
-            .is_none(),
-        "Register wraps the key but publishes nothing before the joiner confirms"
-    );
+    assert_unpublished(&entry, request.machine_id);
 
     let ployz_core::Enrolled::Enrolled {
         join_confirmation: Some(confirmation),
@@ -858,12 +803,7 @@ async fn an_approved_row_is_published_only_once_the_joiner_confirms_its_capsule(
             field: MismatchField::JoinConfirmation
         }))
     ));
-    assert!(
-        raw.machine(request.machine_id.as_str())
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert_unpublished(&entry, request.machine_id);
 
     let confirmed = entry
         .register(ployz_core::RegisterRequest {
@@ -880,26 +820,20 @@ async fn an_approved_row_is_published_only_once_the_joiner_confirms_its_capsule(
         registration
     );
     assert!(confirmed.restrictions.is_some());
+    assert!(entry.record().accepts_machine(&confirmed.assigned_machine));
     assert!(
-        entry
-            .replicated()
-            .unwrap()
-            .machines()
+        allocation(&entry)
             .await
-            .unwrap()
-            .observations
             .iter()
-            .any(|row| row.id == request.machine_id),
-        "a confirmed join is published and accepted"
+            .any(|row| row.id == request.machine_id)
     );
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn a_joiner_cut_off_from_its_capsule_is_never_published_nor_authorizes_another() {
-    let (entry, raw, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
@@ -941,44 +875,27 @@ async fn a_joiner_cut_off_from_its_capsule_is_never_published_nor_authorizes_ano
             field: MismatchField::JoinConfirmation
         }))
     ));
-    assert!(
-        raw.machine(assigned.id.as_str()).await.unwrap().is_none(),
-        "a joiner cut off from its capsule is never published, so no Machine peers with it"
-    );
+    assert!(!entry.record().accepts_machine(&assigned));
+    assert_unpublished(&entry, assigned.id);
     let mut attacker = assigned;
     attacker.id = MachineId::random();
     attacker.public_key = WireGuardPublicKey([9; 32]);
     attacker.join_approval = None;
-    raw.publish_local_machine(&attacker).await.unwrap();
+    let entry = with_profiles(entry, vec![attacker.clone()]);
     assert!(!entry.record().accepts_machine(&attacker));
     assert!(
-        entry
-            .replicated()
-            .unwrap()
-            .machine(attacker.id.as_str())
+        !allocation(&entry)
             .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        !entry
-            .replicated()
-            .unwrap()
-            .machines()
-            .await
-            .unwrap()
-            .observations
             .iter()
             .any(|row| row.id == attacker.id)
     );
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn forged_capsule_only_establishes_the_attackers_own_cluster() {
-    let (entry, raw, founder, directory, server) = participating().await;
+    let (entry, founder, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
@@ -1005,7 +922,7 @@ async fn forged_capsule_only_establishes_the_attackers_own_cluster() {
                 &body.machine.public_key,
                 &approval,
                 None,
-                Some(&Default::default()),
+                Some(&ployzd_core::machine::test_support::trust_of(&body)),
             )
             .unwrap(),
     );
@@ -1040,36 +957,34 @@ async fn forged_capsule_only_establishes_the_attackers_own_cluster() {
             field: MismatchField::JoinConfirmation
         }))
     ));
-    raw.publish_local_machine(forged).await.unwrap();
-    assert!(joiner.record().filters_peers());
+    let entry = with_profiles(entry, vec![forged.clone()]);
     assert!(!entry.record().accepts_machine(forged));
     assert!(
-        entry
-            .replicated()
-            .unwrap()
-            .machine(forged.id.as_str())
+        !allocation(&entry)
             .await
-            .unwrap()
-            .is_none()
+            .iter()
+            .any(|row| row.id == forged.id)
     );
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
-async fn unsigned_visible_peers_never_seed_an_approved_join_or_its_membership() {
-    let (entry, raw, founder, directory, server) = participating().await;
+async fn unsigned_profiles_never_seed_an_approved_join_or_its_membership() {
+    let (entry, founder, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
     let mut joiner = LocalMachineStore::open(join_dir.path()).unwrap();
     let (request, mut registration) = approved_registration(&entry, &joiner, &signer).await;
     let approval = registration.assigned_machine.join_approval.clone().unwrap();
+    let mut redirected = founder.clone();
+    redirected.waypost_key = waypost_key();
     let mut attacker = founder.clone();
     attacker.id = MachineId::random();
     attacker.public_key = WireGuardPublicKey([9; 32]);
-    registration.visible_peers.push(attacker.clone());
+    attacker.waypost_key = waypost_key();
+    let entry = with_profiles(entry, vec![redirected.clone(), attacker.clone()]);
     registration.devices = vec![DeviceKey::from_bytes([9; 32])];
     joiner
         .enroll(EnrollRequest {
@@ -1082,38 +997,29 @@ async fn unsigned_visible_peers_never_seed_an_approved_join_or_its_membership() 
         })
         .unwrap();
     confirm(&entry, &request, &approval, join_dir.path()).await;
+    assert_eq!(signed_bootstrap(&joiner), vec![(&founder).into()]);
+    assert!(joiner.record().assignments().is_empty());
     assert_eq!(
-        joiner
-            .record()
-            .bootstrap()
-            .iter()
-            .map(|row| row.id)
-            .collect::<Vec<_>>(),
-        vec![founder.id]
+        joiner.record().devices().collect::<Vec<_>>(),
+        vec![signer.public().into()]
     );
-    assert!(joiner.record().accepts_machine(&founder));
-    assert!(!joiner.record().accepts_machine(&attacker));
-    raw.publish_local_machine(&attacker).await.unwrap();
     assert!(!entry.record().accepts_machine(&attacker));
-    assert_eq!(
-        entry
-            .replicated()
-            .unwrap()
-            .machines()
-            .await
-            .unwrap()
-            .observations
-            .len(),
-        2
+    assert!(!entry.record().accepts_machine(&redirected));
+    let members = allocation(&entry).await;
+    assert_eq!(members.len(), 2);
+    assert!(
+        members
+            .iter()
+            .any(|row| row.id == founder.id && row.waypost_key == founder.waypost_key)
     );
-    server.abort();
+    assert!(!members.iter().any(|row| row.id == attacker.id));
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn lost_register_reply_is_recovered_after_restart_with_the_same_capsule() {
-    let (entry, raw, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
@@ -1121,30 +1027,27 @@ async fn lost_register_reply_is_recovered_after_restart_with_the_same_capsule() 
     let (mut request, first) = approved_registration(&entry, &joiner, &signer).await;
     drop(entry);
     let owner = RecordOwner::spawn(LocalMachineStore::open(&directory).unwrap()).unwrap();
-    let entry = LocalMachine::new(owner).with_cluster(Some((
-        raw,
-        ployzd_core::corrosion::AdminClient::new("/no/admin"),
-    )));
+    let entry = LocalMachine::new(owner);
     assert_eq!(entry.register(request.clone()).await.unwrap(), first);
     request.public_key = WireGuardPublicKey([8; 32]);
     assert!(matches!(
         entry.register(request).await,
         Err(LocalMachineError::JoinConsumed(_))
     ));
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn a_subnet_stays_taken_while_its_lapsed_approval_can_still_be_confirmed() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
     let joiner = LocalMachineStore::open(join_dir.path()).unwrap();
     let mut first = request("joiner", joiner.record().private_key().public_key());
     first.machine_id = joiner.record().id();
+    first.waypost_key = joiner.record().waypost_key();
     assert!(entry.register(first.clone()).await.is_err());
     let mut body = entry
         .pending_joins(None)
@@ -1167,20 +1070,20 @@ async fn a_subnet_stays_taken_while_its_lapsed_approval_can_still_be_confirmed()
             field: MismatchField::UnusedSubnet
         }))
     ));
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn enrollment_replay_does_not_revalidate_an_expired_approval_or_change_state() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
     let mut joiner = LocalMachineStore::open(join_dir.path()).unwrap();
     let mut request = request("joiner", joiner.record().private_key().public_key());
     request.machine_id = joiner.record().id();
+    request.waypost_key = joiner.record().waypost_key();
     assert!(entry.register(request.clone()).await.is_err());
     let mut body = entry
         .pending_joins(None)
@@ -1214,14 +1117,13 @@ async fn enrollment_replay_does_not_revalidate_an_expired_approval_or_change_sta
         std::fs::read(join_dir.path().join("machine.json")).unwrap(),
         before
     );
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn enforcing_register_refuses_an_overlapping_allocation_before_proposing() {
-    let (entry, _, founder, directory, server) = participating().await;
+    let (entry, founder, directory) = participating();
     enforce(&entry, &Signer::from_seed(&[1; 32])).await;
     let mut request = request("overlap", WireGuardPublicKey([2; 32]));
     request.assigned_subnet = Some(founder.subnet);
@@ -1232,14 +1134,13 @@ async fn enforcing_register_refuses_an_overlapping_allocation_before_proposing()
         }))
     ));
     assert!(entry.pending_joins(None).await.unwrap().joins.is_empty());
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn a_subnet_admitted_but_not_yet_published_is_not_admitted_again() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
@@ -1253,7 +1154,6 @@ async fn a_subnet_admitted_but_not_yet_published_is_not_admitted_again() {
             field: MismatchField::UnusedSubnet
         }))
     ));
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -1294,7 +1194,7 @@ async fn a_mesh_caller_is_never_full_on_an_enforced_v1_daemon() {
 
 #[tokio::test]
 async fn every_join_of_a_large_wave_waits_for_approval() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     enforce(&entry, &Signer::from_seed(&[1; 32])).await;
     for _ in 0..130 {
         assert!(
@@ -1305,14 +1205,13 @@ async fn every_join_of_a_large_wave_waits_for_approval() {
         );
     }
     assert_eq!(entry.pending_joins(None).await.unwrap().joins.len(), 130);
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn removing_the_signing_device_keeps_an_admitted_machine_peered() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
@@ -1330,18 +1229,8 @@ async fn removing_the_signing_device_keeps_an_admitted_machine_peered() {
         })
         .unwrap();
     confirm(&entry, &request, &approval, join_dir.path()).await;
-    let members = || async {
-        entry
-            .replicated()
-            .unwrap()
-            .machines()
-            .await
-            .unwrap()
-            .observations
-            .iter()
-            .any(|row| row.id == request.machine_id)
-    };
-    assert!(members().await);
+    let assigned = joiner.record().machine().unwrap();
+    assert!(entry.record().accepts_machine(assigned));
     entry
         .set_device(SetDeviceRequest::Approve {
             key: DeviceKey::from_bytes([7; 32]),
@@ -1360,118 +1249,24 @@ async fn removing_the_signing_device_keeps_an_admitted_machine_peered() {
             .devices()
             .any(|key| key == signer.public().into())
     );
-    assert!(members().await);
-    // A resend after the row is out publishes nothing new, so it still answers.
+    assert!(entry.record().accepts_machine(assigned));
+    drop(entry);
+    let owner = RecordOwner::spawn(LocalMachineStore::open(&directory).unwrap()).unwrap();
+    assert!(owner.record().accepts_machine(assigned));
+    let entry = LocalMachine::new(owner);
     confirm(&entry, &request, &approval, join_dir.path()).await;
-    assert!(members().await);
-    server.abort();
-    drop(entry);
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
-async fn share_refuses_an_approval_for_another_allocation_of_the_recipient() {
-    let (entry, raw, founder, directory, server) = participating().await;
-    let existing = joined_before_activation(&raw, &founder).await;
-    let member = (&existing).into();
-    entry
-        .owner()
-        .mutate(move |store| store.trust_members(vec![member]).unwrap())
-        .await
-        .unwrap();
-    let signer = Signer::from_seed(&[1; 32]);
-    enforce(&entry, &signer).await;
-    let mut other = request("other", WireGuardPublicKey([5; 32]));
-    other.assigned_subnet = Some("10.210.5.0/24".parse().unwrap());
-    assert!(entry.register(other).await.is_err());
-    let mut body = entry
-        .pending_joins(None)
-        .await
-        .unwrap()
-        .joins
-        .pop()
-        .unwrap();
-    body.signer = signer.public().into();
-    body.sealing_recipient = existing.public_key;
-    body.machine = (&existing).into();
-    body.machine.subnet = "10.210.99.0/24".parse().unwrap();
-    let share = |body: &ployz_core::authority::JoinApproval| ShareSealingKeyRequest {
-        join_approval: Some(Signed::sign(body, &signer).unwrap()),
-        machine: existing.id,
-        public_key: existing.public_key,
-    };
-    assert!(matches!(
-        entry.share_sealing_key(share(&body)).await,
-        Err(LocalMachineError::JoinRefused(
-            AuthorityRefusal::Mismatch { .. }
-        ))
-    ));
-    body.machine = (&existing).into();
-    assert!(entry.share_sealing_key(share(&body)).await.is_ok());
-    server.abort();
-    drop(entry);
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
-async fn a_shared_key_is_replayed_for_its_own_approval_and_consumed_for_any_other_entry() {
-    let (entry, raw, founder, directory, server) = participating().await;
-    let existing = joined_before_activation(&raw, &founder).await;
-    let member = (&existing).into();
-    entry
-        .owner()
-        .mutate(move |store| store.trust_members(vec![member]).unwrap())
-        .await
-        .unwrap();
-    let signer = Signer::from_seed(&[1; 32]);
-    enforce(&entry, &signer).await;
-    let mut other = request("other", WireGuardPublicKey([5; 32]));
-    other.assigned_subnet = Some("10.210.5.0/24".parse().unwrap());
-    assert!(entry.register(other).await.is_err());
-    let mut body = entry
-        .pending_joins(None)
-        .await
-        .unwrap()
-        .joins
-        .pop()
-        .unwrap();
-    body.signer = signer.public().into();
-    body.sealing_recipient = existing.public_key;
-    body.machine = (&existing).into();
-    let share = |body: &ployz_core::authority::JoinApproval| ShareSealingKeyRequest {
-        join_approval: Some(Signed::sign(body, &signer).unwrap()),
-        machine: existing.id,
-        public_key: existing.public_key,
-    };
-
-    let shared = entry.share_sealing_key(share(&body)).await.unwrap();
-
-    let replayed = entry.share_sealing_key(share(&body)).await.unwrap();
+    assert!(entry.record().accepts_machine(assigned));
     assert_eq!(
-        replayed.sealed, shared.sealed,
-        "the same approval is answered again"
+        entry.machine_at(&assigned.management_address()),
+        Some(assigned.id)
     );
-    let mut longer = body.clone();
-    longer.expires_at = longer.expires_at.plus(1);
-    assert!(matches!(
-        entry.share_sealing_key(share(&longer)).await,
-        Err(LocalMachineError::JoinConsumed(id)) if id == existing.id
-    ));
-    let mut register = request("again", existing.public_key);
-    register.machine_id = existing.id;
-    register.assigned_subnet = Some(existing.subnet);
-    assert!(matches!(
-        entry.register(register).await,
-        Err(LocalMachineError::JoinConsumed(id)) if id == existing.id
-    ));
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn resending_the_original_enroll_while_resetting_conflicts() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
@@ -1491,7 +1286,6 @@ async fn resending_the_original_enroll_while_resetting_conflicts() {
         joiner.enroll(enrollment),
         Ok(EnrollPlan::Conflict(_))
     ));
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -1500,8 +1294,11 @@ async fn resending_the_original_enroll_while_resetting_conflicts() {
 async fn a_saved_bootstrap_peer_it_does_not_trust_is_not_offered_after_restart() {
     let join_dir = tempfile::tempdir().unwrap();
     let mut joiner = LocalMachineStore::open(join_dir.path()).unwrap();
-    let cluster = ployzd_core::machine::test_support::ApprovingCluster::new(1);
-    joiner.enroll(cluster.join(joiner.record())).unwrap();
+    let (entry, founder, directory) = participating();
+    let signer = join_signer();
+    enforce(&entry, &signer).await;
+    let (_, registration) = approved_registration(&entry, &joiner, &signer).await;
+    joiner.enroll(member(registration)).unwrap();
     drop(joiner);
     let path = join_dir.path().join("machine.json");
     let mut row: serde_json::Value =
@@ -1510,25 +1307,21 @@ async fn a_saved_bootstrap_peer_it_does_not_trust_is_not_offered_after_restart()
         id: MachineId::random(),
         public_key: WireGuardPublicKey([9; 32]),
         subnet: "10.210.77.0/24".parse().unwrap(),
-        ..cluster.admitting.clone()
+        waypost_key: waypost_key(),
+        ..founder.clone()
     };
-    row.pointer_mut("/body/bootstrap")
-        .and_then(serde_json::Value::as_array_mut)
+    row.pointer_mut("/body_v1")
+        .and_then(serde_json::Value::as_object_mut)
         .unwrap()
-        .push(serde_json::to_value(&unapproved).unwrap());
+        .insert("bootstrap".into(), serde_json::json!([unapproved]));
     std::fs::write(&path, serde_json::to_vec(&row).unwrap()).unwrap();
 
     let joiner = LocalMachineStore::open(join_dir.path()).unwrap();
 
-    assert_eq!(
-        joiner
-            .record()
-            .bootstrap()
-            .iter()
-            .map(|row| row.id)
-            .collect::<Vec<_>>(),
-        vec![cluster.admitting.id]
-    );
+    assert_eq!(signed_bootstrap(&joiner), vec![(&founder).into()]);
+    assert!(!joiner.record().accepts_machine(&unapproved));
+    drop(entry);
+    std::fs::remove_dir_all(directory).unwrap();
 }
 
 /// The confirmation a joiner relays for its own approval.
@@ -1557,12 +1350,9 @@ fn member(registration: ployz_core::Registered) -> EnrollRequest {
     }
 }
 
-/// Another Member forgets a joined Server while a resend of its confirmed Register waits
-/// to publish here. The forget wins: the resend is refused, the row stays deleted, and this
-/// Machine records the Server removed.
 #[tokio::test]
-async fn a_resent_register_is_refused_when_another_members_forget_lands_mid_call() {
-    let (entry, raw, _, directory, server) = participating().await;
+async fn forget_before_confirmation_refuses_the_capsule_and_delayed_confirmation_on_retry() {
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
@@ -1570,49 +1360,48 @@ async fn a_resent_register_is_refused_when_another_members_forget_lands_mid_call
     let (request, registration) = approved_registration(&entry, &joiner, &signer).await;
     let approval = registration.assigned_machine.join_approval.clone().unwrap();
     joiner.enroll(member(registration)).unwrap();
-    confirm(&entry, &request, &approval, join_dir.path()).await;
     let gone = request.machine_id;
-    assert!(raw.machine(gone.as_str()).await.unwrap().is_some());
-
-    let guard = raw.machine_publication().await;
-    let registering = tokio::spawn({
-        let entry = entry.clone();
-        let resent = confirmation(join_dir.path(), &request, &approval);
-        async move { entry.register(resent).await }
-    });
-    // real-wait: the resend passes admission and reaches the publication guard.
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    raw.receive_forget(&gone).await.unwrap();
-    drop(guard);
-
-    assert!(matches!(
-        registering.await.unwrap(),
-        Err(LocalMachineError::MemberRemoved(id)) if id == gone
-    ));
-    assert!(raw.machine(gone.as_str()).await.unwrap().is_none());
-    assert!(entry.record().removes_member(gone, None));
-    server.abort();
+    let delayed = confirmation(join_dir.path(), &request, &approval);
+    for _ in 0..2 {
+        super::forget(&entry, gone).await;
+        for replay in [request.clone(), delayed.clone()] {
+            assert!(matches!(
+                entry.register(replay).await,
+                Err(LocalMachineError::MemberRemoved(id)) if id == gone
+            ));
+        }
+        let mut alias = request.clone();
+        alias.machine_id = MachineId::random();
+        assert!(matches!(
+            entry.register(alias.clone()).await,
+            Err(LocalMachineError::MemberRemoved(id)) if id == alias.machine_id
+        ));
+        assert_unpublished(&entry, gone);
+    }
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-/// A Register naming a Server whose row this store shows deleted is refused. The removal is
-/// recorded under what this Machine verified for that Server, never the WireGuard key the
-/// request names, so a live Server holding that key is not shut out.
 #[tokio::test]
-async fn a_removal_a_register_finds_never_takes_the_requests_wireguard_key() {
-    let (entry, raw, founder, directory, server) = participating().await;
+async fn forget_ignores_keys_from_observations_and_delayed_registration() {
+    let (entry, founder, directory) = participating();
     enforce(&entry, &Signer::from_seed(&[1; 32])).await;
     let live = WireGuardPublicKey([6; 32]);
     let request = request("gone", live);
-    raw.publish_local_machine(&ployz_core::Machine {
-        id: request.machine_id,
-        public_key: WireGuardPublicKey([5; 32]),
-        ..founder
-    })
-    .await
-    .unwrap();
-    raw.receive_forget(&request.machine_id).await.unwrap();
+    let entry = with_profiles(
+        entry,
+        vec![ployz_core::Machine {
+            id: request.machine_id,
+            public_key: WireGuardPublicKey([5; 32]),
+            ..founder
+        }],
+    );
+    super::forget(&entry, request.machine_id).await;
+    assert!(
+        !entry
+            .record()
+            .removes_member(MachineId::random(), Some(WireGuardPublicKey([5; 32])))
+    );
 
     assert!(matches!(
         entry.register(request.clone()).await,
@@ -1625,7 +1414,6 @@ async fn a_removal_a_register_finds_never_takes_the_requests_wireguard_key() {
             .removes_member(MachineId::random(), Some(live)),
         "a live Server with the request's WireGuard key stays admitted"
     );
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -1634,7 +1422,7 @@ async fn a_removal_a_register_finds_never_takes_the_requests_wireguard_key() {
 /// signed it is removed, its first confirmed Register publishes nothing.
 #[tokio::test]
 async fn a_confirmed_register_publishes_nothing_once_its_signer_is_removed() {
-    let (entry, raw, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
@@ -1661,13 +1449,7 @@ async fn a_confirmed_register_publishes_nothing_once_its_signer_is_removed() {
             .await,
         Err(LocalMachineError::JoinRefused(_))
     ));
-    assert!(
-        raw.machine(request.machine_id.as_str())
-            .await
-            .unwrap()
-            .is_none()
-    );
-    server.abort();
+    assert_unpublished(&entry, request.machine_id);
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -1676,7 +1458,7 @@ async fn a_confirmed_register_publishes_nothing_once_its_signer_is_removed() {
 /// turned back can't reopen an approval it already saw expire.
 #[tokio::test]
 async fn a_joiner_refuses_an_approval_its_kept_clock_has_passed() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
@@ -1695,7 +1477,6 @@ async fn a_joiner_refuses_an_approval_its_kept_clock_has_passed() {
         )))
     ));
     assert_eq!(joiner.record().phase(), LocalMachinePhase::Uninitialized);
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -1704,7 +1485,7 @@ async fn a_joiner_refuses_an_approval_its_kept_clock_has_passed() {
 /// installs nothing.
 #[tokio::test]
 async fn an_approval_that_closes_before_the_install_commits_installs_nothing() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
@@ -1724,14 +1505,13 @@ async fn an_approval_that_closes_before_the_install_commits_installs_nothing() {
         Err(StoreError::JoinRefused(AuthorityRefusal::Expired))
     ));
     assert_eq!(joiner.record().phase(), LocalMachinePhase::Uninitialized);
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn a_join_its_adding_cli_approves_reads_as_approving() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     enforce(&entry, &Signer::from_seed(&[1; 32])).await;
     let mut by_cli = request("by-cli", WireGuardPublicKey([2; 32]));
     by_cli.adding_cli_approves = true;
@@ -1744,20 +1524,20 @@ async fn a_join_its_adding_cli_approves_reads_as_approving() {
         pending.cli_approving,
         std::collections::BTreeSet::from([by_cli.machine_id])
     );
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn the_adding_cli_registers_with_the_approval_it_signed_for_its_own_pending_join() {
-    let (entry, _, _, directory, server) = participating().await;
+    let (entry, _, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
     let joiner = LocalMachineStore::open(join_dir.path()).unwrap();
     let mut by_cli = request("by-cli", joiner.record().private_key().public_key());
     by_cli.machine_id = joiner.record().id();
+    by_cli.waypost_key = joiner.record().waypost_key();
     by_cli.adding_cli_approves = true;
     let other = request("other", WireGuardPublicKey([3; 32]));
     assert!(entry.register(other).await.is_err());
@@ -1779,14 +1559,13 @@ async fn the_adding_cli_registers_with_the_approval_it_signed_for_its_own_pendin
         .await
         .unwrap();
     assert!(registration.assigned_machine.join_approval.is_some());
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
-async fn a_draft_for_a_member_under_its_key_is_not_pending() {
-    let (entry, replicated, founder, directory, server) = participating().await;
+async fn a_draft_stays_pending_even_when_a_profile_matches_both_keys() {
+    let (entry, founder, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let joiner = request("joined-elsewhere", WireGuardPublicKey([2; 32]));
@@ -1812,21 +1591,25 @@ async fn a_draft_for_a_member_under_its_key_is_not_pending() {
     member.accepts_services = body.machine.policy.accepts_services;
     member.accepts_ingress = body.machine.policy.accepts_ingress;
     member.join_approval = Some(approval);
-    replicated.publish_local_machine(&member).await.unwrap();
+    member.waypost_key = waypost_key();
+    let entry = with_profiles(entry, vec![member.clone()]);
+    assert_eq!(entry.pending_joins(None).await.unwrap().joins.len(), 1);
+    member.waypost_key = body.machine.waypost_key;
+    let entry = with_profiles(entry, vec![member.clone()]);
+    assert_eq!(entry.pending_joins(None).await.unwrap().joins.len(), 1);
+    assert!(!entry.record().accepts_machine(&member));
+    register_published(&entry, &joiner).await.unwrap();
+    assert!(entry.record().accepts_machine(&member));
     assert!(entry.pending_joins(None).await.unwrap().joins.is_empty());
-    server.abort();
     drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[tokio::test]
 async fn each_listing_projection_answers_its_part_of_the_full_listing_without_approvals() {
-    use futures_util::{SinkExt, StreamExt};
-    use ployz_core::{
-        IngressDoors, ListMachinesRequest, ListedProjection, Machine, MachineObservation,
-    };
+    use ployz_core::{ListMachinesRequest, ListedProjection, Machine, MachineObservation};
 
-    let (entry, raw, _, directory, server) = participating().await;
+    let (entry, founder, directory) = participating();
     let signer = Signer::from_seed(&[1; 32]);
     enforce(&entry, &signer).await;
     let join_dir = tempfile::tempdir().unwrap();
@@ -1844,31 +1627,10 @@ async fn each_listing_projection_answers_its_part_of_the_full_listing_without_ap
         })
         .unwrap();
     confirm(&entry, &request, &approval, join_dir.path()).await;
-    raw.publish_cluster_doors(&IngressDoors::closed())
-        .await
-        .unwrap();
-    let socket = directory.join("admin.sock");
-    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let admin = tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            let mut framed = tokio_util::codec::LengthDelimitedCodec::builder()
-                .big_endian()
-                .length_field_length(4)
-                .new_framed(stream);
-            framed.next().await;
-            framed
-                .send(serde_json::to_vec("Success").unwrap().into())
-                .await
-                .unwrap();
-        }
-    });
-    let lister = entry
-        .clone()
-        .with_cluster(Some((raw.clone(), AdminClient::new(&socket))));
-    let viewed = Some(std::sync::Arc::new(
-        ployzd_core::corrosion::ViewedMachines::new(raw.machines().await.unwrap()),
-    ));
-    let list = |request| lister.list_machines(viewed.clone(), request);
+    let viewed = Some(std::sync::Arc::new(ViewedMachines::from_assignments(
+        &entry.record(),
+    )));
+    let list = |request| entry.list_machines(viewed.clone(), request);
     let unapproved = |observed: &[MachineObservation]| {
         let mut observed = observed.to_vec();
         for row in &mut observed {
@@ -1879,12 +1641,19 @@ async fn each_listing_projection_answers_its_part_of_the_full_listing_without_ap
 
     let full = list(ListMachinesRequest::default()).await.unwrap();
     let snapshot = full.enrollment.clone().unwrap();
-    assert!(
-        full.machines
-            .iter()
-            .any(|row| row.machine.join_approval.is_some())
+    assert_eq!(snapshot.machines.len(), 2);
+    assert!(snapshot.machines.iter().any(|row| row.id == founder.id));
+    let listed = full
+        .machines
+        .iter()
+        .find(|row| row.machine.id == request.machine_id)
+        .unwrap();
+    assert_eq!(listed.machine.join_approval.as_ref(), Some(&approval));
+    assert_eq!(
+        snapshot.network,
+        "10.210.0.0/16".parse::<ipnet::Ipv4Net>().unwrap()
     );
-    assert_eq!(snapshot.doors, Some(IngressDoors::closed()));
+    assert_eq!(snapshot.doors, None);
 
     let omitted = list(ListMachinesRequest::OMITTED).await.unwrap();
     assert_eq!(omitted.enrollment, None);
@@ -1925,10 +1694,6 @@ async fn each_listing_projection_answers_its_part_of_the_full_listing_without_ap
         .enrollment
         .unwrap();
     assert_eq!(versions.network, snapshot.network);
-    assert_eq!(versions.target_versions, snapshot.target_versions);
-
-    admin.abort();
-    server.abort();
-    drop((entry, lister));
+    drop(entry);
     std::fs::remove_dir_all(directory).unwrap();
 }

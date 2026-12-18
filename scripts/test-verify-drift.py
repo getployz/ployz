@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+import unittest
+
+drift = runpy.run_path(str(Path(__file__).with_name("verify-drift.py")))
+
+
+def skill(root, name, covers, sync):
+    path = root / ".claude/skills" / name / "SKILL.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = "".join(f"  - {covered}\n" for covered in covers)
+    path.write_text(f"---\nname: {name}\ndescription: A model.\ncovers:\n{lines}sync: {sync}\n---\n\n# {name}\n")
+
+
+class VerifyDriftTest(unittest.TestCase):
+    def test_lists_skills_whose_covered_code_changed_since_sync_or_with_no_sync(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            git = lambda *args: subprocess.run(["git", *args], cwd=root, check=True, capture_output=True,
+                                               text=True).stdout.strip()
+            git("init", "-q")
+            git("config", "user.email", "test@example.test")
+            git("config", "user.name", "test")
+            (root / "core").mkdir()
+            for name in ["moved.rs", "kept.rs"]:
+                (root / "core" / name).write_text("fn a() {}\n")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            sync = git("rev-parse", "HEAD")
+            (root / "core/moved.rs").write_text("fn b() {}\n")
+            git("commit", "-qam", "change moved.rs")
+
+            skill(root, "verify-stale", ["core/moved.rs"], sync)
+            skill(root, "verify-fresh", ["core/kept.rs"], sync)
+            skill(root, "verify-unsynced", ["core/kept.rs"], "")
+            skill(root, "verify-gone", ["core/gone.rs"], sync)
+            skill(root, "verify-bare", [], "")
+            skill(root, "verify-foreign", ["core/kept.rs"], "0" * 40)
+            git("add", ".")
+            git("commit", "-qm", "skills")
+
+            problems, stale, unsynced = drift["drift"](root)
+            self.assertEqual(stale, [(1, "verify-stale", sync[:10])])
+            self.assertEqual(unsynced, ["verify-unsynced"])
+            self.assertEqual(problems, [
+                "verify-bare: no covers: list in its header",
+                f"verify-foreign: sync {'0' * 40} is not a commit on this branch",
+                "verify-gone: covers core/gone.rs, which is not in the repository",
+            ])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -130,6 +130,7 @@ impl Drop for Slot {
 }
 
 impl Runner {
+    #[must_use]
     pub fn cache_floor_bytes(&self, docker_root_total_bytes: u64) -> Option<u64> {
         self.policy.cache_floor_bytes(docker_root_total_bytes)
     }
@@ -164,6 +165,7 @@ impl Runner {
         self.cache.clone()
     }
 
+    #[must_use]
     pub fn building(&self) -> watch::Receiver<bool> {
         self.building.subscribe()
     }
@@ -205,6 +207,7 @@ impl Runner {
     }
 
     /// Whether startup's cleanup of abandoned build slots has finished.
+    #[must_use]
     pub fn cleaned(&self) -> watch::Receiver<bool> {
         self.cleaned.subscribe()
     }

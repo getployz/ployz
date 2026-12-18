@@ -5,7 +5,7 @@
 //! the CLI alike, so the snapshot cut, the diff after a reconnect and the rule that an
 //! incomplete row is never a delete live in one place.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -141,11 +141,11 @@ pub enum RowOp {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum RuntimeChange {
-    /// First message of every stream. Rows until `Ready` are the entry's whole view.
+    /// Begins a full replacement, at stream start or after a change too large for one message.
     Snapshot { entry: MachineId },
     /// `at` is when the entry applied the newest of these ops, RFC 3339.
     Rows { ops: Vec<RowOp>, at: String },
-    /// The snapshot is complete. Sent once per stream.
+    /// The snapshot is complete. Replace the previous view atomically.
     Ready,
     /// A message from a newer daemon than this Ployz, which this reader skips.
     #[serde(other)]
@@ -163,6 +163,93 @@ pub struct RuntimeChangesRequest {
     pub compact_machines: bool,
 }
 
+impl RuntimeChangesRequest {
+    #[must_use]
+    pub fn project(self, mut ops: Vec<RowOp>) -> Vec<RowOp> {
+        if self.compact_machines {
+            for op in &mut ops {
+                if let RowOp::Put(Row::Machine(row)) = op {
+                    row.machine.join_approval = None;
+                }
+            }
+        }
+        ops
+    }
+}
+
+/// How much JSON one `Rows` message carries before the next one starts.
+pub const ROWS_PAGE_BYTES: usize = 1024 * 1024;
+
+/// The most one snapshot may stage, on the entry that publishes it and on every reader
+/// that folds it.
+///
+/// `rows` counts the keys the snapshot holds. `bytes` counts the JSON of each op it
+/// stages, as [`rows_pages`] measures it, whether the op arrives on one page or many.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RuntimeLimits {
+    pub rows: usize,
+    pub bytes: usize,
+}
+
+/// The limits every production fold uses.
+///
+/// A default /16 holds 256 Server subnets. The shared budget allows an average
+/// of 256 rows per Server and one Machine RPC message of JSON across all pages.
+pub const RUNTIME_LIMITS: RuntimeLimits = RuntimeLimits {
+    rows: 256 * 256,
+    bytes: crate::MACHINE_RPC_MESSAGE_SIZE_LIMIT,
+};
+
+impl Default for RuntimeLimits {
+    fn default() -> Self {
+        RUNTIME_LIMITS
+    }
+}
+
+/// The length of `op` as JSON plus one, without building it.
+fn encoded_len(op: &RowOp) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(1);
+    serde_json::to_writer(&mut count, op).map_or(usize::MAX, |()| count.0)
+}
+
+/// `ops` cut into `Rows` messages of at most `page_bytes` of JSON each. An op larger than
+/// that goes alone.
+#[must_use]
+pub fn rows_pages(ops: Vec<RowOp>, at: &str, page_bytes: usize) -> Vec<RuntimeChange> {
+    let mut pages = Vec::new();
+    let mut page = Vec::new();
+    let mut bytes = 0_usize;
+    for op in ops {
+        let size = encoded_len(&op);
+        if !page.is_empty() && bytes.saturating_add(size) > page_bytes {
+            pages.push(RuntimeChange::Rows {
+                ops: std::mem::take(&mut page),
+                at: at.to_owned(),
+            });
+            bytes = 0;
+        }
+        bytes = bytes.saturating_add(size);
+        page.push(op);
+    }
+    if !page.is_empty() {
+        pages.push(RuntimeChange::Rows {
+            ops: page,
+            at: at.to_owned(),
+        });
+    }
+    pages
+}
+
 /// A changes stream that broke its own order. The reader drops the stream and reconnects.
 #[derive(Debug, Error, Eq, PartialEq)]
 pub enum RowsError {
@@ -170,6 +257,14 @@ pub enum RowsError {
     RowsBeforeSnapshot,
     #[error("Runtime changes said ready without a snapshot to finish")]
     ReadyWithoutSnapshot,
+    /// The snapshot outgrew [`RuntimeLimits`]. The fold drops it and keeps the rows it
+    /// showed last.
+    #[error(
+        "The runtime snapshot is larger than {} rows or {}",
+        limits.rows,
+        crate::Bytes(u64::try_from(limits.bytes).unwrap_or(u64::MAX))
+    )]
+    TooLarge { limits: RuntimeLimits },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -267,19 +362,6 @@ impl RuntimeView {
             .keys()
             .filter(move |(slot_kind, _)| *slot_kind == kind)
             .map(|(_, key)| key.as_str())
-    }
-
-    /// Deletes for the keys of `kind` this view holds that a fresh read of the table
-    /// did not list: the sweep after a source re-reads one table.
-    #[must_use]
-    pub fn unlisted(&self, kind: RowKind, listed: &BTreeSet<String>) -> Vec<RowOp> {
-        self.keys(kind)
-            .filter(|key| !listed.contains(*key))
-            .map(|key| RowOp::Del {
-                kind,
-                key: key.to_owned(),
-            })
-            .collect()
     }
 
     /// Services derived from the Containers.
@@ -390,17 +472,33 @@ impl RuntimeView {
 /// entry's whole view: an incomplete key keeps the last good row the entry holds, which
 /// the snapshot sends before the mark, so every reader that finished one agrees with
 /// the entry.
+///
+/// A snapshot stages at most [`RuntimeLimits`]. One that outgrows them is dropped whole
+/// and the fold keeps showing its last rows, so a reader never shows part of a snapshot
+/// and never loses the view it had.
 #[derive(Clone, Debug, Default)]
 pub struct RuntimeRows {
     current: RuntimeView,
     staging: Option<RuntimeView>,
+    staged_bytes: usize,
+    limits: RuntimeLimits,
     ready: bool,
 }
 
 impl RuntimeRows {
+    /// A fold that stages at most [`RUNTIME_LIMITS`].
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A fold that stages at most `limits`.
+    #[must_use]
+    pub fn with_limits(limits: RuntimeLimits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
     }
 
     /// Fold one message. Returns the ops a reader of [`Self::view`] applies to stay
@@ -409,8 +507,9 @@ impl RuntimeRows {
     ///
     /// # Errors
     ///
-    /// Returns when rows or `Ready` arrive with no snapshot open, or rows arrive before
-    /// the first snapshot. The fold keeps its rows; the reader reconnects.
+    /// Returns when rows or `Ready` arrive with no snapshot open, rows arrive before
+    /// the first snapshot, or the open snapshot outgrows [`RuntimeLimits`], which drops
+    /// it. The fold keeps its rows; the reader reconnects.
     pub fn apply(&mut self, change: RuntimeChange) -> Result<Vec<RowOp>, RowsError> {
         match change {
             RuntimeChange::Snapshot { entry } => {
@@ -419,14 +518,24 @@ impl RuntimeRows {
                     at: None,
                     slots: BTreeMap::new(),
                 });
+                self.staged_bytes = 0;
                 Ok(Vec::new())
             }
             RuntimeChange::Rows { ops, at } => {
-                if let Some(staging) = &mut self.staging {
+                if let Some(mut staging) = self.staging.take() {
                     for op in ops {
+                        self.staged_bytes = self.staged_bytes.saturating_add(encoded_len(&op));
                         staging.apply(op);
+                        if self.staged_bytes > self.limits.bytes
+                            || staging.slots.len() > self.limits.rows
+                        {
+                            return Err(RowsError::TooLarge {
+                                limits: self.limits,
+                            });
+                        }
                     }
                     staging.at = Some(at);
+                    self.staging = Some(staging);
                     return Ok(Vec::new());
                 }
                 if !self.ready {
@@ -452,6 +561,51 @@ impl RuntimeRows {
         }
     }
 
+    /// Fold `snapshot`, the owner's complete rows, into the rows one reader was sent,
+    /// and return the messages that carry that reader there.
+    ///
+    /// A change that fits one page goes as one `Rows`, which a reader applies whole.
+    /// The first delivery, and a change that needs more pages, goes as a full
+    /// replacement the reader shows only at its `Ready`, so no reader ever holds half
+    /// of a change. A delivery cut short leaves this fold ahead of its reader: end the
+    /// stream, and serve the next one from a new fold.
+    ///
+    /// # Errors
+    ///
+    /// [`RowsError::TooLarge`] when `snapshot` outgrows this fold's limits, before
+    /// anything is cut into messages. The fold keeps the rows its reader was sent; end
+    /// the stream. The count runs over `snapshot` before projection, so a snapshot this
+    /// accepts never outgrows a reader with the same limits. Never any other error for
+    /// a fold fed only through this method.
+    pub fn publish(
+        &mut self,
+        entry: MachineId,
+        snapshot: Vec<RowOp>,
+        at: &str,
+        request: RuntimeChangesRequest,
+        page_bytes: usize,
+    ) -> Result<Vec<RuntimeChange>, RowsError> {
+        let first = !self.ready;
+        self.apply(RuntimeChange::Snapshot { entry })?;
+        self.apply(RuntimeChange::Rows {
+            ops: snapshot,
+            at: at.to_owned(),
+        })?;
+        let change = rows_pages(
+            request.project(self.apply(RuntimeChange::Ready)?),
+            at,
+            page_bytes,
+        );
+        if !first && change.len() <= 1 {
+            return Ok(change);
+        }
+        let pages = rows_pages(request.project(self.current.snapshot_ops()), at, page_bytes);
+        Ok(std::iter::once(RuntimeChange::Snapshot { entry })
+            .chain(pages)
+            .chain([RuntimeChange::Ready])
+            .collect())
+    }
+
     /// Whether a snapshot has completed since this fold was made.
     #[must_use]
     pub fn ready(&self) -> bool {
@@ -462,50 +616,6 @@ impl RuntimeRows {
     #[must_use]
     pub fn view(&self) -> &RuntimeView {
         &self.current
-    }
-}
-
-/// The ops one slow reader still has to receive, at most two per key.
-///
-/// A put or a delete replaces whatever the key had waiting; an incomplete mark follows
-/// the row it marks. Memory is bounded by the number of rows, not the rate of change,
-/// and a reader that falls behind gets each key's newest state, never a skipped change.
-#[derive(Clone, Debug, Default)]
-pub struct RuntimeOutbox {
-    waiting: BTreeMap<(RowKind, String), Vec<RowOp>>,
-}
-
-impl RuntimeOutbox {
-    pub fn push(&mut self, ops: impl IntoIterator<Item = RowOp>) {
-        for op in ops {
-            let key = match &op {
-                RowOp::Put(row) => (row.kind(), row.key()),
-                RowOp::Del { kind, key } | RowOp::Incomplete { kind, key } => (*kind, key.clone()),
-                RowOp::Unrecognized => continue,
-            };
-            let waiting = self.waiting.entry(key).or_default();
-            match op {
-                RowOp::Incomplete { .. } => {
-                    if !matches!(waiting.last(), Some(RowOp::Incomplete { .. })) {
-                        waiting.push(op);
-                    }
-                }
-                RowOp::Put(_) | RowOp::Del { .. } | RowOp::Unrecognized => *waiting = vec![op],
-            }
-        }
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.waiting.is_empty()
-    }
-
-    /// Everything waiting, oldest key first, leaving the outbox empty.
-    pub fn take(&mut self) -> Vec<RowOp> {
-        std::mem::take(&mut self.waiting)
-            .into_values()
-            .flatten()
-            .collect()
     }
 }
 

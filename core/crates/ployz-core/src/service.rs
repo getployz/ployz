@@ -11,8 +11,8 @@ use crate::{
 };
 
 mod eligibility;
+pub mod reach;
 mod serving;
-mod signed;
 
 pub use eligibility::{
     ServicePlacementEligibility, ServicePlacementIneligibleReason, ServicePlacementUnknownReason,
@@ -20,9 +20,8 @@ pub use eligibility::{
 };
 pub use serving::{
     ProxyRoutes, ServingContainer, SlotOccupancy, carried_in_view, proxy_routes,
-    publishes_hostname_anywhere, reachable_routes, serving_containers,
+    publishes_hostname_anywhere, reachable_routes, serving_containers, signed_view,
 };
-pub use signed::{KeptNames, SIGNED_SERVICE_KEY_PREFIX, signed_service_key, signed_view};
 
 /// One observer-derived grouping. Every container keeps its own historical spec.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

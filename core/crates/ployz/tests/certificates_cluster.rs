@@ -8,9 +8,8 @@ use std::{
 use crate::support::containers;
 
 use ployz_core::{
-    CERTIFICATE_POLICY_CLUSTER_KEY, CORROSION_API_PORT, CertificateHost, CertificateMaterialChange,
-    ContainerKind, Machine, MachineUpdate, Namespace, PublicIpUpdate,
-    PublishCertificateMaterialRequest, ResolvedServiceSpec, ServiceId, op,
+    CertificateHost, CertificateMaterialChange, ContainerKind, Machine, MachineUpdate, Namespace,
+    PublicIpUpdate, PublishCertificateMaterialRequest, ResolvedServiceSpec, ServiceId, op,
 };
 use ployz_testkit::{Cluster, ClusterPlan, fake_acme::FakeCa, hold_for, poll_until};
 
@@ -18,12 +17,10 @@ use ployz_testkit::{Cluster, ClusterPlan, fake_acme::FakeCa, hold_for, poll_unti
 #[ignore = "informing: requires the privileged Ployz testkit image"]
 async fn custom_https_hostname_obtains_a_certificate_from_a_fake_ca() {
     let ca = FakeCa::bind("0.0.0.0:0").await.unwrap();
-    ca.set_advertised_host("host.docker.internal");
-    let cluster = Cluster::create(plan("l3-acme", 1)).unwrap();
+    let cluster = Cluster::create(plan(&ca, "l3-acme", 1)).unwrap();
     cluster.wait_ready(Duration::from_secs(30)).await.unwrap();
     let first = cluster.initialize_first().await.unwrap();
     wait_machine_count(&cluster, 0, 1).await;
-    publish_certificate_policy(&cluster, 0, &ca.directory_url());
     let ip = cluster.endpoint(0).unwrap().0.ip();
     publish_public_ip(&cluster, 0, &first, ip).await;
     ca.set_validation(validation_host(ip), 80);
@@ -59,7 +56,6 @@ async fn custom_https_hostname_obtains_a_certificate_from_a_fake_ca() {
     wait_running(&mut client, &custom_id, 1).await;
     wait_config(&cluster, 0, |config| pins_tls(config, "app.example.com")).await;
     assert_eq!(ca.ordered(), vec!["app.example.com".to_owned()]);
-    assert!(certificate_bodies(&cluster, 0).contains("BEGIN CERTIFICATE"));
     wait_https(&cluster, 0, "app.example.com").await;
 
     // A stopped Container keeps its site (answering 503 NOT_RUNNING); removal drops the route.
@@ -82,7 +78,13 @@ async fn custom_https_hostname_obtains_a_certificate_from_a_fake_ca() {
     )
     .await
     .unwrap();
-    delete_certificate(&cluster, 0, "app.example.com");
+
+    // Clearing operator material after the route is gone must not restart issuance.
+    let (certificate, private_key) = past_renewal_material("app.example.com");
+    publish_material(&mut client, "app.example.com", &certificate, &private_key)
+        .await
+        .unwrap();
+    clear_material(&mut client, "app.example.com").await;
     wait_config(&cluster, 0, |config| !pins_tls(config, "app.example.com")).await;
     let tick_id = ServiceId::random();
     create_and_start(
@@ -93,17 +95,18 @@ async fn custom_https_hostname_obtains_a_certificate_from_a_fake_ca() {
     .await;
     wait_running(&mut client, &tick_id, 1).await;
     hold_orders(&ca, Duration::from_secs(2), &["app.example.com"]).await;
-    assert!(!certificate_bodies(&cluster, 0).contains("app.example.com"));
+    assert!(!pins_tls(
+        &cluster.ingress_proxy_config(0).unwrap(),
+        "app.example.com"
+    ));
 }
 
 #[tokio::test]
 #[ignore = "informing: requires the privileged Ployz testkit image"]
 async fn several_machines_order_once_and_every_machine_answers() {
     let ca = FakeCa::bind("0.0.0.0:0").await.unwrap();
-    ca.set_advertised_host("host.docker.internal");
-    let cluster = Cluster::create(plan("l3-acme-multi", 2)).unwrap();
+    let cluster = Cluster::create(plan(&ca, "l3-acme-multi", 2)).unwrap();
     let [first, second] = cluster.initialize_two().await.unwrap();
-    publish_certificate_policy(&cluster, 0, &ca.directory_url());
     let first_ip = cluster.endpoint(0).unwrap().0.ip();
     let second_ip = cluster.endpoint(1).unwrap().0.ip();
     publish_public_ip(&cluster, 0, &first, first_ip).await;
@@ -159,9 +162,6 @@ async fn several_machines_order_once_and_every_machine_answers() {
         count_orders(&ordered, "broken.example.com") <= 1,
         "{ordered:?}"
     );
-    let bodies = certificate_bodies(&cluster, 0);
-    assert!(bodies.contains("app.example.com"));
-    assert!(bodies.contains("web.example.com"));
     wait_https(&cluster, 0, "app.example.com").await;
     wait_https(&cluster, 1, "app.example.com").await;
     wait_https(&cluster, 0, "web.example.com").await;
@@ -172,10 +172,8 @@ async fn several_machines_order_once_and_every_machine_answers() {
 #[ignore = "informing: requires the privileged Ployz testkit image"]
 async fn down_machine_does_not_block_ordering() {
     let ca = FakeCa::bind("0.0.0.0:0").await.unwrap();
-    ca.set_advertised_host("host.docker.internal");
-    let cluster = Cluster::create(plan("l3-acme-down", 2)).unwrap();
+    let cluster = Cluster::create(plan(&ca, "l3-acme-down", 2)).unwrap();
     let [first, second] = cluster.initialize_two().await.unwrap();
-    publish_certificate_policy(&cluster, 0, &ca.directory_url());
     let (living_index, living, down_index) = if first.id < second.id {
         (1, &second, 0)
     } else {
@@ -213,11 +211,9 @@ async fn down_machine_does_not_block_ordering() {
 #[ignore = "informing: requires the privileged Ployz testkit image"]
 async fn machines_holding_the_same_certificate_renew_once() {
     let ca = FakeCa::bind("0.0.0.0:0").await.unwrap();
-    ca.set_advertised_host("host.docker.internal");
     ca.set_certificate_lifetime(Duration::from_secs(180));
-    let cluster = Cluster::create(plan("l3-acme-renew-multi", 2)).unwrap();
+    let cluster = Cluster::create(plan(&ca, "l3-acme-renew-multi", 2)).unwrap();
     let [first, second] = cluster.initialize_two().await.unwrap();
-    publish_certificate_policy(&cluster, 0, &ca.directory_url());
     let first_ip = cluster.endpoint(0).unwrap().0.ip();
     let second_ip = cluster.endpoint(1).unwrap().0.ip();
     publish_public_ip(&cluster, 0, &first, first_ip).await;
@@ -241,7 +237,8 @@ async fn machines_holding_the_same_certificate_renew_once() {
     wait_config(&cluster, 0, |config| pins_tls(config, "app.example.com")).await;
     wait_config(&cluster, 1, |config| pins_tls(config, "app.example.com")).await;
     assert_eq!(count_orders(&ca.ordered(), "app.example.com"), 1);
-    let issued = issued_certificates(&cluster, 0);
+    wait_https(&cluster, 0, "app.example.com").await;
+    let issued = served_certificate(&cluster, "app.example.com").unwrap();
 
     poll_until(Duration::from_secs(180), "a renewal order", async || {
         count_orders(&ca.ordered(), "app.example.com") >= 2
@@ -250,8 +247,8 @@ async fn machines_holding_the_same_certificate_renew_once() {
     .unwrap();
     poll_until(
         Duration::from_secs(60),
-        "the renewed certificate is stored",
-        async || issued_certificates(&cluster, 0) != issued,
+        "the proxy serves the renewed certificate",
+        async || served_certificate(&cluster, "app.example.com").is_some_and(|cert| cert != issued),
     )
     .await
     .unwrap();
@@ -277,14 +274,12 @@ async fn machines_holding_the_same_certificate_renew_once() {
 #[ignore = "informing: requires the privileged Ployz testkit image"]
 async fn failed_renewal_keeps_serving_the_existing_certificate() {
     let ca = FakeCa::bind("0.0.0.0:0").await.unwrap();
-    ca.set_advertised_host("host.docker.internal");
     // Renewal starts at two thirds of the lifetime, leaving 40s to watch it fail.
     ca.set_certificate_lifetime(Duration::from_secs(120));
-    let cluster = Cluster::create(plan("l3-acme-renew-fail", 1)).unwrap();
+    let cluster = Cluster::create(plan(&ca, "l3-acme-renew-fail", 1)).unwrap();
     cluster.wait_ready(Duration::from_secs(30)).await.unwrap();
     let first = cluster.initialize_first().await.unwrap();
     wait_machine_count(&cluster, 0, 1).await;
-    publish_certificate_policy(&cluster, 0, &ca.directory_url());
     let ip = cluster.endpoint(0).unwrap().0.ip();
     publish_public_ip(&cluster, 0, &first, ip).await;
     ca.set_validation(validation_host(ip), 80);
@@ -304,7 +299,7 @@ async fn failed_renewal_keeps_serving_the_existing_certificate() {
     wait_running(&mut client, &app_id, 1).await;
     wait_config(&cluster, 0, |config| pins_tls(config, "app.example.com")).await;
     wait_https(&cluster, 0, "app.example.com").await;
-    let issued = issued_certificates(&cluster, 0);
+    let issued = served_certificate(&cluster, "app.example.com").unwrap();
     ca.set_validation("127.0.0.1", 1);
 
     poll_until(
@@ -318,8 +313,8 @@ async fn failed_renewal_keeps_serving_the_existing_certificate() {
         Duration::from_secs(5),
         "the existing certificate stays",
         async || {
-            let current = issued_certificates(&cluster, 0);
-            if current == issued {
+            let current = served_certificate(&cluster, "app.example.com");
+            if current.as_ref() == Some(&issued) {
                 Ok(())
             } else {
                 Err(format!("{current:?}"))
@@ -333,8 +328,8 @@ async fn failed_renewal_keeps_serving_the_existing_certificate() {
     ca.set_validation(validation_host(ip), 80);
     poll_until(
         Duration::from_secs(180),
-        "the renewed certificate is stored",
-        async || issued_certificates(&cluster, 0) != issued,
+        "the proxy serves the renewed certificate",
+        async || served_certificate(&cluster, "app.example.com").is_some_and(|cert| cert != issued),
     )
     .await
     .unwrap();
@@ -345,12 +340,10 @@ async fn failed_renewal_keeps_serving_the_existing_certificate() {
 #[ignore = "informing: requires the privileged Ployz testkit image"]
 async fn joining_machine_serves_existing_certificate() {
     let ca = FakeCa::bind("0.0.0.0:0").await.unwrap();
-    ca.set_advertised_host("host.docker.internal");
-    let cluster = Cluster::create(plan("l3-acme-join", 2)).unwrap();
+    let cluster = Cluster::create(plan(&ca, "l3-acme-join", 2)).unwrap();
     cluster.wait_ready(Duration::from_secs(30)).await.unwrap();
     let first = cluster.initialize_first().await.unwrap();
     wait_machine_count(&cluster, 0, 1).await;
-    publish_certificate_policy(&cluster, 0, &ca.directory_url());
     let ip = cluster.endpoint(0).unwrap().0.ip();
     publish_public_ip(&cluster, 0, &first, ip).await;
     ca.set_validation(validation_host(ip), 80);
@@ -382,12 +375,10 @@ async fn joining_machine_serves_existing_certificate() {
 #[ignore = "informing: requires the privileged Ployz testkit image"]
 async fn published_material_is_served_never_renewed_and_clear_returns_it_to_acme() {
     let ca = FakeCa::bind("0.0.0.0:0").await.unwrap();
-    ca.set_advertised_host("host.docker.internal");
-    let cluster = Cluster::create(plan("l3-acme-published", 1)).unwrap();
+    let cluster = Cluster::create(plan(&ca, "l3-acme-published", 1)).unwrap();
     cluster.wait_ready(Duration::from_secs(30)).await.unwrap();
     let first = cluster.initialize_first().await.unwrap();
     wait_machine_count(&cluster, 0, 1).await;
-    publish_certificate_policy(&cluster, 0, &ca.directory_url());
     let ip = cluster.endpoint(0).unwrap().0.ip();
     publish_public_ip(&cluster, 0, &first, ip).await;
     ca.set_validation(validation_host(ip), 80);
@@ -411,24 +402,22 @@ async fn published_material_is_served_never_renewed_and_clear_returns_it_to_acme
     )
     .await;
     wait_running(&mut client, &app_id, 1).await;
-    let published_config =
-        wait_config(&cluster, 0, |config| pins_tls(config, "app.example.com")).await;
-    let published =
-        ployz_testkit::pinned_certificate(&published_config, "app.example.com").unwrap();
     wait_https(&cluster, 0, "app.example.com").await;
+    let published = served_certificate(&cluster, "app.example.com").unwrap();
+    assert!(certificate.contains(&published));
     hold_orders(&ca, Duration::from_secs(5), &[]).await;
-    assert!(certificate_bodies(&cluster, 0).contains(r#"\"published\":true"#));
 
-    // Any rewrite of the configuration can differ from the published one, so only a new pin
-    // shows the ACME material.
     clear_material(&mut client, "app.example.com").await;
-    wait_config(&cluster, 0, |config| {
-        ployz_testkit::pinned_certificate(config, "app.example.com")
-            .is_some_and(|pin| pin != published)
-    })
-    .await;
+    poll_until(
+        Duration::from_secs(90),
+        "the proxy switches to ACME",
+        async || {
+            served_certificate(&cluster, "app.example.com").is_some_and(|cert| cert != published)
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(ca.ordered(), vec!["app.example.com".to_owned()]);
-    assert!(!certificate_bodies(&cluster, 0).contains(r#"\"published\":true"#));
     wait_https(&cluster, 0, "app.example.com").await;
 }
 
@@ -436,12 +425,10 @@ async fn published_material_is_served_never_renewed_and_clear_returns_it_to_acme
 #[ignore = "informing: requires the privileged Ployz testkit image"]
 async fn published_wildcard_covers_hostnames_so_acme_orders_nothing() {
     let ca = FakeCa::bind("0.0.0.0:0").await.unwrap();
-    ca.set_advertised_host("host.docker.internal");
-    let cluster = Cluster::create(plan("l3-acme-wildcard", 1)).unwrap();
+    let cluster = Cluster::create(plan(&ca, "l3-acme-wildcard", 1)).unwrap();
     cluster.wait_ready(Duration::from_secs(30)).await.unwrap();
     let first = cluster.initialize_first().await.unwrap();
     wait_machine_count(&cluster, 0, 1).await;
-    publish_certificate_policy(&cluster, 0, &ca.directory_url());
     let ip = cluster.endpoint(0).unwrap().0.ip();
     publish_public_ip(&cluster, 0, &first, ip).await;
     ca.set_validation(validation_host(ip), 80);
@@ -485,7 +472,13 @@ async fn published_wildcard_covers_hostnames_so_acme_orders_nothing() {
     wait_https(&cluster, 0, "app.example.com").await;
     wait_https(&cluster, 0, "web.example.com").await;
     hold_orders(&ca, Duration::from_secs(5), &[]).await;
-    assert!(!certificate_bodies(&cluster, 0).contains("\"app.example.com\""));
+    for hostname in ["app.example.com", "web.example.com"] {
+        let leaf = served_certificate(&cluster, hostname).unwrap();
+        assert!(
+            certificate.contains(&leaf),
+            "{hostname} must serve the published wildcard"
+        );
+    }
 
     clear_material(&mut client, "*.example.com").await;
     poll_until(
@@ -501,7 +494,7 @@ async fn published_wildcard_covers_hostnames_so_acme_orders_nothing() {
     .unwrap();
 }
 
-async fn publish_material(
+pub(super) async fn publish_material(
     client: &mut ployz::connect::Client,
     hostname: &str,
     certificate: &str,
@@ -516,7 +509,7 @@ async fn publish_material(
                     private_key_pem: private_key.to_owned(),
                 },
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .map(|_| ())
@@ -529,7 +522,7 @@ async fn clear_material(client: &mut ployz::connect::Client, hostname: &str) {
                 hostname: CertificateHost::parse(hostname).unwrap(),
                 change: CertificateMaterialChange::Clear,
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .unwrap();
@@ -544,18 +537,15 @@ fn past_renewal_material(hostname: &str) -> (String, String) {
     )
 }
 
-fn plan(name: &str, machines: usize) -> ClusterPlan {
-    ClusterPlan::new(&format!("{name}-{}", process::id()), machines).unwrap()
-}
-
-fn publish_certificate_policy(cluster: &Cluster, index: usize, directory_url: &str) {
-    let body = serde_json::json!({ "directory_url": directory_url }).to_string();
-    let payload = serde_json::to_string(&serde_json::json!([{
-        "query": "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        "params": [CERTIFICATE_POLICY_CLUSTER_KEY, body],
-    }]))
-    .unwrap();
-    corrosion_exec(cluster, index, "v1/transactions", &payload);
+fn plan(ca: &FakeCa, name: &str, machines: usize) -> ClusterPlan {
+    ca.set_advertised_host("host.docker.internal");
+    let mut plan = ClusterPlan::new(&format!("{name}-{}", process::id()), machines).unwrap();
+    for machine in &mut plan.machines {
+        machine
+            .environment
+            .insert("PLOYZ_ACME_DIRECTORY".into(), ca.directory_url());
+    }
+    plan
 }
 
 fn point_hostname(
@@ -589,12 +579,10 @@ fn count_orders(ordered: &[String], hostname: &str) -> usize {
 #[ignore = "informing: requires the privileged Ployz testkit image"]
 async fn hostname_resolving_elsewhere_is_refused_then_issues_when_dns_points_here() {
     let ca = FakeCa::bind("0.0.0.0:0").await.unwrap();
-    ca.set_advertised_host("host.docker.internal");
-    let cluster = Cluster::create(plan("l3-acme-refuse", 1)).unwrap();
+    let cluster = Cluster::create(plan(&ca, "l3-acme-refuse", 1)).unwrap();
     cluster.wait_ready(Duration::from_secs(30)).await.unwrap();
     let first = cluster.initialize_first().await.unwrap();
     wait_machine_count(&cluster, 0, 1).await;
-    publish_certificate_policy(&cluster, 0, &ca.directory_url());
     let ip = cluster.endpoint(0).unwrap().0.ip();
     publish_public_ip(&cluster, 0, &first, ip).await;
     ca.set_validation(validation_host(ip), 80);
@@ -609,6 +597,12 @@ async fn hostname_resolving_elsewhere_is_refused_then_issues_when_dns_points_her
         "outside.example.com",
         "198.51.100.10".parse().unwrap(),
     );
+    cluster
+        .machine_shell(
+            0,
+            "iptables -I OUTPUT -d 198.51.100.10 -p tcp --dport 80 -j REJECT",
+        )
+        .unwrap();
     let outside_id = ServiceId::random();
     create_and_start(
         &mut client,
@@ -617,28 +611,27 @@ async fn hostname_resolving_elsewhere_is_refused_then_issues_when_dns_points_her
     )
     .await;
     wait_running(&mut client, &outside_id, 1).await;
-    // Verification goes through the hostname, so the elsewhere address never answers.
-    let refused = "outside.example.com did not answer on port 80";
+    // A quiet CA only proves refusal once the verifier has tried the wrong address.
+    let probes = r#"iptables -nvxL OUTPUT | awk '$3 == "REJECT" && $9 == "198.51.100.10" && $1 > 0 {print $1}'"#;
+    poll_until(
+        Duration::from_secs(90),
+        "a port 80 probe to the wrong address",
+        async || !cluster.machine_shell(0, probes).unwrap().trim().is_empty(),
+    )
+    .await
+    .unwrap();
     wait_config(&cluster, 0, |config| {
-        config.contains("\"outside.example.com\"")
-            && !pins_tls(config, "outside.example.com")
-            && certificate_bodies(&cluster, 0).contains(refused)
+        config.contains("\"outside.example.com\"") && !pins_tls(config, "outside.example.com")
     })
     .await;
     hold_orders(&ca, Duration::from_secs(2), &[]).await;
-    assert!(
-        certificate_bodies(&cluster, 0).contains(refused),
-        "{}",
-        certificate_bodies(&cluster, 0)
-    );
-
     point_dns(&cluster, "outside.example.com", ip);
     wait_config(&cluster, 0, |config| {
         pins_tls(config, "outside.example.com")
     })
     .await;
     assert_eq!(ca.ordered(), vec!["outside.example.com".to_owned()]);
-    assert!(certificate_bodies(&cluster, 0).contains("BEGIN CERTIFICATE"));
+    wait_https(&cluster, 0, "outside.example.com").await;
 }
 
 async fn publish_public_ip(cluster: &Cluster, entry: usize, machine: &Machine, ip: IpAddr) {
@@ -864,45 +857,17 @@ async fn hold_orders(ca: &FakeCa, window: Duration, expected: &[&str]) {
     .unwrap();
 }
 
-fn delete_certificate(cluster: &Cluster, index: usize, hostname: &str) {
-    let payload = serde_json::to_string(&serde_json::json!([{
-        "query": "DELETE FROM certificates WHERE hostname = ?",
-        "params": [hostname],
-    }]))
-    .unwrap();
-    corrosion_exec(cluster, index, "v1/transactions", &payload);
-}
-
-fn certificate_bodies(cluster: &Cluster, index: usize) -> String {
-    corrosion_exec(
+fn served_certificate(cluster: &Cluster, hostname: &str) -> Option<String> {
+    let response = curl_pinned(
         cluster,
-        index,
-        "v1/queries",
-        r#"{"query":"SELECT hostname, body FROM certificates","params":[]}"#,
-    )
-}
-
-/// Issued certificates only; a renewal in flight also rewrites its challenge fields.
-fn issued_certificates(cluster: &Cluster, index: usize) -> Vec<String> {
-    certificate_bodies(cluster, index)
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter_map(|line| line.pointer("/row/1/1")?.as_str().map(str::to_owned))
-        .filter_map(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
-        .filter_map(|body| body.get("certificate")?.as_str().map(str::to_owned))
-        .collect()
-}
-
-fn corrosion_exec(cluster: &Cluster, index: usize, path: &str, payload: &str) -> String {
-    let quoted = format!("'{}'", payload.replace('\'', "'\"'\"'"));
-    cluster
-        .machine_shell(
-            index,
-            &format!(
-                r#"token=$(cat /var/lib/ployz/corrosion/.api-token); curl --fail --silent --show-error --http2-prior-knowledge -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary {quoted} http://127.0.0.1:{CORROSION_API_PORT}/{path}"#
-            ),
-        )
-        .unwrap()
+        0,
+        hostname,
+        "-fsS -o /dev/null -w '%{http_code} %{certs}'",
+    );
+    let chain = response.strip_prefix("200 ")?;
+    let (_, leaf) = chain.split_once("-----BEGIN CERTIFICATE-----")?;
+    let (pem, _) = leaf.split_once("-----END CERTIFICATE-----")?;
+    Some(pem.trim().to_owned())
 }
 
 fn curl_https(cluster: &Cluster, index: usize, hostname: &str) -> String {

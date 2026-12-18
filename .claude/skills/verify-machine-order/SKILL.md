@@ -1,6 +1,24 @@
 ---
 name: verify-machine-order
 description: Model-check the claims work takes on one Machine (switch, create lock, membership lock, each Service's claim, access gate, stop slots) and what they order (Service create, rotation writes, stops/removals, key change, exclusive work, Register/Forget) via core/crates/ployz-verify/src/machine_order.rs (ployz_decide::order). Use when a change touches core/crates/ployz-decide/src/order.rs (Work, Claim, admit, commit), core/crates/ployzd-core/src/machine/local_machine/turns.rs (claim, claim_all, finish_create, finish_service, finish_members, finish_mutation, finish_keys, finish_installed, service_turn, stop_turn, withdrawal_claim, exclusive_turn) or order.rs (Claims), rotation.rs write or start_routed, create_and_start, converge_now, stop_checked, Leaving or Fence in container.rs, switch.rs finish_key_change, retire, replaced, rotation_turn, slot_taken or create_and_record in docker/lifecycle.rs, or put_created or set_rotation_from in docker/spec_store.rs.
+covers:
+  - core/crates/ployz-decide/src/order.rs
+  - core/crates/ployz-model/src/domain/rotation.rs
+  - core/crates/ployzd-core/src/docker/lifecycle.rs
+  - core/crates/ployzd-core/src/docker/spec_store.rs
+  - core/crates/ployzd-core/src/machine/local_machine/call.rs
+  - core/crates/ployzd-core/src/machine/local_machine/consumption.rs
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs
+  - core/crates/ployzd-core/src/machine/local_machine/departure.rs
+  - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs
+  - core/crates/ployzd-core/src/machine/local_machine/order.rs
+  - core/crates/ployzd-core/src/machine/local_machine/register.rs
+  - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
+  - core/crates/ployzd-core/src/machine/local_machine/switch.rs
+  - core/crates/ployzd-core/src/machine/local_machine/turns.rs
+  - core/crates/ployzd-core/src/machine/record_owner.rs
+  - core/crates/ployzd-core/src/machine/store.rs
+sync:
 ---
 
 # Verify the Machine's claim order

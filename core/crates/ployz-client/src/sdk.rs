@@ -1,4 +1,4 @@
-use crate::cluster::{Call, Deadline, Repeat};
+use crate::cluster::{Call, Deadline, Repeat, Replays};
 use crate::cluster::{ClientExt as _, ClientInternalExt as _};
 use crate::cluster_teardown::TeardownClientExt as _;
 use crate::deploy::{DeployClientExt as _, DeployClientInternalExt as _};
@@ -34,8 +34,6 @@ pub use payloads::{generated_files, template_spec_declarations};
 pub mod agent;
 mod build;
 mod deploy;
-mod failover;
-pub use failover::{FailoverTermsQuery, StartAnywayQuery, failover_terms_kept};
 mod github_build;
 mod keys;
 mod logs;
@@ -201,7 +199,7 @@ pub struct ObservedCopy {
     pub role: ployz_core::CopyRole,
 }
 
-/// The gRPC path of `body` when it is one of the Volume switch verbs a Volume run sends.
+/// The gRPC path of `body` when it is one of the Volume switch verbs.
 ///
 /// # Errors
 /// Returns `invalid_argument` for every other command.
@@ -215,7 +213,6 @@ fn volume_switch_path(body: &RpcRequestBody) -> Result<&'static str, RpcError> {
         Body::InspectVolumeCopy(_)
         | Body::SeedVolume(_)
         | Body::SeedCopy(_)
-        | Body::SetVolumeCopy(_)
         | Body::SetVolumeSize(_) => body.answered_once_path().ok_or_else(|| {
             RpcError::invalid_argument(format!("{} is not a unary RPC", body.command()))
         }),
@@ -234,7 +231,6 @@ fn volume_switch_path(body: &RpcRequestBody) -> Result<&'static str, RpcError> {
 fn volume_switch_payload(command: &str, body: RpcResponseBody) -> Result<Value, RpcError> {
     let payload = match body {
         RpcResponseBody::VolumeCopyView(view) => serde_json::to_value(view),
-        RpcResponseBody::SetVolumeCopyReply(reply) => serde_json::to_value(reply),
         RpcResponseBody::SetVolumeSizeReply(reply) => serde_json::to_value(reply),
         RpcResponseBody::Error(error) => return Err(error),
         other => {
@@ -479,13 +475,16 @@ pub async fn move_choices(
     choices
 }
 
-/// [`connect_connections`] to nonempty `connections`, keeping the connection error.
+/// [`connect_connections`] to nonempty `connections`, keeping the connection error. Each
+/// connection is the route a call to its Server goes over. Its caller handed them over, so
+/// none answers for itself, as with Cloud's Server Access.
 async fn dial(
     connections: Vec<Connection>,
     connector: Arc<dyn Connector>,
     expect: Option<crate::connect::ClusterExpectation>,
 ) -> Result<Session, ConnectError> {
     let named = connections.clone();
+    let routes = crate::cluster::Routes::from_cloud(connections.clone(), false);
     let selected = SelectedConnections {
         source: ConnectionSource::Direct,
         connections,
@@ -496,16 +495,21 @@ async fn dial(
         }
         None => connect_selected_with(selected, connector).await?,
     }
-    .naming_ssh(&named);
-    Ok(Session {
-        inner: Arc::new(SessionInner {
-            client: std::sync::Mutex::new(Some(client)),
-            cancel: CancellationToken::new(),
-        }),
-    })
+    .naming_ssh(&named)
+    .with_routes(routes);
+    Ok(Session::connected(client))
 }
 
 impl Session {
+    pub(crate) fn connected(client: Client) -> Self {
+        Self {
+            inner: Arc::new(SessionInner {
+                client: std::sync::Mutex::new(Some(client)),
+                cancel: CancellationToken::new(),
+            }),
+        }
+    }
+
     /// Every call of this Session from now on joins the Deploy run whose root's
     /// `traceparent` is `root`.
     #[must_use]
@@ -516,6 +520,12 @@ impl Session {
             client.trace(root.to_owned());
         }
         self
+    }
+
+    /// The Machine confirmed on the current channel, if any.
+    #[must_use]
+    pub fn entry_machine(&self) -> Option<ployz_core::MachineId> {
+        self.inner.client.lock().ok()?.as_ref()?.entry_machine()
     }
 
     /// What the first dial confirmed about the entry's Cluster; None when it expected none.
@@ -579,7 +589,7 @@ impl Session {
     async fn unary<T: Rpc>(
         &self,
         request: T::Request,
-        replay: Repeat<'static>,
+        replay: Repeat<'static, impl Replays<T::ResendKind>>,
     ) -> Result<T::Response, RpcError> {
         Ok(self.unary_answered::<T>(request, replay).await?)
     }
@@ -587,7 +597,7 @@ impl Session {
     async fn unary_answered<T: Rpc>(
         &self,
         request: T::Request,
-        replay: Repeat<'static>,
+        replay: Repeat<'static, impl Replays<T::ResendKind>>,
     ) -> Result<T::Response, CallError> {
         let mut client = self.client()?;
         self.until_closed_answered(async {
@@ -663,9 +673,12 @@ impl Session {
             op::SetPushTarget::PATH,
         )
         .await?;
-        self.unary::<op::SetPushTarget>(ployz_core::SetPushTargetRequest { url }, Call::keyed())
-            .await
-            .map(drop)
+        self.unary::<op::SetPushTarget>(
+            ployz_core::SetPushTargetRequest { url },
+            Call::converging(),
+        )
+        .await
+        .map(drop)
     }
 
     /// Name the Cluster through the entry Machine. The last name written wins across the
@@ -683,8 +696,11 @@ impl Session {
             op::SetClusterName::PATH,
         )
         .await?;
-        self.unary::<op::SetClusterName>(ployz_core::SetClusterNameRequest { name }, Call::keyed())
-            .await
+        self.unary::<op::SetClusterName>(
+            ployz_core::SetClusterNameRequest { name },
+            Call::converging(),
+        )
+        .await
     }
 
     /// Set `label`'s Management Client slot to a fresh client key and return its Management
@@ -703,7 +719,7 @@ impl Session {
                 client
                     .call::<op::SetManagementClient>(
                         ployz_core::SetManagementClientRequest::Set { label },
-                        Call::keyed(),
+                        Call::converging(),
                     )
                     .await
                     .map_err(|error| {
@@ -733,34 +749,44 @@ impl Session {
             .await
     }
 
-    /// When a Server admitted each of `versions` while its session was live, in order: none
-    /// for one no session signed or none admitted.
+    /// A Server's receipt for each of `versions` it admitted while its session was live, in
+    /// order: none for one no session signed or none admitted. A receipt stands only where
+    /// a Server verifies it, so the caller attaches it to that version's `admission`.
     ///
     /// # Errors
     /// Returns cancellation or transport errors.
-    pub async fn admitted_at(
+    pub async fn admitted(
         &self,
         versions: &[ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>],
-    ) -> Result<Vec<Option<ployz_core::authority::Timestamp>>, RpcError> {
+    ) -> Result<ployz_core::VersionsAdmitted, RpcError> {
         let asked: Vec<_> = (versions.iter())
             .map(ployz_core::authority::SessionAdmission::of)
             .collect();
         let sent: Vec<_> = asked.iter().flatten().copied().collect();
-        let mut answered = match sent.is_empty() {
-            true => Vec::new(),
-            false => {
-                self.unary::<op::AdmittedVersions>(
-                    ployz_core::AdmittedVersionsRequest { versions: sent },
-                    Call::read(),
-                )
-                .await?
-                .admitted_at
-            }
+        let mut answer = self.admissions(sent).await?;
+        let mut proofs = answer.admitted.into_iter();
+        answer.admitted = asked
+            .into_iter()
+            .map(|admission| admission.and_then(|_| proofs.next().flatten()))
+            .collect();
+        Ok(answer)
+    }
+
+    async fn admissions(
+        &self,
+        sent: Vec<ployz_core::authority::SessionAdmission>,
+    ) -> Result<ployz_core::VersionsAdmitted, RpcError> {
+        if sent.is_empty() {
+            return Ok(ployz_core::VersionsAdmitted::default());
         }
-        .into_iter();
-        Ok((asked.iter())
-            .map(|admission| admission.and_then(|_| answered.next().flatten()))
-            .collect())
+        let mut client = self.client()?;
+        self.until_closed(async {
+            client
+                .admitted(sent)
+                .await
+                .map_err(crate::connect::rpc_error)
+        })
+        .await
     }
 
     /// Hand the entry Machine a statement a browser's session signed, so it stands after
@@ -774,7 +800,7 @@ impl Session {
     ) -> Result<ployz_core::SessionWitnessed, RpcError> {
         self.unary::<op::WitnessSession>(
             ployz_core::WitnessSessionRequest { signed },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
     }
@@ -787,9 +813,12 @@ impl Session {
         &self,
         approval: ployz_core::authority::Signed<ployz_core::authority::JoinApproval>,
     ) -> Result<(), RpcError> {
-        self.unary::<op::ApproveJoin>(ployz_core::ApproveJoinRequest { approval }, Call::keyed())
-            .await
-            .map(drop)
+        self.unary::<op::ApproveJoin>(
+            ployz_core::ApproveJoinRequest { approval },
+            Call::converging(),
+        )
+        .await
+        .map(drop)
     }
 
     /// Inspect the selected Machine, including its Management Client labels.
@@ -801,7 +830,7 @@ impl Session {
             .await
     }
 
-    /// Inspect `machine` through the entry, as [`Self::inspect`] does the entry itself.
+    /// Resolve `machine` to one ID and inspect it over its own connection.
     ///
     /// # Errors
     /// Returns `invalid_argument` for a malformed Machine Target, cancellation, or the
@@ -810,8 +839,8 @@ impl Session {
         &self,
         machine: &str,
     ) -> Result<ployz_core::MachineDetails, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::Inspect>(
@@ -837,8 +866,8 @@ impl Session {
         machine: &str,
         capability: &str,
     ) -> Result<bool, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::DescribeContract>(
@@ -854,18 +883,40 @@ impl Session {
         .await
     }
 
-    /// Publish or clear Certificate Material for one hostname or single-level wildcard.
-    /// Set and Clear are idempotent, so transport drops are retried.
+    /// Publish or clear Certificate Material for one hostname or single-level wildcard, on
+    /// the entry when it serves web traffic, else on a Server that does and that this
+    /// Session already reaches directly. Only such a Server keeps the pair. Set and Clear
+    /// are idempotent, so transport drops are retried, to that Server only.
     ///
     /// # Errors
-    /// Returns cancellation, transport errors, or an `invalid_argument` refusal
-    /// when the chain, key match, or hostname coverage does not hold.
+    /// Returns cancellation, transport errors, a `conflict` before anything is sent when
+    /// no Server this Session reaches serves web traffic, or an `invalid_argument`
+    /// refusal when the chain, key match, or hostname coverage does not hold.
     pub async fn publish_certificate_material(
         &self,
         request: PublishCertificateMaterialRequest,
     ) -> Result<CertificateMaterialPublished, RpcError> {
-        self.unary::<op::PublishCertificateMaterial>(request, Call::keyed())
-            .await
+        let mut client = self.client()?;
+        Ok(self
+            .until_closed_answered(async {
+                let listed = client
+                    .machine_list(ployz_core::ListedProjection::Doors)
+                    .await?;
+                let entry = client.entry_machine();
+                let holder = certificate_holder(&listed.machines, entry, &client.full_machines())
+                    .ok_or_else(|| {
+                    RpcError::conflict(
+                        "No Server this connection reaches serves web traffic, so none can \
+                             keep the certificate. Turn web traffic on for a Server, or connect \
+                             to one that serves it.",
+                    )
+                })?;
+                let holder = MachineTarget::from(&holder);
+                Ok(client
+                    .call::<op::PublishCertificateMaterial>(request, Call::converging().to(&holder))
+                    .await?)
+            })
+            .await?)
     }
 
     /// Mint a Build Grant on the entry Machine: one image push into `repository`.
@@ -1228,7 +1279,7 @@ impl Session {
                         &client,
                         &rows,
                         &volume.name,
-                        (&volume.docker_volume, volume.moved_from.as_ref()),
+                        &volume.docker_volume,
                     )
                     .await,
                 );
@@ -1297,10 +1348,10 @@ impl Session {
     pub async fn snapshot_volume(
         &self,
         machine: &str,
-        request: ployz_core::baton::SnapshotVolumeRequest,
-    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
-        let target = resolve_target(machine)?;
+        request: ployz_core::mirror::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::mirror::VolumeSnapshotTaken, RpcError> {
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::SnapshotVolume>(
@@ -1325,8 +1376,8 @@ impl Session {
         &self,
         machine: &str,
     ) -> Result<ployz_core::BucketBackups, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::ListBucketBackups>(
@@ -1352,8 +1403,8 @@ impl Session {
         machine: &str,
         request: ployz_core::BackupNowRequest,
     ) -> Result<ployz_core::BackupNowDone, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::BackupNow>(
@@ -1379,8 +1430,8 @@ impl Session {
         machine: &str,
         request: ployz_core::SetBackupBucketRequest,
     ) -> Result<ployz_core::BackupBucketSet, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::SetBackupBucket>(
@@ -1405,13 +1456,13 @@ impl Session {
         &self,
         machine: &str,
         name: ployz_core::DockerVolumeName,
-    ) -> Result<ployz_core::baton::VolumeSnapshots, RpcError> {
-        let target = resolve_target(machine)?;
+    ) -> Result<ployz_core::mirror::VolumeSnapshots, RpcError> {
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::ListSnapshots>(
-                    ployz_core::baton::ListSnapshotsRequest { name },
+                    ployz_core::mirror::ListSnapshotsRequest { name },
                     Call::once()
                         .to(&target)
                         .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
@@ -1430,17 +1481,16 @@ impl Session {
     ///
     /// Returns `invalid_argument` when `request` is not one of the Volume switch
     /// commands or `machine` is not a Machine Target, and the Machine's [`RpcError`]
-    /// otherwise, its `details` a `SwitchError` when the fence refused or a
-    /// `SetVolumeCopyRefused` when SetVolumeCopy refused. A failure no Machine sent is
+    /// otherwise, its `details` a `SwitchError` when the fence refused. A failure no Machine sent is
     /// `unanswered`: the Machine may have taken the request. One whose entry Machine
     /// could not dial `machine` is not, since `machine` never got it.
     pub async fn volume_switch(&self, machine: &str, request: Value) -> Result<Value, CallError> {
-        let target = resolve_target(machine)?;
         let body: RpcRequestBody = serde_json::from_value(request)
             .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
         let path = volume_switch_path(&body)?;
         let request = ployz_core::RpcRequest::from(body);
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         let response = self
             .until_closed_answered(async {
                 client
@@ -1546,11 +1596,11 @@ impl Session {
             .map_err(RpcError::from)
     }
 
-    /// Give every Participating Machine of a Cluster founded before Sealing Keys the one
-    /// Sealing Key: observe each listed Machine, settle the key from its holders or ask
-    /// `request.generator` for one, then carry it, sealed to each recipient's WireGuard
-    /// key, from a holder to each Machine that needs access. Each Machine RPC is bounded
-    /// and safe to repeat; rerun the whole verb after a `waiting` or a failed Machine.
+    /// Carry the Cluster's Sealing Key to each Participating Machine that lacks it: observe
+    /// each listed Machine, settle the key from its holders, then carry it, sealed to each
+    /// recipient's WireGuard key, from a holder to each Machine that needs access. With no
+    /// holder seen it stops and makes no key. Each Machine RPC is bounded and safe to
+    /// repeat; rerun the whole verb after a failed Machine.
     /// The report carries no ciphertext.
     ///
     /// # Errors
@@ -1584,7 +1634,7 @@ impl Session {
         let mut client = self.client()?;
         let cancel = &self.inner.cancel;
         self.until_closed(async {
-            let id = visible_machine_id(&mut client, &target).await?;
+            let id = crate::cluster::exact_machine(&client, &target).await?;
             crate::cluster::wait_for_role(
                 &mut client,
                 &id,
@@ -1716,7 +1766,7 @@ impl Session {
         let mut client = self.client()?;
         let cancel = &self.inner.cancel;
         self.until_closed(async {
-            let id = visible_machine_id(&mut client, &target).await?;
+            let id = crate::cluster::exact_machine(&client, &target).await?;
             crate::global_slot::retire_once_listed_off(&mut client, &id, cancel).await
         })
         .await
@@ -1754,10 +1804,10 @@ impl Session {
         machine: &str,
         container: &str,
     ) -> Result<Value, RpcError> {
-        let target = resolve_target(machine)?;
         let container_id = ployz_core::ContainerId::parse(container)
             .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         let details = self
             .until_closed(async {
                 client
@@ -1831,7 +1881,7 @@ impl Session {
                 &self.inner.cancel,
             )
             .await
-            .map_err(|error| RpcError::new(crate::coded::Coded::code(&error), error.to_string()))
+            .map_err(RpcError::from)
         })
         .await
     }
@@ -1850,8 +1900,8 @@ impl Session {
         machine: &str,
         update: ployz_core::MachineUpdate,
     ) -> Result<ployz_core::MachineUpdated, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::UpdateMachine>(
@@ -1871,8 +1921,8 @@ impl Session {
         machine: &str,
         request: ployz_core::WrapRecoveryCopyRequest,
     ) -> Result<ployz_core::WrapRecoveryCopyResponse, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::WrapRecoveryCopy>(
@@ -1892,8 +1942,8 @@ impl Session {
         machine: &str,
         request: ployz_core::RecoverWithCopyRequest,
     ) -> Result<ployz_core::SealingKeyRecovered, RpcError> {
-        let target = resolve_target(machine)?;
         let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::RecoverWithCopy>(
@@ -1923,8 +1973,8 @@ impl Session {
         machine: &str,
         request: ployz_core::RequestMachineUpgradeRequest,
     ) -> Result<ployz_core::MachineUpgradeAttempt, RpcError> {
-        let target = resolve_target(machine)?;
         let mut client = self.client()?;
+        let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call::<op::RequestMachineUpgrade>(
@@ -2114,20 +2164,38 @@ fn closed() -> RpcError {
     RpcError::unavailable("client is closed")
 }
 
-/// The ID of the one visible Machine `target` names.
-async fn visible_machine_id(
-    client: &mut Client,
-    target: &MachineTarget,
-) -> Result<ployz_core::MachineId, RpcError> {
-    let machines = client.machines().await?;
-    Ok(crate::cluster::visible_machine(target, &machines)?
-        .machine
-        .id)
-}
-
 /// `machine` as the Machine Target it names, or the `invalid_argument` that says why not.
 fn resolve_target(machine: &str) -> Result<MachineTarget, RpcError> {
     MachineTarget::parse(machine).map_err(|error| RpcError::invalid_argument(error.to_string()))
+}
+
+/// The exact Machine `machine` names, as the target a call to it routes by: see
+/// [`crate::cluster::exact_machine`].
+async fn exact_target(client: &Client, machine: &str) -> Result<MachineTarget, RpcError> {
+    let id = crate::cluster::exact_machine(client, &resolve_target(machine)?).await?;
+    Ok(MachineTarget::from(&id))
+}
+
+/// The Server an upload of Certificate Material goes to: the entry when its row holds
+/// the ingress role, else the first listed holder that invites RPC and that `routed`
+/// reaches directly. None when no such Server exists. The Server checks its role again.
+fn certificate_holder(
+    listed: &[ployz_core::MachineObservation],
+    entry: Option<ployz_core::MachineId>,
+    routed: &std::collections::BTreeSet<ployz_core::MachineId>,
+) -> Option<ployz_core::MachineId> {
+    let holders = listed
+        .iter()
+        .filter(|observed| observed.machine.accepts_ingress);
+    if let Some(entry) = entry
+        && holders.clone().any(|observed| observed.machine.id == entry)
+    {
+        return Some(entry);
+    }
+    holders
+        .filter(|observed| observed.invites_rpc() && routed.contains(&observed.machine.id))
+        .map(|observed| observed.machine.id)
+        .next()
 }
 
 /// Capture checkouts off the async runtime.
@@ -2239,5 +2307,5 @@ mod test_support;
 mod preparation_tests;
 
 #[cfg(test)]
-#[path = "sdk/volume_switch_tests.rs"]
-mod volume_switch_tests;
+#[path = "sdk/certificate_tests.rs"]
+mod certificate_tests;

@@ -5,7 +5,7 @@ use std::time::Duration;
 use ployz::sdk;
 use ployz_core::{
     DESCRIBE_CONTRACT_CAPABILITY, DockerVolumeId, DockerVolumeName, MachineId,
-    MembershipObservation, RemoveVolumesRequest, RpcErrorCode, VOLUME_KEEP_WRITTEN_CAPABILITY,
+    MembershipObservation, RemoveVolumesRequest, RpcErrorCode, SET_VOLUME_SIZE_CAPABILITY,
     VolumeRemoval, VolumeRemovalOutcome,
 };
 use tokio::time::timeout;
@@ -169,7 +169,7 @@ async fn remove_volumes_omits_machines_that_do_not_invite_rpc() {
     let mut down = machine('c', "down");
     down.membership = MembershipObservation::Down;
     service.machines = vec![machine('a', "one"), machine('b', "two"), down];
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let _machine = session.spawn_fleet(description.machine_id, service).await;
     let client = unix_session::connect(&session.directory, description.machine_id.as_str())
         .await
         .unwrap();
@@ -210,7 +210,7 @@ async fn timed_out_removal_retains_identity_and_unknown_completion() {
     // The Client owns this deadline; other tests cover the Session adapter.
     let mut service = DiscoveryService::new(advertised_description());
     service.machines = vec![machine('a', "one"), machine('b', "two")];
-    let (mut client, server, _) = super::support::connected_client(service).await;
+    let (mut client, servers) = super::support::connected_fleet(service).await;
     let outcomes = timeout(
         Duration::from_secs(15),
         client.remove_volumes(remove([volume('a', "slow"), volume('a', "data")], false)),
@@ -234,7 +234,7 @@ async fn timed_out_removal_retains_identity_and_unknown_completion() {
             outcome: VolumeRemovalOutcome::Removed
         }
     );
-    server.abort();
+    servers.iter().for_each(tokio::task::JoinHandle::abort);
 }
 
 #[tokio::test]
@@ -253,7 +253,7 @@ async fn a_volume_switch_the_target_never_answered_may_have_reached_it() {
     let (client, _session, _machine) =
         switch_session(machine_id('b'), SwitchFailure::Unanswered).await;
     let failure = client
-        .volume_switch(machine_id('b').as_str(), set_volume_copy())
+        .volume_switch(machine_id('b').as_str(), set_volume_size())
         .await
         .unwrap_err();
     assert!(failure.unanswered, "{failure}");
@@ -261,10 +261,10 @@ async fn a_volume_switch_the_target_never_answered_may_have_reached_it() {
 
 #[tokio::test]
 async fn a_volume_switch_whose_dial_to_the_target_failed_never_reached_it() {
-    let (client, _session, _machine) =
-        switch_session(machine_id('b'), SwitchFailure::Undialed).await;
+    let (client, _session, machine) = volume_session().await;
+    machine.stop(machine_id('b'));
     let failure = client
-        .volume_switch(machine_id('b').as_str(), set_volume_copy())
+        .volume_switch(machine_id('b').as_str(), set_volume_size())
         .await
         .unwrap_err();
     assert_eq!(failure.error.code, RpcErrorCode::Unavailable);
@@ -275,7 +275,7 @@ async fn a_volume_switch_whose_dial_to_the_target_failed_never_reached_it() {
 async fn a_volume_switch_that_outlives_its_deadline_may_have_reached_it() {
     let (client, _session, _machine) = switch_session(machine_id('b'), SwitchFailure::Hangs).await;
     let failure = client
-        .volume_switch(machine_id('b').as_str(), set_volume_copy())
+        .volume_switch(machine_id('b').as_str(), set_volume_size())
         .await
         .unwrap_err();
     assert_eq!(failure.error.message, "target Machine RPC timed out");
@@ -291,7 +291,7 @@ async fn a_volume_switch_closed_after_the_target_took_it_may_have_reached_it() {
         let client = client.clone();
         async move {
             client
-                .volume_switch(machine_id('b').as_str(), set_volume_copy())
+                .volume_switch(machine_id('b').as_str(), set_volume_size())
                 .await
         }
     });
@@ -307,7 +307,7 @@ async fn a_volume_switch_on_a_closed_session_is_never_sent() {
     let (client, _session, _machine) = switch_session(machine_id('b'), SwitchFailure::Hangs).await;
     client.close().await;
     let failure = client
-        .volume_switch(machine_id('b').as_str(), set_volume_copy())
+        .volume_switch(machine_id('b').as_str(), set_volume_size())
         .await
         .unwrap_err();
     assert!(!failure.unanswered, "{failure}");
@@ -318,7 +318,7 @@ async fn a_volume_switch_the_target_refused_unavailable_is_answered() {
     let refusal = SwitchFailure::Refused(tonic::Status::unavailable("not participating"));
     let (client, _session, _machine) = switch_session(machine_id('b'), refusal).await;
     let failure = client
-        .volume_switch(machine_id('b').as_str(), set_volume_copy())
+        .volume_switch(machine_id('b').as_str(), set_volume_size())
         .await
         .unwrap_err();
     assert_eq!(failure.error.code, RpcErrorCode::Unavailable);
@@ -327,7 +327,7 @@ async fn a_volume_switch_the_target_refused_unavailable_is_answered() {
 
 #[tokio::test]
 async fn machine_supports_answers_what_the_target_describes_not_the_entry() {
-    let keeps = described_with(&[DESCRIBE_CONTRACT_CAPABILITY, VOLUME_KEEP_WRITTEN_CAPABILITY]);
+    let keeps = described_with(&[DESCRIBE_CONTRACT_CAPABILITY, SET_VOLUME_SIZE_CAPABILITY]);
     let session = UnixSession::start().await;
     let mut service = DiscoveryService::new(keeps.clone());
     service.machines = vec![machine('a', "one"), machine('b', "two")];
@@ -337,14 +337,14 @@ async fn machine_supports_answers_what_the_target_describes_not_the_entry() {
         described_with(&[DESCRIBE_CONTRACT_CAPABILITY]),
     );
     let describes = service.describe_outcomes.clone();
-    let _machine = session.spawn_machine(keeps.machine_id, service).await;
+    let _machine = session.spawn_fleet(keeps.machine_id, service).await;
     let client = unix_session::connect(&session.directory, keeps.machine_id.as_str())
         .await
         .unwrap();
 
     for (target, expected) in [('a', true), ('b', false)] {
         let supports = client
-            .machine_supports(machine_id(target).as_str(), VOLUME_KEEP_WRITTEN_CAPABILITY)
+            .machine_supports(machine_id(target).as_str(), SET_VOLUME_SIZE_CAPABILITY)
             .await
             .unwrap();
         assert_eq!(supports, expected, "Machine {target}");
@@ -357,7 +357,7 @@ async fn machine_supports_answers_what_the_target_describes_not_the_entry() {
             "target unavailable",
         )));
     let error = client
-        .machine_supports(machine_id('a').as_str(), VOLUME_KEEP_WRITTEN_CAPABILITY)
+        .machine_supports(machine_id('a').as_str(), SET_VOLUME_SIZE_CAPABILITY)
         .await
         .unwrap_err();
     assert_eq!(error.code, RpcErrorCode::Unavailable);
@@ -374,12 +374,11 @@ async fn node_smoke_covers_successful_and_partial_volume_removal() {
         machine('c', "three"),
     ];
     service
-        .set_volume_copy_failures
+        .switch_failures
         .insert(machine_id('a'), SwitchFailure::Unanswered);
-    service
-        .set_volume_copy_failures
-        .insert(machine_id('c'), SwitchFailure::Undialed);
-    let _machine = session.spawn_machine(description.machine_id, service).await;
+    let machine = session.spawn_fleet(description.machine_id, service).await;
+    // Machine c's socket refuses, so a dial to it never reaches it.
+    machine.stop(machine_id('c'));
     session
         .assert_sdk_script(
             "node_volumes.js",
@@ -398,7 +397,7 @@ async fn volume_session() -> (sdk::Session, UnixSession, super::unix_session::Fa
     let session = UnixSession::start().await;
     let mut service = DiscoveryService::new(description.clone());
     service.machines = vec![machine('a', "one"), machine('b', "two")];
-    let machine = session.spawn_machine(description.machine_id, service).await;
+    let machine = session.spawn_fleet(description.machine_id, service).await;
     let client = unix_session::connect(&session.directory, description.machine_id.as_str())
         .await
         .unwrap();
@@ -413,18 +412,18 @@ async fn switch_session(
     let session = UnixSession::start().await;
     let mut service = DiscoveryService::new(description.clone());
     service.machines = vec![machine('a', "one"), machine('b', "two")];
-    service.set_volume_copy_failures.insert(target, failure);
-    let machine = session.spawn_machine(description.machine_id, service).await;
+    service.switch_failures.insert(target, failure);
+    let machine = session.spawn_fleet(description.machine_id, service).await;
     let client = unix_session::connect(&session.directory, description.machine_id.as_str())
         .await
         .unwrap();
     (client, session, machine)
 }
 
-fn set_volume_copy() -> serde_json::Value {
+fn set_volume_size() -> serde_json::Value {
     serde_json::json!({
-        "command": "set_volume_copy",
-        "payload": { "name": "data", "expect": { "kind": "none" }, "want": { "kind": "forget" } },
+        "command": "set_volume_size",
+        "payload": { "name": "data", "maximum_bytes": 10_000_000_000_u64 },
     })
 }
 

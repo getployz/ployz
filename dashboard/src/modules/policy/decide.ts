@@ -111,7 +111,7 @@ const isDestructiveKind = (kind: string): kind is DestructiveKind => Object.hasO
 const SERVER_REMOVALS: ReadonlyArray<Action> = ["server.remove", "server.forget", "servers.forget_all", "namespace.clean"];
 
 const NEVER_CONFIRMED: ReadonlyArray<Action> = [
-  "server.drain", "server.upgrade", "volume.move", "volume.resize", "volume.mirror", "volume.sync", "volume.seed",
+  "server.drain", "server.upgrade", "volume.move", "volume.resize", "volume.mirror",
   "service.start", "service.stop", "service.restart", "service.move",
 ];
 

@@ -11,8 +11,6 @@ async fn cloud_resume_refuses_policy_mismatch_without_editing_the_machine() {
         founder.accepts_ingress = false;
         let registration = Registered {
             assigned_machine: founder.clone(),
-            visible_peers: Vec::new(),
-            target_versions: Default::default(),
             sealing_key: None,
             devices: Vec::new(),
             grants: Vec::new(),
@@ -49,7 +47,7 @@ async fn cloud_resume_refuses_policy_mismatch_without_editing_the_machine() {
                     wireguard_mtu: None,
                     pinned: Default::default(),
                 },
-                Call::keyed(),
+                Call::converging(),
             )
             .await
             .unwrap();
@@ -85,12 +83,9 @@ async fn cloud_resume_refuses_policy_mismatch_without_editing_the_machine() {
     }
 }
 
-/// A join refused before the daemon takes it leaves Cloud's listing of the Server behind,
-/// so the refusal names the command that takes it out.
 #[tokio::test]
-async fn a_join_refused_before_the_daemon_takes_it_names_how_to_forget_the_server() {
+async fn a_refused_registration_does_not_suggest_forgetting_a_server() {
     let registration = registration();
-    let id = registration.assigned_machine.id;
     assert!(registration.assigned_machine.accepts_ingress);
     let enroll = EnrollListen::start(json!({
         "kind": "join",
@@ -114,10 +109,7 @@ async fn a_join_refused_before_the_daemon_takes_it_names_how_to_forget_the_serve
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("initial policy differs"), "{stderr}");
-    assert!(
-        stderr.contains(&format!("undo: ployz server forget {}", id.as_str())),
-        "{stderr}"
-    );
+    assert!(!stderr.contains("server forget"), "{stderr}");
     assert_eq!(daemon.join_attempts(), 0);
 }
 
@@ -128,18 +120,22 @@ async fn machine_init_and_add_send_policy_in_creation_without_an_update() {
 
     for adding in [false, true] {
         let mut registration = registration();
-        if adding {
-            registration.visible_peers = vec![super::harness::founder_machine()];
-        }
+        let peers = adding
+            .then(super::harness::founder_machine)
+            .into_iter()
+            .collect::<Vec<_>>();
         registration.assigned_machine.labels =
             [("pool".parse().unwrap(), "build".parse().unwrap())].into();
         registration.assigned_machine.accepts_services = false;
         registration.assigned_machine.accepts_ingress = false;
         let events = EventLog::default();
         let entry = JoinDaemon::new(registration.clone())
+            .with_peers(peers.clone())
             .with_id(super::harness::founder_machine().id)
             .with_events(events.clone());
-        let target = JoinDaemon::new(registration).with_events(events.clone());
+        let target = JoinDaemon::new(registration)
+            .with_peers(peers)
+            .with_events(events.clone());
         let entry_address = serve_machine(entry.clone()).await;
         let target_address = serve_machine(target.clone()).await;
         let root = std::env::temp_dir().join(format!(
@@ -310,7 +306,7 @@ fn joined_server(region: Option<&str>) -> (Registered, JoinDaemon) {
     registration.assigned_machine.labels = region
         .map(|region| [("region".parse().unwrap(), region.parse().unwrap())].into())
         .unwrap_or_default();
-    registration.assigned_machine.runtime.daemon_version = env!("CARGO_PKG_VERSION").into();
+    registration.assigned_machine.runtime.daemon_version.clear();
     let daemon = JoinDaemon::new(registration.clone()).participating();
     (registration, daemon)
 }

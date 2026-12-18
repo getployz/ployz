@@ -6,7 +6,11 @@ use crate::rpc_error::RpcError;
 use crate::{DockerVolume, DockerVolumeId, DockerVolumeName, VolumeIncarnation};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ListVolumesRequest {}
+pub struct ListVolumesRequest {
+    /// Select only this complete, redacted owner scan. A miss refuses the read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed: Option<[u8; 32]>,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RemoveVolumeRequest {

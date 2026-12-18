@@ -9,12 +9,17 @@ use std::{
 };
 
 use ployz_core::{
-    ContractDescription, ListMachinesRequest, MachineId, MachineList, OpaquePayload,
-    RpcRequestBody, RpcResponse, op,
+    ContractDescription, DockerVolumeName, ListMachinesRequest, MachineId, MachineList,
+    OpaquePayload, RpcRequestBody, RpcResponse, SnapshotGuid,
+    mirror::{SnapshotAsk, SnapshotVolumeRequest, VolumeSnapshotTaken},
+    op, resend,
 };
 use tokio::time::Instant;
 
-use super::{Call, Client, Deadline, Wait, call::Pacing};
+use super::{
+    Call, Client, Deadline, Wait,
+    call::{Pacing, Replays},
+};
 use crate::transport::{ConnectError, UNARY_RETRY_DELAYS, target_read_timeout};
 
 fn machine() -> MachineId {
@@ -42,12 +47,11 @@ impl Record {
     }
 }
 
-/// A Machine whose `ListMachines` answers `answer` by how many times it has been asked, and
-/// whose identity check for a redial always succeeds.
-async fn daemon<F, Fut>(answer: F) -> (Client, Record, Server)
+async fn daemon<F, Fut, A>(answer: F) -> (Client, Record, Server)
 where
     F: Fn(usize) -> Fut + Clone + Send + Sync + 'static,
-    Fut: Future<Output = Result<MachineList, tonic::Status>> + Send + 'static,
+    Fut: Future<Output = Result<A, tonic::Status>> + Send + 'static,
+    A: Into<RpcResponse>,
 {
     let record = Record::default();
     let seen = record.clone();
@@ -74,10 +78,8 @@ where
                     sent.push(format!("{body:?}"));
                     sent.len()
                 };
-                let listed = answer(attempt).await?;
-                Ok(tonic::Response::new(
-                    RpcResponse::from(listed).encode().unwrap(),
-                ))
+                let answered: RpcResponse = answer(attempt).await?.into();
+                Ok(tonic::Response::new(answered.encode().unwrap()))
             }
         })
         .await;
@@ -104,7 +106,10 @@ async fn drops(drops: usize) -> (Client, Record, Server) {
     .await
 }
 
-async fn ask(client: &mut Client, pacing: impl Pacing) -> Result<MachineList, ConnectError> {
+async fn ask(
+    client: &mut Client,
+    pacing: impl Pacing<Replay: Replays<resend::Read>>,
+) -> Result<MachineList, ConnectError> {
     client
         .call::<op::ListMachines>(ListMachinesRequest::default(), pacing)
         .await
@@ -124,11 +129,32 @@ async fn a_read_goes_out_again_after_a_dropped_connection() {
 
 #[tokio::test(start_paused = true)]
 async fn a_keyed_mutation_is_sent_again_exactly_as_it_was() {
-    let (mut client, record, server) = drops(2).await;
+    let taken = || VolumeSnapshotTaken {
+        snapshot: "manual-r1".to_owned(),
+        guid: SnapshotGuid::new(1),
+    };
+    let (mut client, record, server) = daemon(move |attempt| async move {
+        if attempt <= 2 {
+            Err(tonic::Status::unavailable("restarting"))
+        } else {
+            Ok(taken())
+        }
+    })
+    .await;
 
-    let answer = ask(&mut client, Call::keyed()).await;
+    let answer = client
+        .call::<op::SnapshotVolume>(
+            SnapshotVolumeRequest {
+                name: DockerVolumeName::parse("app_data").unwrap(),
+                ask: SnapshotAsk::Manual {
+                    request: "r1".to_owned(),
+                },
+            },
+            Call::keyed(),
+        )
+        .await;
 
-    assert_eq!(answer.unwrap(), listed());
+    assert_eq!(answer.unwrap(), taken());
     let sent = record.sent();
     assert_eq!(sent.len(), 3);
     assert!(
@@ -182,7 +208,8 @@ async fn a_read_sends_again_only_as_often_as_the_retry_delays_allow() {
 #[tokio::test(start_paused = true)]
 async fn an_answer_that_is_not_a_dropped_connection_is_not_sent_again() {
     let (mut client, record, server) =
-        daemon(|_| async { Err(tonic::Status::permission_denied("not yours")) }).await;
+        daemon(|_| async { Err::<MachineList, _>(tonic::Status::permission_denied("not yours")) })
+            .await;
 
     let answer = ask(&mut client, Call::read()).await;
 
@@ -219,7 +246,7 @@ async fn a_budget_that_runs_out_after_an_earlier_reply_still_says_it_timed_out()
     })
     .await;
 
-    let answer = ask(&mut client, Call::keyed().budget(Duration::from_secs(3))).await;
+    let answer = ask(&mut client, Call::read().budget(Duration::from_secs(3))).await;
 
     let error = answer.unwrap_err();
     assert!(error.timed_out(), "{error:?}");

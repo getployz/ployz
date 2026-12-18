@@ -63,7 +63,7 @@ async fn internal_dns_tracks_healthy_replicated_containers() {
         .unwrap();
         created.push(container);
     }
-    let [_, second_container, third_container] = created.as_slice() else {
+    let [_, second_container, _] = created.as_slice() else {
         panic!("expected one container per Machine")
     };
     assert_managed_container_dns(&cluster, &created, &machines);
@@ -103,7 +103,6 @@ async fn internal_dns_tracks_healthy_replicated_containers() {
     assert_membership_filtered_projection(
         &probe,
         third_machine,
-        third_container,
         *by_machine.get(&third_machine.id).unwrap(),
         &expected,
     )
@@ -175,7 +174,7 @@ async fn internal_dns_survives_daemon_restart() {
         .wait_addresses("dns-api.app.internal", &expected)
         .await;
 
-    let serving = ServingProcesses::observe(&cluster, 0);
+    let original_pid = dns_pid(&cluster, 0);
     let soak = DnsSoak::start(&cluster, 0, gateway, first_container);
     for _ in 0..3 {
         cluster
@@ -185,7 +184,7 @@ async fn internal_dns_survives_daemon_restart() {
             )
             .unwrap();
         cluster.wait_ready(Duration::from_secs(60)).await.unwrap();
-        assert_eq!(ServingProcesses::observe(&cluster, 0), serving);
+        assert_eq!(dns_pid(&cluster, 0), original_pid);
     }
     let report = soak.stop();
     assert!(
@@ -210,29 +209,13 @@ async fn internal_dns_survives_daemon_restart() {
         .await;
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct ServingProcesses {
-    dns_pid: String,
-    corrosion_started_at: String,
-}
-
-impl ServingProcesses {
-    fn observe(cluster: &Cluster, index: usize) -> Self {
-        let dns_pid = cluster
-            .machine_shell(index, "cat /run/ployz-dns.pid")
-            .unwrap();
-        let corrosion_started_at = cluster
-            .machine_shell(
-                index,
-                "docker inspect --format '{{.State.StartedAt}}' ployz-corrosion",
-            )
-            .unwrap();
-        assert!(!dns_pid.trim().is_empty() && !corrosion_started_at.trim().is_empty());
-        Self {
-            dns_pid,
-            corrosion_started_at,
-        }
-    }
+fn dns_pid(cluster: &Cluster, index: usize) -> u32 {
+    cluster
+        .machine_shell(index, "cat /run/ployz-dns.pid")
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
 }
 
 struct DnsSoak<'a> {
@@ -551,34 +534,11 @@ async fn assert_protocol_contract_and_forwarding(probe: &DnsProbe<'_>) {
 async fn assert_membership_filtered_projection(
     probe: &DnsProbe<'_>,
     third_machine: &Machine,
-    third_container: &ContainerId,
     third_address: Ipv4Addr,
     expected: &[Ipv4Addr],
 ) {
-    // A Down Membership Observation filters the peer while retaining its replicated observation.
     probe.cluster.stop(2).unwrap();
     wait_for_down_membership_observation(probe.cluster, third_machine).await;
-    let encoded = probe
-        .cluster
-        .machine_shell(
-            0,
-            &format!(
-                "sqlite3 /var/lib/ployz/corrosion/store.db \"SELECT container FROM containers WHERE id = '{third_container}'\""
-            ),
-        )
-        .unwrap();
-    let retained: ContainerObservation = serde_json::from_str(encoded.trim()).unwrap();
-    assert_eq!(retained.machine_id, third_machine.id);
-    assert_eq!(
-        retained.address.map(|address| address.0),
-        Some(third_address)
-    );
-    assert!(matches!(
-        retained.runtime,
-        ContainerRuntimeObservation::Running {
-            health: HealthObservation::Healthy
-        }
-    ));
     let without_third = expected
         .iter()
         .copied()

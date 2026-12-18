@@ -9,7 +9,7 @@ use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    calls::{cli_answer, follow_run, refusable_operation, start_run},
+    calls::{cli_answer, follow_run, keyed_answer, refusable_operation, start_run},
     credential::Credential,
     reply::{StoreCallError, answer, refusal},
 };
@@ -206,15 +206,22 @@ pub struct Rollout {
     pub servers: Vec<BehindServer>,
 }
 
+/// Have Cloud upgrade every Server behind along `channel`, under `key`: every send
+/// of one command starts at most one Rollout.
 pub async fn upgrade_behind(
     credential: &Credential,
     channel: Option<&str>,
+    key: &str,
 ) -> Result<Rollout, StoreCallError> {
     let body = match channel {
         Some(channel) => serde_json::json!({ "channel": channel }),
         None => serde_json::json!({}),
     };
-    cli_answer(credential, Method::POST, "upgrade-servers", &body, None).await
+    let carried = Carried {
+        key: Some(key),
+        approval: None,
+    };
+    keyed_answer(credential, Method::POST, "upgrade-servers", &body, carried).await
 }
 
 #[derive(Deserialize)]
@@ -270,9 +277,9 @@ enum RemovalRun {
 /// doesn't answer before it goes ahead.
 const REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
-/// How long they wait when nobody is there to watch (a coding agent): long
+/// How long they wait when nobody is there to watch: long
 /// enough for a Server that answers, then the removal goes on in Cloud without them.
-const UNATTENDED_REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+const UNASKED_REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 pub type DeviceApproval = ployz_core::authority::Signed<ployz_core::authority::RemovalApproval>;
 
@@ -333,7 +340,7 @@ pub async fn start_forget(
 /// # Errors
 ///
 /// Returns Cloud's refusal (`unavailable` when the removal failed), `unavailable` when it
-/// hasn't settled within [`REMOVAL_WAIT`] ([`UNATTENDED_REMOVAL_WAIT`] with nobody
+/// hasn't settled within [`REMOVAL_WAIT`] ([`UNASKED_REMOVAL_WAIT`] with nobody
 /// watching), or a Cloud failure.
 pub async fn follow_removal(
     credential: &Credential,
@@ -341,8 +348,8 @@ pub async fn follow_removal(
     verb: &str,
     id: &str,
 ) -> Result<CloudRemoval, StoreCallError> {
-    let wait = if crate::ui::unattended() {
-        UNATTENDED_REMOVAL_WAIT
+    let wait = if crate::ui::unasked().is_some() {
+        UNASKED_REMOVAL_WAIT
     } else {
         REMOVAL_WAIT
     };

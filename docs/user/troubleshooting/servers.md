@@ -497,8 +497,8 @@ gone.
 2. Run the line on the server and paste the token when it asks. See
    [Add a server](../servers/add-a-server.md).
 
-To take Ployz off the server instead, run `sudo ployz-uninstall`. It removes what's left of the
-Fleet Token install too.
+To take Ployz off the server instead, run the 0.4 installation's `sudo ployz-uninstall`.
+The private 0.5 preview doesn't support Fleet Token installs or clean up their files.
 
 ## Another program holds UDP port 51820
 
@@ -600,6 +600,22 @@ No other server can join until the first one finishes.
 If your first server did finish joining, there's no founding to reset, and the CLI says so. To
 start over, stop or erase your servers, then forget them as in step 2.
 
+## Two servers show `conflict`
+
+In the 0.5 preview, two servers can approve the same subnet while they can't reach each other.
+Once they compare approvals, `ployz server ls` on either approving server shows both newcomers
+as `conflict`. Neither can take a new placement. A newcomer may still say it's joining, or
+it may have joined and then lost its private routes.
+
+Check the IDs with `ployz --json server ls` on an unaffected server. Check both newcomers for
+running services and volume data before choosing which one to keep. Losing a route doesn't
+stop a database. If you can't account for both copies, leave the conflict in place.
+
+Once you've secured the data and stopped the server you're retiring,
+[forget it by ID](../servers/manage-servers.md#forget-a-server-that-is-gone).
+The other server can recover through a trusted contact that has learned the removal.
+Keep that contact reachable. Check the server list again before deploying.
+
 ## Can't reach your servers right now
 
 The **Servers** page shows **Can't reach your servers right now**, with what your servers last
@@ -662,11 +678,6 @@ A server that answers but refuses says so instead, with its own reason:
 `Server web-1 couldn't give this command access: Cluster store is not available`. It is running, so
 don't forget it. Read why in its logs with `sudo journalctl -u ployz -n 200`.
 
-`error: Corrosion HTTP request failed`, with the cause `Connection refused`, means the server
-answered but its cluster store wasn't running. If it was stopped, as by
-`docker stop ployz-corrosion`, Ployz starts it again within a few seconds, including while the
-daemon is still starting; try again then.
-
 ## The CLI says a server needs an upgrade
 
 ```text
@@ -696,26 +707,6 @@ The server can't finish deploys or service and volume changes from your CLI, so 
 Reads and `ployz server upgrade` still work, so this usually shows up right after an upgrade.
 Upgrade the CLI, then run the command again.
 
-## A server's cluster store was lost
-
-```text
-error: this Server's Cluster store holds no other Server: it was recreated and can't reach them yet
-```
-
-A server keeps the cluster's shared state in `/var/lib/ployz/corrosion/store.db`. If that file is
-lost, for example after a power loss or a manual wipe, Ployz starts an empty one. The server keeps
-its tunnels to the other servers, and the empty store refills from them, usually within a minute.
-Until then, commands through that server fail with this error. Commands through another server
-still work.
-
-1. Wait a minute and try again.
-2. If it persists, run `ployz server ls` through another server. If this one shows `down` there,
-   make sure UDP 51820 is open between your servers, then restart Ployz on it with
-   `sudo systemctl restart ployz`.
-
-If you still have the old `store.db`, you don't need it back: the refilled store holds the same
-state.
-
 ## A server shows Offline
 
 The server's page says **Can't reach web-2**. Services that run only there are down.
@@ -734,7 +725,7 @@ server: it keeps its place among your servers until it reboots or you remove it.
 
    See [When a server goes down](../services/scaling.md#when-a-server-goes-down) for which
    services come back, and [When its server goes down](../services/volumes.md#when-its-server-goes-down)
-   to bring a volume back from its mirror with `ployz volume failover` before you deploy.
+   for volume recovery. Only 0.4 supports `ployz volume failover` while the writer is offline.
 
 ## A server shows Degraded
 
@@ -752,7 +743,9 @@ Upgrades and installs still run while storage is degraded.
 
 ## A command says a server is down
 
-`ployz ps`, `ployz server ls`, `ployz metrics` and `ployz logs` print
+`ployz server ls` lists a down server and exits 0 if the list is complete.
+
+`ployz ps`, `ployz metrics` and `ployz logs` print
 `! web-2 is down. If it's gone: ployz server forget web-2` for a server the
 others have stopped hearing from, and exit 3 because the answer is incomplete. With `--json`,
 the server is listed under `omitted` with `"reason": "down"`. A server that is up but didn't
@@ -833,26 +826,15 @@ Run it from your computer with Ployz Cloud, or on one of the other servers itsel
 
 You'll see `! Large packets to web-2 are dropped on its mesh path from the Server that answered, so
 calls with large replies to web-2 fail.` in `ployz server ls`. Small requests still reach `web-2`, so
-it answers pings, but its rows may read `Volume support unknown` or `did not answer`. A deploy says
-`! Server web-2: deployment observations are incomplete (containers: target Machine RPC timed out;
-large packets to web-2 are dropped on its mesh path from the Server this command entered by)` and
-leaves `web-2` as it is. From 0.3.8 it deploys on the other servers and exits 3, as when a server
-is down; the replicas on `web-2` keep running until a deploy after the path heals replaces them.
-Before 0.3.8, every deploy that started a replica failed on every server, with
-`list Containers failed`, `Machine web-2 did not answer`.
+it answers pings, but its rows may read `Volume support unknown` or `did not answer`.
 
-While the path stays broken, the confirmations from `web-2`'s proxy that a deploy waits for may stop
-arriving. A server that reads `down` no longer counts toward that wait. Otherwise, after 5 minutes,
-the deploy fails with `proxy on web-2 did not confirm; large packets to web-2 are dropped on its mesh
-path from the Server this command entered by`.
+The CLI reads `ployz server show web-2` over its own connection to `web-2`. Sign in to Ployz Cloud,
+select a context that includes `web-2`, or use `--connect` with that server. A successful read
+tells you the CLI can reach it. The private path between the servers can still be broken.
 
-`ployz server show web-2` still shows it. When `web-2` doesn't answer through the server the command
-entered by within 3 seconds, the CLI reads it over its own connection and prints `! web-2 did not
-answer through the Server this command entered by, so it was read over its own connection.` This
-works signed in to Ployz Cloud, or with a context that lists `web-2`. Without a connection of its
-own, the command fails with `large packets to web-2 are dropped on the mesh path from the Server
-that routed this call`, or `target Machine RPC timed out` if it gives up first; the warning above
-still names the cause.
+If a proxy can't confirm a replacement over that path, the deploy keeps the old copy and
+names the missing confirmation. Seeing a server as down doesn't remove that requirement.
+After the path recovers, run the deploy again.
 
 Something between your servers, often a provider's network or a VPN with a smaller packet size,
 drops packets above a size. From 0.3.7, each server checks every 5 minutes, and at once for a
@@ -1032,8 +1014,8 @@ only CPU or memory limits, keeps it.
 A service on the server gets `NXDOMAIN` or a timeout for a name like `postgres.app.internal`,
 while `ployz service ls` shows the target running.
 
-1. Run `sudo systemctl status ployz-dns`. Its Status line says `serving`, `loading`, or
-   `waiting for the Corrosion token` while it works. `idle` means it has no names to answer.
+1. Run `sudo systemctl status ployz-dns`. Its Status line says `serving` or `loading` while it
+   works. `idle` means it has no names to answer.
    Either the server isn't in an organization yet, or it couldn't read its list of names. In
    the second case its logs say why, and it starts answering once the list is readable.
 2. If the Status line says `waiting for port 53 on 10.210.0.1` (your server's private address),
@@ -1106,6 +1088,35 @@ You'll see `Not enough disk space: about ... more free space is needed`.
 A managed volume needs its whole storage limit free on the server, on top of the tenth of the
 disk, between 1 GiB and 20 GiB, that Ployz keeps for the system. Free disk space, give the server a bigger disk, or lower the
 volume's storage limit before you deploy it. See [Volumes](../services/volumes.md).
+
+## A server's storage pool is full
+
+```
+Server web-1: The storage pool has room for 34.5 GB more of volume size limits, and this asks for 62 GB. Of its 429 GB, other volumes' limits take 272 GB and snapshots and other data take 91.8 GB.
+```
+
+The server keeps managed volumes in a storage pool on a disk of its own, added with
+`--storage zfs:/dev/…`, and Ployz never grows that pool itself. Every volume counts at its full
+size limit, however little it holds, so a pool `ployz server show` reports as mostly free can
+still be full. Snapshots count at what they hold, and Ployz keeps a tenth of the limits spare.
+
+Make room in either of two ways:
+
+- **Lower size limits**, of the new volumes or of volumes already on the server that hold far
+  less than their limit. `ployz volume ls` shows each volume's limit and use:
+
+  ```sh
+  ployz volume set data --size 50
+  ```
+
+- **Grow the pool.** Make its disk bigger at your provider, then on the server run
+  `sudo zpool online -e ployz-device /dev/disk/by-id/…` with the disk the pool uses
+  (`sudo zpool status ployz-device` names it). Or add a second disk with
+  `sudo zpool add ployz-device /dev/disk/by-id/…`. Ployz reads the new size on the next deploy.
+
+A server without a disk of its own keeps its pool in a file on the main disk, and Ployz grows
+that one by itself. When the message says space is in the server's Trash, empty it with
+`sudo ployz volume trash empty` on that server.
 
 ## Related
 

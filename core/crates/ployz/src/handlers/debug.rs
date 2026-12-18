@@ -163,6 +163,12 @@ fn send(
     let request = RpcRequest::from(body);
     with_client(root, |client| {
         Box::pin(async move {
+            let target = match target {
+                Some(target) => Some(MachineTarget::from(
+                    &crate::cluster::exact_machine(client, &target).await?,
+                )),
+                None => None,
+            };
             let response = client
                 .call_raw(
                     &request,

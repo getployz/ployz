@@ -287,16 +287,6 @@ class RuntimeRows {
 
 forward(RuntimeRows, native.RuntimeRows, []);
 
-function setVolumeCopyRefusal(error) {
-  const details = error?.details;
-  if (details == null) return null;
-  try {
-    return native.setVolumeCopyRefusal(details);
-  } catch {
-    return null;
-  }
-}
-
 // Shorthand entries only: Node's CommonJS export lexer stops at the first non-identifier value, and every name it
 // misses is unavailable to `import { name } from "@ployz/sdk"`.
 module.exports = {
@@ -307,7 +297,6 @@ module.exports = {
   observePreviewHomes,
   observeSigners,
   allocateEnrollment,
-  setVolumeCopyRefusal,
   machineUpgradeAttemptId,
   ployzVersion,
   pinImages,

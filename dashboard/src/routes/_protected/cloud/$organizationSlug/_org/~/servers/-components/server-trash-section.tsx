@@ -11,7 +11,7 @@ import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Skeleton } from "#/components/ui/skeleton";
 import { OPERATE_REFUSED } from "#/modules/machines/server-policy.hooks";
-import { bytesText } from "#/modules/metrics/metric-chart-data";
+import { bytesText } from "#/lib/size";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { serverDistrust } from "#/modules/passkeys/kept-answer";
 import { passkeyFailure } from "#/modules/passkeys/passkey-problem";

@@ -1,7 +1,7 @@
 //! The hidden slot layout: Docker never sees a slot, the Pool still pays for it.
 
 use super::super::storage::committed_bytes;
-use super::inspect_tests::start;
+use super::harness::start;
 use super::*;
 use crate::dataset_layout::DatasetLayout;
 
@@ -53,7 +53,7 @@ async fn mirror_admission_uses_ensure_capacity() {
         let response = post(&socket, route, request).await;
         match route {
             "/VolumeDriver.Create" => assert!(
-                error(&response).contains("cannot grow automatically"),
+                error(&response).contains("The storage pool has room for"),
                 "{response}"
             ),
             _ => assert_eq!(

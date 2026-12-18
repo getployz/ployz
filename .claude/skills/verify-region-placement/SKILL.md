@@ -1,6 +1,21 @@
 ---
 name: verify-region-placement
 description: Model-check what a runner's Deploy does to a Service's replicas as Servers change region, join, leave and stop taking new starts, and as the Environment's region, a Service's counts and its version change, with the Stateright model in core/crates/ployz-verify/src/region_placement.rs, which calls the real planner. Use when changing region placement in the Deploy planner (`plan_one_service`, `spread_machines`, `eligible_machines`, or `placement_error` in core/crates/ployz-client/src/deploy/planning.rs; `Spread`, `Quota`, `select_replicated`, `plan_replicated` or `withdraw` in planning/placement.rs; `refuse_volume_conflicts`, `reserve_shared`, `place`, `constrain_candidates` or Volume-outside-region checks in planning/volumes.rs; `PlanError::blocked_kind` in deploy.rs), the lowering of `replicas` and the Environment's region (ployz-core config/lowering.rs), or the Store's record of a Deploy that waits (`node_outcomes` in ployz-store deployment/outcomes.rs, `all_waiting` in deployment/mod.rs, `record` in deployment/record.rs, `live` in deployment/history.rs, `Problem::Regions` in rules.rs `problems`).
+covers:
+  - core/crates/ployz-client/src/deploy.rs
+  - core/crates/ployz-client/src/deploy/planning.rs
+  - core/crates/ployz-client/src/deploy/planning/placement.rs
+  - core/crates/ployz-client/src/deploy/planning/volumes.rs
+  - core/crates/ployz-core/src/service/eligibility.rs
+  - core/crates/ployz-model/src/config/lowering.rs
+  - core/crates/ployz-model/src/domain/deploy.rs
+  - core/crates/ployz-model/src/domain/placement.rs
+  - core/crates/ployz-store/src/deployment/history.rs
+  - core/crates/ployz-store/src/deployment/mod.rs
+  - core/crates/ployz-store/src/deployment/outcomes.rs
+  - core/crates/ployz-store/src/deployment/record.rs
+  - core/crates/ployz-store/src/rules.rs
+sync: 48582970f957293b4e37d63c7620a5d620b4a24b
 ---
 
 # Verify region placement
@@ -155,7 +170,7 @@ When a change alters region placement on purpose:
 2. If the change alters lowering or the Store's record of a Deploy, change the copy in the same PR, citing the function.
 3. If it fixes a finding, update the `holds` test and the finding's schedule test as above, and say so in the PR body.
 4. Narrow a property only when the code is right and the property was wrong about the documented design. Cite the doc or ruling in the property's comment.
-5. Move the sync commit below forward only after you confirmed each covered function still reads as the model says.
+5. Move the header's `sync:` forward only after you confirmed each covered function still reads as the model says.
 
 ## Bounds and blind spots
 
@@ -181,4 +196,4 @@ These the model copies, and they drift unless you keep them in step:
 - `core/crates/ployz-store/src/rules.rs`: `Problem::Regions` in `problems` (`counts_menu`).
 - `core/crates/ployz-store/src/deployment/outcomes.rs` `node_outcomes`, `deployment/record.rs` `record` (a Refusal ends the Deployment Failed), `deployment/mod.rs` `all_waiting` and `NodeStatus::advances`, `deployment/history.rs` `live` (`Verdict::advanced`, `applied`, `all_waiting`, `live`).
 
-Sync commit: `48582970f957293b4e37d63c7620a5d620b4a24b`, the `main` this model was last checked against, with R4 (#4360), R5 (#4334) and R6 (#4374) in it. R6 changed only the wording and details of shared-Volume Refusals (`VolumeInOtherRegion` folded into `VolumeSharedAcrossRegions` with a `SharedHome`), which the model reads by `BlockedKind` alone. Code in the lists above that changed after it has not been rechecked.
+The header's `sync:` commit is the `main` this model was last checked against, with R4 (#4360), R5 (#4334) and R6 (#4374) in it. R6 changed only the wording and details of shared-Volume Refusals (`VolumeInOtherRegion` folded into `VolumeSharedAcrossRegions` with a `SharedHome`), which the model reads by `BlockedKind` alone. Code in the lists above that changed after it has not been rechecked.

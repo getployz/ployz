@@ -89,6 +89,8 @@ impl VolumeStorage {
             ployz_core::StorageCapacityError::PoolCannotGrow {
                 required_bytes: required,
                 capacity_bytes: size,
+                committed_bytes: commitment.bytes,
+                requested_bytes: commitment.requested,
             }
             .into()
         };
@@ -466,6 +468,9 @@ impl PoolStorage {
                 return Err("ambiguous device Machine Pool labels; refusing to choose one".into());
             }
             if devices == 1 {
+                if !machine_pool::scanned_on_this_line(&output, device_pool) {
+                    return Err(earlier_line(device_pool));
+                }
                 checked_command(&self.zpool, &["import", "-N", device_pool]).await?;
                 return match self.one_usable().await? {
                     Some(pool) if pool.name() == device_pool => Ok(Some(pool)),
@@ -514,6 +519,9 @@ impl PoolStorage {
                 pools.join(", ")
             )
             .into());
+        }
+        if !machine_pool::scanned_on_this_line(&output, POOL_NAME) {
+            return Err(earlier_line(POOL_NAME));
         }
         checked_command(
             &self.zpool,
@@ -605,6 +613,8 @@ impl PoolStorage {
                 &ashift,
                 "-o",
                 "autotrim=off",
+                "-o",
+                machine_pool::LINE_COMMENT_OPTION,
                 "-O",
                 "canmount=off",
                 "-O",
@@ -717,6 +727,8 @@ impl PoolStorage {
             return Err(ployz_core::StorageCapacityError::PoolCannotGrow {
                 required_bytes: minimum,
                 capacity_bytes: pool.size_bytes().get(),
+                committed_bytes: commitment,
+                requested_bytes: 0,
             }
             .into());
         }
@@ -764,8 +776,10 @@ impl PoolStorage {
             }
             if expanded_size < observed || (expanded_size == observed && newly_allocated) {
                 return Err(format!(
-                    "Machine Pool {} made no usable-capacity progress after growth; ZFS still reports {expanded_size} bytes, below the required {minimum} bytes including headroom",
-                    pool.name()
+                    "Machine Pool {} made no usable-capacity progress after growth; ZFS still reports {}, below the required {} including headroom",
+                    pool.name(),
+                    ployz_core::Bytes(expanded_size),
+                    ployz_core::Bytes(minimum)
                 )
                 .into());
             }
@@ -971,13 +985,17 @@ impl PoolStorage {
         let (length, allocated) = self.backing_allocation(backing).await?;
         if length < expected {
             return Err(format!(
-                "Machine Pool backing file {backing} is only {length} of {expected} bytes long"
+                "Machine Pool backing file {backing} is only {} of {} long",
+                ployz_core::Bytes(length),
+                ployz_core::Bytes(expected)
             )
             .into());
         }
         if allocated < expected {
             return Err(format!(
-                "Machine Pool backing file {backing} is sparse: {allocated} of {expected} bytes are allocated"
+                "Machine Pool backing file {backing} is sparse: {} of {} are allocated",
+                ployz_core::Bytes(allocated),
+                ployz_core::Bytes(expected)
             )
             .into());
         }
@@ -1002,6 +1020,14 @@ impl PoolStorage {
             result => result,
         }
     }
+}
+
+/// Why recovery leaves `pool` where it is: its label lacks this line's comment.
+fn earlier_line(pool: &str) -> PluginError {
+    format!(
+        "Machine Pool {pool} wasn't created by Ployz 0.5 and may hold an earlier Ployz's data; this Server won't import it"
+    )
+    .into()
 }
 
 fn parse_host_root_space(output: &str) -> Result<(u64, u64)> {
@@ -1107,8 +1133,8 @@ set -eu
 case "$*" in
   import) {scan} ;;
   'import -N ployz-device') {import} ;;
-  'list -Hp -o name,guid,size,allocated,free,health,readonly')
-    [ ! -e '{0}/imported' ] || printf 'ployz-device\t7\t8589934592\t0\t8589934592\tONLINE\toff\n' ;;
+  'list -Hp -o name,guid,size,allocated,free,health,readonly,comment')
+    [ ! -e '{0}/imported' ] || printf 'ployz-device\t7\t8589934592\t0\t8589934592\tONLINE\toff\tployz-v1\n' ;;
   'list -v -H -P -o name ployz-device') printf 'ployz-device\n\t/dev/sdb\t-\n' ;;
   *) echo unexpected command >&2; exit 2 ;;
 esac
@@ -1165,7 +1191,7 @@ esac
         let root = tempfile::tempdir().unwrap();
         let storage = device_recovery_storage(
             root.path(),
-            "printf 'pool: ployz-device\\n'",
+            "printf 'pool: ployz-device\\ncomment: ployz-v1\\n'",
             &format!("touch '{}/imported'", root.path().display()),
         );
         let marker = storage.files.marker();
@@ -1212,8 +1238,8 @@ esac
 set -eu
 case "$*" in
  import|'import -d {root}/machine-pool') echo 'no pools available to import' >&2 ;;
- 'list -Hp -o name,guid,size,allocated,free,health,readonly')
-   printf 'ployz\t7\t8589934592\t0\t8589934592\tONLINE\ton\ntank\t7\t8589934592\t0\t8589934592\tONLINE\toff\n' ;;
+ 'list -Hp -o name,guid,size,allocated,free,health,readonly,comment')
+   printf 'ployz\t7\t8589934592\t0\t8589934592\tONLINE\ton\tployz-v1\ntank\t7\t8589934592\t0\t8589934592\tONLINE\toff\tployz-v1\n' ;;
  'list -v -H -P -o name ployz') printf 'ployz\n\t%s\t-\n' '{root}/machine-pool' ;;
  'list -v -H -P -o name tank') printf 'tank\n\t/dev/sdb\t-\n' ;;
  *) exit 97 ;;
@@ -1241,15 +1267,15 @@ esac
         use std::os::unix::fs::PermissionsExt;
         for (later, changed) in [
             (
-                "ployz-device\t11\t8589934592\t0\t8589934592\tONLINE\toff\nbackup\t12\t8589934592\t0\t8589934592\tONLINE\ton",
+                "ployz-device\t11\t8589934592\t0\t8589934592\tONLINE\toff\tployz-v1\nbackup\t12\t8589934592\t0\t8589934592\tONLINE\ton\tployz-v1",
                 "from ployz-device (11, ONLINE) to backup (12, ONLINE, read-only), ployz-device (11, ONLINE)",
             ),
             (
-                "ployz-device\t13\t8589934592\t0\t8589934592\tONLINE\toff",
+                "ployz-device\t13\t8589934592\t0\t8589934592\tONLINE\toff\tployz-v1",
                 "from ployz-device (11, ONLINE) to ployz-device (13, ONLINE)",
             ),
             (
-                "ployz-device\t11\t8589934592\t0\t8589934592\tDEGRADED\toff",
+                "ployz-device\t11\t8589934592\t0\t8589934592\tDEGRADED\toff\tployz-v1",
                 "from ployz-device (11, ONLINE) to ployz-device (11, DEGRADED)",
             ),
         ] {
@@ -1263,9 +1289,9 @@ esac
 set -eu
 case "$*" in
  import) echo 'no pools available to import' >&2 ;;
- 'list -Hp -o name,guid,size,allocated,free,health,readonly')
+ 'list -Hp -o name,guid,size,allocated,free,health,readonly,comment')
    if [ -e '{root}/listed' ]; then cat '{root}/later'
-   else printf 'ployz-device\t11\t8589934592\t0\t8589934592\tONLINE\toff\n'; touch '{root}/listed'; fi ;;
+   else printf 'ployz-device\t11\t8589934592\t0\t8589934592\tONLINE\toff\tployz-v1\n'; touch '{root}/listed'; fi ;;
  *) exit 97 ;;
 esac
 "#,
@@ -1299,8 +1325,8 @@ esac
                 r#"#!/bin/sh
 set -eu
 case "$*" in
- 'list -Hp -o name,guid,size,allocated,free,health,readonly')
-   printf 'ployz\t7\t8589934592\t0\t8589934592\tONLINE\ton\nployz-new\t7\t8589934592\t0\t8589934592\tONLINE\toff\n' ;;
+ 'list -Hp -o name,guid,size,allocated,free,health,readonly,comment')
+   printf 'ployz\t7\t8589934592\t0\t8589934592\tONLINE\ton\tployz-v1\nployz-new\t7\t8589934592\t0\t8589934592\tONLINE\toff\tployz-v1\n' ;;
  'list -v -H -P -o name ployz') printf 'ployz\n\t%s\t-\n' '{root}/machine-pool' ;;
  'list -v -H -P -o name ployz-new') printf 'ployz-new\n\t%s\t-\n' '{root}/machine-pool' ;;
  *) exit 97 ;;
@@ -1333,7 +1359,7 @@ esac
         let program = root.path().join("zpool");
         fs::write(
             &program,
-            "#!/bin/sh\ncase \"$*\" in\n import) echo 'no pools available to import' >&2 ;;\n 'list -Hp -o name,guid,size,allocated,free,health,readonly')\n   printf 'tank\\t7\\t8589934592\\t0\\t8589934592\\tONLINE\\toff\\n'\n   echo \"cannot open 'other': I/O error\" >&2 ;;\n *) exit 97 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$*\" in\n import) echo 'no pools available to import' >&2 ;;\n 'list -Hp -o name,guid,size,allocated,free,health,readonly,comment')\n   printf 'tank\\t7\\t8589934592\\t0\\t8589934592\\tONLINE\\toff\\tployz-v1\\n'\n   echo \"cannot open 'other': I/O error\" >&2 ;;\n *) exit 97 ;;\nesac\n",
         )
         .unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
@@ -1372,7 +1398,7 @@ esac
         let root = tempfile::tempdir().unwrap();
         let storage = device_recovery_storage(
             root.path(),
-            "printf '   pool: ployz-device\\n'",
+            "printf '   pool: ployz-device\\ncomment: ployz-v1\\n'",
             &format!("touch '{}/imported'", root.path().display()),
         );
         let pool = storage
@@ -1398,11 +1424,11 @@ set -eu
 printf '%s\n' "$*" >> '{root}/commands'
 case "$*" in
  import) printf 'pool: ployz-device\n' ;;
- 'import -d {root}/machine-pool') printf 'pool: ployz\n' ;;
+ 'import -d {root}/machine-pool') printf 'pool: ployz\ncomment: ployz-v1\n' ;;
  'import -d {root}/machine-pool -f -N ployz') echo ployz > '{root}/selected' ;;
  'import -N ployz-device') echo ployz-device > '{root}/selected' ;;
- 'list -Hp -o name,guid,size,allocated,free,health,readonly')
-   printf '%s\t7\t8589934592\t0\t8589934592\tONLINE\toff\n' "$(cat '{root}/selected')" ;;
+ 'list -Hp -o name,guid,size,allocated,free,health,readonly,comment')
+   printf '%s\t7\t8589934592\t0\t8589934592\tONLINE\toff\tployz-v1\n' "$(cat '{root}/selected')" ;;
  'list -v -H -P -o name ployz') printf 'ployz\n\t%s\t-\n' '{root}/machine-pool' ;;
  *) exit 97 ;;
 esac
@@ -1458,7 +1484,7 @@ esac
         let root = tempfile::tempdir().unwrap();
         let storage = device_recovery_storage(
             root.path(),
-            "printf '   pool: ployz-device\\n'",
+            "printf '   pool: ployz-device\\ncomment: ployz-v1\\n'",
             "echo device-unavailable >&2; exit 1",
         );
         let failure = storage.recover(UnlabeledBacking::Remove).await.unwrap_err();
@@ -1468,6 +1494,31 @@ esac
         );
         assert!(!storage.has_device_pool().unwrap());
         assert!(!storage.backing().exists());
+    }
+
+    /// A disk holding a device Pool Ployz 0.4 or earlier made, attached again or left after its
+    /// uninstall, is never imported: recovery refuses, and creates no Pool beside it.
+    #[tokio::test]
+    async fn recovery_never_imports_a_device_pool_an_earlier_ployz_made() {
+        let root = tempfile::tempdir().unwrap();
+        let storage =
+            device_recovery_storage(root.path(), "printf '   pool: ployz-device\\n'", "exit 97");
+        for marked in [false, true] {
+            if marked {
+                fs::write(
+                    storage.files.marker(),
+                    machine_pool::CONFIRMED_DEVICE_POOL_MARKER,
+                )
+                .unwrap();
+            }
+            let failure = storage.recover(UnlabeledBacking::Remove).await.unwrap_err();
+            assert!(
+                failure.to_string().contains("wasn't created by Ployz 0.5"),
+                "{failure}"
+            );
+            assert_eq!(storage.has_device_pool().unwrap(), marked);
+            assert!(!storage.backing().exists());
+        }
     }
 
     #[tokio::test]

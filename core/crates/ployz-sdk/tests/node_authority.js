@@ -84,20 +84,31 @@ test("a restore's bundle lists the step the Server is handed, so the Server take
   const { copyStep } = await authority;
   const { createHash } = require("node:crypto");
   const namespace = "app";
+  const machine = "a".repeat(32);
   const draft = copyStep({
     cluster: "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
     namespace,
-    machine: "a".repeat(32),
+    machine,
     source: "app_vol-data",
     point: "42",
     taken_at: 1_700_000_000_000,
     into: "app_vol-data-restored",
-    birth: { namespace, name: "data-restored", made_at: 1_700_000_100_000, nonce: "03".repeat(16) },
+    birth: {
+      namespace,
+      name: "data-restored",
+      made_at: 1_700_000_100_000,
+      nonce: "03".repeat(16),
+      first_on: machine,
+      restored: true,
+    },
     operation: "0f8fad5bd9cb469fa16570867728950e",
     issued_at: 1_700_000_100_000,
     expires_at: 1_700_000_700_000,
   });
   const bundle = JSON.parse(draft.bundle);
   assert.deepEqual(bundle.steps, [{ index: 0, kind: "copy", digest: createHash("sha256").update(draft.step).digest("hex") }]);
-  assert.equal(JSON.parse(draft.step).point, "42");
+  const step = JSON.parse(draft.step);
+  assert.equal(step.point, "42");
+  assert.equal(step.birth.first_on, machine);
+  assert.equal(step.birth.restored, true);
 });

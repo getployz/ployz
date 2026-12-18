@@ -36,10 +36,11 @@ async fn add(
 ) -> (Output, Option<DeviceKey>, JoinDaemon, JoinDaemon) {
     let founder = founder_machine();
     let mut registration = registration();
-    registration.visible_peers = vec![founder.clone()];
     registration.devices = vec![entry_device()];
-    let entry = JoinDaemon::new(registration.clone()).with_id(founder.id);
-    let target = JoinDaemon::new(registration);
+    let entry = JoinDaemon::new(registration.clone())
+        .with_peers(vec![founder.clone()])
+        .with_id(founder.id);
+    let target = JoinDaemon::new(registration).with_peers(vec![founder.clone()]);
     let entry_address = serve_machine(entry.clone()).await;
     let target_address = serve_machine(target.clone()).await;
     let root =

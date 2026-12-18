@@ -21,4 +21,8 @@ disallowed-methods = [
     { path = "clap::Command::print_help", reason = "print clap's render_help through ployz_ui so a closed stdout dies of SIGPIPE" },
     { path = "clap::Command::print_long_help", reason = "print clap's render_long_help through ployz_ui so a closed stdout dies of SIGPIPE" },
     { path = "ployz_core::Hint::from_details", reason = "reads hints another process wrote, a retry among them; a hint this CLI gives is typed" },
+    { path = "std::io::IsTerminal::is_terminal", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked(); whether a stream is a terminal is ployz_ui::stdin_is_terminal, stdout_is_terminal or stderr_is_terminal" },
+    { path = "console::Term::is_term", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked()" },
+    { path = "console::user_attended", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked()" },
+    { path = "console::user_attended_stderr", reason = "whether a person can answer, be waited on or get a browser is ployz_ui::unasked()" },
 ]

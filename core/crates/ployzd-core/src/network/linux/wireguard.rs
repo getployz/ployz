@@ -15,7 +15,7 @@ use defguard_wireguard_rs::{
 };
 use ipnet::IpNet;
 use ployz_core::{
-    LargePackets, LocalMachinePhase, Machine, MachineId, SelectedEndpoint, WireGuardPublicKey,
+    LargePackets, Machine, MachineId, SelectedEndpoint, WireGuardPublicKey, authority::Member,
 };
 use serde::Deserialize;
 
@@ -28,8 +28,8 @@ use crate::network::{
     peers_for, port_held_elsewhere,
 };
 use crate::{
-    corrosion::{MachineView, ReplicatedObservations, ReplicatedStore},
-    machine::{LocalMachineRecord, RecordOwner},
+    machine::LocalMachineRecord,
+    owners::{MachineView, ViewedMachines},
 };
 
 use super::{
@@ -70,20 +70,26 @@ pub(super) fn owns_routes(
     routes.iter().all(|route| owners.get(route) == Some(&owner))
 }
 
+pub(super) fn assigned_routes(
+    device: &Host,
+    planned: &[MeshPeer],
+) -> BTreeMap<IpNet, WireGuardPublicKey> {
+    let owners = route_owners(device.peers.values());
+    planned
+        .iter()
+        .flat_map(|peer| peer.allowed_ips.map(|route| (route, peer.public_key)))
+        .filter(|(route, key)| owners.get(route) == Some(key))
+        .collect()
+}
+
 /// A lowered peer that lost its routes loses its place in `paths` too, so the prober offers
 /// its path again and the lowered MTU returns with the routes.
-pub(super) fn desired_routes<'a>(
-    device: impl IntoIterator<Item = &'a Peer>,
-    departing: &[&Key],
+pub(super) fn desired_routes(
+    owners: BTreeMap<IpNet, WireGuardPublicKey>,
     lowered: &mut BTreeMap<MachineId, Lowered>,
     paths: &PathBook,
     gateway: Ipv4Addr,
 ) -> BTreeMap<IpNet, RouteSpec> {
-    let owners = route_owners(
-        device
-            .into_iter()
-            .filter(|peer| !departing.contains(&&peer.public_key)),
-    );
     lowered.retain(|machine_id, lowered| {
         let owned = owns_routes(&owners, lowered.owner, &lowered.routes);
         if !owned {
@@ -102,28 +108,6 @@ pub(super) fn desired_routes<'a>(
             (prefix, RouteSpec { owner, source, mtu })
         })
         .collect()
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum PeerSet {
-    /// Adds to the installed peers, which stay unless Device enforcement refuses them.
-    Bootstrap,
-    /// Replaces the installed peers. `answered` holds the Machines the store answered for,
-    /// listed or removed; a trusted Member it doesn't answer for stays.
-    Snapshot { answered: BTreeSet<MachineId> },
-}
-
-impl PeerSet {
-    pub(super) fn answered(&self) -> Option<&BTreeSet<MachineId>> {
-        match self {
-            Self::Bootstrap => None,
-            Self::Snapshot { answered } => Some(answered),
-        }
-    }
-
-    pub(super) fn replaces(&self) -> bool {
-        matches!(self, Self::Snapshot { .. })
-    }
 }
 
 pub(super) fn read_retained_device(
@@ -255,62 +239,38 @@ pub(super) fn seed_retained_selections(
     }
 }
 
-/// The peers a snapshot plans. A store that never held a row for another Machine, such as
-/// one recreated after its `store.db` was lost, can't say who left: it plans the bootstrap
-/// peers too, and its plan only adds (a [`PeerSet::Bootstrap`]), so the peers that carry
-/// its gossip stay, unless Device enforcement refuses them. A removed Machine's row leaves
-/// its key behind, so a removal still prunes.
-pub(super) fn snapshot_peers(
-    machine_id: &MachineId,
-    snapshot: &ReplicatedObservations<Machine, MachineId>,
-    accepts: impl Fn(&Machine) -> bool,
-    bootstrap: &[MeshPeer],
-    joining: bool,
-    held_another_machine: bool,
-) -> Option<Vec<MeshPeer>> {
-    if !snapshot.incomplete_ids.is_empty() {
-        return None;
+/// Only an observation of the same assignment can refresh its advertised endpoints.
+pub(super) fn assigned_peers(
+    record: &LocalMachineRecord,
+    view: Option<&ViewedMachines>,
+) -> Vec<MeshPeer> {
+    let assignments = record.assignments();
+    let own = record.id();
+    if !assignments.iter().any(|machine| machine.id == own) {
+        return Vec::new();
     }
-    let mut peers = peers_for(
-        machine_id,
-        snapshot
-            .observations
-            .iter()
-            .filter(|machine| accepts(machine)),
-    );
-    if joining || !held_another_machine {
-        let known = peers
-            .iter()
-            .map(|peer| peer.machine_id)
-            .collect::<BTreeSet<_>>();
-        peers.extend(
-            bootstrap
-                .iter()
-                .filter(|peer| !known.contains(&peer.machine_id))
-                .cloned(),
-        );
-    }
-    Some(peers)
+    peers_for(
+        &own,
+        assignments.iter().map(|assigned| {
+            view.and_then(|view| view.get(&assigned.id))
+                .filter(|profile| Member::from(*profile) == Member::from(assigned))
+                .unwrap_or(assigned)
+        }),
+    )
 }
 
 pub(super) struct Applied {
-    pub(super) settled: bool,
     pub(super) routed: Result<(), NetworkError>,
 }
 
 pub(super) struct PeerChanges<'peers> {
     pub(super) updates: Vec<&'peers Peer>,
     pub(super) removals: Vec<&'peers Key>,
-    /// `false` while the device keeps a peer the plan doesn't list, or while a bootstrap
-    /// plan has peers on either side, so the caller applies a later read again.
-    pub(super) settled: bool,
 }
 
 pub(super) fn peer_changes<'peers>(
     installed: &'peers HashMap<Key, Peer>,
     planned: &'peers [Peer],
-    set: &PeerSet,
-    keeps_unlisted: impl Fn(&Key) -> bool,
 ) -> PeerChanges<'peers> {
     let updates = planned
         .iter()
@@ -318,29 +278,23 @@ pub(super) fn peer_changes<'peers>(
             let Some(current) = installed.get(&peer.public_key) else {
                 return true;
             };
-            set.replaces()
-                && (current.allowed_ips.len() != peer.allowed_ips.len()
-                    || !peer
-                        .allowed_ips
-                        .iter()
-                        .all(|ip| current.allowed_ips.contains(ip))
-                    || peer
-                        .endpoint
-                        .is_some_and(|endpoint| current.endpoint != Some(endpoint))
-                    || current.persistent_keepalive_interval != peer.persistent_keepalive_interval)
+            current.allowed_ips.len() != peer.allowed_ips.len()
+                || !peer
+                    .allowed_ips
+                    .iter()
+                    .all(|ip| current.allowed_ips.contains(ip))
+                || peer
+                    .endpoint
+                    .is_some_and(|endpoint| current.endpoint != Some(endpoint))
+                || current.persistent_keepalive_interval != peer.persistent_keepalive_interval
         })
         .collect::<Vec<_>>();
     let listed: HashSet<&Key> = planned.iter().map(|peer| &peer.public_key).collect();
-    let (kept, removals): (Vec<_>, Vec<_>) = installed
+    let removals = installed
         .keys()
         .filter(|key| !listed.contains(key))
-        .partition(|key| keeps_unlisted(key));
-    let settled = kept.is_empty() && (set.replaces() || installed.is_empty() && planned.is_empty());
-    PeerChanges {
-        updates,
-        removals,
-        settled,
-    }
+        .collect();
+    PeerChanges { updates, removals }
 }
 
 pub(super) fn peer_routes<'peers>(
@@ -405,7 +359,6 @@ impl NetworkPlane {
         let Some(peer) = self
             .endpoint_peers
             .iter()
-            .chain(&self.bootstrap_peers)
             .find(|peer| peer.machine_id == report.machine_id)
             .cloned()
         else {
@@ -439,8 +392,7 @@ impl NetworkPlane {
             None => self.lowered.remove(&peer.machine_id),
         };
         let desired = desired_routes(
-            device.peers.values(),
-            &[],
+            assigned_routes(&device, &self.endpoint_peers),
             &mut self.lowered,
             &self.paths,
             self.machine.subnet.gateway().0,
@@ -489,95 +441,21 @@ impl NetworkPlane {
         }
     }
 
-    pub(super) async fn rebuild_latest(
+    pub(super) fn rebuild_latest(
         &mut self,
-        replicated: &ReplicatedStore,
-        machines: &MachineView,
-        local: &RecordOwner,
-        memory: &EndpointMemory,
-    ) -> io::Result<bool> {
-        let Some(snapshot) = machines.current() else {
-            return Ok(false);
-        };
-        self.rebuild(replicated, &snapshot, local, memory)
-            .await
-            .map_err(io::Error::other)
-    }
-
-    /// Whether the snapshot is settled. `false` when the store couldn't be read, or when
-    /// the device keeps a peer the snapshot doesn't list, so a later tick reads again.
-    async fn rebuild(
-        &mut self,
-        replicated: &ReplicatedStore,
-        snapshot: &ReplicatedObservations<Machine, MachineId>,
-        local: &RecordOwner,
+        machines: Option<&MachineView>,
+        record: &LocalMachineRecord,
         memory: &EndpointMemory,
     ) -> Result<bool, NetworkError> {
-        let held_another_machine = match replicated.held_another_machine(&self.machine.id).await {
-            Ok(held) => held,
-            Err(error) => {
-                eprintln!(
-                    "failed to read whether this Corrosion store has held another Machine: {error}",
-                    error = ployz_core::error_chain::inline(&error),
-                );
-                return Ok(false);
-            }
-        };
-        let record = local.record();
-        let accepted: BTreeSet<MachineId> = record
-            .bootstrap()
-            .iter()
-            .map(|machine| machine.id)
-            .collect();
-        self.bootstrap_peers
-            .retain(|peer| accepted.contains(&peer.machine_id));
-        let listed = snapshot
-            .observations
-            .iter()
-            .filter(|machine| record.accepts_machine(machine))
-            .map(|machine| machine.id)
-            .collect::<BTreeSet<_>>();
-        let Some(planned) = snapshot_peers(
-            &self.machine.id,
-            snapshot,
-            |machine| listed.contains(&machine.id),
-            &self.bootstrap_peers,
-            record.phase() == LocalMachinePhase::Joining,
-            held_another_machine,
-        ) else {
-            return Ok(true);
-        };
+        let snapshot = machines.and_then(MachineView::current);
+        let planned = assigned_peers(record, snapshot.as_deref());
         let host = self.wireguard.read_interface_data()?;
-        let set = match held_another_machine {
-            false => PeerSet::Bootstrap,
-            true => {
-                let mut answered = listed;
-                let unlisted = record.unlisted_trusted_machines(
-                    |key| host.peers.contains_key(&Key::new(key.0)),
-                    &answered,
-                );
-                match replicated.removed_machines(&unlisted).await {
-                    Ok(removed) => answered.extend(removed),
-                    Err(error) => {
-                        eprintln!(
-                            "failed to read which Machines this Corrosion store removed: {error}",
-                            error = ployz_core::error_chain::inline(&error),
-                        );
-                        return Ok(false);
-                    }
-                }
-                PeerSet::Snapshot { answered }
-            }
-        };
-        if !local.record().peers_as(&record) {
-            return Ok(false);
-        }
         let selected = &record.selected_endpoints;
         let now = SystemTime::now();
         let previous = std::mem::take(&mut self.endpoint_peers);
         let (planned, roamed_while_away) =
             rebuild_selections(planned, previous, &host.peers, selected, now);
-        let applied = self.apply_peers(&planned, &set, &record)?;
+        let applied = self.apply_peers(&planned)?;
         let routed = applied
             .routed
             .inspect_err(|error| {
@@ -587,12 +465,11 @@ impl NetworkPlane {
                 );
             })
             .is_ok();
-        let settled = applied.settled && routed;
         self.endpoint_peers = planned;
         for (peer, endpoint) in roamed_while_away {
             memory.remember(peer, endpoint);
         }
-        Ok(settled)
+        Ok(routed)
     }
 
     pub(super) fn configure_device(
@@ -642,39 +519,29 @@ impl NetworkPlane {
         port_held_elsewhere(WIREGUARD_PORT, failure)
     }
 
-    pub(super) fn apply_peers(
-        &mut self,
-        peers: &[MeshPeer],
-        set: &PeerSet,
-        record: &LocalMachineRecord,
-    ) -> Result<Applied, NetworkError> {
+    pub(super) fn apply_peers(&mut self, peers: &[MeshPeer]) -> Result<Applied, NetworkError> {
         let wg_peers = peers
             .iter()
             .map(|peer| wireguard_peer(peer, peer.selected()))
             .collect::<Vec<_>>();
         let host = self.wireguard.read_interface_data()?;
-        let changes = peer_changes(&host.peers, &wg_peers, set, |key| {
-            record.keeps_unlisted_peer(&WireGuardPublicKey(key.as_array()), set.answered())
-        });
+        let changes = peer_changes(&host.peers, &wg_peers);
+        for key in changes.removals {
+            self.wireguard.remove_peer(key)?;
+        }
         for peer in &changes.updates {
             self.wireguard.configure_peer(peer)?;
         }
         let written = self.wireguard.read_interface_data()?;
         let desired = desired_routes(
-            written.peers.values(),
-            &changes.removals,
+            assigned_routes(&written, peers),
             &mut self.lowered,
             &self.paths,
             self.machine.subnet.gateway().0,
         );
-        self.paths.retain(|machine_id| {
-            self.lowered.contains_key(machine_id)
-                || peers.iter().any(|peer| peer.machine_id == *machine_id)
-        });
+        self.paths
+            .retain(|machine_id| peers.iter().any(|peer| peer.machine_id == *machine_id));
         let routed = self.routes.install(&desired, &mut IpRoute);
-        for key in changes.removals {
-            self.wireguard.remove_peer(key)?;
-        }
         self.routes.prune(&desired, &mut IpRoute);
         self.probed.send_replace(
             peers
@@ -686,10 +553,7 @@ impl NetworkPlane {
                 })
                 .collect(),
         );
-        Ok(Applied {
-            settled: changes.settled,
-            routed,
-        })
+        Ok(Applied { routed })
     }
 
     pub(super) fn poll_endpoints(&mut self, memory: &EndpointMemory) {
@@ -751,8 +615,7 @@ impl NetworkPlane {
             }
         };
         let desired = desired_routes(
-            device.peers.values(),
-            &[],
+            assigned_routes(&device, &self.endpoint_peers),
             &mut self.lowered,
             &self.paths,
             self.machine.subnet.gateway().0,
@@ -779,8 +642,7 @@ impl NetworkPlane {
             }
         };
         let desired = desired_routes(
-            device.peers.values(),
-            &[],
+            assigned_routes(&device, &self.endpoint_peers),
             &mut self.lowered,
             &self.paths,
             self.machine.subnet.gateway().0,

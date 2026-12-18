@@ -66,10 +66,11 @@ pub(crate) fn volumes(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
         .transpose()?;
     let context = matches.get_one::<String>("context").map(String::as_str);
     let runtime = runtime()?;
-    let (client, kept) = runtime.block_on(async {
+    let (client, target, kept) = runtime.block_on(async {
         let client = route::connect(matches, context).await?;
+        let target = MachineTarget::from(&crate::cluster::exact_machine(&client, &target).await?);
         let kept = list(&client, &target, server).await?;
-        Ok::<_, Error>((client, kept))
+        Ok::<_, Error>((client, target, kept))
     })?;
     if matches.get_one::<String>("action").is_none() {
         return show(matches, server, &kept, out);

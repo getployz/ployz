@@ -32,3 +32,40 @@ fn a_start_that_fails_at_its_first_step_clears_the_last_refusal() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn incompatible_start_leaves_the_running_installation_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let run = root.path().join("run");
+    fs::create_dir(&data).unwrap();
+    fs::create_dir(&run).unwrap();
+    let record = data.join("machine.json");
+    fs::write(&record, br#"{"body":{"phase":"participating"}}"#).unwrap();
+    let refusal = run.join("refused");
+    fs::write(&refusal, "previous refusal").unwrap();
+
+    for command in [
+        &[][..],
+        &["check-state"],
+        &["arm-first-key", "unknown"],
+        &["observe"],
+        &["volume-plugin"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_ployzd"))
+            .arg("--socket")
+            .arg(run.join("ployz.sock"))
+            .arg("--data-dir")
+            .arg(&data)
+            .args(command)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Machine record"),
+            "{command:?}"
+        );
+        assert_eq!(fs::read_to_string(&refusal).unwrap(), "previous refusal");
+        assert_eq!(fs::read_dir(&data).unwrap().count(), 1);
+    }
+}

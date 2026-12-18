@@ -34,120 +34,202 @@ enum Daemon {
     PredatesPasskeys,
 }
 
+/// Dials the Server a connection names.
+struct ByMachine(std::collections::BTreeMap<MachineId, tonic::transport::Channel>);
+
+#[tonic::async_trait]
+impl crate::connect::Connector for ByMachine {
+    async fn connect(
+        &self,
+        connection: &crate::context::Connection,
+    ) -> Result<tonic::transport::Channel, crate::connect::ConnectError> {
+        Ok(self.0[connection.machine_id().unwrap()].clone())
+    }
+
+    async fn dial_proxy(
+        &self,
+        _: &crate::context::Connection,
+        _: &str,
+        _: &str,
+    ) -> Result<crate::connect::BoxProxyStream, crate::connect::ConnectError> {
+        unreachable!("a Device fixture opens no proxy")
+    }
+}
+
+/// A client entered at machine 1 that holds a route to each of `machines`. Each Server is
+/// its own daemon answering with `rpc`, which reads which one it is from the `machine`
+/// header set here.
+async fn routed<F, Fut>(
+    machines: &[char],
+    rpc: F,
+) -> (
+    Client,
+    tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
+)
+where
+    F: Fn(Request<OpaquePayload>) -> Fut + Clone + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Result<Response<OpaquePayload>, Status>> + Send + 'static,
+{
+    let mut channels = std::collections::BTreeMap::new();
+    let mut servers = Vec::new();
+    for hex in machines {
+        let rpc = rpc.clone();
+        let value = tonic::metadata::MetadataValue::try_from(id(*hex).as_str()).unwrap();
+        let (daemon, server) =
+            crate::connect::test_support::rpc_client(move |mut request: Request<OpaquePayload>| {
+                request.metadata_mut().insert("machine", value.clone());
+                rpc(request)
+            })
+            .await;
+        channels.insert(id(*hex), daemon.test_channel());
+        servers.push(server);
+    }
+    let connection = |hex: &char| {
+        crate::context::Connection::unix(format!("/fleet/{hex}.sock"))
+            .unwrap()
+            .with_machine_id(id(*hex))
+    };
+    let connector: std::sync::Arc<dyn crate::connect::Connector> =
+        std::sync::Arc::new(ByMachine(channels));
+    let client = crate::connect::connect_one(
+        &connection(&'1'),
+        &crate::context::ConnectionSource::Direct,
+        &connector,
+        false,
+        None,
+    )
+    .await
+    .unwrap()
+    .with_routes(crate::cluster::Routes::chosen(
+        machines.iter().map(connection).collect(),
+        false,
+    ));
+    let server = tokio::spawn(async move {
+        for server in servers {
+            server.await.unwrap()?;
+        }
+        Ok(())
+    });
+    (client, server)
+}
+
 async fn cluster(
     daemons: [Daemon; 3],
 ) -> (
     Client,
     tokio::task::JoinHandle<Result<(), tonic::transport::Error>>,
 ) {
-    crate::connect::test_support::rpc_client(move |rpc: Request<OpaquePayload>| async move {
-        let target = rpc
-            .metadata()
-            .get("machine")
-            .map(|value| MachineId::parse(value.to_str().unwrap()).unwrap())
-            .or(Some(id('1')));
-        let daemon = ['1', '2', '3']
-            .into_iter()
-            .zip(daemons)
-            .find_map(|(hex, daemon)| (target == Some(id(hex))).then_some(daemon));
-        #[expect(
-            clippy::wildcard_enum_match_arm,
-            reason = "the fixture answers only what a Device fan-out sends"
-        )]
-        let response = match rpc.into_inner().decode_request().unwrap().body {
-            RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
-                enrollment: None,
-                machines: ['1', '2', '3']
-                    .map(|hex| {
-                        MachineObservation::new(
-                            machine(hex, &format!("machine-{hex}")),
-                            MembershipObservation::Up,
-                        )
-                    })
-                    .into(),
-            }),
-            RpcRequestBody::DescribeContract(_) => RpcResponse::from(ContractDescription {
-                attest: None,
-                machine_id: target.unwrap(),
-                protocol_major: PROTOCOL_MAJOR,
-                daemon_version: "fixture".into(),
-                capabilities: match daemon {
-                    Some(Daemon::PredatesDevices) => Vec::new(),
-                    Some(Daemon::PredatesPasskeys) => vec![SET_DEVICE_CAPABILITY],
-                    _ => vec![SET_DEVICE_CAPABILITY, KEY_STEP_CAPABILITY],
-                }
+    routed(
+        &['1', '2', '3'],
+        move |rpc: Request<OpaquePayload>| async move {
+            let target = rpc
+                .metadata()
+                .get("machine")
+                .map(|value| MachineId::parse(value.to_str().unwrap()).unwrap())
+                .or(Some(id('1')));
+            let daemon = ['1', '2', '3']
                 .into_iter()
-                .map(|capability| CapabilityName::parse(capability).unwrap())
-                .collect(),
-                sealing: None,
-            }),
-            RpcRequestBody::SetDevice(_) if daemon == Some(Daemon::Unreachable) => {
-                return Err(Status::unavailable("machine-2 is down"));
-            }
-            RpcRequestBody::Inspect(_) => {
-                let target = target.unwrap();
-                let listed = machine(target.to_string().chars().next().unwrap(), "fixture");
-                RpcResponse::from(ployz_core::MachineDetails {
-                    devices: Vec::new(),
-                    removed_keys: Vec::new(),
-                    removed_grants: Vec::new(),
-                    id: target,
-                    public_key: listed.public_key,
-                    machine: Some(listed),
-                    phase: ployz_core::LocalMachinePhase::Participating,
-                    advertised_endpoints: Vec::new(),
-                    store_version: Default::default(),
-                    rtts: Vec::new(),
-                    management_clients: Vec::new(),
-                    passkeys: if daemon == Some(Daemon::RemovesItself) {
-                        vec![ployz_core::authority::TrustedPasskey {
-                            passkey: waiting(passkey_key(1)),
-                            approved_by: PasskeyApprover::Device {
-                                code: key(1).code(),
-                            },
-                        }]
-                    } else {
-                        Vec::new()
-                    },
-                    storage: None,
-                    upgrade: None,
-                    telemetry: None,
-                    token: None,
+                .zip(daemons)
+                .find_map(|(hex, daemon)| (target == Some(id(hex))).then_some(daemon));
+            #[expect(
+                clippy::wildcard_enum_match_arm,
+                reason = "the fixture answers only what a Device fan-out sends"
+            )]
+            let response = match rpc.into_inner().decode_request().unwrap().body {
+                RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
+                    enrollment: None,
+                    machines: ['1', '2', '3']
+                        .map(|hex| {
+                            MachineObservation::new(
+                                machine(hex, &format!("machine-{hex}")),
+                                MembershipObservation::Up,
+                            )
+                        })
+                        .into(),
+                }),
+                RpcRequestBody::DescribeContract(_) => RpcResponse::from(ContractDescription {
+                    attest: None,
+                    machine_id: target.unwrap(),
+                    protocol_major: PROTOCOL_MAJOR,
+                    daemon_version: "fixture".into(),
+                    capabilities: match daemon {
+                        Some(Daemon::PredatesDevices) => Vec::new(),
+                        Some(Daemon::PredatesPasskeys) => vec![SET_DEVICE_CAPABILITY],
+                        _ => vec![SET_DEVICE_CAPABILITY, KEY_STEP_CAPABILITY],
+                    }
+                    .into_iter()
+                    .map(|capability| CapabilityName::parse(capability).unwrap())
+                    .collect(),
                     sealing: None,
-                    founding: Default::default(),
-                    grants: Vec::new(),
-                })
-            }
-            RpcRequestBody::SetDevice(SetDeviceRequest::Remove { code })
-                if daemon != Some(Daemon::PredatesPasskeys) =>
-            {
-                RpcResponse::from(
-                    if code == key(1).code()
-                        || (daemon == Some(Daemon::RemovesItself) && code == passkey_key(1).code())
-                    {
-                        DeviceSet::Removed { code }
+                }),
+                RpcRequestBody::SetDevice(_) if daemon == Some(Daemon::Unreachable) => {
+                    return Err(Status::unavailable("machine-2 is down"));
+                }
+                RpcRequestBody::Inspect(_) => {
+                    let target = target.unwrap();
+                    let listed = machine(target.to_string().chars().next().unwrap(), "fixture");
+                    RpcResponse::from(ployz_core::MachineDetails {
+                        devices: Vec::new(),
+                        removed_keys: Vec::new(),
+                        removed_grants: Vec::new(),
+                        id: target,
+                        public_key: listed.public_key,
+                        machine: Some(listed),
+                        phase: ployz_core::LocalMachinePhase::Participating,
+                        advertised_endpoints: Vec::new(),
+                        rtts: Vec::new(),
+                        management_clients: Vec::new(),
+                        passkeys: if daemon == Some(Daemon::RemovesItself) {
+                            vec![ployz_core::authority::TrustedPasskey {
+                                passkey: waiting(passkey_key(1)),
+                                approved_by: PasskeyApprover::Device {
+                                    code: key(1).code(),
+                                },
+                            }]
+                        } else {
+                            Vec::new()
+                        },
+                        storage: None,
+                        upgrade: None,
+                        telemetry: None,
+                        token: None,
+                        sealing: None,
+                        founding: Default::default(),
+                        grants: Vec::new(),
+                    })
+                }
+                RpcRequestBody::SetDevice(SetDeviceRequest::Remove { code })
+                    if daemon != Some(Daemon::PredatesPasskeys) =>
+                {
+                    RpcResponse::from(
+                        if code == key(1).code()
+                            || (daemon == Some(Daemon::RemovesItself)
+                                && code == passkey_key(1).code())
+                        {
+                            DeviceSet::Removed { code }
+                        } else {
+                            DeviceSet::NotPresent { code }
+                        },
+                    )
+                }
+                RpcRequestBody::SetDevice(SetDeviceRequest::Remove { code })
+                    if daemon == Some(Daemon::PredatesPasskeys) =>
+                {
+                    RpcResponse::from(DeviceSet::NotPresent { code })
+                }
+                RpcRequestBody::SetDevice(_) => {
+                    let code = key(0).code();
+                    RpcResponse::from(if daemon == Some(Daemon::AlreadyApproved) {
+                        DeviceSet::AlreadyApproved { code }
                     } else {
-                        DeviceSet::NotPresent { code }
-                    },
-                )
-            }
-            RpcRequestBody::SetDevice(SetDeviceRequest::Remove { code })
-                if daemon == Some(Daemon::PredatesPasskeys) =>
-            {
-                RpcResponse::from(DeviceSet::NotPresent { code })
-            }
-            RpcRequestBody::SetDevice(_) => {
-                let code = key(0).code();
-                RpcResponse::from(if daemon == Some(Daemon::AlreadyApproved) {
-                    DeviceSet::AlreadyApproved { code }
-                } else {
-                    DeviceSet::Approved { code }
-                })
-            }
-            other => panic!("unexpected request {other:?}"),
-        };
-        Ok(Response::new(response.encode().unwrap()))
-    })
+                        DeviceSet::Approved { code }
+                    })
+                }
+                other => panic!("unexpected request {other:?}"),
+            };
+            Ok(Response::new(response.encode().unwrap()))
+        },
+    )
     .await
 }
 
@@ -442,8 +524,7 @@ async fn full_mutations_report_servers_without_a_direct_connection_as_omissions(
     let (client, server) = cluster([Daemon::Approves; 3]).await;
     let connection =
         crate::context::Connection::tcp("127.0.0.1:7569".parse().unwrap()).with_machine_id(id('1'));
-    let mut client =
-        client.with_full_routes(crate::cluster::FullRoutes::chosen(vec![connection], false));
+    let mut client = client.with_routes(crate::cluster::Routes::chosen(vec![connection], false));
     let removed = set_everywhere(&mut client, |client, machine_id| {
         remove_on(client, machine_id, key(1).code(), None)
     })
@@ -576,97 +657,95 @@ async fn fleet(
 ) {
     let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = sent.clone();
-    let (client, server) =
-        crate::connect::test_support::rpc_client(move |rpc: Request<OpaquePayload>| {
-            let seen = seen.clone();
-            async move {
-                let target = rpc.metadata().get("machine").map_or(id('1'), |value| {
-                    MachineId::parse(value.to_str().unwrap()).unwrap()
-                });
-                let (devices, removed_keys) = lists(target);
-                #[expect(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "the fixture answers only what device rm sends"
-                )]
-                let response = match rpc.into_inner().decode_request().unwrap().body {
-                    RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
-                        enrollment: None,
-                        machines: ['1', '2', '3', '4']
-                            .into_iter()
-                            .filter(|hex| {
-                                let seen = seen.lock().unwrap();
-                                match hex {
-                                    '3' => late == 0 || !seen.is_empty(),
-                                    '4' => {
-                                        late >= 2
-                                            && target == id('3')
-                                            && seen.iter().any(|(machine, _)| *machine == id('3'))
-                                    }
-                                    _ => true,
-                                }
-                            })
-                            .map(|hex| {
-                                MachineObservation::new(
-                                    machine(hex, &format!("machine-{hex}")),
-                                    MembershipObservation::Up,
-                                )
-                            })
-                            .collect(),
-                    }),
-                    RpcRequestBody::DescribeContract(_) => RpcResponse::from(ContractDescription {
-                        attest: None,
-                        machine_id: target,
-                        protocol_major: PROTOCOL_MAJOR,
-                        daemon_version: "fixture".into(),
-                        capabilities: if target == id('3') {
-                            vec![SET_DEVICE_CAPABILITY]
-                        } else {
-                            vec![SET_DEVICE_CAPABILITY, KEY_STEP_CAPABILITY]
-                        }
+    let (client, server) = routed(&['1', '2', '3', '4'], move |rpc: Request<OpaquePayload>| {
+        let seen = seen.clone();
+        async move {
+            let target = rpc.metadata().get("machine").map_or(id('1'), |value| {
+                MachineId::parse(value.to_str().unwrap()).unwrap()
+            });
+            let (devices, removed_keys) = lists(target);
+            #[expect(
+                clippy::wildcard_enum_match_arm,
+                reason = "the fixture answers only what device rm sends"
+            )]
+            let response = match rpc.into_inner().decode_request().unwrap().body {
+                RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
+                    enrollment: None,
+                    machines: ['1', '2', '3', '4']
                         .into_iter()
-                        .map(|capability| CapabilityName::parse(capability).unwrap())
+                        .filter(|hex| {
+                            let seen = seen.lock().unwrap();
+                            match hex {
+                                '3' => late == 0 || !seen.is_empty(),
+                                '4' => {
+                                    late >= 2
+                                        && target == id('3')
+                                        && seen.iter().any(|(machine, _)| *machine == id('3'))
+                                }
+                                _ => true,
+                            }
+                        })
+                        .map(|hex| {
+                            MachineObservation::new(
+                                machine(hex, &format!("machine-{hex}")),
+                                MembershipObservation::Up,
+                            )
+                        })
                         .collect(),
+                }),
+                RpcRequestBody::DescribeContract(_) => RpcResponse::from(ContractDescription {
+                    attest: None,
+                    machine_id: target,
+                    protocol_major: PROTOCOL_MAJOR,
+                    daemon_version: "fixture".into(),
+                    capabilities: if target == id('3') {
+                        vec![SET_DEVICE_CAPABILITY]
+                    } else {
+                        vec![SET_DEVICE_CAPABILITY, KEY_STEP_CAPABILITY]
+                    }
+                    .into_iter()
+                    .map(|capability| CapabilityName::parse(capability).unwrap())
+                    .collect(),
+                    sealing: None,
+                }),
+                RpcRequestBody::Inspect(_) => {
+                    let listed = machine(target.to_string().chars().next().unwrap(), "fixture");
+                    RpcResponse::from(ployz_core::MachineDetails {
+                        devices,
+                        removed_keys,
+                        removed_grants: Vec::new(),
+                        id: target,
+                        public_key: listed.public_key,
+                        machine: Some(listed),
+                        phase: ployz_core::LocalMachinePhase::Participating,
+                        advertised_endpoints: Vec::new(),
+                        rtts: Vec::new(),
+                        management_clients: Vec::new(),
+                        passkeys: Vec::new(),
+                        storage: None,
+                        upgrade: None,
+                        telemetry: None,
+                        token: None,
                         sealing: None,
-                    }),
-                    RpcRequestBody::Inspect(_) => {
-                        let listed = machine(target.to_string().chars().next().unwrap(), "fixture");
-                        RpcResponse::from(ployz_core::MachineDetails {
-                            devices,
-                            removed_keys,
-                            removed_grants: Vec::new(),
-                            id: target,
-                            public_key: listed.public_key,
-                            machine: Some(listed),
-                            phase: ployz_core::LocalMachinePhase::Participating,
-                            advertised_endpoints: Vec::new(),
-                            store_version: Default::default(),
-                            rtts: Vec::new(),
-                            management_clients: Vec::new(),
-                            passkeys: Vec::new(),
-                            storage: None,
-                            upgrade: None,
-                            telemetry: None,
-                            token: None,
-                            sealing: None,
-                            founding: Default::default(),
-                            grants: Vec::new(),
-                        })
-                    }
-                    RpcRequestBody::SetDevice(request) => {
-                        seen.lock().unwrap().push((target, request));
-                        let code = key(1).code();
-                        RpcResponse::from(if devices.contains(&key(1)) {
-                            DeviceSet::Removed { code }
-                        } else {
-                            DeviceSet::NotPresent { code }
-                        })
-                    }
-                    other => panic!("device rm sent {other:?}"),
-                };
-                Ok(Response::new(response.encode().unwrap()))
-            }
-        })
-        .await;
+                        founding: Default::default(),
+                        grants: Vec::new(),
+                    })
+                }
+                RpcRequestBody::SetDevice(request) => {
+                    seen.lock().unwrap().push((target, request));
+                    let code = key(1).code();
+                    RpcResponse::from(if devices.contains(&key(1)) {
+                        DeviceSet::Removed { code }
+                    } else {
+                        DeviceSet::NotPresent { code }
+                    })
+                }
+                other => panic!("device rm sent {other:?}"),
+            };
+            Ok(Response::new(response.encode().unwrap()))
+        }
+    })
+    .await;
     (client, sent, server)
 }
 
@@ -736,14 +815,14 @@ async fn rm_reaches_a_server_admitted_by_one_that_joined_while_it_ran() {
     server.abort();
 }
 
+/// One `--connect` reaches only the Server it names: no Server carries a call to another, so
+/// the other Members are omitted and the result is partial.
 #[tokio::test]
-async fn one_connect_reaches_every_member_through_its_entry() {
+async fn one_connect_reaches_only_its_entry_and_omits_every_other_member() {
     let (client, sent, server) = removal_fleet(|_| (vec![key(1)], Vec::new())).await;
     let connection =
         crate::context::Connection::tcp("127.0.0.1:7569".parse().unwrap()).with_machine_id(id('1'));
-    let mut client =
-        client.with_full_routes(crate::cluster::FullRoutes::chosen(vec![connection], true));
-    client.enter_at(id('1'));
+    let mut client = client.with_routes(crate::cluster::Routes::chosen(vec![connection], true));
 
     let (settled, sent) = remove_everywhere(&mut client, &sent).await;
 
@@ -751,30 +830,9 @@ async fn one_connect_reaches_every_member_through_its_entry() {
         sent.iter()
             .map(|(machine_id, _)| *machine_id)
             .collect::<Vec<_>>(),
-        [id('1'), id('2'), id('3')]
+        [id('1')]
     );
-    assert!(settled.gaps.is_complete(), "{:?}", settled.gaps);
-    server.abort();
-}
-
-#[tokio::test]
-async fn one_connect_follows_a_member_that_joins() {
-    let (client, sent, server) = fleet(|_| (vec![key(1)], Vec::new()), 1).await;
-    let connection =
-        crate::context::Connection::tcp("127.0.0.1:7569".parse().unwrap()).with_machine_id(id('1'));
-    let mut client =
-        client.with_full_routes(crate::cluster::FullRoutes::chosen(vec![connection], true));
-    client.enter_at(id('1'));
-
-    let (settled, sent) = remove_everywhere(&mut client, &sent).await;
-
-    assert_eq!(
-        sent.iter()
-            .map(|(machine_id, _)| *machine_id)
-            .collect::<Vec<_>>(),
-        [id('1'), id('2'), id('3')]
-    );
-    assert!(settled.gaps.is_complete(), "{:?}", settled.gaps);
+    assert_eq!(settled.gaps.omitted, vec![id('2'), id('3')]);
     server.abort();
 }
 
@@ -873,7 +931,7 @@ async fn raced(
 ) {
     let trusted = std::sync::Arc::new(std::sync::Mutex::new(Some(held)));
     let state = trusted.clone();
-    let (client, server) = crate::connect::test_support::rpc_client(move |rpc: Request<_>| {
+    let (client, server) = routed(&['1'], move |rpc: Request<_>| {
         let trusted = state.clone();
         async move {
             #[expect(
@@ -909,7 +967,6 @@ async fn raced(
                         machine: Some(listed_machine),
                         phase: ployz_core::LocalMachinePhase::Participating,
                         advertised_endpoints: Vec::new(),
-                        store_version: Default::default(),
                         rtts: Vec::new(),
                         management_clients: Vec::new(),
                         passkeys: if listed == Kind::Passkey {

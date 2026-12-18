@@ -100,6 +100,7 @@ impl Start {
 
 impl Statement for ServiceVersion {
     const PURPOSE: Purpose = Purpose::Workflow;
+    const RECEIPT: super::receipt::ReceiptPurpose = super::receipt::ReceiptPurpose::Admission;
     fn signed_at(&self) -> Option<Timestamp> {
         Some(self.signed_at)
     }

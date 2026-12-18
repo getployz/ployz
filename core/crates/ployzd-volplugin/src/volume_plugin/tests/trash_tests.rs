@@ -7,8 +7,8 @@ use std::sync::{
 };
 
 use super::super::holders::{Holder, Holders};
-use super::copy_tests::{BORN, pull};
-use super::inspect_tests::set_property;
+use super::harness::BORN;
+use super::harness::set_property;
 use super::*;
 
 const ROOT: &str = "tank/ployz/data";
@@ -198,7 +198,6 @@ async fn a_create_of_the_data_a_delete_trashed_takes_it_back() {
     let test = test_dir();
     let plugin = Plugin::start(&test, &["root", "volume"], Ok(vec![]));
     set_property(&test, ROOT, "ployz:origin", BORN);
-    set_property(&test, ROOT, "ployz:epoch", "3");
     set_property(&test, ROOT, "test:rows", "marker42");
     let removed = plugin
         .post("/VolumeDriver.Remove", json!({"Name": "data"}))
@@ -213,7 +212,6 @@ async fn a_create_of_the_data_a_delete_trashed_takes_it_back() {
         property(&test, ROOT, "test:rows").as_deref(),
         Some("marker42")
     );
-    assert_eq!(property(&test, ROOT, "ployz:epoch").as_deref(), Some("4"));
     assert_eq!(property(&test, ROOT, "canmount").as_deref(), Some("on"));
     for mark in [
         "ployz:restored",
@@ -327,7 +325,7 @@ async fn a_replace_refuses_a_copy_with_data_of_its_own_unless_asked_for_any() {
 
     let reply = plugin.replace(&entry, "empty").await;
 
-    assert!(refusal(&reply).contains("53 MB of its own"), "{reply}");
+    assert!(refusal(&reply).contains("52.4 MB of its own"), "{reply}");
     assert_eq!(trashed(&test), std::slice::from_ref(&entry));
     assert_eq!(property(&test, ROOT, "test:rows"), None);
 
@@ -489,10 +487,6 @@ async fn an_old_copy_of_a_seed_born_volume_restores_as_an_old_copy() {
     assert_eq!(reply.pointer("/Ok/place"), Some(&json!("slot")), "{reply}");
     assert!(test.0.join("mirror").exists() && test.0.join("mirror-fs").exists());
     assert_eq!(
-        property(&test, "tank/ployz-mirror/data", "ployz:role").as_deref(),
-        Some("old_copy")
-    );
-    assert_eq!(
         snapshot_names(&test, "tank/ployz-mirror/data/fs"),
         ["w-1-1"]
     );
@@ -501,42 +495,6 @@ async fn an_old_copy_of_a_seed_born_volume_restores_as_an_old_copy() {
         None
     );
     assert_eq!(trashed(&test), Vec::<String>::new());
-}
-
-#[tokio::test]
-async fn a_mirror_removed_then_restored_takes_a_pull_from_its_old_writer() {
-    let test = test_dir();
-    let plugin = Plugin::start(
-        &test,
-        &["root"],
-        Ok(vec![Holder {
-            busy: false,
-            origins: Some(format!(r#"{{"data":"{BORN}"}}"#)),
-        }]),
-    );
-    let entry = plant_trash(&test, &trash_id(1), "data", "slot", 0, true);
-    set_property(&test, &entry, "ployz:pull-origin", BORN);
-    set_property(&test, &entry, "ployz:mirror-home", "::1");
-    set_property(&test, &entry, "ployz:mirror-request", "r-1");
-    set_property(
-        &test,
-        &format!("{entry}/fs"),
-        "snapshots",
-        &format!("{entry}/fs@w-1-1\t11\t1690000000"),
-    );
-    let restored = plugin.restore(&entry).await;
-    assert_eq!(
-        restored.pointer("/Ok/place"),
-        Some(&json!("slot")),
-        "{restored}"
-    );
-
-    let pulled = plugin.post("/Volume.Copy.Pull", pull("w-1-2")).await;
-    assert_ne!(
-        pulled.pointer("/Err/details/reason"),
-        Some(&json!("followed")),
-        "{pulled}"
-    );
 }
 
 /// A delete stopped before its rename leaves the Volume where it was and mountable, with
@@ -765,7 +723,10 @@ async fn a_restore_counts_the_snapshots_the_entry_brings_back() {
 
     let reply = plugin.restore(&entry).await;
 
-    assert!(refusal(&reply).contains("Machine Pool needs"), "{reply}");
+    assert!(
+        refusal(&reply).contains("The storage pool has room for"),
+        "{reply}"
+    );
     assert!(!test.0.join("volume").exists());
     assert_eq!(trashed(&test), [entry]);
 }
@@ -795,10 +756,6 @@ async fn a_restore_of_a_copy_stopped_after_its_slot_finishes_when_run_again() {
     assert!(test.0.join("mirror-fs").exists());
     assert_eq!(trashed(&test), Vec::<String>::new());
     let parent = "tank/ployz-mirror/data";
-    assert_eq!(
-        property(&test, parent, "ployz:role").as_deref(),
-        Some("old_copy")
-    );
     assert_eq!(property(&test, parent, "ployz:trash-restoring"), None);
     assert_eq!(
         property(&test, "tank/ployz-mirror/data/fs", "ployz:trash-name"),
@@ -948,7 +905,7 @@ async fn the_sweep_moves_a_restore_that_never_landed_to_the_trash_after_a_day() 
     let parent = "tank/ployz-mirror/seed";
     set_property(&test, parent, "ployz:copy-step", &"7".repeat(64));
     set_property(&test, parent, "creation", &made);
-    super::copy_tests::set_snapshots(&test, &format!("{parent}/fs"), &[("w-1-1", 42)]);
+    super::harness::set_snapshots(&test, &format!("{parent}/fs"), &[("w-1-1", 42)]);
     set_property(&test, "tank/ployz-mirror/copy", "creation", &made);
 
     plugin.sweep().await;
@@ -971,13 +928,11 @@ fn id_of(entry: &str) -> &str {
     entry.rsplit('/').next().unwrap()
 }
 
-/// A pin only marks the entry: it stays in the Trash, its 7 days start again, and it takes
-/// the epoch after the one it held.
+/// A pin only marks the entry: it stays in the Trash and its 7 days start again.
 #[tokio::test]
 async fn a_pin_keeps_a_deleted_root_in_the_trash_and_restarts_its_seven_days() {
     let test = test_dir();
     let (plugin, entry) = deleted_root(&test).await;
-    set_property(&test, &entry, "ployz:epoch", "4");
     plugin.sweep().await;
     set_property(&test, "tank/ployz-trash", "ployz:trash-hours", "100");
 
@@ -985,14 +940,14 @@ async fn a_pin_keeps_a_deleted_root_in_the_trash_and_restarts_its_seven_days() {
 
     assert_eq!(
         pinned.pointer("/Ok/state"),
-        Some(&json!({"kind": "pinned", "epoch": 5})),
+        Some(&json!({"kind": "pinned", "epoch": 1})),
         "{pinned}"
     );
     assert_eq!(trashed(&test).as_slice(), std::slice::from_ref(&entry));
     assert!(!test.0.join("volume").exists());
     assert_eq!(
         property(&test, &entry, "ployz:trash-pin"),
-        Some(format!("{}:5", id_of(&entry)))
+        Some(format!("{}:1", id_of(&entry)))
     );
     assert_eq!(
         property(&test, &entry, "ployz:trashed-hour").as_deref(),
@@ -1006,14 +961,13 @@ async fn a_pin_keeps_a_deleted_root_in_the_trash_and_restarts_its_seven_days() {
     );
 }
 
-/// A promote makes the pinned entry the Volume's root at its pinned epoch, writable, with
-/// its `canmount` back and no trash marks; it keeps the entry's ID until a Create.
+/// A promote makes the pinned entry the Volume's root, writable, with its `canmount` back
+/// and no trash marks; it keeps the entry's ID until a Create.
 #[tokio::test]
 async fn a_promote_makes_the_pinned_root_the_volume_at_its_epoch() {
     let test = test_dir();
     let (plugin, entry) = deleted_root(&test).await;
     set_property(&test, &entry, "readonly", "on");
-    set_property(&test, &entry, "ployz:cut", "on");
 
     let restored = plugin.restore(&entry).await;
 
@@ -1023,10 +977,12 @@ async fn a_promote_makes_the_pinned_root_the_volume_at_its_epoch() {
         "{restored}"
     );
     assert_eq!(trashed(&test), Vec::<String>::new());
-    assert_eq!(property(&test, ROOT, "ployz:epoch").as_deref(), Some("1"));
-    assert_eq!(property(&test, ROOT, "readonly").as_deref(), Some("off"));
+    assert_eq!(
+        property(&test, ROOT, "readonly"),
+        None,
+        "the root inherits readonly=off from the roots' parent"
+    );
     assert_eq!(property(&test, ROOT, "canmount").as_deref(), Some("on"));
-    assert_eq!(property(&test, ROOT, "ployz:cut"), None);
     for mark in ["ployz:trash-pin", "ployz:trash-was", "ployz:trash-name"] {
         assert_eq!(property(&test, ROOT, mark), None, "{mark}");
     }
@@ -1045,7 +1001,7 @@ async fn a_promote_stopped_at_any_step_finishes_when_run_again() {
     let entry = format!("tank/ployz-trash/{id}");
     let steps = [
         format!("set ployz:restored=on {entry}"),
-        format!("set readonly=off {entry}"),
+        format!("inherit readonly {entry}"),
         format!("rename {entry} {ROOT}"),
         format!("set canmount=on {ROOT}"),
         format!("inherit ployz:trash-was {ROOT}"),
@@ -1498,7 +1454,6 @@ fn assert_restored_into_seed(test: &TestDir, entry: &str, bound: u64) {
     let id = entry.rsplit('/').next().unwrap();
     for (mark, value) in [
         ("ployz:origin", Some(new_origin())),
-        ("ployz:epoch", Some("1".to_owned())),
         ("refquota", Some(bound.to_string())),
         ("canmount", Some("on".to_owned())),
         ("readonly", Some("off".to_owned())),
@@ -1560,7 +1515,6 @@ async fn a_mirror_slots_copy_restores_into_a_new_volume_and_its_empty_slot_leave
         "mountpoint",
         "/var/lib/ployz-mirror/data/fs",
     );
-    set_property(&test, &fs_name, "ployz:pulled", "1002");
     let listed = plugin.post("/Ployz.Trash.List", json!(null)).await;
     assert_eq!(
         listed.pointer("/Ok/entries/0/bound_bytes"),
@@ -1572,7 +1526,6 @@ async fn a_mirror_slots_copy_restores_into_a_new_volume_and_its_empty_slot_leave
 
     assert!(reply.get("Ok").is_some(), "{reply}");
     assert_restored_into_seed(&test, &entry, TWO_GIB);
-    assert_eq!(property(&test, SEED_ROOT, "ployz:pulled"), None);
 }
 
 #[tokio::test]
@@ -1776,13 +1729,14 @@ async fn a_post_rename_retry_admits_bound_growth_and_a_finished_replay_keeps_its
 }
 
 #[tokio::test]
-async fn a_crash_before_provenance_cleanup_keeps_create_blocked_until_retry_clears_arrived() {
+async fn a_crash_before_provenance_cleanup_keeps_create_blocked_until_retry_clears_it() {
     let test = test_dir();
     let (plugin, entry) = deleted_root(&test).await;
-    set_property(&test, &entry, "ployz:arrived", "baton-1");
+    let step = "7".repeat(64);
+    set_property(&test, &entry, "ployz:copy-step", &step);
     fs::write(
         test.0.join("props/fail-command"),
-        format!("inherit ployz:arrived {SEED_ROOT}"),
+        format!("inherit ployz:copy-step {SEED_ROOT}"),
     )
     .unwrap();
 
@@ -1790,7 +1744,7 @@ async fn a_crash_before_provenance_cleanup_keeps_create_blocked_until_retry_clea
     assert!(failed.get("Err").is_some(), "{failed}");
 
     // `ployz:trash-restoring` clears last, so Create cannot register a root that still carries
-    // stale provenance marks like `ployz:arrived`.
+    // stale provenance marks like `ployz:copy-step`.
     let create_mid = plugin
         .post(
             "/VolumeDriver.Create",
@@ -1800,16 +1754,13 @@ async fn a_crash_before_provenance_cleanup_keeps_create_blocked_until_retry_clea
     assert_ne!(
         create_mid.get("Err").and_then(Value::as_str),
         Some(""),
-        "Create must refuse root while ployz:arrived is still set: {create_mid}"
+        "Create must refuse root while ployz:copy-step is still set: {create_mid}"
     );
-    assert_eq!(
-        property(&test, SEED_ROOT, "ployz:arrived"),
-        Some("baton-1".to_owned())
-    );
+    assert_eq!(property(&test, SEED_ROOT, "ployz:copy-step"), Some(step));
 
     let ok = plugin.restore_into(&entry, TWO_GIB).await;
     assert!(ok.get("Ok").is_some(), "{ok}");
-    assert_eq!(property(&test, SEED_ROOT, "ployz:arrived"), None);
+    assert_eq!(property(&test, SEED_ROOT, "ployz:copy-step"), None);
     assert_eq!(property(&test, SEED_ROOT, "ployz:trash-restoring"), None);
 
     let created = plugin

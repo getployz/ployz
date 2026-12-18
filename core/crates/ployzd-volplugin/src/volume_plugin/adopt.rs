@@ -4,12 +4,7 @@ use ployz_core::RpcError;
 use super::{PluginError, VolumeStorage, marks::Mark};
 use crate::volume_copy::AdoptRequest;
 
-const UNSETTLED: [Mark; 4] = [
-    Mark::Promote,
-    Mark::Restored,
-    Mark::TrashRestored,
-    Mark::Cut,
-];
+const UNSETTLED: [Mark; 2] = [Mark::Restored, Mark::TrashRestored];
 
 pub(super) async fn adopt(
     State(storage): State<VolumeStorage>,

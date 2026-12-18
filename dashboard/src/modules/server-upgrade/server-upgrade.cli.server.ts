@@ -22,8 +22,8 @@ export const serverUpgradeCliRoutes = {
   "POST upgrade-servers": ({ caller, request }) =>
     Effect.gen(function* () {
       const input = yield* decodeBody(UpgradeServers, request, "Upgrading every Server behind takes at most the Release Channel it names.");
-      const started = yield* upgradeBehind(caller, input.channel);
-      return started.ok ? started.value : cliRefusalResponse(started.refusal);
+      return yield* keyedCall(request, (call) =>
+        Effect.map(upgradeBehind(caller, input.channel, call), (started) => started.ok ? started.value : cliRefusalResponse(started.refusal)));
     }),
   "GET server-upgrades/:id": ({ caller, id }) =>
     isUpgradeAttemptId(id) ? readCliServerUpgrade(caller.organization.id, id) : Effect.succeed(missingRefusal("No such upgrade.")),

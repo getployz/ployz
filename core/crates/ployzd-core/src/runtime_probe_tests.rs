@@ -80,10 +80,11 @@ fn a_peer_is_heard_once_it_answers_and_unknown_before() {
         ),
         Heard {
             answered: vec![a],
+            service_paths: Default::default(),
             unanswered: Vec::new(),
         }
     );
-    // One miss after an answer still reads answered, as it names no one unanswered.
+    // One miss withdraws the previous answer without naming it unanswered yet.
     assert_eq!(
         misses.round(
             &[(a, address(1), false), (b, address(2), false)],
@@ -91,7 +92,8 @@ fn a_peer_is_heard_once_it_answers_and_unknown_before() {
             EVERY
         ),
         Heard {
-            answered: vec![a],
+            answered: vec![],
+            service_paths: Default::default(),
             unanswered: vec![b],
         }
     );
@@ -162,7 +164,11 @@ async fn every_peer_of_a_full_cluster_going_silent_is_named_within_ten_seconds()
     let peers: Vec<_> = (1..=254_u16)
         .map(|last| {
             let id = MachineId::parse(format!("{last:032x}")).unwrap();
-            (id, address(last))
+            super::Peer {
+                id,
+                management: address(last),
+                gateway: std::net::Ipv4Addr::new(10, 210, u8::try_from(last).unwrap(), 1),
+            }
         })
         .collect();
     let (_peers_tx, peers_rx) = tokio::sync::watch::channel(peers.clone());
@@ -172,10 +178,12 @@ async fn every_peer_of_a_full_cluster_going_silent_is_named_within_ten_seconds()
         peers_rx,
         heard_tx,
         super::PROBE_INTERVAL,
+        super::PATH_INTERVAL,
         |_| async {
             tokio::time::sleep(super::PROBE_TIMEOUT).await;
             false
         },
+        async |_| vec![],
     ));
     heard
         .wait_for(|heard| heard.unanswered.len() == peers.len())
@@ -186,6 +194,58 @@ async fn every_peer_of_a_full_cluster_going_silent_is_named_within_ten_seconds()
         "{:?}",
         started.elapsed()
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cut_service_path_is_named_within_two_seconds_and_a_heal_as_fast() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let peer = super::Peer {
+        id: id('a'),
+        management: address(1),
+        gateway: std::net::Ipv4Addr::new(10, 210, 1, 1),
+    };
+    let (_peers_tx, peers_rx) = tokio::sync::watch::channel(vec![peer]);
+    let (heard_tx, mut heard) = tokio::sync::watch::channel(Heard::default());
+    let cut = AtomicBool::new(false);
+    let probes = super::probe_peers(
+        peers_rx,
+        heard_tx,
+        super::PROBE_INTERVAL,
+        super::PATH_INTERVAL,
+        |_| async {
+            tokio::time::sleep(super::PROBE_TIMEOUT).await;
+            true
+        },
+        async |_| {
+            if cut.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(750)).await;
+                vec![(peer.id, false)]
+            } else {
+                vec![(peer.id, true)]
+            }
+        },
+    );
+    let check = async {
+        let path =
+            |want: bool| move |heard: &Heard| heard.service_paths.get(&peer.id) == Some(&want);
+        heard.wait_for(path(true)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        cut.store(true, Ordering::Relaxed);
+        let cut_at = Instant::now();
+        heard.wait_for(path(false)).await.unwrap();
+        let named = cut_at.elapsed();
+        cut.store(false, Ordering::Relaxed);
+        let healed_at = Instant::now();
+        heard.wait_for(path(true)).await.unwrap();
+        (named, healed_at.elapsed())
+    };
+    let (named, healed) = tokio::select! {
+        () = probes => unreachable!("the probes run until dropped"),
+        found = check => found,
+    };
+    assert!(named < Duration::from_secs(2), "named after {named:?}");
+    assert!(healed < Duration::from_secs(2), "healed after {healed:?}");
 }
 
 mod dialer {
@@ -235,7 +295,7 @@ mod dialer {
     }
 
     impl NamedService for Refusing {
-        const NAME: &'static str = "ployz.rpc.v1.MachineRpc";
+        const NAME: &'static str = "ployz.rpc.v2.MachineRpc";
     }
 
     async fn serve(code: &'static str) -> u16 {

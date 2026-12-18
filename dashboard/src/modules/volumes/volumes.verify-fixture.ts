@@ -1,9 +1,8 @@
 import { readFileSync } from "node:fs";
 import { FOURS, NORMAL, ONES, TWOS } from "#/modules/metrics/metrics.verify-fixture";
-import type { ConfirmationTerms, FailoverChoice, FailoverTermsQuery, ListedSnapshot, MachineId, Placed, Places } from "@ployz/sdk";
+import type { ListedSnapshot, Placed, Places } from "@ployz/sdk";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
-import { freshOperationId } from "#/modules/volumes/operation-id";
 
 const GB = 1e9;
 
@@ -46,7 +45,6 @@ export function verifyPlaces(scenario: string): Places {
     case "full":
       return { ...base, usage: { used_bytes: 0.93 * GB, snapshot_bytes: 0.01 * GB, limit_bytes: GB, running: "postgres", written_bytes: 0.31 * GB }, warning: "Nearly full: 930 MB of 1 GB", mirrors: [] };
     case "home-down":
-    case "home-down-blocked":
       return { ...base, server: null, machine: null, in_use: null, usage: null,
         mirrors: [LIVE], silent: [{ server: "fra-1", why: "is down or hasn't joined yet" }] };
     case "handed-down":
@@ -58,48 +56,6 @@ export function verifyPlaces(scenario: string): Places {
     default:
       return base;
   }
-}
-
-export function verifyFailoverChoices(scenario: string, dockerVolume: string): FailoverChoice[] {
-  const homeDown = scenario === "home-down" || scenario === "home-down-blocked";
-  const from = homeDown ? "syd-1" : scenario === "handed-down" ? "fra-1" : null;
-  if (from === null) return [];
-  const skipped = homeDown ? "fra-1" : "syd-1";
-  const namespace = dockerVolume.split("_vol-")[0] ?? dockerVolume;
-  const choice: FailoverChoice = {
-    server: MACHINES[from], server_name: from, volume: dockerVolume, slot: mirror(from, "live", "", "good", null).slot, point: "7",
-    taken_at: (Math.floor(Date.now() / 60_000) - 6) * 60_000,
-    birth: { namespace, ...FIXTURE_BIRTH },
-    skipped: { machine: MACHINES[skipped], number: 7 },
-  };
-  if (scenario === "home-down-blocked") choice.blocked = `an earlier start went past ${from}, so retire its old copy there first`;
-  return [choice];
-}
-
-const FIXTURE_BIRTH = { made_at: 1_700_000_000_000, nonce: "00000000000000000000000000000001" };
-
-const window = () => {
-  const now = Date.now();
-  return { operation: freshOperationId(), issued_at: now, expires_at: now + 10 * 60_000 };
-};
-
-export function verifyFailoverTerms({ choice, service, staged }: FailoverTermsQuery, cluster: string): ConfirmationTerms {
-  return {
-    cluster, namespace: staged.namespace, service, birth: choice.birth, skipped: choice.skipped, target: choice.server,
-    volumes: [{ name: staged.into, origin: staged.origin, point: choice.point, taken_at: Math.floor(choice.taken_at / 1000) * 1000,
-      mirror: { of: staged.source, slot: choice.slot } }],
-    ...window(),
-  };
-}
-
-export function verifyStartAnywayTerms(server: MachineId, volumes: readonly string[], cluster: string): ConfirmationTerms {
-  const namespace = volumes[0]?.split("_vol-")[0] ?? "";
-  return {
-    cluster, namespace, service: "postgres", birth: { namespace, ...FIXTURE_BIRTH }, skipped: { machine: MACHINES["syd-1"], number: 8 },
-    target: server,
-    volumes: volumes.map((name) => ({ name, origin: "cd".repeat(32), point: "6", taken_at: (Math.floor(Date.now() / 60_000) - 9) * 60_000 })),
-    ...window(),
-  };
 }
 
 export function verifySnapshots(now: number): ListedSnapshot[] {

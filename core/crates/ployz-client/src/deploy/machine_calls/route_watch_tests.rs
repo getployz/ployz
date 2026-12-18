@@ -39,7 +39,6 @@ impl Machine {
         Ok(ployz_testkit::fake_machine::live_routes(
             &questions,
             true,
-            BTreeSet::new(),
             |service| [(machine, Some(BTreeSet::from([copy_of(service)])))].into(),
         ))
     }

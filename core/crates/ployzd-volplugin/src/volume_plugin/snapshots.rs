@@ -33,8 +33,8 @@ pub(super) async fn take(
 
 pub(super) async fn list(
     State(storage): State<VolumeStorage>,
-    Json(request): Json<ployz_core::baton::ListSnapshotsRequest>,
-) -> Json<std::result::Result<ployz_core::baton::VolumeSnapshots, RpcError>> {
+    Json(request): Json<ployz_core::mirror::ListSnapshotsRequest>,
+) -> Json<std::result::Result<ployz_core::mirror::VolumeSnapshots, RpcError>> {
     Json(
         storage
             .snapshot_list(&request)
@@ -293,9 +293,9 @@ impl VolumeStorage {
 
     async fn snapshot_list(
         &self,
-        request: &ployz_core::baton::ListSnapshotsRequest,
-    ) -> Result<ployz_core::baton::VolumeSnapshots> {
-        use ployz_core::baton::{ListedSnapshot, SnapshotKind};
+        request: &ployz_core::mirror::ListSnapshotsRequest,
+    ) -> Result<ployz_core::mirror::VolumeSnapshots> {
+        use ployz_core::mirror::{ListedSnapshot, SnapshotKind};
         let name = VolumeName::try_from(&request.name).map_err(PluginError::from)?;
         let pool = self
             .pool
@@ -352,7 +352,7 @@ impl VolumeStorage {
                 used_bytes: used.parse().map_err(|_| invalid())?,
             });
         }
-        Ok(ployz_core::baton::VolumeSnapshots { snapshots })
+        Ok(ployz_core::mirror::VolumeSnapshots { snapshots })
     }
 
     async fn take_named(

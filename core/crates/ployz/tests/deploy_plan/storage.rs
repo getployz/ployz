@@ -53,7 +53,7 @@ fn complete_plan_reports_all_four_volumes_before_any_deployment() {
         error.details.get("shortfall_bytes").unwrap(),
         6_331_855_535u64
     );
-    assert!(error.message.contains("5.90 GiB"));
+    assert!(error.message.contains("6.3 GB"));
 }
 
 #[test]

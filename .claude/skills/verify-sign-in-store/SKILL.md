@@ -1,6 +1,17 @@
 ---
 name: verify-sign-in-store
 description: Model-check this device's Cloud sign-in file, cloud.json, against two `ployz login` processes, another Cloud command's `signed_in`, `ployz logout` and the browser approving, denying or letting a code lapse, each stepping between any two of the others' reads and writes, with the Stateright model in core/crates/ployz-verify/src/sign_in_store.rs. Use when a change touches core/crates/ployz-client/src/cloud/login.rs (CredentialStore's load, replaceable, save, clear and set_organization; signed_in, start, wait, logout, request_code, poll_once, poll, finish, session, forget) or core/crates/ployz-client/src/cloud/login/wire.rs (DeviceTokenError), core/crates/ployz/src/handlers/login.rs (login and logout), the callers of signed_in in core/crates/ployz-client/src/cloud/account/credential.rs (credential) and core/crates/ployz/src/handlers/mcp.rs, or the device authorization wiring in dashboard/src/modules/identity/auth.server.ts.
+covers:
+  - core/crates/ployz-client/src/cloud/account/credential.rs
+  - core/crates/ployz-client/src/cloud/account/org.rs
+  - core/crates/ployz-client/src/cloud/login.rs
+  - core/crates/ployz-client/src/cloud/login/wire.rs
+  - core/crates/ployz-client/src/failure.rs
+  - core/crates/ployz/src/handlers/login.rs
+  - core/crates/ployz/src/handlers/mcp.rs
+  - dashboard/pnpm-lock.yaml
+  - dashboard/src/modules/identity/auth.server.ts
+sync: 48582970f957293b4e37d63c7620a5d620b4a24b
 ---
 
 # Verify the Cloud sign-in store
@@ -322,7 +333,7 @@ When a change alters how a process reads or writes `cloud.json`, or how Cloud an
 3. If the change ships the fix, model it as the code writes it and make it the default. Then turn the finding tests into a `Broken` flag that restores the old `forget` and save, and keep the tests, since their printed paths are the record of what the fix keeps out.
 4. If the change adds a branch, add a `COVERAGE` row whose predicate requires the branch it names (`took`).
 5. Every `State` field is read: `file`, `grants`, `pcs`, `kept` (by `approved_kept`), `torn_read` (by `NO_TORN_READ`) and `took` (by the rows). A field that is only written still splits states, so remove one that nothing reads.
-6. Move the sync commit below forward only after you confirmed each covered function still reads as the model says.
+6. Move the header's `sync:` forward only after you confirmed each covered function still reads as the model says.
 
 ## Coverage
 
@@ -337,4 +348,4 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `dashboard/src/modules/identity/auth.server.ts`: `cliSignInPlugins`, its `deviceAuthorization` options and `deviceGrantSigned`, and the `session` options.
 - `dashboard/pnpm-lock.yaml`: the `better-auth` version, and with it `redeemDeviceCode`'s answers and the session expiry.
 
-Sync commit: `48582970f957293b4e37d63c7620a5d620b4a24b`, the `main` this model was checked against, and every line cited above is at it. Code in the list above that changed after it has not been rechecked.
+The header's `sync:` commit is the `main` this model was checked against, and every line cited above is at it. Code in the list above that changed after it has not been rechecked.

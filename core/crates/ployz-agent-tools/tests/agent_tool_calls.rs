@@ -322,7 +322,6 @@ fn the_store_and_cloud_decide_who_asks_a_human() {
             ("service_action".to_owned(), Gate::Cloud),
             ("volume_mirror".to_owned(), Gate::Cloud),
             ("volume_move".to_owned(), Gate::Cloud),
-            ("volume_release".to_owned(), Gate::Cloud),
             ("volume_restore".to_owned(), Gate::Cloud),
         ])
     );
@@ -1584,7 +1583,7 @@ fn two_organizations_create_with_the_same_key() {
 }
 
 /// The tools that need Ployz Cloud's view of the Servers.
-const CLOUD_TOOLS: [&str; 14] = [
+const CLOUD_TOOLS: [&str; 13] = [
     "server_show",
     "logs",
     "metrics",
@@ -1596,7 +1595,6 @@ const CLOUD_TOOLS: [&str; 14] = [
     "server_clean",
     "volume_mirror",
     "volume_move",
-    "volume_release",
     "volume_restore",
     "server_remove",
 ];
@@ -2762,7 +2760,7 @@ fn placed_on_web_1(volume: &str, mirrors: &[(&str, char)]) -> Value {
 }
 
 #[test]
-fn a_second_mirror_is_added_beside_the_first() {
+fn a_second_mirror_is_added_beside_the_first_and_never_twice_on_one_server() {
     let store = with_volume();
     let mut acted = Vec::new();
     let mut cloud = |cloud: Cloud| match cloud {
@@ -2777,30 +2775,34 @@ fn a_second_mirror_is_added_beside_the_first() {
         }
     };
 
-    for (server, key) in [("web-2", "mirror-1"), ("web-3", "mirror-2")] {
-        drive(
-            &store,
-            in_org(),
-            "volume_mirror",
-            json!({ "volume": "pgdata", "server": server }),
-            key,
-            &mut cloud,
-        )
-        .ok();
-    }
+    drive(
+        &store,
+        in_org(),
+        "volume_mirror",
+        json!({ "volume": "pgdata", "server": "web-2" }),
+        "mirror-1",
+        &mut cloud,
+    )
+    .ok();
+    let refusal = drive(
+        &store,
+        in_org(),
+        "volume_mirror",
+        json!({ "volume": "pgdata", "server": "web-3" }),
+        "mirror-2",
+        &mut cloud,
+    )
+    .refused();
+    assert_eq!(refusal.code.as_str(), "conflict");
 
     let [
         Action::Volume {
             run: VolumeRun::Mirror { to },
             ..
         },
-        Action::Volume {
-            run: VolumeRun::Sync { full: false },
-            ..
-        },
     ] = acted.as_slice()
     else {
-        panic!("a new Server gets a Mirror, a mirrored one a sync: {acted:?}");
+        panic!("a new Server gets a Mirror, a mirrored one nothing: {acted:?}");
     };
     assert_eq!(to.name.as_str(), "web-2");
 }
@@ -2899,7 +2901,7 @@ fn a_volume_one_service_writes_moves_with_it_at_the_next_deploy() {
 }
 
 #[test]
-fn a_restore_takes_a_server_or_a_snapshot_and_a_snapshot_rolls_back() {
+fn a_restore_takes_only_a_snapshot_and_rolls_back() {
     let store = with_volume();
     let mut acted = Vec::new();
     let mut cloud = |cloud: Cloud| match cloud {
@@ -2941,69 +2943,6 @@ fn a_restore_takes_a_server_or_a_snapshot_and_a_snapshot_rolls_back() {
         panic!("only the snapshot restore acts, as a rollback: {acted:?}");
     };
     assert_eq!(snapshot, "ployz-auto-1");
-}
-
-#[test]
-fn a_restore_names_the_server_it_restores_from() {
-    let store = with_volume();
-    let mut acted = Vec::new();
-    let mut cloud = |cloud: Cloud| match cloud {
-        Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("db-1", 'a'), ("db-2", 'b')])),
-        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
-        Cloud::Act(act) => {
-            acted.push(act.action.clone());
-            Ok(operation(&act, "done"))
-        }
-    };
-
-    drive(
-        &store,
-        in_org(),
-        "volume_restore",
-        json!({ "volume": "pgdata", "from": "db-2" }),
-        "restore-1",
-        &mut cloud,
-    )
-    .ok();
-
-    let [
-        Action::Volume {
-            run: VolumeRun::Restore { from },
-            ..
-        },
-    ] = acted.as_slice()
-    else {
-        panic!("restore acts once, as a restore: {acted:?}");
-    };
-    assert_eq!(from.name.as_str(), "db-2");
-}
-
-#[test]
-fn a_release_after_the_handover_retries_as_the_move() {
-    let store = with_volume();
-    let mut cloud = |cloud: Cloud| match cloud {
-        Cloud::Act(_) => Err(rpc_error(
-            "failed_precondition",
-            json!({ "move_to": "db-2" }),
-        )),
-        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
-    };
-
-    let refusal = drive(
-        &store,
-        in_org(),
-        "volume_release",
-        json!({ "volume": "pgdata" }),
-        "release-1",
-        &mut cloud,
-    )
-    .refused();
-
-    assert_eq!(
-        refusal.retry,
-        Call::new("volume_move", json!({ "volume": "pgdata", "to": "db-2" }))
-    );
-    assert!(refusal.details.get("move_to").is_none(), "{refusal:?}");
 }
 
 /// [`shop`] with `web` published and Deployment 1 of `production` admitted.

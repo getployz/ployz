@@ -372,9 +372,8 @@ pub(super) fn make(
         (roster.trusted()?, cluster),
         &mut |asked| {
             runtime
-                .block_on(client.admitted_at(vec![asked]))
-                .pop()
-                .flatten()
+                .block_on(client.admitted(vec![asked]))
+                .unwrap_or_default()
         },
     )?;
     let seed = device::key::generate();
@@ -449,8 +448,12 @@ fn new_key(kind: GrantKind, key: SigningPublicKey, wanted: &Wanted) -> Box<NewKe
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "authority: a key an agent makes would outlive what its person allowed"
+)]
 fn person_makes_keys() -> Result<(), Error> {
-    if !ui::unattended() {
+    if !ui::agent_issued() {
         return Ok(());
     }
     Err(Error::coded(
@@ -501,9 +504,8 @@ pub(crate) fn scope(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
                 let wanted =
                     wanted::wanted(&store, typed, places.clone(), trusted, &mut |asked| {
                         runtime
-                            .block_on(client.admitted_at(vec![asked]))
-                            .pop()
-                            .flatten()
+                            .block_on(client.admitted(vec![asked]))
+                            .unwrap_or_default()
                     })?;
                 resolved = Some(places);
                 wanted
@@ -516,9 +518,8 @@ pub(crate) fn scope(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
                 trusted,
                 &mut |asked| {
                     runtime
-                        .block_on(client.admitted_at(vec![asked]))
-                        .pop()
-                        .flatten()
+                        .block_on(client.admitted(vec![asked]))
+                        .unwrap_or_default()
                 },
             )?,
         };

@@ -11,6 +11,7 @@ import { replicaChange, whereText } from "./replica-rows";
 import { branchText, sourceChange } from "./store-branches";
 import { volumeStorageText } from "./store-volumes";
 import { configSettingOf, envKeyOf, isConfigMountSetting, isConfigSetting, isEnvSetting, isMountSetting, mountVolumeOf, nodePath, REGION_PATH, settingWithin } from "./setting-paths";
+import { bytesText } from "#/lib/size";
 
 /** A Config file in a change. `content` is missing where the reader may not see it: Ployz support, unless the Organization shows it. */
 const reviewFile = Schema.Struct({ content: Schema.optional(Schema.String), mode: Schema.String, uid: Schema.Number, gid: Schema.Number });
@@ -37,20 +38,16 @@ export type ChangeRow = {
   /** What the change loses, which Details shows in red. */
   loss?: string;
   publicDomains?: readonly string[];
-  /** A placement change's steps, in the order the Deploy runs them. */
-  steps?: readonly string[];
 };
 
 /** One changed node in Details, with its changed Settings; the Environment itself for its region. */
 export type ChangeGroup = {
-  /** Who keeps the change and takes its Discard: the Config Store, or the dashboard's Volume placement. */
-  owner: "store" | "placement";
   nodeType: NodeChange["type"] | "environment";
   nodeId: string;
   nodeName: string;
   /** What Discard names to put the whole node back: `SERVICE`, `volumes.VOLUME`, or `@environment.region`. */
   discardPath: string;
-  /** The node's own Sync row; none for a placement change, which never syncs. */
+  /** The node's own Sync row; none for the Environment's region. */
   row: RowId | null;
   lifecycle: NodeChange["lifecycle"];
   rows: ChangeRow[];
@@ -59,8 +56,6 @@ export type ChangeGroup = {
   canDiscard: boolean;
   discardTarget?: DiscardTarget;
   serviceSourceType?: ServiceListing["source"];
-  /** A failed Deploy gave its changes back before it got to them. */
-  unreached?: boolean;
   /** Created only against the Saved version: the deployed one still holds it, so History brings it back. */
   comesBack?: true;
 };
@@ -92,7 +87,6 @@ export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly
   return diff.changes.map((node) => {
     const sourceType = services.find((service) => service.id === node.id)?.source;
     return {
-      owner: "store",
       nodeType: node.type,
       nodeId: node.id,
       nodeName: node.name,
@@ -165,7 +159,7 @@ function regionGroups(diff: DiffView): ChangeGroup[] {
   if (!diff.region) return [];
   const { id, name } = diff.environment;
   return [{
-    owner: "store", nodeType: "environment", nodeId: id, nodeName: name, discardPath: REGION_PATH, row: null, lifecycle: "update", changeCount: 1,
+    nodeType: "environment", nodeId: id, nodeName: name, discardPath: REGION_PATH, row: null, lifecycle: "update", changeCount: 1,
     restarts: [], canDiscard: true,
     rows: [{
       changeKey: REGION_PATH, path: REGION_PATH, row: null, kind: "update", label: "Region", name: "Region", variable: false,
@@ -490,7 +484,7 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
         return `${found.machine ?? "The Server this deployment connects to"} didn't answer a route check in time, so this deployment checked again`;
       // The planner warns only below 1 GiB.
       case "storage_headroom":
-        return `Only ${Math.round(found.remaining_bytes / 2 ** 20)} MiB of disk left on ${name ?? found.machine_id} after Volumes and the OS reserve`;
+        return `Only ${bytesText(found.remaining_bytes)} of disk left on ${name ?? found.machine_id} after Volumes and the OS reserve`;
       case "storage_observation_unknown":
         return `${found.machine_name ?? found.machine_id} didn't report its storage, so this deployment put no Managed volume on it`;
       case "ingress_hostname":
@@ -520,15 +514,8 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
         const kept = `${name ?? found.service} went back to ${found.on}. Its copy on ${found.left_on} never took traffic, and its data stays there as ${found.volume}, not in use`;
         if (found.written_bytes === 0) return kept;
         if (found.written_bytes === undefined) return `${kept}. ${found.left_on} didn't say whether that copy wrote anything after the move`;
-        return `${kept}. That copy wrote ${Math.ceil(found.written_bytes / 2 ** 20)} MiB after the move; none of it is on ${found.on}`;
+        return `${kept}. That copy wrote ${bytesText(found.written_bytes)} after the move; none of it is on ${found.on}`;
       }
-      case "old_copy":
-        if (found.old_writer?.retired) return `${name ?? found.service}'s failover to ${found.on} never started, and its copy on ${found.old_writer.on} was retired. Retire the failover on ${found.on}, then start ${name ?? found.service} on ${found.old_writer.on} with ployz volume start-anyway`;
-        if (found.old_writer?.running) return `${name ?? found.service} still runs on ${found.old_writer.on}, and its failover to ${found.on} never started. Retire the failover on ${found.on} to keep ${name ?? found.service} on ${found.old_writer.on}`;
-        if (found.old_writer) return `${name ?? found.service}'s failover to ${found.on} never started and ${name ?? found.service} isn't running on ${found.old_writer.on}, so this deploy starts ${name ?? found.service} on ${found.on} from its Mirror's point. The copy on ${found.old_writer.on} is kept stopped`;
-        if (found.unanswered) return `An old ${name ?? found.service} may still be running on ${found.on}. Retire it there once ${found.on} answers`;
-        if (found.held_back) return `An old ${name ?? found.service} on ${found.on} is kept stopped. Retire it there so it never starts again`;
-        return `In use by an old ${name ?? found.service} on ${found.on}. Retire it there to stop it for good`;
       // A newer Ployz reported a kind this build doesn't know.
       case "unrecognized":
         return "This deployment has a warning this version of Ployz Cloud can't show";

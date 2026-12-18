@@ -11,12 +11,17 @@ use std::time::Duration;
 use clap::ArgMatches;
 use clap::parser::ValueSource;
 use ipnet::Ipv4Net;
-use ployz_core::{ClusterName, InspectRequest, MachineName, MachineRelease, StoragePreparation};
+use ployz_core::{
+    ClusterName, InspectRequest, MachineName, MachineRelease, SealingPublicKey, StoragePreparation,
+};
 
 use crate::cli::{Rerun, leaf_matches, string_values};
 use crate::connect::Client;
 use crate::failure::Failure as Error;
 use crate::provisioning::{DockerConsent, HostKeys, RemoteTarget};
+
+/// The flag that names the Sealing Key a new Cluster founds in place of.
+pub(crate) const ABANDON_SEALING_KEY: &str = "abandon-sealing-key";
 
 /// The flags of `server add` that shape the Server.
 pub(crate) struct Shaping {
@@ -31,6 +36,7 @@ pub(crate) struct Shaping {
     network: Option<Ipv4Net>,
     cluster_name: Option<String>,
     version: Option<MachineRelease>,
+    abandons_sealing_key: Option<SealingPublicKey>,
     reset: bool,
     yes: bool,
     ingress_closed: bool,
@@ -110,6 +116,7 @@ impl Shaping {
         let network = read.one("network");
         let cluster_name = read.one("cluster-name");
         let version = read.one("version");
+        let abandons_sealing_key = read.one(ABANDON_SEALING_KEY);
         let reset = read.switch("reset");
         let yes = read.switch("yes");
         let ingress_closed = read.switch("ingress-closed");
@@ -126,6 +133,7 @@ impl Shaping {
             network,
             cluster_name,
             version,
+            abandons_sealing_key,
             reset,
             yes,
             ingress_closed,
@@ -169,6 +177,11 @@ impl Shaping {
 
     pub(crate) fn network(&self) -> Ipv4Net {
         self.network.expect("Cluster network has a default")
+    }
+
+    /// The Sealing Key the person named to give up: this add founds a new Cluster only.
+    pub(crate) fn abandons_sealing_key(&self) -> Option<SealingPublicKey> {
+        self.abandons_sealing_key
     }
 
     pub(crate) fn reset(&self) -> bool {
@@ -337,7 +350,7 @@ pub(crate) fn remote_target(root: &ArgMatches) -> RemoteTarget {
         matches.get_one::<String>("ssh-key").cloned(),
         crate::cli::ssh_timeout(matches),
         HostKeys {
-            prompts: !flag("yes") && crate::ui::can_prompt(),
+            prompts: !flag("yes") && crate::ui::unasked().is_none(),
             accept_new: flag("accept-new-host-key"),
             accept: Rerun::again(root).switch("accept-new-host-key").line(),
         },

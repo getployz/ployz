@@ -13,19 +13,16 @@ import { requestCliServerDrain } from "#/modules/machines/server-drain.server";
 import type { ServerPolicyChange } from "#/modules/machines/server-policy";
 import { planKeyedServerPolicyChange } from "#/modules/machines/server-policy.server";
 import { drainRefusal, planClean, planDrain, planIngressOff, planRemove } from "#/modules/machines/server-operations.server";
-import { admitOperation, type Admission, bodyDigest, replayed } from "#/modules/operations/keyed.server";
-import { OPERATIONS, type RequestScope, VOLUME_ACTIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
+import { admitOperation, type Admission, type Admitted, bodyDigest, replayed } from "#/modules/operations/keyed.server";
+import { OPERATIONS, type RequestScope } from "#/modules/operations/operations";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
 import { decide, kindOf, type Lands, landsIn, type Operation } from "#/modules/policy/decide";
 import { type Permission, refusalFor } from "#/modules/organization/permissions";
 import { activeServiceAct, busyRefusal, requestServiceAct } from "#/modules/service-act/service-act.server";
 import { requestServiceMove, type ServiceMoveInput } from "#/modules/service-move/service-move.server";
 import { environmentAsks, environmentIdOf } from "#/modules/config-store/store-lookup.server";
-import { planCliServerUpgrade, requestRollout } from "#/modules/server-upgrade/server-upgrade.server";
-import type { VolumeRunInput } from "#/modules/volume-run/volume-run";
-import { admitRun } from "#/modules/volume-run/volume-run.rows.server";
-import { planVolumeRun } from "#/modules/volume-run/volume-run.cluster.server";
-import { landRollback, planRollback } from "#/modules/volumes/volumes.server";
+import { planCliServerUpgrade, planRollout, rolloutServers, startRollout } from "#/modules/server-upgrade/server-upgrade.server";
+import { landRollback, planRollback, resizeVolume } from "#/modules/volumes/volumes.server";
 import { refusal, SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { Conflict, Forbidden, NotFound } from "#/server/public-error";
 
@@ -93,7 +90,11 @@ export const refusedFor = (caller: Caller, requires: Permission, lands: Lands) =
     : refused({ code: "forbidden", message: decision.reason, details: { permission: requires } });
 };
 
-const holding = <A, E, R>(caller: Caller, action: Operation & keyof typeof OPERATIONS, environment: string | null | undefined, run: Effect.Effect<A, E, R>) =>
+type Answer<K extends keyof typeof OPERATIONS> = (typeof OPERATIONS)[K]["idempotency"] extends RequestScope
+  ? Admitted | null
+  : unknown;
+
+const holding = <K extends Operation & keyof typeof OPERATIONS, A extends Answer<K>, E, R>(caller: Caller, action: K, environment: string | null | undefined, run: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const lands = landsIn(environment);
     const refusal = refusedFor(caller, OPERATIONS[action].requires, lands);
@@ -133,8 +134,31 @@ export const upgradeServer = (
       return yield* planCliServerUpgrade(actor(caller), input, serverName);
     })));
 
-export const upgradeBehind = (caller: Caller, channel: string | undefined) =>
-  holding(caller, "server.upgrade", undefined, requestRollout(caller, channel));
+/** Upgrades every Server behind along the Organization's Release Channel: the channel and the Servers the Rollout takes, with their attempts. */
+export const upgradeBehind = (caller: Caller, channel: string | undefined, call: OperationCall) =>
+  holding(caller, "server.upgrade", undefined, Effect.gen(function* () {
+    const organizationId = caller.organization.id;
+    const request = { tool: OPERATIONS["server.upgrade"].idempotency, key: call.key, body: { behind: true, channel: channel ?? null } };
+    const answered = yield* replayed(organizationId, request);
+    const admission = answered ?? (yield* Effect.gen(function* () {
+      const plan = yield* planRollout(organizationId, channel);
+      if (!plan.ok) return refused(plan.refusal);
+      return yield* admitOperation(organizationId, request, Effect.succeed(startRollout(actor(caller), plan.value)));
+    }));
+    if (!admission.ok) return admission;
+    return { ...admission, value: yield* rolloutServers(organizationId, admission.id) };
+  }));
+
+export const requestServerUpgrade = (caller: Caller, input: { readonly machineId: MachineId | null; readonly requestId: string }) =>
+  Effect.gen(function* () {
+    const refusal = refusedFor(caller, OPERATIONS["server.upgrade"].requires, "organization");
+    if (refusal !== null) return yield* new Forbidden({ message: refusal.refusal.message, userFacing: true });
+    const call = { key: input.requestId, approved: null };
+    const admission = input.machineId === null
+      ? yield* upgradeBehind(caller, undefined, call)
+      : yield* upgradeServer(caller, { machineId: input.machineId, channel: undefined }, call);
+    return admission.ok ? { ok: true } as const : refused(admission.refusal);
+  });
 
 export const setServer = (caller: Caller, machineId: MachineId, change: ServerPolicyChange, call: OperationCall) =>
   holding(caller, "server.set", undefined, admitOperation(caller.organization.id, { tool: OPERATIONS["server.set"].idempotency, key: call.key, body: { machineId, change } }, Effect.gen(function* () {
@@ -172,6 +196,19 @@ export const forgetServerFromDashboard = (caller: Caller, machineId: MachineId, 
     if (refusal !== null) return yield* new Forbidden({ message: refusal.refusal.message, userFacing: true });
     const admission = yield* forgetServer(caller, machineId, { key, approved: null, removal });
     if (admission === null) return yield* new NotFound({ message: "The server was not found." });
+    if (admission.ok) return { id: admission.id };
+    return yield* new Conflict({ userFacing: true, message: admission.refusal.message });
+  });
+
+/** The dashboard's Remove of Server `machineId`, losing the Volumes its dialog `confirmed`: answers the removal's id. */
+export const removeServerFromDashboard = (
+  caller: Caller, machineId: MachineId, confirmed: readonly DataLossIdentity[], key: string, removal: Signed | undefined,
+) =>
+  Effect.gen(function* () {
+    const refusal = refusedFor(caller, OPERATIONS["server.remove"].requires, "organization");
+    if (refusal !== null) return yield* new Forbidden({ message: refusal.refusal.message, userFacing: true });
+    const admission = yield* removeServer(caller, machineId, confirmed, { key, approved: null, removal });
+    if (admission === null) return yield* new NotFound({ message: "The Server was not found." });
     if (admission.ok) return { id: admission.id };
     return yield* new Conflict({ userFacing: true, message: admission.refusal.message });
   });
@@ -252,33 +289,14 @@ export const askRemoval = (caller: Caller, machineId: MachineId, confirmed: read
 export const knownEnvironmentId = (organizationId: string, environment: EnvironmentRef) =>
   environmentIdOf(organizationId, environment).pipe(Effect.catchTag("StoreRefused", () => Effect.succeed(null)));
 
-/** A Volume Run whose id is its attempt, so a replayed request reads back the run it started. */
-export const runVolume = (
+/** Set a Volume's size on the Server that writes it, as `caller` may where the Volume lands. */
+export const resizeVolumeAs = (
   caller: Caller,
-  input: { readonly volumeId: string; readonly environment: EnvironmentRef } & VolumeRunInput,
-  call: OperationCall,
+  input: { readonly volumeId: string; readonly environment: EnvironmentRef; readonly maximumBytes: number },
 ) =>
-  Effect.flatMap(knownEnvironmentId(caller.organization.id, input.environment), (environmentId) => holding(caller, VOLUME_ACTIONS[input.kind], environmentId, admitOperation(caller.organization.id, { tool: VOLUME_OPERATIONS[input.kind].idempotency, key: call.key, body: input }, Effect.gen(function* () {
-    const planned = yield* planVolumeRun(caller.organization.id, input);
-    if (!planned.ok) return refused(planned.refusal);
-    const asked = planned.asked === null ? null : {
-      ...planned.asked,
-      alwaysAsks: true,
-      ...(input.kind === "restore" && { ployz: `ployz volume restore ${planned.volume.volumeName} --from ${input.args.from}` }),
-    } satisfies OperationAsked;
-    if (asked !== null) {
-      const place = { environmentId: planned.volume.environmentId, project: planned.environment.project, environment: planned.environment.name, namespace: null };
-      const gated = yield* gate(caller, call, asked, place);
-      if (!gated.ok) return refused(gated.refusal);
-    }
-    // A delete deletes only the copies the Servers reported as this person asked.
-    const copies = "copies" in planned ? planned.copies : undefined;
-    const who = copies === undefined ? actor(caller) : { ...actor(caller), confirmed: { by: "person" as const, copies: [...copies] } };
-    return (runId: string) => admitRun(who, planned.input, planned.volume, runId)
-      .pipe(Effect.map((inserted) => inserted.ok
-        ? { ok: true, id: inserted.run.id } as const
-        : { ok: false, refusal: inserted.refusal, busy: inserted.busy } as const));
-  }))));
+  Effect.flatMap(knownEnvironmentId(caller.organization.id, input.environment), (environmentId) => holding(caller, "volume.resize", environmentId,
+    resizeVolume(caller.organization.id, input.environment, input.volumeId, input.maximumBytes).pipe(
+      Effect.map((held) => ({ ok: true, held } as const)))));
 
 export const rollbackAsked = (volumeId: string, snapshot: string, plan: Effect.Success<ReturnType<typeof planRollback>>): OperationAsked => ({
   subject: `volume:${volumeId}`,
