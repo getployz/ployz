@@ -73,7 +73,7 @@ export const resumableInstallCode = Effect.fn("InstallCode.resumable")(function*
       or(
         serverInFlight(),
         and(isNotNull(machineInstallCode.copiedAt), lt(machineInstallCode.claimed, machineInstallCode.servers)),
-        and(eq(machineInstallCode.claimed, 0), gt(machineInstallCode.createdAt, sql`now() - make_interval(secs => ${JUST_MINTED_SECONDS})`)),
+        and(eq(machineInstallCode.claimed, 0), gt(machineInstallCode.createdAt, sql`${checkedNow()} - make_interval(secs => ${JUST_MINTED_SECONDS})`)),
       ),
     ))
     .orderBy(desc(machineInstallCode.createdAt))
