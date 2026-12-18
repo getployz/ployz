@@ -209,7 +209,7 @@ fn leave(
             clippy::disallowed_methods,
             reason = "authority: an agent removes a Server only through Cloud's setting"
         )]
-        let by_device = machines.len() > 1 && !crate::ui::unattended();
+        let by_device = machines.len() > 1 && !crate::ui::agent_issued();
         let mut switched = false;
         if by_device {
             (client, current, switched) = super::super::route::connect_full_avoiding(
@@ -242,7 +242,7 @@ fn leave(
         clippy::disallowed_methods,
         reason = "authority: without Cloud to ask a person, an agent can't remove a Server"
     )]
-    let agent = crate::ui::unattended();
+    let agent = crate::ui::agent_issued();
     if agent && surveyed.cloud.is_none() {
         return Err(Error::detailed(
             RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),

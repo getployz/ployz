@@ -83,8 +83,6 @@ pub(super) fn terminal_buffered() -> console::Term {
     console::Term::buffered_stderr()
 }
 
-/// Whether stdin is a terminal rather than piped bytes. Whether a person answers is
-/// [`unasked`](crate::unasked).
 #[expect(clippy::disallowed_methods, reason = "this is the stdin accessor")]
 #[must_use]
 pub fn stdin_is_terminal() -> bool {

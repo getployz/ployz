@@ -24,7 +24,7 @@ pub use exit::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use exit::{after_result, plain};
-pub use mode::{Mode, Surroundings, mode, unattended};
+pub use mode::{Mode, Surroundings, agent_issued, mode};
 #[cfg(feature = "cli")]
 pub use out::{Answer, Done, Follow, Item, Lines, Output, Raw, Run, Std};
 pub use ployz_core::userinfo::mask;

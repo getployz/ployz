@@ -128,7 +128,6 @@ fn announce(url: &str, pending: &Pending, resumed: bool) {
         "Open {url} and confirm the code {}.",
         pending.code
     ));
-    // Only a person at a terminal gets a browser; agents show the URL themselves.
     if !resumed && crate::ui::unasked().is_none() {
         open_browser(url);
     }

@@ -113,8 +113,7 @@ pub(super) fn settle() {
     ));
 }
 
-/// Why nobody can answer this run, or `None` when a person can: the one check for
-/// whether to ask, wait for a person, or open a browser for them.
+/// Why nobody can answer this run, or `None` when a person can.
 #[must_use]
 pub fn unasked() -> Option<Unasked> {
     UNASKED.get().copied().unwrap_or(Some(Unasked::NoTerminal))

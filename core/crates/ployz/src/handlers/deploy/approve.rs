@@ -587,7 +587,7 @@ fn sign_asking(
                 clippy::disallowed_methods,
                 reason = "wording: an agent is told to check with its user before --yes"
             )]
-            let agent = crate::ui::unattended();
+            let agent = crate::ui::agent_issued();
             headless(
                 (chosen, agent),
                 (&approved, rule, pushes.as_deref()),

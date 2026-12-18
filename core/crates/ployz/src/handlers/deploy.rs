@@ -550,7 +550,7 @@ pub(super) fn upload_and_ship(
         clippy::disallowed_methods,
         reason = "authority: Cloud decides an agent's removals, so only a person's need --yes"
     )]
-    let agent = ui::unattended();
+    let agent = ui::agent_issued();
     if listing.is_none()
         && services.is_empty()
         && let Err(error) = approve::removals_need_yes(matches, store, &environment, agent)
