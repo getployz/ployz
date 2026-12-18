@@ -45,7 +45,7 @@ fn release_fixture(root: &Path, log: &Path, status: u8) -> PathBuf {
     fs::create_dir(&payload).unwrap();
     write_executable(
         &payload.join("ployzd"),
-        &format!(
+        format!(
             "#!/bin/sh\nif [ \"${{1:-}}\" = version ]; then printf '%s\\n' '{VERSION}'; else printf '%s%s\\n' \"$*\" \"${{PLOYZ_RELEASE_DIR:+ release-dir=$PLOYZ_RELEASE_DIR}}\" >> '{}'; exit {status}; fi\n",
             log.display()
         ),
@@ -98,7 +98,7 @@ fn remote(root: &Path, destination: &str, log: &Path, ssh_script: &str) -> Remot
     write_executable(&ssh, ssh_script);
     write_executable(
         &scp,
-        &format!(
+        format!(
             "#!/bin/sh\nprintf 'scp %s\\n' \"$*\" >> '{}'\n",
             log.display()
         ),

@@ -96,23 +96,21 @@ fn without_a_terminal_a_fixable_host_is_refused_with_the_flagged_line() {
 
 #[test]
 fn the_flag_is_the_consent() {
-    assert_eq!(
+    assert!(
         settle(
             &document(debian_docker()),
             &StoragePreparation::None,
             &consent(true)
         )
-        .unwrap(),
-        true
+        .unwrap()
     );
-    assert_eq!(
-        settle(
+    assert!(
+        !settle(
             &document(DockerFacts::Absent),
             &StoragePreparation::None,
             &consent(false)
         )
-        .unwrap(),
-        false
+        .unwrap()
     );
 }
 
