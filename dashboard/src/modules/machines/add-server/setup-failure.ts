@@ -51,7 +51,7 @@ export function shownFailure(failure: SetupFailure): ShownFailure {
   return {
     headline: cut(headline ?? first),
     summaries: summaries.length === 1 && headline === null && summaries[0] === cut(first) ? [] : summaries,
-    details: [...failure.blockers.map((blocker) => blocker.message), ...(error === "" ? [] : [error])],
+    details: failure.blockers.length > 0 ? failure.blockers.map((blocker) => blocker.message) : error === "" ? [] : [error],
     runAgain: failure.fix === null && failure.headline == null,
   };
 }

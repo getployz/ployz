@@ -24,7 +24,7 @@ answering once `web-1` has handed the service on, the deploy can't tell whether 
 see
 [When a deploy handed it to a server that stopped answering](volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
 
-In the private 1.0 preview, a failed move can leave a copy on `web-2` after
+In the private 0.5 preview, a failed move can leave a copy on `web-2` after
 `db` resumes on `web-1`. If the deploy says the original volume has its writer
 again, [stage a fresh move](../troubleshooting/volumes.md#the-original-server-is-writing-again).
 

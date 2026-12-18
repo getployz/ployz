@@ -105,8 +105,8 @@ pub const PREVIEW_HOME: &[u8] = b"ployz-preview-home-v1\0";
 /// Hashed before a preview Namespace and a Docker Volume name into a preview birth's nonce.
 pub const PREVIEW_BIRTH: &[u8] = b"ployz-preview-birth-v1\0";
 
-/// HKDF labels of the backup keys derived from a Sealing Key. Ployz 0.x derived them under
-/// `v1`, so a 0.x and a 1.x Cluster holding one Sealing Key still open none of each other's
+/// HKDF labels of the backup keys derived from a Sealing Key. Ployz 0.4 and earlier derived them under
+/// `v1`, so a 0.4 and a 0.5 Cluster holding one Sealing Key still open none of each other's
 /// bucket records, catalogs, manifests or chunks.
 pub const BACKUP_CHUNK_KEY: &[u8] = b"ployz-backup-chunk-key-v2";
 pub const BACKUP_MAC_KEY: &[u8] = b"ployz-backup-mac-key-v2";

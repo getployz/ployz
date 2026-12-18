@@ -2030,7 +2030,7 @@ pub enum StoreError {
     #[error("refusing to clear broad data directory {}", display_data_directory(.0))]
     UnsafeDataDirectory(PathBuf),
     #[error(
-        "Cannot read this Server's Machine record as Ployz 1.x. Use a fresh Server for a new Cluster."
+        "Cannot read this Server's Machine record as Ployz 0.5. Use a fresh Server for a new Cluster."
     )]
     IncompatibleRecord,
     #[error("refusing to claim nonempty data directory {}", display_data_directory(.0))]

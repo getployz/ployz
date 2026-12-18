@@ -240,7 +240,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [SRV-69](servers.md#srv-69-servers-reach-each-other-over-the-wireguard-mesh-and-commands-name-a-missing-handshake) Servers reach each other over the WireGuard mesh, and commands name a missing handshake
 - [SRV-71](servers.md#srv-71-ployz-puts-its-firewall-rules-back-within-a-minute) Ployz puts its firewall rules back within a minute
 - [SRV-72](servers.md#srv-72-a-joining-server-runs-global-catch-up) A joining server runs Global catch-up
-- [SRV-73](servers.md#srv-73-a-server-whose-cluster-store-was-lost-refills-it) A server whose cluster store was lost refills it
 - [SRV-75](servers.md#srv-75-a-server-restored-from-a-disk-snapshot-picks-its-services-back-up) A server restored from a disk snapshot picks its services back up
 
 ## S9

@@ -106,7 +106,7 @@ pub enum BackupError {
     )]
     KeyCopyNewer,
     #[error(
-        "The bucket holds no copy of this Cluster's Sealing Key under a Recovery code. Ployz 1.x doesn't read a copy Ployz 0.x wrote."
+        "The bucket holds no copy of this Cluster's Sealing Key under a Recovery code. Ployz 0.5 doesn't read a copy an earlier Ployz wrote."
     )]
     NoKeyCopyInBucket,
     #[error(

@@ -1198,7 +1198,7 @@ fn status_error(status: tonic::Status, path: &str, target: Option<&MachineTarget
         && status.details().is_empty()
     {
         return tonic::Status::unimplemented(
-            "This Server does not serve Ployz 1.x Machine RPC. Use a CLI from the Server's release line.",
+            "This Server does not serve this Ployz release line's Machine RPC. Use a CLI from the Server's release line.",
         )
         .into();
     }

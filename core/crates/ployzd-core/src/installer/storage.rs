@@ -249,7 +249,7 @@ fn earlier_line() -> Error {
     refuse(
         STAGE,
         format!(
-            "Machine Pool {DEVICE_BACKED_POOL_NAME} wasn't created by Ployz 1.x and may hold an earlier Ployz's data; refusing to use it"
+            "Machine Pool {DEVICE_BACKED_POOL_NAME} wasn't created by Ployz 0.5 and may hold an earlier Ployz's data; refusing to use it"
         ),
     )
 }

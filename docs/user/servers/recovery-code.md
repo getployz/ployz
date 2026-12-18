@@ -66,8 +66,8 @@ recovery code, so you can get the key back without Ployz Cloud. You need the cod
 access key. When the bucket's region isn't `auto`, pass `--bucket-region` to `ployz server add`,
 `ployz recover` and `ployz backup adopt`.
 
-Use the same release line that wrote the bucket. A 0.x recovery code and
-bucket work together on 0.x. The private 1.0 preview can't use them to start
+Use the same release line that wrote the bucket. A 0.4 recovery code and
+bucket work together on 0.4. The private 0.5 preview can't use them to start
 a cluster or restore a volume.
 
 In the preview, starting a cluster for recovery requires a direct,
@@ -156,9 +156,9 @@ and the dashboard says "Add a server to set sealed values.", both before and aft
 If you lose every server, check whether you kept a recovery copy on a passkey or computer.
 Without a copy or the recovery code, no one can open the values you sealed, Ployz included.
 
-On 0.x, if your organization has no sealed values when you add a server after forgetting
+On 0.4, if your organization has no sealed values when you add a server after forgetting
 the others, the new server makes a new key and prints a new recovery code. In the private
-1.0 preview, the server waits for the old key whenever Cloud still has a backup or recovery
+0.5 preview, the server waits for the old key whenever Cloud still has a backup or recovery
 copy. Even an organization with no sealed values can have a database backup that needs it.
 
 ### Start fresh
@@ -168,7 +168,7 @@ copy. Even an organization with no sealed values can have a database backup that
 > with the old key. If any server still holds that key, keep it and make a recovery
 > copy. Try the code, a passkey or a computer copy before you give up the key.
 
-#### Private 1.0 preview
+#### Private 0.5 preview
 
 1. As an owner or admin, choose **Servers → Sealed values are locked → Start over**.
    Opening the dialog changes nothing. Save the list of values to set again and
@@ -196,7 +196,7 @@ the new server has already started the cluster, run `ployz recovery rotate`
 on it and save the code it prints. Leave the server enrolled. If enrollment
 is still pending, retry the same line on that server without `--reset`.
 
-#### 0.x
+#### 0.4
 
 On the **Servers** page, **Sealed values are locked** has a **Start fresh** button. Only an owner
 or admin can use it.

@@ -426,7 +426,7 @@ for.
 
 ## Old and new versions answer at once
 
-In the private 1.0 preview, a restarting server needs a current list of
+In the private 0.5 preview, a restarting server needs a current list of
 copies from every server and confirmation from every listed proxy before
 it can take its replaced copies out of traffic. It waits up to 30 seconds
 for the lists to settle. If any server stays away, old copies can keep

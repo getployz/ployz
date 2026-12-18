@@ -460,9 +460,9 @@ agent's deploy that still has services to sign is refused instead.
 ### Upgrade servers before you sign
 
 > [!IMPORTANT]
-> The private 1.0 preview requires a fresh installation. Every service needs a signed
+> The private 0.5 preview requires a fresh installation. Every service needs a signed
 > deployment from the start. The upgrade instructions for unsigned services and old
-> volumes below apply only to 0.x installations.
+> volumes below apply only to 0.4 installations.
 
 A server on Ployz 0.3 checks no signature, and a server on 0.4.0-beta.2 or earlier reads only
 the older kind, so each refuses every version a newer `ployz` signs, and every rollback or
@@ -532,8 +532,8 @@ volume's data began, on the server whose containers use it, so afterwards they w
 
 - Deploys from CI with a key, **Deploy** in the dashboard and `ployz deploy` all work through
   Ployz Cloud.
-- You can use `ployz service move` and `ployz volume mirror`. Only 0.x offers
-  `ployz volume failover`. In the private 1.0 preview, [moving a writer](../services/move-a-volume.md)
+- You can use `ployz service move` and `ployz volume mirror`. Only 0.4 offers
+  `ployz volume failover`. In the private 0.5 preview, [moving a writer](../services/move-a-volume.md)
   requires the current writer to hand over the volume.
 
 A Mirror made before that deploy keeps the old data and never becomes ready to take over. Once the

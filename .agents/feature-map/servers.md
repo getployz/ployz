@@ -657,15 +657,6 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 - **Compat:** CLI→daemon: a joining `ployz` older than its peers can't read their answers (≤0.3.3 vs sealed variables)
 - **Docs:** troubleshooting/servers.md#a-new-server-joined-but-global-catch-up-cant-read-another-server
 
-### SRV-73 A server whose cluster store was lost refills it
-- **Surface:** daemon
-- **Reach:** stop Ployz, delete `/var/lib/ployz/corrosion/store.db`, start Ployz; or `docker stop ployz-corrosion`
-- **Proof:** commands through that Server fail with `error: this Server's Cluster store holds no other Server…` until it refills, usually within a minute, then `ployz server ls` through it lists every Server; a stopped `ployz-corrosion` restarts within seconds
-- **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
-- **Drive:** verify-server
-- **Compat:** none
-- **Docs:** troubleshooting/servers.md#a-servers-cluster-store-was-lost
-
 ### SRV-74 Retry a failed add, and see servers that never joined
 - **Surface:** CLI
 - **Reach:** interrupt `ployz server add root@HOST` after Cloud took the Server (e.g. kill during daemon install), rerun with other `--storage`; or use a token on a host that never joins, then `ployz server add` another

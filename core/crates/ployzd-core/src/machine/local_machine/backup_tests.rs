@@ -352,7 +352,7 @@ async fn contents(bucket: &Bucket) -> [Option<bytes::Bytes>; 2] {
     [read(key_copy_key()).await, read(record_key()).await]
 }
 
-/// What Ployz 0.x keeps at `ployz/sealing-key`: a copy with no `line`.
+/// What Ployz 0.4 and earlier keep at `ployz/sealing-key`: a copy with no `line`.
 fn copy_from_0x(key: &SealingKey) -> Vec<u8> {
     let backup =
         super::super::sealing_recovery::back_up(key, &ployz_core::RecoveryCode::generate());

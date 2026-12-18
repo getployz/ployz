@@ -104,8 +104,8 @@ The repository's `.github/workflows/ployz-sh.yml` Direct-Uploads the staged site
 | `https://ployz.sh` | `install.sh` from this repo |
 | `https://ployz.sh/stable` | `channels` branch file `stable` |
 | `https://ployz.sh/beta` | `channels` branch file `beta` |
-| `https://ployz.sh/v<major>/stable` | `channels` branch file `v<major>/stable` |
-| `https://ployz.sh/v<major>/beta` | `channels` branch file `v<major>/beta` |
+| `https://ployz.sh/<line>/stable` | `channels` branch file `<line>/stable` |
+| `https://ployz.sh/<line>/beta` | `channels` branch file `<line>/beta` |
 
 Needs repo secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
 
@@ -113,9 +113,9 @@ Apex and channel URLs must serve these bodies.
 
 ## Machine daemon
 
-The unpublished `1.0.0-beta.1` trial is for fresh clusters only. Keep it off
-published channels. A 1.x Machine requires `body_v1` in `machine.json`.
-A 0.x daemon requires `body`. Neither release converts the other record.
+The unpublished `0.5.0-beta.1` trial is for fresh clusters only. Keep it off
+published channels. A 0.5 Machine requires `body_v1` in `machine.json`.
+A 0.4 or earlier daemon requires `body`. Neither release converts the other record.
 On a Linux Server the bootstrap checks the disk with the signed daemon
 before replacing the CLI. The installer and upgrade worker check under the
 installation lock before changing an upgrade receipt. Direct preparation and
@@ -127,12 +127,12 @@ place. Never rename the field to bypass a refusal.
 
 The [release manifest](../crates/ployz-core/release-archives.txt) names the
 two daemon archives `ployzd_v1_linux_amd64.tar.gz` and `ployzd_v1_linux_arm64.tar.gz`.
-Never add a 0.x alias to the archives or checksums. An installed 0.x daemon
-looks up its own archive name in the signed checksums before it replaces
+Never add a `ployzd_linux_*` alias to the archives or checksums. An installed
+0.4 or earlier daemon looks up its own archive name in the signed checksums before it replaces
 itself, even when the operator requests an exact version. The four CLI
 archive names stay the same.
 
-`ployzd install` on Linux installs or replaces a Machine daemon. It accepts `--version stable`, `--version beta`, or an exact version. A channel reads the daemon's own line pointer, `ployz.sh/v<major>/<channel>`, and keeps an installed daemon that is newer than the pointer. The requested version and any installed daemon must be on the installer's release line. An exact version can move a Machine backwards within that line. Use `--software-only` for ordinary replacement after the Machine has already been prepared. Setup downloads and verifies the CLI release's daemon as a temporary bootstrap, then that daemon installs the selected Machine release through this interface.
+`ployzd install` on Linux installs or replaces a Machine daemon. It accepts `--version stable`, `--version beta`, or an exact version. A channel reads the daemon's own line pointer, `ployz.sh/<line>/<channel>` (such as `v0.5`), and keeps an installed daemon that is newer than the pointer. The requested version and any installed daemon must be on the installer's release line. An exact version can move a Machine backwards within that line. Use `--software-only` for ordinary replacement after the Machine has already been prepared. Setup downloads and verifies the CLI release's daemon as a temporary bootstrap, then that daemon installs the selected Machine release through this interface.
 
 ## Management transport
 

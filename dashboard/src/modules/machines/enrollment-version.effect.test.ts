@@ -24,7 +24,7 @@ it.effect("the dashboard's line refuses other release lines and releases older t
     const behind = yield* Effect.flip(check("0.4.0-beta.3", "0.4.0-beta.3", "0.4.0-beta.10"));
     assert.instanceOf(behind, Conflict);
     assert.include(behind.message, "Your Servers run Ployz 0.4.0-beta.10");
-    const mixed = yield* Effect.flip(check("1.0.0", "0.4.0", "1.0.0"));
+    const mixed = yield* Effect.flip(check("0.5.0", "0.4.0", "0.5.0"));
     assert.instanceOf(mixed, Conflict);
     assert.include(mixed.message, "0.4.0");
     for (const releases of [["0.4.0-beta.3"], ["0.4.0-beta.1", "0.4.0-beta.2"], ["", "dev"], []]) {

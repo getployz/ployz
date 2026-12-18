@@ -116,8 +116,8 @@ async fn bootstrap_can_repair_a_missing_daemon_but_cannot_cross_lines() {
     for (script, expected) in [
         ("exit 127", Some(false)),
         ("echo 0.4.0", None),
-        ("echo 1.2.3", Some(false)),
-        ("echo 2.0.0", None),
+        ("echo 0.5.0-beta.0", Some(false)),
+        ("echo 1.2.3", None),
         (concat!("echo ", env!("CARGO_PKG_VERSION")), Some(true)),
     ] {
         let host = remote(

@@ -4592,7 +4592,7 @@ dependencies = [
 
 [[package]]
 name = "ployz"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "anstream",
  "base64 0.22.1",
@@ -4664,7 +4664,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-agent-tools"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -4683,7 +4683,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-authority"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -4702,7 +4702,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-build"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4728,7 +4728,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-client"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "anstream",
  "base64 0.22.1",
@@ -4793,7 +4793,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-config-wasm"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.3.4",
@@ -4805,7 +4805,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-connect"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "bytes",
  "futures-util",
@@ -4842,7 +4842,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-core"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -4874,7 +4874,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-decide"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "ployz-core",
  "serde",
@@ -4884,7 +4884,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-host"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "nix 0.29.0",
  "ployz-build",
@@ -4896,7 +4896,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-model"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -4924,7 +4924,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-project"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "hex",
  "oxc_allocator",
@@ -4945,7 +4945,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-sdk"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "napi",
  "napi-build",
@@ -4964,7 +4964,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-store"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -4991,7 +4991,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-testkit"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -5016,7 +5016,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-ui"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "anstream",
  "anstyle",
@@ -5044,7 +5044,7 @@ dependencies = [
 
 [[package]]
 name = "ployz-verify"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "ployz",
  "ployz-core",
@@ -5057,7 +5057,7 @@ dependencies = [
 
 [[package]]
 name = "ployzd"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "axum",
  "bytes",
@@ -5103,7 +5103,7 @@ dependencies = [
 
 [[package]]
 name = "ployzd-api"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -5153,7 +5153,7 @@ dependencies = [
 
 [[package]]
 name = "ployzd-core"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -5234,7 +5234,7 @@ dependencies = [
 
 [[package]]
 name = "ployzd-volplugin"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "axum",
  "bollard",
@@ -6577,7 +6577,7 @@ dependencies = [
 
 [[package]]
 name = "sqlite-probe"
-version = "1.0.0-beta.1"
+version = "0.5.0-beta.1"
 dependencies = [
  "rusqlite",
  "thiserror 2.0.20",

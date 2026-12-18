@@ -1015,7 +1015,7 @@ impl PoolStorage {
 /// Why recovery leaves `pool` where it is: its label lacks this line's comment.
 fn earlier_line(pool: &str) -> PluginError {
     format!(
-        "Machine Pool {pool} wasn't created by Ployz 1.x and may hold an earlier Ployz's data; this Server won't import it"
+        "Machine Pool {pool} wasn't created by Ployz 0.5 and may hold an earlier Ployz's data; this Server won't import it"
     )
     .into()
 }
@@ -1486,7 +1486,7 @@ esac
         assert!(!storage.backing().exists());
     }
 
-    /// A disk holding a device Pool Ployz 0.x made, attached again or left after its
+    /// A disk holding a device Pool Ployz 0.4 or earlier made, attached again or left after its
     /// uninstall, is never imported: recovery refuses, and creates no Pool beside it.
     #[tokio::test]
     async fn recovery_never_imports_a_device_pool_an_earlier_ployz_made() {
@@ -1503,7 +1503,7 @@ esac
             }
             let failure = storage.recover(UnlabeledBacking::Remove).await.unwrap_err();
             assert!(
-                failure.to_string().contains("wasn't created by Ployz 1.x"),
+                failure.to_string().contains("wasn't created by Ployz 0.5"),
                 "{failure}"
             );
             assert_eq!(storage.has_device_pool().unwrap(), marked);

@@ -265,7 +265,7 @@ fn named_storage_retries_only_the_same_unambiguous_device_pool() {
                 "foreign" => "single Machine Pool",
                 "ambiguous" => "ambiguous",
                 "other-device" => "not backed solely",
-                "earlier" => "wasn't created by Ployz 1.x",
+                "earlier" => "wasn't created by Ployz 0.5",
                 _ => unreachable!(),
             };
             assert!(failure.contains(expected), "{failure}");

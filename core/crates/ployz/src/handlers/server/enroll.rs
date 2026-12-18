@@ -1052,7 +1052,7 @@ mod tests {
             "{}",
             refused.message
         );
-        let mixed = check_install_version("1.0.0", releases(&["0.4.0", "1.0.0"])).unwrap_err();
+        let mixed = check_install_version("0.5.0", releases(&["0.4.0", "0.5.0"])).unwrap_err();
         assert_eq!(mixed.report().code, RpcErrorCode::Unsupported);
         for allowed in [
             &["0.4.0-beta.3"][..],
@@ -1141,7 +1141,7 @@ mod tests {
             "--cluster-name",
             "acme",
             "--version",
-            "1.3.0",
+            "0.5.3",
             "--abandon-sealing-key",
             "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
             "--reset",
@@ -1257,7 +1257,7 @@ mod tests {
                 &["--storage", "zfs:/dev/disk/by-id/virtio data"],
                 &["--storage", "zfs:/dev/disk/by-id/virtio data"],
             ),
-            (&["--version", "1.3.0"], &["--version", "1.3.0"]),
+            (&["--version", "0.5.3"], &["--version", "0.5.3"]),
             (&["--cluster-name", "acme"], &["--cluster-name", "acme"]),
             (
                 &[
@@ -1300,7 +1300,7 @@ mod tests {
                 "--ingress-closed",
                 "--yes",
                 "--version",
-                "1.3.0",
+                "0.5.3",
                 "--label-add",
                 "k=a b",
                 "--storage",
@@ -1310,7 +1310,7 @@ mod tests {
             ])
             .unwrap(),
             format!(
-                "curl -fsSL https://ployz.sh/ | sh -s -- {version} && sudo --preserve-env=PLOYZ_ENROLL_TOKEN ployz server add --key {} --name web-1 --storage 'zfs:/dev/x y' --label-add 'k=a b' --version 1.3.0 --yes --ingress-closed",
+                "curl -fsSL https://ployz.sh/ | sh -s -- {version} && sudo --preserve-env=PLOYZ_ENROLL_TOKEN ployz server add --key {} --name web-1 --storage 'zfs:/dev/x y' --label-add 'k=a b' --version 0.5.3 --yes --ingress-closed",
                 device_line()
             )
         );
@@ -1403,7 +1403,7 @@ mod tests {
                 "--network",
                 "10.9.0.0/16",
                 "--version",
-                "1.3.0",
+                "0.5.3",
             ],
             &[
                 "--token-stdin",
@@ -1448,7 +1448,7 @@ mod tests {
     fn an_environment_sourced_version_is_pasted_and_a_default_is_not() {
         const CHILD: &str = "PLOYZ_PIN_ENV_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            for (version, pasted_flag) in [(Some("1.9.9"), true), (None, false)] {
+            for (version, pasted_flag) in [(Some("0.5.9"), true), (None, false)] {
                 let mut child = std::process::Command::new(std::env::current_exe().unwrap());
                 child
                     .args([
@@ -1474,7 +1474,7 @@ mod tests {
         }
         let shape = shaped(&[]).unwrap();
         if std::env::var(CHILD).unwrap() == "given" {
-            assert_eq!(shape, ["--version", "1.9.9"]);
+            assert_eq!(shape, ["--version", "0.5.9"]);
         } else {
             assert!(shape.is_empty(), "{shape:?}");
         }

@@ -173,8 +173,8 @@ pub struct BucketKeyCopy {
     pub generation: u64,
 }
 
-/// The release line that wrote a bucket's copy of the Sealing Key. A Ployz 0.x copy has no
-/// `line`, so 1.x never seeds a recovery from it, and 0.x refuses a copy that has one.
+/// The release line that wrote a bucket's copy of the Sealing Key. A copy from Ployz 0.4 or earlier has no
+/// `line`, so 0.5 and later never seed a recovery from it, and 0.4 and earlier refuse a copy that has one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum KeyCopyLine {
     #[serde(rename = "v1")]
@@ -586,7 +586,7 @@ mod keys {
             assert_eq!(keys().open_record(&record), Ok(&b"{}"[..]));
         }
 
-        /// Ployz 0.x sealed these with the same Sealing secret as `keys()`.
+        /// Ployz 0.4 and earlier sealed these with the same Sealing secret as `keys()`.
         #[test]
         fn nothing_ployz_0x_sealed_opens() {
             let chunk = crate::hex::decode::<53>(

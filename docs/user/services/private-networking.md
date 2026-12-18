@@ -252,7 +252,7 @@ and running `off` again finishes the removal.
   [healthcheck](settings.md#healthcheck) if it has one. One that passed stays even if its check
   fails later, and its service card shows an amber **⚠**. While no replica is ready, the name
   doesn't resolve. Check that service's **Logs**.
-- **In the private 1.0 preview, every service needs a signature from its first deploy.**
+- **In the private 0.5 preview, every service needs a signature from its first deploy.**
   Private DNS lists only replicas from an approved deployment. Use a
   [passkey](../deploy/deployments.md#deploy-from-the-dashboard), an
   [approved device](../deploy/deployments.md#deploy-from-an-approved-device) or an

@@ -288,7 +288,7 @@ pub async fn observe_doors(client: &mut Client) -> Result<Doors, Failure> {
 
 /// Declare `doors` as the Cluster's Doors on the entry, so a joiner, a restart and every
 /// reader follow them. It writes even when the entry already shows them, since another
-/// operator's declaration may not have reached it yet. Every 1.x Server serves
+/// operator's declaration may not have reached it yet. Every 0.5 Server serves
 /// SetClusterDoors, so an entry that refuses it or can't be reached fails the command and
 /// no Server's Doors change: setting Doors the Cluster doesn't declare would have a joiner
 /// and a restart undo them, and another Server is never asked in the entry's place.

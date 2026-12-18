@@ -2134,15 +2134,15 @@ mod tests {
 
     fn without_allow_downgrade() -> Option<Rerun> {
         let root = crate::cli::command()
-            .try_get_matches_from(["ployz", "server", "upgrade", "1.3.0", "b"])
+            .try_get_matches_from(["ployz", "server", "upgrade", "0.5.3", "b"])
             .unwrap();
         Some(Rerun::again(&root))
     }
 
     #[test]
     fn an_older_target_needs_allow_downgrade_without_a_terminal() {
-        let older = MachineRelease::parse("1.3.0").unwrap();
-        let servers = [running('a', "1.3.0"), running('b', "1.3.1")];
+        let older = MachineRelease::parse("0.5.3").unwrap();
+        let servers = [running('a', "0.5.3"), running('b', "0.5.4")];
         let refused = confirm_downgrades(&servers, &older, without_allow_downgrade())
             .unwrap_err()
             .report();
@@ -2160,11 +2160,11 @@ mod tests {
 
     #[test]
     fn a_same_or_newer_target_never_asks() {
-        for target in ["1.3.1", "1.3.2", "stable", "beta"] {
+        for target in ["0.5.4", "0.5.5", "stable", "beta"] {
             let release = MachineRelease::parse(target).unwrap();
             assert!(
                 confirm_downgrades(
-                    &[running('a', "1.3.1")],
+                    &[running('a', "0.5.4")],
                     &release,
                     without_allow_downgrade()
                 )
@@ -2173,7 +2173,7 @@ mod tests {
             );
         }
         // A version Ployz never published can't be compared, so the daemon decides.
-        let older = MachineRelease::parse("1.3.0").unwrap();
+        let older = MachineRelease::parse("0.5.3").unwrap();
         assert!(
             confirm_downgrades(&[running('a', "dev")], &older, without_allow_downgrade()).is_ok()
         );
