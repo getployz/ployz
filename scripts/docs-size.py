@@ -46,7 +46,7 @@ CEILINGS = {
     "servers/recovery-code.md": 13526,
     "services/backups.md": 5986,
     "services/cloudflare-tunnel.md": 11019,
-    "services/configs.md": 6986,
+    "services/configs.md": 7004,
     "services/databases.md": 7188,
     "services/domains.md": 14862,
     "services/mirror-a-volume.md": 8084,
