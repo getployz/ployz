@@ -21,12 +21,20 @@ use ployz_core::{
 use super::{Admit, Error, LocalMachine};
 use crate::github::{
     head::{GithubApi, HeadError},
-    oidc::{IssuerKeys, ProofRefusal},
+    oidc::{IssuerKeys, ProofRefusal, TokenRefusal},
 };
 
 /// What a rule grant learns from GitHub: a token's verified claims, a branch head, and
 /// how a branch stands to a commit.
 pub trait Github: Sync {
+    /// The claims of `token` once its signature, issuer and lifetime at `now` check out,
+    /// before any rule is known.
+    fn verify(
+        &self,
+        token: &str,
+        now: Timestamp,
+    ) -> impl Future<Output = Result<GithubClaims, TokenRefusal>> + Send;
+
     /// The claims of `token` once its signature, issuer and every claim `rule` names for
     /// a build under `authority` check out, and its lifetime at `now`.
     fn claims(
@@ -94,6 +102,10 @@ fn lab_github() -> Option<url::Url> {
 }
 
 impl Github for GithubOnline {
+    async fn verify(&self, token: &str, now: Timestamp) -> Result<GithubClaims, TokenRefusal> {
+        self.keys.verify(token, now).await
+    }
+
     async fn claims(
         &self,
         rule: &AutoDeployRule,
@@ -140,6 +152,10 @@ impl FixedGithub {
 
 #[cfg(any(test, feature = "test-support"))]
 impl Github for FixedGithub {
+    async fn verify(&self, token: &str, now: Timestamp) -> Result<GithubClaims, TokenRefusal> {
+        crate::github::oidc::verify(token, &self.keys, now)
+    }
+
     async fn claims(
         &self,
         rule: &AutoDeployRule,

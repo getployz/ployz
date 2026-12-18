@@ -1636,6 +1636,7 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         )),
         LocalMachineError::RuleGrantRefused(_)
         | LocalMachineError::RuleProofRefused(_)
+        | LocalMachineError::RuleRunnerRefused(_)
         | LocalMachineError::RuleHeadUnread(_) => Err(build_refused(
             &error,
             ployz_core::BUILD_GRANT_RULE_CAPABILITY,

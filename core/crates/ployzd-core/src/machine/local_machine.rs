@@ -140,6 +140,7 @@ mod management_client;
 mod push_target;
 pub mod rule_deploy;
 pub mod rule_grant;
+pub mod rule_runner;
 mod sealing;
 pub use sealing::Error as SealingError;
 mod sealing_recovery;
@@ -255,6 +256,8 @@ pub enum Error {
     #[error("This Server refused the rule build's GitHub token: {0}")]
     RuleProofRefused(crate::github::oidc::ProofRefusal),
     /// This Server could not read the approved branch's head from GitHub.
+    #[error("{0}")]
+    RuleRunnerRefused(rule_runner::RuleRunnerRefusal),
     #[error("This Server could not read the approved branch's head from GitHub")]
     RuleHeadUnread(#[source] crate::github::head::HeadError),
     /// Device enforcement refused an Operator's `Build` or `MintBuildGrant`. The refusal

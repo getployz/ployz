@@ -634,6 +634,14 @@ impl Slow {
 }
 
 impl Github for Slow {
+    async fn verify(
+        &self,
+        token: &str,
+        now: Timestamp,
+    ) -> Result<ployz_core::authority::GithubClaims, crate::github::oidc::TokenRefusal> {
+        self.inner.verify(token, now).await
+    }
+
     async fn claims(
         &self,
         rule: &ployz_core::authority::AutoDeployRule,

@@ -1970,7 +1970,7 @@ impl GrantMachine {
             endpoint,
             local.clone(),
             MachineApi::builder(owner).build(),
-            Arc::clone(&grants),
+            Arc::new(management::Builds::from(Arc::clone(&grants))),
             shutdown.clone(),
         ));
         Self {

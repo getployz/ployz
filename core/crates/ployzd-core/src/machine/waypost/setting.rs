@@ -8,10 +8,12 @@ use std::{
 
 use iroh::Signature;
 use ployz_core::{
-    CertificateHost, ClusterName, IngressDoors, MachineId,
+    CertificateHost, ClusterName, IngressDoors, MachineId, RequestedServiceSpec, RuleId,
+    SealingPublicKey, ServiceName,
     authority::{
-        BucketApproval, Member, RecordDigest,
+        AutoDeployRule, BucketApproval, Member, RecordDigest, Signed,
         bucket::{self, BucketFacts},
+        rule::template,
     },
 };
 pub(in crate::machine) use ployz_decide::settings::Admission;
@@ -23,6 +25,9 @@ use crate::machine::LocalMachineRecord;
 
 const MAX_SETTINGS: usize = super::directory::MAX_ITEMS / 4;
 const MAX_SETTING_BYTES: usize = super::directory::MAX_BYTES / 16;
+/// One rule and its specs may take an eighth of the settings budget, so a large config
+/// file in one spec never crowds out every other setting.
+pub(crate) const MAX_RULE_BYTES: usize = MAX_SETTING_BYTES / 8;
 /// A witness part names at most this many changes, so it fits one fact.
 const WITNESS_PART: usize = 256;
 const WITNESS_PARTS: usize = MAX_SETTINGS.div_ceil(WITNESS_PART);
@@ -48,6 +53,9 @@ pub(crate) enum Value {
         member: Member,
         accepts: bool,
     },
+    /// An automatic deploy rule a person signed, with the spec of each of its Services.
+    /// Counts only while current trust approves the signature.
+    Rule(Box<HeldRule>),
     /// The author's withdrawal `withdrawal` took these exact changes, current here
     /// and signed by Members that have now left, as still current. Counts only
     /// while the author is active. Never a setting of its own.
@@ -58,6 +66,99 @@ pub(crate) enum Value {
     },
 }
 
+/// A signed rule and the specs whose digests it approves, keyed by Service.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HeldRule {
+    pub rule: RuleId,
+    pub signed: Signed<AutoDeployRule>,
+    pub templates: BTreeMap<ServiceName, RequestedServiceSpec>,
+}
+
+/// Why a Server won't hold a rule.
+#[derive(Debug, thiserror::Error, Eq, PartialEq)]
+pub enum RuleRefusal {
+    #[error("the rule's body is not an automatic deploy rule")]
+    Body,
+    #[error("the rule names another rule ID")]
+    Id,
+    #[error("the rule is for another Cluster")]
+    Cluster,
+    #[error("a preview rule's specs can't be held yet")]
+    Preview,
+    #[error("the specs don't match the Services the rule approves")]
+    Services,
+    #[error("the spec of {0} doesn't match the template the rule approves")]
+    Template(ServiceName),
+    #[error(
+        "the rule and its specs take {} KiB, and a Cluster holds at most {} KiB per rule. Move large config files out of the specs.",
+        .0.div_ceil(1024),
+        MAX_RULE_BYTES / 1024
+    )]
+    TooLarge(usize),
+    #[error("Servers already hold generation {held} of this rule, newer than {offered}")]
+    Older { held: u64, offered: u64 },
+}
+
+impl HeldRule {
+    pub(crate) fn new(
+        signed: Signed<AutoDeployRule>,
+        templates: BTreeMap<ServiceName, RequestedServiceSpec>,
+    ) -> Result<Self, RuleRefusal> {
+        let rule = serde_json::from_str::<AutoDeployRule>(&signed.body)
+            .map_err(|_| RuleRefusal::Body)?
+            .rule;
+        Ok(Self {
+            rule,
+            signed,
+            templates,
+        })
+    }
+
+    /// The rule's body, unverified: who signed it is read against trust only when a read
+    /// counts it.
+    pub(crate) fn body(&self) -> Result<AutoDeployRule, RuleRefusal> {
+        serde_json::from_str(&self.signed.body).map_err(|_| RuleRefusal::Body)
+    }
+
+    /// Check what a Server can check without trust: the body names this rule in
+    /// `cluster`, every Service has exactly the spec whose template the rule approves,
+    /// and the whole fits [`MAX_RULE_BYTES`]. Returns the body.
+    pub(crate) fn fits(&self, cluster: SealingPublicKey) -> Result<AutoDeployRule, RuleRefusal> {
+        let size = serde_json::to_vec(self)
+            .map_err(|_| RuleRefusal::Body)?
+            .len();
+        if size > MAX_RULE_BYTES {
+            return Err(RuleRefusal::TooLarge(size));
+        }
+        let body = self.body()?;
+        if body.rule != self.rule {
+            return Err(RuleRefusal::Id);
+        }
+        if body.cluster != cluster {
+            return Err(RuleRefusal::Cluster);
+        }
+        if body.preview.is_some() {
+            return Err(RuleRefusal::Preview);
+        }
+        if !body
+            .services
+            .iter()
+            .map(|service| &service.name)
+            .eq(self.templates.keys())
+        {
+            return Err(RuleRefusal::Services);
+        }
+        for service in &body.services {
+            let spec = &self.templates[&service.name];
+            if template(spec, &body.namespace).ok() != Some(service.template) {
+                return Err(RuleRefusal::Template(service.name.clone()));
+            }
+        }
+        Ok(body)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Subject<'a> {
     Name,
@@ -65,6 +166,7 @@ enum Subject<'a> {
     Bucket,
     Certificate(&'a CertificateHost),
     Ingress(&'a Member),
+    Rule(RuleId),
     Witness,
 }
 
@@ -76,6 +178,7 @@ impl Value {
             Self::Bucket(_) => Subject::Bucket,
             Self::Certificate { host, .. } => Subject::Certificate(host),
             Self::Ingress { member, .. } => Subject::Ingress(member),
+            Self::Rule(held) => Subject::Rule(held.rule),
             Self::Witness { .. } => Subject::Witness,
         }
     }
@@ -230,7 +333,8 @@ fn named(item: &Setting) -> Option<&BTreeSet<Id>> {
         | Value::Doors(_)
         | Value::Bucket(_)
         | Value::Certificate { .. }
-        | Value::Ingress { .. } => None,
+        | Value::Ingress { .. }
+        | Value::Rule(_) => None,
     }
 }
 
@@ -299,13 +403,20 @@ impl LocalMachineRecord {
         }
         let mut floor = 0;
         for prior in priors.flatten() {
-            if let (Value::Bucket(approval), Some(cluster)) =
-                (&prior.value, self.membership_cluster)
-            {
-                let Ok(held) = bucket::installed(approval, cluster) else {
-                    return Admission::Refuse;
-                };
-                floor = floor.max(held.record.generation);
+            match (&prior.value, self.membership_cluster) {
+                (Value::Bucket(approval), Some(cluster)) => {
+                    let Ok(held) = bucket::installed(approval, cluster) else {
+                        return Admission::Refuse;
+                    };
+                    floor = floor.max(held.record.generation);
+                }
+                (Value::Rule(held), _) => {
+                    let Ok(body) = held.body() else {
+                        return Admission::Refuse;
+                    };
+                    floor = floor.max(body.generation);
+                }
+                _ => {}
             }
         }
         let valid = match &item.value {
@@ -317,6 +428,10 @@ impl LocalMachineRecord {
                     .is_ok_and(|held| held.record.generation > floor)
             }),
             Value::Ingress { member, .. } => *member == item.author,
+            // Current trust decides whether it counts when read, as a bucket's does.
+            Value::Rule(held) => self.membership_cluster.is_some_and(|cluster| {
+                held.fits(cluster).is_ok_and(|body| body.generation > floor)
+            }),
             Value::Witness {
                 withdrawal,
                 part,
@@ -494,6 +609,7 @@ impl LocalMachineRecord {
             | Value::Bucket(_)
             | Value::Certificate { .. }
             | Value::Ingress { .. }
+            | Value::Rule(_)
             | Value::Witness { .. } => None,
         }
     }
@@ -509,6 +625,7 @@ impl LocalMachineRecord {
                     | Value::Bucket(_)
                     | Value::Certificate { .. }
                     | Value::Ingress { .. }
+                    | Value::Rule(_)
                     | Value::Witness { .. },
                 ) => {
                     return Err(SettingConflict("Doors"));
@@ -542,9 +659,42 @@ impl LocalMachineRecord {
                 | Value::Doors(_)
                 | Value::Certificate { .. }
                 | Value::Ingress { .. }
+                | Value::Rule(_)
                 | Value::Witness { .. },
             ) => Err(SettingConflict("backup bucket")),
         }
+    }
+
+    /// The rule this Cluster holds under `id`, signed by a key trusted now.
+    pub(crate) fn held_rule(&self, id: RuleId) -> Result<Option<HeldRule>, SettingConflict> {
+        match self.one(
+            &heads(&self.history, Subject::Rule(id)),
+            "automatic deploy rule",
+        )? {
+            None => Ok(None),
+            Some(Value::Rule(held)) => Ok(Some(HeldRule::clone(held))),
+            Some(
+                Value::Name(_)
+                | Value::Doors(_)
+                | Value::Bucket(_)
+                | Value::Certificate { .. }
+                | Value::Ingress { .. }
+                | Value::Witness { .. },
+            ) => Err(SettingConflict("automatic deploy rule")),
+        }
+    }
+
+    /// Every rule this Cluster holds that counts, skipping one Servers disagree on.
+    pub(crate) fn held_rules(&self) -> Vec<HeldRule> {
+        let ids: BTreeSet<RuleId> = settings(&self.history)
+            .filter_map(|(_, item)| match &item.value {
+                Value::Rule(held) => Some(held.rule),
+                _ => None,
+            })
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| self.held_rule(id).ok().flatten())
+            .collect()
     }
 
     pub(crate) fn certificate_policy(
@@ -567,6 +717,7 @@ impl LocalMachineRecord {
                 | Value::Doors(_)
                 | Value::Bucket(_)
                 | Value::Ingress { .. }
+                | Value::Rule(_)
                 | Value::Witness { .. },
             ) => {
                 return Err(SettingConflict(what));
@@ -623,6 +774,14 @@ impl Counts<'_> {
                             },
                         )
                 }
+                Value::Rule(held) => record.membership_cluster.is_some_and(|cluster| {
+                    let mut budget = ployz_core::authority::Budget::default();
+                    let trusted = record.trusted_keys();
+                    budget.charge(&held.signed, &trusted).is_ok_and(|charged| {
+                        ployz_core::authority::rule::verify_signature(charged, Some(cluster))
+                            .is_ok()
+                    })
+                }),
                 Value::Name(_)
                 | Value::Doors(_)
                 | Value::Certificate { .. }

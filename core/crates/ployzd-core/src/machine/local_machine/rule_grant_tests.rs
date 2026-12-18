@@ -401,6 +401,14 @@ struct ForgetDuringWait<'a> {
 
 #[cfg(test)]
 impl Github for ForgetDuringWait<'_> {
+    async fn verify(
+        &self,
+        token: &str,
+        now: Timestamp,
+    ) -> Result<GithubClaims, crate::github::oidc::TokenRefusal> {
+        self.github.verify(token, now).await
+    }
+
     async fn claims(
         &self,
         rule: &AutoDeployRule,
@@ -1156,6 +1164,14 @@ struct KeyRemovedDuringWait<'a> {
 
 #[cfg(test)]
 impl Github for KeyRemovedDuringWait<'_> {
+    async fn verify(
+        &self,
+        token: &str,
+        now: Timestamp,
+    ) -> Result<GithubClaims, crate::github::oidc::TokenRefusal> {
+        self.github.verify(token, now).await
+    }
+
     async fn claims(
         &self,
         rule: &AutoDeployRule,
