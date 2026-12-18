@@ -731,7 +731,7 @@ async fn wait_joined(
                 Enrollment::Pending => tokio::time::sleep(JOIN_POLL).await,
                 Enrollment::Failed { failure } => {
                     if shown != Some(failure.at) {
-                        crate::ui::note(failed_run(&failure));
+                        crate::ui::warn(failed_run(&failure));
                         shown = Some(failure.at);
                     }
                     tokio::time::sleep(JOIN_POLL).await;
