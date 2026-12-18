@@ -67,11 +67,10 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
         for adding in servers_being_added(leaf, context).await {
             match &adding.failure {
                 Some(failure) => ui::warn(format!(
-                    "{} failed at its {} step: {}\n{}",
+                    "{} failed at its {} step. {}",
                     adding.name.as_deref().unwrap_or("A Server being added"),
                     failure.step.as_str(),
-                    failure.error,
-                    super::enroll::run_again(failure)
+                    super::enroll::failure_lines(failure)
                 )),
                 None => ui::note(printable(&format!(
                     "{} is {}.",

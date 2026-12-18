@@ -261,7 +261,7 @@ describe("setup report blockers and fix", () => {
 
   it("decodes a report from a CLI that sends neither", () => {
     const report = decode(failed);
-    expect(report.outcome === "failed" && [report.blockers, report.fix]).toEqual([undefined, undefined]);
+    expect(report.outcome === "failed" && [report.headline, report.blockers, report.fix, report.fixNote]).toEqual([undefined, undefined, undefined, undefined]);
   });
 
   it("keeps every blocker, codes it doesn't know included, and the fix", () => {
@@ -281,6 +281,19 @@ describe("setup report blockers and fix", () => {
         { code: "some_future_check", message: "on <ip>" },
       ],
       "replace_docker",
+    ]);
+  });
+
+  it("keeps the short lines a newer CLI sends, with addresses taken out", () => {
+    const report = decode({
+      ...failed,
+      headline: "Docker on 203.0.113.10 is too old",
+      blockers: [{ code: "docker_too_old", message: "Docker 26.1.5 is too old", summary: "Docker 26.1 (needs 29.2+)" }],
+      fix: "replace_docker",
+      fixNote: "Replaces Debian's Docker packages with Docker's own",
+    });
+    expect(report.outcome === "failed" && [report.headline, report.blockers?.[0]?.summary, report.fixNote]).toEqual([
+      "Docker on <ip> is too old", "Docker 26.1 (needs 29.2+)", "Replaces Debian's Docker packages with Docker's own",
     ]);
   });
 

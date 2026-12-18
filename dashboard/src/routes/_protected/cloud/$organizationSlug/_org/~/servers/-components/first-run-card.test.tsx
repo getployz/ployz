@@ -143,34 +143,44 @@ const failedAt = (failure: Partial<NonNullable<InstallCodeServer["failure"]>>) =
   failure: { at: "2026-10-23T10:02:00Z", step: "install" as const, error: "Docker 26.1.5 is too old", blockers: [], fix: null, ...failure },
 });
 
-it("turns the step that failed into the error and the way out, with the fix line when the server names it", async () => {
+it("leads a failed step with the headline and short lines, the fix first, and the full text under Details", async () => {
   minted();
   progress([failedAt({
-    error: "Ployz can't install on this Server until 2 problems are fixed:\n1. Docker 26.1.5 is too old\n2. Buildx 0.13.1 is too old",
-    blockers: [{ code: "docker_too_old", message: "Docker 26.1.5 is too old" }, { code: "buildx_too_old", message: "Buildx 0.13.1 is too old" }],
+    headline: "Docker on this server is too old",
+    error: "Ployz can't install on this Server until 2 problems are fixed:\ncause: docker.io 26.1.5+dfsg1",
+    blockers: [
+      { code: "docker_too_old", summary: "Docker 26.1 (needs 29.2+)", message: "Docker 26.1.5+dfsg1 from Debian's docker.io package is too old." },
+      { code: "buildx_too_old", summary: "Buildx 0.13 (needs 0.18+)", message: "Docker Buildx 0.13.1+ds1 from the docker-buildx package is too old." },
+    ],
     fix: "replace_docker",
+    fixNote: "Replaces Debian's Docker packages with Docker's own",
   })]);
   const copy = vi.fn().mockResolvedValue(undefined);
   Object.assign(navigator, { clipboard: { writeText: copy } });
   render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  await screen.findByText("Run the command again on the server.");
+  await screen.findByText("Docker on this server is too old");
   const installing = screen.getByText("Installing Ployz").closest("li");
   expect(installing?.querySelector('[data-slot="spinner"]')).toBeNull();
-  expect(installing?.textContent).toContain("2 things to fix before this server can join");
-  expect(installing?.textContent).not.toContain("until 2 problems are fixed");
-  expect(installing?.textContent).toContain("Run the command again on the server.");
-  expect(screen.getByText("Buildx 0.13.1 is too old")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Copy command to replace Docker" }));
+  expect(screen.getByText("Buildx 0.13 (needs 0.18+)")).toBeTruthy();
+  expect(screen.getByText("Replaces Debian's Docker packages with Docker's own")).toBeTruthy();
+  expect(installing?.textContent).not.toContain("docker-buildx package");
+  expect(installing?.textContent).not.toContain("Run the command again");
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(await screen.findByText(/from the docker-buildx package is too old/u)).toBeTruthy();
+  expect(installing?.querySelector("pre")?.textContent).toContain("cause: docker.io 26.1.5+dfsg1");
+  fireEvent.click(screen.getByRole("button", { name: "Copy fix command" }));
   await waitFor(() => expect(copy).toHaveBeenCalledWith(`${LINE} --replace-docker`));
 });
 
-it("expands a long error from a server that names no blockers", async () => {
+it("heads a failed download with its first line and keeps the cause under Details", async () => {
   minted();
-  progress([failedAt({ error: "Could not download bootstrap release checksums.\ncause: operation timed out" })]);
+  progress([failedAt({ step: "storage", error: "Could not download bootstrap release checksums.\ncause: operation timed out" })]);
   render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
-  expect(screen.getByText("Installing Ployz").closest("li")?.querySelector("pre")?.textContent).toBe("Could not download bootstrap release checksums.\ncause: operation timed out");
+  await screen.findByText("Could not download bootstrap release checksums.");
+  expect(screen.getByText("Run the command again on the server.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Copy fix command" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(await screen.findByText("cause: operation timed out")).toBeTruthy();
 });
 
 it("makes one code per open when React runs effects twice", async () => {
@@ -179,17 +189,6 @@ it("makes one code per open when React runs effects twice", async () => {
   render(<StrictMode><QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider></StrictMode>);
   await screen.findByText(LINE, { exact: false });
   expect(create).toHaveBeenCalledTimes(1);
-});
-
-it("offers no fix line for a failure without one, and no expand for a short one", async () => {
-  minted();
-  progress([failedAt({ step: "storage", error: "Could not download bootstrap release checksums." })]);
-  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  await screen.findByText("Run the command again on the server.");
-  const starting = screen.getByText("Starting your cluster").closest("li");
-  expect(starting?.textContent).toContain("Could not download bootstrap release checksums.");
-  expect(screen.queryByRole("button", { name: /replace Docker/u })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 });
 
 it("asks for the code a server is still running only when the card opens", async () => {

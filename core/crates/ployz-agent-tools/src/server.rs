@@ -272,8 +272,10 @@ fn adding_server(adding: &AddingServer) -> Value {
         "step": adding.step,
         "failure": adding.failure.as_ref().map(|failure| json!({
             "step": failure.step,
+            "headline": failure.headline,
             "error": failure.error,
             "blockers": failure.blockers,
+            "fix_note": failure.fix_note,
             "at": failure.at,
             "next": match failure.fix_flag() {
                 Some(flag) => format!("Ask the person to run the same install command again on the Server with {flag} added, if they agree to replace its Docker. Never run it yourself."),

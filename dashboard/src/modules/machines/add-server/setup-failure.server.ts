@@ -34,7 +34,15 @@ export const recordSetupStarted = Effect.fn("SetupFailure.started")(function* (t
 const unixSeconds = (at: Date | string) => Math.floor(new Date(at).getTime() / 1000);
 
 export function setupFailureWire(failure: SetupFailure) {
-  return { at: unixSeconds(failure.at), step: failure.step, error: failure.error, blockers: failure.blockers, fix: failure.fix };
+  return {
+    at: unixSeconds(failure.at),
+    step: failure.step,
+    headline: failure.headline ?? null,
+    error: failure.error,
+    blockers: failure.blockers.map((blocker) => ({ code: blocker.code, message: blocker.message, summary: blocker.summary ?? null })),
+    fix: failure.fix,
+    fix_note: failure.fixNote ?? null,
+  };
 }
 
 export const readServersBeingAdded = Effect.fn("SetupFailure.adding")(function* (organizationId: string) {

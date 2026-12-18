@@ -250,6 +250,7 @@ const setupReportFields = {
 };
 
 const ServerText = cleaned(Schema.String, (value) => redactIpAddresses(value).slice(0, 1_000));
+const ServerLine = cleaned(Schema.String, (value) => redactIpAddresses(value).slice(0, 200));
 const SETUP_BLOCKERS_MAX = 20;
 
 /** What token enrollment reports about its Server and how setup went. */
@@ -261,14 +262,17 @@ export const setupReportSchema = Schema.Union([
     failedStep: SetupStep,
     failedStepSeconds: Seconds,
     error: ServerText,
+    headline: Schema.optionalKey(ServerLine),
     blockers: Schema.optionalKey(Schema.Array(Schema.Struct({
       code: cleaned(Schema.String, (value) => value.slice(0, 64)),
       message: ServerText,
-    })).pipe(Schema.decodeTo(Schema.Array(Schema.Struct({ code: Schema.String, message: Schema.String })), {
+      summary: Schema.optionalKey(ServerLine),
+    })).pipe(Schema.decodeTo(Schema.Array(Schema.Struct({ code: Schema.String, message: Schema.String, summary: Schema.optionalKey(Schema.String) })), {
       decode: SchemaGetter.transform((blockers) => blockers.slice(0, SETUP_BLOCKERS_MAX)),
       encode: SchemaGetter.transform((blockers) => blockers),
     }))),
     fix: Schema.optionalKey(cleaned(Schema.String, (value) => value.slice(0, 64))),
+    fixNote: Schema.optionalKey(ServerLine),
   }),
 ]);
 

@@ -61,9 +61,13 @@ pub enum AddingStep {
 pub struct SetupFailure {
     pub at: Timestamp,
     pub step: SetupStep,
+    #[serde(default)]
+    pub headline: Option<String>,
     pub error: String,
     pub blockers: Vec<SetupBlocker>,
     pub fix: Option<SetupFix>,
+    #[serde(default)]
+    pub fix_note: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -102,6 +106,8 @@ pub enum SetupFix {
 pub struct SetupBlocker {
     pub code: String,
     pub message: String,
+    #[serde(default)]
+    pub summary: Option<String>,
 }
 
 impl SetupFailure {

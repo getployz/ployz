@@ -4,6 +4,7 @@ import { CheckIcon, XIcon } from "lucide-react";
 import { CopyButton } from "#/components/copy-button";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
 import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Separator } from "#/components/ui/separator";
@@ -22,7 +23,7 @@ import { MissingKey } from "./copy-block";
 import { pendingJoinsQueryOptions } from "./passkey-join.queries";
 import { JoinApprovalAction } from "./join-approval";
 import type { PendingJoin } from "./join-refusal";
-import { REPLACE_DOCKER, type SetupFailure } from "./setup-failure";
+import { REPLACE_DOCKER, type SetupFailure, shownFailure } from "./setup-failure";
 import { ADD_SERVERS_REFUSED, useKeepInstallCode, useMintInstallCode } from "./use-install-line";
 
 export function InstallCommand({ organizationSlug, cluster }: {
@@ -281,19 +282,8 @@ function useStalled(awaitingServer: boolean, step: InstallStep | null) {
   return stalled;
 }
 
-const HEADLINE_MAX = 160;
-
-function headline({ error, blockers }: SetupFailure) {
-  if (blockers.length > 1) return `${blockers.length} things to fix before this server can join`;
-  const first = (blockers[0]?.message ?? error).trim().split("\n", 1)[0] ?? "";
-  return first.length > HEADLINE_MAX ? `${first.slice(0, HEADLINE_MAX).trimEnd()}…` : first;
-}
-
 function FailedStep({ label, failure, replaceDocker }: { label: string; failure: SetupFailure; replaceDocker: string | null }) {
-  const [expanded, setExpanded] = useState(false);
-  const shown = headline(failure);
-  const full = (failure.blockers.length === 1 ? failure.blockers[0]?.message ?? "" : failure.error).trim();
-  const more = failure.blockers.length <= 1 && shown !== full;
+  const shown = shownFailure(failure);
   return (
     <li className="flex flex-col gap-1 py-1 text-sm">
       <span className="flex items-center gap-3">
@@ -302,24 +292,25 @@ function FailedStep({ label, failure, replaceDocker }: { label: string; failure:
         </span>
         <span>{label}</span>
       </span>
-      <div className="ph-no-capture flex min-w-0 flex-col gap-1 pl-7">
-        <p className="break-words">{shown}</p>
-        {failure.blockers.length > 1 ? (
-          <ul className="flex flex-col text-muted-foreground">
-            {failure.blockers.map((blocker, index) => <li key={index} className="break-words">{blocker.message}</li>)}
-          </ul>
-        ) : null}
-        {more && expanded ? <pre className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">{full}</pre> : null}
-        <div className="flex flex-wrap items-center gap-x-2">
-          <span className="text-muted-foreground">Run the command again on the server.</span>
-          {more ? (
-            <Button variant="link" size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-              {expanded ? "Show less" : "Show more"}
-            </Button>
-          ) : null}
+      <div className="ph-no-capture flex min-w-0 flex-col gap-2 pl-7">
+        <div className="flex flex-col gap-0.5">
+          <p className="break-words font-medium">{shown.headline}</p>
+          {shown.summaries.map((summary, index) => <p key={index} className="break-words text-muted-foreground">{summary}</p>)}
+          {shown.runAgain ? <p className="text-muted-foreground">Run the command again on the server.</p> : null}
         </div>
         {replaceDocker === null ? null : (
-          <CopyButton value={replaceDocker} variant="outline" size="sm" className="w-fit" label="Copy command to replace Docker" showLabel />
+          <div className="flex flex-col gap-1">
+            <CopyButton value={replaceDocker} variant="default" size="sm" className="w-fit" label="Copy fix command" showLabel />
+            {failure.fixNote == null ? null : <p className="text-muted-foreground">{failure.fixNote}</p>}
+          </div>
+        )}
+        {shown.details.length === 0 ? null : (
+          <Collapsible className="flex flex-col gap-1">
+            <CollapsibleTrigger render={<Button variant="link" size="sm" className="h-auto self-start px-0 text-muted-foreground" />}>Details</CollapsibleTrigger>
+            <CollapsibleContent>
+              <pre className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">{shown.details.join("\n\n")}</pre>
+            </CollapsibleContent>
+          </Collapsible>
         )}
       </div>
     </li>

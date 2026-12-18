@@ -757,20 +757,45 @@ async fn wait_joined(
 
 fn failed_run(failure: &ployz_agent_tools::cloud::SetupFailure) -> String {
     format!(
-        "The Server's {} step failed: {}\n{} Still waiting...",
+        "The Server's {} step failed. {}\nStill waiting...",
         failure.step.as_str(),
-        failure.error,
-        run_again(failure)
+        failure_lines(failure)
     )
 }
 
-pub(super) fn run_again(failure: &ployz_agent_tools::cloud::SetupFailure) -> String {
-    match failure.fix_flag() {
-        Some(flag) => {
-            format!("Run the command again on the Server, adding {flag} to replace its Docker.")
+pub(super) fn failure_lines(failure: &ployz_agent_tools::cloud::SetupFailure) -> String {
+    let error = failure.error.trim();
+    let (headline, detail) = match failure.headline.as_deref() {
+        Some(headline) => (headline, error),
+        None => error.split_once('\n').unwrap_or((error, "")),
+    };
+    let mut lines = vec![headline.to_owned()];
+    lines.extend(
+        failure
+            .blockers
+            .iter()
+            .filter_map(|blocker| blocker.summary.as_deref())
+            .map(|summary| format!("  {summary}")),
+    );
+    match (failure.fix_flag(), failure.fix_note.as_deref()) {
+        (Some(flag), Some(note)) => lines.push(format!(
+            "Run the command again on the Server, adding {flag}. {}.",
+            note.trim_end_matches('.')
+        )),
+        (Some(flag), None) => lines.push(format!(
+            "Run the command again on the Server, adding {flag} to replace its Docker."
+        )),
+        (None, _) if failure.headline.is_none() => {
+            lines.push("Run the command again on the Server.".to_owned());
         }
-        None => "Run the command again on the Server.".to_owned(),
+        (None, _) => {}
     }
+    let detail = detail.trim();
+    if !detail.is_empty() {
+        lines.push(String::new());
+        lines.push(detail.to_owned());
+    }
+    lines.join("\n")
 }
 
 /// Without Cloud: found a new context's Cluster, or join the selected context's.
@@ -943,9 +968,10 @@ mod tests {
                     (
                         200,
                         json!({ "status": "failed", "failure": {
-                            "at": 1_766_000_000, "step": "install", "error": "Docker 26.1.5 is too old",
-                            "blockers": [{ "code": "docker_too_old", "message": "Docker 26.1.5 is too old" }],
-                            "fix": "replace_docker",
+                            "at": 1_766_000_000, "step": "install", "headline": "Docker on this server is too old",
+                            "error": "Docker 26.1.5 is too old",
+                            "blockers": [{ "code": "docker_too_old", "message": "Docker 26.1.5 is too old", "summary": "Docker 26.1 (needs 29.2+)" }],
+                            "fix": "replace_docker", "fix_note": "Replaces Debian's Docker packages with Docker's own",
                         } }),
                     )
                 } else {
