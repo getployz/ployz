@@ -159,6 +159,7 @@ async fn servers(
                 seen: seen(&machines, &unanswered),
                 regions,
                 new_environment_region,
+                adding: None,
             })
         })
         .await

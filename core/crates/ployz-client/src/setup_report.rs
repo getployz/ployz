@@ -249,6 +249,21 @@ impl SetupReport {
     }
 }
 
+pub async fn send_started(url: &str, token: &CloudEnrollToken) {
+    if do_not_track() {
+        return;
+    }
+    let Ok(http) = crate::cloud::http::builder(crate::cloud::http::REPORT_TIMEOUT).build() else {
+        return;
+    };
+    let _ = http
+        .post(url)
+        .bearer_auth(token.as_str())
+        .json(&serde_json::json!({ "outcome": "started" }))
+        .send()
+        .await;
+}
+
 fn do_not_track() -> bool {
     std::env::var_os("DO_NOT_TRACK").is_some_and(|value| !value.is_empty() && value != "0")
 }

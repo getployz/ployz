@@ -2,6 +2,7 @@ use crate::cluster::Call;
 use std::time::Duration;
 
 use clap::ArgMatches;
+use ployz_agent_tools::cloud::{AddingServer, AddingStep};
 use ployz_core::{
     Hint, InspectRequest, KeptVolume, LargePackets, ListKeptVolumesRequest, Machine,
     MachineDetails, MachineName, MachineObservation, MachineRuntime, MachineStorageObservation,
@@ -63,6 +64,24 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
         for link in unasked_dead_links(&machines, entry) {
             ui::warn(link.explained());
         }
+        for adding in servers_being_added(leaf, context).await {
+            match &adding.failure {
+                Some(failure) => ui::warn(format!(
+                    "{} failed at its {} step. {}",
+                    adding.name.as_deref().unwrap_or("A Server being added"),
+                    failure.step.as_str(),
+                    super::enroll::failure_lines(failure)
+                )),
+                None => ui::note(printable(&format!(
+                    "{} is {}.",
+                    adding.name.as_deref().unwrap_or("A new Server"),
+                    match adding.step {
+                        AddingStep::Joining => "joining",
+                        AddingStep::Installing | AddingStep::Unrecognized => "installing Ployz",
+                    }
+                ))),
+            }
+        }
         let listed = machines.iter().map(observation_json).collect::<Vec<_>>();
         let gaps = Gaps::default()
             .observed(&machines)
@@ -116,6 +135,20 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
         out.fanout("servers", &listed, &gaps, || ui::rows(&table))
             .map_err(Into::into)
     })
+}
+
+async fn servers_being_added(leaf: &ArgMatches, context: Option<&str>) -> Vec<AddingServer> {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        adding: Vec<AddingServer>,
+    }
+    let Some(credential) = super::super::route::cloud_sign_in(leaf, context).await else {
+        return Vec::new();
+    };
+    crate::cloud::account::call::<Answer>(&credential, reqwest::Method::GET, "server-adds", None)
+        .await
+        .map(|answer| answer.adding)
+        .unwrap_or_default()
 }
 
 /// The dead links to Servers this listing didn't ask, because membership reads them down.

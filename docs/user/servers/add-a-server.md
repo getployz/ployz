@@ -274,7 +274,13 @@ Under the line, **Works for one server, for 24 hours** says what the code adds, 
 below it follow the server as it goes: **Server connected**, **Installing Ployz**, **Starting your
 cluster** (or **Joining your cluster**), then **Online**.
 
-Each time the card opens it makes a new code. A code you didn't copy and no server used stops
+If a run fails, its step shows what went wrong and **Run the command again on the server.** When
+the server's Docker is too old and Ployz can replace it, **Copy command to replace Docker** copies
+the same line with `--replace-docker` added. `ployz server add --wait`, `ployz server ls` and the
+agent's `server_show` show the same failure.
+
+Each time the card opens it shows the line a server is still running, or one you copied that can
+still add a server. Otherwise it makes a new code. A code you didn't copy and no server used stops
 working then, so an old card left open can't add a server. A code you copied keeps working until
 it expires or adds its servers.
 

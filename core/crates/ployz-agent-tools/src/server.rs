@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use super::ToolId;
 use super::act::{Run, latest, operate, operations, resolve, roster, server_show, servers};
 use super::cloud::{
-    ContainersAnswer, MetricRow, MetricsAnswer, Operation, OperationsAnswer, RunState,
-    ServerReport, ServerState, ServersAnswer, UnknownEnd,
+    AddingServer, ContainersAnswer, MetricRow, MetricsAnswer, Operation, OperationsAnswer,
+    RunState, ServerReport, ServerState, ServersAnswer, UnknownEnd,
 };
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
@@ -106,7 +106,7 @@ impl Tool for ServerAdd {
     const NAME: &'static str = "server_add";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Add a Server";
-    const DESCRIPTION: &'static str = "The command a person runs to add a Server to a region. With no region it joins the default one. Nothing changes until they run it.";
+    const DESCRIPTION: &'static str = "The command a person runs to add a Server to a region. With no region it joins the default one. Nothing changes until they run it. server_show tracks it.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::Anywhere;
 
@@ -247,12 +247,43 @@ impl Tool for ServerShow {
                 }))
             })
             .collect::<Result<Vec<_>, Stop>>()?;
-        let next = answer.servers.is_empty().then_some(NO_SERVERS_NEXT);
-        Ok(json!({ "servers": shown, "seen": answer.seen, "upgrade_policy": policy, "next": next }))
+        let adding = match self.server {
+            Some(_) => Vec::new(),
+            None => answer.adding.unwrap_or_default(),
+        };
+        let next = (answer.servers.is_empty() && adding.is_empty()).then_some(NO_SERVERS_NEXT);
+        Ok(json!({
+            "servers": shown,
+            "adding": adding.iter().map(adding_server).collect::<Vec<_>>(),
+            "seen": answer.seen,
+            "upgrade_policy": policy,
+            "next": next,
+        }))
     }
 }
 
 const USAGE_MINUTES: u32 = 5;
+
+fn adding_server(adding: &AddingServer) -> Value {
+    json!({
+        "enrollment": adding.enrollment,
+        "name": adding.name,
+        "since": adding.since,
+        "step": adding.step,
+        "failure": adding.failure.as_ref().map(|failure| json!({
+            "step": failure.step,
+            "headline": failure.headline,
+            "error": failure.error,
+            "blockers": failure.blockers,
+            "fix_note": failure.fix_note,
+            "at": failure.at,
+            "next": match failure.fix_flag() {
+                Some(flag) => format!("Ask the person to run the same install command again on the Server with {flag} added, if they agree to replace its Docker. Never run it yourself."),
+                None => "Ask the person to fix what it names and run the same install command again on the Server.".to_owned(),
+            },
+        })),
+    })
+}
 
 fn host(server: &ServerReport) -> Value {
     let mut host = serde_json::to_value(server.host_posture.clone().unwrap_or_default())

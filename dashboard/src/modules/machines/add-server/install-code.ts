@@ -2,12 +2,14 @@ import { Schema } from "effect";
 import { PLOYZ_ORIGIN } from "#/lib/docs";
 import { StrictOrganizationSlug, Uuid } from "#/lib/schema";
 import { INSTALL_ORIGIN } from "#/modules/machines/installer";
+import type { SetupFailure } from "./setup-failure";
 
 export const INSTALL_CODE_SERVERS_MAX = 100;
 
 export const MintInstallCodeInput = Schema.Struct({
   organizationSlug: StrictOrganizationSlug,
   servers: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: INSTALL_CODE_SERVERS_MAX })),
+  resume: Schema.optionalKey(Schema.Boolean),
 });
 export type MintInstallCodeInput = typeof MintInstallCodeInput.Type;
 
@@ -32,6 +34,7 @@ export type InstallCodeServer = {
   readonly joined: boolean;
   readonly name: string | null;
   readonly machineId: string | null;
+  readonly failure: SetupFailure | null;
 };
 
 export type InstallCodeProgress = {
@@ -40,6 +43,11 @@ export type InstallCodeProgress = {
 };
 
 export type InstallCodeLines = { readonly shell: string; readonly cloudInit: string };
+
+export type InstallLineOptions = {
+  readonly hostDefaults?: boolean;
+  readonly replaceDocker?: boolean;
+};
 
 /** Turns on apt's automatic security updates. Servers without apt skip it. */
 const SECURITY_UPDATES = `if command -v apt-get >/dev/null 2>&1; then
@@ -66,11 +74,12 @@ fi`;
  */
 export function installCodeLines(
   { code, cloudOrigin, ployzVersion, ingressClosed }: Pick<InstallCode, "code" | "cloudOrigin" | "ployzVersion" | "ingressClosed">,
-  { hostDefaults = false }: { readonly hostDefaults?: boolean } = {},
+  { hostDefaults = false, replaceDocker = false }: InstallLineOptions = {},
 ): InstallCodeLines {
   const cloud = cloudOrigin === PLOYZ_ORIGIN ? "" : ` --cloud-url '${cloudOrigin}'`;
   const closed = ingressClosed ? " --ingress-closed" : "";
-  const shell = `curl -fsSL ${INSTALL_ORIGIN} | sh -s -- ${ployzVersion} join ${code}${cloud}${closed}`;
+  const replace = replaceDocker ? " --replace-docker" : "";
+  const shell = `curl -fsSL ${INSTALL_ORIGIN} | sh -s -- ${ployzVersion} join ${code}${cloud}${closed}${replace}`;
   const setup = hostDefaults ? [SECURITY_UPDATES, SWAPFILE].map((script) => `  - |\n${script.replace(/^/gm, "    ")}\n`).join("") : "";
   return { shell, cloudInit: `#cloud-config\nruncmd:\n${setup}  - ${shell}` };
 }

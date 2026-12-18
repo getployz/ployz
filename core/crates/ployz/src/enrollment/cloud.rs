@@ -86,14 +86,12 @@ where
     /// Enroll, reporting Joining only after the daemon accepts enrollment, then send Cloud
     /// the best-effort setup report for the outcome.
     pub(crate) async fn run(&self, out: ui::Follow) -> Result<Enrolled, Error> {
+        let report_url = CloudOrigin::new(self.cloud_url).report_url();
+        crate::setup_report::send_started(&report_url, self.token).await;
         let mut report = SetupReport::start();
         let setup = self.steps(out, &mut report).await;
         report
-            .send(
-                &CloudOrigin::new(self.cloud_url).report_url(),
-                self.token,
-                setup.as_ref().err(),
-            )
+            .send(&report_url, self.token, setup.as_ref().err())
             .await;
         setup
     }
