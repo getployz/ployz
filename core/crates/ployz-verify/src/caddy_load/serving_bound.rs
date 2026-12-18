@@ -122,6 +122,9 @@ struct State {
     kept: Option<Publication>,
     published: Option<Publication>,
     floor: u8,
+    /// `DnsService`'s `previous`: the kept publication's sources, read back by a restarted
+    /// daemon while it is the highest generation, until a publication replaces them.
+    previous: bool,
     /// The input index the last applied pass derived from.
     loaded: Option<u8>,
     dirty: bool,
@@ -138,6 +141,7 @@ struct State {
     retired: Option<Config>,
     reclaimed: bool,
     stale_refused: bool,
+    waited: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -201,6 +205,10 @@ enum Action {
         written: bool,
         caddy_started: bool,
     },
+    /// `DnsService::publish` answers `Publish::WaitingForOwner`: an owner the kept sources
+    /// name is still pending, so the pass publishes nothing, loads nothing and answers
+    /// nothing (`Serving::apply` returns `Ok(None)`).
+    WaitForOwner,
     BeginCheck,
     ReadDns {
         late: bool,
@@ -247,6 +255,7 @@ impl ServingBound {
             };
             state.kept = Some(publication);
             state.published = Some(publication);
+            state.previous = false;
         }
         let config = inputs.config();
         if let Some(caddy) = &mut state.caddy {
@@ -340,13 +349,17 @@ impl ServingBound {
                 if let Some(caddy) = &mut state.caddy {
                     caddy.marked = false;
                 }
-                // `converge` reads the floor back from the helper and the kept file.
+                // `converge` reads the floor back from the helper and the kept file, and
+                // the kept sources while the kept file holds the floor.
                 state.floor = [state.helper, state.kept]
                     .into_iter()
                     .flatten()
                     .map(|publication| publication.generation)
                     .max()
                     .unwrap_or(0);
+                state.previous = state
+                    .kept
+                    .is_some_and(|kept| kept.generation == state.floor);
             }
             Action::HelperDown => {
                 budget.helper_downs -= 1;
@@ -384,6 +397,12 @@ impl ServingBound {
                 written,
                 caddy_started,
             } => Self::apply(state, written, caddy_started),
+            Action::WaitForOwner => {
+                state.loaded = None;
+                state.dirty = false;
+                state.answer = Answer::Nothing;
+                state.waited = true;
+            }
             Action::BeginCheck => {
                 state.check = Some(Check {
                     began: state.inputs,
@@ -435,6 +454,7 @@ impl Model for ServingBound {
             kept: None,
             published: None,
             floor: 0,
+            previous: false,
             loaded: None,
             dirty: true,
             check: None,
@@ -456,6 +476,7 @@ impl Model for ServingBound {
             retired: None,
             reclaimed: false,
             stale_refused: false,
+            waited: false,
         }]
     }
 
@@ -521,6 +542,9 @@ impl Model for ServingBound {
                     caddy_started: true,
                 });
             }
+            if state.previous {
+                actions.push(Action::WaitForOwner);
+            }
         } else if state.loaded.is_some() {
             actions.push(Action::BeginCheck);
         }
@@ -549,7 +573,7 @@ const TRUE_WHEN_GIVEN: &str = "every answer is true of DNS, Caddy and its Caddyf
 
 type Witness = (&'static str, fn(&ServingBound, &State) -> bool);
 
-const WITNESSES: [Witness; 7] = [
+const WITNESSES: [Witness; 8] = [
     ("P0 is answered in full", |_, state: &State| {
         state.answer == Answer::Full(Projection::P0)
     }),
@@ -585,6 +609,10 @@ const WITNESSES: [Witness; 7] = [
     (
         "an input changed during the check answers nothing",
         |_, state: &State| state.stale_refused,
+    ),
+    (
+        "a restarted daemon waits for an owner, then answers in full",
+        |_, state: &State| state.waited && matches!(state.answer, Answer::Full(_)),
     ),
 ];
 

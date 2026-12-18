@@ -6,13 +6,15 @@ covers:
   - core/crates/ployz-decide/src/caddy_load.rs
   - core/crates/ployz-decide/src/caddy_load/serving.rs
   - core/crates/ployz-model/src/domain/ingress.rs
+  - core/crates/ployzd-core/src/certificates/service.rs
+  - core/crates/ployzd-core/src/dns/publication.rs
   - core/crates/ployzd-core/src/dns/service.rs
   - core/crates/ployzd-core/src/docker/mod.rs
   - core/crates/ployzd-core/src/ingress.rs
   - core/crates/ployzd-core/src/ingress/caddy.rs
   - core/crates/ployzd-core/src/serving.rs
   - core/crates/ployzd-volplugin/src/filesystem.rs
-sync:
+sync: 82df973110b11891b210faa8f46e10506e2f9541
 ---
 
 # Verify a serving change
@@ -24,7 +26,7 @@ cd core
 cargo test --locked -p ployz-verify --lib -- caddy_load:: --nocapture --test-threads=1
 ```
 
-The check at `b49ee5f0da` has 20 tests for the HTTP load and eight for the joint answer.
+The check at the `sync` commit has 21 tests for the HTTP load and eight for the joint answer.
 The guard tests pass when Stateright finds the intended failure in a deliberately broken variant.
 Read the shortest trace to check which decision failed. The state counts below identify
 the bounds of this run. They can change when a model changes.
@@ -47,8 +49,15 @@ for skipping, recording, widening and settling. The model supplies the I/O outco
   the claim and that set disagree. Reproduce the ordering against the admin or the files
   before deciding whether the trace is possible.
 
+The certificate service prunes only pinned files outside `PublishedRoutes.certificate_files`.
+`FILES_NAMED` checks that the reported files name `c` whenever the live config, a pending load
+or the restart file pins it. `Publisher::apply` calls `name_files` with the pins it is handed
+before any load or write. `settle` sets the files exactly after a skip through the admin or a
+confirmed load. `a_pass_names_its_pinned_files_before_it_loads` moves the naming after the load
+and expects the property to fail.
+
 This model has two projections, one replacement of the local Caddy, at most one lost load
-in flight and one restart or start mid-apply. The combined coverage check explored 117,913
+in flight and one restart or start mid-apply. The combined coverage check explored 229,210
 states. Its certificate probe and quarantine branches are retained for the certificate work.
 The current HTTP publisher emits `Probe::Unchanged`. Those extra branches supply no evidence
 of live certificate issuance, replacement or revocation.
@@ -70,10 +79,12 @@ For each answer, check the following on the same pass.
    An absent role, a stopped proxy on an enabled Server or a failed Docker read cannot
    waive an acknowledgement. A retired proxy can answer for the DNS copies it still serves.
 
-The joint check explored 1,203,884 states with two publications, retirement and re-enablement,
-a late DNS reply, a late file write, restarts and removal. Its six broken guards cover stale
+The joint check explored 1,907,270 states with two publications, retirement and re-enablement,
+a late DNS reply, a late file write, restarts and removal. After a daemon restart, while the kept
+publication holds the floor, a pass can wait for an owner (`Publish::WaitingForOwner`): it
+publishes, loads and answers nothing. Its six broken guards cover stale
 inputs, stale replies, an unchecked helper, trusting the role alone, missing file confirmation
-and treating an uncertain inventory as empty. Keep the seven reachability checks possible
+and treating an uncertain inventory as empty. Keep the eight reachability checks possible
 even under the broken variants. They demonstrate witnesses, not progress under every schedule.
 
 The model assumes a successful publication and a stable interval between the last check and

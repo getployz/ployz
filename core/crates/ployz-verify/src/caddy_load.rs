@@ -404,6 +404,9 @@ struct State {
     addresses: Option<Served>,
     marker: Option<Marker>,
     evidence: Evidence,
+    /// `PublishedRoutes.certificate_files`: `None` while nothing bounds them, else whether
+    /// they name `c`'s pair.
+    files: Option<bool>,
     settled: bool,
     unconfirmed: bool,
     /// The action that led here, so a `sometimes` can name the call or event it
@@ -499,6 +502,21 @@ impl State {
                 Some(Routed::DnsOnly) => false,
                 None => may_run.iter().all(|config| config.copies() != copy),
             })
+    }
+
+    /// The certificate service prunes only files outside `files`, so every config Caddy may
+    /// run, a load in flight and the Caddyfile included, must have its pinned file there.
+    fn files_named(&self) -> bool {
+        let Some(named) = self.files else {
+            return true;
+        };
+        named
+            || !(self.caddy.serves.pins_c()
+                || self
+                    .caddy
+                    .pending
+                    .is_some_and(|pending| pending.config.pins_c())
+                || self.caddy.caddyfile.pins_c())
     }
 
     fn widen(&mut self, next: Copies, broken: Broken) {
@@ -677,6 +695,8 @@ struct Broken {
     unavailable_docker_reads_absent: bool,
     settles_before_loading: bool,
     settles_failed_passes: bool,
+    /// `name_files` runs only once the load is confirmed, not before it is sent.
+    names_files_after_loading: bool,
 }
 
 /// What a coverage check takes out of the model, to show that the `sometimes` naming
@@ -854,6 +874,18 @@ const COVERAGE: &[Coverage] = &[
         on: everywhere,
         omit: None,
         reached: |_, state| state.last == Some(Action::Record) && state.settled,
+    },
+    Coverage {
+        name: "the reported files name c while a lost load that pins it may land",
+        on: |model| model.loads_lost,
+        omit: None,
+        reached: |_, state| {
+            state.files == Some(true)
+                && state
+                    .caddy
+                    .pending
+                    .is_some_and(|pending| pending.config.pins_c())
+        },
     },
     Coverage {
         name: "a pass without the admin writes the Caddyfile for a stopped Caddy",
@@ -1066,6 +1098,7 @@ impl CaddyLoad {
             unavailable_docker_reads_absent: false,
             settles_before_loading: false,
             settles_failed_passes: false,
+            names_files_after_loading: false,
         },
         omit: None,
     };
@@ -1109,6 +1142,13 @@ impl CaddyLoad {
     fn step(&self, state: &mut State, action: Action) {
         match action {
             Action::Read(Call::Ok) => {
+                // `ingress.rs` `Publisher::apply`: `name_files` with the pins it is handed,
+                // before any load or write.
+                if let Some(named) = &mut state.files
+                    && !self.broken.names_files_after_loading
+                {
+                    *named |= state.projection.pins_c();
+                }
                 // `quarantine` keeps `c` refused only while the projection still pins it.
                 state.certificates.refused_c &= state.projection.pins_c();
                 state.caddy.unseen = None;
@@ -1398,6 +1438,11 @@ impl CaddyLoad {
                 if state.settled {
                     state.evidence = Evidence::settled(state.derived().copies());
                 }
+                // `Publisher::settle(acked, input.files())`: a skip through the admin or
+                // a confirmed load names exactly the input's files.
+                if through_admin && ok {
+                    state.files = Some(state.derived().pins_c());
+                }
                 state.marker = None;
                 state.pc = if again { Pc::Read } else { Pc::Wait };
             }
@@ -1525,6 +1570,7 @@ impl Model for CaddyLoad {
                 addresses: None,
                 marker: None,
                 evidence: Evidence::default(),
+                files: None,
                 settled: false,
                 unconfirmed: false,
                 last: None,
@@ -1644,6 +1690,7 @@ impl Model for CaddyLoad {
                     || state.recorded_by().is_some()
             }),
             Property::always(ANSWER_SERVED, |_, state: &State| state.answer_served()),
+            Property::always(FILES_NAMED, |_, state: &State| state.files_named()),
         ];
         properties.extend(harness::sometimes(COVERAGE, self));
         properties
@@ -1654,6 +1701,8 @@ const CLAIM_SERVED: &str = "at rest, the published addresses are what Caddy serv
 const CLAIM_CONFIRMED: &str = "at rest, a claim of addresses names the Caddy that confirmed it";
 const ANSWER_SERVED: &str =
     "a copy answered In is routed by every config Caddy may run, and a copy left out by none";
+const FILES_NAMED: &str =
+    "the reported certificate files name every pinned file a config Caddy may run names";
 
 /// `path` in the code's words: each statement, and the claim, Caddy and the watcher's
 /// locals once it ran.
@@ -1694,7 +1743,8 @@ fn story(model: &CaddyLoad, path: &[(State, Option<Action>)]) -> String {
         });
         let _ = writeln!(
             story,
-            "{n:2}. {what}\n    claim={claim} answer={answer} load={} | caddy {:?} serves {}@{} file {:?}@{}{pending}{unseen} | projection {:?} accepted={} refused={}",
+            "{n:2}. {what}\n    claim={claim} answer={answer} files={:?} load={} | caddy {:?} serves {}@{} file {:?}@{}{pending}{unseen} | projection {:?} accepted={} refused={}",
+            state.files,
             load_as(&state.load),
             state.caddy.container,
             served(state.caddy.serves),
@@ -1759,9 +1809,16 @@ fn reads_as(model: &CaddyLoad, before: &State, action: Action) -> String {
     };
     match action {
         Action::Read(Call::Ok) => format!(
-            "watcher: replicated.containers() and certificate_state() read; next_pass derives {:?}, quarantine leaves {:?}, the input takes Marker::fresh() (watch_caddy)",
+            "watcher: replicated.containers() and certificate_state() read; next_pass derives {:?}, quarantine leaves {:?}, the input takes Marker::fresh() (watch_caddy); name_files {} (Publisher::apply)",
             before.projection,
-            before.derived()
+            before.derived(),
+            if model.broken.names_files_after_loading {
+                "skipped"
+            } else if before.projection.pins_c() {
+                "adds c"
+            } else {
+                "adds nothing"
+            }
         ),
         Action::Read(Call::Err) => {
             "watcher: the read fails; the Err arm logs and goes to changes.next() (watch_caddy)".to_owned()
@@ -2409,6 +2466,21 @@ mod tests {
         assert!(took(&path, Action::Replace));
         assert_eq!(last.recorded_by(), Some(Container::X));
         assert_eq!(last.caddy.container, Container::Y);
+    }
+
+    #[test]
+    fn a_pass_names_its_pinned_files_before_it_loads() {
+        let path = breaks(
+            broken(
+                Broken {
+                    names_files_after_loading: true,
+                    ..Broken::default()
+                },
+                CaddyLoad::QUIET,
+            ),
+            FILES_NAMED,
+        );
+        assert!(!last(&path).files_named());
     }
 
     #[test]
