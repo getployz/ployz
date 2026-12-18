@@ -219,7 +219,7 @@ fn founding_name(root: &ArgMatches) -> Result<Option<ClusterName>, Error> {
     if crate::ui::json() {
         return Err(unnamed_founding(root));
     }
-    if !crate::ui::can_prompt() {
+    if crate::ui::unasked().is_some() {
         return Ok(None);
     }
     crate::ui::input(

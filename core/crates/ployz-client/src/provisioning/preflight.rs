@@ -74,7 +74,7 @@ pub(super) fn settle(
         return Ok(true);
     }
     let refusal = Refusal::new(blockers, facts, Some((consent.rerun.clone(), &steps)));
-    if !crate::ui::can_prompt() {
+    if crate::ui::unasked().is_some() {
         return Err(ProvisionError::Blocked(Box::new(refusal)));
     }
     crate::ui::note(refusal.short(false));

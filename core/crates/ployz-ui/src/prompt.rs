@@ -113,16 +113,11 @@ pub(super) fn settle() {
     ));
 }
 
-/// Why this run can't ask, or `None` when it can.
+/// Why nobody can answer this run, or `None` when a person can: the one check for
+/// whether to ask, wait for a person, or open a browser for them.
 #[must_use]
 pub fn unasked() -> Option<Unasked> {
     UNASKED.get().copied().unwrap_or(Some(Unasked::NoTerminal))
-}
-
-/// Whether this run may ask.
-#[must_use]
-pub fn can_prompt() -> bool {
-    unasked().is_none()
 }
 
 /// The terminal this run belongs to, when it runs in the terminal's foreground: a

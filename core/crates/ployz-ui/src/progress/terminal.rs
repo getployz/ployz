@@ -11,6 +11,10 @@ use indicatif::{ProgressDrawTarget, TermLike};
 /// caption behind.
 pub(super) const ECHO_ROOM: u16 = 2;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "rendering: live rows draw only on a terminal"
+)]
 pub(super) fn draw_target() -> ProgressDrawTarget {
     let term = super::super::stream::terminal_buffered();
     if !term.is_term() || console::is_dumb() {

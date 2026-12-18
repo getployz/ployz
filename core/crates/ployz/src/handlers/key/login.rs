@@ -322,7 +322,7 @@ pub(in crate::handlers) async fn trust_this_device(
         ui::note(format_args!(
             "Approve this computer with your passkey at {url}"
         ));
-        if ui::interactive() {
+        if ui::unasked().is_none() {
             super::super::login::open_browser(&url);
         }
     }

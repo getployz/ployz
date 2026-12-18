@@ -341,7 +341,7 @@ pub async fn follow_removal(
     verb: &str,
     id: &str,
 ) -> Result<CloudRemoval, StoreCallError> {
-    let wait = if crate::ui::unattended() {
+    let wait = if crate::ui::unasked().is_some() {
         UNATTENDED_REMOVAL_WAIT
     } else {
         REMOVAL_WAIT

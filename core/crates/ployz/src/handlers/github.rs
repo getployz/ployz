@@ -182,15 +182,14 @@ async fn builds(credential: &Credential) -> Result<Builds, LoginError> {
 }
 
 pub(super) fn connect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
-    let wait =
-        leaf_matches(root).get_flag("wait") || !(crate::ui::json() || crate::ui::unattended());
+    let wait = leaf_matches(root).get_flag("wait") || crate::ui::unasked().is_none();
     let (before, after) = in_cloud(root, async |_, credential| {
         let before = connection(credential).await?;
         if !wait {
             return Ok((before, None));
         }
         crate::ui::note(format_args!("Connect GitHub: {}", before.connect_url));
-        if crate::ui::interactive() {
+        if crate::ui::unasked().is_none() {
             open_browser(&before.connect_url);
         }
         crate::ui::note_inline(format_args!("Waiting for GitHub... "));

@@ -870,7 +870,7 @@ pub(in crate::handlers) fn empty(
     }
     if let Reach::Cloud(cloud) = &server.reach {
         cloud.signing("Nothing deleted.")?;
-        if crate::ui::can_prompt() {
+        if crate::ui::unasked().is_none() {
             confirm_all(&server.name, Rerun::again(root), &shown)?;
         }
     }

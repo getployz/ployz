@@ -205,6 +205,10 @@ fn leave(
         // Another Server forgets this one. The CLI asks it as a Device, so only the last
         // Server goes through Cloud. A coding agent's removal always goes through Cloud,
         // whose Server removals setting decides whether a person says yes first.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "authority: an agent removes a Server only through Cloud's setting"
+        )]
         let by_device = machines.len() > 1 && !crate::ui::unattended();
         let mut switched = false;
         if by_device {
@@ -234,7 +238,12 @@ fn leave(
         return already_forgotten(&chosen.selected, out);
     }
     let surveyed = runtime.block_on(survey(removal, matches, &mut client, &chosen))?;
-    if crate::ui::unattended() && surveyed.cloud.is_none() {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "authority: without Cloud to ask a person, an agent can't remove a Server"
+    )]
+    let agent = crate::ui::unattended();
+    if agent && surveyed.cloud.is_none() {
         return Err(Error::detailed(
             RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
             format!(

@@ -36,8 +36,10 @@ impl Surroundings {
     }
 }
 
-/// Whether nobody is there to answer: the agent login or a coding agent drives this
-/// process. Nothing then prompts, and nothing waits for a person.
+/// Whether an agent issues this run's commands: the agent login or a coding agent. It
+/// decides what a run may do on its own authority, never whether a person can answer or
+/// be waited on: that is [`unasked`](crate::unasked), which counts CI, `--json` and a
+/// missing terminal too.
 #[must_use]
 pub fn unattended() -> bool {
     super::agent::acting_as_agent_login() || super::agent::coding_agent().is_some()
@@ -84,7 +86,8 @@ pub(crate) fn set(mode: Mode) {
 }
 
 /// The process's output mode, set before dispatch and readable from any thread;
-/// `Mode::Plain` until then.
+/// `Mode::Plain` until then. It decides rendering only: whether a person can answer or be
+/// waited on is [`unasked`](crate::unasked).
 #[must_use]
 pub fn mode() -> Mode {
     Mode::from_u8(MODE.load(Ordering::Relaxed))

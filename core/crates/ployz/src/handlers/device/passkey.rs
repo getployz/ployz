@@ -148,7 +148,7 @@ pub(crate) fn chosen(root: &ArgMatches, yours: &[Yours]) -> Result<Vec<Passkey>,
     if yours.is_empty() {
         return Ok(Vec::new());
     }
-    if ui::json() || !ui::can_prompt() {
+    if ui::json() || ui::unasked().is_some() {
         return Err(unchosen(root, yours));
     }
     ui::note("Your passkeys:");

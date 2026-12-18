@@ -29,20 +29,20 @@ pub use mode::{Mode, Surroundings, mode, unattended};
 pub use out::{Answer, Done, Follow, Item, Lines, Output, Raw, Run, Std};
 pub use ployz_core::userinfo::mask;
 pub use prompt::{
-    ALLOWED_NEEDS_CONFIRM, CHOICE_REQUIRED, PromptError, SECRET_REQUIRED, Unasked, agree,
-    can_prompt, confirm, input, secret, select, set_prompt_guard, unasked,
+    ALLOWED_NEEDS_CONFIRM, CHOICE_REQUIRED, PromptError, SECRET_REQUIRED, Unasked, agree, confirm,
+    input, secret, select, set_prompt_guard, unasked,
 };
 use result::event;
 pub use result::{
     DeadLinkNote, FULL_DISK_REMEDY, Gaps, Next, REPORTED_FULL_REMEDY, captured, emitted,
-    forget_unarrived, hint, interactive, json, note, note_inline, printed, record, record_warning,
+    forget_unarrived, hint, json, note, note_inline, printed, record, record_warning,
     router_not_serving, rows, stream, unanswered, warn, warn_cause, write_fields,
 };
 #[cfg(feature = "cli")]
 use result::{emit, emit_committed, emit_line, finish, finish_fanout, show};
 pub use stream::{
     Json, async_stdout, child_stderr, mask_panics, relayed_stderr, relayed_stdout, stderr,
-    stderr_bytes, stderr_is_terminal, stdout, stdout_bytes, stdout_is_terminal,
+    stderr_bytes, stderr_is_terminal, stdin_is_terminal, stdout, stdout_bytes, stdout_is_terminal,
 };
 pub use table::{
     Cell, Fields, Table, ago, escaped, escaped_lines, pasteable, printable, short_id, unprintable,

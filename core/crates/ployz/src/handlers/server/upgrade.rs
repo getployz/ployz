@@ -892,7 +892,7 @@ fn confirm_downgrades(
     } else {
         "A newer CLI or Ployz Cloud may need what the older release lacks."
     };
-    if crate::ui::can_prompt() {
+    if crate::ui::unasked().is_none() {
         crate::ui::note(breaks);
     }
     crate::ui::confirm(

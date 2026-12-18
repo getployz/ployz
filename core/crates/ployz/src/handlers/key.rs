@@ -449,6 +449,10 @@ fn new_key(kind: GrantKind, key: SigningPublicKey, wanted: &Wanted) -> Box<NewKe
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "authority: a key an agent makes would outlive what its person allowed"
+)]
 fn person_makes_keys() -> Result<(), Error> {
     if !ui::unattended() {
         return Ok(());
