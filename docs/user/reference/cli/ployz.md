@@ -3,8 +3,6 @@ title: CLI reference
 description: "Every ployz command and flag, from the CLI itself."
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 Every `ployz` command, with its flags. The [CLI guide](../../cli/overview.md) shows how to install, sign in and script it.
 
 Every command takes these flags:

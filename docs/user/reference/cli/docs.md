@@ -3,8 +3,6 @@ title: ployz docs
 description: "Search the Ployz docs, or print a page"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz docs
 
 Search the Ployz docs, or print a page

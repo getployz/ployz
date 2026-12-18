@@ -3,8 +3,6 @@ title: ployz build
 description: "Build one Git Service and push it to a Server that granted the build"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz build
 
 Build one Git Service and push it to the Server whose Build Grant allows it.

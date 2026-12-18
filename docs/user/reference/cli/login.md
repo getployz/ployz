@@ -3,8 +3,6 @@ title: ployz login
 description: "Sign this device in to Ployz Cloud and approve it on your servers"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz login
 
 Sign this device in to Ployz Cloud and approve it on your servers. Opens one page, where you confirm the sign-in code and approve this computer with your passkey, and waits; with --json, prints the page and code at once unless --wait is given. Run again, or with --wait, to finish.

@@ -1,6 +1,3 @@
-//! `docs/user/reference/cli`: one page per top-level command, rendered from the compiled
-//! tree and the published-command fixture. `PLOYZ_BLESS=1` rewrites the pages.
-
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -11,7 +8,6 @@ const DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../docs/user/reference/cli"
 );
-const REGENERATE: &str = "Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`.";
 
 fn tree() -> Command {
     let published = crate::published::Published::parse(include_bytes!(
@@ -173,7 +169,7 @@ fn section(out: &mut String, command: &Command, page: &str) {
 
 fn front(title: &str, description: &str) -> String {
     format!(
-        "---\ntitle: {title}\ndescription: {}\n---\n\n<!-- {REGENERATE} -->\n\n",
+        "---\ntitle: {title}\ndescription: {}\n---\n\n",
         serde_json::to_string(&cell(description)).unwrap()
     )
 }

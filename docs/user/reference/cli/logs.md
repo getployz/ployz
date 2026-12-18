@@ -3,8 +3,6 @@ title: ployz logs
 description: "Show Service logs; every Service of the Environment when none is named"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz logs
 
 Show Service logs; every Service of the Environment when none is named

@@ -16,9 +16,7 @@ use crate::refusal::Refusal;
 
 include!(concat!(env!("OUT_DIR"), "/docs_pages.rs"));
 
-/// Pages `ployz --help` generates: served by name, but left out of search, where
-/// they would outrank the guide that explains the same command.
-const GENERATED: &str = "reference/";
+const UNSEARCHED: &str = "reference/";
 
 /// How many sections a search returns.
 pub const RESULTS: usize = 5;
@@ -125,7 +123,7 @@ fn index() -> &'static index::Index {
         index::Index::new(
             PAGES
                 .iter()
-                .filter(|(path, _)| !path.starts_with(GENERATED))
+                .filter(|(path, _)| !path.starts_with(UNSEARCHED))
                 .flat_map(|&(path, source)| split::split(path, source))
                 .collect(),
         )

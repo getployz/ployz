@@ -3,8 +3,6 @@ title: ployz history
 description: "Show saved versions to undo or roll back to"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz history
 
 Show saved versions to undo or roll back to

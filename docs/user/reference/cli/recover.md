@@ -3,8 +3,6 @@ title: ployz recover
 description: "Open the Sealing Key with a recovery code"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz recover
 
 Opens this computer's recovery copy when it holds one for the key the Server awaits. Otherwise asks for the recovery code without echoing it, or reads it from stdin with --code-stdin, and hands it to the Server's daemon. Runs on the Server or over --connect; never through Cloud.

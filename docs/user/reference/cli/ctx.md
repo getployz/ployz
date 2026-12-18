@@ -3,8 +3,6 @@ title: ployz ctx
 description: "Show where commands act, or manage local contexts"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz ctx
 
 Show where commands act, or manage local contexts

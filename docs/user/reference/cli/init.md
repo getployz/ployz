@@ -3,8 +3,6 @@ title: ployz init
 description: "Write ployz.ts from an Environment as it stands"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz init
 
 Write ployz.ts from an Environment as it stands

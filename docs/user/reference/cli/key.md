@@ -3,8 +3,6 @@ title: ployz key
 description: "Make and manage the keys CI and agents deploy with, or trust an install command's key"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz key
 
 Make and manage the keys CI and agents deploy with, or trust an install command's key

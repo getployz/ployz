@@ -3,8 +3,6 @@ title: ployz template
 description: "Browse and install application templates"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz template
 
 Browse and install application templates

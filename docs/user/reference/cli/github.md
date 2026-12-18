@@ -3,8 +3,6 @@ title: ployz github
 description: "Connect GitHub so Services can build your repositories"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz github
 
 Connect GitHub so Services can build your repositories

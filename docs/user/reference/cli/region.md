@@ -3,8 +3,6 @@ title: ployz region
 description: "List and rename regions"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz region
 
 List and rename regions

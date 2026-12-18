@@ -3,8 +3,6 @@ title: ployz status
 description: "Show who you are, where commands act, and what is staged, deploying or needs attention"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz status
 
 Show who you are, where commands act, and what is staged, deploying or needs attention

@@ -3,8 +3,6 @@ title: ployz private-access
 description: "Show which Servers run the Private Access router"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz private-access
 
 Show which Servers run the Private Access router.

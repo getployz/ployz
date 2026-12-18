@@ -3,8 +3,6 @@ title: ployz events
 description: "Show recent deploys, crashes, healthchecks and Servers joining or leaving"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz events
 
 Show recent deploys, crashes, healthchecks and Servers joining or leaving

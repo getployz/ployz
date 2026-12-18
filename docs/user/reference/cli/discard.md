@@ -3,8 +3,6 @@ title: ployz discard
 description: "Undo staged Service, Volume, Config or Setting changes"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz discard
 
 Undo staged Service, Volume, Config or Setting changes

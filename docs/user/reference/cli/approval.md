@@ -3,8 +3,6 @@ title: ployz approval
 description: "List, approve, deny and follow requests waiting for a person's approval"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz approval
 
 List, approve, deny and follow requests waiting for a person's approval

@@ -3,8 +3,6 @@ title: ployz metrics
 description: "Show CPU, memory, network and disk for Services or a Server"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz metrics
 
 Show CPU, memory, network and disk for Services or a Server

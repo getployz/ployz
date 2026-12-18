@@ -3,8 +3,6 @@ title: ployz ingress
 description: "Show which Doors each Server opens for web traffic"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz ingress
 
 Show which Doors each Server with the ingress role opens: public (ports 80 and 443), tunnel (a Cloudflare Tunnel), both during a switch, or closed.

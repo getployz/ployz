@@ -3,8 +3,6 @@ title: ployz permissions
 description: "Show what you may do, what asks someone first and what's refused, and the rule behind each"
 ---
 
-<!-- Generated from `ployz --help`; don't edit. Regenerate with `PLOYZ_BLESS=1 cargo nextest run -p ployz cli::reference`. -->
-
 ## ployz permissions
 
 Show what you may do, what asks someone first and what's refused, and the rule behind each
