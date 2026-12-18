@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeMap, future::Future, net::Ipv4Addr, time::Duration};
 
-use ployz_core::{DescribeContractRequest, MachineId, MachineRpcClient, ManagementAddress, op};
+use ployz_core::{MachineId, MachineRpcClient, ManagementAddress, ReadClusterNameRequest, op};
 use tokio::{sync::watch, time::Instant};
 use tonic::transport::{Channel, Endpoint};
 
@@ -226,20 +226,20 @@ impl Dialer {
         }
     }
 
-    /// Whether the daemon at `address` replies to a `DescribeContract` within the
-    /// timeout. Any reply from it counts, a refusal included; only a call that never
-    /// reached a daemon, or no reply in time, is a miss.
+    /// Whether the daemon at `address` replies to a lightweight `ReadClusterName` within
+    /// the timeout. Any reply from it counts, a refusal or `Unimplemented` included; only
+    /// a call that never reached a daemon, or no reply in time, is a miss.
     pub(crate) async fn answers(&self, address: ManagementAddress) -> bool {
         let Some(channel) = self.channel(address) else {
             return false;
         };
-        let Ok(payload) = op::DescribeContract::into_request(DescribeContractRequest {}).encode()
+        let Ok(payload) = op::ReadClusterName::into_request(ReadClusterNameRequest {}).encode()
         else {
             return false;
         };
         let call = async {
             match MachineRpcClient::new(channel)
-                .describe_contract(payload)
+                .read_cluster_name(payload)
                 .await
             {
                 Ok(_) => true,

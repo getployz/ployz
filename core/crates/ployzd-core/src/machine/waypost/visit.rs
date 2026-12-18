@@ -16,6 +16,7 @@ use tokio::{
 };
 
 use super::{
+    PeerUpdates,
     directory::{Directory, Dispute, Fact, Id, MAX_BYTES, MAX_ITEM, MAX_ITEMS, binding, invalid},
     owner,
 };
@@ -23,13 +24,16 @@ use crate::machine::{LocalMachine, LocalMachineRecord, RosterIdentity};
 
 pub(super) const ALPN: &[u8] = b"ployz/members/1";
 const IDLE: Duration = Duration::from_secs(10);
-const HOLD: Duration = Duration::from_secs(25);
+/// Upper bound a client waits for the server's inventory header, keeping compatibility
+/// with peers that hold matching inventory requests for up to 25 seconds.
+const REPLY_WAIT: Duration = Duration::from_secs(35);
 const INVENTORY: usize = MAX_ITEMS * 132 + 16;
 
 #[derive(Debug)]
 pub(super) struct Server {
     pub records: watch::Receiver<Arc<LocalMachineRecord>>,
     pub slots: Semaphore,
+    pub peer_updates: Arc<PeerUpdates>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -154,24 +158,18 @@ impl Server {
             return Err(invalid());
         }
         let mut records = self.records.clone();
-        let initial = records.borrow_and_update().clone();
+        let record = records.borrow_and_update().clone();
         if binding(&request.caller) != Some(conn.remote_id()) {
             return Err(invalid());
         }
-        // A held request wakes on publication. Reconnecting repairs a missed final update.
-        let initial_scope = request.scope(&initial).ok_or_else(invalid)?;
-        if initial_scope == Visit::Inventory && initial.history.digest() == request.digest {
-            let _ = timeout(
-                HOLD,
-                records.wait_for(|r| {
-                    r.directory_checkpoint != initial.directory_checkpoint
-                        || request.scope(r) != Some(initial_scope)
-                }),
-            )
-            .await;
-        }
-        let record = records.borrow_and_update().clone();
         let scope = request.scope(&record).ok_or_else(invalid)?;
+        if scope == Visit::Inventory
+            && record.history.digest() != request.digest
+            && request.digest != Directory::default().digest()
+        {
+            self.peer_updates
+                .notice(request.caller.id, request.digest, record.assignments());
+        }
         let restricted;
         let history = if scope == Visit::Inventory {
             record.history.as_ref()
@@ -235,6 +233,14 @@ fn ordered(ids: &[Id]) -> bool {
     ids.len() <= MAX_ITEMS && ids.is_sorted_by(|left, right| left < right)
 }
 
+struct CloseOnDrop(Connection);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        self.0.close(0u8.into(), b"visit done");
+    }
+}
+
 pub(super) async fn pull(
     local: &LocalMachine,
     record: &LocalMachineRecord,
@@ -247,10 +253,12 @@ pub(super) async fn pull(
     if !record.contact(&source, resolution) || binding(&source) != Some(addr.id) {
         return Err(invalid());
     }
-    let conn = timeout(IDLE, ep.connect(addr, ALPN))
-        .await?
-        .map_err(io::Error::other)?;
-    let (mut tx, mut rx) = timeout(IDLE, conn.open_bi())
+    let conn = CloseOnDrop(
+        timeout(IDLE, ep.connect(addr, ALPN))
+            .await?
+            .map_err(io::Error::other)?,
+    );
+    let (mut tx, mut rx) = timeout(IDLE, conn.0.open_bi())
         .await?
         .map_err(io::Error::other)?;
     let request = Request {
@@ -269,7 +277,7 @@ pub(super) async fn pull(
         digest: reviewed.unwrap_or_else(|| record.history.digest()),
     };
     send(&mut tx, &request, INVENTORY + 4096).await?;
-    let ids: Vec<Id> = read(&mut rx, INVENTORY, HOLD + IDLE).await?;
+    let ids: Vec<Id> = read(&mut rx, INVENTORY, REPLY_WAIT).await?;
     if !ordered(&ids) {
         return Err(invalid());
     }
@@ -309,8 +317,8 @@ pub(super) async fn pull(
             .map_err(io::Error::other)?;
     }
     received?;
-    // A held request with no changes clears the hint. The next visit
-    // rechecks any omitted prerequisites even without a new announcement.
+    // A matching digest clears the hint, so the next visit rechecks any
+    // omitted prerequisites even without a new announcement.
     *reviewed = offered;
     Ok(local.record().history.revision() != before)
 }

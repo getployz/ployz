@@ -70,15 +70,56 @@ use iroh::{
     endpoint::{QuicTransportConfig, presets},
     protocol::Router,
 };
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
+
+const REFRESH_MIN: Duration = Duration::from_secs(1);
+const REFRESH_MAX: Duration = Duration::from_secs(30);
+
+/// Wakes [`Embedded::run`] when an authenticated active peer visits with a
+/// history digest we have not seen from it yet, deduplicated per peer so
+/// permanently unequal histories never ping-pong.
+#[derive(Debug, Default)]
+pub(super) struct PeerUpdates {
+    seen: Mutex<BTreeMap<ployz_core::MachineId, directory::Id>>,
+    notify: Notify,
+}
+
+impl PeerUpdates {
+    pub(super) fn notice(
+        &self,
+        peer: ployz_core::MachineId,
+        digest: directory::Id,
+        active: &[ployz_core::Machine],
+    ) {
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        seen.retain(|id, _| active.iter().any(|row| row.id == *id));
+        if seen.insert(peer, digest) != Some(digest) {
+            self.notify.notify_one();
+        }
+    }
+
+    fn notified(&self) -> tokio::sync::futures::Notified<'_> {
+        self.notify.notified()
+    }
+}
 
 /// Proof that membership recovery runs at boot, from [`Embedded::start`], before any
 /// listener binds. Only this module can make one, so no request handler can take the
 /// membership claims past the installation lock that `ployzd install` and the upgrade
 /// worker hold while they restart the daemon.
 pub(in crate::machine) struct BootRecovery(());
-
 /// The endpoint, the one public observation and direct Ployz visits have the
 /// same lifetime. No other process owns a directory or decides membership.
 pub struct Embedded {
@@ -87,6 +128,7 @@ pub struct Embedded {
     ep: Endpoint,
     router: Router,
     exchange: Exchange,
+    peer_updates: Arc<PeerUpdates>,
 }
 
 impl Embedded {
@@ -121,6 +163,8 @@ impl Embedded {
                             .map_err(io::Error::other)?,
                     ))
                     .keep_alive_interval(Duration::from_secs(5))
+                    // The network plane already probes and caps WireGuard path MTU.
+                    .mtu_discovery_config(None)
                     .build(),
             )
             .bind()
@@ -144,9 +188,11 @@ impl Embedded {
         // it before any peer can read it. A fresh report supersedes this.
         node.replace(crate::owners::TOPIC, &Default::default())
             .map_err(io::Error::other)?;
+        let peer_updates = Arc::new(PeerUpdates::default());
         let server = visit::Server {
             records: local.owner().watch(),
             slots: tokio::sync::Semaphore::new(64),
+            peer_updates: Arc::clone(&peer_updates),
         };
         let exchange = Exchange::new(local.owner().watch(), ep.clone());
         let router = Router::builder(ep.clone())
@@ -160,6 +206,7 @@ impl Embedded {
             ep,
             router,
             exchange,
+            peer_updates,
         };
         embedded.follow(&embedded.local.record())?;
         Ok(embedded)
@@ -194,13 +241,19 @@ impl Embedded {
         self.node.set_peers(peers).map_err(io::Error::other)
     }
 
-    async fn refresh(&self, record: &LocalMachineRecord, reviewed: &mut [Option<directory::Id>]) {
+    async fn refresh(
+        &self,
+        record: &LocalMachineRecord,
+        reviewed: &mut [Option<directory::Id>],
+    ) -> bool {
         let active = !record.assignments().is_empty();
         let mut targets: Vec<_> = record.rivals().map(Some).collect();
         if targets.is_empty() {
             targets.push(None);
         }
         let targets = &targets;
+        let steady = AtomicBool::new(true);
+        let steady_ref = &steady;
         stream::iter(record.journal_active.iter().zip(reviewed))
             .for_each_concurrent(8, |(row, hint)| async move {
                 if row.id == record.id() {
@@ -208,6 +261,7 @@ impl Embedded {
                 }
                 let source = Member::from(row);
                 let Some(pin) = binding(&source) else {
+                    steady_ref.store(false, Ordering::Relaxed);
                     return;
                 };
                 let mut address = EndpointAddr::new(pin);
@@ -231,15 +285,21 @@ impl Embedded {
                         hint,
                     );
                     match tokio::time::timeout(Duration::from_secs(90), pull).await {
-                        Ok(Ok(_)) => {}
+                        Ok(Ok(false)) => {}
+                        Ok(Ok(true)) => steady_ref.store(false, Ordering::Relaxed),
                         Ok(Err(error)) => {
-                            tracing::debug!(%error, peer=%row.id,"could not refresh membership")
+                            tracing::debug!(%error, peer=%row.id,"could not refresh membership");
+                            steady_ref.store(false, Ordering::Relaxed);
                         }
-                        Err(_) => tracing::debug!(peer=%row.id,"membership visit timed out"),
+                        Err(_) => {
+                            tracing::debug!(peer=%row.id,"membership visit timed out");
+                            steady_ref.store(false, Ordering::Relaxed);
+                        }
                     }
                 }
             })
             .await;
+        steady.into_inner()
     }
 
     /// # Errors
@@ -268,9 +328,25 @@ impl Embedded {
                     break Ok(());
                 }
                 ()=async {
+                    let mut backoff = crate::backoff::Doubling::between(REFRESH_MIN, REFRESH_MAX);
+                    let mut live_peers = self.node.peers(None).await;
                     loop {
-                        self.refresh(&record, &mut reviewed).await;
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        let delay = if self.refresh(&record, &mut reviewed).await {
+                            backoff.take()
+                        } else {
+                            backoff.reset();
+                            REFRESH_MIN
+                        };
+                        tokio::select! {
+                            () = tokio::time::sleep(delay) => {}
+                            () = self.peer_updates.notified() => {
+                                backoff.reset();
+                            }
+                            updated = self.node.peers(Some(live_peers.clone())) => {
+                                live_peers = updated;
+                                backoff.reset();
+                            }
+                        }
                     }
                 }, if !record.removes_member(record.id(), None) && record.journal_active.iter().any(|r| r.id != record.id()) => {}
             }
