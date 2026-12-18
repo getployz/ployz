@@ -25,7 +25,10 @@ is a client courtesy with ordinary deprecation. The Observe Store is
 disposable and outside the promise.
 
 **The unpublished 0.5 trial.** Only fresh Clusters participate. The 0.3 promise
-stays on 0.4 and earlier. Machine RPC uses `ployz.rpc.v2.MachineRpc` and protocol
+stays on 0.4 and earlier. On `main`, the trial removes Cloud's Config Store
+and the 15-minute dashboard session first, before their replacements land.
+Until they do, `ployz deploy` and Cloud Deploys are offline on `main`; direct
+Server commands keep working. Machine RPC uses `ployz.rpc.v2.MachineRpc` and protocol
 major 2. Each line serves only its own service, including bidirectional streams.
 Requests and responses with an envelope must also carry that line's major.
 Cloud enrollment uses identity protocol 2. Cloud rejects other protocol
@@ -41,9 +44,6 @@ A staged management key can first activate on a method the entry knows.
 Bidirectional streams have no envelope. The service path identifies their
 protocol. Capability names, the management proof, port forwarding and Build
 Grants keep their wire formats. The rules below apply within a line.
-On `main`, the trial removes Cloud's Config Store and the 15-minute dashboard
-session first, before their replacements land. Until they do, `ployz deploy`
-and Cloud Deploys are offline on `main`; direct Server commands keep working.
 
 **Before 0.3.0.** 0.3.0 is the first release the promise covers. A Machine on
 a 0.2 release or a 0.3.0 beta is outside it, yet still upgrades to 0.3.0 in
