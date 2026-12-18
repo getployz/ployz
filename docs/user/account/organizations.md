@@ -175,7 +175,8 @@ Which commands ask:
   that too.
 - `ployz project rm`, `ployz env rm` and `ployz env shutdown` ask when they would take something
   off the servers. `ployz org rm`, `ployz server forget` with no server named and
-  `ployz cluster rename` always ask. So do removing a member and changing a member's role.
+  renaming the cluster with `ployz cluster name NAME` always ask. So do removing a member and
+  changing a member's role.
 - `ployz server rm` and `ployz server forget SERVER` always ask. `ployz server clean` asks when it
   would stop a service or delete volume data. `ployz volume mirror rm` and
   `ployz volume restore` always ask.
