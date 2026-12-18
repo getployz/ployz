@@ -901,6 +901,44 @@ fn last_reply(error: ConnectError) -> Option<ConnectError> {
     }
 }
 
+pub struct WaitNotices;
+
+impl crate::setup_retry::Observer for WaitNotices {
+    fn waiting(&self, notice: &crate::setup_retry::Notice<'_>) {
+        #[cfg(feature = "ui")]
+        match *notice {
+            crate::setup_retry::Notice::Expected(crate::setup_retry::Expected(text)) => {
+                ployz_ui::note(text);
+            }
+            crate::setup_retry::Notice::Retrying {
+                operation,
+                error,
+                seconds_left,
+            } => ployz_ui::note(retrying_line(operation, error, seconds_left)),
+        }
+        #[cfg(not(feature = "ui"))]
+        let _ = notice;
+    }
+}
+
+#[cfg(feature = "ui")]
+fn retrying_line(
+    operation: &str,
+    error: &(dyn std::error::Error + 'static),
+    seconds: u64,
+) -> String {
+    if (error.downcast_ref::<ConnectError>()).is_some_and(ConnectError::target_unreached) {
+        return format!(
+            "{operation}: its ployzd isn't answering; retrying for up to {seconds}s. If ployzd stopped, start it there with {}.",
+            ployz_core::START_PLOYZD
+        );
+    }
+    format!(
+        "{operation}: {}; retrying for up to {seconds}s. Check outbound firewall access if this connection is blocked.",
+        ployz_core::error_chain::row(error)
+    )
+}
+
 const UNREADABLE_ANSWER: &str = "unreadable";
 
 /// A daemon answered in a form this ployz can't decode, as a newer release's

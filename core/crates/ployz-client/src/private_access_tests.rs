@@ -11,8 +11,20 @@ fn two_servers() -> ployz_testkit::fake_fleet::FleetFile {
     .unwrap()
 }
 
+/// A client entering at `edge` and holding a route to every Server's own socket, as a CLI
+/// holds one per Server.
 async fn client_of(fleet: &FakeFleet) -> Client {
     let socket = fleet.socket(&MachineName::parse("edge").unwrap()).unwrap();
+    let routes = fleet
+        .sockets()
+        .unwrap()
+        .into_iter()
+        .map(|(id, socket)| {
+            crate::context::Connection::unix(socket)
+                .unwrap()
+                .with_machine_id(id)
+        })
+        .collect();
     crate::connect::connect_selected_with(
         crate::context::SelectedConnections {
             source: crate::context::ConnectionSource::Direct,
@@ -22,6 +34,7 @@ async fn client_of(fleet: &FakeFleet) -> Client {
     )
     .await
     .unwrap()
+    .with_routes(crate::cluster::Routes::chosen(routes, false))
 }
 
 fn sealed() -> Ciphertext {

@@ -475,7 +475,7 @@ impl Client {
         let mut redial = false;
         setup_retry::run_expecting(
             self,
-            &crate::setup_retry::WaitNotices,
+            &crate::transport::WaitNotices,
             &progress,
             wait.expected,
             wait.wait,

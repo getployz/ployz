@@ -11622,6 +11622,7 @@ fn copy_step(
     let physical =
         |resource: &str| namespace.volume_name(&DockerVolumeName::for_resource(resource).unwrap());
     let signer = Signer::from_seed(&[1; 32]);
+    let machine = MachineId::parse("a".repeat(32)).unwrap();
     let step = CopyStep {
         cluster: SealingPublicKey::from_bytes([5; 32]),
         namespace: namespace.clone(),
@@ -11630,7 +11631,7 @@ fn copy_step(
             index: 0,
         },
         signer: SignerKey::Device(signer.public().into()),
-        machine: MachineId::parse("a".repeat(32)).unwrap(),
+        machine,
         source: physical(DATA),
         origin: VolumeOrigin::legacy(&physical(DATA)),
         point: SnapshotGuid::new(42),
@@ -11642,8 +11643,8 @@ fn copy_step(
             made_at: Timestamp::now(),
             nonce: BirthNonce::from_bytes([nonce; 16]),
             adopts: None,
-            first_on: None,
-            restored: false,
+            first_on: Some(machine),
+            restored: true,
         },
         backup: None,
     };

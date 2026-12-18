@@ -22,7 +22,11 @@ fn only_participating_servers_tunnel_on_the_network_in_the_sealed_answer() {
     store.trust_members(Vec::new()).unwrap();
     store.complete_catch_up().unwrap();
     drop(store);
-    let reopened = LocalMachineStore::open(dir.path()).unwrap();
+    let mut reopened = LocalMachineStore::open(dir.path()).unwrap();
+    // Caught up but not yet in a verified Directory: no tunnel until its assignment lands.
+    assert_eq!(cluster_network(reopened.record()), None);
+    let own = reopened.record().machine().unwrap().clone();
+    reopened.set_assignments_for_test(vec![own]);
     assert_eq!(
         cluster_network(reopened.record()),
         Some("10.210.0.0/16".parse().unwrap())

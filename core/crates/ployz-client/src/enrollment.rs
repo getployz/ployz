@@ -385,11 +385,14 @@ mod tests {
         assert!(named.reply_lost(), "{named:?}");
         assert_eq!(
             named.details,
-            serde_json::json!({"machine_id": entry.to_string(), "reply_lost": true})
+            serde_json::json!({"machine_id": entry.to_string(), "reason": "interrupted_call", "reply_lost": true})
         );
         let unnamed = super::lost_reply(None, dropped());
         assert!(unnamed.reply_lost(), "{unnamed:?}");
-        assert_eq!(unnamed.details, serde_json::json!({"reply_lost": true}));
+        assert_eq!(
+            unnamed.details,
+            serde_json::json!({"reason": "interrupted_call", "reply_lost": true})
+        );
     }
 
     #[test]

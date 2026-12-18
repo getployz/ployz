@@ -45,6 +45,9 @@ mod volume_copy;
 mod volume_size;
 mod volume_trash;
 
+/// The largest encoded Machine RPC message a daemon sends and a client accepts.
+pub const MACHINE_RPC_MESSAGE_SIZE_LIMIT: usize = 64 * 1024 * 1024;
+
 pub use data_loss::*;
 pub use dockerfile::DockerfileFacts;
 pub use doors::*;

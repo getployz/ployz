@@ -142,6 +142,7 @@ mod tests {
             },
         )
         .await;
+        client.enter_at(machine_id);
 
         let scope = observe_service_logs(&mut client, &[]).await.unwrap();
         let args = [ServiceArg {

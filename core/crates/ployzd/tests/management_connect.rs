@@ -1400,8 +1400,8 @@ async fn contract() {
         error.to_string().contains("only Cloud manages slots"),
         "{error}"
     );
-    // Forwarding drops the caller's key, so a request routed at another Machine is
-    // refused at entry rather than served there as a local call, even from Cloud.
+    // A Server serves only itself, so a request naming another Machine is refused before
+    // authorization, from a cli- slot and from Cloud alike.
     let routed = || {
         let mut routed = tonic::Request::new(
             op::SetManagementClient::into_request(SetManagementClientRequest::Set {
@@ -1422,18 +1422,20 @@ async fn contract() {
         .set_management_client(routed())
         .await
         .expect_err("a routed slot change from a cli- slot must be refused");
-    assert_eq!(status.code(), tonic::Code::PermissionDenied, "{status}");
+    assert_eq!(status.code(), tonic::Code::FailedPrecondition, "{status}");
+    assert!(
+        status.message().contains("names another Server"),
+        "{status}"
+    );
     let cloud_channel = connector.connect(&connection(&capability)).await.unwrap();
     observed.recv().await.unwrap();
     let status = MachineRpcClient::new(cloud_channel)
         .set_management_client(routed())
         .await
         .expect_err("a routed slot change from Cloud must be refused");
-    assert_eq!(status.code(), tonic::Code::InvalidArgument, "{status}");
+    assert_eq!(status.code(), tonic::Code::FailedPrecondition, "{status}");
     assert!(
-        status
-            .message()
-            .contains("only on the Server that holds them"),
+        status.message().contains("names another Server"),
         "{status}"
     );
     assert_eq!(

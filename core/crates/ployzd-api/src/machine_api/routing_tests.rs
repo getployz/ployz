@@ -25,11 +25,12 @@ async fn only_this_server_s_exact_id_reaches_it() {
     let store = ployzd_core::machine::test_support::founder(dir.path(), "entry");
     let owner = ployzd_core::machine::RecordOwner::spawn(store).unwrap();
     let own = owner.record().id();
-    let [one, two] =
-        [1, 2].map(|seed| ployz_core::DeviceKey::from(Signer::from_seed(&[seed; 32]).public()));
+    // `kept` stays approved, so neither removal takes the last key this Server trusts.
+    let [one, two, kept] =
+        [1, 2, 3].map(|seed| ployz_core::DeviceKey::from(Signer::from_seed(&[seed; 32]).public()));
     owner
         .mutate(move |store| {
-            for device in [one, two] {
+            for device in [one, two, kept] {
                 store.approve_device(device).unwrap();
             }
         })
