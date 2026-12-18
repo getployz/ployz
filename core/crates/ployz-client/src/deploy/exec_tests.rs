@@ -103,6 +103,17 @@ enum Call {
     UpdateLimits(MachineId, ContainerId),
     UpdatePlacement(MachineId, ContainerId),
     Restore(MachineId, DeploymentLogId),
+    Mirror(MachineId, Mirrored),
+}
+
+/// A Mirror ask, by kind; a fence by the Server it names.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Mirrored {
+    List,
+    Pull,
+    Fence(MachineId),
+    Land,
+    Start,
 }
 
 #[derive(Clone)]
@@ -128,6 +139,7 @@ enum Reply {
     Error(RpcError),
     /// A typed refusal, naming the Container in the slot when there is one.
     Refused(ContainerRefusalReason, Option<ContainerId>),
+    Mirrors(ployz_core::mirror::VolumeMirrors),
 }
 
 struct Step(Call, Reply);
@@ -1074,7 +1086,8 @@ impl Scripted {
                     | Reply::CreatedAfter(..)
                     | Reply::CreatedLost(..)
                     | Reply::Observed(..)
-                    | Reply::ObservedDoor(..) => {
+                    | Reply::ObservedDoor(..)
+                    | Reply::Mirrors(_) => {
                         panic!("scripted restart requires Ok, Settled, Error or Refused")
                     }
                 }
@@ -1262,7 +1275,8 @@ impl Scripted {
             | Reply::ObservedDoor(..)
             | Reply::Pending
             | Reply::Error(_)
-            | Reply::Refused(..) => None,
+            | Reply::Refused(..)
+            | Reply::Mirrors(_) => None,
         };
         if let (Some((service, kind, r#gen, deploy, key, replaces)), Some(id)) =
             (created, container_id)
@@ -1343,7 +1357,10 @@ impl Scripted {
                 refusal: refusal(reason, "refused"),
             }),
             Reply::Pending => std::future::pending().await,
-            Reply::Listed(_) | Reply::Observed(..) | Reply::ObservedDoor(..) => {
+            Reply::Listed(_)
+            | Reply::Observed(..)
+            | Reply::ObservedDoor(..)
+            | Reply::Mirrors(_) => {
                 panic!("scripted ensure requires Created, Ok or Error")
             }
         };
@@ -1376,7 +1393,8 @@ impl Scripted {
                 | Call::RemoveVolume(_)
                 | Call::UpdateLimits(..)
                 | Call::UpdatePlacement(..)
-                | Call::Restore(..) => {}
+                | Call::Restore(..)
+                | Call::Mirror(..) => {}
             }
         }
         answer
@@ -1438,7 +1456,8 @@ impl CopyLifecycle for Scripted {
             | Reply::Observed(..)
             | Reply::ObservedDoor(..)
             | Reply::Pending
-            | Reply::Refused(..) => {
+            | Reply::Refused(..)
+            | Reply::Mirrors(_) => {
                 panic!("scripted list requires Listed or Error")
             }
         }
@@ -1662,7 +1681,8 @@ impl CopyLifecycle for Scripted {
             | Reply::CreatedAfter(..)
             | Reply::CreatedLost(..)
             | Reply::OkAfter(_)
-            | Reply::Refused(..) => {
+            | Reply::Refused(..)
+            | Reply::Mirrors(_) => {
                 panic!("scripted inspect requires Observed or Error")
             }
         }
@@ -1754,42 +1774,43 @@ impl CopyLifecycle for Scripted {
 }
 
 impl DeployOperations for Scripted {
-    async fn baton_status(
-        &self,
-        _machine_id: &MachineId,
-    ) -> Result<ployz_core::baton::BatonStatus, RpcError> {
-        Err(RpcError::new(
-            ployz_core::RpcErrorCode::Unsupported,
-            "no Baton in this script",
-        ))
-    }
-
     async fn mirror_volume(
         &self,
-        _machine_id: &MachineId,
-        _request: ployz_core::MirrorVolumeRequest,
-    ) -> Result<ployz_core::baton::VolumeMirrors, RpcError> {
-        Err(RpcError::new(
-            ployz_core::RpcErrorCode::Unsupported,
-            "no Mirror in this script",
-        ))
+        machine_id: &MachineId,
+        request: ployz_core::MirrorVolumeRequest,
+    ) -> Result<ployz_core::mirror::VolumeMirrors, RpcError> {
+        let asked = match request.ask {
+            ployz_core::MirrorAsk::List => Mirrored::List,
+            ployz_core::MirrorAsk::Pull { .. } => Mirrored::Pull,
+            ployz_core::MirrorAsk::Fence { to } => Mirrored::Fence(to),
+            ployz_core::MirrorAsk::Land { .. } => Mirrored::Land,
+            ployz_core::MirrorAsk::Start { .. } => Mirrored::Start,
+            ployz_core::MirrorAsk::Stop { .. } | ployz_core::MirrorAsk::Forget { .. } => {
+                panic!("no Mirror stop in a Deploy")
+            }
+        };
+        match self.next(Call::Mirror(*machine_id, asked)) {
+            Reply::Mirrors(mirrors) => Ok(mirrors),
+            Reply::Error(error) => Err(error),
+            Reply::Ok
+            | Reply::Listed(_)
+            | Reply::Created(_)
+            | Reply::Settled(..)
+            | Reply::CreatedAfter(..)
+            | Reply::CreatedLost(..)
+            | Reply::OkAfter(_)
+            | Reply::Observed(..)
+            | Reply::ObservedDoor(..)
+            | Reply::Pending
+            | Reply::Refused(..) => panic!("a Mirror ask answers Mirrors or an error"),
+        }
     }
 
-    async fn baton_hand(
-        &self,
-        _machine_id: &MachineId,
-        _request: ployz_core::BatonHandRequest,
-    ) -> Result<ployz_core::baton::BatonHanded, RpcError> {
-        Err(RpcError::new(
-            ployz_core::RpcErrorCode::Unsupported,
-            "no Baton in this script",
-        ))
-    }
     async fn snapshot_volume(
         &self,
         _machine_id: &MachineId,
-        _request: ployz_core::baton::SnapshotVolumeRequest,
-    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
+        _request: ployz_core::mirror::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::mirror::VolumeSnapshotTaken, RpcError> {
         Err(RpcError::new(
             ployz_core::RpcErrorCode::Unsupported,
             "no snapshot in this script",
@@ -1885,7 +1906,8 @@ fn unit(reply: Reply) -> Result<(), RpcError> {
         | Reply::Observed(..)
         | Reply::ObservedDoor(..)
         | Reply::Pending
-        | Reply::Refused(..) => {
+        | Reply::Refused(..)
+        | Reply::Mirrors(_) => {
             panic!("scripted mutation requires Ok or Error")
         }
     }
@@ -1916,6 +1938,8 @@ fn slot_key(
 mod dispatch;
 #[path = "exec_tests/flip.rs"]
 mod flip;
+#[path = "exec_tests/hand_over.rs"]
+mod hand_over;
 #[path = "exec_tests/health.rs"]
 mod health;
 #[path = "exec_tests/hooks.rs"]

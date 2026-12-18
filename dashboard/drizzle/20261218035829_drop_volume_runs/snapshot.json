@@ -1,0 +1,373 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "485fc5d7-0743-43c7-ab3e-4d69db6b3542",
+  "prevIds": [
+    "46ab90c4-4a13-4438-a0af-92384246d00b"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "volume_run"
+      ],
+      "writes": [
+        "s|tbl|public.volume_run",
+        "n|tbl|public.volume_run",
+        "e|tbl|public.volume_run",
+        "n|rel|public.volume_run",
+        "n|type|public.volume_run"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "volume_placement"
+      ],
+      "writes": [
+        "s|tbl|public.volume_placement",
+        "n|tbl|public.volume_placement",
+        "e|tbl|public.volume_placement",
+        "n|rel|public.volume_placement",
+        "n|type|public.volume_placement"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "failed_restore"
+      ],
+      "writes": [
+        "s|tbl|public.failed_restore",
+        "n|tbl|public.failed_restore",
+        "e|tbl|public.failed_restore",
+        "n|rel|public.failed_restore",
+        "n|type|public.failed_restore"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "volume_mirror_status"
+      ],
+      "writes": [
+        "s|tbl|public.volume_mirror_status",
+        "n|tbl|public.volume_mirror_status",
+        "e|tbl|public.volume_mirror_status",
+        "n|rel|public.volume_mirror_status",
+        "n|type|public.volume_mirror_status"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"volume_run\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"volume_placement\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"failed_restore\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"volume_mirror_status\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"volume_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"volume_name\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"docker_volume\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"kind\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"args\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"orphan\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"refquota_bytes\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"state\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"inngest_run_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"requested_by_user_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"message\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"finished_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"service_spec\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_placement\",\"volume_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_placement\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_placement\",\"environment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_placement\",\"mirrors\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_placement\",\"staged\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_placement\",\"deployment_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_placement\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_placement\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"epoch\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"failed_restore\",\"volume_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"failed_restore\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"failed_restore\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"gen\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"phase\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"current\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_mirror_status\",\"organization_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_mirror_status\",\"volume_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_mirror_status\",\"machine_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_mirror_status\",\"ok_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_mirror_status\",\"ok_snapshot\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_mirror_status\",\"matched_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_mirror_status\",\"failed_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_mirror_status\",\"failed_snapshot\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_mirror_status\",\"failure\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_mirror_status\",\"updated_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"held_by\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"recorded_bytes\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_mirror_status\",\"approvals\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"receipt\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"answers\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_run\",\"result\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"volume_placement\",\"confirmed\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"volume_run_one_active_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"volume_run_latest_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"volume_placement_environment_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"volume_run_held_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"volume_run\",\"volume_run_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"volume_run\",\"volume_run_requested_by_user_id_user_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"volume_placement\",\"volume_placement_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"failed_restore\",\"failed_restore_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"volume_mirror_status\",\"volume_mirror_status_organization_id_organization_id_fkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"volume_run\",\"volume_run_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"volume_placement\",\"volume_placement_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"failed_restore\",\"failed_restore_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"volume_mirror_status\",\"volume_mirror_status_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"volume_run\",\"volume_run_kind_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"volume_run\",\"volume_run_state_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"volume_run\",\"volume_run_message_check\"]"
+    },
+    {
+      "op": "drop",
+      "key": "checks\u0000[\"public\",\"volume_run\",\"volume_run_phase_check\"]"
+    }
+  ]
+}

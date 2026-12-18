@@ -477,8 +477,8 @@ pub(crate) struct DiscoveryService {
     pub(super) update_refusal: Option<RpcError>,
     /// SelectEndpoint is unimplemented, as on a daemon older than it.
     pub(super) select_unimplemented: bool,
-    /// How SetVolumeCopy fails on these targets; every other target leaves it unimplemented.
-    pub(super) set_volume_copy_failures: BTreeMap<MachineId, SwitchFailure>,
+    /// How a Volume switch verb fails on these targets; every other target leaves it unimplemented.
+    pub(super) switch_failures: BTreeMap<MachineId, SwitchFailure>,
     /// How long each routes read takes to answer, as a slow target does.
     pub(crate) routes_delay: std::time::Duration,
     /// The connections this Machine accepted, its own and no other Machine's.
@@ -562,7 +562,7 @@ impl DiscoveryService {
             update_unavailable: false,
             update_refusal: None,
             select_unimplemented: false,
-            set_volume_copy_failures: BTreeMap::new(),
+            switch_failures: BTreeMap::new(),
             routes_delay: std::time::Duration::ZERO,
             held: Held::default(),
         }
@@ -1636,12 +1636,12 @@ impl FakeMachine for DiscoveryService {
         reply(ployz_core::MachineUpdated { machine })
     }
 
-    async fn set_volume_copy(
+    async fn set_volume_size(
         &self,
         _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
         let machine_id = self.here();
-        match self.set_volume_copy_failures.get(&machine_id) {
+        match self.switch_failures.get(&machine_id) {
             Some(SwitchFailure::Refused(status)) => Err(status.clone()),
             Some(SwitchFailure::Unanswered) => {
                 self.held.cut();
@@ -1653,7 +1653,7 @@ impl FakeMachine for DiscoveryService {
                 std::future::pending().await
             }
             None => Err(Status::unimplemented(
-                "SetVolumeCopy is not used by this fixture",
+                "SetVolumeSize is not used by this fixture",
             )),
         }
     }

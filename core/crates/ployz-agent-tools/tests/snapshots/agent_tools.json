@@ -2991,20 +2991,13 @@
       "title": "Clean a leftover"
     },
     {
-      "description": "Mirror a Volume onto another Server, bring a Mirror up to date, or with remove delete its read-only copies. A new Mirror copies in the background, and an existing one is sent what changed since its last sync; the call returns before either ends. Check it with `volume_show`. May need a person.",
-      "destructive": true,
+      "description": "Mirror a Volume onto another Server. The Mirror copies in the background and then pulls what changed every 15 minutes; the call returns before the first copy ends. Check it with `volume_show`. May need a person.",
+      "destructive": false,
       "gate": "cloud",
       "idempotent": false,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
-          "accept_volume_loss": {
-            "description": "Volumes whose data the member agreed to lose, named as the refusal listed them.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
           "approve": {
             "description": "From its refusal.",
             "type": "string"
@@ -3014,18 +3007,10 @@
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
-          "full": {
-            "description": "Set true to recopy the whole Volume to a Mirror that diverged, as a run, instead of sending what changed.",
-            "type": "boolean"
-          },
           "project": {
             "description": "Project name. Defaults to the one you are in.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
-          },
-          "remove": {
-            "description": "Set true to delete every read-only copy instead: the Mirror and any old copy a move left, on every Server that holds one, right away. This cannot be undone, and if no Server has a writable copy the Volume's data goes with them. Leave out server and full with it.",
-            "type": "boolean"
           },
           "request_key": {
             "description": "Any key you pick for this run. Reuse it to get that run back instead of starting another.",
@@ -3033,68 +3018,7 @@
             "type": "string"
           },
           "server": {
-            "description": "Server to hold a Mirror, e.g. `db-2`, not the one with the writable copy. Omit to sync the existing Mirror.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "version": {
-            "description": "The version the refusal gave. Fails if what it covers changed since.",
-            "type": "string"
-          },
-          "volume": {
-            "description": "The Volume's name, e.g. `pgdata`.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "wait_seconds": {
-            "description": "Seconds to wait for the outcome. Default 0: returns as soon as it is accepted.",
-            "maximum": 300,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "volume"
-        ],
-        "type": "object"
-      },
-      "name": "volume_mirror",
-      "open_world": false,
-      "output_schema": {
-        "type": "object"
-      },
-      "read_only": false,
-      "title": "Mirror, sync or unmirror a Volume"
-    },
-    {
-      "description": "Move a Volume and the Service using it to another Server. For a Volume one Service writes, the move is staged into a new Volume and the next deploy runs it, stopping the Service only for the final copy; the Server needs a Mirror of it first, from `volume_mirror`. Any other Volume moves right away, as a run. May need a person.",
-      "destructive": true,
-      "gate": "cloud",
-      "idempotent": true,
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "approve": {
-            "description": "From its refusal.",
-            "type": "string"
-          },
-          "environment": {
-            "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "project": {
-            "description": "Project name. Defaults to the one you are in.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "request_key": {
-            "description": "Any key you pick for this run. Reuse it to get that run back instead of starting another.",
-            "pattern": "^[A-Za-z0-9_-]{8,64}$",
-            "type": "string"
-          },
-          "to": {
-            "description": "Server to move the writable copy and its Service to, e.g. `db-2`.",
+            "description": "Server to hold a Mirror, e.g. `db-2`, not the one with the writable copy.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
@@ -3112,6 +3036,49 @@
         },
         "required": [
           "volume",
+          "server"
+        ],
+        "type": "object"
+      },
+      "name": "volume_mirror",
+      "open_world": false,
+      "output_schema": {
+        "type": "object"
+      },
+      "read_only": false,
+      "title": "Mirror a Volume"
+    },
+    {
+      "description": "Move a Volume one Service writes, and that Service, to another Server. The move is staged into a new Volume and the next deploy runs it, stopping the Service only for the final copy; the Server needs a Mirror of it first, from `volume_mirror`. May need a person.",
+      "destructive": false,
+      "gate": "cloud",
+      "idempotent": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "environment": {
+            "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "project": {
+            "description": "Project name. Defaults to the one you are in.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "to": {
+            "description": "Server to move the writable copy and its Service to, e.g. `db-2`.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "volume": {
+            "description": "The Volume's name, e.g. `pgdata`.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "volume",
           "to"
         ],
         "type": "object"
@@ -3123,69 +3090,6 @@
       },
       "read_only": false,
       "title": "Move a Volume to another Server"
-    },
-    {
-      "description": "Stop the run under way on a Volume and start its Service again on the old Server with its data, right away. A move already past its handover finishes on the new Server instead: continue it with `volume_move`. Returns the run. May need a person.",
-      "destructive": true,
-      "gate": "cloud",
-      "idempotent": false,
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "accept_volume_loss": {
-            "description": "Volumes whose data the member agreed to lose, named as the refusal listed them.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "approve": {
-            "description": "From its refusal.",
-            "type": "string"
-          },
-          "environment": {
-            "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "project": {
-            "description": "Project name. Defaults to the one you are in.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "request_key": {
-            "description": "Any key you pick for this run. Reuse it to get that run back instead of starting another.",
-            "pattern": "^[A-Za-z0-9_-]{8,64}$",
-            "type": "string"
-          },
-          "version": {
-            "description": "The version the refusal gave. Fails if what it covers changed since.",
-            "type": "string"
-          },
-          "volume": {
-            "description": "The Volume's name, e.g. `pgdata`.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "wait_seconds": {
-            "description": "Seconds to wait for the outcome. Default 0: returns as soon as it is accepted.",
-            "maximum": 300,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "volume"
-        ],
-        "type": "object"
-      },
-      "name": "volume_release",
-      "open_world": false,
-      "output_schema": {
-        "type": "object"
-      },
-      "read_only": false,
-      "title": "Release a Volume from its run"
     },
     {
       "description": "Back a deployed Volume up to the bucket now. Its backup shows in `volume_show` once uploaded.",
@@ -3225,10 +3129,10 @@
       "title": "Back up a Volume now"
     },
     {
-      "description": "Make one Server's copy the Volume's writable copy when no Server has one, right away, or roll the Volume back to a snapshot. The copy must be the only one left, and a Mirror's lacks anything written after its last sync. Either way the Service runs on the restored data only after the next deploy. May need a person.",
+      "description": "Roll the Volume back to one of its snapshots, restored into a new Volume mounted in its place. The Service runs on the restored data only after the next deploy. May need a person.",
       "destructive": true,
       "gate": "cloud",
-      "idempotent": true,
+      "idempotent": false,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -3238,11 +3142,6 @@
           },
           "environment": {
             "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "from": {
-            "description": "Server whose copy becomes the writable copy, e.g. `db-2`. Not with snapshot.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
@@ -3257,23 +3156,18 @@
             "type": "string"
           },
           "snapshot": {
-            "description": "Roll back instead, to one of the Volume's snapshots by name: it is restored into a new Volume mounted in this one's place, and a person approves it.",
+            "description": "The snapshot to roll back to, by name: it is restored into a new Volume mounted in this one's place, and a person approves it.",
             "type": "string"
           },
           "volume": {
             "description": "The Volume's name, e.g. `pgdata`.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
-          },
-          "wait_seconds": {
-            "description": "Seconds to wait for the outcome. Default 0: returns as soon as it is accepted.",
-            "maximum": 300,
-            "minimum": 0,
-            "type": "integer"
           }
         },
         "required": [
-          "volume"
+          "volume",
+          "snapshot"
         ],
         "type": "object"
       },
@@ -3283,7 +3177,7 @@
         "type": "object"
       },
       "read_only": false,
-      "title": "Restore a Volume from a copy or snapshot"
+      "title": "Roll a Volume back to a snapshot"
     },
     {
       "description": "Remove an Environment: its Services come off the Servers, then it waits in Trash until deleted with its Volumes' data. A silent Server holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. undo restores it. May need a person.",

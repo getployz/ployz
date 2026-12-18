@@ -1,4 +1,3 @@
-pub(crate) mod baton_gate;
 mod checks;
 mod create;
 mod doors;
@@ -93,7 +92,7 @@ pub use limits::UnappliedLimits;
 pub(crate) use managed_service::{DesiredContainer, Ensure, ManagedService};
 pub(crate) use peer_pull::pull_from_ingest;
 use ployz_core::{LimitsRefusal, PlacementRefusal};
-pub use spec_store::{Error as SpecStoreError, FloorTurn, Handoff, MachineSpecStore};
+pub use spec_store::{Error as SpecStoreError, Handoff, MachineSpecStore};
 pub(crate) use unregistry::IMAGE as UNREGISTRY_IMAGE;
 pub use unregistry::{ImageIngest, ProcessUnread};
 
@@ -482,7 +481,7 @@ impl ContainerRuntime {
             sealing: settings.sealing.clone(),
         };
         let images = Images::new(docker.clone());
-        let volumes = Volumes::new(docker.clone(), specs.clone());
+        let volumes = Volumes::new(docker.clone());
         let doors = Doors::new(docker.clone(), observation.clone());
         let lifecycle = Lifecycle {
             docker: docker.clone(),
@@ -591,12 +590,6 @@ impl ContainerRuntime {
     #[must_use]
     pub fn spec_store_path_for_test(&self) -> &std::path::Path {
         self.specs.path_for_test()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    #[must_use]
-    pub fn floor_writes_for_test(&self) -> tokio::sync::watch::Receiver<usize> {
-        self.specs.floor_writes_for_test()
     }
 
     #[must_use]
@@ -810,39 +803,6 @@ impl Observation {
             }
         }
         Ok(listed.into_iter().map(|(id, _)| id).collect())
-    }
-
-    pub(crate) async fn restored_unjudged(
-        &self,
-        id: &ContainerId,
-    ) -> Result<Option<ContainerId>, Error> {
-        Ok(self.specs.restored_unjudged(id).await?)
-    }
-
-    pub(crate) async fn judged_restored(&self, id: &ContainerId) -> Result<(), Error> {
-        Ok(self.specs.judged_restored(id).await?)
-    }
-
-    pub(crate) async fn adopt_if_restored(&self, id: &ContainerId) -> Result<(), Error> {
-        let listed = self.managed_slots().await?;
-        let Some(slot) = listed
-            .iter()
-            .find(|(listed, _)| listed == id)
-            .and_then(|(_, slot)| slot.clone())
-        else {
-            return Ok(());
-        };
-        if !self.specs.unrecorded_slots(listed).await?.contains(&slot) {
-            return Ok(());
-        }
-        let _claim = self.specs.claim_slot(&slot).await;
-        let (listed, _) = self.claimed_slots(Vec::new(), Some(&slot)).await?;
-        if self.specs.record_creations(listed.clone()).await? {
-            for (old, new) in self.specs.adopt_restored(listed).await? {
-                eprintln!("adopted restored container {new}, which replaces {old}");
-            }
-        }
-        Ok(())
     }
 
     /// A Service Container with no gen label was created by a daemon from before
@@ -1675,9 +1635,6 @@ pub enum Error {
         /// The running holder's Service, or its Docker name when Ployz didn't make it.
         holder: String,
     },
-    /// A Baton record here governs the Container's Volumes and doesn't let it start.
-    #[error("{0}")]
-    BatonRefused(String),
     /// The volume plugin did not say which origin a Provisioned Volume carries.
     #[error("could not read which data Volume '{name}' holds")]
     VolumeOriginUnread {
@@ -1873,7 +1830,6 @@ impl Error {
             | Self::ForeignVolume { .. }
             | Self::VolumeNotWritable(_)
             | Self::VolumeHeld { .. }
-            | Self::BatonRefused(_)
             | Self::VolumeInUse { .. }
             | Self::SlotNameOccupied(_)
             | Self::RotationMoved(_)

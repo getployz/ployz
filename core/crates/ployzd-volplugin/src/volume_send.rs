@@ -32,8 +32,7 @@ use axum::{
 };
 use futures_util::{FutureExt, StreamExt, future::Shared};
 use ployz_core::{
-    DockerVolumeName, MachineId, ManagementAddress, SendSource, SendStream, SetVolumeCopyRefused,
-    SnapshotName,
+    DockerVolumeName, MachineId, ManagementAddress, SendSource, SendStream, SnapshotName,
 };
 use tokio::{net::TcpListener, process::Command};
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
@@ -47,8 +46,8 @@ use crate::{
     machine_pool,
     storage::Plugin,
     volume_copy::{
-        HANDOFF_ROUTE, HandoffRequest, MIRROR_PULL_ROUTE, MirrorPullRequest, MirrorSeen,
-        SEND_POINT_ROUTE, SendPoint, SendPointRequest,
+        MIRROR_PULL_ROUTE, MirrorPullRequest, MirrorSeen, SEND_POINT_ROUTE, SendPoint,
+        SendPointRequest,
     },
 };
 
@@ -114,9 +113,6 @@ pub trait Recipients: Clone + Send + Sync + 'static {
         &self,
         peer: IpAddr,
     ) -> impl Future<Output = Result<Option<(MachineId, Removal)>, Self::Error>> + Send;
-
-    /// Whether a Server of this Cluster made `stamp`.
-    fn made_stamp(&self, stamp: &ployz_core::baton::StampedBaton) -> bool;
 }
 
 #[derive(Clone)]
@@ -167,9 +163,6 @@ async fn send<R: Recipients>(
 ) -> Response {
     if request.uri().path() == protocol::MIRROR_PATH {
         return mirror(&sender, peer.ip(), request).await;
-    }
-    if request.uri().path() == protocol::HANDOFF_PATH {
-        return handoff(&sender, peer.ip(), request).await;
     }
     if request.method() != axum::http::Method::GET {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -235,9 +228,6 @@ async fn mirror<R: Recipients>(sender: &Sender<R>, peer: IpAddr, request: Reques
         slot: ask.slot,
         from: ManagementAddress(address),
         upto: ask.upto,
-        stamp: ask
-            .stamp
-            .filter(|stamp| sender.recipients.made_stamp(stamp)),
     };
     admitted_reply(removed, async {
         let answer: Result<MirrorSeen, ployz_core::RpcError> = sender
@@ -246,50 +236,6 @@ async fn mirror<R: Recipients>(sender: &Sender<R>, peer: IpAddr, request: Reques
             .call(MIRROR_PULL_ROUTE, &request)
             .await;
         axum::Json(answer)
-    })
-    .await
-}
-
-/// A pulling Server's ask for the point this Server's cut left in its slot. The plugin
-/// records the handoff to the Machine the mesh admission names before it answers, so the
-/// asker's word names nothing but the Volume and the point.
-async fn handoff<R: Recipients>(sender: &Sender<R>, peer: IpAddr, request: Request) -> Response {
-    if request.method() != axum::http::Method::POST {
-        return StatusCode::METHOD_NOT_ALLOWED.into_response();
-    }
-    let Ok(body) = axum::body::to_bytes(request.into_body(), 64 * 1024).await else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    let Ok(ask) = serde_json::from_slice::<protocol::Handoff>(&body) else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    let (to, removed) = match admit(&sender.recipients, peer, &ask.name, None).await {
-        Ok(admitted) => admitted,
-        Err(refusal) => return refusal,
-    };
-    let request = HandoffRequest {
-        name: ask.name.clone(),
-        at: ask.at,
-        to,
-    };
-    admitted_reply(removed, async {
-        let answer: Result<ployz_core::SnapshotGuid, ployz_core::RpcError> =
-            sender.programs.plugin.call(HANDOFF_ROUTE, &request).await;
-        // Only a refusal the plugin decided is a no. Anything else may have recorded the
-        // handoff, so it says nothing, and the asker asks again.
-        match answer {
-            Ok(at) if at == ask.at => {
-                axum::Json(protocol::Handoff { name: ask.name, at }).into_response()
-            }
-            Ok(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            Err(error) => match error
-                .evidence::<SetVolumeCopyRefused>()
-                .and_then(|refused| protocol::handoff_refusal(refused.reason))
-            {
-                Some(reason) => (StatusCode::CONFLICT, axum::Json(reason)).into_response(),
-                None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-            },
-        }
     })
     .await
 }
@@ -510,9 +456,8 @@ async fn bound(programs: &Programs, name: &DockerVolumeName) -> Result<String, R
     }
 }
 
-/// The dataset holding this Machine's copy of `name`. A stopped writer parks its root in
-/// the slot until the target promotes, and the target still pulls the final increment
-/// from there.
+/// The dataset holding this Machine's copy of `name`: its writer root, the root a Move
+/// fenced, which still sends the Move's final point, or its Mirror slot's copy.
 async fn resolve_root(programs: &Programs, name: &DockerVolumeName) -> Result<String, Refusal> {
     let pools = lines(&programs.zpool, &machine_pool::ZPOOL_LIST, Exit::Status).await?;
     let pool = machine_pool::one_usable(&pools.join("\n"))
@@ -527,7 +472,7 @@ async fn resolve_root(programs: &Programs, name: &DockerVolumeName) -> Result<St
     )
     .await?;
     let layout = DatasetLayout::new(pool.name());
-    [layout.root(name), layout.slot_fs(name)]
+    [layout.root(name), layout.fenced(name), layout.slot_fs(name)]
         .into_iter()
         .find(|dataset| filesystems.contains(dataset))
         .ok_or_else(|| Refusal::Unknown(format!("Volume {name} has no writer on this Machine")))
@@ -765,10 +710,6 @@ mod tests {
                     .boxed(),
             )))
         }
-
-        fn made_stamp(&self, _: &ployz_core::baton::StampedBaton) -> bool {
-            true
-        }
     }
 
     /// Answers each ask from a fixed table.
@@ -783,10 +724,6 @@ mod tests {
             peer: IpAddr,
         ) -> Result<Option<(MachineId, Removal)>, Self::Error> {
             Ok((self.0)(peer)?.then(|| (peer_machine(), std::future::pending().boxed())))
-        }
-
-        fn made_stamp(&self, _: &ployz_core::baton::StampedBaton) -> bool {
-            false
         }
     }
 

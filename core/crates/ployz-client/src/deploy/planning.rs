@@ -156,22 +156,11 @@ pub(super) struct Facts {
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
     pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId)>,
-    pub(super) handed_volumes:
-        BTreeMap<(MachineId, DeploymentLogId), Vec<ployz_core::VolumeOrigin>>,
-    pub(super) stranded: Vec<StrandedCopy>,
-    pub(super) copy_volumes: BTreeMap<ContainerId, Vec<ployz_core::VolumeOrigin>>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
     pub(super) chosen_ssh: BTreeMap<MachineId, crate::shown::Shown>,
     pub(super) asked: BTreeMap<ServiceName, Asked>,
     pub(super) volume_names: BTreeMap<DockerVolumeName, String>,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct StrandedCopy {
-    pub(super) server: MachineId,
-    pub(super) service: QualifiedService,
-    pub(super) volumes: Vec<ployz_core::VolumeOrigin>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1148,43 +1137,6 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .filter_map(|copy| {
                     Some((copy.machine_id, copy.identity(), copy.handed_off.clone()?))
                 })
-                .collect(),
-            handed_volumes: snapshot
-                .containers
-                .iter()
-                .filter(|copy| not_switched.holds(copy))
-                .filter_map(|copy| {
-                    Some((
-                        (copy.machine_id, copy.handed_off.clone()?),
-                        born_volumes(copy),
-                    ))
-                })
-                .collect(),
-            stranded: snapshot
-                .containers
-                .iter()
-                .filter(|copy| {
-                    copy.kind == ContainerKind::ServiceContainer
-                        && copy.namespace == *namespace
-                        && copy.handed_off.is_none()
-                        && copy.runtime.at_rest()
-                        && !snapshot.containers.iter().any(|other| {
-                            other.identity() == copy.identity() && other.runtime.is_running()
-                        })
-                })
-                .filter_map(|copy| {
-                    let volumes = born_volumes(copy);
-                    (!volumes.is_empty()).then(|| StrandedCopy {
-                        server: copy.machine_id,
-                        service: copy.identity(),
-                        volumes,
-                    })
-                })
-                .collect(),
-            copy_volumes: snapshot
-                .containers
-                .iter()
-                .map(|copy| (copy.container_id, born_volumes(copy)))
                 .collect(),
             image_hints: crate::image::ImageHints::unread(),
             chosen_ssh: BTreeMap::new(),
@@ -2171,32 +2123,6 @@ fn assemble_plan(
             );
             continue;
         }
-        if let Some((hold, volume)) = snapshot
-            .failover_holds
-            .get(&spec.name)
-            .and_then(|hold| Some((hold, failover_volume(intent, spec, hold)?)))
-        {
-            let error = PlanError::FailoverNeverStarted {
-                service: spec.name.clone(),
-                volume,
-                hold: Box::new(hold.clone()),
-            };
-            if !blocks_unmountable {
-                return Err(service_error(
-                    name_errors_with_service,
-                    spec.name.as_str(),
-                    error,
-                ));
-            }
-            block_service(
-                &mut blocked,
-                &mut budget,
-                &spec.name,
-                (error.into_rpc_error(), BlockedKind::Wait),
-                Reservation::Release,
-            );
-            continue;
-        }
         let first = service_operations.len();
         // Placement spends capacity and host ports as it goes, so a Service blocked once
         // it is placed puts back the budget it found.
@@ -2765,28 +2691,6 @@ enum Reservation<'snapshot> {
     /// Put back the budget as it was before the Service was placed, then give back what it
     /// had committed.
     Restore(Box<ServiceBudget<'snapshot>>),
-}
-
-fn failover_volume(
-    intent: &DeployIntent,
-    spec: &RequestedServiceSpec,
-    hold: &super::FailoverHold,
-) -> Option<String> {
-    let name = spec
-        .volume_graph()
-        .mounted_volumes()
-        .filter_map(|volume| Some((volume.source.managed_docker_volume_name()?, volume)))
-        .find(|(name, volume)| {
-            !hold.dropped
-                || ployz_core::VolumeOrigin::expected(volume.source.birth(), name)
-                    .is_ok_and(|origin| hold.origins.contains(&origin))
-        })?
-        .0;
-    Some(intent.volume_names.get(name).cloned().unwrap_or_else(|| {
-        Namespace::declared_volume_name(name)
-            .unwrap_or(name.as_str())
-            .to_owned()
-    }))
 }
 
 /// Which of the blocked Services a Service is behind says how it is blocked: a
@@ -3666,15 +3570,6 @@ fn pre_deploy_operations(
             .collect(),
     });
     operations
-}
-
-fn born_volumes(copy: &ContainerObservation) -> Vec<ployz_core::VolumeOrigin> {
-    copy.resolved_spec
-        .volume_graph()
-        .mounted_volumes()
-        .filter_map(|volume| volume.source.birth())
-        .filter_map(|birth| ployz_core::VolumeOrigin::of(birth).ok())
-        .collect()
 }
 
 #[cfg(test)]

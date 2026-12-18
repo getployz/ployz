@@ -10,7 +10,6 @@
 //! `RestartPolicy`) stay there.
 
 pub mod backup;
-pub mod baton;
 pub mod bound_work;
 pub mod bridge;
 pub mod caddy_load;
@@ -38,7 +37,4 @@ pub mod snapshots;
 pub mod standing;
 pub mod volume_admit;
 pub mod volume_delete;
-pub mod volume_floor;
-pub mod volume_handoff;
-pub mod volume_root;
 pub mod volume_size;

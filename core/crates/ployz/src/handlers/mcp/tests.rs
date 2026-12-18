@@ -2681,7 +2681,6 @@ mod tool_facts {
         "volume_backup",
         "volume_mirror",
         "volume_move",
-        "volume_release",
         "volume_restore",
     ];
     const SERVICE: &[&str] = &[

@@ -4,11 +4,10 @@
 use std::num::NonZeroU64;
 
 use ployz_core::{
-    ContainerNotFoundReason, ContainerRefusal, ContainerRefusalReason, CopyRefusal, Departure,
-    DiskFull, Evidence, ImageIngestReason, LimitsRefusal, MachineId, MachineName, PlacementRefusal,
+    ContainerNotFoundReason, ContainerRefusal, ContainerRefusalReason, Departure, DiskFull,
+    Evidence, ImageIngestReason, LimitsRefusal, MachineId, MachineName, PlacementRefusal,
     ProvisionedVolumeMaximumBytes, PullPolicy, RecoveryRefusal, RpcError, RpcErrorCode,
-    SealingRefusal, SetVolumeCopyRefused, SetVolumeSizeRefused, SizeRefusal, StorageCapacityError,
-    SwitchError, VolumeGen,
+    SealingRefusal, SetVolumeSizeRefused, SizeRefusal, StorageCapacityError, SwitchError,
 };
 use serde_json::{Value, json};
 
@@ -375,77 +374,6 @@ fn a_switch_refusal_is_the_reason_object() {
     );
     assert_eq!(read::<SwitchError>(&json!("busy")), None);
     assert_eq!(read::<SwitchError>(&Value::Null), None);
-}
-
-#[test]
-fn a_copy_refusal_keeps_a_null_copy_on_the_wire() {
-    for (reason, code, wire) in [
-        (CopyRefusal::Mismatch, RpcErrorCode::Conflict, "mismatch"),
-        (
-            CopyRefusal::NoTransition,
-            RpcErrorCode::Conflict,
-            "no_transition",
-        ),
-        (CopyRefusal::Busy, RpcErrorCode::Conflict, "busy"),
-        (
-            CopyRefusal::NoCapacity,
-            RpcErrorCode::Unavailable,
-            "no_capacity",
-        ),
-        (CopyRefusal::Behind, RpcErrorCode::Conflict, "behind"),
-        (CopyRefusal::Written, RpcErrorCode::Conflict, "written"),
-        (CopyRefusal::NoSource, RpcErrorCode::Conflict, "no_source"),
-        (CopyRefusal::Stale, RpcErrorCode::Conflict, "stale"),
-        (CopyRefusal::Foreign, RpcErrorCode::Conflict, "foreign"),
-        (
-            CopyRefusal::DockerUnavailable,
-            RpcErrorCode::Unavailable,
-            "docker_unavailable",
-        ),
-    ] {
-        let refusal = SetVolumeCopyRefused {
-            reason,
-            copy: None,
-            floor: None,
-            holder: None,
-        };
-        let error = refusal.clone().rpc_error("m");
-        assert_eq!(error.code, code);
-        assert_eq!(error.details, json!({ "reason": wire, "copy": null }));
-        assert_eq!(read::<SetVolumeCopyRefused>(&error.details), Some(refusal));
-    }
-    let stale = SetVolumeCopyRefused {
-        reason: CopyRefusal::Stale,
-        copy: None,
-        floor: Some(VolumeGen::new(7)),
-        holder: None,
-    }
-    .rpc_error("m");
-    assert_eq!(
-        stale.details,
-        json!({ "reason": "stale", "copy": null, "floor": 7 })
-    );
-    assert_eq!(
-        read::<SetVolumeCopyRefused>(&json!({ "reason": "stale" })),
-        Some(SetVolumeCopyRefused {
-            reason: CopyRefusal::Stale,
-            copy: None,
-            floor: None,
-            holder: None,
-        }),
-        "a refusal without its copy key reads as no copy"
-    );
-    assert_eq!(
-        read::<SetVolumeCopyRefused>(&json!({ "reason": "from_a_later_release", "copy": null })),
-        Some(SetVolumeCopyRefused {
-            reason: CopyRefusal::Unrecognized,
-            copy: None,
-            floor: None,
-            holder: None,
-        }),
-        "a reason from a later release still reads as a refusal"
-    );
-    assert_eq!(read::<SetVolumeCopyRefused>(&json!({ "copy": null })), None);
 }
 
 #[test]

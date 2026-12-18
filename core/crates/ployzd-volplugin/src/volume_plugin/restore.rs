@@ -71,7 +71,7 @@ impl VolumeStorage {
                 "Volume {into} holds another copy, so this restore can't land on it"
             )));
         }
-        for mirrored in [Mark::MirrorHome, Mark::MirrorRequest, Mark::MirrorBaton] {
+        for mirrored in [Mark::MirrorHome, Mark::MirrorRequest] {
             if marks.local(mirrored).await?.is_some() {
                 return Err(refused(format!(
                     "Volume {into} is a Mirror here, so this restore can't land on it"
@@ -83,11 +83,6 @@ impl VolumeStorage {
         };
         let fs = DatasetLayout::of(&pool).slot_fs(&into);
         let present = Self::slot_fs(&datasets, &pool, &into).is_some();
-        if present && self.marks(&fs).local(Mark::Pulled).await?.is_some() {
-            return Err(refused(format!(
-                "Volume {into} holds a pulled copy, so this restore can't land on it"
-            )));
-        }
         match request.base {
             None if present => {
                 if self.marks(&fs).is_set(Mark::ResumeToken).await? {

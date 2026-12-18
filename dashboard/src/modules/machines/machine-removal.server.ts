@@ -31,8 +31,6 @@ import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { loadOrganizationConnections } from "#/modules/runtime/connections.server";
 import { nameLostVolumes, planRemove } from "#/modules/machines/server-operations.server";
 import { storeSystem } from "#/modules/config-store/config-store.server";
-import { observeOrganization } from "#/modules/volume-run/volume-run.orphans.server";
-import { releaseLanesOff } from "#/modules/volume-run/volume-run.cluster.server";
 import { viewServers } from "#/modules/runtime/daemon-compat";
 
 export class MachineRemovalProviderFailure extends Data.TaggedError(
@@ -140,30 +138,6 @@ export const removeMachineActivity = Effect.fn("MachineRemoval.remove")(
     return { ...outcome, generation: access.generation };
   },
 );
-
-/**
- * The leaving Server's name and the Volumes it writes, read once. A Server whose copies don't answer writes nothing,
- * whatever its membership reads, so removing a dying Server never waits on it.
- */
-export const observeLeavingServerActivity = Effect.fn("MachineRemoval.observeLeaving")(function* (input: {
-  organizationId: string; machineId: MachineId;
-}, observe: typeof observeOrganization = observeOrganization) {
-  const id = input.machineId;
-  const runtime = yield* OrganizationRuntime;
-  const session = yield* runtime.open(input.organizationId);
-  if (session.status !== "connected") {
-    return yield* new MachineRemovalProviderFailure({ operation: "open organization runtime", cause: session });
-  }
-  const { machines } = yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS);
-  const leaving = machines.find(({ machine }) => machine.id === id);
-  const observed = yield* observe(input.organizationId);
-  const writes = observed.copies.flatMap((copy) => copy.machine_id === id && copy.role === "writer" ? [copy.name] : []);
-  return { machine: { id, name: leaving?.machine.name ?? null }, writes };
-}, Effect.scoped);
-
-export const releaseLeavingLanesActivity = (input: {
-  organizationId: string; machineId: MachineId; name: string | null; writes: readonly string[];
-}) => releaseLanesOff(input.organizationId, { id: input.machineId, name: input.name }, input.writes);
 
 /**
  * What a removed Server leaves of Cloud's hold. `dropRemovedServer` drops the Server's row of the witnessed pairing, its

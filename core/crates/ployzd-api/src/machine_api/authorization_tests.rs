@@ -539,14 +539,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
             json!({"name": "app_data", "incarnation": "zfs:7", "force": false}),
         ),
         (ployz_core::LIST_TRASH_CAPABILITY, _) => unary::<op::ListTrash>(json!({})),
-        (ployz_core::BATON_STATUS_CAPABILITY, _) => unary::<op::BatonStatus>(json!({})),
         (ployz_core::LIST_SNAPSHOTS_CAPABILITY, _) => {
             unary::<op::ListSnapshots>(json!({"name": "app_data"}))
         }
-        (ployz_core::BATON_HAND_CAPABILITY, _) => unary::<op::BatonHand>(json!({
-            "ask": {"kind": "pass", "volume": "0000000000000000000000000000000000000000000000000000000000000000",
-                "number": 1, "to": "00000000000000000000000000000000", "run": "here-0000000000000000", "successor": []},
-        })),
         (ployz_core::MIRROR_VOLUME_CAPABILITY, _) => unary::<op::MirrorVolume>(json!({
             "name": "app_data", "ask": {"kind": "list"},
         })),
@@ -580,35 +575,6 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
             "seed": {"name": "app_data", "into": "app_restore", "guid": "7"},
             "step": unsigned_copy(machine),
         })),
-        (ployz_core::SET_VOLUME_COPY_CAPABILITY, branch) => {
-            let want = match branch {
-                "a Writer want with a start" => json!({
-                    "kind": "writer", "at": "7", "epoch": 1,
-                    "start": {
-                        "kind": "create", "namespace": "app",
-                        "resolved_spec": spec("db", "postgres:18"),
-                        "creation_key": "attacker-0001", "gen": 1, "rotation": "pending",
-                    },
-                }),
-                "a pull" | "a cut" => {
-                    json!({"kind": "mirror", "from": null, "target": "f-1", "drain": 0})
-                }
-                "a promote" => json!({"kind": "writer", "at": "7", "epoch": 2}),
-                "a forget of a copy" | "a forget of nothing" => json!({"kind": "forget"}),
-                "floor, snapshot" => json!({"kind": "floor"}),
-                other => panic!("SetVolumeCopy has no sample for {other:?}"),
-            };
-            let expect = match branch {
-                "a cut" => json!({"kind": "writer", "epoch": 1}),
-                "a promote" | "a forget of a copy" => {
-                    json!({"kind": "mirror", "newest": "7", "slot": "1"})
-                }
-                _ => json!({"kind": "none"}),
-            };
-            unary::<op::SetVolumeCopy>(json!({
-                "name": "app_data", "expect": expect, "want": want, "gen": 1,
-            }))
-        }
         (ployz_core::SET_VOLUME_SIZE_CAPABILITY, _) => unary::<op::SetVolumeSize>(json!({
             "name": "app_data", "maximum_bytes": 2_147_483_648_u64, "allow_shrink": false,
         })),
@@ -1322,8 +1288,6 @@ mod revoked {
     //! its turn: the turn it waited for finds the key gone and runs nothing.
 
     use super::*;
-    use ployzd_core::storage::test_support::FakePlugin;
-    use ployzd_core::volume_copy::{INSPECT_ROUTE, WRITER_ROUTE};
 
     /// This Machine's API served to the management connection `key` authenticated.
     async fn served_to(machine: &Enforcing, key: ployz_core::ClientKey) -> String {
@@ -1857,39 +1821,6 @@ mod revoked {
         Answer::of(result.map(|reply| reply.into_inner().decode_response().unwrap()))
     }
 
-    /// `machine`'s service with a fake volume plugin whose Volume is a Mirror at snapshot
-    /// 7, and whose Writer route promotes it, served from a directory that lives as long as
-    /// the guard: a socket path under the Machine's own would be too long.
-    fn with_mirror(
-        machine: &Enforcing,
-        plugin: &FakePlugin,
-    ) -> (MachineService, tempfile::TempDir) {
-        let snapshot = json!({"name":"f-1", "guid":"7", "created_unix_seconds":1_700_000_000});
-        plugin.reply(
-            INSPECT_ROUTE,
-            json!({"Ok": {"kind":"slot", "slot":"1", "readonly":true,
-                "newest":snapshot, "resume_token":null, "pull":null}}),
-        );
-        plugin.reply(
-            WRITER_ROUTE,
-            json!({"Ok": {"kind":"root", "readonly":false, "newest":snapshot, "epoch":1,
-                "seed":false}}),
-        );
-        let directory = tempfile::tempdir().unwrap();
-        let (socket, _server) = plugin.serve(directory.path());
-        (
-            machine.service.clone().with_volume_plugin(socket),
-            directory,
-        )
-    }
-
-    /// A promote of the Mirror [`with_mirror`] serves, with `start` when one is given.
-    fn promote(start: Option<Value>) -> Request<OpaquePayload> {
-        request::<op::SetVolumeCopy>(json!({"name":"app_data",
-            "expect":{"kind":"mirror", "newest":"7", "slot":"1"},
-            "want":{"kind":"writer", "at":"7", "epoch":1, "start":start}}))
-    }
-
     /// Until `asked` counts a request for the switch past `before`.
     async fn until_switch_asked(asked: &mut tokio::sync::watch::Receiver<usize>, before: usize) {
         tokio::time::timeout(
@@ -1899,85 +1830,6 @@ mod revoked {
         .await
         .expect("the call asks for the switch")
         .unwrap();
-    }
-
-    /// A Writer whose start mounts no Volume it promotes, which a Full caller may send and
-    /// an Operator may not, queued on the switch while the key loses its Device slot.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_promote_queued_while_its_device_slot_goes_promotes_nothing_an_operator_may_not() {
-        use ployz_core::MachineRpc;
-        let machine = Enforcing::new().await;
-        let device = device_in_two_slots(&machine).await;
-        let plugin = FakePlugin::default();
-        let (served, _plugin_dir) = with_mirror(&machine, &plugin);
-        let caller = served.with_management_client(device.into());
-        let local = machine.service.local.clone();
-        let held = local.lock_switch().await.unwrap();
-        let mut asked = local.switch_asked();
-        let before = *asked.borrow();
-        let start = json!({"kind":"create", "namespace":"app",
-            "resolved_spec":spec("api", "nginx:1.29-alpine"), "creation_key":"move-1",
-            "gen":2, "rotation":"pending"});
-        let call =
-            tokio::spawn(
-                async move { answered(caller.set_volume_copy(promote(Some(start))).await) },
-            );
-        until_switch_asked(&mut asked, before).await;
-        machine
-            .store
-            .mutate(move |store| {
-                assert!(
-                    store
-                        .remove_by_code(
-                            &ployzd_core::machine::KeyChangeHeld::for_test(),
-                            device.code()
-                        )
-                        .unwrap()
-                )
-            })
-            .await
-            .unwrap();
-        drop(held);
-        let answer = call.await.unwrap();
-        assert!(
-            !plugin
-                .routes_called()
-                .iter()
-                .any(|route| route == WRITER_ROUTE),
-            "{answer:?}"
-        );
-        assert!(answer.for_authority(), "{answer:?}");
-        machine.remove();
-    }
-
-    /// A floor raise takes no turn and no switch, so it checks its caller under the floor
-    /// lock it queued on.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_floor_raise_queued_while_its_device_goes_raises_nothing() {
-        use ployz_core::MachineRpc;
-        let machine = Enforcing::new().await;
-        let device = device_alone(&machine).await;
-        let caller = machine
-            .service
-            .clone()
-            .with_management_client(device.into());
-        let floor = request::<op::SetVolumeCopy>(json!({"name":"app_data",
-            "expect":{"kind":"none"}, "want":{"kind":"floor"}, "gen":5}));
-        let lifecycle = machine.service.local.docker().unwrap().lifecycle();
-        let held = lifecycle.floor_turn().await;
-        let answer = removed_while(&machine, device, held, caller.set_volume_copy(floor)).await;
-        let below = lifecycle
-            .floor_turn()
-            .await
-            .check(&"app_data".parse().unwrap(), ployz_core::VolumeGen::new(4))
-            .await
-            .unwrap();
-        assert_eq!(below, Ok(()), "{answer:?}");
-        assert!(
-            matches!(&answer, Answer::Refused { code, .. } if code == "Unauthenticated"),
-            "{answer:?}"
-        );
-        machine.remove();
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -2050,69 +1902,6 @@ mod revoked {
             "{answer:?}"
         );
         assert!(answer.for_authority(), "{answer:?}");
-        machine.remove();
-    }
-
-    /// Cloud's key handed over to its next key while the old key's promote runs inside the
-    /// switch: the handover retires the old key only once that step ends.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_handover_waits_out_the_retiring_keys_volume_step() {
-        use ployz_core::MachineRpc;
-        let machine = Enforcing::new().await;
-        let retiring: ployz_core::ClientKey =
-            DeviceKey::from(Signer::from_seed(&[11; 32]).public()).into();
-        let next: ployz_core::ClientKey =
-            DeviceKey::from(Signer::from_seed(&[12; 32]).public()).into();
-        machine
-            .store
-            .mutate(move |store| {
-                let cloud = ployz_core::ManagementClientLabel::cloud();
-                store
-                    .stage_management_client(cloud.clone(), retiring)
-                    .unwrap();
-                store
-                    .activate_management_client(
-                        &ployzd_core::machine::KeyChangeHeld::for_test(),
-                        retiring,
-                    )
-                    .unwrap();
-                store.stage_management_client(cloud, next).unwrap();
-            })
-            .await
-            .unwrap();
-        let plugin = FakePlugin::default();
-        let (served, _plugin_dir) = with_mirror(&machine, &plugin);
-        let caller = served.with_management_client(retiring);
-        let promoting = plugin.hold(WRITER_ROUTE).await;
-        let step =
-            tokio::spawn(async move { answered(caller.set_volume_copy(promote(None)).await) });
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            while !plugin
-                .routes_called()
-                .iter()
-                .any(|route| route == WRITER_ROUTE)
-            {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("the old key's promote reaches the plugin");
-        let local = machine.service.local.clone();
-        let mut asked = local.switch_asked();
-        let before = *asked.borrow();
-        let mut handover =
-            tokio::spawn(async move { local.activate_management_client(next).await });
-        tokio::select! {
-            done = &mut handover => {
-                panic!("the handover ended while the old key's promote still runs: {done:?}");
-            }
-            () = until_switch_asked(&mut asked, before) => {}
-        }
-        drop(promoting);
-        let promoted = step.await.unwrap();
-        assert!(matches!(promoted, Answer::Served), "{promoted:?}");
-        handover.await.unwrap().unwrap();
-        assert!(!machine.store.record().accepts_management_client(&retiring));
         machine.remove();
     }
 

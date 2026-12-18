@@ -9,11 +9,6 @@ pub(super) enum PluginError {
         "VolumeSwitching: Volume {name} is mid-run on this Machine (ZFS dataset {dataset} is read-only); wait for the run to finish"
     )]
     MidRun { name: String, dataset: String },
-    /// A promoted root that Docker has not registered yet is not removed under it.
-    #[error(
-        "VolumeSwitching: Volume {name} is a promoted root Docker has not registered yet; refusing to remove {dataset}"
-    )]
-    UnregisteredRoot { name: String, dataset: String },
     /// The Machine held a Pool that is not imported, so no Volume is reported absent.
     #[error("this Machine has held a Pool that is not imported")]
     HeldPoolNotImported,
@@ -148,17 +143,10 @@ mod tests {
         for (error, text) in [
             (
                 PluginError::MidRun {
-                    name: name.clone(),
-                    dataset: dataset.clone(),
-                },
-                "VolumeSwitching: Volume data is mid-run on this Machine (ZFS dataset tank/ployz/data is read-only); wait for the run to finish",
-            ),
-            (
-                PluginError::UnregisteredRoot {
                     name,
                     dataset: dataset.clone(),
                 },
-                "VolumeSwitching: Volume data is a promoted root Docker has not registered yet; refusing to remove tank/ployz/data",
+                "VolumeSwitching: Volume data is mid-run on this Machine (ZFS dataset tank/ployz/data is read-only); wait for the run to finish",
             ),
             (
                 PluginError::HeldPoolNotImported,

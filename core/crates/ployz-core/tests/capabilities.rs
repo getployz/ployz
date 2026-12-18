@@ -37,9 +37,7 @@ const FIELD_FLOOR: &[&str] = &[
     "ployz.rpc.describe-contract.v1",
     "ployz.storage.inspect.v1",
     "ployz.storage.prepare.v1",
-    "ployz.volume.copy.floor.v1",
     "ployz.volume.copy.inspect.v1",
-    "ployz.volume.copy.set.v1",
     "ployz.volume.list.v1",
     "ployz.volume.remove.v1",
     "ployz.volume.seed.v1",
@@ -228,22 +226,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: nothing places a preview yet; Cloud must place one only on a Server advertising it. An older daemon admits a preview Namespace as an ordinary one",
     ),
     (
-        "ployz.volume.start.v1",
-        "gated: nothing sends an Operator's Create with versions yet; Cloud must send one only to a Server advertising it. An older daemon ignores `versions`, `rule` and `check` and refuses an Operator's Create before any copy changes, so a Move there fails closed",
-    ),
-    (
-        "ployz.volume.start.image.v1",
-        "gated: Cloud starts a Move's Writer only on a destination advertising it, and otherwise refuses naming the Server to upgrade. An older daemon pulls the start's image again on a start resent after its promote, so the image could have moved",
-    ),
-    (
-        "ployz.volume.cut.running.v1",
-        "gated: a drain sends a cut that needs its holder running only to a Server advertising it, and otherwise leaves the Service where it is, naming the Server to upgrade. An older daemon ignores `running` and cuts a stopped holder",
-    ),
-    (
-        "ployz.volume.keep-written.v1",
-        "gated: Cloud sends a full sync's Forget, or a mirror onto a slot a departure parked, only to a Server advertising it, and otherwise refuses naming the Server to upgrade. An older daemon ignores `discard` and destroys any slot a Forget names, as `mirror rm` asks",
-    ),
-    (
         "ployz.volume.seed-copy.v1",
         "gated: nothing sends it yet; Cloud must offer a restore into a new Volume only when every Member advertises it. An older daemon refuses the unknown call before any copy starts",
     ),
@@ -392,20 +374,12 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: names the Server that can't hold or send the Mirror, and why",
     ),
     (
-        "ployz.baton.hand.v1",
-        "refused legibly: only a deploy's runner hands a Baton, and an older daemon refuses the unknown call, naming the capability",
-    ),
-    (
         "ployz.volume.snapshot.list.v1",
         "refused legibly: only a person reads it, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
         "ployz.volume.snapshot.v1",
         "refused legibly: a person's snapshot names the Server that refuses it; a Deploy's asked-for snapshot warns and goes on",
-    ),
-    (
-        "ployz.baton.status.v1",
-        "refused legibly: only a person reads it, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
         "ployz.machine.end-session.v1",
@@ -544,18 +518,6 @@ mod coverage {
             &[
                 "from Cloud's own connection",
                 "from the mesh, or naming a Device slot",
-            ],
-        ),
-        (
-            "ployz.volume.copy.set.v1",
-            &[
-                "a Writer want with a start",
-                "a pull",
-                "a cut",
-                "a promote",
-                "a forget of a copy",
-                "a forget of nothing",
-                "floor, snapshot",
             ],
         ),
         (

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use ployz_core::{
     DeployWarning, ServiceName,
-    baton::{SnapshotAsk, SnapshotVolumeRequest},
+    mirror::{SnapshotAsk, SnapshotVolumeRequest},
 };
 
 use super::Shared;

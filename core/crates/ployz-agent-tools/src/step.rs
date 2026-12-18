@@ -401,22 +401,7 @@ pub enum VolumeRun {
     Mirror {
         to: ServerRef,
     },
-    Sync {
-        full: bool,
-    },
-    Move {
-        to: ServerRef,
-    },
-    Release {
-        loss: Option<AcceptedLoss>,
-    },
-    RemoveMirror {
-        loss: Option<AcceptedLoss>,
-    },
-    Restore {
-        from: ServerRef,
-    },
-    /// Set a deployed Volume's size limit on every Server that holds a copy.
+    /// Set a deployed Volume's size limit on the Server that writes it.
     Resize {
         maximum_bytes: ployz_core::ProvisionedVolumeMaximumBytes,
     },

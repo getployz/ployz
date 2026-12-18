@@ -12,7 +12,7 @@ import { attachConfigCommand, detachedConfigMounts } from "#/modules/config-stor
 import { detachedMounts, mountChange } from "#/modules/config-store/store-volumes";
 import { mountRefusal, volumeWriters, writersText } from "#/modules/config-store/volume-sharing";
 import { useStoreWriter, type Write } from "#/modules/config-store/store-write";
-import { SHARED_VOLUME_WHY } from "#/modules/volume-placement/volume-placement";
+import { SHARED_VOLUME_WHY } from "#/modules/volumes/volumes";
 import { MountEditor, mountFailure, type MountChoice, type MountEditing } from "./MountEditor";
 
 type MountRow = { counterpart: string; service: ServiceListing; directory: string; hint: ReactNode };

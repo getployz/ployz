@@ -10,7 +10,6 @@ import { machineEnrollmentToken, machineRemoveAttempt, namespaceCleanup, organiz
 import { serviceOperations } from "#/modules/service-act/service-act.server";
 import { attemptState, skipReason, type UpgradeOutcome } from "#/modules/server-upgrade/server-upgrade";
 import { serverUpgradeAttempt } from "#/modules/server-upgrade/tables";
-import { volumeRun } from "#/modules/volume-run/tables";
 import { Database } from "#/server/database.server";
 import { unixSeconds } from "#/lib/time-range";
 
@@ -154,24 +153,6 @@ const serverOperations = Effect.fn("OperationHistory.server")(function* (
 const upgradeOperationState = (state: UpgradeOutcome) =>
   state === "queued" ? "pending" as const : state === "skipped" ? "not_started" as const : state;
 
-const volumeOperations = Effect.fn("OperationHistory.volume")(function* (organizationId: string, volume: string, attempt: string | null, limit: number) {
-  if (attempt !== null && !isUuid(attempt)) return [];
-  const { drizzle } = yield* Database;
-  const rows = yield* drizzle.select().from(volumeRun).where(and(
-    eq(volumeRun.organizationId, organizationId),
-    eq(volumeRun.volumeId, volume),
-    attempt === null ? undefined : eq(volumeRun.id, attempt),
-  )).orderBy(desc(volumeRun.createdAt)).limit(limit);
-  return rows.map((row) => operation({
-    attempt: row.id,
-    run: `${row.kind.replace("_", " ")} ${row.volumeName}`,
-    state: row.state,
-    requestedAt: row.createdAt,
-    endedAt: row.finishedAt,
-    reason: row.message,
-  }));
-});
-
 const leftoverOperations = Effect.fn("OperationHistory.leftover")(function* (organizationId: string, namespace: string, attempt: string | null, limit: number) {
   if (attempt !== null && !isUuid(attempt)) return [];
   const { drizzle } = yield* Database;
@@ -195,7 +176,8 @@ export const operationsOn = (organizationId: string, subject: Subject, attempt: 
         ? Effect.succeed<Operation[]>([])
         : serviceOperations(organizationId, { environment: subject.environment, service: subject.service }, attempt, limit);
     case "volume":
-      return volumeOperations(organizationId, subject.volume, attempt, limit);
+      // A Volume's commands answer at once, so none leaves a run.
+      return Effect.succeed<Operation[]>([]);
     case "leftover":
       return leftoverOperations(organizationId, subject.namespace, attempt, limit);
   }

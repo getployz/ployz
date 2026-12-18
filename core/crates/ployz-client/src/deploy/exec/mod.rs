@@ -347,16 +347,10 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                 continue;
             };
             let to = shared.report.machine_name(&replacement.machine_id);
-            let old_volumes = shared
-                .plan
-                .facts
-                .copy_volumes
-                .get(&replacement.old_container_id)
-                .map_or(&[][..], Vec::as_slice);
             match Box::pin(hand_over::catch_up(
                 &client,
                 &progress,
-                (replacement, hand_over, old_volumes),
+                (replacement, hand_over),
                 &to,
                 cancellation,
             ))
@@ -1798,31 +1792,6 @@ async fn stop<C: MachineOperations>(
             .map(|_| ()),
     )
     .map_err(|error| machine_error(MachineAction::StopContainer, error))
-}
-
-async fn stop_slot<C: MachineOperations>(
-    client: &C,
-    machine_id: &MachineId,
-    slot: &SlotKey,
-    run: &DeploymentLogId,
-) -> Result<(), RpcError> {
-    ignore_not_found(
-        client
-            .ensure_container(
-                machine_id,
-                ContainerWant::Stopped {
-                    container: ContainerLocator::Key(slot.clone()),
-                    drain: Drain::NONE,
-                    stop: StopOptions {
-                        signal: None,
-                        grace_period_seconds: None,
-                    },
-                    run: Some(run.clone()),
-                },
-            )
-            .await
-            .map(|_| ()),
-    )
 }
 
 /// Remove a Container by its id, keeping its anonymous Volumes: an old hook, or a new

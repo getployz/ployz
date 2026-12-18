@@ -2,20 +2,19 @@ use crate::ContainerDetails;
 use crate::{
     ClosePreviewRequest, EmptyTrashRequest, InspectVolumeCopyRequest, ListPreviewsRequest,
     ListTrashRequest, PreviewClosed, PreviewsHeld, RestoreTrashIntoRequest, RestoreTrashRequest,
-    RuntimeChangesRequest, SeedCopyRequest, SeedVolumeRequest, SetVolumeCopyReply,
-    SetVolumeCopyRequest, SetVolumeSizeReply, SetVolumeSizeRequest, StorageCapacity, TrashEmptied,
-    TrashList, TrashRestored, TrashRestoredInto, VolumeCopyView,
-    baton::{
-        BatonHanded, BatonStatus, BatonStatusRequest, ListSnapshotsRequest, SnapshotVolumeRequest,
-        VolumeMirrors, VolumeSnapshotTaken, VolumeSnapshots,
-    },
+    RuntimeChangesRequest, SeedCopyRequest, SeedVolumeRequest, SetVolumeSizeReply,
+    SetVolumeSizeRequest, StorageCapacity, TrashEmptied, TrashList, TrashRestored,
+    TrashRestoredInto, VolumeCopyView,
     metrics::{MetricsLiveReply, MetricsLiveRequest},
+    mirror::{
+        ListSnapshotsRequest, SnapshotVolumeRequest, VolumeMirrors, VolumeSnapshotTaken,
+        VolumeSnapshots,
+    },
 };
 
 use crate::rpc_error::*;
 
 mod backup;
-mod baton_hand;
 mod build_grant;
 mod catalog;
 #[cfg(test)]
@@ -28,13 +27,13 @@ mod inspect;
 mod logs;
 mod machine;
 mod management;
+mod mirror;
 mod progress;
 mod sealing;
 mod sealing_recovery;
 mod upgrade;
 mod volume;
 pub use backup::*;
-pub use baton_hand::*;
 pub use build_grant::*;
 pub use catalog::*;
 pub use container::*;
@@ -45,6 +44,7 @@ pub use inspect::*;
 pub use logs::*;
 pub use machine::*;
 pub use management::*;
+pub use mirror::*;
 pub use progress::*;
 pub use sealing::*;
 pub use sealing_recovery::*;
@@ -468,17 +468,14 @@ macro_rules! define_responses {
 
 define_responses! {
     ContractDescription(ContractDescription) => "contract_description";
-    SetVolumeCopyReply(SetVolumeCopyReply) => "set_volume_copy_reply";
     SetVolumeSizeReply(SetVolumeSizeReply) => "set_volume_size_reply";
     TrashList(TrashList) => "trash_list";
     TrashRestored(TrashRestored) => "trash_restored";
     TrashRestoredInto(TrashRestoredInto) => "trash_restored_into";
     TrashEmptied(TrashEmptied) => "trash_emptied";
-    BatonStatus(BatonStatus) => "baton_status";
     VolumeSnapshotTaken(VolumeSnapshotTaken) => "volume_snapshot_taken";
     VolumeSnapshots(VolumeSnapshots) => "volume_snapshots";
     VolumeMirrors(VolumeMirrors) => "volume_mirrors";
-    BatonHanded(BatonHanded) => "baton_handed";
     PreviewClosed(PreviewClosed) => "preview_closed";
     PreviewsHeld(PreviewsHeld) => "previews_held";
     MachineDetails(MachineDetails) => "machine_details";

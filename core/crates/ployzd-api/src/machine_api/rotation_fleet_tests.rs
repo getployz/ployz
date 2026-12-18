@@ -2353,8 +2353,8 @@ async fn out_want_p95() {
     println!("out_want_p95 p95 {:.3} ms", p95.as_secs_f64() * 1e3);
 }
 
-#[path = "volume_move_tests.rs"]
-mod volume_move;
+#[path = "preview_close_tests.rs"]
+mod preview_close;
 
 /// A Settled creation of `spec` on `node`, held at `point` until the test releases it.
 fn held_creation(

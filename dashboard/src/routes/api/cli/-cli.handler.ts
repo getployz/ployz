@@ -10,8 +10,7 @@ import { permissionsCliRoutes } from "#/modules/policy/permissions.cli.server";
 import { proposalsCliRoutes } from "#/modules/proposals/proposals.cli.server";
 import { recoveryCopyCliRoutes } from "#/modules/sealing/recovery-copy.cli.server";
 import { serverUpgradeCliRoutes } from "#/modules/server-upgrade/server-upgrade.cli.server";
-import { volumeRunCliRoutes } from "#/modules/volume-run/volume-run.cli.server";
-import { mirrorSyncCliRoutes } from "#/modules/volume-copies/mirror-sync/mirror-sync.cli.server";
+import { volumesCliRoutes } from "#/modules/volumes/volumes.cli.server";
 import { githubCliRoutes } from "#/routes/api/cli/-github.cli";
 import type { CliRoutes } from "#/modules/commands/cli-call.server";
 import { NotFound } from "#/server/public-error";
@@ -24,12 +23,11 @@ const CLI_ROUTES = {
   ...serverUpgradeCliRoutes,
   ...proposalsCliRoutes,
   ...deviceRequestCliRoutes,
-  ...volumeRunCliRoutes,
-  ...mirrorSyncCliRoutes,
   ...githubCliRoutes,
   ...permissionsCliRoutes,
   ...cloudflareCliRoutes,
   ...recoveryCopyCliRoutes,
+  ...volumesCliRoutes,
 } satisfies CliRoutes;
 
 const isCliRoute = (route: string): route is keyof typeof CLI_ROUTES => Object.hasOwn(CLI_ROUTES, route);

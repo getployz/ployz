@@ -11,7 +11,7 @@ use std::{
     str::FromStr,
 };
 
-use ployz_core::{DATASET_ROOT, MIRROR_ROOT};
+use ployz_core::{DATASET_ROOT, FENCED_ROOT, MIRROR_ROOT};
 
 use crate::machine_pool::MachinePool;
 
@@ -114,6 +114,18 @@ impl<'pool> DatasetLayout<'pool> {
         format!("{}/{DATASET_ROOT}", self.pool)
     }
 
+    /// `<pool>/ployz-fenced`, the read-only unmountable parent of every fenced root.
+    #[must_use]
+    pub fn fenced_parent(&self) -> String {
+        format!("{}/{FENCED_ROOT}", self.pool)
+    }
+
+    /// `<pool>/ployz-fenced/<name>`, a fenced Volume root (`readonly=on`, `mountpoint=none`).
+    #[must_use]
+    pub fn fenced(&self, name: &(impl Display + ?Sized)) -> String {
+        format!("{}/{name}", self.fenced_parent())
+    }
+
     /// `<pool>/ployz-mirror`, the read-only parent every slot inherits from.
     #[must_use]
     pub fn mirror_root(&self) -> String {
@@ -188,6 +200,8 @@ pub enum Place<'name> {
     /// Under `<pool>/ployz/`: the writer root of the named Volume, or a descendant of it
     /// (the name then contains a `/`).
     Root(&'name str),
+    /// Under `<pool>/ployz-fenced/`: a fenced Volume root (`readonly=on`, `mountpoint=none`).
+    Fenced(&'name str),
     /// Under `<pool>/ployz-mirror/`: the slot of the named Volume.
     Slot {
         name: &'name str,
@@ -227,6 +241,12 @@ impl<'name> Place<'name> {
         {
             return Self::Root(name);
         }
+        if let Some(name) = rest
+            .strip_prefix(FENCED_ROOT)
+            .and_then(|rest| rest.strip_prefix('/'))
+        {
+            return Self::Fenced(name);
+        }
         if let Some(id) = rest
             .strip_prefix(TRASH_ROOT)
             .and_then(|rest| rest.strip_prefix('/'))
@@ -253,7 +273,7 @@ impl<'name> Place<'name> {
     pub fn volume(self) -> Option<&'name str> {
         match self {
             Self::Root(name) | Self::Slot { name, .. } => Some(name),
-            Self::Trash(_) | Self::Outside => None,
+            Self::Fenced(_) | Self::Trash(_) | Self::Outside => None,
         }
     }
 
@@ -262,7 +282,25 @@ impl<'name> Place<'name> {
     pub fn writer_root(self) -> Option<&'name str> {
         match self {
             Self::Root(name) if !name.contains('/') => Some(name),
-            Self::Root(_) | Self::Slot { .. } | Self::Trash(_) | Self::Outside => None,
+            Self::Root(_)
+            | Self::Fenced(_)
+            | Self::Slot { .. }
+            | Self::Trash(_)
+            | Self::Outside => None,
+        }
+    }
+
+    /// The named Volume when this dataset is its writer root or its fenced copy: the
+    /// datasets a Mirror pulls from.
+    #[must_use]
+    pub fn sending_root(self) -> Option<&'name str> {
+        match self {
+            Self::Root(name) | Self::Fenced(name) if !name.contains('/') => Some(name),
+            Self::Root(_)
+            | Self::Fenced(_)
+            | Self::Slot { .. }
+            | Self::Trash(_)
+            | Self::Outside => None,
         }
     }
 

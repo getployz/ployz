@@ -357,11 +357,9 @@ impl MachineRpc for MachineService {
         prune_images,
         list_kept_volumes,
         remove_kept_volumes,
-        baton_status,
         snapshot_volume,
         list_snapshots,
         mirror_volume,
-        baton_hand,
         set_ingress_doors,
         set_private_access,
         set_backup_bucket,
@@ -668,13 +666,6 @@ impl MachineRpc for MachineService {
                 )
                 .await,
         )
-    }
-
-    async fn set_volume_copy(&self, request: Request<OpaquePayload>) -> Answer {
-        let local = self.at(&request);
-        let request = expect::<op::SetVolumeCopy>(request)?;
-        let copy = local.set_volume_copy(request).await;
-        finish(copy.map(|copy| ployz_core::SetVolumeCopyReply { copy }))
     }
 
     async fn seed_volume(&self, request: Request<OpaquePayload>) -> Answer {
@@ -1447,11 +1438,6 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             tonic::Code::PermissionDenied,
             &error,
             &Gate::new(ployz_core::KEY_STEP_CAPABILITY),
-        )),
-        LocalMachineError::RetireRefused(_) => Err(gated(
-            tonic::Code::PermissionDenied,
-            &error,
-            &Gate::new(ployz_core::BATON_HAND_CAPABILITY),
         )),
         LocalMachineError::CopyRefused(_) => Err(gated(
             tonic::Code::PermissionDenied,

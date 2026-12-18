@@ -5,7 +5,7 @@ use ployz_core::{Namespace, PreviewNamespace};
 
 use crate::volume_copy::PREVIEW_CLOSE_ROUTE;
 
-use super::inspect_tests::set_property;
+use super::harness::set_property;
 use super::*;
 
 const NAMESPACE: &str = "pv-1111111111111111-22222222-0000aaaa";

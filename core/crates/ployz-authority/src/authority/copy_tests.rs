@@ -42,7 +42,6 @@ fn seed() -> SeedVolumeRequest {
         name: volume("app_vol-data"),
         into: volume("app_vol-data2"),
         guid: SnapshotGuid::new(42),
-        r#gen: None,
     }
 }
 

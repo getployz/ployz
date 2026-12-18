@@ -1,7 +1,7 @@
 use clap::{ArgMatches, Command};
 use ployz_core::{
     MachineId, MachineTarget, RpcErrorCode, VolumeCopy,
-    baton::{ListSnapshotsRequest, SnapshotAsk, SnapshotKind, SnapshotVolumeRequest},
+    mirror::{ListSnapshotsRequest, SnapshotAsk, SnapshotKind, SnapshotVolumeRequest},
     op,
 };
 use ployz_store::VolumeQuery;
@@ -287,7 +287,6 @@ pub(in crate::handlers) fn rollback(
             name: staged.source.clone(),
             into: staged.into.clone(),
             guid: point.guid,
-            r#gen: None,
         },
         step: step.clone(),
     };

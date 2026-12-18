@@ -66,18 +66,20 @@ pub(in crate::handlers) fn now(
     .map_err(Into::into)
 }
 
-pub(super) fn restore_args() -> [clap::Arg; 2] {
-    [
-        value("backup", None)
-            .value_name("DIGEST")
-            .requires("into")
-            .conflicts_with_all(["volume", "from"])
-            .help("Restore this backup from the Cluster's bucket into a new Volume, Not in use, by the digest `ployz backup list` prints"),
-        value("into", None)
-            .value_name("NAME")
-            .requires("backup")
-            .help("The new Volume's name, with --backup"),
-    ]
+pub(in crate::handlers) fn restore_command(command: clap::Command) -> clap::Command {
+    store::scoped(command.about("Restore a backup from the Cluster's bucket into a new Volume"))
+        .arg(
+            value("backup", None)
+                .value_name("DIGEST")
+                .required(true)
+                .help("Restore this backup into a new Volume, Not in use, by the digest `ployz backup list` prints"),
+        )
+        .arg(
+            value("into", None)
+                .value_name("NAME")
+                .required(true)
+                .help("The new Volume's name"),
+        )
 }
 
 /// What this computer minted for a restore, so every retry signs the same Volume, birth
@@ -174,7 +176,10 @@ fn minted(
     Ok((into, source, birth))
 }
 
-pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
+pub(in crate::handlers) fn restore(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let manifest = matches
         .get_one::<String>("backup")
@@ -290,7 +295,6 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             name: source,
             into,
             guid: backup.guid,
-            r#gen: None,
         },
         step: step.clone(),
     };
