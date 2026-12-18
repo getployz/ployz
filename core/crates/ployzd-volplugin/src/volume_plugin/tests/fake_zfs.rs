@@ -529,13 +529,12 @@ case "$*" in
     if exists tank/ployz-mirror; then echo "cannot create 'tank/ployz-mirror': dataset already exists" >&2; exit 1; fi
     touch '{mirror_root}'
     ;;
-  'create -o canmount=off -o readonly=on -o refquota='*' -o ployz:role='*' -o ployz:trash-restoring='*' tank/ployz-mirror/data')
+  'create -o canmount=off -o readonly=on -o refquota='*' -o ployz:trash-restoring='*' tank/ployz-mirror/data')
     if [ -e '{mirror}' ]; then echo "cannot create 'tank/ployz-mirror/data': dataset already exists" >&2; exit 1; fi
     touch '{mirror}'
     mkdir -p '{props}/tank/ployz-mirror/data'
     printf '%s\n' "${{7#refquota=}}" > '{props}/tank/ployz-mirror/data/refquota'
-    printf '%s\n' "${{9#ployz:role=}}" > '{props}/tank/ployz-mirror/data/ployz:role'
-    printf '%s\n' "${{11#ployz:trash-restoring=}}" > '{props}/tank/ployz-mirror/data/ployz:trash-restoring'
+    printf '%s\n' "${{9#ployz:trash-restoring=}}" > '{props}/tank/ployz-mirror/data/ployz:trash-restoring'
     ;;
   'create -o canmount=off -o readonly=on -o refquota='*' tank/ployz-mirror/data')
     if [ -e '{mirror}' ]; then echo "cannot create 'tank/ployz-mirror/data': dataset already exists" >&2; exit 1; fi

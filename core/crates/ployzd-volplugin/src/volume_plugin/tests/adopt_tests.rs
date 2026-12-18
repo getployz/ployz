@@ -29,7 +29,7 @@ async fn a_legacy_root_takes_the_origin_once_and_keeps_it() {
 
 #[tokio::test]
 async fn a_root_docker_has_not_registered_adopts_nothing() {
-    for mark in ["ployz:promote", "ployz:restored", "ployz:trash-restored"] {
+    for mark in ["ployz:restored", "ployz:trash-restored"] {
         let test = test_dir();
         set_property(&test, ROOT, mark, "1");
         let (socket, server) = start(&test, USABLE_POOL, &["root", "volume"]);

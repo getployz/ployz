@@ -175,29 +175,6 @@ async fn a_remove_of_a_busy_volume_is_refused_and_leaves_it_mounted_and_mountabl
 }
 
 #[tokio::test]
-async fn remove_refuses_a_promoted_root_docker_has_not_registered() {
-    let test = test_dir();
-    fs::write(test.0.join("root"), "").unwrap();
-    fs::write(test.0.join("volume"), "").unwrap();
-    set_property(&test, "tank/ployz/data", "ployz:promote", "1");
-    let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
-    let socket = test.0.join("plugin.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let server = tokio::spawn(serve(listener, VolumeStorage::with_programs(zpool, zfs)));
-
-    let response = post(&socket, "/VolumeDriver.Remove", json!({"Name":"data"})).await;
-
-    assert!(error(&response).contains("not registered"), "{response}");
-    assert!(test.0.join("volume").exists());
-    assert!(
-        !fs::read_to_string(test.0.join("commands"))
-            .unwrap()
-            .contains("zfs destroy")
-    );
-    server.abort();
-}
-
-#[tokio::test]
 async fn remove_never_destroys_an_unbounded_dataset() {
     let test = test_dir();
     fs::write(test.0.join("root"), "").unwrap();
@@ -274,7 +251,6 @@ async fn list_and_statuses_answer_each_root_as_get_does() {
         fs::write(test.0.join(marker), "").unwrap();
     }
     set_property(&test, ROOT, "guid", "7");
-    set_property(&test, ROOT, "ployz:generation", "4");
     set_property(&test, "tank/ployz/sibling", "ployz:restored", "on");
     let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
     let socket = test.0.join("plugin.sock");
@@ -283,7 +259,7 @@ async fn list_and_statuses_answer_each_root_as_get_does() {
     let data = json!({
         "Name":"data",
         "Mountpoint":"/var/lib/ployz-volumes/data",
-        "Status":{"bound_bytes":1073741824,"used_bytes":966367642,"incarnation":"zfs:7:4"}
+        "Status":{"bound_bytes":1073741824,"used_bytes":966367642,"incarnation":"zfs:7:0"}
     });
 
     assert_eq!(

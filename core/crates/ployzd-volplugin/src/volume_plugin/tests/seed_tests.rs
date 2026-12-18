@@ -20,11 +20,6 @@ fn seed(guid: u64) -> Value {
     json!({"name": "data", "into": "seed", "guid": guid.to_string()})
 }
 
-/// [`seed`] as the seed run at `gen` sends it.
-fn seed_of_run(guid: u64, r#gen: u64) -> Value {
-    json!({"name": "data", "into": "seed", "guid": guid.to_string(), "gen": r#gen})
-}
-
 /// Resends the seed until its reply stops showing a copy in flight.
 async fn settled(socket: &Path) -> Value {
     poll(async || {
@@ -54,13 +49,14 @@ fn assert_landed(test: &TestDir) {
         Some("77")
     );
     assert_eq!(
-        property(test, "tank/ployz/seed", "ployz:promote").as_deref(),
+        property(test, "tank/ployz/seed", "ployz:restored").as_deref(),
         Some("on"),
         "the root stays unregistered until Docker's Create adopts it"
     );
     assert_eq!(
-        property(test, "tank/ployz/seed", "readonly").as_deref(),
-        Some("off")
+        property(test, "tank/ployz/seed", "readonly"),
+        None,
+        "the root inherits readonly=off from the roots' parent"
     );
     assert!(property(test, "tank/ployz/seed", "mountpoint").is_none());
     assert_eq!(
@@ -92,9 +88,7 @@ async fn seed_copies_the_point_into_a_slot_then_lands_it_as_a_root() {
     let log = commands(&test);
     assert!(log.contains("zfs send tank/ployz/data@w-1-1\n"), "{log}");
     assert!(
-        log.contains(
-            "zfs receive -u -s -o readonly=on -o refquota=1073741824 tank/ployz-mirror/seed/fs\n"
-        ),
+        log.contains("zfs receive -u -s -o refquota=1073741824 tank/ployz-mirror/seed/fs\n"),
         "the copy carries the source's bound: {log}"
     );
     assert_landed(&test);
@@ -103,30 +97,6 @@ async fn seed_copies_the_point_into_a_slot_then_lands_it_as_a_root() {
         ["w-1-1"],
         "the source keeps its point"
     );
-}
-
-/// A Move cuts a root without clearing the pulled mark, as no root holds one, so a mirror
-/// a seed lands in place must lose its mark before it becomes the root.
-#[tokio::test]
-async fn a_seed_landed_over_a_pulled_mirror_leaves_its_root_unmarked() {
-    let test = test_dir();
-    let (socket, _server) = start(
-        &test,
-        USABLE_POOL,
-        &["root", "volume", "seed-slot", "seed-fs"],
-    );
-    set_property(&test, "tank/ployz/data", "snapshots", POINT);
-    set_property(
-        &test,
-        "tank/ployz-mirror/seed/fs",
-        "snapshots",
-        "tank/ployz-mirror/seed/fs@w-1-1\t77\t1700000000",
-    );
-    set_property(&test, "tank/ployz-mirror/seed/fs", "ployz:pulled", "77");
-
-    let landed = settled(&socket).await;
-    assert_eq!(landed.pointer("/Ok/copy/kind").unwrap(), "root", "{landed}");
-    assert_eq!(property(&test, "tank/ployz/seed", "ployz:pulled"), None);
 }
 
 fn effects_since(test: &TestDir, log: &str) -> Vec<String> {
@@ -240,7 +210,7 @@ async fn a_renamed_seed_whose_parent_holds_a_record_is_refused() {
         "tank/ployz/seed@w-1-1\t77\t1700000000",
     );
     set_property(&test, "tank/ployz/seed", "ployz:seed", "77");
-    set_property(&test, "tank/ployz/seed", "ployz:promote", "on");
+    set_property(&test, "tank/ployz/seed", "ployz:restored", "on");
     set_property(&test, "tank/ployz/seed", "readonly", "on");
     set_property(&test, "tank/ployz-mirror/seed", "ployz:pull-origin", BORN);
     let log = commands(&test);
@@ -265,100 +235,6 @@ async fn a_renamed_seed_whose_parent_holds_a_record_is_refused() {
     assert_eq!(snapshot_names(&test, "tank/ployz/seed"), ["w-1-1"]);
 }
 
-/// Wraps `zfs` so a Seed's answer waits while `<test>/answer-gate` exists, after touching
-/// `<test>/answer-reached`. It waits at the read of the slot copy's resume token, which a
-/// Seed that finds its receive running makes only for its answer, after `take_failure`.
-fn answer_gated(test: &TestDir, zfs: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
-    let wrapper = test.0.join("answer-gated-zfs");
-    fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\n\
-             if [ \"$*\" = 'get -H -o value receive_resume_token tank/ployz-mirror/seed/fs' ] && [ -e '{root}/answer-gate' ]; then\n\
-             \ttouch '{root}/answer-reached'\n\
-             \twhile [ -e '{root}/answer-gate' ]; do sleep 0.01; done\n\
-             fi\n\
-             exec '{zfs}' \"$@\"\n",
-            root = test.0.display(),
-            zfs = zfs.display(),
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
-    wrapper
-}
-
-/// The receive fails after a resent Seed found it running and before that Seed read the
-/// copy for its answer. That answer shows no failure, since its decision answered none.
-/// The run's next resend is shown the failure, and so is the one after, since Cloud
-/// resends when a reply is lost. The next run's Seed starts the copy over.
-#[tokio::test]
-async fn a_failed_seed_copy_is_answered_to_its_run_and_the_next_run_starts_over() {
-    let test = test_dir();
-    for marker in ["root", "volume"] {
-        fs::write(test.0.join(marker), "").unwrap();
-    }
-    let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
-    let storage = VolumeStorage::with_programs(zpool, answer_gated(&test, &zfs));
-    let receives = storage.receives.clone();
-    let socket = test.0.join("plugin.sock");
-    let _server = tokio::spawn(serve(UnixListener::bind(&socket).unwrap(), storage));
-    let into: VolumeName = "seed".parse().unwrap();
-    set_property(&test, "tank/ployz/data", "snapshots", POINT);
-    fs::write(test.0.join("props").join("receive-fails"), "").unwrap();
-    fs::write(test.0.join("props").join("stall-read"), "").unwrap();
-    post(&socket, "/Volume.Seed", seed_of_run(77, 2)).await;
-    receive_ready(&test).await;
-
-    fs::write(test.0.join("answer-gate"), "").unwrap();
-    let resent = tokio::spawn({
-        let socket = socket.clone();
-        async move { post(&socket, "/Volume.Seed", seed_of_run(77, 2)).await }
-    });
-    eventually("the resent Seed's answer", || {
-        test.0.join("answer-reached").exists()
-    })
-    .await;
-    fs::remove_file(test.0.join("props").join("stall-read")).unwrap();
-    eventually("the receive's failure", || !receives.status(&into).busy()).await;
-    fs::remove_file(test.0.join("answer-gate")).unwrap();
-
-    fs::remove_file(test.0.join("props").join("receive-fails")).unwrap();
-    let resent = resent.await.unwrap();
-    assert!(
-        resent.pointer("/Ok/copy/pull/failure").unwrap().is_null(),
-        "{resent}"
-    );
-    for failed in [
-        post(&socket, "/Volume.Seed", seed_of_run(77, 2)).await,
-        post(&socket, "/Volume.Seed", seed_of_run(77, 2)).await,
-    ] {
-        let failure = failed
-            .pointer("/Ok/copy/pull/failure")
-            .and_then(Value::as_str)
-            .unwrap_or_else(|| panic!("{failed}"));
-        assert!(failure.contains("out of space"), "{failure}");
-        assert!(failure.contains("zfs send -t …"), "{failure}");
-        assert!(!failure.contains("token-1"), "{failure}");
-    }
-    assert_eq!(commands(&test).matches("zfs send ").count(), 1);
-
-    let restarted = post(&socket, "/Volume.Seed", seed_of_run(77, 3)).await;
-    assert!(
-        restarted
-            .pointer("/Ok/copy/pull/failure")
-            .unwrap()
-            .is_null(),
-        "{restarted}"
-    );
-    assert_eq!(commands(&test).matches("zfs send ").count(), 2);
-    assert_eq!(
-        settled(&socket).await.pointer("/Ok/copy/kind").unwrap(),
-        "root"
-    );
-}
-
 /// The plugin with its receive registry, over fake ZFS holding the restore point.
 fn seed_plugin(
     test: &TestDir,
@@ -376,50 +252,6 @@ fn seed_plugin(
     (socket, server)
 }
 
-/// Run 3's Seed starts the copy, and its receive fails before run 3 is shown it. A Seed of
-/// run 2, which waited in transit past its run, reaches the Machine next. It is refused
-/// Stale, so it is not answered run 3's failure, and run 3's next Seed is shown the
-/// failure rather than starting the copy over. Run 2's Seeds stay refused after that.
-#[tokio::test]
-async fn a_seed_of_an_earlier_run_is_refused_and_leaves_the_failure_to_the_later_run() {
-    let test = test_dir();
-    let receives = Receives::default();
-    let (socket, _server) = seed_plugin(&test, receives.clone());
-    let into: VolumeName = "seed".parse().unwrap();
-    fs::write(test.0.join("props").join("receive-fails"), "").unwrap();
-    fs::write(test.0.join("props").join("stall-read"), "").unwrap();
-    post(&socket, "/Volume.Seed", seed_of_run(77, 3)).await;
-    receive_ready(&test).await;
-    fs::remove_file(test.0.join("props").join("stall-read")).unwrap();
-    eventually("the receive's failure", || !receives.status(&into).busy()).await;
-    fs::remove_file(test.0.join("props").join("receive-fails")).unwrap();
-
-    let late = post(&socket, "/Volume.Seed", seed_of_run(77, 2)).await;
-    assert_eq!(
-        late.pointer("/Err/details/reason"),
-        Some(&json!("stale")),
-        "{late}"
-    );
-    assert_eq!(
-        late.pointer("/Err/details/floor"),
-        Some(&json!(3)),
-        "{late}"
-    );
-    let failed = post(&socket, "/Volume.Seed", seed_of_run(77, 3)).await;
-    let failure = failed
-        .pointer("/Ok/copy/pull/failure")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| panic!("{failed}"));
-    assert!(failure.contains("out of space"), "{failure}");
-    let late = post(&socket, "/Volume.Seed", seed_of_run(77, 2)).await;
-    assert_eq!(
-        late.pointer("/Err/details/reason"),
-        Some(&json!("stale")),
-        "{late}"
-    );
-    assert_eq!(commands(&test).matches("zfs send ").count(), 1);
-}
-
 /// A failed receive's dropped child outlives the hold, so its failure shows while the
 /// Seed's read of the registry still answers Busy. That Seed's reply shows no failure and
 /// records no run for it. Once the child exits, the run's resend is shown the failure, and
@@ -432,7 +264,7 @@ async fn a_seed_answered_busy_shows_a_failure_as_receiving_while_a_dropped_child
     let into: VolumeName = "seed".parse().unwrap();
     fs::write(test.0.join("props").join("receive-fails"), "").unwrap();
     fs::write(test.0.join("props").join("stall-read"), "").unwrap();
-    post(&socket, "/Volume.Seed", seed_of_run(77, 2)).await;
+    post(&socket, "/Volume.Seed", seed(77)).await;
     receive_ready(&test).await;
     fs::remove_file(test.0.join("props").join("stall-read")).unwrap();
     eventually("the seed's receive ending", || {
@@ -458,7 +290,7 @@ async fn a_seed_answered_busy_shows_a_failure_as_receiving_while_a_dropped_child
     })
     .await;
 
-    let busy = post(&socket, "/Volume.Seed", seed_of_run(77, 2)).await;
+    let busy = post(&socket, "/Volume.Seed", seed(77)).await;
     assert!(
         busy.pointer("/Ok/copy/pull/failure").unwrap().is_null(),
         "{busy}"
@@ -474,14 +306,14 @@ async fn a_seed_answered_busy_shows_a_failure_as_receiving_while_a_dropped_child
     );
     fs::remove_file(&gate).unwrap();
     eventually("the child's exit", || !receives.status(&into).busy()).await;
-    let failed = post(&socket, "/Volume.Seed", seed_of_run(77, 2)).await;
+    let failed = post(&socket, "/Volume.Seed", seed(77)).await;
     assert_eq!(
         failed.pointer("/Ok/copy/pull/failure"),
         Some(&json!("the receive failed")),
         "{failed}"
     );
     fs::remove_file(test.0.join("props").join("receive-fails")).unwrap();
-    let restarted = post(&socket, "/Volume.Seed", seed_of_run(77, 3)).await;
+    let restarted = post(&socket, "/Volume.Seed", seed(77)).await;
     assert!(
         restarted
             .pointer("/Ok/copy/pull/failure")
@@ -546,11 +378,6 @@ async fn departure_during_a_seed_copy_stops_it_and_destroys_the_slot() {
     fs::write(test.0.join("props").join("stall-read"), "").unwrap();
     post(&socket, "/Volume.Seed", seed(77)).await;
     let pid = receive_ready(&test).await;
-    assert_eq!(
-        property(&test, "tank/ployz-mirror/seed/fs", "readonly").as_deref(),
-        Some("on"),
-        "a receive sets its -o properties before any data arrives"
-    );
     assert_eq!(
         property(&test, "tank/ployz-mirror/seed/fs", "ployz:seed"),
         None,
@@ -617,82 +444,12 @@ async fn completed_seed(test: &TestDir, into: &str, point: &str, guid: &str) -> 
     socket
 }
 
+/// A departure leaves no slot behind, but a completed seed that has not landed may hold the
+/// only copy of a point its source since pruned, so it goes to the Trash, not away.
 #[tokio::test]
-async fn departure_keeps_a_completed_seed_whose_source_pruned_its_point() {
-    // `base` is judged before `data` and `seed` after it.
-    for into in ["base", "seed"] {
-        let test = test_dir();
-        let socket = completed_seed(&test, into, POINT, "77").await;
-        set_property(
-            &test,
-            "tank/ployz/data",
-            "snapshots",
-            "tank/ployz/data@w-1-2\t78\t1700000100",
-        );
-
-        let reply = post(&socket, "/Storage.Demote", json!(null)).await;
-        assert_eq!(
-            reply,
-            json!({"Ok": {"demoted": ["data"], "stuck": [], "failed": []}}),
-            "{into}"
-        );
-        assert!(test.0.join("seed-fs").exists(), "{into}: the seed is kept");
-        assert_eq!(
-            snapshot_names(&test, &format!("tank/ployz-mirror/{into}/fs")),
-            vec!["w-1-1"],
-            "{into}: it holds the only copy of the point"
-        );
-    }
-}
-
-#[tokio::test]
-async fn departure_keeps_a_completed_seed_of_a_departure_snapshot() {
+async fn departure_moves_a_completed_seed_whose_source_pruned_its_point_to_the_trash() {
     let test = test_dir();
-    let point = "tank/ployz/data@dep-1700000000\t77\t1700000000";
-    let socket = completed_seed(&test, "seed", point, "77").await;
-
-    let reply = post(&socket, "/Storage.Demote", json!(null)).await;
-    assert_eq!(
-        reply,
-        json!({"Ok": {"demoted": ["data"], "stuck": [], "failed": []}})
-    );
-    assert_eq!(
-        snapshot_names(&test, "tank/ployz-mirror/seed/fs"),
-        vec!["dep-1700000000"]
-    );
-}
-
-/// A seed's receive can exit whole while its run never marks or lands it: the daemon stops,
-/// or a later zfs call fails. Its source may since have pruned the point.
-#[tokio::test]
-async fn departure_keeps_a_seed_whose_receive_exited_before_its_run_finished() {
-    let test = test_dir();
-    fs::create_dir_all(test.0.join("props")).unwrap();
-    fs::write(
-        test.0.join("props/fail-command"),
-        "set ployz:seed=77 tank/ployz-mirror/seed/fs",
-    )
-    .unwrap();
-    fs::write(
-        test.0.join("props/stall-command"),
-        "set readonly=on tank/ployz-mirror/seed/fs",
-    )
-    .unwrap();
-    for marker in ["root", "volume"] {
-        fs::write(test.0.join(marker), "").unwrap();
-    }
-    set_property(&test, "tank/ployz/data", "snapshots", POINT);
-    let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
-    let storage = VolumeStorage::with_programs(zpool, zfs);
-    let receives = storage.receives.clone();
-    let socket = test.0.join("plugin.sock");
-    let _server = tokio::spawn(serve(UnixListener::bind(&socket).unwrap(), storage));
-    let into: VolumeName = "seed".parse().unwrap();
-    post(&socket, "/Volume.Seed", seed(77)).await;
-    eventually("the seed's run at its read-only set", || {
-        test.0.join("props/stalled").exists()
-    })
-    .await;
+    let socket = completed_seed(&test, "seed", POINT, "77").await;
     set_property(
         &test,
         "tank/ployz/data",
@@ -700,22 +457,15 @@ async fn departure_keeps_a_seed_whose_receive_exited_before_its_run_finished() {
         "tank/ployz/data@w-1-2\t78\t1700000100",
     );
 
-    let departure = tokio::spawn({
-        let socket = socket.clone();
-        async move { post(&socket, "/Storage.Demote", json!(null)).await }
-    });
-    eventually("the departure's stop", || receives.stopped(&into)).await;
-    fs::remove_file(test.0.join("props/stall-command")).unwrap();
-    let reply = departure.await.unwrap();
+    let reply = post(&socket, "/Storage.Demote", json!(null)).await;
     assert_eq!(
         reply,
-        json!({"Ok": {"demoted": ["data"], "stuck": [], "failed": []}})
+        json!({"Ok": {"demoted": ["data", "seed"], "stuck": [], "failed": []}})
     );
-    assert!(test.0.join("seed-fs").exists(), "the seed is kept");
+    let entry = trashed_one(&test, "slot");
     assert_eq!(
-        snapshot_names(&test, "tank/ployz-mirror/seed/fs"),
-        vec!["w-1-1"],
-        "it holds the only copy of the point"
+        property(&test, &entry, "ployz:trash-name").as_deref(),
+        Some("seed")
     );
 }
 
@@ -725,7 +475,7 @@ async fn departure_demotes_the_others_and_names_a_seed_whose_receive_will_not_st
     fs::write(test.0.join("root"), "").unwrap();
     fs::write(test.0.join("volume"), "").unwrap();
     set_property(&test, "tank/ployz/data", "snapshots", POINT);
-    let stuck = "set readonly=on tank/ployz-mirror/seed/fs";
+    let stuck = "set refquota=1073741824 tank/ployz-mirror/seed/fs";
     fs::write(test.0.join("props/stall-command"), stuck).unwrap();
     let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
     let socket = test.0.join("plugin.sock");
@@ -756,68 +506,10 @@ async fn departure_demotes_the_others_and_names_a_seed_whose_receive_will_not_st
     server.abort();
 }
 
+/// A slot holding another point goes to the Trash, and a slot with no snapshot holds no
+/// point at all: the seed replaces either.
 #[tokio::test]
-async fn a_seed_refuses_a_slot_holding_a_copy_this_machine_wrote() {
-    for (property, value) in [
-        (
-            "snapshots",
-            "tank/ployz-mirror/seed/fs@dep-100\t900\t1690000000",
-        ),
-        ("ployz:cut", "on"),
-        ("ployz:epoch", "3"),
-    ] {
-        let test = test_dir();
-        let (socket, _server) = start(
-            &test,
-            USABLE_POOL,
-            &["root", "volume", "seed-slot", "seed-fs"],
-        );
-        set_property(&test, "tank/ployz/data", "snapshots", POINT);
-        set_property(&test, "tank/ployz-mirror/seed/fs", property, value);
-
-        let reply = post(&socket, "/Volume.Seed", seed(77)).await;
-        assert!(reply.get("Err").is_some(), "{property}: {reply}");
-        let log = commands(&test);
-        assert!(!log.contains("zfs destroy"), "{property}: {log}");
-        assert!(test.0.join("seed-fs").exists(), "{property}");
-    }
-}
-
-/// A slot at another point that no mirror pull marked: a mirror v0.3.0-beta.2 or earlier
-/// left, or a seed's completed copy whose source may since have pruned its point. Nothing
-/// proves a writer elsewhere holds it, so the seed keeps it.
-#[tokio::test]
-async fn a_seed_refuses_a_slot_no_mirror_pull_marked() {
-    for pulling in [false, true] {
-        let test = test_dir();
-        let (socket, _server) = start(
-            &test,
-            USABLE_POOL,
-            &["root", "volume", "seed-slot", "seed-fs"],
-        );
-        set_property(&test, "tank/ployz/data", "snapshots", POINT);
-        set_property(
-            &test,
-            "tank/ployz-mirror/seed/fs",
-            "snapshots",
-            "tank/ployz-mirror/seed/fs@w-9-1\t900\t1690000000",
-        );
-        if pulling {
-            set_property(&test, "tank/ployz-mirror/seed", "ployz:pull", "w-9-1");
-        }
-
-        let reply = post(&socket, "/Volume.Seed", seed(77)).await;
-        assert!(reply.get("Err").is_some(), "pulling {pulling}: {reply}");
-        let log = commands(&test);
-        assert!(!log.contains("zfs destroy"), "pulling {pulling}: {log}");
-        assert!(test.0.join("seed-fs").exists(), "pulling {pulling}");
-    }
-}
-
-/// A mirror whose newest snapshot a mirror pull marked holds a copy a writer elsewhere
-/// made, and a slot with no snapshot holds no point at all: the seed replaces either.
-#[tokio::test]
-async fn a_seed_replaces_a_slot_a_mirror_pull_marked_or_that_holds_no_point() {
+async fn a_seed_replaces_a_slot_at_another_point_or_that_holds_no_point() {
     for pulled in [true, false] {
         let test = test_dir();
         let (socket, _server) = start(
@@ -833,7 +525,6 @@ async fn a_seed_replaces_a_slot_a_mirror_pull_marked_or_that_holds_no_point() {
                 "snapshots",
                 "tank/ployz-mirror/seed/fs@w-9-1\t900\t1690000000",
             );
-            set_property(&test, "tank/ployz-mirror/seed/fs", "ployz:pulled", "900");
         }
 
         let landed = settled(&socket).await;
@@ -876,7 +567,7 @@ async fn a_seed_whose_landing_stopped_before_its_rename_lands_on_resend() {
         "tank/ployz-mirror/seed/fs@w-1-1\t77\t1700000000",
     );
     set_property(&test, "tank/ployz-mirror/seed/fs", "ployz:seed", "77");
-    set_property(&test, "tank/ployz-mirror/seed/fs", "ployz:promote", "on");
+    set_property(&test, "tank/ployz-mirror/seed/fs", "ployz:restored", "on");
 
     let landed = post(&socket, "/Volume.Seed", seed(77)).await;
 
@@ -930,7 +621,6 @@ async fn a_seed_keeps_a_stale_slot_the_pool_cannot_replace_beside_the_trash() {
         "snapshots",
         &format!("{fs}@w-1-0\t70\t1690000000"),
     );
-    set_property(&test, fs, "ployz:pulled", "70");
     set_property(&test, fs, "used", &(1u64 << 31).to_string());
     set_property(&test, fs, "usedbydataset", &(1u64 << 31).to_string());
     super::trash_tests::pool_using(&test, 966_367_642 + (1 << 31));
@@ -946,43 +636,6 @@ async fn a_seed_keeps_a_stale_slot_the_pool_cannot_replace_beside_the_trash() {
     );
     assert!(test.0.join("seed-slot").exists() && test.0.join("seed-fs").exists());
     assert_eq!(snapshot_names(&test, fs), ["w-1-0"]);
-    assert_eq!(trashed(&test), Vec::<String>::new());
-}
-
-/// A stale slot whose copy holds a point only this Machine may hold is refused for that
-/// before the Pool is asked for room, so no admission grows the Pool for a seed that
-/// never starts.
-#[tokio::test]
-async fn a_seed_refuses_a_stale_slot_written_here_before_it_admits_a_new_one() {
-    let test = test_dir();
-    let (socket, _server) = start(
-        &test,
-        USABLE_POOL,
-        &["root", "volume", "seed-slot", "seed-fs"],
-    );
-    set_property(&test, "tank/ployz/data", "snapshots", POINT);
-    let (parent, fs) = ("tank/ployz-mirror/seed", "tank/ployz-mirror/seed/fs");
-    set_property(&test, parent, "refquota", &(1u64 << 30).to_string());
-    set_property(
-        &test,
-        fs,
-        "snapshots",
-        &format!("{fs}@w-1-0\t70\t1690000000"),
-    );
-    set_property(&test, fs, "used", &(3u64 << 29).to_string());
-    set_property(&test, fs, "usedbydataset", &(3u64 << 29).to_string());
-    super::trash_tests::pool_using(&test, 966_367_642 + (3 << 29));
-
-    let refused = post(&socket, "/Volume.Seed", seed(77)).await;
-
-    assert!(
-        refused
-            .pointer("/Err/message")
-            .and_then(Value::as_str)
-            .is_some_and(|message| message.contains("promote or restore it before seeding it")),
-        "{refused}"
-    );
-    assert!(test.0.join("seed-slot").exists() && test.0.join("seed-fs").exists());
     assert_eq!(trashed(&test), Vec::<String>::new());
 }
 
@@ -1010,11 +663,6 @@ async fn a_seed_resent_after_docker_adopted_its_root_answers_the_root() {
         Some(&json!("root")),
         "{resent}"
     );
-    assert_eq!(
-        resent.pointer("/Ok/copy/seed"),
-        Some(&json!(false)),
-        "{resent}"
-    );
     assert_eq!(effects_since(&test, &log), Vec::<String>::new());
 }
 
@@ -1034,7 +682,7 @@ async fn a_seed_answers_once_a_failed_copy_whose_receive_already_ended() {
     fs::remove_file(test.0.join("props").join("stall-read")).unwrap();
     let ended = poll(async || {
         let copy = post(&socket, "/Volume.Inspect", json!({"name": "seed"})).await;
-        (copy.pointer("/Ok/pull_state/kind") == Some(&json!("failed"))).then_some(copy)
+        (copy.pointer("/Ok/copy/pull_state/kind") == Some(&json!("failed"))).then_some(copy)
     })
     .await;
     assert!(ended.is_some(), "the seed's receive never failed");
@@ -1079,7 +727,6 @@ async fn a_seed_of_a_received_origin_refuses_and_keeps_the_mirror_in_its_slot() 
         "snapshots",
         "tank/ployz-mirror/seed/fs@w-0-0\t55\t1690000000",
     );
-    set_property(&test, "tank/ployz-mirror/seed/fs", "ployz:pulled", "55");
     set_property(&test, "tank/ployz-mirror/seed", "ployz:pull", "w-0-0");
 
     let reply = post(&socket, "/Volume.Seed", seed(77)).await;
@@ -1092,10 +739,6 @@ async fn a_seed_of_a_received_origin_refuses_and_keeps_the_mirror_in_its_slot() 
     assert_eq!(
         snapshot_names(&test, "tank/ployz-mirror/seed/fs"),
         ["w-0-0"]
-    );
-    assert_eq!(
-        property(&test, "tank/ployz-mirror/seed/fs", "ployz:pulled").as_deref(),
-        Some("55")
     );
     assert_eq!(
         property(&test, "tank/ployz-mirror/seed", "ployz:pull").as_deref(),

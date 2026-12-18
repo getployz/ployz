@@ -140,7 +140,7 @@ impl Copied {
         self,
         storage: &VolumeStorage,
         into: &DockerVolumeName,
-        (_guid, copy): (SnapshotGuid, Option<&CopyBinding>),
+        (guid, copy): (SnapshotGuid, Option<&CopyBinding>),
     ) -> Result<(), RpcError> {
         let fs = &self.fs;
         storage.complete(&self.parent, fs).await?;
@@ -154,7 +154,10 @@ impl Copied {
                     SwitchError::DockerUnavailable.rpc_error(copy_unlisted(into, &cause))
                 }
             })?;
-        storage.marks(fs).land(copy.map(|copy| &copy.step)).await?;
+        storage
+            .marks(fs)
+            .land(guid, copy.map(|copy| &copy.step))
+            .await?;
         if let Some(root_parent) = &self.missing_root_parent {
             storage.create_root(root_parent).await?;
         }
@@ -526,6 +529,10 @@ impl VolumeStorage {
             }
         }
         if Self::dataset(datasets, pool, into)?.is_some() {
+            let seed = self.marks(&root).get(Mark::Seed).await?;
+            if seed != Some(guid.to_string()) {
+                return Ok(SeedProgress::Taken);
+            }
             let snapshots = self.snapshots(&root).await?;
             if let Some(birth) = birth {
                 let newest = snapshots.first().map(|snapshot| &snapshot.name);

@@ -191,16 +191,6 @@ impl Receives {
         }
     }
 
-    /// Whether a departure has stopped `name`'s receive.
-    #[cfg(test)]
-    pub(super) fn stopped(&self, name: &VolumeName) -> bool {
-        self.receives
-            .lock()
-            .expect("receive registry is not poisoned")
-            .get(name.as_str())
-            .is_some_and(|entry| entry.receive.life().stop.is_cancelled())
-    }
-
     /// The receive of `name`, whatever its target. A task that answered still runs until
     /// the children it dropped exit, and those can still change the slot, so its failure
     /// waits for them, but only for the hold.

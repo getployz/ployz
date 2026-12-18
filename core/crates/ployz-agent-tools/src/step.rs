@@ -107,6 +107,10 @@ pub enum CatalogQuery {
 /// The one write a call may make.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "at", content = "write", rename_all = "snake_case")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one write per tool call, matched by its Store command in place"
+)]
 pub enum Write {
     /// A Config Store command.
     Store(Command),

@@ -918,10 +918,21 @@ impl LocalMachine {
             let volumes = local.docker()?.volumes();
             if let Err(error) = volumes.remove_volume(&name, force).await {
                 // A root restored from the Trash that no Create took up is hidden from
-                // Docker, so only the plugin can move it back to the Trash.
+                // Docker, so only the plugin can move it back to the Trash. The plugin's
+                // own remove refuses anything but a root, so this read needs no proof.
                 let orphan = volumes.absent_and_unheld(&name, &error).await
                     && matches!(
-                        local.local_copy(&name).await,
+                        local
+                            .plugin()
+                            .call::<ployz_core::VolumeCopyView>(
+                                crate::volume_copy::VOLUME_INSPECT_ROUTE,
+                                &ployz_core::InspectVolumeCopyRequest {
+                                    name: name.clone(),
+                                    prove: false,
+                                },
+                            )
+                            .await
+                            .map(|view| view.copy),
                         Ok(Some(ployz_core::VolumeCopy::Root { .. }))
                     );
                 if !orphan {

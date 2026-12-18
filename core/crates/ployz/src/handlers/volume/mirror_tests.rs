@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use chrono::Utc;
 use ployz_core::{
     DeviceKey, DockerVolumeName, Hint, MachineId, MachineName, MirrorVolumeRequest, Namespace,
     RpcErrorCode, SealingPublicKey, SlotId, Snapshot, SnapshotGuid, VolumeCopy,
@@ -10,7 +9,7 @@ use ployz_core::{
 use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, Scenario};
 
 use super::super::restore::Seen;
-use super::{Kind, MirrorName, Places, add_on, pull_now, remove_signed, sort, state_at};
+use super::{Kind, MirrorName, Places, add_on, remove_signed, sort, state_at};
 use crate::connect::{SystemConnector, connect_selected_with};
 use crate::context::{Connection, ConnectionSource, SelectedConnections};
 use crate::ui::Tone;

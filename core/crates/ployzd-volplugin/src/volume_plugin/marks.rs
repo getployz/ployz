@@ -13,6 +13,10 @@ use super::{PluginError, Result, VolumeStorage};
 /// A ZFS property the plugin reads or writes on a Volume's dataset.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Mark {
+    /// On the root a seed lands as: the guid of the restore point it holds. Landing sets it
+    /// on the slot just before the rename, and it outlives Docker's Create, so a seed resent
+    /// later goes on only with a root it made itself.
+    Seed,
     /// On a slot parent: the target of the pull in flight, from its start until its prune is done.
     Pull,
     /// Set by ZFS on a dataset whose `receive -s` was interrupted; `-` otherwise.
@@ -50,6 +54,7 @@ pub(super) enum Mark {
 impl Mark {
     pub(super) const fn name(self) -> &'static str {
         match self {
+            Self::Seed => "ployz:seed",
             Self::Pull => "ployz:pull",
             Self::ResumeToken => "receive_resume_token",
             Self::Origin => "ployz:origin",
@@ -168,11 +173,16 @@ impl Marks<'_> {
         self.apply(&[Write::Inherit(Mark::Pull)]).await
     }
 
-    pub(super) async fn land(&self, step: Option<impl fmt::Display>) -> Result<()> {
+    pub(super) async fn land(
+        &self,
+        guid: impl fmt::Display,
+        step: Option<impl fmt::Display>,
+    ) -> Result<()> {
         let mut writes = Vec::new();
         if let Some(step) = step {
             writes.push(Write::Set(Mark::CopyStep, step.to_string()));
         }
+        writes.push(Write::Set(Mark::Seed, guid.to_string()));
         writes.push(Write::Set(Mark::Restored, "on".to_owned()));
         self.apply(&writes).await
     }

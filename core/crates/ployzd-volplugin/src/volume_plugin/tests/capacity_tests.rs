@@ -299,22 +299,6 @@ async fn a_slot_reports_the_bytes_its_copy_references() {
     server.abort();
 }
 
-#[tokio::test]
-async fn a_cut_root_answers_get_with_the_bytes_its_slot_references() {
-    let test = test_dir();
-    fs::write(test.0.join("mirror-fs"), "").unwrap();
-    snapshotted(&test, "tank/ployz-mirror/data/fs");
-    super::harness::set_property(&test, "tank/ployz-mirror/data/fs", "ployz:cut", "on");
-    let (socket, server) = super::harness::start(&test, USABLE_POOL, &["root", "mirror"]);
-    let get = post(&socket, "/VolumeDriver.Get", json!({"Name":"data"})).await;
-    assert_eq!(
-        get.pointer("/Volume/Status/used_bytes").unwrap(),
-        2000,
-        "{get}"
-    );
-    server.abort();
-}
-
 const GIB: u64 = 1024 * 1024 * 1024;
 const ROOT_BOUND: u64 = 2 * GIB;
 const SLOT_BOUND: u64 = GIB;

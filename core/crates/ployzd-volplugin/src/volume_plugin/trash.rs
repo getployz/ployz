@@ -923,6 +923,7 @@ impl VolumeStorage {
         let mut marks = vec![
             Write::Set(Mark::TrashRestored, id.to_string()),
             Write::Inherit(Mark::TrashRestoring),
+            Write::Inherit(Mark::Seed),
         ];
         if hidden {
             marks.push(Write::Set(Mark::Restored, "on".to_owned()));
@@ -1452,6 +1453,7 @@ impl VolumeStorage {
         // earlier ZFS mark write has committed.
         self.marks(root)
             .apply(&[
+                Write::Inherit(Mark::Seed),
                 Write::Inherit(Mark::CopyStep),
                 Write::Inherit(Mark::TrashPin),
                 Write::Set(Mark::Origin, origin.to_string()),
