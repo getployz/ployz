@@ -72,7 +72,8 @@ pub struct LoginAccepted {
 }
 
 /// Check `approval` signs in to `facts.hostname` now: signed alone by a Device or
-/// passkey this Machine trusts, for this Cluster and this hostname, within two minutes. A CI or agent key never signs in.
+/// passkey this Machine trusts, for this Cluster and this hostname, within two minutes.
+/// A CI or agent key never signs in.
 ///
 /// # Errors
 /// Returns the first [`AuthorityRefusal`] found: an unsigned or badly signed approval, a

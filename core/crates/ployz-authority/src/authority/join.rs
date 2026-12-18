@@ -417,9 +417,6 @@ impl From<&JoinAllocation> for Member {
     }
 }
 
-/// A person's approval of the Members every Machine trusts when it turns enforcement on.
-///
-/// A Device signs it, or a trusted passkey answers a prompt of its own for it.
 #[cfg(test)]
 mod tests {
     use super::*;

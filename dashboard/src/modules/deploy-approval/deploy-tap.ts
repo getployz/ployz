@@ -59,7 +59,6 @@ export const versionService = (version: PostedVersion): string | null =>
 /** What `version` signs, or null for a body that doesn't read. */
 export const signedAs = (version: PostedVersion) => Option.getOrNull(decodeSigned(version.statement.body));
 
-/** Whether `version` signs `service` of `namespace` as `digest`, the spec its runner will send. */
 export const signs = (version: PostedVersion, place: { readonly namespace: string; readonly service: string; readonly digest: string | undefined }): boolean =>
   Option.match(decodeSigned(version.statement.body), {
     onNone: () => false,

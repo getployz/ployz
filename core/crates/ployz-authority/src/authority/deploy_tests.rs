@@ -88,7 +88,6 @@ fn requested(value: Value) -> RequestedServiceSpec {
     serde_json::from_value(value).unwrap()
 }
 
-/// The fixture with nothing that reaches past its own Environment: no capability, device, sysctl, host port or Bind Mount.
 #[expect(clippy::indexing_slicing, reason = "JSON fixture")]
 fn contained_json() -> Value {
     let mut spec = requested_json();
