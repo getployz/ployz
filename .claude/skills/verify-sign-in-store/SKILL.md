@@ -89,9 +89,9 @@ The same broken state has four more routes, each with its own test:
 - **The next Cloud command** with no `cloud.json` and no pasted token gets `SignedOut`, "Not signed in to Cloud." (`:67`, `:334`), with `next: ployz login` (`impl From<LoginError> for Failure` in `core/crates/ployz-client/src/failure.rs`).
 - **Cloud still holds the winner's session.** The token's `createSession` (`better-auth@1.7.16/dist/plugins/device-authorization/routes.mjs:456`) opened it, and no step ended it. The token was only in the file the loser removed. `ployz logout` then finds no file, clears nothing and prints "Not signed in." (`:444-447`, `core/crates/ployz/src/handlers/login.rs:155`), so it cannot revoke the session. The session ends in one of two ways:
   - **It lapses 7 days after it opened**, since nobody holds the token to use it (`better-auth@1.7.16/dist/db/internal-adapter.mjs:23`, `dashboard/src/modules/identity/auth.server.ts:426-428`).
-  - **`ployz token rm <id>` from a new sign-in**, the same computer's included. `ployz token ls` lists the caller's unexpired device sessions (`dashboard/src/modules/identity/organization-token.server.ts:137-145`). Every device is named "ployz login <date>", so an orphan is told apart from the current device only by its expiry and the `current` mark.
+  - **`ployz account session rm <id>` from a new sign-in**, the same computer's included. `ployz account session ls` lists the caller's sessions (`listAccountSessions`), so an orphan is told apart from the current one by its `this_device` mark.
 
-  The web offers no way to end it. Account → Sessions lists it with a CLI badge but no Sign out (`dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/account-sections.tsx:113`), under "CLI devices sign out with `ployz logout`" (`dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/account-sections.tsx:99`), and `revokeAccountSession` skips CLI sessions (`dashboard/src/modules/account/account.server.ts:57`). Organization → Tokens renders only tokens, no devices (`dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/tokens-settings.tsx:27`, `:38-46`).
+  Account → Sessions signs it out too.
 
 ## Run it
 

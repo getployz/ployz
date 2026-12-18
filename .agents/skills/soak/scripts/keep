@@ -6,8 +6,8 @@
 # the output's shape: JSON with every value replaced by its type and length
 # (strings keep a known token prefix), or a byte and line count. Use it for
 # anything that mints a secret, such as
-#   keep scratch/fleet.json -- ployz --json server token create --auto
-# then read one field at a time: PLOYZ_KEY=$(jq -r .token scratch/fleet.json).
+#   keep scratch/join.json -- ployz --json server add --command
+# then read one field at a time: TOKEN=$(jq -r .token scratch/join.json).
 # Read <file>.err through redact. Exits with <command>'s status.
 set -euo pipefail
 
