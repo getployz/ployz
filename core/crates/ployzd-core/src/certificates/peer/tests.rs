@@ -24,7 +24,7 @@ use crate::{
     certificates::material::{Expect, Installed, Installs, Material, Source, Trust},
     machine::{
         CertificateFingerprint, LocalMachine, LocalMachineRecord, RecordOwner,
-        test_support::founder, waypost::endpoint_key,
+        test_support::founder, waypost::key,
     },
 };
 
@@ -179,7 +179,7 @@ impl Pair {
         let mut built = Vec::new();
         for (mut store, row) in stores.into_iter().zip(rows.iter().cloned()) {
             store.set_assignments_for_test(rows.clone());
-            let key = endpoint_key(store.record());
+            let key = key(store.record());
             let local = LocalMachine::new(RecordOwner::spawn(store).unwrap())
                 .without_docker_or_volume_plugin();
             let (records, watched) = watch::channel(local.record());

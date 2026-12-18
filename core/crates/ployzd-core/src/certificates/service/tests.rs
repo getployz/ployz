@@ -39,7 +39,7 @@ use crate::{
         CertificateFingerprint, Declared, LocalMachine, LocalMachineRecord, LocalMachineStore,
         RecordOwner,
         test_support::{concurrent_certificate_policy, founder},
-        waypost::endpoint_key,
+        waypost::key,
     },
     owners::{MachinesSnapshot, ViewedMachines},
 };
@@ -440,7 +440,7 @@ impl Lab {
         for ((mut store, dir), row) in stores.drain(..).zip(dirs).zip(rows.iter().cloned()) {
             prepare(&mut store);
             store.set_assignments_for_test(rows.clone());
-            let key = endpoint_key(store.record());
+            let key = key(store.record());
             let local = LocalMachine::new(RecordOwner::spawn(store).unwrap())
                 .without_docker_or_volume_plugin();
             let (records, watched) = watch::channel(local.record());
@@ -1481,7 +1481,7 @@ fn a_schedule_never_carries_across_a_new_round_or_lost_material() {
     let renew_due = now() + Duration::from_secs(30 * DAY);
     let note = Note {
         next: Some(renew_due),
-        on: Some(decided.clone()),
+        decided_on: Some(decided.clone()),
         ..Note::default()
     };
     let cases = [

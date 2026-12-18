@@ -32,7 +32,7 @@ use crate::{
         material::{Expect, Fingerprint, Installed, Installs, Source, Trust},
         round,
     },
-    machine::LocalMachineRecord,
+    machine::{LocalMachineRecord, waypost::binding},
 };
 
 pub(crate) const ALPN: &[u8] = b"ployz/tls/1";
@@ -70,7 +70,6 @@ pub(crate) struct Pairs {
     pub(crate) trust: Trust,
 }
 
-/// What a transfer of `offer` for `host` must carry.
 pub(crate) fn expect<'a>(host: &'a CertificateHost, offer: &Offer) -> Expect<'a> {
     Expect {
         host,
@@ -117,11 +116,6 @@ fn refused() -> io::Error {
     )
 }
 
-fn pin(row: &Machine) -> Option<EndpointId> {
-    let id = EndpointId::from_bytes(&row.waypost_key.0).ok()?;
-    (!id.as_verifying_key().is_weak() && row.public_key.0 != [0; 32]).then_some(id)
-}
-
 fn facts(
     record: &LocalMachineRecord,
     serving: &Serving,
@@ -141,7 +135,6 @@ fn facts(
     }
 }
 
-/// The exact pair to send `caller`, while it may have it.
 fn serves<'a>(
     record: &LocalMachineRecord,
     serving: &'a Serving,
@@ -151,7 +144,7 @@ fn serves<'a>(
     let mut rows = record
         .assignments()
         .iter()
-        .filter(|row| pin(row) == Some(caller));
+        .filter(|row| binding(&Member::from(*row)) == Some(caller));
     let (Some(row), None) = (rows.next(), rows.next()) else {
         return None;
     };
@@ -183,8 +176,6 @@ fn fetches(
     )
 }
 
-/// How long a transfer of `offer` may run from `now`: never past its expiry,
-/// and `None` once it has expired.
 fn budget(offer: &Offer, now: SystemTime) -> Option<Duration> {
     let left = decide::remaining(offer, now);
     (!left.is_zero()).then(|| left.min(TRANSFER))
@@ -272,7 +263,7 @@ impl Exchange {
         host: &CertificateHost,
         offer: &Offer,
     ) -> io::Result<Zeroizing<Vec<u8>>> {
-        let pin = pin(source).ok_or_else(refused)?;
+        let pin = binding(&Member::from(source)).ok_or_else(refused)?;
         let allowed = |record: &LocalMachineRecord, serving: &Serving| {
             fetches(record, serving, source, host, offer)
         };
@@ -316,7 +307,6 @@ impl Exchange {
         Ok(bundle)
     }
 
-    /// Returns once `allowed` stops holding, checking it first.
     async fn revoked(&self, allowed: impl Fn(&LocalMachineRecord, &Serving) -> bool) {
         let mut records = self.0.records.clone();
         let mut serving = self.0.serving.subscribe();
@@ -331,7 +321,6 @@ impl Exchange {
         }
     }
 
-    /// Reach `id` at `addr`, a loopback endpoint, instead of its mesh address.
     #[cfg(test)]
     pub(crate) fn route_for_test(&self, id: ployz_core::MachineId, addr: SocketAddr) {
         self.0.routes.lock().unwrap().insert(id, addr);

@@ -336,7 +336,6 @@ impl ViewedMachines {
         }
     }
 
-    /// `machine`'s live report, carrying `certificates`.
     pub(crate) fn announce_for_test(
         &mut self,
         machine: &Machine,

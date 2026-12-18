@@ -20,7 +20,6 @@ use std::{
 
 use crate::machine::{Declared, LocalMachineRecord, SettingConflict};
 
-/// The signed certificate policy of `name`, as both the service and the exchange read it.
 pub(crate) fn round(
     record: &LocalMachineRecord,
     name: &CertificateHost,

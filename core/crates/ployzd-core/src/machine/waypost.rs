@@ -3,6 +3,7 @@
 pub(super) mod directory;
 mod grant;
 pub(crate) mod setting;
+pub(crate) use directory::binding;
 pub(super) use grant::Grant;
 
 use super::{LocalMachineBody, LocalMachineRecord};
@@ -19,12 +20,8 @@ use std::{
     path::Path,
 };
 
-pub(super) fn key(record: &LocalMachineRecord) -> SecretKey {
+pub(crate) fn key(record: &LocalMachineRecord) -> SecretKey {
     SecretKey::from_bytes(&record.waypost_secret.0)
-}
-#[cfg(test)]
-pub(crate) fn endpoint_key(record: &LocalMachineRecord) -> SecretKey {
-    key(record)
 }
 pub(super) fn owner(record: &LocalMachineRecord) -> Option<Member> {
     let machine = match &record.body {
@@ -66,7 +63,7 @@ mod visit;
 
 use super::LocalMachine;
 use crate::certificates::peer::{self, Exchange};
-use directory::{binding, invalid};
+use directory::invalid;
 use futures_util::{StreamExt, stream};
 use iroh::{
     Endpoint, EndpointAddr,

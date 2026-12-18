@@ -33,8 +33,6 @@ use ployz_decide::issuance::{Begin, Facts, Outcome, Wait, begin, still_owed};
 /// Overrides the built-in certificate authority directory. Empty disables issuance.
 pub(crate) const DIRECTORY_ENV: &str = "PLOYZ_ACME_DIRECTORY";
 
-/// The directory `CertificatePolicy::built_in` takes: `PLOYZ_ACME_DIRECTORY` when set,
-/// none when it is empty, and Let's Encrypt production otherwise.
 #[must_use]
 pub(crate) fn directory_from_env(value: Option<&str>) -> Option<String> {
     match value {
@@ -105,7 +103,6 @@ impl fmt::Debug for Issued {
     }
 }
 
-/// What the caller does for the issuer. Each call names the exact hostname.
 pub(crate) trait Hooks: Sync {
     /// Every proxy address the challenge must be served through, probed only once an order is
     /// due. An error skips the order before the authority hears of it, so it costs no start,
@@ -134,7 +131,6 @@ pub(crate) trait Hooks: Sync {
     /// that arrives before this Machine's renewal turn ends its order as surely as `NotWanted`.
     fn current(&self, host: &IngressHost) -> impl Future<Output = Current> + Send;
 
-    /// Persist the issued material for serving and offering.
     fn adopt(
         &self,
         host: &IngressHost,
@@ -142,8 +138,6 @@ pub(crate) trait Hooks: Sync {
     ) -> impl Future<Output = Result<(), Error>> + Send;
 }
 
-/// This Machine's issuer: who it is, where it keeps its account and attempt records, and what
-/// it trusts to reach the authority.
 pub(crate) struct Issuer {
     me: MachineId,
     /// Holds `account.json` and `attempts/`.
@@ -155,14 +149,12 @@ pub(crate) struct Issuer {
     noted: Mutex<BTreeSet<IngressHost>>,
 }
 
-/// What one call to [`Issuer::attempt`] did.
 #[derive(Debug)]
 pub(crate) enum Step {
     NotWanted,
     /// No order now. The caller passes again by the decision's time.
     Decided {
         decision: Decision,
-        /// The recorded failures a backoff or the budget waits out.
         held: Option<Held>,
         /// This turn's own failure, recorded before the decision.
         failed: Option<Error>,
@@ -176,7 +168,6 @@ pub(crate) enum Step {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Held {
     pub(crate) failures: u32,
-    /// What the last of them was.
     pub(crate) failure: IssuanceFailure,
 }
 
@@ -190,14 +181,6 @@ impl Issuer {
         }
     }
 
-    /// One turn for `host`: note what a fresh read says and decide, then, when an order is due,
-    /// probe the endpoints, record the start and order. `holders` are the Machines authorized
-    /// to serve `host`. A refused probe or a failed order is recorded before the turn decides
-    /// again.
-    ///
-    /// # Errors
-    ///
-    /// Returns when the attempt record cannot be read or written.
     pub(crate) async fn attempt<H: Hooks>(
         &self,
         policy: &CertificatePolicy,
@@ -339,7 +322,6 @@ impl Issuer {
         });
     }
 
-    /// Reads `host`'s record, changes it, and writes it back when it changed, under the lock.
     fn update<T>(
         &self,
         host: &IngressHost,
@@ -411,7 +393,6 @@ pub(crate) enum Error {
     InvalidMaterial,
     #[error("the hostname no longer needs this order")]
     NotOwed,
-    /// The probe refused the hostname before an order started.
     #[error("the hostname probe refused the order: {0:?}")]
     Refused(Refusal),
     /// A hook's own failure, in words with no key material.
