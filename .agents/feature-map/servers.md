@@ -351,15 +351,6 @@ Adding Servers (pasted line, SSH, standalone and the waiting list), approving jo
 - **Compat:** upgrade
 - **Docs:** servers/upgrade-servers.md#upgrade-one-server
 
-### SRV-48 Choose Stable or Beta releases
-- **Surface:** dashboard
-- **Reach:** **Upgrade settings** → **Releases** Stable/Beta; CLI `ployz server upgrade-policy show` and `ployz server upgrade-policy set --channel beta`, both published by Cloud (signed in; without the cached list, `show` is refused as an unrecognized subcommand)
-- **Proof:** the Servers page and server pages show the newest release on that channel; switching back to Stable never downgrades (a beta ahead reads current); `ployz server upgrade-policy show` prints both settings
-- **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-dashboard SERVERS=1
-- **Compat:** CLI→Cloud: a Cloud-published command, so a 0.3.19 CLI that reads the published manifest gets it from main Cloud too
-- **Docs:** servers/upgrade-servers.md#choose-stable-or-beta-releases
-
 ### SRV-49 Upgrade servers from the CLI through Cloud
 - **Surface:** CLI
 - **Reach:** `ployz server upgrade stable web-1 web-2 [--json]`; also MCP `server_upgrade` (one Server, Organization channel)

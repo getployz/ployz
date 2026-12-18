@@ -209,15 +209,7 @@ environments, and standalone deleted volumes.
    waiting on your servers that comes back when you restore and deploy. Mirror copies and volumes
    deleted earlier appear under **Deleted volumes** to restore separately.
 
-Or from a terminal, where `ployz trash ls` lists what's in Trash:
-
-```sh
-ployz trash ls
-ployz trash restore my-app/staging
-ployz trash restore my-app
-```
-
-`ployz env restore staging` and `ployz project restore my-app` do the same by name.
+From a terminal, `ployz env restore staging` and `ployz project restore my-app` restore them by name.
 
 It comes back with its settings, but nothing runs until you deploy it. Each volume's data waits in
 its server's own trash for 7 days, and the deploy puts it back on the server the volume first

@@ -19,8 +19,7 @@ use tokio::net::UnixStream;
 use tonic::transport::Endpoint;
 
 fn fixture() -> FleetFile {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../dashboard/evals/agent/machines.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/machines.json");
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -61,8 +60,7 @@ fn a_scenario_naming_an_unknown_machine_volume_or_command_is_refused() {
 fn the_bin_serves_the_fleet_and_answers_control_lines() {
     let sockets = tempfile::tempdir().unwrap();
     let ledger = sockets.path().join("ledger.jsonl");
-    let machines =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../dashboard/evals/agent/machines.json");
+    let machines = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/machines.json");
     let mut child = Command::new(env!("CARGO_BIN_EXE_ployz-fake-fleet"))
         .arg("--machines")
         .arg(&machines)

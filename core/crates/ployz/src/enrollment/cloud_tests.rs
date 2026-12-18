@@ -1022,7 +1022,7 @@ async fn catch_up_reads_every_other_server_over_its_server_access_route() {
     use std::sync::Arc;
 
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../dashboard/evals/agent/machines.json");
+        .join("../ployz-testkit/fixtures/machines.json");
     let machines: FleetFile =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let sockets = tempfile::tempdir().unwrap();

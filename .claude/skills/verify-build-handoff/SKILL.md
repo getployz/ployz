@@ -20,6 +20,8 @@ covers:
 sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
 ---
 
+> Cloud's walk this model follows (`run-store-deployment` and the Store GitHub builds it drove) was removed with the Cloud Config Store in #5479. The Cloud side below documents that walk as it was; the Store's build rows and the runner's check-in it guards remain in core.
+
 # Verify the GitHub build hand-off
 
 The model in `core/crates/ployz-verify/src/build_handoff.rs` explores every interleaving of the processes that read and write one Git build's `config_build` row while a GitHub Actions run holds it. Code is cited by symbol. A bare `name` with no file is in `dashboard/src/modules/config-store/store-github-builds.server.ts`; `sdk::name` is in `core/crates/ployz-client/src/sdk/github_build.rs`; `store::name` is in `core/crates/ployz-store/src/build/github.rs`; `decide::name` is in `core/crates/ployz-decide/src/github_build.rs`.
@@ -484,7 +486,7 @@ Left out:
 - **The job's own work.** The Action, between its check-in and its reports, is not in this repo. The model's job pushes, sends a final report of Built (after a push) or Failed, or stops.
 - **Batches without an end**, which change only `received` and the log.
 - **A Built final report without a push**, which `github_finish` settles Skipped "the run ended without pushing an image"; the model reaches that end through a job that stops.
-- **`hasNext` false,** the Deployment running or cancelling during the walk, and a user cancelling twice.
+- **hasNext false,** the Deployment running or cancelling during the walk, and a user cancelling twice.
 - **What a step costs**, and whether GitHub, a Machine or the Store answers within its timeouts, beyond the crash.
 
 A green model says nothing about them. Cover the code with:

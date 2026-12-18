@@ -16,11 +16,10 @@ covers:
   - core/crates/ployz-store/src/storage/mod.rs
   - core/crates/ployz-store/src/storage/pg.rs
   - core/crates/ployz-store/src/storage/sqlite.rs
-  - dashboard/src/modules/config-store/store-deployment.inngest.ts
-  - dashboard/src/modules/config-store/store-github.inngest.ts
-  - dashboard/src/modules/config-store/store-pull-request.server.ts
 sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
 ---
+
+> Cloud's sweeps of removal marks went with the Cloud Config Store in #5479; the Store's mark lifecycle itself remains in core.
 
 # Verify removal marks
 
@@ -109,6 +108,5 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployz-store/src/pull_request/mod.rs`: the call to `removal::close` when a pull request closes, `sweep` locking each settling Project and member before `removal::sweep`, `mark::clear_tombstone` when it reopens, and `mark::unmarked`.
 - `core/crates/ployz-store/src/pull_request/preview.rs`: `live`, which splices `mark::unmarked`, and its calls to `removal::close`: `reconcile` closing a preview that no longer fits (`unfit`, which also closes one whose preview rule ended), `open_one` closing a failed preview before it deploys again, and a person closing one preview.
 - `core/crates/ployz-store/src/automation.rs`: its call to `mark::clear_tombstone` when a push brings back a Branch whose removal someone cancelled.
-- `dashboard/src/modules/config-store/store-github.inngest.ts` and `store-deployment.inngest.ts`: when Cloud sweeps (hourly, when a write asks for a sweep, and right after an applied removal Deployment ends), through `sweepStore` and `sweepStores` in `store-pull-request.server.ts`.
 
 The header's `sync:` commit (`main`) is the tree each function above was reread against. Code in the list above that changed after it has not been rechecked.

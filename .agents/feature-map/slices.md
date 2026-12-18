@@ -499,7 +499,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [SRV-45](servers.md#srv-45-upgrade-every-server-thats-behind-from-the-servers-page) Upgrade every server that's behind from the Servers page
 - [SRV-46](servers.md#srv-46-upgrade-servers-automatically-on-the-release-channel) Upgrade servers automatically on the Release Channel
 - [SRV-47](servers.md#srv-47-upgrade-one-server-from-its-page) Upgrade one server from its page
-- [SRV-48](servers.md#srv-48-choose-stable-or-beta-releases) Choose Stable or Beta releases
 - [SRV-49](servers.md#srv-49-upgrade-servers-from-the-cli-through-cloud) Upgrade servers from the CLI through Cloud
 - [SRV-52](servers.md#srv-52-features-name-the-server-that-needs-an-upgrade) Features name the server that needs an upgrade
 - [SRV-53](servers.md#srv-53-upgrade-a-server-too-old-for-the-relay-over-ssh-or-on-the-server) Upgrade a server too old for the relay over SSH or on the server
@@ -533,7 +532,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 
 ## C11
 
-**Domains, web traffic and Cluster naming through Cloud.** Setup: verify-dashboard `SERVERS=2 scripts/verify/up.sh` (Hosted DNS is fake: `*.ployz.test`, throwaway CA). NET-27..30 and NET-42 need Cloudflare or Tailscale. Drive: verify-dashboard; verify-acme-issuance.
+**Domains, web traffic and Cluster naming through Cloud.** Setup: verify-dashboard `SERVERS=2 scripts/verify/up.sh` (Hosted DNS is fake: `*.ployz.test`, throwaway CA). NET-30 and NET-42 need Cloudflare or Tailscale. Drive: verify-dashboard; verify-acme-issuance.
 
 - [NET-01](networking.md#net-01-generate-a-domain-for-a-service-in-the-dashboard) Generate a domain for a Service in the dashboard
 - [NET-02](networking.md#net-02-add-another-generated-domain-or-change-ones-prefix-from-the-cli) Add another generated domain, or change one's prefix, from the CLI
@@ -544,9 +543,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [NET-17](networking.md#net-17-the-organizations-domain-and-its-port-80-check) The organization's domain and its port 80 check
 - [NET-18](networking.md#net-18-hosted-dns-points-generated-domains-at-the-servers-taking-web-traffic) Hosted DNS points generated domains at the Servers taking web traffic
 - [NET-19](networking.md#net-19-turn-a-servers-web-traffic-off-and-on-in-the-dashboard) Turn a Server's web traffic off and on in the dashboard
-- [NET-27](networking.md#net-27-set-up-cloudflare-and-switch-web-traffic-from-the-dashboard) Set up Cloudflare and switch web traffic from the dashboard
-- [NET-28](networking.md#net-28-switch-back-to-public-ports-from-the-dashboard) Switch back to public ports from the dashboard
-- [NET-29](networking.md#net-29-choose-a-name-and-cloudflare-tunnel-before-the-first-server) Choose a name and Cloudflare Tunnel before the first Server
 - [NET-30](networking.md#net-30-a-custom-domain-behind-the-cloudflare-tunnel) A custom domain behind the Cloudflare Tunnel
 - [NET-38](networking.md#net-38-change-a-services-private-name) Change a Service's private name
 - [NET-40](networking.md#net-40-rename-the-cluster-through-ployz-cloud) Rename the Cluster through Ployz Cloud
