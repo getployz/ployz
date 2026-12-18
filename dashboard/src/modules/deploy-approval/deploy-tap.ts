@@ -204,7 +204,7 @@ export type Prepared =
   | { readonly kind: "ask"; readonly ask: Ask };
 
 /** One bundle can name only one first Server. A rule mints its own births independently. */
-function firstServer(plan: PlanView, services: VersionsAsked["services"], members: readonly string[]): string | undefined {
+export function firstServer(plan: PlanView, services: VersionsAsked["services"], members: readonly string[]): string | undefined {
   // Preview births derive from the namespace and never take a first Server.
   if (/^pv-[0-9a-f]{16}-[0-9a-f]{8}-[0-9a-f]{8}$/u.test(plan.namespace)) return undefined;
   let first: string | undefined;
