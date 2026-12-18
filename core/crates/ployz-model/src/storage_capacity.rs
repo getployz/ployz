@@ -335,25 +335,41 @@ const POOL_FULL_DOCS: &str =
 
 fn pool_full(required: u64, capacity: u64, committed: u64, requested: u64) -> String {
     let other = required.saturating_sub(storage_with_headroom(committed).unwrap_or(required));
-    let fix = format!("Lower size limits or grow the pool: {POOL_FULL_DOCS}");
+    let fix = format!("See {POOL_FULL_DOCS} to grow the pool, or lower size limits.");
+    let existing = committed.saturating_sub(requested);
+    let held = [
+        (
+            existing,
+            if requested == 0 {
+                "volume size limits"
+            } else {
+                "other volumes' limits"
+            },
+        ),
+        (other, "snapshots and other data"),
+    ]
+    .into_iter()
+    .filter(|(bytes, _)| *bytes > 0)
+    .map(|(bytes, what)| format!("{what} take {}", Bytes(bytes)))
+    .collect::<Vec<_>>()
+    .join(" and ");
     if requested == 0 {
         return format!(
-            "The storage pool holds {} and needs {}: volume size limits take {} and snapshots and other data {}. {fix}",
+            "The storage pool holds {} and needs {}: {held}. {fix}",
             Bytes(capacity),
             Bytes(required),
-            Bytes(committed),
-            Bytes(other),
         );
     }
-    let existing = committed.saturating_sub(requested);
     let room = most_committable(capacity.saturating_sub(other)).saturating_sub(existing);
+    let held = if held.is_empty() {
+        String::new()
+    } else {
+        format!(" Of its {}, {held}.", Bytes(capacity))
+    };
     format!(
-        "The storage pool has room for {} more of volume size limits, and this asks for {}. Of its {}, other volumes' limits take {} and snapshots and other data {}. {fix}",
+        "The storage pool has room for {} more of volume size limits, and this asks for {}.{held} {fix}",
         Bytes(room),
         Bytes(requested),
-        Bytes(capacity),
-        Bytes(existing),
-        Bytes(other),
     )
 }
 
@@ -1157,7 +1173,7 @@ mod tests {
         assert_eq!(
             error.message,
             format!(
-                "The storage pool has room for 34.5 GB more of volume size limits, and this asks for 62 GB. Of its 429 GB, other volumes' limits take 272 GB and snapshots and other data 91.8 GB. Lower size limits or grow the pool: {POOL_FULL_DOCS}"
+                "The storage pool has room for 34.5 GB more of volume size limits, and this asks for 62 GB. Of its 429 GB, other volumes' limits take 272 GB and snapshots and other data take 91.8 GB. See {POOL_FULL_DOCS} to grow the pool, or lower size limits."
             )
         );
         assert_eq!(

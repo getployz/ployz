@@ -194,14 +194,10 @@ impl fmt::Display for TrashHeld {
             (true, Some(until)) => format!(", kept while restoring or until {until}"),
             (_, None) => ", kept while restoring".to_owned(),
         };
-        let held = if self.bytes < 100_000_000 {
-            format!("{} MB", self.bytes.div_ceil(1_000_000))
-        } else {
-            format!("{:.1} GB", self.bytes as f64 / 1e9)
-        };
         write!(
             formatter,
-            "{held} is in this Server's Trash{when}. Run `sudo ployz volume trash empty` on this Server to free it."
+            "{} is in this Server's Trash{when}. Run `sudo ployz volume trash empty` on this Server to free it.",
+            ployz_core::Bytes(self.bytes)
         )
     }
 }

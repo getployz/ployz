@@ -1110,7 +1110,7 @@ volume's storage limit before you deploy it. See [Volumes](../services/volumes.m
 ## A server's storage pool is full
 
 ```
-Server web-1: The storage pool has room for 34.5 GB more of volume size limits, and this asks for 62 GB. Of its 429 GB, other volumes' limits take 272 GB and snapshots and other data 91.8 GB.
+Server web-1: The storage pool has room for 34.5 GB more of volume size limits, and this asks for 62 GB. Of its 429 GB, other volumes' limits take 272 GB and snapshots and other data take 91.8 GB.
 ```
 
 The server keeps managed volumes in a storage pool on a disk of its own, added with
@@ -1131,6 +1131,10 @@ Make room in either of two ways:
   `sudo zpool online -e ployz-device /dev/disk/by-id/…` with the disk the pool uses
   (`sudo zpool status ployz-device` names it). Or add a second disk with
   `sudo zpool add ployz-device /dev/disk/by-id/…`. Ployz reads the new size on the next deploy.
+
+A server without a disk of its own keeps its pool in a file on the main disk, and Ployz grows
+that one by itself. When the message says space is in the server's Trash, empty it with
+`sudo ployz volume trash empty` on that server.
 
 ## Related
 
