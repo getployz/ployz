@@ -278,11 +278,11 @@ export const uptimeCommand = defineCommand({
     }
     const place = yield* findEnvironment(caller.organization.id, environment);
     if (!place.ok) return place;
+    const held = heldOut(caller, place.found.environmentId);
+    if (held !== null) return held;
     const known = (yield* checkedServices(caller.organization.id, place.found.environmentId)).find((one) => one.name === input.service);
     if (known === undefined) return notChecked(input.service);
     const service = { name: known.name, environmentId: place.found.environmentId, serviceId: known.serviceId };
-    const held = heldOut(caller, service.environmentId);
-    if (held !== null) return held;
     const scope = { organizationSlug: caller.organization.slug, environmentId: service.environmentId, serviceId: service.serviceId };
     if (input.check === true) return yield* checked(caller, scope, service.name);
     const read = yield* readServiceUptime(caller, { ...scope, ...range });

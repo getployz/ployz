@@ -41,8 +41,7 @@ export const uptimeCheck = pgTable(
     // The config fence: incident open and close apply only at the revision the detector judged.
     revision: integer("revision").default(1).notNull(),
     source: text("source").default("service").notNull().$type<"service">(),
-    // The Config Store's ids are text. The check lives while config_applied holds this Service (environment_id,
-    // node_id): a trigger the Store open attaches deletes it with that row, environment deletes included.
+    // The Service's Environment and its own id, as the Config Store minted them; `environment_place` names the Environment.
     environmentId: text("environment_id").notNull(),
     serviceId: text("service_id").notNull(),
     // When a deploy or Check now last asked for a probe. Writing it leaves revision alone, so it never closes an incident.

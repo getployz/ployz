@@ -59,8 +59,8 @@ const runtimeAsk = (organizationId: string, query: CloudQuery, readable: Readonl
   }).pipe(Effect.scoped);
 
 /**
- * The Namespaces `caller` may read with `permission`: null for a caller held to no Environments, who reads all. Cloud
- * doesn't know which Namespace is which Environment's, so a caller held to Environments reads none.
+ * The Namespaces `caller` may read with `permission`: null for a caller held to no Environments, who reads all. A caller
+ * held to Environments reads none, and is refused any read that names a Namespace or spans the Organization.
  */
 const readableNamespaces = (caller: Caller, permission: Permission, namespace: string | null, organizationWide: boolean) => {
   if (callerEnvironment(caller) === undefined) return { readable: null } as const;

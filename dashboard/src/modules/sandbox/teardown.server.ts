@@ -9,7 +9,6 @@ import { member, organization } from "#/modules/organization/tables";
 import { checkForgetServers, forgetServers } from "#/modules/machines/forget-servers.server";
 import { removeOrganization } from "#/modules/organization-teardown/organization-removal.server";
 import { organizationPairing } from "#/modules/runtime/tables";
-import { analyticsSalt, analyticsSite } from "#/modules/web-analytics/tables";
 import { Database } from "#/server/database.server";
 import { checkedNow } from "#/db/tables";
 
@@ -180,8 +179,6 @@ const deletingSandbox = (organizationId: string) => (drop: Effect.Effect<void, n
   const agents = yield* drizzle.select({ userId: member.userId }).from(member)
     .innerJoin(user, eq(user.id, member.userId))
     .where(and(eq(member.organizationId, organizationId), eq(user.isAnonymous, true)));
-  yield* drizzle.delete(analyticsSite).where(eq(analyticsSite.organizationId, organizationId));
-  yield* drizzle.delete(analyticsSalt).where(eq(analyticsSalt.organizationId, organizationId));
   yield* drop;
   if (agents.length > 0) {
     yield* drizzle.delete(user).where(and(

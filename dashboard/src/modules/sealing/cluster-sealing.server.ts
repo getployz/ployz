@@ -46,9 +46,8 @@ export const readClusterSealingToSeal = Effect.fn("ClusterSealing.readToSeal")(f
   }
   // A pairing replaced during the read must not take the old Cluster's key.
   if (held.size !== 1 || publicKey === undefined || (yield* currentGeneration(organizationId)) !== generation) return recorded;
-  // The reseal request is queued durably, so a seal never waits on Inngest to take it.
   // A key another Organization recorded stays unrecorded here, so nothing is sealed to it.
-  yield* recordReportedSealingPublicKey(organizationId, generation, publicKey, founder, "detach").pipe(
+  yield* recordReportedSealingPublicKey(organizationId, generation, publicKey, founder).pipe(
     Effect.catchTag("SealingKeyHeldElsewhere", () => Effect.void),
   );
   return yield* readClusterSealing(organizationId);
