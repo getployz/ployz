@@ -2073,6 +2073,7 @@ fn a_login_site_asks_the_gate_before_its_app_and_strips_who_signed_in() {
         "Ployz-Login-Host": ["example.com"],
         "Ployz-Login": ["eyJvcGVuIjpbIi93ZWJob29rLyoiXSwidXNlcl9oZWFkZXIiOiJYLVdFQkFVVEgtVVNFUiJ9"],
         "Ployz-Login-Uri": ["{http.request.orig_uri}"],
+        "Ployz-Login-Method": ["{http.request.orig_method}"],
         "Ployz-Request-Id": ["{http.request.uuid}"],
     });
     let origin = tunnel_origin_listener();
