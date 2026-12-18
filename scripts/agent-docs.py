@@ -23,7 +23,7 @@ GRANDFATHERED_DESCRIPTION_CEILINGS = {
     "verify-upgrade-attempt": 1565,
     "verify-volume-delete": 1035,
 }
-USER_DOCS = ["docs/user/**/*.md"]
+USER_DOCS = ["docs/user/*.md"]
 STABLE_ONLY_COMMANDS = {"volume failover", "volume start-anyway"}
 DOC_GLOBS = ["AGENTS.md", "**/AGENTS.md", "**/CLAUDE.md", "**/CODING_STANDARDS.md", "**/DESIGN.md",
              ".agents/**/*.md", ".claude/**/*.md"]
@@ -35,7 +35,7 @@ SKILL_SCRATCH_TEST_PREFIX = "scratch_"
 BETTER_AUTH_SYMBOLS = {"consumeOne", "createSession"}
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 CODE = re.compile(r"```.*?```|`[^`\n]+`", re.S)
-CALL = re.compile(r"(?:^|[`$|&;(] ?|sudo |[A-Za-z]+: |[A-Z_]+=\S+ )ployz(?: +--json| +--(?:why|context|connect)[ =](?:'[^']*'|\S+))*"
+CALL = re.compile(r"(?:^[ \t>]*|[`$|&;(] ?|sudo |[A-Za-z]+: |[A-Z_]+=\S+ )ployz(?: +--json| +--(?:why|context|connect)[ =](?:'[^']*'|\S+))*"
                   r"((?: +[a-z][a-z0-9-]*(?=$|[\s`\"),;]))+)", re.M)
 VERB = re.compile(r":\s*Verb\s*=\s*Verb::\w+\(\s*\"([^\"]+)\"")
 PUBLISHED = re.compile(r"path: \[[^]]+\]")
