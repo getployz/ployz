@@ -30,7 +30,7 @@ covers:
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/create-menu-items.ts
   - dashboard/src/server/config.server.ts
-sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
+sync: 82df973110b11891b210faa8f46e10506e2f9541
 ---
 
 # Verify the dashboard

@@ -20,7 +20,7 @@ covers:
   - core/scripts/verify/
   - dashboard/scripts/verify/up.sh
   - dashboard/scripts/verify/worker.sh
-sync: 968b807846e9ff3cc14904f469b2e24c833a8c40
+sync: 82df973110b11891b210faa8f46e10506e2f9541
 ---
 
 # Verify a server feature
