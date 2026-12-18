@@ -16,8 +16,8 @@ use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    BuildSecretsError, FoundingClaim, ManagementProof, OpenedSealed, PlatformPurpose, SealError,
-    SealedIdentity, SealingPublicKey, WireGuardPublicKey, X25519Secret, seal_platform, seal_value,
+    BuildSecretsError, FoundingClaim, OpenedSealed, PlatformPurpose, SealError, SealedIdentity,
+    SealingPublicKey, WireGuardPublicKey, X25519Secret, seal_platform, seal_value,
 };
 
 type Kem = X25519HkdfSha256;
@@ -299,14 +299,6 @@ fn a_pairing_secret_names_its_founding_claim_under_its_own_domain() {
     let claim = FoundingClaim::of_pairing("ppair_fake");
     let digest = Sha256::digest([b"ployz founding claim v1\0".as_slice(), b"ppair_fake"].concat());
     assert_eq!(String::from(claim), STANDARD.encode(digest));
-}
-
-#[test]
-fn a_management_proof_signs_under_its_own_domain() {
-    assert_eq!(
-        ManagementProof::message(&[7; ManagementProof::EXPORTER_LEN]),
-        [b"ployz management client proof v1".as_slice(), &[7; 32]].concat()
-    );
 }
 
 #[test]

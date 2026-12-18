@@ -451,12 +451,9 @@ async fn a_management_proof_admits_only_the_connection_it_was_made_on() {
         .unwrap()
         .capability
         .unwrap();
+    let client = SecretKey::from_bytes(capability.client_secret()).public();
     local
-        .activate_management_client(ClientKey::from_bytes(
-            *SecretKey::from_bytes(capability.client_secret())
-                .public()
-                .as_bytes(),
-        ))
+        .activate_management_client(ClientKey::from_bytes(*client.as_bytes()))
         .await
         .unwrap();
     let endpoint = management::bind(
@@ -487,6 +484,19 @@ async fn a_management_proof_admits_only_the_connection_it_was_made_on() {
         .await
         .unwrap();
     let proof = ployz_connect::connect::management_proof(&original, &capability).unwrap();
+
+    let label = b"ployz management client proof v1";
+    let mut exporter = [0; 32];
+    original
+        .export_keying_material(&mut exporter, label, &[])
+        .unwrap();
+    client
+        .verify(
+            &[label.as_slice(), &exporter].concat(),
+            &iroh::Signature::from_bytes(proof.last_chunk().unwrap()),
+        )
+        .expect("the client signs the released label and this connection's exporter");
+
     let replayed = eavesdropper
         .connect(machine, MANAGEMENT_ALPN)
         .await
