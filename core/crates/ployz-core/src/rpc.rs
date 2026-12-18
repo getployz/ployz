@@ -1,24 +1,27 @@
+use crate::ContainerDetails;
 use crate::{
     ClosePreviewRequest, EmptyTrashRequest, InspectVolumeCopyRequest, ListPreviewsRequest,
-    ListTrashRequest, PreviewClosed, PreviewsHeld, RestoreTrashRequest, RuntimeChangesRequest,
-    SeedCopyRequest, SeedVolumeRequest, SetVolumeCopyReply, SetVolumeCopyRequest,
-    SetVolumeSizeReply, SetVolumeSizeRequest, StorageCapacity, TrashEmptied, TrashList,
-    TrashRestored, VolumeCopyView,
+    ListTrashRequest, PreviewClosed, PreviewsHeld, RestoreTrashIntoRequest, RestoreTrashRequest,
+    RuntimeChangesRequest, SeedCopyRequest, SeedVolumeRequest, SetVolumeCopyReply,
+    SetVolumeCopyRequest, SetVolumeSizeReply, SetVolumeSizeRequest, StorageCapacity, TrashEmptied,
+    TrashList, TrashRestored, TrashRestoredInto, VolumeCopyView,
     baton::{
-        BatonHandRequest, BatonHanded, BatonStatus, BatonStatusRequest, ListSnapshotsRequest,
-        MirrorVolumeRequest, SnapshotVolumeRequest, VolumeMirrors, VolumeSnapshotTaken,
-        VolumeSnapshots,
+        BatonHanded, BatonStatus, BatonStatusRequest, ListSnapshotsRequest, SnapshotVolumeRequest,
+        VolumeMirrors, VolumeSnapshotTaken, VolumeSnapshots,
     },
     metrics::{MetricsLiveReply, MetricsLiveRequest},
 };
 
+use crate::rpc_error::*;
+
+mod backup;
+mod baton_hand;
 mod build_grant;
 mod catalog;
 #[cfg(test)]
 mod catalog_tests;
 mod container;
-mod error;
-mod evidence;
+mod enrollment;
 mod image;
 mod ingress;
 mod inspect;
@@ -30,11 +33,12 @@ mod sealing;
 mod sealing_recovery;
 mod upgrade;
 mod volume;
+pub use backup::*;
+pub use baton_hand::*;
 pub use build_grant::*;
 pub use catalog::*;
 pub use container::*;
-pub use error::*;
-pub use evidence::*;
+pub use enrollment::*;
 pub use image::*;
 pub use ingress::*;
 pub use inspect::*;
@@ -208,7 +212,7 @@ macro_rules! define_request_body {
         ///
         /// The catalog stores caller-facing request types unboxed so
         /// `Rpc::Request` is the payload. That makes a few variants large.
-        #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case", tag = "command", content = "payload")]
         pub enum RpcRequestBody {
             $($unary_variant($unary_request),)+
@@ -373,7 +377,7 @@ pub trait Rpc {
 
 crate::rpc_catalog!(define_request_body);
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RpcRequest {
     pub protocol_major: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -479,6 +483,7 @@ define_responses! {
     SetVolumeSizeReply(SetVolumeSizeReply) => "set_volume_size_reply";
     TrashList(TrashList) => "trash_list";
     TrashRestored(TrashRestored) => "trash_restored";
+    TrashRestoredInto(TrashRestoredInto) => "trash_restored_into";
     TrashEmptied(TrashEmptied) => "trash_emptied";
     BatonStatus(BatonStatus) => "baton_status";
     VolumeSnapshotTaken(VolumeSnapshotTaken) => "volume_snapshot_taken";
@@ -491,7 +496,7 @@ define_responses! {
     Enrolled(Enrolled) => "enrolled";
     SealingKeyWrapped(SealingKeyWrapped) => "sealing_key_wrapped";
     SealingKeyRecovered(SealingKeyRecovered) => "sealing_key_recovered";
-    WrapSealingKeyForPasskeyResponse(WrapSealingKeyForPasskeyResponse) => "sealing_key_copied";
+    WrapRecoveryCopyResponse(WrapRecoveryCopyResponse) => "sealing_key_copied";
     Registered(Registered) => "registered";
     SetManagementClientResponse(SetManagementClientResponse) => "management_client_set";
     DeviceSet(DeviceSet) => "device_set";
@@ -526,8 +531,15 @@ define_responses! {
     LiveRoutesRead(LiveRoutesRead) => "live_routes_read";
     RoutedAddresses(RoutedAddresses) => "routed_addresses";
     RoutedCopies(RoutedCopies) => "routed_copies";
+    PushRouteHintResponse(PushRouteHintResponse) => "route_hint_pushed";
     IngressDoorsSet(IngressDoorsSet) => "ingress_doors_set";
     PrivateAccessSet(PrivateAccessSet) => "private_access_set";
+    BackupBucketSet(BackupBucketSet) => "backup_bucket_set";
+    BackupNowDone(BackupNowDone) => "backup_now_done";
+    KeyCopyKept(KeyCopyKept) => "key_copy_kept";
+    BucketKeyCopyRead(BucketKeyCopyRead) => "bucket_key_copy_read";
+    BucketRecordRead(BucketRecordRead) => "bucket_record_read";
+    BucketBackups(BucketBackups) => "bucket_backups";
     ClusterNamed(ClusterNamed) => "cluster_named";
     ClusterDoorsDeclared(ClusterDoorsDeclared) => "cluster_doors_declared";
     MachineUpdated(MachineUpdated) => "machine_updated";
@@ -536,6 +548,9 @@ define_responses! {
     SealingKeyShared(SealingKeyShared) => "sealing_key_shared";
     Left(Left) => "left";
     Forgotten(Forgotten) => "forgotten";
+    SessionEnded(SessionEnded) => "session_ended";
+    VersionsAdmitted(VersionsAdmitted) => "versions_admitted";
+    SessionWitnessed(SessionWitnessed) => "session_witnessed";
     MetricsLiveReply(MetricsLiveReply) => "metrics_live";
     HandoffsRestored(HandoffsRestored) => "handoffs_restored";
     Error(RpcError) => "error";

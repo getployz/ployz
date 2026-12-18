@@ -1,10 +1,11 @@
+import { Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
-import type { ReactNode } from "react";
 import { Effect, Option, Schema } from "effect";
-import { prefetchRemote } from "#/collections/route-data";
+import { streamRemote } from "#/collections/route-data";
 import { prefetchRemoteWithStoreViews } from "#/modules/config-store/store.route-data";
 import { DashboardPage } from "#/components/dashboard-page";
+import { Skeleton } from "#/components/ui/skeleton";
 import { ORGANIZATION_SETTINGS_SECTIONS, type OrganizationSettingsSection } from "#/components/shell/dashboard-navigation-model";
 import { CONNECT_NOTICES, OFFER_MAX_LENGTH } from "#/modules/github/github-connect";
 import { githubOfferQueryOptions, organizationGithubQueryOptions } from "#/modules/github/github-connect.queries";
@@ -21,7 +22,9 @@ import { SupportAccessSection } from "#/routes/_protected/cloud/$organizationSlu
 import { OrganizationNameSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/organization-name-section";
 import { EnrollmentSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/enrollment-section";
 import { StoreOrganizationDanger } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/store-organization-danger";
+import { BackupsSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/backups-settings";
 import { TrashSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/trash-settings";
+import { organizationTrash } from "#/modules/trash/trash.queries";
 
 const settingsSectionSchema = Schema.Literals(ORGANIZATION_SETTINGS_SECTIONS.map(({ id }) => id));
 
@@ -39,37 +42,16 @@ const settingsSearchSchema = Schema.Struct({
   offer: Schema.optional(Schema.String.check(Schema.isMaxLength(OFFER_MAX_LENGTH)).pipe(Schema.catchDecoding(() => Effect.succeedNone))),
 });
 
-interface SectionProps {
-  organizationSlug: string;
-  connect: (typeof CONNECT_NOTICES)[number] | undefined;
-  offer: string | undefined;
-  clearConnectSearch: () => void;
-}
-
-/** What each section prefetches before it opens, and what it shows. */
+// Keep the route loader independent of these components so the router can split them out of startup.
 const SECTION_PAGES = {
-  general: { prefetch: () => Promise.resolve(), component: GeneralSection },
-  members: { prefetch: () => Promise.resolve(), component: ({ organizationSlug }) => <MembersSettings organizationSlug={organizationSlug} /> },
-  tokens: {
-    prefetch: (context, organizationSlug) => prefetchRemote(context, organizationTokensQueryOptions(organizationSlug)),
-    component: ({ organizationSlug }) => <TokensSettings organizationSlug={organizationSlug} />,
-  },
-  permissions: {
-    prefetch: (context, organizationSlug) => prefetchRemote(context, organizationAsksQueryOptions(organizationSlug)),
-    component: ({ organizationSlug }) => <PermissionsSettings organizationSlug={organizationSlug} />,
-  },
-  github: {
-    prefetch: (context, organizationSlug, offer) => prefetchRemote(context, organizationGithubQueryOptions(organizationSlug),
-      ...offer ? [githubOfferQueryOptions(organizationSlug, offer)] : []),
-    component: ({ organizationSlug, connect, offer, clearConnectSearch }) => (
-      <GithubSettings organizationSlug={organizationSlug} notice={connect} offer={offer} clearConnectSearch={clearConnectSearch} />
-    ),
-  },
-  trash: { prefetch: () => Promise.resolve(), component: ({ organizationSlug }) => <TrashSettings organizationSlug={organizationSlug} /> },
-} satisfies Record<OrganizationSettingsSection, {
-  prefetch: (context: Parameters<typeof prefetchRemote>[0], organizationSlug: string, offer: string | undefined) => Promise<void>;
-  component: (props: SectionProps) => ReactNode;
-}>;
+  general: GeneralSection,
+  members: MembersSettings,
+  tokens: TokensSettings,
+  permissions: PermissionsSettings,
+  github: GithubSettings,
+  backups: BackupsSettings,
+  trash: TrashSettings,
+};
 
 export const Route = createFileRoute(
   "/_protected/cloud/$organizationSlug/_org/~/settings",
@@ -82,10 +64,15 @@ export const Route = createFileRoute(
     }
   },
   loaderDeps: ({ search }) => ({ section: settingsSection(search.section), offer: search.offer }),
-  loader: ({ params, context, deps }) => {
-    const section = SECTION_PAGES[deps.section].prefetch(context, params.organizationSlug, deps.offer);
-    return prefetchRemoteWithStoreViews(context, params.organizationSlug, [projectsQuery(), ...deps.section === "trash" ? [trashQuery()] : []],
-      organizationMembersQueryOptions(params.organizationSlug)).then(() => section);
+  loader: ({ params: { organizationSlug }, context, deps: { section, offer } }) => {
+    if (section === "trash") streamRemote(context, organizationTrash(organizationSlug));
+    return prefetchRemoteWithStoreViews(context, organizationSlug, [projectsQuery(), ...section === "trash" ? [trashQuery()] : []],
+      organizationMembersQueryOptions(organizationSlug),
+      ...section === "tokens" ? [organizationTokensQueryOptions(organizationSlug)] : [],
+      ...section === "permissions" ? [organizationAsksQueryOptions(organizationSlug)] : [],
+      ...section === "github" ? [organizationGithubQueryOptions(organizationSlug)] : [],
+      ...section === "github" && offer ? [githubOfferQueryOptions(organizationSlug, offer)] : [],
+    );
   },
   component: RouteComponent,
 });
@@ -96,25 +83,41 @@ function RouteComponent() {
   const { connect, offer } = search;
   const section = settingsSection(search.section);
   const navigate = useNavigate({ from: Route.fullPath });
-  const Section = SECTION_PAGES[section].component;
+  const Section = SECTION_PAGES[section];
 
   return (
     <DashboardPage width="content" title="Organization">
       {/* The rail, or on phones the strip under the top bar, picks the section. */}
-      <Section
-        organizationSlug={organizationSlug}
-        connect={connect}
-        offer={offer}
-        clearConnectSearch={() => void navigate({ search: { section }, replace: true })}
-      />
+      <Suspense fallback={<SettingsSectionPending />}>
+        <Section
+          organizationSlug={organizationSlug}
+          notice={connect}
+          offer={offer}
+          clearConnectSearch={() => void navigate({ search: { section }, replace: true })}
+        />
+      </Suspense>
     </DashboardPage>
+  );
+}
+
+function SettingsSectionPending() {
+  return (
+    <div aria-hidden className="flex flex-col gap-6">
+      {[0, 1].map((section) => (
+        <div key={section} className="flex flex-col gap-3 rounded-xl border p-4">
+          <Skeleton className="h-5 w-40" />
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+        </div>
+      ))}
+    </div>
   );
 }
 
 const settingsSection = (section: typeof settingsSearchSchema.Type["section"]): OrganizationSettingsSection =>
   section === undefined || section === "network" || section === "builds" ? "general" : section;
 
-function GeneralSection({ organizationSlug }: SectionProps) {
+function GeneralSection({ organizationSlug }: { organizationSlug: string }) {
   const supportAvailable = useQuery(organizationStateQueryOptions(organizationSlug)).data?.supportAvailable === true;
   return (
     <div className="flex flex-col gap-6">

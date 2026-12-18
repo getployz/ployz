@@ -5,10 +5,12 @@
 use ployz_core::OperationId;
 use ployz_core::authority::{
     AutoDeployRule, CommitApproval, ConfirmationStep, ConfirmationTerms, CopyStep, CopyTerms,
-    JoinApproval, KeyMember, KeyStep, MirrorStopStep, MirrorStopTerms, Passkey, PasskeyPublicKey,
-    PasskeyRecover, PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, RecoveryDeclaration,
-    RemovalApproval, RemovalTerms, RetireStep, RetireTerms, RuleBasis, RuleTerms, SignerKey,
-    Timestamp, TrashApproval, TrashTerms, version_draft, version_draft::VersionsAsked,
+    EndSession, GrantDigest, JoinApproval, KeyMember, KeyRef, KeyStep, LoginApproval, LoginTerms,
+    MirrorStopStep, MirrorStopTerms, OwnSession, Passkey, PasskeyPublicKey, PreviewBasis,
+    PrivateAccessApproval, PrivateAccessTerms, Recover, RecoveryDeclaration, RemovalApproval,
+    RemovalTerms, RetireStep, RetireTerms, RuleBasis, RuleTerms, SessionGrant, SessionTerms,
+    Signed, SignerKey, Timestamp, TrashApproval, TrashIntoApproval, TrashIntoTerms, TrashTerms,
+    version_draft, version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -29,6 +31,7 @@ enum ConfigRequest {
     ParseRegionName { value: String },
     FirstServerRegion { servers: Vec<ServerRegion> },
     ParseGenerator { value: String },
+    MakeKeypair { value: String, seed: [u8; 32] },
     TemplateTokens { text: String },
 }
 
@@ -92,11 +95,28 @@ fn answer(input: serde_json::Value) -> Result<serde_json::Value, ConfigError> {
         )
         .expect("a region is JSON")),
         ConfigRequest::ParseGenerator { value } => match Generator::parse(&value) {
-            Ok(Some(generator)) => Ok(serde_json::json!({
-                "length": generator.length(),
-                "alphabet": String::from_utf8_lossy(&generator.alphabet()),
+            Ok(Some(Generator::Characters(characters))) => Ok(serde_json::json!({
+                "length": characters.length(),
+                "alphabet": String::from_utf8_lossy(&characters.alphabet()),
             })),
-            Ok(None) => Err(refused("generated", "Expected a secret(…) call.")),
+            Ok(Some(Generator::Keypair(keypair))) => {
+                Ok(serde_json::json!({ "public": keypair.public_variable() }))
+            }
+            Ok(Some(Generator::Uuid(_))) => Ok(serde_json::json!({ "uuid": "v4" })),
+            Ok(None) => Err(refused(
+                "generated",
+                "Expected a secret(…), keypair(…) or uuid() call.",
+            )),
+            Err(error) => Err(refused("generated", &error.to_string())),
+        },
+        ConfigRequest::MakeKeypair { value, seed } => match Generator::parse(&value) {
+            Ok(Some(Generator::Keypair(keypair))) => {
+                let (secret, public) = keypair.made_from(&seed);
+                Ok(serde_json::json!({ "secret": secret.as_str(), "public": public }))
+            }
+            Ok(Some(Generator::Characters(_) | Generator::Uuid(_)) | None) => {
+                Err(refused("generated", "Expected a keypair(…) call."))
+            }
             Err(error) => Err(refused("generated", &error.to_string())),
         },
         ConfigRequest::TemplateTokens { text } => Ok(references(&text)),
@@ -190,8 +210,7 @@ pub fn preview_rule_body(input: &str) -> Result<String, JsError> {
 pub fn commit_approval_body(input: &str) -> Result<String, JsError> {
     let approval: CommitApproval =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::authority::canonical::to_canonical(&approval)
-        .map_err(|error| JsError::new(&error.to_string()))
+    ployz_core::canonical::to_canonical(&approval).map_err(|error| JsError::new(&error.to_string()))
 }
 
 /// The Private Access approval a passkey answers for `terms`, in canonical form, with the
@@ -203,7 +222,7 @@ pub fn commit_approval_body(input: &str) -> Result<String, JsError> {
 pub fn private_access_approval_body(input: &str) -> Result<String, JsError> {
     let terms: PrivateAccessTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::authority::canonical::to_canonical(&PrivateAccessApproval::drafted(&terms))
+    ployz_core::canonical::to_canonical(&PrivateAccessApproval::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
@@ -216,7 +235,20 @@ pub fn private_access_approval_body(input: &str) -> Result<String, JsError> {
 pub fn trash_approval_body(input: &str) -> Result<String, JsError> {
     let terms: TrashTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::authority::canonical::to_canonical(&TrashApproval::drafted(&terms))
+    ployz_core::canonical::to_canonical(&TrashApproval::drafted(&terms))
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The approval of a restore of one Trash entry into a new Volume a passkey answers for
+/// `terms`, in canonical form, by the ployz-core code the Servers run.
+///
+/// # Errors
+/// Rejects malformed terms.
+#[wasm_bindgen]
+pub fn trash_into_approval_body(input: &str) -> Result<String, JsError> {
+    let terms: TrashIntoTerms =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    ployz_core::canonical::to_canonical(&TrashIntoApproval::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
@@ -229,52 +261,98 @@ pub fn trash_approval_body(input: &str) -> Result<String, JsError> {
 pub fn removal_approval_body(input: &str) -> Result<String, JsError> {
     let terms: RemovalTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::authority::canonical::to_canonical(&RemovalApproval::drafted(&terms))
+    ployz_core::canonical::to_canonical(&RemovalApproval::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
-/// The removal of one Mirror as step 0 of a bundle a passkey answers, as
-/// [`MirrorStopStep::passkey_step`] builds it: the step body and the bundle, each canonical.
+/// A sign-in to one domain behind a Ployz login a passkey or session answers for `terms`, in
+/// canonical form, by the ployz-core code the Servers run.
 ///
 /// # Errors
 /// Rejects malformed terms.
 #[wasm_bindgen]
-pub fn mirror_stop_step(input: &str) -> Result<String, JsError> {
+pub fn login_approval_body(input: &str) -> Result<String, JsError> {
+    let terms: LoginTerms =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    ployz_core::canonical::to_canonical(&LoginApproval::drafted(&terms))
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+fn signer_key(signer: &str) -> Result<SignerKey, JsError> {
+    serde_json::from_str(signer).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The grant a passkey answers to start a session for a browser's key, in canonical form, by
+/// the ployz-core code the Servers run.
+///
+/// # Errors
+/// Rejects malformed terms.
+#[wasm_bindgen]
+pub fn session_grant_body(input: &str) -> Result<String, JsError> {
+    let terms: SessionTerms =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    ployz_core::canonical::to_canonical(&SessionGrant::drafted(&terms))
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The End of the session `grant` started, for its own key to sign, in canonical form.
+///
+/// # Errors
+/// Rejects a malformed grant.
+#[wasm_bindgen]
+pub fn end_session_body(grant: &str) -> Result<String, JsError> {
+    let grant: Signed<SessionGrant> =
+        serde_json::from_str(grant).map_err(|error| JsError::new(&error.to_string()))?;
+    ployz_core::canonical::to_canonical(&EndSession {
+        grant: GrantDigest::of(&grant),
+        signer: OwnSession::Session,
+    })
+    .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The removal of one Mirror as step 0 of a bundle a passkey or session answers, as
+/// [`MirrorStopStep::step`] builds it: the step body and the bundle, each canonical.
+///
+/// # Errors
+/// Rejects malformed terms.
+#[wasm_bindgen]
+pub fn mirror_stop_step(input: &str, signer: &str) -> Result<String, JsError> {
     let terms: MirrorStopTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let draft =
-        MirrorStopStep::passkey_step(&terms).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = MirrorStopStep::step(&terms, signer_key(signer)?)
+        .map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
 #[wasm_bindgen]
-pub fn confirmation_step(input: &str) -> Result<String, JsError> {
+pub fn confirmation_step(input: &str, signer: &str) -> Result<String, JsError> {
     let terms: ConfirmationTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let draft =
-        ConfirmationStep::passkey_step(&terms).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = ConfirmationStep::step(&terms, signer_key(signer)?)
+        .map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
 #[wasm_bindgen]
-pub fn retire_step(input: &str) -> Result<String, JsError> {
+pub fn retire_step(input: &str, signer: &str) -> Result<String, JsError> {
     let terms: RetireTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let draft =
-        RetireStep::passkey_step(&terms).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = RetireStep::step(&terms, signer_key(signer)?)
+        .map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
-/// A restore of one point into a new Volume as step 0 of a bundle a passkey answers, as
-/// [`CopyStep::passkey_step`] builds it: the step body and the bundle, each canonical.
+/// A restore of one point into a new Volume as step 0 of a bundle a passkey or session answers, as
+/// [`CopyStep::step`] builds it: the step body and the bundle, each canonical.
 ///
 /// # Errors
 /// Rejects malformed terms.
 #[wasm_bindgen]
-pub fn copy_step(input: &str) -> Result<String, JsError> {
+pub fn copy_step(input: &str, signer: &str) -> Result<String, JsError> {
     let terms: CopyTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let draft = CopyStep::passkey_step(&terms).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = CopyStep::step(&terms, signer_key(signer)?)
+        .map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
@@ -284,8 +362,13 @@ pub fn recovery_declaration_body(declaration: &str) -> Result<String, JsError> {
 }
 
 #[wasm_bindgen]
-pub fn passkey_recover_body(recover: &str) -> Result<String, JsError> {
-    canonical_body::<PasskeyRecover>(recover)
+pub fn recover_body(recover: &str) -> Result<String, JsError> {
+    canonical_body::<Recover>(recover)
+}
+
+#[wasm_bindgen]
+pub fn bucket_record_body(record: &str) -> Result<String, JsError> {
+    canonical_body::<ployz_core::authority::BucketRecord>(record)
 }
 
 fn canonical_body<T: serde::Serialize + serde::de::DeserializeOwned>(
@@ -293,7 +376,7 @@ fn canonical_body<T: serde::Serialize + serde::de::DeserializeOwned>(
 ) -> Result<String, JsError> {
     let statement: T =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    ployz_core::authority::canonical::to_canonical(&statement)
+    ployz_core::canonical::to_canonical(&statement)
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
@@ -306,7 +389,7 @@ struct JoinInput {
     expires_at: Timestamp,
 }
 
-/// The waiting `join` as step 0 of a bundle a passkey answers, as
+/// The waiting `join` as step 0 of a bundle a passkey or session answers, as
 /// [`JoinApproval::passkey_step`] builds it: the step body and the bundle, each canonical.
 ///
 /// # Errors
@@ -347,6 +430,67 @@ pub fn passkey_device_step(input: &str) -> Result<String, JsError> {
         input.cluster,
         input.key,
         input.members,
+        input.operation,
+        (input.issued_at, input.expires_at),
+    )
+    .map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PasskeyInput {
+    cluster: SealingPublicKey,
+    passkey: Passkey,
+    members: Vec<KeyMember>,
+    operation: OperationId,
+    issued_at: Timestamp,
+    expires_at: Timestamp,
+}
+
+/// Trusting another person's `passkey` on each of `members` as step 0 of a bundle a passkey
+/// answers, as [`KeyStep::passkey_passkey`] builds it: the step body, the bundle and the
+/// passkey's full code.
+///
+/// # Errors
+/// Rejects malformed input.
+#[wasm_bindgen]
+pub fn passkey_passkey_step(input: &str) -> Result<String, JsError> {
+    let input: PasskeyInput =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = KeyStep::passkey_passkey(
+        input.cluster,
+        input.passkey,
+        input.members,
+        input.operation,
+        (input.issued_at, input.expires_at),
+    )
+    .map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemovalsInput {
+    cluster: SealingPublicKey,
+    keys: Vec<KeyRef>,
+    operation: OperationId,
+    issued_at: Timestamp,
+    expires_at: Timestamp,
+}
+
+/// Removing each of `keys` from every Server for good, as the steps of one bundle a passkey
+/// answers, as [`KeyStep::passkey_removals`] builds it: each step body and the bundle.
+///
+/// # Errors
+/// Rejects malformed input.
+#[wasm_bindgen]
+pub fn passkey_removal_steps(input: &str) -> Result<String, JsError> {
+    let input: RemovalsInput =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = KeyStep::passkey_removals(
+        input.cluster,
+        input.keys,
         input.operation,
         (input.issued_at, input.expires_at),
     )

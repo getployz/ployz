@@ -1,21 +1,22 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { XIcon } from "lucide-react";
 import { RelativeTime } from "#/components/relative-time";
 import { cn } from "#/lib/utils";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
 import { Spinner } from "#/components/ui/spinner";
+import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
-import { askPasskey } from "#/modules/passkeys/passkey-statement";
+import type { Approval } from "#/modules/passkeys/browser-session";
+import { askPasskey, problemOf } from "#/modules/passkeys/passkey-statement";
+import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { signRemovalInOrganization } from "#/modules/machines/removal-approval";
-import type { OperationId } from "@ployz/sdk";
-import { isCall, isDeploy, removedServer, rolledBack, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
+import type { OperationId, Signed } from "@ployz/sdk";
+import { asksPasskey, isCall, removedServer, rolledBack, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
 import { restoreSignedWithProposal } from "#/modules/volumes/restore";
-import { proposalStatement, signProposal, statementOperation } from "#/modules/proposals/proposal-statement";
+import { decideApproved, proposalStatement, signProposal, type StatementAnswer, statementOperation } from "#/modules/proposals/proposal-statement";
 import { denial, DenyReason, DenyWithReasonButton, DestroyedItem, DestroysList, ServerLine } from "./decision-parts";
 import { decideProposal, landProposal, type ProposalView, proposalOptions, refetchProposals, stageRollback, unstageRollback } from "#/modules/proposals/proposals.queries";
 
@@ -27,34 +28,27 @@ const onlyCall = (proposal: ProposalView) => {
   return proposal.steps.length === 1 && first !== undefined && isCall(first) ? first : null;
 };
 
-/** A card's title: `Deploy shop/production` for a Deploy, the call's own for one call, else `2 steps in shop/production`. */
 const titleOf = (proposal: ProposalView) => {
   const call = onlyCall(proposal);
   if (call !== null) return stepTitle(call);
-  const place = `${proposal.project}/${proposal.environment}`;
-  return proposal.steps.some(isDeploy) ? `Deploy ${place}` : `${stepsWord(proposal.steps.length)} in ${place}`;
+  return `${stepsWord(proposal.steps.length)} in ${proposal.project}/${proposal.environment}`;
 };
 
-/**
- * One proposal: waiting on a person, with every step an agent staged in the order they run, approved at once with one
- * passkey prompt over every step the card shows; or decided, with where each step got. Drawn from its Cloud row and
- * reread while it waits or runs.
- * `onDismiss` lets a decided card go.
- */
-export function ProposalCard({ organizationSlug, id, seed, onDismiss }: {
+/** `listed` is a card among others on one surface, so its approve isn't the surface's one solid button. */
+export function ProposalCard({ organizationSlug, id, seed, listed = false }: {
   organizationSlug: string;
   id: string;
   seed?: ProposalView;
-  onDismiss?: () => void;
+  listed?: boolean;
 }) {
   const { data: proposal } = useQuery({ ...proposalOptions(organizationSlug, id), initialData: seed });
 
   if (proposal === undefined || proposal === null) return null;
   switch (proposal.status) {
     case "draft": return null;
-    case "presented": return <PendingProposal organizationSlug={organizationSlug} proposal={proposal} />;
+    case "presented": return <PendingProposal organizationSlug={organizationSlug} proposal={proposal} listed={listed} />;
     case "approved":
-    case "denied": return <DecidedProposal proposal={proposal} onDismiss={onDismiss} />;
+    case "denied": return <DecidedProposal proposal={proposal} />;
   }
 }
 
@@ -63,7 +57,7 @@ const PROGRESS = {
 } as const satisfies Record<StepProgress, string>;
 
 /** A decided plan and how far it got: each step's state, with why where one failed. */
-function DecidedProposal({ proposal, onDismiss }: { proposal: ProposalView; onDismiss?: () => void }) {
+function DecidedProposal({ proposal }: { proposal: ProposalView }) {
   const approved = proposal.status === "approved";
   const outcome = approved ? "Approved" : proposal.withdrawn ? "Withdrawn" : "Denied";
   return (
@@ -75,10 +69,7 @@ function DecidedProposal({ proposal, onDismiss }: { proposal: ProposalView; onDi
             {proposal.asker && <>Asked by {proposal.asker}{proposal.connection !== null && <> from {proposal.connection}</>} · </>}<RelativeTime date={new Date(proposal.created_at)} />
           </CardDescription>
         </div>
-        <div className="flex items-center gap-1">
-          <Badge variant={approved ? "secondary" : "outline"}>{outcome}</Badge>
-          {onDismiss && <Button size="icon-sm" variant="ghost" aria-label="Dismiss" onClick={onDismiss}><XIcon /></Button>}
-        </div>
+        <Badge variant={approved ? "secondary" : "outline"}>{outcome}</Badge>
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
         <ol aria-label="Steps" className="flex flex-col gap-1.5 text-xs">
@@ -107,18 +98,26 @@ function DecidedProposal({ proposal, onDismiss }: { proposal: ProposalView; onDi
   );
 }
 
-function PendingProposal({ organizationSlug, proposal }: { organizationSlug: string; proposal: ProposalView }) {
+type Approve = Extract<Parameters<typeof decideProposal>[2], { approve: unknown }>["approve"];
+
+type Carried =
+  | { readonly as: "statement"; readonly approval: Approval<StatementAnswer> }
+  | { readonly as: "copy" | "removal"; readonly approval: Approval<Signed> };
+
+function PendingProposal({ organizationSlug, proposal, listed }: { organizationSlug: string; proposal: ProposalView; listed: boolean }) {
   const queryClient = useQueryClient();
   const [reason, setReason] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [clicked, setClicked] = useState<"approve" | "deny" | null>(null);
   const [refused, setRefused] = useState<Problem | null>(null);
+  const [approvals] = useState(() => keptAnswer<Carried>());
+  const owner = useSessionOwner(organizationSlug);
+  const [unanswered, setUnanswered] = useState(false);
   const call = onlyCall(proposal);
   const losses = proposal.steps.flatMap((step, index) => stepLosses(step).map((loss, at) => ({ key: `${index}-${at}`, ...loss })));
   const destroys = losses.length > 0;
 
-  const decide = async (decision: Parameters<typeof decideProposal>[2]) => {
-    const answer = await decideProposal(organizationSlug, proposal.id, decision);
+  const land = (answer: Awaited<ReturnType<typeof decideProposal>>) => {
     setSending(false);
     if (answer.ok) return landProposal(queryClient, organizationSlug, proposal.id, answer.decided);
     setRefused(answer);
@@ -133,6 +132,10 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
   };
   const approve = async () => {
     if (!begin("approve")) return;
+    if (!asksPasskey(proposal.steps)) {
+      const seen = await statementOperation(await proposalStatement(proposal));
+      return land(await decideProposal(organizationSlug, proposal.id, { approve: { seen } }));
+    }
     const removes = removedServer(proposal.steps);
     const restore = rolledBack(proposal.steps) === null ? null
       : await stageRollback(organizationSlug, proposal.id).catch(() => ({ ok: false as const, message: "Couldn't read this rollback. Try again." }));
@@ -140,22 +143,38 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
       setSending(false);
       return setRefused({ message: restore.message });
     }
-    const signed = await askPasskey(async () => {
-      if (restore !== null) {
-        // SAFETY: an OperationId is 32 lowercase hex digits, which a statement's operation is.
-        const operation = await statementOperation(await proposalStatement(proposal)) as OperationId;
-        return { copy: await restoreSignedWithProposal(queryClient, organizationSlug, restore.terms, operation) };
-      }
-      const removal = removes === null ? null
-        : await signRemovalInOrganization(queryClient, organizationSlug, removes, await statementOperation(await proposalStatement(proposal)));
-      return removal === null ? signProposal(proposal) : { removal };
+    const signed = await askPasskey(async (): Promise<Carried> => {
+      const statement = await proposalStatement(proposal);
+      return approvals.of(statement, async () => {
+        if (restore !== null) {
+          // SAFETY: an OperationId is 32 lowercase hex digits, which a statement's operation is.
+          const operation = await statementOperation(statement) as OperationId;
+          return { as: "copy", approval: await restoreSignedWithProposal(queryClient, organizationSlug, owner, restore.terms, operation) };
+        }
+        const removal = removes === null ? null
+          : await signRemovalInOrganization(queryClient, organizationSlug, removes, owner, await statementOperation(statement));
+        return removal === null
+          ? { as: "statement", approval: await signProposal(queryClient, organizationSlug, owner, proposal) }
+          : { as: "removal", approval: removal };
+      });
     });
-    if (signed.ok) return decide({ approve: signed.value });
-    if (restore !== null) await unstageRollback(organizationSlug, proposal.id, restore.terms.into).catch(() => undefined);
-    setSending(false);
-    setRefused(signed.problem);
+    if (!signed.ok) {
+      if (restore !== null) await unstageRollback(organizationSlug, proposal.id, restore.terms.into).catch(() => undefined);
+      setSending(false);
+      return setRefused(signed.problem);
+    }
+    const decide = (approve: Approve) => decideProposal(organizationSlug, proposal.id, { approve });
+    const carried = signed.value;
+    const answer = await (carried.as === "statement"
+      ? decideApproved(carried.approval, decide)
+      : decideApproved(carried.approval, (bundle) => decide(carried.as === "copy" ? { copy: bundle } : { removal: bundle })))
+      .catch((error) => ({ ok: false as const, ...problemOf(error, () => "Couldn't approve this. Try again.") }));
+    const lost = !answer.ok && "unanswered" in answer && answer.unanswered === true;
+    if (!answer.ok && !lost) approvals.drop();
+    setUnanswered(lost);
+    return land(answer);
   };
-  const deny = () => begin("deny") && decide(denial(reason));
+  const deny = async () => begin("deny") && land(await decideProposal(organizationSlug, proposal.id, denial(reason)));
 
   return (
     <Card state={destroys ? "destructive" : undefined} size="sm" aria-label={`${titleOf(proposal)} need approval`}>
@@ -176,7 +195,7 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
                 <span className="w-4 shrink-0 text-right tabular-nums text-muted-foreground">{index + 1}.</span>
                 <span className="flex min-w-0 flex-col">
                   <span>{stepTitle(step)}</span>
-                  {!isDeploy(step) && !isCall(step) && <ServerLine namespace={step.namespace} runtime={step.runtime} />}
+                  {!isCall(step) && <ServerLine namespace={step.namespace} runtime={step.runtime} />}
                 </span>
               </li>
             ))}
@@ -194,17 +213,11 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
         )}
         {refused && <ProblemAlert problem={refused} organizationSlug={organizationSlug} from="approval" />}
       </CardContent>
-      <CardFooter className="gap-1.5">
-        {proposal.steps.some(isDeploy) ? (
-          <Button size="sm" disabled={sending} render={<Link to="/cloud/$organizationSlug/approve/$proposalId" params={{ organizationSlug, proposalId: proposal.id }} />}>
-            Review and approve
-          </Button>
-        ) : (
-          <Button size="sm" variant={destroys ? "destructive" : "default"} disabled={sending} onClick={() => void approve()}>
-            {sending && clicked === "approve" ? <Spinner data-icon="inline-start" /> : null}
-            {call === null ? "Approve all" : "Approve"}
-          </Button>
-        )}
+      <CardFooter className="flex-wrap gap-1.5">
+        <Button size="sm" variant={destroys ? "destructive" : listed ? "outline" : "default"} disabled={sending} onClick={() => void approve()}>
+          {sending && clicked === "approve" ? <Spinner data-icon="inline-start" /> : null}
+          {unanswered ? "Try again" : call === null ? "Approve all" : "Approve"}
+        </Button>
         <Button size="sm" variant="outline" disabled={sending} onClick={() => void deny()}>
           {sending && clicked === "deny" ? <Spinner data-icon="inline-start" /> : null}
           Deny

@@ -31,6 +31,7 @@ pub(crate) fn shutdown(
         .reply(&crate::ui::Next::new(&view, Some(on)), || {
             deploy::say_view(&view)
         })
+        .map_err(Into::into)
 }
 
 pub(crate) fn pr(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -114,5 +115,5 @@ pub(crate) fn pr(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
             ),
         ]);
     }
-    out.list(&json, &table)
+    out.list(&json, &table).map_err(Into::into)
 }

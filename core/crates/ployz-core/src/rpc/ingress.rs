@@ -7,7 +7,7 @@ use std::{
 };
 use ts_rs::TS;
 
-use super::error::RpcError;
+use crate::rpc_error::RpcError;
 use crate::{
     CertificateHost, Ciphertext, ContainerAddress, ContainerId, ContainerObservation, MachineId,
     QualifiedService, ServiceId,
@@ -215,6 +215,14 @@ pub struct RoutedAddresses {
 pub struct ReadRoutedCopiesRequest {
     #[serde(default)]
     pub asked: BTreeMap<QualifiedService, Asked>,
+    /// Maximum milliseconds the proxy may wait for a newer route publication before answering.
+    /// Absent or zero answers immediately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_for_change_ms: Option<u64>,
+    /// Last publish revision the caller saw; when set with `wait_for_change_ms`, the proxy
+    /// answers immediately if its current revision already differs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_revision: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -228,6 +236,9 @@ pub struct RoutedCopies {
     /// after a load it doesn't track: unknown, never empty.
     #[serde(default)]
     pub routes: Option<BTreeMap<QualifiedService, BTreeMap<ContainerId, Routed>>>,
+    /// Monotonic publish counter on the answering proxy, when it supports change waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -238,6 +249,18 @@ pub enum Routed {
     /// A load, write or probe in doubt may have left Caddy routing it or not.
     PossiblyIn,
 }
+
+/// Push fresher Container observations to an Ingress Proxy so it can reload Caddy
+/// without waiting for Corrosion gossip.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PushRouteHintRequest {
+    #[serde(default)]
+    pub containers: Vec<ContainerObservation>,
+}
+
+/// The proxy accepted the hint batch.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PushRouteHintResponse {}
 
 /// One way into a Machine's Ingress Proxy. An unknown Door from a newer client
 /// reads as `Unrecognized`.
@@ -505,4 +528,14 @@ impl RoutesRead {
                 routed.as_ref().is_some_and(&satisfied).then_some(*machine)
             })
     }
+}
+
+pub(crate) fn optional_declared<'de, D>(decoder: D) -> Result<Option<IngressDoors>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = <Option<serde_json::Value> as serde::Deserialize>::deserialize(decoder)?;
+    Ok(value
+        .and_then(|value| serde_json::from_value::<IngressDoors>(value).ok())
+        .filter(IngressDoors::is_known))
 }

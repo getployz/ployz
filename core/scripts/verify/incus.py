@@ -184,7 +184,7 @@ class Provider:
     def prepare(self):
         guest = self.core / "scripts" / "verify" / "prepare-guest.sh"
         corrosion = re.search(r'pub const IMAGE: &str = "([^"]+)"',
-                              (self.core / "crates/ployzd/src/corrosion/service.rs").read_text()).group(1)
+                              (self.core / "crates/ployzd-core/src/corrosion/service.rs").read_text()).group(1)
         release = self.run["bootstrap_release"]
         fingerprint = hashlib.sha256(guest.read_bytes() + corrosion.encode() + release.encode() + b"published"
                                      + releases.staged().encode()).hexdigest()[:12]

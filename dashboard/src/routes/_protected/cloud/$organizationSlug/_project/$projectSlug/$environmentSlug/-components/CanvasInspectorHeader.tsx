@@ -65,5 +65,11 @@ export function CanvasInspectorHeader({ params, actions, children }: {
 
 /** Where leaving a panel goes: the bare canvas. */
 export function inspectorExit(params: CanvasInspectorHeaderParams) {
-  return linkOptions({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: {}, viewTransition: { types: ["canvas-inspector-close"] } });
+  return linkOptions({
+    to: ENVIRONMENT_INDEX_ROUTE_TO,
+    params,
+    search: {},
+    resetScroll: false,
+    viewTransition: { types: ["canvas-inspector-close"] },
+  });
 }

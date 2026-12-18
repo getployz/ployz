@@ -22,7 +22,9 @@ your other servers on a private network.
   server so visitors can reach your apps. A server with only IPv6 runs Ployz, but some of your
   images and builds may need more; see [IPv6-only servers](#ipv6-only-servers).
 
-You don't need Docker: Ployz installs it if it's missing.
+You don't need Docker: Ployz installs it if it's missing. Debian 13's own `docker.io` is too old
+for Ployz. Leave it off, or add `--replace-docker` and Ployz swaps it for Docker's own packages;
+see [Already running Docker?](#good-to-know).
 
 ## Add one server that joins right away
 
@@ -99,9 +101,11 @@ names the device or passkey the new server trusts to approve its join. The line 
 carries a code that names your passkey; see [The code on the dashboard's line](#the-code-on-the-dashboards-line).
 The new server refuses an approval signed by any other key.
 
-With the dashboard's line, approve the join from your browser. The **Servers** page lists the
-server under **Waiting for approval**, with its join code. Choose **Approve** and
-answer your passkey's prompt. Approve a server only if you added it. Your passkey signs the join
+With the dashboard's line, approve the join from your browser. The line ends with
+**Next: approve this Server**, the link to your **Servers** page and the join code, then waits.
+The **Add server** dialog turns its step into **Approve** with the server's name and join code.
+The **Servers** page lists the server under **Waiting for approval**, with its join code. It also shows under **Needs you** in the **Inbox**, the bell in the top bar, while you can approve it. Choose **Approve**, then
+**Use passkey**. Approve a server only if you added it. Your passkey approves the join
 for that one server, and Ployz Cloud only passes the approval on. The prompt offers only the
 passkey the line carried. When that passkey belongs to someone else, the dashboard says so and
 offers no button: ask them to approve it. The dashboard's line waits on the server and joins
@@ -270,7 +274,13 @@ Under the line, **Works for one server, for 24 hours** says what the code adds, 
 below it follow the server as it goes: **Server connected**, **Installing Ployz**, **Starting your
 cluster** (or **Joining your cluster**), then **Online**.
 
-Each time the card opens it makes a new code. A code you didn't copy and no server used stops
+If a run fails, its step shows what went wrong and **Run the command again on the server.** When
+the server's Docker is too old and Ployz can replace it, **Copy command to replace Docker** copies
+the same line with `--replace-docker` added. `ployz server add --wait`, `ployz server ls` and the
+agent's `server_show` show the same failure.
+
+Each time the card opens it shows the line a server is still running, or one you copied that can
+still add a server. Otherwise it makes a new code. A code you didn't copy and no server used stops
 working then, so an old card left open can't add a server. A code you copied keeps working until
 it expires or adds its servers.
 
@@ -282,6 +292,12 @@ data:
 runcmd:
   - curl -fsSL https://ployz.sh | sh -s -- VERSION join abcd-efgh-ijkl-mnop-qrst-uvwx
 ```
+
+Tick **Turn on security updates and add 2 GB of swap** to set up the server before Ployz installs.
+On Debian and Ubuntu it turns on automatic security updates. On any server with no swap and at
+least 10 GiB free on its main disk, it adds a 2 GB `/swapfile` that stays after a reboot and sets
+`vm.swappiness` to 10. A step that doesn't apply is skipped, and Ployz installs either way. Ployz
+itself never changes these settings.
 
 ### Add many servers at once
 
@@ -301,10 +317,10 @@ it's in.
 
 ### Every server after the first
 
-A later server waits for your approval to join. The card says **Waiting for your approval**.
+A later server waits for your approval to join.
 
-1. Run the line on the server. It prints a join code and waits.
-2. On the **Servers** page, find the server under **Waiting for approval** and choose **Approve**.
+1. Run the line on the server. It prints a link to your **Servers** page and a join code, and waits.
+2. Choose **Approve** in the dialog, or on the **Servers** page under **Waiting for approval**.
    See [Approve a join](#approve-a-join).
 
 The server then joins and trusts the same devices and passkeys as your other servers. A code for
@@ -345,15 +361,15 @@ get an install command. For a member, **Add server** and the card say so instead
 
 ### Choose a name and Cloudflare Tunnel first
 
-Your organization's **Setup** asks how visitors reach your apps before your first server, and
-the **Add your first server** card shows the same choice under **Options**.
+Before your first server, the install line on the onboarding card and on **Add your first
+server** shows how visitors reach your apps under **Options**.
 Ployz remembers it, and your first server starts with it.
 
 - **Cluster name** is the name your services' private addresses end in, like
   `.acme.ployz.internal`. It starts as your organization's slug. Change it here, or later in
   **Servers → Private networking**.
 - **Public ports** opens ports 80 and 443 on your servers, and your apps get addresses under your
-  organization's free domain. Copying the line picks it when you chose nothing.
+  organization's free domain. A new organization starts with it.
 - **Cloudflare Tunnel** serves your apps through your own Cloudflare zone, so your servers never
   open ports 80 and 443. It opens the **Cloudflare Tunnel** dialog: paste a Cloudflare API token
   with **Zone Read**, **DNS Edit** and **Cloudflare Tunnel Edit**, click **Find zones**, pick the
@@ -501,9 +517,19 @@ all. Give it a domain instead.
 
 - **Operating system updates stay with you.** Ployz doesn't install them.
 - **Already running Docker?** Ployz keeps it and its settings, if it's Docker 29.2 or newer
-  with buildx 0.18 or newer and the containerd image store turned on. Otherwise setup stops
-  before changing anything; see
+  with buildx 0.18 or newer and the containerd image store turned on. Otherwise setup checks
+  first, before it installs or changes anything, and lists every problem at once; see
   [The install stops while checking Docker](../troubleshooting/servers.md#the-install-stops-while-checking-docker).
+  When Docker came from your distribution's or Docker's packages, `--replace-docker` fixes all
+  of them in one run: it removes the old packages and installs Docker's own, or for a smaller
+  problem only swaps Buildx or turns on the image store. It says first how many containers
+  restart and what gets hidden, and asks in a terminal. Running containers stop when Docker
+  restarts. Images and containers made before the image store was on stay on disk but are
+  hidden while it's on. Volumes stay. Add it to any form of `ployz server add`, or to the end of
+  the line Ployz Cloud gives you. A Docker from a snap, or one no package manager installed,
+  isn't replaced.
+  When you removed your distribution's Docker yourself, Ployz removes what it left behind, such
+  as Debian's `docker-cli` and `docker-buildx`, before installing Docker.
   Ployz turns on Docker's live-restore, adding `"live-restore": true` to
   `/etc/docker/daemon.json` beside your other settings and reloading Docker, so containers keep
   running when Docker restarts or crashes. The reload doesn't stop running containers.
@@ -534,6 +560,9 @@ all. Give it a domain instead.
   stable word for the reason in `details.reason`, such as `approval_required`,
   `attempt_replaced` or `forgotten`. An older Ployz Cloud sends no reason, and some of its
   refusals read only `enrollment rejected`.
+- **Downloads survive a slow link.** Ployz retries each download and switches to ployz.sh when
+  GitHub is slow or unreachable. A rerun keeps what already downloaded and skips the download
+  when the server already has this release.
 - **A failed add can be retried with other options.** If `ployz server add` fails after Cloud took
   the server, for example while downloading or installing the daemon, run it again on the same
   host, with the same token while it lasts or a new one. It may change options such as

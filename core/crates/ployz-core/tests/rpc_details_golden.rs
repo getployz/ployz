@@ -571,6 +571,7 @@ fn sealing_and_recovery_refusals_sit_under_their_own_keys() {
         ),
         (SealingRefusal::Unopenable, "unopenable"),
         (SealingRefusal::SealedAnother, "sealed_another"),
+        (SealingRefusal::BackupsHeld, "backups_held"),
     ] {
         assert_eq!(refusal.to_details(), json!({ "sealing": name }));
         let error = RpcError::conflict("m").with_details(refusal.to_details());

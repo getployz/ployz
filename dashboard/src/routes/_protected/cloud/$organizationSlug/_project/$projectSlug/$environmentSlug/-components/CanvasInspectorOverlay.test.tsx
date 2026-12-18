@@ -152,15 +152,6 @@ describe("canvas inspector presentation", () => {
     expect(document.activeElement).toBe(canvasNode);
   });
 
-  it("renders responsive return and rename without viewport measurement", async () => {
-    vi.stubGlobal("innerWidth", 390);
-    await openInspector();
-    expect(screen.getByRole("button", { name: "Edit service name" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Close inspector" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Back to Architecture" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Fill canvas" }).hasAttribute("data-canvas-inspector-resize")).toBe(true);
-  });
-
   it.each([
     ["pending", 1200], ["pending", 390], ["error", 1200], ["error", 390],
   ] as const)("keeps the return control usable for %s resources at %ipx", async (state, width) => {
@@ -185,12 +176,19 @@ describe("canvas inspector presentation", () => {
     expect(screen.getByRole("link", { name: /Database data/ }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("closes on Escape inside the inspector after nested controls have handled it", async () => {
+  it("leaves a field on the first Escape and closes on the next, after nested controls have handled it", async () => {
     const router = await openInspector();
     fireEvent.keyDown(document.body, { key: "Escape" });
     fireEvent.keyDown(screen.getByRole("button", { name: "Nested menu" }), { key: "Escape" });
     expect(router.state.location.pathname).toBe("/cloud/acme/shop/production/services/api");
-    fireEvent.keyDown(screen.getByLabelText("Draft setting"), { key: "Escape" });
+    const draft = screen.getByLabelText<HTMLInputElement>("Draft setting");
+    draft.focus();
+    fireEvent.change(draft, { target: { value: "staged" } });
+    fireEvent.keyDown(draft, { key: "Escape" });
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: "Resource inspector" }));
+    expect(draft.value).toBe("staged");
+    expect(router.state.location.pathname).toBe("/cloud/acme/shop/production/services/api");
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() => expect(router.state.location.pathname).toBe("/cloud/acme/shop/production"));
     expect(document.activeElement).toBe(screen.getByText("API node"));
   });

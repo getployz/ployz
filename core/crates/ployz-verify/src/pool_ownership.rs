@@ -5,10 +5,11 @@
 //! ownership with `remember_device_pool`, an atomic write of the CONFIRMED marker
 //! (`DevicePoolFiles::confirm` in machine_pool.rs). `install_at` holds the installation gate's exclusive guard throughout
 //! (`install_at` and `install_locked` in installer/mod.rs). The plugin's `VolumeStorage::create`
-//! (`ployzd::volume_plugin::pool::VolumeStorage::create`) takes that gate's shared guard (`admit_mutation`,
-//! `ployzd::volume_plugin::storage::VolumeStorage::admit_mutation`), then the Pool mutation lock, then
-//! runs `one_usable`, `ployzd::volume_plugin::pool::PoolStorage::recover` and, when both find nothing, `create`
-//! (`ployzd::installer::storage::build_zfs_module`), which builds the root-backed `ployz` Pool on a backing file. Copy's `first_pool`
+//! (`ployzd::volume_plugin::pool::VolumeStorage::create`) takes the Pool mutation lock and runs `one_usable`; when it
+//! finds nothing, it takes that gate's shared guard (`ployzd::volume_plugin::storage::VolumeStorage::creation_gate`),
+//! runs `one_usable` again, then `ployzd::volume_plugin::pool::PoolStorage::recover` and, when both find nothing, `create`
+//! (`ployzd::installer::storage::build_zfs_module`), which builds the root-backed `ployz` Pool on a backing file
+//! and drops the guard once the Pool exists (`ployzd::volume_plugin::pool::PoolStorage::create`). Copy's `first_pool`
 //! takes the same path (`ployzd::volume_plugin::copy::VolumeStorage::admit` and `first_pool` in the same file). Meanwhile the disk can go
 //! missing and return, ZFS imports at boot the Pools its cache file lists, and
 //! `local_storage` (ployzd host_facts.rs) reports what `zpool list` shows.
@@ -157,8 +158,13 @@ impl Installer {
 enum Plugin {
     /// No request holds the installation gate's shared guard or the Pool mutation lock.
     Idle,
-    /// The request holds both (`admit_mutation`, `ployzd::volume_plugin::pool::VolumeStorage::create`; `lock_mutation`);
-    /// `one_usable` is next.
+    /// The request holds the Pool mutation lock (`ployzd::volume_plugin::pool::VolumeStorage::create`; `lock_mutation`) and not the
+    /// installation gate; `pool_or_gate`'s `one_usable` is next (`ployzd::volume_plugin::storage::VolumeStorage::pool_or_gate`).
+    Probing,
+    /// That `one_usable` found nothing imported; `creation_gate`'s `try_mutation` is next
+    /// (`ployzd::volume_plugin::storage::VolumeStorage::creation_gate`).
+    Gating,
+    /// The request holds the installation gate's shared guard too; `one_usable` is next.
     Admitting,
     /// `one_usable` found nothing imported; `ployzd::volume_plugin::pool::PoolStorage::recover` is next.
     Recovering,
@@ -197,8 +203,8 @@ enum Observed {
 /// The branch the last step took.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Branch {
-    /// `admit_mutation`'s `try_mutation` refused: "a Ployz installation or upgrade is
-    /// active" (`ployzd::volume_plugin::storage::VolumeStorage::admit_mutation`, `ployzd::mutation::MutationGate::try_mutation`).
+    /// `creation_gate`'s `try_mutation` refused: "a Ployz installation or upgrade is
+    /// active" (`ployzd::volume_plugin::storage::VolumeStorage::creation_gate`, `ployzd::mutation::MutationGate::try_mutation`).
     InstallationActive,
     /// `install_at`'s `try_installation` refused at once while a Volume create holds the
     /// shared guard (`ployzd::mutation::MutationGate::try_installation`, `install_at` in installer/mod.rs). The installer
@@ -244,7 +250,7 @@ enum Branch {
     RefusesIntent,
     /// The fix: `recover` removed an intent whose disk is present with no label, for a
     /// caller that holds the installation gate's shared guard, a Volume create or copy
-    /// (`admit_mutation`, `ployzd::volume_plugin::pool::VolumeStorage::create`, `ployzd::volume_plugin::copy::VolumeStorage::admit`). No installer runs
+    /// (`creation_gate`, `ployzd::volume_plugin::pool::VolumeStorage::create`, `ployzd::volume_plugin::copy::VolumeStorage::admit`). No installer runs
     /// while that guard is held (`ployzd::mutation::MutationGate::try_installation`).
     ClearsStale,
     /// The fix: `recover` found an intent whose disk is present with no label, for List or
@@ -301,9 +307,15 @@ enum Action {
     Record,
     /// Docker asks the plugin to create a Provisioned Volume (`VolumeStorage::create`,
     /// `ployzd::volume_plugin::pool::VolumeStorage::create`), or a copy asks for the first Pool (copy.rs `first_pool`).
-    /// The request takes the installation gate's shared guard (`admit_mutation`,
-    /// `ployzd::volume_plugin::copy::VolumeStorage::admit`), then the Pool mutation lock (`ployzd::volume_plugin::copy::VolumeStorage::first_pool`).
+    /// The request takes the plugin's mutation (`admit_mutation`,
+    /// `ployzd::volume_plugin::copy::VolumeStorage::admit`), then the Pool mutation lock (`ployzd::volume_plugin::copy::VolumeStorage::first_pool`), and not the installation gate.
     Request,
+    /// `pool_or_gate`'s `one_usable` without the installation gate, as a List's
+    /// (`ployzd::volume_plugin::storage::VolumeStorage::pool_or_gate`). A Pool it returns is used and no Pool is created.
+    Probe,
+    /// `creation_gate`'s `try_mutation` for the installation gate's shared guard, once
+    /// (`ployzd::volume_plugin::storage::VolumeStorage::creation_gate`). The request then runs `one_usable`, `recover` and `create` under it.
+    Gate,
     /// `ployzd::volume_plugin::pool::PoolStorage::one_usable`.
     OneUsable,
     /// `PoolStorage::recover(UnlabeledBacking::Remove)` (`ployzd::volume_plugin::pool::PoolStorage::recover`).
@@ -354,7 +366,7 @@ struct State {
 struct Broken {
     /// The installation gate admits a Volume create while `install_at` runs, and lets
     /// `install_at` start while a Volume create holds the shared guard (`install_at` in installer/mod.rs,
-    /// `ployzd::volume_plugin::storage::VolumeStorage::admit_mutation`).
+    /// `ployzd::volume_plugin::storage::VolumeStorage::creation_gate`).
     gate_admits_during_install: bool,
     /// `ployzd::volume_plugin::pool::PoolStorage::recover` ignores the marker.
     recover_ignores_marker: bool,
@@ -650,10 +662,20 @@ impl PoolOwnership {
                 };
             }
             Action::Request => {
+                state.requests += 1;
+                state.plugin = Plugin::Probing;
+            }
+            Action::Probe => {
+                self.one_usable(state);
+                if state.plugin == Plugin::Recovering {
+                    state.plugin = Plugin::Gating;
+                }
+            }
+            Action::Gate => {
                 if state.installer.running() && self.gated() {
                     state.took = Some(Branch::InstallationActive);
+                    state.plugin = Plugin::Idle;
                 } else {
-                    state.requests += 1;
                     state.plugin = Plugin::Admitting;
                 }
             }
@@ -871,6 +893,8 @@ impl Model for PoolOwnership {
                 actions.push(Action::Request);
             }
             Plugin::Idle => {}
+            Plugin::Probing => actions.push(Action::Probe),
+            Plugin::Gating => actions.push(Action::Gate),
             Plugin::Admitting => actions.push(Action::OneUsable),
             Plugin::Recovering => actions.push(Action::Recover),
             Plugin::Creating => actions.push(Action::CreateRoot),
@@ -1040,14 +1064,24 @@ fn reads_as(model: &PoolOwnership, before: &State, action: Action, after: &State
         Action::Record => {
             "Installer: remember_device_pool writes CONFIRMED atomically, then install_locked installs the release and enables the volume plugin's socket (installer/storage.rs `ployzd::installer::storage::create_device_pool`; installer/mod.rs install_locked)".to_owned()
         }
-        Action::Request => match after.took {
+        Action::Request => {
+            "Plugin: a Volume create takes the plugin's mutation and the Pool mutation lock, not the installation gate (pool.rs VolumeStorage::create, volume_plugin/storage.rs admit_mutation, pool.rs lock_mutation)".to_owned()
+        }
+        Action::Probe if after.plugin == Plugin::Gating => {
+            "Plugin: pool_or_gate's one_usable reads zpool list without the installation gate; nothing is imported, so the gate is next (volume_plugin/storage.rs pool_or_gate)".to_owned()
+        }
+        Action::Probe => format!(
+            "Plugin: pool_or_gate, without the installation gate: {}; no Pool is created",
+            reads_as(model, before, Action::OneUsable, after).trim_start_matches("Plugin: ")
+        ),
+        Action::Gate => match after.took {
             Some(Branch::InstallationActive) => {
-                "Plugin: a Volume create's admit_mutation is refused, \"a Ployz installation or upgrade is active\"; no Pool command runs (pool.rs VolumeStorage::create, volume_plugin/storage.rs admit_mutation)".to_owned()
+                "Plugin: creation_gate is refused, \"a Ployz installation or upgrade is active\"; no Pool command runs (volume_plugin/storage.rs creation_gate)".to_owned()
             }
             _ if before.installer.running() => {
-                "Plugin: a Volume create is admitted while the installer runs (under Broken), and takes the Pool mutation lock (pool.rs VolumeStorage::create)".to_owned()
+                "Plugin: creation_gate admits while the installer runs (under Broken)".to_owned()
             }
-            _ => "Plugin: a Volume create takes the installation gate's shared guard and the Pool mutation lock (pool.rs VolumeStorage::create, volume_plugin/storage.rs admit_mutation, pool.rs lock_mutation)".to_owned(),
+            _ => "Plugin: creation_gate takes the installation gate's shared guard; one_usable runs again under it (volume_plugin/storage.rs creation_gate)".to_owned(),
         },
         Action::OneUsable => {
             let then = match after.took {
@@ -1253,6 +1287,8 @@ mod tests {
                 Action::InstallerStops,
                 Action::DiskMissing,
                 Action::Request,
+                Action::Probe,
+                Action::Gate,
                 Action::OneUsable,
                 Action::Recover,
                 Action::CreateRoot,
@@ -1307,10 +1343,6 @@ mod tests {
         assert!(refused.disk.imported && refused.disk.label && refused.host.intent);
     }
 
-    /// On a fresh host the plugin arrives only with a completed install, after
-    /// `remember_device_pool`, so no path from it builds `ployz` beside a labelled disk.
-    /// The model starts from the fresh host alone, and a Volume create still runs there:
-    /// `OneUsable` follows only `Request`, since a List runs its own `one_usable`.
     #[test]
     fn a_fresh_host_never_builds_a_root_pool_beside_the_disk() {
         let fresh = PoolOwnership {
@@ -1322,10 +1354,8 @@ mod tests {
         assert!(checker.discovery(NO_ROOT_BESIDE_DEVICE).is_none());
         let created = first_path(
             fresh,
-            "a Volume create's one_usable returns the recorded device Pool",
-            |_, state| {
-                took(state.took, Branch::UsesDevice) && state.last == Some(Action::OneUsable)
-            },
+            "a Volume create's pool_or_gate returns the recorded device Pool",
+            |_, state| took(state.took, Branch::UsesDevice) && state.last == Some(Action::Probe),
             true,
             |_| true,
             false,

@@ -105,10 +105,14 @@ pub(super) fn list(matches: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
         ]);
     }
     if !contexts.is_empty() {
-        return out.list(&json!({ "contexts": contexts }), &table);
+        return out
+            .list(&json!({ "contexts": contexts }), &table)
+            .map_err(Into::into);
     }
     let Some(next) = no_contexts_next(leaf_matches(matches)) else {
-        return out.list(&json!({ "contexts": contexts }), &table);
+        return out
+            .list(&json!({ "contexts": contexts }), &table)
+            .map_err(Into::into);
     };
     let done = out.list(&json!({ "contexts": contexts, "next": next }), &table)?;
     ui::hint(&Hint::Next(next));
@@ -187,6 +191,7 @@ pub(super) fn select(matches: &ArgMatches, out: ui::Answer) -> Result<ui::Done, 
             }
         },
     )
+    .map_err(Into::into)
 }
 
 /// Save `selected` as the current context, and `requested` as its default
@@ -251,6 +256,7 @@ pub(super) fn remove(matches: &ArgMatches, out: ui::Answer) -> Result<ui::Done, 
             }
         },
     )
+    .map_err(Into::into)
 }
 
 /// Resolve a connection label or 1-based index within one context.

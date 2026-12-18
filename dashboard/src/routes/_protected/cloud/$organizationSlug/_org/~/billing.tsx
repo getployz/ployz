@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, useHydrated, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
@@ -27,27 +27,36 @@ export const Route = createFileRoute(
   staticData: { section: "billing" },
   validateSearch: Schema.toStandardSchemaV1(Schema.Struct({ checkout_id: Schema.optional(Schema.String) })),
   loader: async ({ params, context }) => {
+    const billing = prefetchRemote(context, billingStateQueryOptions(params.organizationSlug));
     await requireBilling(context, params.organizationSlug);
-    await prefetchRemote(context, billingStateQueryOptions(params.organizationSlug));
+    return billing;
   },
   pendingComponent: BillingPending,
   errorComponent: BillingError,
   component: RouteComponent,
 });
 
-function BillingPending() {
+function BillingBodyPending() {
   return (
-    <DashboardPage width="content" title="Organization">
-      <Skeleton className="h-5 w-72" />
+    <>
+      <Skeleton className="h-5 w-72 max-w-full" />
       <div className="grid overflow-hidden rounded-xl border md:grid-cols-2">
         {[0, 1].map((column) => (
           <div key={column} className="flex flex-col gap-5 p-6">
             <Skeleton className="h-5 w-16" />
             <Skeleton className="h-10 w-24" />
-            <Skeleton className="h-20 w-full" />
+            <Skeleton className="h-44 w-full" />
           </div>
         ))}
       </div>
+    </>
+  );
+}
+
+function BillingPending() {
+  return (
+    <DashboardPage width="content" title="Organization">
+      <BillingBodyPending />
     </DashboardPage>
   );
 }
@@ -64,6 +73,16 @@ function BillingError() {
 }
 
 function RouteComponent() {
+  return (
+    <DashboardPage width="content" title="Organization">
+      <Suspense fallback={<BillingBodyPending />}>
+        <BillingBody />
+      </Suspense>
+    </DashboardPage>
+  );
+}
+
+function BillingBody() {
   const { organizationSlug } = Route.useParams();
   const { checkout_id: checkoutId } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
@@ -95,7 +114,7 @@ function RouteComponent() {
   const busy = !isHydrated || pending;
 
   return (
-    <DashboardPage width="content" title="Organization">
+    <>
       <p className="text-muted-foreground">
         {subscribed
           ? "Your cluster is in production."
@@ -141,7 +160,7 @@ function RouteComponent() {
           </ItemActions>
         </Item>
       ) : null}
-    </DashboardPage>
+    </>
   );
 }
 

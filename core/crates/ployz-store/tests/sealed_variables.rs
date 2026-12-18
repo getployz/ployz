@@ -118,13 +118,20 @@ fn claim(store: &ConfigStore) -> ployz_store::Claimed {
 
 /// [`claim`], with what the admit or the claim refuses.
 fn try_deploy(store: &ConfigStore) -> Result<ployz_store::Claimed, RpcError> {
+    try_deploy_services(store, Vec::new())
+}
+
+fn try_deploy_services(
+    store: &ConfigStore,
+    services: Vec<ServiceName>,
+) -> Result<ployz_store::Claimed, RpcError> {
     let id = DeploymentId::parse("00000000-0000-4000-8000-000000000101").unwrap();
     store.write_trusted(
         &who(),
         &Admit::Deploy(Deploy {
             id: id.clone(),
             environment: EnvironmentRef::default(),
-            services: Vec::new(),
+            services,
             version: None,
             upload: None,
             accept_volume_loss: Vec::new(),
@@ -317,6 +324,441 @@ fn a_generated_secret_is_sealed_to_the_cluster_and_refused_without_a_server() {
     };
     assert!(keypair.open(&other, &sealed).is_none());
     assert!(!json!(claimed.deployment).to_string().contains(&opened));
+}
+
+#[test]
+fn a_client_sealed_generated_secret_respects_fill_vs_replace_and_keeps_sealed() {
+    let store = backend::open();
+    shop(&store);
+    set(&store, "web.env.PASSWORD", json!("plain-before"));
+    assert_eq!(value(&store, "web.env.PASSWORD"), json!("plain-before"));
+
+    // A delayed dashboard fill (generated without replace) keeps a newer plaintext literal.
+    let mut delayed_fill = password(9);
+    delayed_fill["secret"]["generated"] = json!(r#"${{ secret(32, "a-zA-Z") }}"#);
+    let skipped = edit(&store, "web.env.PASSWORD", delayed_fill).unwrap();
+    assert!(staged(&skipped).is_empty(), "{skipped:?}");
+    assert_eq!(value(&store, "web.env.PASSWORD"), json!("plain-before"));
+
+    // replace without generated, or non-boolean replace, is refused.
+    let mut bad_replace = password(8);
+    bad_replace["secret"]["replace"] = json!(true);
+    assert_eq!(
+        edit(&store, "web.env.PASSWORD", bad_replace)
+            .unwrap_err()
+            .code,
+        RpcErrorCode::InvalidArgument
+    );
+    let mut bad_type = password(8);
+    bad_type["secret"]["generated"] = json!(r#"${{ secret(32, "a-zA-Z") }}"#);
+    bad_type["secret"]["replace"] = json!("yes");
+    assert_eq!(
+        edit(&store, "web.env.PASSWORD", bad_type).unwrap_err().code,
+        RpcErrorCode::InvalidArgument
+    );
+
+    // An explicit client-sealed generate (replace: true) replaces plaintext with the sealed secret.
+    let mut first = password(1);
+    first["secret"]["generated"] = json!(r#"${{ secret(32, "a-zA-Z") }}"#);
+    first["secret"]["replace"] = json!(true);
+    let edited = edit(&store, "web.env.PASSWORD", first).unwrap();
+    assert_eq!(staged(&edited), ["web.env.PASSWORD"]);
+    assert_eq!(value(&store, "web.env.PASSWORD"), json!({ "secret": true }));
+
+    // A retried client-sealed generate keeps the sealed value already stored.
+    let mut second = password(2);
+    second["secret"]["generated"] = json!(r#"${{ secret(32, "a-zA-Z") }}"#);
+    second["secret"]["replace"] = json!(true);
+    let retried = edit(&store, "web.env.PASSWORD", second).unwrap();
+    assert!(staged(&retried).is_empty(), "{retried:?}");
+    let claimed = claim(&store);
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    assert_eq!(
+        json!(web.container.environment["PASSWORD"]),
+        backend::client_sealed(&uuid(2), &uuid(3), "PASSWORD", 1)["value"]
+    );
+}
+
+const RELAY_KEYPAIR: &str = r#"${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}"#;
+
+fn public_key(n: u8) -> String {
+    let Ok(Some(ployz_core::config::Generator::Keypair(keypair))) =
+        ployz_core::config::Generator::parse(RELAY_KEYPAIR)
+    else {
+        panic!("RELAY_KEYPAIR is a keypair");
+    };
+    keypair.made_from(&[n; 32]).1
+}
+
+fn private_key(key: &str, generated: &str, n: u8, public: Option<&str>, replace: bool) -> Value {
+    let mut value = json!({ "secret": backend::client_sealed(&uuid(2), &uuid(3), key, n) });
+    value["secret"]["generated"] = json!(generated);
+    if replace {
+        value["secret"]["replace"] = json!(true);
+    }
+    if let Some(public) = public {
+        value["secret"]["public"] = json!(public);
+    }
+    value
+}
+
+#[test]
+fn a_keypair_s_private_key_is_only_ever_sealed_and_its_public_key_lands_beside_it() {
+    let store = backend::open();
+    shop(&store);
+    let path = "web.env.RELAY_SECRET_KEY";
+    refused(&store, path, json!(RELAY_KEYPAIR), "always sealed");
+    refused(
+        &store,
+        path,
+        private_key("RELAY_SECRET_KEY", RELAY_KEYPAIR, 1, None, true),
+        "comes with its public key",
+    );
+    for wrong in [
+        "not-a-key",
+        "${{ web.PORT }}",
+        &format!("{}=", public_key(1)),
+    ] {
+        refused(
+            &store,
+            path,
+            private_key("RELAY_SECRET_KEY", RELAY_KEYPAIR, 1, Some(wrong), true),
+            "comes with its public key",
+        );
+    }
+    refused(
+        &store,
+        "web.env.PASSWORD",
+        private_key(
+            "PASSWORD",
+            r#"${{ secret(32) }}"#,
+            1,
+            Some(&public_key(1)),
+            true,
+        ),
+        "public comes only with a keypair",
+    );
+
+    edit(
+        &store,
+        path,
+        private_key(
+            "RELAY_SECRET_KEY",
+            RELAY_KEYPAIR,
+            1,
+            Some(&public_key(1)),
+            true,
+        ),
+    )
+    .unwrap();
+    assert_eq!(value(&store, path), json!({ "secret": true }));
+    assert_eq!(
+        value(&store, "web.env.RELAY_PUBLIC_KEY"),
+        json!(public_key(1))
+    );
+
+    let retried = edit(
+        &store,
+        path,
+        private_key(
+            "RELAY_SECRET_KEY",
+            RELAY_KEYPAIR,
+            2,
+            Some(&public_key(2)),
+            true,
+        ),
+    )
+    .unwrap();
+    assert!(staged(&retried).is_empty(), "{retried:?}");
+    assert_eq!(
+        value(&store, "web.env.RELAY_PUBLIC_KEY"),
+        json!(public_key(1))
+    );
+
+    let error = store
+        .write(
+            &who(),
+            &Edit {
+                environment: EnvironmentRef::default(),
+                expect: None,
+                changes: vec![
+                    Change::Unset {
+                        path: SettingPath::parse("web.env.RELAY_PUBLIC_KEY").unwrap(),
+                    },
+                    Change::Set {
+                        path: SettingPath::parse("web.env.NEXT_KEY").unwrap(),
+                        value: private_key(
+                            "NEXT_KEY",
+                            r#"${{ keypair("ed25519", "relay_public_key") }}"#,
+                            4,
+                            Some(&public_key(4)),
+                            true,
+                        ),
+                    },
+                ],
+            },
+        )
+        .unwrap_err();
+    assert!(error.message.contains("changed twice"), "{error:?}");
+    let error = edit(
+        &store,
+        "web.env.OTHER_KEY",
+        private_key("OTHER_KEY", RELAY_KEYPAIR, 3, Some(&public_key(3)), true),
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("already holds the public key of RELAY_SECRET_KEY"),
+        "{error:?}"
+    );
+    assert_eq!(
+        value(&store, "web.env.RELAY_PUBLIC_KEY"),
+        json!(public_key(1))
+    );
+}
+
+#[test]
+fn a_keypair_the_store_is_asked_to_generate_waits_for_the_browser() {
+    let store = backend::open();
+    shop(&store);
+    let (_, trusted) = cluster();
+    let generated = r#"${{ keypair("ed25519", "SIGNING_PUBLIC", "hex") }}"#;
+    edit_trusted(
+        &store,
+        "web.env.SIGNING_KEY",
+        json!({ "secret": { "generate": generated } }),
+        &trusted,
+    )
+    .unwrap();
+    assert_eq!(
+        value(&store, "web.env.SIGNING_KEY"),
+        json!({ "secret": true })
+    );
+    let error = try_deploy(&store).unwrap_err();
+    assert!(
+        error.message.contains("Deploy from the dashboard"),
+        "{error:?}"
+    );
+    for (n, name, image) in [(4, "signer", None), (5, "api", Some("nginx:1".into()))] {
+        store
+            .write(
+                &who(),
+                &CreateService {
+                    id: ServiceLineageId::parse(uuid(n)).unwrap(),
+                    environment: EnvironmentRef::default(),
+                    name: ServiceName::parse(name).unwrap(),
+                    image,
+                    template: None,
+                },
+            )
+            .unwrap();
+    }
+    edit_trusted(
+        &store,
+        "signer.env.SIGNER_KEY",
+        json!({ "secret": { "generate": r#"${{ keypair("ed25519", "SIGNER_PUBLIC") }}"# } }),
+        &trusted,
+    )
+    .unwrap();
+    set(
+        &store,
+        "api.env.TRUSTED",
+        json!("${{ signer.SIGNER_PUBLIC }}"),
+    );
+    let error = try_deploy_services(&store, vec![ServiceName::parse("api").unwrap()]).unwrap_err();
+    assert!(
+        error.message.contains("signer.SIGNER_KEY has no value yet"),
+        "{error:?}"
+    );
+
+    let Ok(Some(ployz_core::config::Generator::Keypair(keypair))) =
+        ployz_core::config::Generator::parse(generated)
+    else {
+        panic!("a keypair");
+    };
+    let public = keypair.made_from(&[5; 32]).1;
+    let fill = private_key("SIGNING_KEY", generated, 1, Some(&public), false);
+    edit(&store, "web.env.SIGNING_KEY", fill).unwrap();
+    assert_eq!(
+        value(&store, "web.env.SIGNING_KEY"),
+        json!({ "secret": true })
+    );
+    assert_eq!(value(&store, "web.env.SIGNING_PUBLIC"), json!(public));
+
+    let late = private_key(
+        "SIGNING_KEY",
+        generated,
+        2,
+        Some(&keypair.made_from(&[6; 32]).1),
+        false,
+    );
+    edit(&store, "web.env.SIGNING_KEY", late).unwrap();
+    assert_eq!(value(&store, "web.env.SIGNING_PUBLIC"), json!(public));
+}
+
+#[test]
+fn a_generated_secret_staged_before_any_server_waits_for_the_deploy_to_make_it() {
+    let store = backend::open();
+    shop(&store);
+    let awaiting = Trusted {
+        awaits_server: true,
+        ..Trusted::default()
+    };
+    let generated = r#"${{ secret(32, "a-zA-Z") }}"#;
+    let edited = edit_trusted(
+        &store,
+        "web.env.PASSWORD",
+        json!({ "secret": { "generate": generated } }),
+        &awaiting,
+    )
+    .unwrap();
+    assert_eq!(staged(&edited), ["web.env.PASSWORD"]);
+    assert_eq!(value(&store, "web.env.PASSWORD"), json!({ "secret": true }));
+
+    let error = try_deploy(&store).unwrap_err();
+    assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
+    assert_eq!(
+        error.details["pending"],
+        json!([{ "service": "web", "id": uuid(3), "key": "PASSWORD", "generated": generated }])
+    );
+
+    let mut fill = password(1);
+    fill["secret"]["generated"] = json!(generated);
+    edit(&store, "web.env.PASSWORD", fill).unwrap();
+    let claimed = claim(&store);
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    assert_eq!(
+        json!(web.container.environment["PASSWORD"]),
+        backend::client_sealed(&uuid(2), &uuid(3), "PASSWORD", 1)["value"]
+    );
+}
+
+#[test]
+fn a_typed_secret_staged_before_any_server_refuses_every_deploy_until_set() {
+    let store = backend::open();
+    shop(&store);
+    edit(
+        &store,
+        "web.env.ADMIN_PASSWORD",
+        json!({ "secret": { "awaitInput": "install-1:ADMIN_PASSWORD" } }),
+    )
+    .unwrap();
+    assert_eq!(
+        value(&store, "web.env.ADMIN_PASSWORD"),
+        json!({ "secret": false })
+    );
+
+    let error = try_deploy(&store).unwrap_err();
+    assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
+    assert!(
+        error.message.contains("web.ADMIN_PASSWORD needs a value"),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.details["pending"],
+        json!([{ "service": "web", "id": uuid(3), "key": "ADMIN_PASSWORD", "input": "install-1:ADMIN_PASSWORD" }])
+    );
+
+    let typed =
+        json!({ "secret": backend::client_sealed(&uuid(2), &uuid(3), "ADMIN_PASSWORD", 1) });
+    edit(&store, "web.env.ADMIN_PASSWORD", typed).unwrap();
+    let claimed = claim(&store);
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    assert_eq!(
+        json!(web.container.environment["ADMIN_PASSWORD"]),
+        backend::client_sealed(&uuid(2), &uuid(3), "ADMIN_PASSWORD", 1)["value"]
+    );
+}
+
+#[test]
+fn a_generated_secret_honors_a_custom_generator_and_refuses_an_invalid_one() {
+    let store = backend::open();
+    shop(&store);
+    let (keypair, trusted) = cluster();
+    let hex_spec = r#"${{ secret(64, "0-9a-f") }}"#;
+    let edited = edit_trusted(
+        &store,
+        "web.env.HEX_KEY",
+        json!({ "secret": { "generate": hex_spec } }),
+        &trusted,
+    )
+    .unwrap();
+    assert_eq!(staged(&edited), ["web.env.HEX_KEY"]);
+    assert_eq!(value(&store, "web.env.HEX_KEY"), json!({ "secret": true }));
+    edit_trusted(
+        &store,
+        "web.env.RELAY_ID",
+        json!({ "secret": { "generate": "${{ uuid() }}" } }),
+        &trusted,
+    )
+    .unwrap();
+
+    let claimed = claim(&store);
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    let EnvValue::Sealed(sealed_val) = &web.container.environment["HEX_KEY"] else {
+        panic!("{:?}", web.container.environment);
+    };
+    let identity = web.container.sealed_identity.clone().unwrap();
+    let sealed = ClientSealedValue {
+        sealed_for: identity.environment,
+        value: sealed_val.clone(),
+    };
+    let opened = keypair.open(&identity, &sealed).unwrap();
+    assert_eq!(opened.len(), 64);
+    assert!(
+        opened
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "{opened}"
+    );
+
+    let EnvValue::Sealed(relay_id) = &web.container.environment["RELAY_ID"] else {
+        panic!("{:?}", web.container.environment);
+    };
+    let opened = keypair
+        .open(
+            &identity,
+            &ClientSealedValue {
+                sealed_for: identity.environment,
+                value: relay_id.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        uuid::Uuid::parse_str(&opened).map(|read| read.get_version_num()),
+        Ok(4)
+    );
+
+    for invalid in [
+        json!({ "secret": { "generate": "not-a-generator" } }),
+        json!({ "secret": { "generate": "${{ uuid(4) }}" } }),
+        json!({ "secret": { "generate": "${{ secret(1) }}" } }),
+        json!({ "secret": { "generate": false } }),
+    ] {
+        let error = edit_trusted(&store, "web.env.BAD_KEY", invalid, &trusted).unwrap_err();
+        assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
+    }
 }
 
 #[test]
@@ -686,6 +1128,7 @@ fn sealing_targets_name_the_organization_the_environment_and_each_service_by_id(
             name: ServiceName::parse("web").unwrap(),
             service: Some(uuid(3).parse().unwrap()),
             image: Some("nginx:1".into()),
+            variables: Vec::new(),
         }]
     );
     let missing = store

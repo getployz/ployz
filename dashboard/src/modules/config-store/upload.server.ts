@@ -134,16 +134,11 @@ export const uploadOwner = Effect.fn("ConfigStore.uploadOwner")(function* (
     ?.deploymentId ?? deploymentId;
 });
 
-/**
- * Delete every upload of the Organization that nothing builds from any more. Each Service without a source keeps the
- * upload it last built from and its latest new one, until a newer upload for it or its removal; a Deployment that may
- * still run keeps its own. One not admitted yet stays a day.
- */
 export const releaseUploads = Effect.fn("ConfigStore.releaseUploads")(function* (store: ConfigStore, organizationId: string) {
   const { drizzle } = yield* Database;
   const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
   for (const { deploymentId, arrived, held } of yield* heldUploads(store, organizationId)) {
-    if (held === undefined ? arrived.getTime() > dayAgo : held.kept) continue;
+    if ((held === undefined ? arrived.getTime() > dayAgo : held.kept)) continue;
     yield* drizzle.delete(uploadChunk).where(and(eq(uploadChunk.organizationId, organizationId), eq(uploadChunk.deploymentId, deploymentId)));
   }
 });

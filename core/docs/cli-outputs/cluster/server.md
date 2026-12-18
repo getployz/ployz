@@ -1,7 +1,7 @@
 ### server add: found a Cluster (pipe)
 
 ```console
-$ ployz server add --standalone --no-install root@192.168.128.2 --name alpha
+$ ployz server add --standalone --no-install root@192.168.176.2 --name alpha
 # exit 0
 ```
 
@@ -15,48 +15,47 @@ stderr:
 ! Docker only (not recommended): Volumes on this Server get no size limits, and it won't get backups, Server moves or zero-downtime migrations as they arrive.
 Switched context to default.
 Waiting for the Server to be ready…
-Approved this computer's device odn6qxiqwc on alpha.
+Approved this computer's device gp7j5dcpfj on alpha.
 ```
 
 ### server add: join a second Server (TTY)
 
 ```console
-$ ployz server add --standalone --no-install root@192.168.128.3 --name beta
+$ ployz server add --standalone --no-install root@192.168.176.3 --name beta
 ```
 
 TTY rendering (ANSI stripped; carriage-return redraws shown as separate lines; raw in .ansi):
 ```
 ! Docker only (not recommended): Volumes on this Server get no size limits, and it won't get backups, Server moves or zero-downtime migrations as they arrive.
-Approving Server beta on 10.210.1.0/24 with endpoints 192.168.128.3:51820, 203.0.113.10:51820 (join code sjtgfaspoaegfzw4svzi). It will trust the same devices, passkeys and CI or agent keys as the Server that admits it, and none that Server removed.
+Approving Server beta on 10.210.1.0/24 with endpoints 192.168.176.3:51820, 203.0.113.10:51820 (join code 7grqrwwukcophovoejtt). It will trust the same devices, passkeys and CI or agent keys as the Server that admits it, and none that Server removed.
 Added Server beta.
 Catching up with your other Servers…
 Starting Globals on beta  0/0
+Starting Globals on beta  0/0
 Starting Globals on beta  0/1                                                   · ingress on beta  pending
 
-Starting Globals on beta  0/1                                                   ⠋ ingress on beta  creating  0.0s
+Starting Globals on beta  0/1                                                   ⠙ ingress on beta  creating  0.0s
 
-Starting Globals on beta  0/1                                                   ⠙ ingress on beta  creating  0.1s
+Starting Globals on beta  0/1                                                   ⠹ ingress on beta  creating  0.1s
 
-Starting Globals on beta  0/1                                                   ⠹ ingress on beta  creating  0.2s
+Starting Globals on beta  0/1                                                   ⠸ ingress on beta  creating  0.2s
 
-Starting Globals on beta  0/1                                                   ⠸ ingress on beta  creating  0.3s
+Starting Globals on beta  0/1                                                   ⠼ ingress on beta  creating  0.3s
 
-Starting Globals on beta  0/1                                                   ⠼ ingress on beta  creating  0.4s
+Starting Globals on beta  0/1                                                   ⠴ ingress on beta  creating  0.4s
 
-Starting Globals on beta  0/1                                                   ⠴ ingress on beta  creating  0.5s
+Starting Globals on beta  0/1                                                   ⠦ ingress on beta  creating  0.5s
 
-Starting Globals on beta  0/1                                                   ⠦ ingress on beta  creating  0.6s
+Starting Globals on beta  0/1                                                   ⠧ ingress on beta  creating  0.6s
 
-Starting Globals on beta  0/1                                                   ⠧ ingress on beta  creating  0.7s
+Starting Globals on beta  0/1                                                   ⠇ ingress on beta  creating  0.7s
 
-Starting Globals on beta  0/1                                                   ⠇ ingress on beta  creating  0.8s
+Starting Globals on beta  0/1                                                   ⠏ ingress on beta  creating  0.8s
 
-Starting Globals on beta  0/1                                                   ⠏ ingress on beta  creating  0.9s
-
-Starting Globals on beta  1/1                                                   ✔ ingress on beta  running  0.9s
+Starting Globals on beta  1/1                                                   ✔ ingress on beta  running  0.8s
 
 Starting Globals on beta
-✔ ingress on beta  running  0.9s
+✔ ingress on beta  running  0.8s
 ───────────────────────────
 1 running · across 1 server
 Server beta is ready.
@@ -66,31 +65,31 @@ Server beta is ready.
 ### server add: join a third Server (--json)
 
 ```console
-$ ployz server add --standalone --no-install root@192.168.128.4 --name gamma --json
+$ ployz server add --standalone --no-install root@192.168.176.4 --name gamma --json
 # exit 0
 ```
 
 stdout:
 ```
-{"at":"2026-12-05T06:06:19Z","event":"note","message":"Approving Server gamma on 10.210.2.0/24 with endpoints 192.168.128.4:51820, 203.0.113.10:51820 (join code lmo6efohqbwpf6cwotst). It will trust the same devices, passkeys and CI or agent keys as the Server that admits it, and none that Server removed."}
-{"at":"2026-12-05T06:06:21Z","event":"note","message":"Added Server gamma."}
-{"at":"2026-12-05T06:06:21Z","event":"note","message":"Catching up with your other Servers…"}
-{"at":"2026-12-05T06:06:23Z","event":"note","message":"Starting Globals on gamma"}
-{"at":"2026-12-05T06:06:23Z","event":"note","message":"  ingress on gamma: pending"}
-{"at":"2026-12-05T06:06:23Z","event":"service","phase":"pending","server":"gamma","service":"ingress"}
-{"at":"2026-12-05T06:06:23Z","event":"note","message":"  ingress on gamma: creating"}
-{"at":"2026-12-05T06:06:23Z","event":"service","phase":"creating","server":"gamma","service":"ingress"}
-{"at":"2026-12-05T06:06:24Z","event":"note","message":"  ingress on gamma: running"}
-{"at":"2026-12-05T06:06:24Z","event":"service","phase":"running","server":"gamma","service":"ingress"}
-{"at":"2026-12-05T06:06:24Z","event":"note","message":"1 running · across 1 server"}
-{"at":"2026-12-05T06:06:24Z","event":"note","message":"Server gamma is ready."}
-{"server":{"machine":{"accepts_builds":true,"accepts_ingress":true,"accepts_services":true,"advertised_endpoints":["192.168.128.4:51820","203.0.113.10:51820"],"build_concurrency":null,"id":"a5c34610152840faa932bd5a5878ddb4","labels":{"region":"default"},"name":"gamma","public_ip":"203.0.113.10","public_key":"wGSRMaHzZo3zuSjpX4X0xdiqixUb0pN3CUm87pcEeHY=","runtime":{"architecture":"x86_64","daemon_version":"0.4.0-beta.6","device_enforcement":null,"docker_version":"29.1.3","hostname":"0e21907c0b31","kernel_version":"6.8.0-151-generic","leaving":false,"management_identity":null,"memory_total_bytes":67421605888,"os_pretty_name":"Ubuntu 24.04.5 LTS","store_filesystem":"ext4","store_syncs_commits":true},"subnet":"10.210.2.0/24"}},"warnings":["Docker only (not recommended): Volumes on this Server get no size limits, and it won't get backups, Server moves or zero-downtime migrations as they arrive."]}
+{"at":"2026-12-09T17:13:40Z","event":"note","message":"Approving Server gamma on 10.210.2.0/24 with endpoints 192.168.176.4:51820, 203.0.113.10:51820 (join code zjpwgnrd52xjtq6z23rb). It will trust the same devices, passkeys and CI or agent keys as the Server that admits it, and none that Server removed."}
+{"at":"2026-12-09T17:13:42Z","event":"note","message":"Added Server gamma."}
+{"at":"2026-12-09T17:13:42Z","event":"note","message":"Catching up with your other Servers…"}
+{"at":"2026-12-09T17:13:43Z","event":"note","message":"Starting Globals on gamma"}
+{"at":"2026-12-09T17:13:43Z","event":"note","message":"  ingress on gamma: pending"}
+{"at":"2026-12-09T17:13:43Z","event":"service","phase":"pending","server":"gamma","service":"ingress"}
+{"at":"2026-12-09T17:13:43Z","event":"note","message":"  ingress on gamma: creating"}
+{"at":"2026-12-09T17:13:43Z","event":"service","phase":"creating","server":"gamma","service":"ingress"}
+{"at":"2026-12-09T17:13:44Z","event":"note","message":"  ingress on gamma: running"}
+{"at":"2026-12-09T17:13:44Z","event":"service","phase":"running","server":"gamma","service":"ingress"}
+{"at":"2026-12-09T17:13:44Z","event":"note","message":"1 running · across 1 server"}
+{"at":"2026-12-09T17:13:44Z","event":"note","message":"Server gamma is ready."}
+{"server":{"machine":{"accepts_builds":true,"accepts_ingress":true,"accepts_services":true,"advertised_endpoints":["192.168.176.4:51820","203.0.113.10:51820"],"build_concurrency":null,"id":"4a7ee27bc2314a228ba3dc6a7c3742e1","labels":{"region":"default"},"name":"gamma","public_ip":"203.0.113.10","public_key":"5jHejOD32Uog0Hu4hJ2AFwDOaCkb59zD1M3fVBX2Jhc=","runtime":{"architecture":"x86_64","daemon_version":"0.4.2-beta.1","device_enforcement":null,"docker_version":"29.1.3","hostname":"9fce2aa4a5d2","kernel_version":"6.8.0-151-generic","leaving":false,"management_identity":null,"memory_total_bytes":67421605888,"os_pretty_name":"Ubuntu 24.04.5 LTS","store_filesystem":"ext4","store_syncs_commits":true},"subnet":"10.210.2.0/24"}},"warnings":["Docker only (not recommended): Volumes on this Server get no size limits, and it won't get backups, Server moves or zero-downtime migrations as they arrive."]}
 ```
 
 ### server add: found a second, separate Cluster (rich ingress progress) (TTY)
 
 ```console
-$ ployz server add --standalone --no-install root@192.168.128.5 --name solo --cluster-name solo --ployz-config /tmp/ployz-cap-home/solo.yaml
+$ ployz server add --standalone --no-install root@192.168.176.5 --name solo --cluster-name solo --ployz-config /tmp/ployz-cap-home/solo.yaml
 ```
 
 TTY rendering (ANSI stripped; carriage-return redraws shown as separate lines; raw in .ansi):
@@ -99,7 +98,7 @@ TTY rendering (ANSI stripped; carriage-return redraws shown as separate lines; r
 Switched context to default.
 Initialised Server solo.
 Waiting for the Server to be ready…
-Approved this computer's device dvkiqpehsb on solo.
+Approved this computer's device nlvzrdp4sj on solo.
 # exit 0
 ```
 
@@ -120,14 +119,14 @@ error: Ployz couldn't reach your Server's daemon.
 ### server add: without --standalone (needs Cloud login)
 
 ```console
-$ ployz server add root@192.168.128.4
+$ ployz server add root@192.168.176.4
 # exit 2
 ```
 
 stderr:
 ```
 error: Ployz can't ask for the enrollment token, as there's no terminal to ask in, and this context's Cluster runs without Cloud. Add --standalone to join it.
-retry: ployz server add '<DESTINATION>' --standalone
+retry: ployz server add root@192.168.176.4 --standalone
 ```
 
 ### server ls
@@ -140,9 +139,9 @@ $ ployz server ls
 stdout:
 ```
 SERVER	REGION	POOL	MEMBERSHIP	STORAGE	PUBLIC IP	SUBNET	DAEMON	OS
-alpha	default	-	up	Docker only	203.0.113.10	10.210.0.0/24	0.4.0-beta.6	Ubuntu 24.04.5 LTS x86_64
-beta	default	-	up	Docker only	203.0.113.10	10.210.1.0/24	0.4.0-beta.6	Ubuntu 24.04.5 LTS x86_64
-gamma	default	-	up	Docker only	203.0.113.10	10.210.2.0/24	0.4.0-beta.6	Ubuntu 24.04.5 LTS x86_64
+alpha	default	-	up	Docker only	203.0.113.10	10.210.0.0/24	0.4.2-beta.1	Ubuntu 24.04.5 LTS x86_64
+beta	default	-	up	Docker only	203.0.113.10	10.210.1.0/24	0.4.2-beta.1	Ubuntu 24.04.5 LTS x86_64
+gamma	default	-	up	Docker only	203.0.113.10	10.210.2.0/24	0.4.2-beta.1	Ubuntu 24.04.5 LTS x86_64
 ```
 
 stderr:
@@ -172,35 +171,35 @@ stdout:
         "accepts_ingress": true,
         "accepts_services": true,
         "advertised_endpoints": [
-          "192.168.128.2:51820",
+          "192.168.176.2:51820",
           "203.0.113.10:51820"
         ],
         "build_concurrency": null,
-        "id": "f73a7d5f15ed40db8cdb3b0766344083",
+        "id": "5c24d23080464796ae26a20a87ea1dc3",
         "labels": {
           "region": "default"
         },
         "name": "alpha",
         "public_ip": "203.0.113.10",
-        "public_key": "uryjYBs2NDBiuY5XwagAlj2NbV4oZaCm0LT0MU0gTC0=",
+        "public_key": "VgSvVW2uz1gUUeYYx0ofQPZo2H/mRsQJUudDjbLZKgQ=",
         "runtime": {
           "architecture": "x86_64",
           "building": false,
-          "daemon_version": "0.4.0-beta.6",
+          "daemon_version": "0.4.2-beta.1",
           "device_enforcement": true,
           "docker_disk_flags": {
             "nearly_full": false,
             "under_build_floor": true
           },
           "docker_version": "29.1.3",
-          "hostname": "ea9f0ff99a73",
+          "hostname": "245bea787dfb",
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
-          "management_identity": "adaa87cc9ad2349d672113ba2cb73d96351f437380431f90e10c2d5aae3320a3",
+          "management_identity": "e7c70cecbcde36f6d80e69520bab5af11211a4cde369b1326aa5d4eeaf8403c6",
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
           "storage": {
-            "observed_at_unix_seconds": 1796450754,
+            "observed_at_unix_seconds": 1796836398,
             "storage": {
               "state": "stateless"
             }
@@ -224,35 +223,35 @@ stdout:
         "accepts_ingress": true,
         "accepts_services": true,
         "advertised_endpoints": [
-          "192.168.128.3:51820",
+          "192.168.176.3:51820",
           "203.0.113.10:51820"
         ],
         "build_concurrency": null,
-        "id": "fd7e32fc1b0e4c44af605bb3a25adacd",
+        "id": "33295477ffc144f7a12803048a4cdca1",
         "labels": {
           "region": "default"
         },
         "name": "beta",
         "public_ip": "203.0.113.10",
-        "public_key": "qKKU6MQE433XrCS0+/15pZEG8JPrBUwThtR3nKQu9go=",
+        "public_key": "WAfEDT+jGMnt0x7mqCUYSGrtCGR2On5EaUvOtVU9eGQ=",
         "runtime": {
           "architecture": "x86_64",
           "building": false,
-          "daemon_version": "0.4.0-beta.6",
+          "daemon_version": "0.4.2-beta.1",
           "device_enforcement": true,
           "docker_disk_flags": {
             "nearly_full": false,
             "under_build_floor": true
           },
           "docker_version": "29.1.3",
-          "hostname": "9039fe500084",
+          "hostname": "99cf76a88bc4",
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
-          "management_identity": "168986678145957eadb7e4ab907cecef882f98d5f8cc26ff4ad4a868f11e1112",
+          "management_identity": "50724835594648cfcb02e227151ea7e93482b12e02f54e649fda8689424ecb83",
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
           "storage": {
-            "observed_at_unix_seconds": 1796450776,
+            "observed_at_unix_seconds": 1796836417,
             "storage": {
               "state": "stateless"
             }
@@ -282,35 +281,35 @@ stdout:
         "accepts_ingress": true,
         "accepts_services": true,
         "advertised_endpoints": [
-          "192.168.128.4:51820",
+          "192.168.176.4:51820",
           "203.0.113.10:51820"
         ],
         "build_concurrency": null,
-        "id": "a5c34610152840faa932bd5a5878ddb4",
+        "id": "4a7ee27bc2314a228ba3dc6a7c3742e1",
         "labels": {
           "region": "default"
         },
         "name": "gamma",
         "public_ip": "203.0.113.10",
-        "public_key": "wGSRMaHzZo3zuSjpX4X0xdiqixUb0pN3CUm87pcEeHY=",
+        "public_key": "5jHejOD32Uog0Hu4hJ2AFwDOaCkb59zD1M3fVBX2Jhc=",
         "runtime": {
           "architecture": "x86_64",
           "building": false,
-          "daemon_version": "0.4.0-beta.6",
+          "daemon_version": "0.4.2-beta.1",
           "device_enforcement": true,
           "docker_disk_flags": {
             "nearly_full": false,
             "under_build_floor": true
           },
           "docker_version": "29.1.3",
-          "hostname": "0e21907c0b31",
+          "hostname": "9fce2aa4a5d2",
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
-          "management_identity": "9d41c8bbe616842f786ebc6e0bbe7c8e1186b2b692571a4bc723f46463409a9d",
+          "management_identity": "a14aac2d91c4144bba0810754bc9ba0ea57025b0c269e05381a09ccaed49d55a",
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
           "storage": {
-            "observed_at_unix_seconds": 1796450781,
+            "observed_at_unix_seconds": 1796836422,
             "storage": {
               "state": "stateless"
             }
@@ -352,27 +351,27 @@ $ ployz server show alpha
 stdout:
 ```
 server = alpha
-id = f73a7d5f15ed40db8cdb3b0766344083
+id = 5c24d23080464796ae26a20a87ea1dc3
 phase = participating
 os = Ubuntu 24.04.5 LTS x86_64
 kernel = 6.8.0-151-generic
-hostname = ea9f0ff99a73
-daemon = 0.4.0-beta.6
+hostname = 245bea787dfb
+daemon = 0.4.2-beta.1
 docker = 29.1.3
 public ip = 203.0.113.10
 subnet = 10.210.0.0/24
 accepts = services, builds, ingress
 labels = region=default
-endpoints = 192.168.128.2:51820, 203.0.113.10:51820
+endpoints = 192.168.176.2:51820, 203.0.113.10:51820
 storage = Docker only
 store = ext4
-cpu = 24 CPUs, load 17.01
-memory = 51.2 GB available of 67.4 GB
-docker disk = 131.2 GB free of 2 TB
+cpu = 24 CPUs, load 14.78
+memory = 31.1 GB available of 67.4 GB
+docker disk = 81.2 GB free of 2 TB
 containers = 2
-peer = beta 0.0 ms
 peer = gamma 0.0 ms
-management = device-odn6qxiqwc
+peer = beta 0.0 ms
+management = device-gp7j5dcpfj
 kept volumes = none
 ```
 
@@ -394,38 +393,47 @@ stdout:
   "kept_volumes": [],
   "server": {
     "advertised_endpoints": [
-      "192.168.128.2:51820",
+      "192.168.176.2:51820",
       "203.0.113.10:51820"
     ],
     "devices": [
-      "6506f77b26b020ef9723c86505561dd3e17aa647d946868efa43f509d29fca5d"
+      "225ffe481f2ec7717f972389f52e646798a60614a82bfe6b068f3989c9fd5d72"
     ],
     "founding": {
       "kind": "standalone"
     },
-    "id": "f73a7d5f15ed40db8cdb3b0766344083",
+    "id": "5c24d23080464796ae26a20a87ea1dc3",
     "machine": {
       "accepts_builds": true,
       "accepts_ingress": true,
       "accepts_services": true,
       "advertised_endpoints": [
-        "192.168.128.2:51820",
+        "192.168.176.2:51820",
         "203.0.113.10:51820"
       ],
       "build_concurrency": null,
-      "id": "f73a7d5f15ed40db8cdb3b0766344083",
+      "id": "5c24d23080464796ae26a20a87ea1dc3",
       "labels": {
         "region": "default"
       },
       "name": "alpha",
       "public_ip": "203.0.113.10",
-      "public_key": "uryjYBs2NDBiuY5XwagAlj2NbV4oZaCm0LT0MU0gTC0=",
+      "public_key": "VgSvVW2uz1gUUeYYx0ofQPZo2H/mRsQJUudDjbLZKgQ=",
       "runtime": {
         "architecture": "x86_64",
         "capabilities": [
+          "ployz.authority.admitted-versions.v1",
           "ployz.authority.key-prior.v1",
           "ployz.authority.parent-versions.v1",
           "ployz.authority.scoped-keys.v1",
+          "ployz.backup.bucket.v1",
+          "ployz.backup.key-copy.read.v1",
+          "ployz.backup.key-copy.v1",
+          "ployz.backup.list.v1",
+          "ployz.backup.now.v1",
+          "ployz.backup.record.read.v1",
+          "ployz.baton.hand.v1",
+          "ployz.baton.status.v1",
           "ployz.build.grant.holder.v1",
           "ployz.build.grant.inspect.v1",
           "ployz.build.grant.mint.v1",
@@ -463,8 +471,10 @@ stdout:
           "ployz.image.pull-from-machine.v1",
           "ployz.image.pull.v1",
           "ployz.ingress.doors.v1",
+          "ployz.ingress.login.v1",
           "ployz.ingress.tunnel.v1",
           "ployz.logs.tail.v1",
+          "ployz.machine.end-session.v1",
           "ployz.machine.enroll-for-recovery.v1",
           "ployz.machine.enroll.v1",
           "ployz.machine.forget-versions.v1",
@@ -502,6 +512,8 @@ stdout:
           "ployz.runtime.changes.v1",
           "ployz.sealing.generate.v1",
           "ployz.sealing.install.v1",
+          "ployz.sealing.passkey-recover.v1",
+          "ployz.sealing.passkey-wrap.v1",
           "ployz.sealing.recover.v1",
           "ployz.sealing.share.v1",
           "ployz.sealing.wrap.v1",
@@ -518,6 +530,7 @@ stdout:
           "ployz.volume.kept.list.v1",
           "ployz.volume.kept.remove.v1",
           "ployz.volume.list.v1",
+          "ployz.volume.mirror.v1",
           "ployz.volume.origin.v1",
           "ployz.volume.remove-exact.v1",
           "ployz.volume.remove.v1",
@@ -525,6 +538,8 @@ stdout:
           "ployz.volume.seed.v1",
           "ployz.volume.size.set.v1",
           "ployz.volume.size.shrink.v1",
+          "ployz.volume.snapshot.list.v1",
+          "ployz.volume.snapshot.v1",
           "ployz.volume.start.image.v1",
           "ployz.volume.start.v1",
           "ployz.volume.trash-empty.v1",
@@ -532,10 +547,10 @@ stdout:
           "ployz.volume.trash.approval.v1",
           "ployz.volume.trash.v1"
         ],
-        "daemon_version": "0.4.0-beta.6",
+        "daemon_version": "0.4.2-beta.1",
         "device_enforcement": null,
         "docker_version": "29.1.3",
-        "hostname": "ea9f0ff99a73",
+        "hostname": "245bea787dfb",
         "kernel_version": "6.8.0-151-generic",
         "leaving": false,
         "management_identity": null,
@@ -547,21 +562,21 @@ stdout:
       "subnet": "10.210.0.0/24"
     },
     "management_clients": [
-      "device-odn6qxiqwc"
+      "device-gp7j5dcpfj"
     ],
     "passkeys": [],
     "phase": "participating",
-    "public_key": "uryjYBs2NDBiuY5XwagAlj2NbV4oZaCm0LT0MU0gTC0=",
+    "public_key": "VgSvVW2uz1gUUeYYx0ofQPZo2H/mRsQJUudDjbLZKgQ=",
     "removed_grants": [],
     "removed_keys": [],
     "rtts": [
       {
-        "address": "[fdcc:a8a2:94e8:c404:e37d:d7ac:24b4:fbfd]:7570",
+        "address": "[fdcc:e631:de8c:e0f7:d94a:20d0:7bb8:849d]:7570",
         "machine": {
-          "id": "fd7e32fc1b0e4c44af605bb3a25adacd",
-          "name": "beta"
+          "id": "4a7ee27bc2314a228ba3dc6a7c3742e1",
+          "name": "gamma"
         },
-        "peer_id": "891e6494-4dda-4a31-b83b-025b53a39653",
+        "peer_id": "5f56b743-b4e0-4394-ade6-44266d86b0c6",
         "statistics": {
           "median_ns": 0,
           "population_stddev_ns": 0
@@ -571,12 +586,12 @@ stdout:
         }
       },
       {
-        "address": "[fdcc:c064:9131:a1f3:668d:f3b9:28e9:5f85]:7570",
+        "address": "[fdcc:5807:c40d:3fa3:18c9:edd3:1ee6:a825]:7570",
         "machine": {
-          "id": "a5c34610152840faa932bd5a5878ddb4",
-          "name": "gamma"
+          "id": "33295477ffc144f7a12803048a4cdca1",
+          "name": "beta"
         },
-        "peer_id": "a6bda5eb-6291-4c5b-8bc7-71c0dee593b5",
+        "peer_id": "ef3b98e6-b5a6-4a19-8ada-aff74cab6b52",
         "statistics": {
           "median_ns": 0,
           "population_stddev_ns": 0
@@ -588,15 +603,15 @@ stdout:
     ],
     "sealing": {
       "kind": "held",
-      "public_key": "w6LCqv8ch6qzxCmuGG1yZx3G9z2CHz9aehjz+hygPxw="
+      "public_key": "bK6x3tk2zAjCjxvulaKNgegjccxAs+K2AuqBXOcyLgk="
     },
     "storage": {
       "state": "stateless"
     },
     "store_version": {
-      "26c20a38f6094fd78ad402eb2e931959": 8,
-      "891e64944dda4a31b83b025b53a39653": 5,
-      "a6bda5eb62914c5b8bc771c0dee593b5": 4
+      "5f56b743b4e04394ade644266d86b0c6": 3,
+      "cc4550b187394f52a1f02d4f8ed900b1": 9,
+      "ef3b98e6b5a64a198adaaff74cab6b52": 3
     },
     "telemetry": {
       "bridge": {
@@ -607,13 +622,13 @@ stdout:
       "host": {
         "build_cache_floor_bytes": 395020645160,
         "cpu_count": 24,
-        "docker_root_free_bytes": 131151888384,
+        "docker_root_free_bytes": 81152012288,
         "docker_root_total_bytes": 1975103225856,
-        "load_average_milli": 17010,
+        "load_average_milli": 14780,
         "managed_containers": 2,
-        "memory_available_bytes": 51148705792,
+        "memory_available_bytes": 30919131136,
         "memory_total_bytes": 67421605888,
-        "observed_at_unix_seconds": 1796450792
+        "observed_at_unix_seconds": 1796836432
       },
       "scope": "full"
     }
@@ -634,9 +649,9 @@ $ ployz server logs -n 5
 
 stdout:
 ```
-2026-12-05T06:06:33+00:00 alpha ployz | ployz testkit journal entry
-2026-12-05T06:06:33+00:00 beta ployz | ployz testkit journal entry
-2026-12-05T06:06:33+00:00 gamma ployz | ployz testkit journal entry
+2026-12-09T17:13:52+00:00 alpha ployz | ployz testkit journal entry
+2026-12-09T17:13:52+00:00 beta ployz | ployz testkit journal entry
+2026-12-09T17:13:52+00:00 gamma ployz | ployz testkit journal entry
 ```
 
 ### server logs --json
@@ -647,9 +662,9 @@ $ ployz server logs -n 5 --json | head -5
 
 stdout (first lines):
 ```
-{"container":null,"container_id":null,"deployment":null,"hook":null,"level":"info","line":"ployz testkit journal entry","machine":"alpha","message":"ployz testkit journal entry\n","service":"ployz","service_id":null,"stream":"stdout","timestamp":"2026-12-05T06:06:33+00:00","ts":"2026-12-05T06:06:33.000000000Z"}
-{"container":null,"container_id":null,"deployment":null,"hook":null,"level":"info","line":"ployz testkit journal entry","machine":"beta","message":"ployz testkit journal entry\n","service":"ployz","service_id":null,"stream":"stdout","timestamp":"2026-12-05T06:06:33+00:00","ts":"2026-12-05T06:06:33.000000000Z"}
-{"container":null,"container_id":null,"deployment":null,"hook":null,"level":"info","line":"ployz testkit journal entry","machine":"gamma","message":"ployz testkit journal entry\n","service":"ployz","service_id":null,"stream":"stdout","timestamp":"2026-12-05T06:06:33+00:00","ts":"2026-12-05T06:06:33.000000000Z"}
+{"container":null,"container_id":null,"deployment":null,"hook":null,"level":"info","line":"ployz testkit journal entry","machine":"alpha","message":"ployz testkit journal entry\n","service":"ployz","service_id":null,"stream":"stdout","timestamp":"2026-12-09T17:13:53+00:00","ts":"2026-12-09T17:13:53.000000000Z"}
+{"container":null,"container_id":null,"deployment":null,"hook":null,"level":"info","line":"ployz testkit journal entry","machine":"beta","message":"ployz testkit journal entry\n","service":"ployz","service_id":null,"stream":"stdout","timestamp":"2026-12-09T17:13:53+00:00","ts":"2026-12-09T17:13:53.000000000Z"}
+{"container":null,"container_id":null,"deployment":null,"hook":null,"level":"info","line":"ployz testkit journal entry","machine":"gamma","message":"ployz testkit journal entry\n","service":"ployz","service_id":null,"stream":"stdout","timestamp":"2026-12-09T17:13:53+00:00","ts":"2026-12-09T17:13:53.000000000Z"}
 ```
 
 ### server clean (list orphan Namespaces)
@@ -748,17 +763,17 @@ stdout:
       "accepts_ingress": true,
       "accepts_services": true,
       "advertised_endpoints": [
-        "192.168.128.4:51820",
+        "192.168.176.4:51820",
         "203.0.113.10:51820"
       ],
       "build_concurrency": null,
-      "id": "a5c34610152840faa932bd5a5878ddb4",
+      "id": "4a7ee27bc2314a228ba3dc6a7c3742e1",
       "join_approval": {
-        "body": "{\"admitting_machines\":[\"f73a7d5f15ed40db8cdb3b0766344083\"],\"bootstrap\":[{\"advertised_endpoints\":[\"192.168.128.2:51820\",\"203.0.113.10:51820\"],\"id\":\"f73a7d5f15ed40db8cdb3b0766344083\",\"name\":\"alpha\",\"policy\":{\"accepts_builds\":true,\"accepts_ingress\":true,\"accepts_services\":true,\"labels\":{\"region\":\"default\"}},\"public_ip\":\"203.0.113.10\",\"public_key\":[186,188,163,96,27,54,52,48,98,185,142,87,193,168,0,150,61,141,109,94,40,101,160,166,208,180,244,49,77,32,76,45],\"subnet\":\"10.210.0.0/24\"},{\"advertised_endpoints\":[\"192.168.128.3:51820\",\"203.0.113.10:51820\"],\"id\":\"fd7e32fc1b0e4c44af605bb3a25adacd\",\"name\":\"beta\",\"policy\":{\"accepts_builds\":true,\"accepts_ingress\":true,\"accepts_services\":true,\"labels\":{\"region\":\"default\"}},\"public_ip\":\"203.0.113.10\",\"public_key\":[168,162,148,232,196,4,227,125,215,172,36,180,251,253,121,165,145,6,240,147,235,5,76,19,134,212,119,156,164,46,246,10],\"subnet\":\"10.210.1.0/24\"}],\"cluster\":\"w6LCqv8ch6qzxCmuGG1yZx3G9z2CHz9aehjz+hygPxw=\",\"devices\":[\"6506f77b26b020ef9723c86505561dd3e17aa647d946868efa43f509d29fca5d\"],\"expires_at\":1796451679862,\"issued_at\":1796450779862,\"machine\":{\"advertised_endpoints\":[\"192.168.128.4:51820\",\"203.0.113.10:51820\"],\"id\":\"a5c34610152840faa932bd5a5878ddb4\",\"name\":\"gamma\",\"policy\":{\"accepts_builds\":true,\"accepts_ingress\":true,\"accepts_services\":true,\"labels\":{\"region\":\"default\"}},\"public_ip\":\"203.0.113.10\",\"public_key\":[192,100,145,49,161,243,102,141,243,185,40,233,95,133,244,197,216,170,139,21,27,210,147,119,9,73,188,238,151,4,120,118],\"subnet\":\"10.210.2.0/24\"},\"network\":\"10.210.0.0/16\",\"sealing_recipient\":[192,100,145,49,161,243,102,141,243,185,40,233,95,133,244,197,216,170,139,21,27,210,147,119,9,73,188,238,151,4,120,118],\"signer\":\"6506f77b26b020ef9723c86505561dd3e17aa647d946868efa43f509d29fca5d\"}",
+        "body": "{\"admitting_machines\":[\"5c24d23080464796ae26a20a87ea1dc3\"],\"bootstrap\":[{\"advertised_endpoints\":[\"192.168.176.2:51820\",\"203.0.113.10:51820\"],\"id\":\"5c24d23080464796ae26a20a87ea1dc3\",\"name\":\"alpha\",\"policy\":{\"accepts_builds\":true,\"accepts_ingress\":true,\"accepts_services\":true,\"labels\":{\"region\":\"default\"}},\"public_ip\":\"203.0.113.10\",\"public_key\":[86,4,175,85,109,174,207,88,20,81,230,24,199,74,31,64,246,104,216,127,230,70,196,9,82,231,67,141,178,217,42,4],\"subnet\":\"10.210.0.0/24\"},{\"advertised_endpoints\":[\"192.168.176.3:51820\",\"203.0.113.10:51820\"],\"id\":\"33295477ffc144f7a12803048a4cdca1\",\"name\":\"beta\",\"policy\":{\"accepts_builds\":true,\"accepts_ingress\":true,\"accepts_services\":true,\"labels\":{\"region\":\"default\"}},\"public_ip\":\"203.0.113.10\",\"public_key\":[88,7,196,13,63,163,24,201,237,211,30,230,168,37,24,72,106,237,8,100,118,58,126,68,105,75,206,181,85,61,120,100],\"subnet\":\"10.210.1.0/24\"}],\"cluster\":\"bK6x3tk2zAjCjxvulaKNgegjccxAs+K2AuqBXOcyLgk=\",\"devices\":[\"225ffe481f2ec7717f972389f52e646798a60614a82bfe6b068f3989c9fd5d72\"],\"expires_at\":1796837320716,\"issued_at\":1796836420716,\"machine\":{\"advertised_endpoints\":[\"192.168.176.4:51820\",\"203.0.113.10:51820\"],\"id\":\"4a7ee27bc2314a228ba3dc6a7c3742e1\",\"name\":\"gamma\",\"policy\":{\"accepts_builds\":true,\"accepts_ingress\":true,\"accepts_services\":true,\"labels\":{\"region\":\"default\"}},\"public_ip\":\"203.0.113.10\",\"public_key\":[230,49,222,140,224,247,217,74,32,208,123,184,132,157,128,23,0,206,104,41,27,231,220,195,212,205,223,84,21,246,38,23],\"subnet\":\"10.210.2.0/24\"},\"network\":\"10.210.0.0/16\",\"sealing_recipient\":[230,49,222,140,224,247,217,74,32,208,123,184,132,157,128,23,0,206,104,41,27,231,220,195,212,205,223,84,21,246,38,23],\"signer\":\"225ffe481f2ec7717f972389f52e646798a60614a82bfe6b068f3989c9fd5d72\"}",
         "signatures": [
           {
-            "key": "6506f77b26b020ef9723c86505561dd3e17aa647d946868efa43f509d29fca5d",
-            "signature": "e87a308177c9f5c126218333a9a3d956d53d5f78281b96bce60e2ec2c3dbc575a38811d99892b7586013e75622fe79ba75497e7495f7d0ec2839a4a3d5818203"
+            "key": "225ffe481f2ec7717f972389f52e646798a60614a82bfe6b068f3989c9fd5d72",
+            "signature": "daf8b5580c315cdd0812ce3e958983d263659d3d7c6de2b07d1cb3f1b2f298c0299dbc20044165d9c788ab9136a0e290265013746310f075f3757488a3a3d609"
           }
         ]
       },
@@ -767,13 +782,13 @@ stdout:
       },
       "name": "gamma",
       "public_ip": "203.0.113.10",
-      "public_key": "wGSRMaHzZo3zuSjpX4X0xdiqixUb0pN3CUm87pcEeHY=",
+      "public_key": "5jHejOD32Uog0Hu4hJ2AFwDOaCkb59zD1M3fVBX2Jhc=",
       "runtime": {
         "architecture": "x86_64",
-        "daemon_version": "0.4.0-beta.6",
+        "daemon_version": "0.4.2-beta.1",
         "device_enforcement": null,
         "docker_version": "29.1.3",
-        "hostname": "0e21907c0b31",
+        "hostname": "9fce2aa4a5d2",
         "kernel_version": "6.8.0-151-generic",
         "leaving": false,
         "management_identity": null,
@@ -809,7 +824,7 @@ $ ployz server upgrade 0.2.3 gamma
 
 stderr:
 ```
-error: Upgrading to 0.2.3 would downgrade Server gamma from 0.4.0-beta.6, which needs your yes, and there's no terminal to ask in. A newer CLI and Ployz Cloud can't reach a Server on it through the relay, so upgrading it again may take SSH. Pass --allow-downgrade to downgrade anyway. Nothing upgraded.
+error: Upgrading to 0.2.3 would downgrade Server gamma from 0.4.2-beta.1, which needs your yes, and there's no terminal to ask in. A newer CLI and Ployz Cloud can't reach a Server on it through the relay, so upgrading it again may take SSH. Pass --allow-downgrade to downgrade anyway. Nothing upgraded.
 retry: ployz server upgrade 0.2.3 gamma --allow-downgrade
 ```
 
@@ -822,7 +837,7 @@ $ ployz server upgrade 0.2.3 gamma --json
 
 stdout:
 ```
-{"error":{"cause":[],"code":"confirmation_required","details":{"downgrade":[{"server":"a5c34610152840faa932bd5a5878ddb4","version":"0.4.0-beta.6"}],"retry":"ployz --json server upgrade 0.2.3 gamma --allow-downgrade","target":"0.2.3"},"message":"Upgrading to 0.2.3 would downgrade Server gamma from 0.4.0-beta.6, which needs your yes, and nothing prompts under --json. A newer CLI and Ployz Cloud can't reach a Server on it through the relay, so upgrading it again may take SSH. Pass --allow-downgrade to downgrade anyway. Nothing upgraded."}}
+{"error":{"cause":[],"code":"confirmation_required","details":{"downgrade":[{"server":"4a7ee27bc2314a228ba3dc6a7c3742e1","version":"0.4.2-beta.1"}],"retry":"ployz --json server upgrade 0.2.3 gamma --allow-downgrade","target":"0.2.3"},"message":"Upgrading to 0.2.3 would downgrade Server gamma from 0.4.2-beta.1, which needs your yes, and nothing prompts under --json. A newer CLI and Ployz Cloud can't reach a Server on it through the relay, so upgrading it again may take SSH. Pass --allow-downgrade to downgrade anyway. Nothing upgraded."}}
 ```
 
 ### server forget (standalone)
@@ -847,32 +862,35 @@ $ ployz server drain beta
 TTY rendering (ANSI stripped; carriage-return redraws shown as separate lines; raw in .ansi):
 ```
 Server beta no longer accepts Services.
-shop-production/web  moved to gamma, old copy stopped  done
-Still on beta: ployz-system/ingress, ployz-system/ingress-holder
+shop-production/api  stays on beta (its Volume is on beta)
+Still on beta: ployz-system/ingress, ployz-system/ingress-holder, shop-production/api
 Turning the services role back on does not move anything back.
-# exit 0
+error: shop-production/api stays on beta.
+# exit 3
 ```
 
 ### server drain --json (rerun)
 
 ```console
 $ ployz server drain beta --json
-# exit 0
+# exit 3
 ```
 
 stdout:
 ```
 {
-  "complete": true,
+  "complete": false,
   "note": "Turning the services role back on does not move anything back.",
   "notes": [
-    "Server beta already accepts no Services."
+    "Server beta already accepts no Services.",
+    "shop-production/api  stays on beta (its Volume is on beta)"
   ],
   "remaining": {
     "kind": "observed",
     "services": [
       "ployz-system/ingress",
-      "ployz-system/ingress-holder"
+      "ployz-system/ingress-holder",
+      "shop-production/api"
     ],
     "unchosen": []
   },
@@ -881,35 +899,35 @@ stdout:
     "accepts_ingress": true,
     "accepts_services": false,
     "advertised_endpoints": [
-      "192.168.128.3:51820",
+      "192.168.176.3:51820",
       "203.0.113.10:51820"
     ],
     "build_concurrency": null,
-    "id": "fd7e32fc1b0e4c44af605bb3a25adacd",
+    "id": "33295477ffc144f7a12803048a4cdca1",
     "labels": {
       "region": "default"
     },
     "name": "beta",
     "public_ip": "203.0.113.10",
-    "public_key": "qKKU6MQE433XrCS0+/15pZEG8JPrBUwThtR3nKQu9go=",
+    "public_key": "WAfEDT+jGMnt0x7mqCUYSGrtCGR2On5EaUvOtVU9eGQ=",
     "runtime": {
       "architecture": "x86_64",
       "building": false,
-      "daemon_version": "0.4.0-beta.6",
+      "daemon_version": "0.4.2-beta.1",
       "device_enforcement": true,
       "docker_disk_flags": {
         "nearly_full": false,
         "under_build_floor": true
       },
       "docker_version": "29.1.3",
-      "hostname": "9039fe500084",
+      "hostname": "99cf76a88bc4",
       "kernel_version": "6.8.0-151-generic",
       "leaving": false,
-      "management_identity": "168986678145957eadb7e4ab907cecef882f98d5f8cc26ff4ad4a868f11e1112",
+      "management_identity": "50724835594648cfcb02e227151ea7e93482b12e02f54e649fda8689424ecb83",
       "memory_total_bytes": 67421605888,
       "os_pretty_name": "Ubuntu 24.04.5 LTS",
       "storage": {
-        "observed_at_unix_seconds": 1796450776,
+        "observed_at_unix_seconds": 1796836417,
         "storage": {
           "state": "stateless"
         }
@@ -919,10 +937,27 @@ stdout:
     },
     "subnet": "10.210.1.0/24"
   },
-  "services": [],
+  "services": [
+    {
+      "reason": {
+        "kind": "volume",
+        "server": {
+          "id": "33295477ffc144f7a12803048a4cdca1",
+          "name": "beta"
+        }
+      },
+      "result": "stays",
+      "service": "shop-production/api"
+    }
+  ],
   "services_role": "already_off",
   "stopped": null
 }
+```
+
+stderr:
+```
+error: shop-production/api stays on beta.
 ```
 
 ### server set --accepts-services=true
@@ -947,15 +982,12 @@ $ ployz server rm gamma --yes
 stdout:
 ```
 Removed Server gamma.
-Volume store was only on gamma; the Cluster no longer has it.
 ```
 
 stderr:
 ```
 ! Server gamma is running Services: shop-production/web.
-! No copies of Replicated Services were seen on the remaining Servers: shop-production/api. Their replicas were not moved.
 ! Replicated Services may now be under-replicated: shop-production/web. Their replicas were not moved.
-next: ployz deploy
 ```
 
 ### server rm --json (unknown now)
@@ -982,35 +1014,35 @@ stdout:
       "accepts_ingress": true,
       "accepts_services": true,
       "advertised_endpoints": [
-        "192.168.128.4:51820",
+        "192.168.176.4:51820",
         "203.0.113.10:51820"
       ],
       "build_concurrency": null,
-      "id": "a5c34610152840faa932bd5a5878ddb4",
+      "id": "4a7ee27bc2314a228ba3dc6a7c3742e1",
       "labels": {
         "region": "default"
       },
       "name": "gamma",
       "public_ip": "203.0.113.10",
-      "public_key": "wGSRMaHzZo3zuSjpX4X0xdiqixUb0pN3CUm87pcEeHY=",
+      "public_key": "5jHejOD32Uog0Hu4hJ2AFwDOaCkb59zD1M3fVBX2Jhc=",
       "runtime": {
         "architecture": "x86_64",
         "building": false,
-        "daemon_version": "0.4.0-beta.6",
+        "daemon_version": "0.4.2-beta.1",
         "device_enforcement": true,
         "docker_disk_flags": {
           "nearly_full": false,
           "under_build_floor": true
         },
         "docker_version": "29.1.3",
-        "hostname": "0e21907c0b31",
+        "hostname": "9fce2aa4a5d2",
         "kernel_version": "6.8.0-151-generic",
         "leaving": false,
-        "management_identity": "9d41c8bbe616842f786ebc6e0bbe7c8e1186b2b692571a4bc723f46463409a9d",
+        "management_identity": "a14aac2d91c4144bba0810754bc9ba0ea57025b0c269e05381a09ccaed49d55a",
         "memory_total_bytes": 67421605888,
         "os_pretty_name": "Ubuntu 24.04.5 LTS",
         "storage": {
-          "observed_at_unix_seconds": 1796451275,
+          "observed_at_unix_seconds": 1796836859,
           "storage": {
             "state": "stateless"
           }
@@ -1036,8 +1068,8 @@ $ ployz server ls
 stdout:
 ```
 SERVER	REGION	POOL	MEMBERSHIP	STORAGE	PUBLIC IP	SUBNET	DAEMON	OS
-alpha	default	-	up	Docker only	203.0.113.10	10.210.0.0/24	0.4.0-beta.6	Ubuntu 24.04.5 LTS x86_64
-beta	default	-	up	Docker only	203.0.113.10	10.210.1.0/24	0.4.0-beta.6	Ubuntu 24.04.5 LTS x86_64
+alpha	default	-	up	Docker only	203.0.113.10	10.210.0.0/24	0.4.2-beta.1	Ubuntu 24.04.5 LTS x86_64
+beta	default	-	up	Docker only	203.0.113.10	10.210.1.0/24	0.4.2-beta.1	Ubuntu 24.04.5 LTS x86_64
 ```
 
 stderr:

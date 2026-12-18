@@ -2,6 +2,7 @@ use crate::cluster::Call;
 use std::time::Duration;
 
 use clap::ArgMatches;
+use ployz_agent_tools::cloud::{AddingServer, AddingStep};
 use ployz_core::{
     Hint, InspectRequest, KeptVolume, LargePackets, ListKeptVolumesRequest, Machine,
     MachineDetails, MachineName, MachineObservation, MachineRuntime, MachineStorageObservation,
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::super::route::connect_or_none;
 use crate::handlers::shared::disk::{disk_warning, disk_warnings, size};
+use crate::handlers::shared::health::{storage_stuck, storage_stuck_all};
 use crate::{
     connect::{ConnectError, TARGET_RPC_TIMEOUT},
     handlers::{Error, leaf_matches, runtime},
@@ -46,6 +48,10 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
         for warning in disk_warnings(&machines) {
             ui::warn(warning.to_string());
         }
+        let now = chrono::Utc::now();
+        for stuck in storage_stuck_all(&machines) {
+            ui::warn(stuck.warning(now));
+        }
         for observed in machines
             .iter()
             .filter(|observed| drops_large_packets(observed))
@@ -57,6 +63,24 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
         }
         for link in unasked_dead_links(&machines, entry) {
             ui::warn(link.explained());
+        }
+        for adding in servers_being_added(leaf, context).await {
+            match &adding.failure {
+                Some(failure) => ui::warn(format!(
+                    "{} failed at its {} step. {}",
+                    adding.name.as_deref().unwrap_or("A Server being added"),
+                    failure.step.as_str(),
+                    super::enroll::failure_lines(failure)
+                )),
+                None => ui::note(printable(&format!(
+                    "{} is {}.",
+                    adding.name.as_deref().unwrap_or("A new Server"),
+                    match adding.step {
+                        AddingStep::Joining => "joining",
+                        AddingStep::Installing | AddingStep::Unrecognized => "installing Ployz",
+                    }
+                ))),
+            }
         }
         let listed = machines.iter().map(observation_json).collect::<Vec<_>>();
         let gaps = Gaps::default()
@@ -92,10 +116,7 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
                     ployz_core::Pool::of(machine)
                         .map_or_else(|| "-".to_owned(), |pool| pool.to_string()),
                 ),
-                Cell::status(
-                    observed.membership.as_str(),
-                    membership_tone(&observed.membership),
-                ),
+                membership_cell(observed),
                 Cell::from(published_storage(observed.storage)),
                 Cell::from(
                     machine
@@ -112,7 +133,22 @@ pub(in crate::handlers) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui
             ]);
         }
         out.fanout("servers", &listed, &gaps, || ui::rows(&table))
+            .map_err(Into::into)
     })
+}
+
+async fn servers_being_added(leaf: &ArgMatches, context: Option<&str>) -> Vec<AddingServer> {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        adding: Vec<AddingServer>,
+    }
+    let Some(credential) = super::super::route::cloud_sign_in(leaf, context).await else {
+        return Vec::new();
+    };
+    crate::cloud::account::call::<Answer>(&credential, reqwest::Method::GET, "server-adds", None)
+        .await
+        .map(|answer| answer.adding)
+        .unwrap_or_default()
 }
 
 /// The dead links to Servers this listing didn't ask, because membership reads them down.
@@ -141,6 +177,20 @@ fn never_joined(observed: &MachineObservation) -> String {
         ui::pasteable(&crate::enrollment::output::forget_unarrived(
             observed.machine.id
         ))
+    )
+}
+
+fn membership_cell(observed: &MachineObservation) -> Cell {
+    if matches!(
+        observed.membership,
+        MembershipObservation::Up | MembershipObservation::Suspect
+    ) && storage_stuck(observed).is_some()
+    {
+        return Cell::status("degraded (storage)", Tone::Change);
+    }
+    Cell::status(
+        observed.membership.as_str(),
+        membership_tone(&observed.membership),
     )
 }
 
@@ -381,6 +431,7 @@ async fn inspect(
             }
         },
     )
+    .map_err(Into::into)
 }
 
 fn unshown_reason(

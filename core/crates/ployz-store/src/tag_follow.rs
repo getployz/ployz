@@ -214,20 +214,33 @@ pub(crate) fn followed_tag(
     environment: &EnvironmentId,
     service: &SavedServiceIntent,
 ) -> Result<Option<String>, RpcError> {
-    let ServiceSource::Image { image, .. } = &service.config.source else {
+    let Some(image) = followable_image(service) else {
         return Ok(None);
+    };
+    let policy = crate::policy::load(tx, environment, &service.id)?;
+    Ok(policy.follows(&service.config.source).then_some(image))
+}
+
+pub(crate) fn followed_tag_with_policy(
+    service: &SavedServiceIntent,
+    policy: &crate::policy::Policy,
+) -> Option<String> {
+    let image = followable_image(service)?;
+    policy.follows(&service.config.source).then_some(image)
+}
+
+fn followable_image(service: &SavedServiceIntent) -> Option<String> {
+    let ServiceSource::Image { image, .. } = &service.config.source else {
+        return None;
     };
     if content_addressed(image)
         || ployz_core::is_built_image(image)
         || crate::registry::uses_login(service)
         || ployz_core::registry_image(image).is_err()
     {
-        return Ok(None);
+        return None;
     }
-    let policy = crate::policy::load(tx, environment, &service.id)?;
-    Ok(policy
-        .follows(&service.config.source)
-        .then(|| image.clone()))
+    Some(image.clone())
 }
 
 fn delivered(

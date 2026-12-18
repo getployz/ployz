@@ -1,6 +1,6 @@
 import { createFileRoute, useLoaderData } from "@tanstack/react-router";
 import { Schema } from "effect";
-import { prefetchRemote } from "#/collections/route-data";
+import { streamRemote } from "#/collections/route-data";
 import { requireStoreEnvironment } from "#/modules/config-store/store.route-data";
 import { DashboardPage } from "#/components/dashboard-page";
 import { analyticsViewQueryOptions, apiViewQueryOptions, errorsViewQueryOptions } from "#/modules/web-analytics/ui/analytics.queries";
@@ -16,7 +16,7 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_proje
     const environment = await requireStoreEnvironment(context, params);
     const scope = { organizationSlug: params.organizationSlug, environmentId: environment.id };
     const read = { window: deps.window, service: deps.service };
-    await prefetchRemote(context, deps.view === "api" ? apiViewQueryOptions(scope, read)
+    streamRemote(context, deps.view === "api" ? apiViewQueryOptions(scope, read)
       : deps.view === "errors" ? errorsViewQueryOptions(scope, read)
       : analyticsViewQueryOptions(scope, deps.range, deps.page));
   },

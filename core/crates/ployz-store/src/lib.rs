@@ -4,16 +4,17 @@
 //! for its typed answer. Runners, GitHub builds and automation have methods of
 //! their own. Storage is its only I/O.
 
+mod applied;
 mod auto_rule;
 mod automation;
 mod branch;
 mod build;
 mod builders;
+mod canvas;
 pub mod catalog;
 mod client_sealed;
 mod command;
 mod config_item;
-mod database;
 mod deployment;
 mod digest;
 mod domain;
@@ -29,6 +30,7 @@ mod permission;
 mod policy;
 mod pr_environment;
 mod project;
+mod project_plan;
 mod pull_request;
 mod query;
 mod region;
@@ -46,10 +48,13 @@ mod sealing;
 mod sealing_targets;
 mod service;
 mod settings;
+mod staged;
 mod stand_alone;
 mod storage;
 mod tag_follow;
 mod teardown;
+mod template;
+pub mod template_catalog;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub mod trace;
@@ -62,6 +67,7 @@ use std::collections::BTreeSet;
 
 use ployz_core::RpcError;
 
+pub use applied::{Applied, AppliedRecorded, Owned, RecordApplied};
 pub use auto_rule::{
     ApproveRule, ONLY_A_PERSON_SIGNS_RULES, RULE_APPROVE_GONE, RuleChange, RuleLine, RulePrior,
     RuleQuery, RuleState, RuleView, SavedRule, revoked_reason,
@@ -81,10 +87,6 @@ pub use build::{
 pub use builders::{BuildOrder, BuildOrderQuery, BuildOrderView, Builder, SetBuildOrder};
 pub use client_sealed::SecretValue;
 pub use command::*;
-pub use database::{
-    DATABASE_PASSWORD, DatabasePreset, DatabaseTemplate, NewDatabase, created, data_volume_name,
-    password_generator,
-};
 pub use deployment::loss::{VolumeLoss, docker_volume};
 pub use deployment::pick::{IMAGE_GONE, Pick};
 pub use deployment::{
@@ -98,9 +100,9 @@ pub use deployment::{
 };
 pub use domain::{
     AddDomain, ClusterDomain, ClusterDomainStatus, DnsLookup, Domain, DomainAction, DomainAdded,
-    DomainChange, DomainEvidence, DomainName, DomainQuery, DomainRow, DomainStaged, DomainStatus,
-    DomainView, DomainsQuery, DomainsView, PublishedHostname, RemoveDomain, SetGeneratedDomain,
-    TunnelEvidence,
+    DomainChange, DomainEdit, DomainEvidence, DomainName, DomainQuery, DomainRow, DomainStaged,
+    DomainStatus, DomainView, DomainsQuery, DomainsView, LoginShown, PublishedHostname,
+    RemoveDomain, SetGeneratedDomain, TunnelEvidence,
 };
 pub use error::{Accept, Confirmation, did_you_mean};
 pub use git::{AuthorizedRepository, CreateGitService};
@@ -112,6 +114,10 @@ pub use image_freshness::{ImageFreshness, ImageObservation};
 pub use permission::Permission;
 /// A Compare row's id, as Sync names it.
 pub use ployz_core::config::RowId;
+pub use project_plan::{
+    AppliedQuery, AppliedSummary, AppliedView, ProjectChange, ProjectChangeKind, ProjectField,
+    ProjectNode, ProjectPlanQuery, ProjectPlanView,
+};
 pub use pull_request::{
     ClosePreview, DeployPullRequestPreview, NotDeployed, OpenPreviewsQuery, OpenPreviewsView,
     PrPlansQuery, PrPlansView, PreviewLink, PreviewOutcome, PreviewPlan, PreviewRow,
@@ -142,6 +148,7 @@ pub use sealing::SealingKey;
 pub use settings::{
     Apply, NodeName, PlainValue, SecretCell, SecretInput, SettingPath, refuse_unknown_region,
 };
+pub use staged::{AgentVia, Staged, StagedBy, StagingAgent};
 pub use storage::Converted;
 pub use tag_follow::TagObserved;
 pub use teardown::{
@@ -150,11 +157,22 @@ pub use teardown::{
     OrganizationRemoved, ProjectsQuery, ProjectsView, RemovedBecause, SetDefaultEnvironment,
     SetEnvironmentAsks,
 };
+pub use template::{
+    EveryPath, MissingTemplateSecret, PlannedTemplateGroup, TEMPLATE_FEATURES, TemplateBuild,
+    TemplateCommandHealthcheck, TemplateConfig, TemplateConfigFile, TemplateDomain,
+    TemplateDomainChoice, TemplateEnvEntry, TemplateFeature, TemplateGroup, TemplateHealthcheck,
+    TemplateHttpHealthcheck, TemplateInput, TemplateInputKind, TemplateKind, TemplateLogin,
+    TemplateMount, TemplatePlanQuery, TemplatePlanView, TemplatePublic, TemplateSecretKind,
+    TemplateSecretSlot, TemplateService, TemplateSource, TemplateSpec, TemplateVolume, created,
+    unsupported_features, validate_template_spec,
+};
+pub use template_catalog::{TemplateIndex, TemplateIndexEntry, TemplateVariant};
 pub use trusted::{
     Approval, Asks, ObservationFailure, ObservationStage, RunningObservation, SealingRecipient,
     Signers, Trusted, VolumeObservation,
 };
-pub use variables::holds_secret_text;
+pub use variables::{DEFAULT_SECRET_GENERATOR, MadeSecret, SealedGenerated, holds_secret_text};
+pub use volume::birth::VolumeRestored;
 pub use volume::size::{Unheld, VolumeResized};
 
 /// Who is asking, and in which Organization. Every read and write is scoped to it.
@@ -266,7 +284,9 @@ impl ConfigStore {
         work: impl FnOnce(&mut Call<'_>) -> Result<T, RpcError>,
     ) -> Result<T, RpcError> {
         let trusted = trusted.held_by(who);
+        let by = trusted.staged_by(who);
         self.storage.write(|tx| {
+            let tx = &mut staged::Staging { tx, by: by.clone() };
             let trusted = trusted.naming(tx, who)?;
             work(&mut Call {
                 tx,

@@ -10,10 +10,11 @@ import { InstallCommand } from "./install-command";
 import { ADD_SERVERS_REFUSED } from "./use-install-line";
 
 /** The install line in a dialog. Each opening makes a new code. */
-export function AddServerDialog({ organizationSlug, label = "Add server", variant = "ink", firstServer = false }: {
+export function AddServerDialog({ organizationSlug, label = "Add server", variant = "ink", size, firstServer = false }: {
   organizationSlug: string;
   label?: ReactNode;
   variant?: ButtonVariants["variant"];
+  size?: ButtonVariants["size"];
   /** No Server yet: the line founds the Cluster, with its choices under Options. */
   firstServer?: boolean;
 }) {
@@ -21,7 +22,7 @@ export function AddServerDialog({ organizationSlug, label = "Add server", varian
   const gate = useRoleGate(organizationSlug, "servers:add", ADD_SERVERS_REFUSED);
   return (
     <>
-      <Button type="button" variant={variant} disabled={!gate.allowed} title={gate.reason} onClick={() => setOpen(true)}>
+      <Button type="button" variant={variant} size={size} disabled={!gate.allowed} title={gate.reason} onClick={() => setOpen(true)}>
         <PlusIcon data-icon="inline-start" />
         {label}
       </Button>

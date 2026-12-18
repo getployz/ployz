@@ -48,6 +48,38 @@ const FIELD_FLOOR: &[&str] = &[
 /// Each capability above the floor, and what a caller does when a Machine lacks it.
 const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
+        "ployz.authority.admitted-versions.v1",
+        "falls back: an older daemon refuses the unknown call, and a session-signed parent reads as unchecked as before",
+    ),
+    (
+        "ployz.authority.witness-session.v1",
+        "falls back: an older daemon refuses the unknown call, and the dashboard asks for the passkey instead",
+    ),
+    (
+        "ployz.backup.bucket.v1",
+        "refused legibly: nothing sends a backup bucket yet; Cloud must send it only to a Server advertising it, and an older daemon refuses the unknown call",
+    ),
+    (
+        "ployz.backup.now.v1",
+        "refused legibly: nothing sends Back up now yet; Cloud must send it only to a Server advertising it, and an older daemon refuses the unknown call",
+    ),
+    (
+        "ployz.backup.key-copy.v1",
+        "gated: `ployz recovery rotate` reads the contract first and names a Server that lacks it",
+    ),
+    (
+        "ployz.backup.key-copy.read.v1",
+        "gated: `ployz server add --standalone --bucket` reads the contract first and names a Server that lacks it",
+    ),
+    (
+        "ployz.backup.record.read.v1",
+        "gated: `ployz backup adopt` reads the contract first and names a Server that lacks it",
+    ),
+    (
+        "ployz.backup.list.v1",
+        "gated: `ployz backup list` reads the contract first and names a Server that lacks it",
+    ),
+    (
         "ployz.build.source.v1",
         "refused legibly: Cloud sends a source Build only to a Server it picked, and an older daemon refuses the unknown call, so the build fails naming that Server and nothing builds",
     ),
@@ -134,6 +166,14 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.container.retired-fence.v1",
         "gated: a downgrade to a release lacking it takes the reset fence out once that release runs, since its daemon would never clear an address it hands out again",
+    ),
+    (
+        "ployz.ingress.login.v1",
+        "gated: a Deploy of a Service with a Ployz login domain is refused while any ingress Server lacks it, naming those Servers to upgrade, since an older Ingress Proxy can't read the publication and keeps serving its last config",
+    ),
+    (
+        "ployz.service.command-modes.v1",
+        "gated: Builder selection for a source Build of a Service that sets `after`, `replaceEntrypoint` or a command as a list considers only Machines advertising it, and refuses naming each Machine that lacks it with its version, since an older daemon refuses those settings mid-build",
     ),
     (
         "ployz.volume.remove-exact.v1",
@@ -234,6 +274,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.serving.routed.v1",
         "claims nothing: a proxy whose daemon refuses it is unanswered, a gap that confirms no copy routed or unrouted",
+    ),
+    (
+        "ployz.serving.routes.hint.v1",
+        "falls back: deploy publish ignores Unsupported and transient errors and waits on Corrosion gossip as before",
     ),
     (
         "ployz.ingress.doors.v1",
@@ -340,6 +384,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: Ployz Cloud asks for a passkey and sends it only to a Server advertising ployz.volume.trash.approval.v1; an older daemon refuses an Operator's call as before, naming the capability",
     ),
     (
+        "ployz.volume.trash-restore-into.v1",
+        "gated: Ployz Cloud and the SDK restore an entry into a new Volume only on a Server advertising it; an older daemon refuses the call, naming the capability",
+    ),
+    (
         "ployz.volume.trash-empty.v1",
         "gated: Ployz Cloud asks for a passkey and sends it only to a Server advertising ployz.volume.trash.approval.v1; an older daemon refuses an Operator's call as before, naming the capability",
     ),
@@ -370,6 +418,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.baton.status.v1",
         "refused legibly: only a person reads it, and an older daemon refuses the unknown call, naming the capability",
+    ),
+    (
+        "ployz.machine.end-session.v1",
+        "refused legibly: an older daemon refuses the unknown call, naming the capability, and the session still ends at its window",
     ),
     (
         "ployz.machine.join.device-approval.v1",

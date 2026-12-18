@@ -5,21 +5,35 @@
  * rule approves, shows the lines it signs, and the passkey answers one bundle of them. Cloud only relays the plan, the
  * tag pins and the answer, and each Server checks every step.
  */
-import type { PlanView, PostedVersion, SavedRule, Unsigned, VersionsDraft } from "@ployz/sdk";
+import type { PlanView, PostedVersion, SavedRule, Signed, Unsigned, VersionsDraft } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { StoreRefused } from "#/lib/refusal";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
-import { type OnlyPasskey, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { type Approval, approve, type SessionOwner, type Signer } from "#/modules/passkeys/browser-session";
+import type { IdentityCard, OnlyPasskey } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { LOSS_MARK } from "#/modules/volume-placement/volume-placement.review";
 import type { DeployPlan, DeploySource, DeployTap } from "./deploy-tap.server";
-import { draftSource, type OwnerOf, priorFor, withdrawalsOf } from "./source-step";
+import { draftSource, type OwnerOf, priorFor, type VersionsAsked, withdrawalsOf } from "./source-step";
 
-/** What the Store refuses a plan with while a copied sealed value, such as a Database Preset's password, has no value yet. */
 export const Pending = Schema.Struct({
   environment: Schema.String,
-  pending: Schema.NonEmptyArray(Schema.Struct({ service: Schema.String, id: Schema.String, key: Schema.String, generated: Schema.String })),
+  pending: Schema.NonEmptyArray(Schema.Union([
+    Schema.Struct({ service: Schema.String, id: Schema.String, key: Schema.String, generated: Schema.String }),
+    Schema.Struct({
+      service: Schema.String,
+      id: Schema.String,
+      key: Schema.String,
+      input: Schema.String,
+      rules: Schema.optional(Schema.Struct({
+        minLength: Schema.optional(Schema.Number),
+        maxLength: Schema.optional(Schema.Number),
+        pattern: Schema.optional(Schema.String),
+        format: Schema.optional(Schema.Literal("email")),
+      })),
+    }),
+  ])),
 });
 export const isPending = Schema.is(Pending);
 
@@ -34,6 +48,8 @@ export function moved(version: string | null | undefined, written: number | null
 }
 
 const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ service: Schema.String })));
+const decodeSigned = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ namespace: Schema.String, service: Schema.String, digest: Schema.String })));
+const decodeWindow = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ expires_at: Schema.Number })));
 const decodePicked = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({
   builder_service: Schema.String, commit: Schema.String, run_services: Schema.Array(Schema.String),
 })));
@@ -42,6 +58,19 @@ const decodePicked = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Str
 export const versionService = (version: PostedVersion): string | null =>
   Option.getOrNull(Option.map(decodeBody(version.statement.body), ({ service }) => service));
 
+/** What `version` signs, or null for a body that doesn't read. */
+export const signedAs = (version: PostedVersion) => Option.getOrNull(decodeSigned(version.statement.body));
+
+/** Whether `version` signs `service` of `namespace` as `digest`, the spec its runner will send, under a session still open at `now`. */
+export const signs = (version: PostedVersion, place: { readonly namespace: string; readonly service: string; readonly digest: string | undefined }, now = Date.now()): boolean => {
+  const grant = version.statement.proposal?.session?.body;
+  const open = grant === undefined || Option.match(decodeWindow(grant), { onNone: () => false, onSome: ({ expires_at }) => expires_at > now });
+  return open && Option.match(decodeSigned(version.statement.body), {
+    onNone: () => false,
+    onSome: (body) => body.namespace === place.namespace && body.service === place.service && body.digest === place.digest,
+  });
+};
+
 export type PlannedPick = NonNullable<PlanView["picks"]>[number];
 
 export type SignedPick = NonNullable<AdmitDeploy["selected"]>[number];
@@ -49,21 +78,12 @@ export type SignedPick = NonNullable<AdmitDeploy["selected"]>[number];
 export const pickedService = (pick: SignedPick): string | null =>
   Option.getOrNull(Option.map(decodePicked(pick.body), ({ builder_service }) => builder_service));
 
-/** Whether `pick` still signs what the fresh plan picks for its builder: the same commit for the same Services. */
-export const pickStands = (pick: SignedPick, planned: readonly PlannedPick[]): boolean =>
-  Option.match(decodePicked(pick.body), {
-    onNone: () => false,
-    onSome: ({ builder_service, commit, run_services }) => planned.some((fresh) => fresh.builder_service === builder_service
-      && fresh.commit === commit && fresh.run_services.length === run_services.length
-      && fresh.run_services.every((service) => run_services.includes(service))),
-  });
-
 type RuleGeneration = "kept" | "new";
 
 export const picksToSign = (picks: readonly PlannedPick[], covered: ReadonlySet<string | null>, generation: RuleGeneration = "kept") =>
   picks.filter((pick) => (generation === "new" || pick.signs || pick.refresh) && !covered.has(pick.builder_service));
 
-export const pickedAt = ({ at }: AdmitDeploy): { at?: Record<string, string> } => {
+export const pickedAt = ({ at }: Pick<AdmitDeploy, "at">): { at?: Record<string, string> } => {
   const picked = Object.entries(at ?? {}).flatMap(([service, commit]) => commit === undefined ? [] : [[service, commit] as const]);
   return picked.length === 0 ? {} : { at: Object.fromEntries(picked) };
 };
@@ -76,6 +96,7 @@ export function reviewed(prepared: Prepared, planned: DeployPlan): Prepared {
     ask: {
       namespace: plan.namespace, services: [], draft: null, passkeys: [], command: prepared.command, plan: plan.version,
       prior: null, held: prepared.held, names: new Map(), picks: plan.picks ?? [], away: planned.tap.kind === "ready" ? planned.tap.away : [],
+      asked: null,
     },
   };
 }
@@ -133,7 +154,7 @@ export function admission(input: {
   const picks = picksToSign(plan.picks ?? [], carriedPickBuilders, rule.kind === "signed" ? "new" : "kept");
   // A rule swapped or changed after the tap would be kept, so it is refused.
   if (rule.kind === "signed" && rule.sourced === null) {
-    return { kind: "refused", reason: "This deploy's automatic deploy rule isn't the one your passkey signed. Approve it again.", unreached: false };
+    return { kind: "refused", reason: "This deploy's automatic deploy rule changed since you approved it. Approve it again.", unreached: false };
   }
   const unbuilt = (plan.sources ?? []).filter((service) => !covered.has(service) && !(rule.kind === "signed" && rule.sourced?.has(service)));
   const drafts = rule.kind === "none" && source?.kind === "sign";
@@ -142,7 +163,7 @@ export function admission(input: {
   if (servers.kind !== "ready") return { kind: "admit", source: false };
   const stops = blocked(open);
   if (stops !== null) return { kind: "refused", reason: stops, unreached: false };
-  if (asked) return { kind: "ask", reason: "Sign this deploy with your passkey on its approval page." };
+  if (asked) return { kind: "ask", reason: "Approve this deploy with your passkey on its approval page." };
   return { kind: "admit", source: rule.kind === "none" && source?.kind === "sign" && (plan.sources ?? []).length > 0 };
 }
 
@@ -170,6 +191,7 @@ export type Ask = {
   readonly names: ReadonlyMap<string, string>;
   readonly picks: readonly PlannedPick[];
   readonly away: readonly string[];
+  readonly asked: VersionsAsked | null;
 };
 
 /** Why a Deploy goes without the automatic deploy rule it needs, so pushes wait; `unchecked` when they may not. */
@@ -193,8 +215,6 @@ export async function prepareDeploy(
   /** How the rule names its repository's owner; a caller that never reads the rule passes none. */
   ownerOf?: OwnerOf,
   now = Date.now(),
-  /** The bundle's operation ID: a proposal's approval page binds its statement here. */
-  operation = crypto.randomUUID().replaceAll("-", ""),
 ): Promise<Prepared> {
   const planned = await read(command);
   if (planned.kind === "refused") return planned;
@@ -222,20 +242,23 @@ export async function prepareDeploy(
   const specs = (plan.target ?? []).filter((spec) => names.has(spec.name));
   const asked = {
     cluster: gate.cluster, namespace: plan.namespace, volumes: plan.volumes, services: specs, pins: gate.pins,
-    operation, issued_at: now, expires_at: now + WINDOW_MS,
+    operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
     seed: [...crypto.getRandomValues(new Uint8Array(16))], against: gate.against, commits,
   };
   const selecting = (chosen: readonly PlannedPick[]) =>
     chosen.map(({ commit, builder_service, run_services }) => ({ commit, builder_service, run_services }));
   let draft: VersionsDraft | null = null;
+  let draftedFrom: VersionsAsked = asked;
   try {
     const draftWith = (chosen: readonly PlannedPick[]) => rule === null || ownerOf === undefined ? Promise.resolve(null)
       : draftSource(chosen.length === 0 ? asked : { ...asked, selected: selecting(chosen) }, rule.view, gate.members, ownerOf, rule.on);
     let drafted = await draftWith(signing);
     const all = picksToSign(picks, picked, "new");
     if (drafted?.kind === "drafted" && drafted.draft?.source !== undefined && all.length > signing.length) drafted = await draftWith(all);
-    if (drafted?.kind === "drafted") draft = drafted.draft;
-    else if (signing.length > 0 && drafted !== null) return { kind: "refused", message: drafted.reason };
+    if (drafted?.kind === "drafted") {
+      draft = drafted.draft;
+      draftedFrom = drafted.asked;
+    } else if (signing.length > 0 && drafted !== null) return { kind: "refused", message: drafted.reason };
     else {
       // Without the rule, only a push placed on a Server the kept rule doesn't name waits, unless the draft named more.
       if (drafted?.kind === "held") held = { reason: drafted.reason, unchecked: rule !== null && rule.unchecked && !drafted.drafted };
@@ -251,6 +274,7 @@ export async function prepareDeploy(
       namespace: plan.namespace, services: draft.steps.map((step) => step.service), draft, passkeys: gate.passkeys,
       command: bound, plan: plan.version, prior: rule === null || draft.source === undefined ? null : priorFor(rule.view, draft.source), held, picks,
       away: gate.away,
+      asked: draftedFrom,
       names: new Map((plan.target ?? []).flatMap((spec) => {
         const id = spec.container.labels?.["cloud.ployz.service.id"];
         return id === undefined ? [] : [[id, spec.name] as const];
@@ -261,23 +285,50 @@ export async function prepareDeploy(
 
 export type Answer = { readonly versions: PostedVersion[]; readonly rule?: SavedRule; readonly selected?: SignedPick[] };
 
-/** `ask`'s versions and rule, each a step of the one bundle the person's passkey answers, as the Deploy posts them. */
-export async function signVersions(ask: Ask): Promise<Answer> {
-  if (ask.draft === null) return { versions: [] };
-  const proposal = await signWithPasskey(ask.draft.bundle, "workflow", ask.passkeys);
-  const versions = ask.draft.steps.map((step) => {
+type Signing = Pick<Ask, "draft" | "asked" | "passkeys" | "prior">;
+
+const REDRAFT = "This browser couldn't draft the deploy.";
+
+export async function draftFor(signer: Signer, shown: VersionsDraft, asked: VersionsAsked | null): Promise<VersionsDraft> {
+  if (signer === "passkey") return shown;
+  if (asked === null) throw new Error(REDRAFT);
+  const { versionSteps } = await import("@ployz/sdk/authority");
+  const now = Date.now();
+  const draft = versionSteps({ ...asked, issued_at: now, expires_at: now + WINDOW_MS, signer });
+  if (draft === null) throw new Error(REDRAFT);
+  return draft;
+}
+
+function answerOf(draft: VersionsDraft, proposal: Signed, prior: SavedRule["prior"]): Answer {
+  const versions = draft.steps.map((step) => {
     const posted: PostedVersion = { statement: { body: step.body, signatures: [], proposal }, births: step.births };
     if (step.tag !== undefined) posted.pin = { tag: step.tag, image: step.image };
     if (step.source !== undefined) posted.source = step.source;
     return posted;
   });
-  const picked = (ask.draft.selected ?? []).map((step): SignedPick => ({ body: step.body, signatures: [], proposal }));
+  const picked = (draft.selected ?? []).map((step): SignedPick => ({ body: step.body, signatures: [], proposal }));
   const selected = picked.length === 0 ? {} : { selected: picked };
-  const source = ask.draft.source;
+  const source = draft.source;
   if (source === undefined) return { versions, ...selected };
-  const withdrawals = withdrawalsOf(ask.draft, proposal);
-  const rule: SavedRule = { rule: { body: source.body, signatures: [], proposal }, births: source.births ?? {}, prior: ask.prior };
+  const withdrawals = withdrawalsOf(draft, proposal);
+  const rule: SavedRule = { rule: { body: source.body, signatures: [], proposal }, births: source.births ?? {}, prior };
   return { versions, ...selected, rule: withdrawals.length > 0 ? { ...rule, withdrawals } : rule };
+}
+
+export async function signVersions(ask: Signing, owner: SessionOwner | null = null, card: IdentityCard = "shown"): Promise<Approval<Answer>> {
+  const shown = ask.draft;
+  if (shown === null) {
+    const answer: Answer = { versions: [] };
+    return { answer, send: (deliver) => deliver(answer) };
+  }
+  return approve({
+    owner, cluster: ask.asked?.cluster ?? null, purpose: "workflow", passkeys: ask.passkeys, card,
+    signers: shown.source !== undefined || (shown.selected ?? []).length > 0 ? { witnessed: "bundle" } : undefined,
+    answer: async (signer, sign) => {
+      const draft = await draftFor(signer, shown, ask.asked);
+      return answerOf(draft, await sign(draft.bundle), ask.prior);
+    },
+  });
 }
 
 /** `command` carrying `answer`. */
@@ -336,4 +387,29 @@ export async function deployWith(steps: DeploySteps, command: AdmitDeploy, handl
   if (prepared.kind === "ask") return steps.ask(prepared.ask, handles);
   await steps.commit(prepared.command, handles);
   steps.held(prepared.held);
+}
+
+export async function signPlanned(plan: PlanView, tap: Extract<DeployTap, { kind: "ready" }>, owner: SessionOwner | null, now = Date.now()): Promise<PostedVersion[]> {
+  const names = new Set((plan.unsigned ?? []).filter(({ needs }) => needs === "version").map(({ service }) => service));
+  const groups: { services: NonNullable<PlanView["target"]>[number][]; pins: Record<string, string> }[] = [];
+  for (const spec of (plan.target ?? []).filter(({ name }) => names.has(name))) {
+    const pin = plan.pins?.[spec.name];
+    const fits = groups.find((group) => pin === undefined || (group.pins[pin.tag] ?? pin.image) === pin.image);
+    const group = fits ?? { services: [], pins: {} };
+    if (fits === undefined) groups.push(group);
+    group.services.push(spec);
+    if (pin !== undefined) group.pins[pin.tag] = pin.image;
+  }
+  const { versionSteps } = await import("@ployz/sdk/authority");
+  const versions: PostedVersion[] = [];
+  for (const { services, pins } of groups) {
+    const asked: VersionsAsked = {
+      cluster: tap.cluster, namespace: plan.namespace, volumes: plan.volumes, services, pins,
+      operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
+      seed: [...crypto.getRandomValues(new Uint8Array(16))], against: tap.against, commits: [],
+    };
+    const draft = versionSteps(asked);
+    if (draft !== null) versions.push(...(await signVersions({ draft, asked, passkeys: tap.passkeys, prior: null }, owner)).answer.versions);
+  }
+  return versions;
 }

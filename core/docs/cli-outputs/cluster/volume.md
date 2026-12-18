@@ -41,7 +41,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
+    "id": "8648e073-2beb-4071-835f-51e48bddc845",
     "name": "production",
     "project": "shop",
     "revision": 12
@@ -52,7 +52,7 @@ stdout:
     "api.mounts.cache"
   ],
   "volume": {
-    "id": "cb37d15c-9941-4a45-ab2b-fcfb7dc50a72",
+    "id": "7ea2063c-64ed-4376-98f1-776e14b79d79",
     "name": "cache",
     "shared_writes": false,
     "storage": {
@@ -75,7 +75,9 @@ $ ployz deploy --yes
 
 stderr:
 ```
-api  Volume cache new, Volume data new, Placement changed
+  api  cache  Volume  /cache, new
+       data  Volume  /data, new
+       Placement  Anywhere → Default region
 Add --show-signed to see every detail and the exact text your key signs.
 Deploying #7 of shop/production
   api: not started
@@ -97,9 +99,9 @@ $ ployz volume ls
 
 stdout:
 ```
-VOLUME	STORAGE	SHARED WRITES	MOUNTS	DEPLOYED	NEXT DEPLOY
-cache	Managed volume (1 GB limit)	off	api:/cache	no	create
-data	Docker volume (no size limit)	off	api:/data	no	create
+VOLUME	STORAGE	SHARED WRITES	MOUNTS	DEPLOYED	NEXT DEPLOY	SERVER	USED	MIRRORS
+cache	Managed volume (1 GB limit)	off	api:/cache	no	create	-	-	-
+data	Docker volume (no size limit)	off	api:/data	no	create	-	-	-
 ```
 
 ### volume ls --json
@@ -113,17 +115,29 @@ stdout:
 ```
 {
   "environment": {
-    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
+    "id": "8648e073-2beb-4071-835f-51e48bddc845",
     "name": "production",
     "project": "shop",
     "revision": 12
   },
+  "ever_born": [
+    {
+      "id": "49fccc05-9708-4e3e-abfa-391c0781da11",
+      "name": "data",
+      "origin": "2a9bf88a00822d06cb7a6ca5846c10f204328c6ec166517f6f675d2e2cc3977a"
+    },
+    {
+      "id": "7ea2063c-64ed-4376-98f1-776e14b79d79",
+      "name": "cache",
+      "origin": "f73ed5017df8b6a832fe642d438bc54c233b6e6cc4f1f8f9c6bedfe1c46a46d9"
+    }
+  ],
   "volumes": [
     {
       "born": true,
       "change": "create",
       "deployed": false,
-      "id": "cb37d15c-9941-4a45-ab2b-fcfb7dc50a72",
+      "id": "7ea2063c-64ed-4376-98f1-776e14b79d79",
       "mounts": [
         {
           "path": "/cache",
@@ -131,6 +145,7 @@ stdout:
         }
       ],
       "name": "cache",
+      "origin": "f73ed5017df8b6a832fe642d438bc54c233b6e6cc4f1f8f9c6bedfe1c46a46d9",
       "shared_writes": false,
       "storage": {
         "kind": "provisioned",
@@ -142,7 +157,7 @@ stdout:
       "born": true,
       "change": "create",
       "deployed": false,
-      "id": "9b7cd2ed-9493-4049-af47-532a1e3f48d5",
+      "id": "49fccc05-9708-4e3e-abfa-391c0781da11",
       "mounts": [
         {
           "path": "/data",
@@ -150,6 +165,7 @@ stdout:
         }
       ],
       "name": "data",
+      "origin": "2a9bf88a00822d06cb7a6ca5846c10f204328c6ec166517f6f675d2e2cc3977a",
       "shared_writes": false,
       "storage": {
         "kind": "docker"
@@ -192,13 +208,13 @@ stdout:
   "change": "create",
   "deployed": false,
   "environment": {
-    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
+    "id": "8648e073-2beb-4071-835f-51e48bddc845",
     "name": "production",
     "project": "shop",
     "revision": 12
   },
-  "id": "9b7cd2ed-9493-4049-af47-532a1e3f48d5",
-  "lineage": "9b7cd2ed-9493-4049-af47-532a1e3f48d5",
+  "id": "49fccc05-9708-4e3e-abfa-391c0781da11",
+  "lineage": "49fccc05-9708-4e3e-abfa-391c0781da11",
   "mounts": [
     {
       "path": "/data",
@@ -206,6 +222,7 @@ stdout:
     }
   ],
   "name": "data",
+  "origin": "2a9bf88a00822d06cb7a6ca5846c10f204328c6ec166517f6f675d2e2cc3977a",
   "shared_writes": false,
   "storage": {
     "kind": "docker"
@@ -288,22 +305,22 @@ $ ployz deploy --yes
 
 stderr:
 ```
-api  Volume store uses existing data, Placement changed, 1 other setting changed
+! api  store  Volume  /data, data made as data, 9 Dec 17:18 UTC, today (Ployz Cloud calls it store), that no server lists a container using
+  api  Placement  Anywhere → Default region
+       Shared writes  default → vol-49fccc05-9708-4e3e-abfa-391c0781da11
 Add --show-signed to see every detail and the exact text your key signs.
 Needs your yes:
-  api: mounts Docker volume data at /data, read-write: data made as data, 5 Dec 06:11 UTC, today (Ployz Cloud calls it store), that no server lists a container using
+  api: mounts Docker volume data at /data, read-write: data made as data, 9 Dec 17:18 UTC, today (Ployz Cloud calls it store), that no server lists a container using
 Deploying #8 of shop/production
-  api (depth 0): waiting 0/1 (pulling alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659)
+  api (depth 0): stopping old 0/1
   web (depth 0): unchanged
   Volume store: pending
-  api (depth 0): stopping old 0/1
-  api (depth 0): stopping old 0/1 · waiting on gamma · stopping
+  api (depth 0): stopping old 0/1 · waiting on beta · stopping
   api (depth 0): booting 0/1
 Deployment #8 Live.
-Deployment #8 stopping_old
+Deployment #8 of shop/production
   api (depth 0): switched 1/1
   Volume store: completed
-Deployment #8 of shop/production
 ──────────────────────────────────────────
 2 deployed · 1 unchanged · across 1 server
 ```
@@ -317,8 +334,8 @@ $ ployz volume ls
 
 stdout:
 ```
-VOLUME	STORAGE	SHARED WRITES	MOUNTS	DEPLOYED	NEXT DEPLOY
-store	Docker volume (no size limit)	on	api:/data	yes	-
+VOLUME	STORAGE	SHARED WRITES	MOUNTS	DEPLOYED	NEXT DEPLOY	SERVER	USED	MIRRORS
+store	Docker volume (no size limit)	on	api:/data	yes	-	-	-	-
 ```
 
 ### volume rm
@@ -347,7 +364,10 @@ $ ployz deploy
 
 stderr:
 ```
-api  Placement changed, 3 other settings changed
+  api  Placement  Default region → Anywhere
+       Mounts  no_copy off, read_only off, target /data, volume vol-49fccc05-9708-4e3e-abfa-391c0781da11 → default
+       Shared writes  vol-49fccc05-9708-4e3e-abfa-391c0781da11 → default
+       Volumes  reference vol-49fccc05-9708-4e3e-abfa-391c0781da11, source birth made_at 1796836723302, name data, namespace shop-production, nonce e55b9b21732afc2a43039a671207d046, driver name local, options , kind ordinary, labels , name vol-49fccc05-9708-4e3e-abfa-391c0781da11 → default
 Add --show-signed to see every detail and the exact text your key signs.
 This deletes the data of store. Accept each by name
 error: Delete the data of store needs your yes, and there's no terminal to ask in. Nothing deleted.
@@ -363,9 +383,12 @@ $ ployz deploy --json
 
 stdout:
 ```
-{"at":"2026-12-05T06:12:28Z","event":"note","message":"api  Placement changed, 3 other settings changed"}
-{"at":"2026-12-05T06:12:28Z","event":"note","message":"Add --show-signed to see every detail and the exact text your key signs."}
-{"error":{"cause":[],"code":"confirmation_required","details":{"accept":["store"],"asked":"Delete the data of store?","does":["This deletes the data of store. Accept each by name"],"retry":"ployz --json deploy --yes","version":"17:5:0.8:096e03712fb21206","volumes":[{"deletes":[{"machine_id":"a5c34610152840faa932bd5a5878ddb4","name":"shop-production_vol-9b7cd2ed-9493-4049-af47-532a1e3f48d5"}],"docker_volume":"shop-production_vol-9b7cd2ed-9493-4049-af47-532a1e3f48d5","id":"9b7cd2ed-9493-4049-af47-532a1e3f48d5","name":"store"}]},"message":"Delete the data of store needs your yes, and nothing prompts under --json. Nothing deleted."}}
+{"at":"2026-12-09T17:19:28Z","event":"note","message":"  api  Placement  Default region → Anywhere"}
+{"at":"2026-12-09T17:19:28Z","event":"note","message":"       Mounts  no_copy off, read_only off, target /data, volume vol-49fccc05-9708-4e3e-abfa-391c0781da11 → default"}
+{"at":"2026-12-09T17:19:28Z","event":"note","message":"       Shared writes  vol-49fccc05-9708-4e3e-abfa-391c0781da11 → default"}
+{"at":"2026-12-09T17:19:28Z","event":"note","message":"       Volumes  reference vol-49fccc05-9708-4e3e-abfa-391c0781da11, source birth made_at 1796836723302, name data, namespace shop-production, nonce e55b9b21732afc2a43039a671207d046, driver name local, options , kind ordinary, labels , name vol-49fccc05-9708-4e3e-abfa-391c0781da11 → default"}
+{"at":"2026-12-09T17:19:28Z","event":"note","message":"Add --show-signed to see every detail and the exact text your key signs."}
+{"error":{"cause":[],"code":"confirmation_required","details":{"accept":["store"],"asked":"Delete the data of store?","does":["This deletes the data of store. Accept each by name"],"retry":"ployz --json deploy --yes","version":"17:5:0.8:5b6be46cbcdf50c0","volumes":[{"deletes":[{"machine_id":"33295477ffc144f7a12803048a4cdca1","name":"shop-production_vol-49fccc05-9708-4e3e-abfa-391c0781da11"}],"docker_volume":"shop-production_vol-49fccc05-9708-4e3e-abfa-391c0781da11","id":"49fccc05-9708-4e3e-abfa-391c0781da11","name":"store"}]},"message":"Delete the data of store needs your yes, and nothing prompts under --json. Nothing deleted."}}
 ```
 
 ### volume inspect unknown

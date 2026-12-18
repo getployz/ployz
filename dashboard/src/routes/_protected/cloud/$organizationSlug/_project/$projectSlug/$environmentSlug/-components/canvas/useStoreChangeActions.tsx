@@ -1,25 +1,30 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ConfigCommand, DiscardTarget, EnvironmentRef } from "@ployz/sdk";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { DeletionDialog } from "#/components/deletion-dialog";
-import { reviewMoving, useStoreBusy, writeMark } from "#/modules/config-store/store-pending";
+import { editFailedSince, reviewMoving, useStoreBusy, waitForPendingEdits, writeMark } from "#/modules/config-store/store-pending";
+import { cachedDiffVersion } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { StoreRefused } from "#/lib/refusal";
 import { useVolumeLossCheck, type VolumeLossCheck } from "#/modules/config-store/use-volume-loss-check";
 import type { PlacementLoss } from "#/modules/volume-placement/volume-placement.review";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
-import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
+import type { RiskLine } from "#/modules/deploy-approval/change-rows";
+import { hasRisk } from "#/modules/deploy-approval/change-rows";
+import { type Confirm, useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
+import type { Ask } from "#/modules/deploy-approval/deploy-tap";
 import { useSaveTap } from "#/modules/deploy-approval/save-sheet";
 type Action = "deploy" | "publish";
 const NO_PLACEMENT_LOSS: PlacementLoss = { items: [], losesWrites: false, accept: [], version: (version) => version };
 /** A Deploy's own words: what it ships (optional; the Store trims it). */
 type Message = string | null;
 /** Whether a Deploy keeps the Services the Environment runs but doesn't hold; by default it removes them. */
-export type DeployChoice = { noPrune: boolean };
+export type DeployChoice = { noPrune: boolean; approved?: boolean };
 const PRUNES: DeployChoice = { noPrune: false };
 /** What a Deploy or Save would delete, waiting on the user. */
 type Loss = { action: Action; check: VolumeLossCheck; message: Message; choice: DeployChoice };
+export type DeployReview = { ask: Ask | null; extra: readonly RiskLine[]; confirm: () => void; cancel: () => void };
 /** How a Deploy or Save went: done, failed (the writer toasted why), asking first, or not sent while a field still stages. */
 type Outcome = { status: "done" } | { status: "failed" } | { status: "asks"; loss: Loss } | { status: "staging" };
 
@@ -34,14 +39,15 @@ type Outcome = { status: "done" } | { status: "failed" } | { status: "asks"; los
  * tab has it, else from Cloud's refusal, which checks the copies again at admission. Any other refusal (Servers that
  * can't be checked, a newer version) is the writer's toast. An admitted Deploy opens its page.
  *
- * Pressing Deploy or Save in a field with a draft stages the draft first (focus leaves the field) and sends nothing,
- * even when the draft saved before the click: the review the user read as they pressed doesn't include it. Nor does
- * a press while any other write that moves the review still saves. The bar then shows the draft, pink and counted,
- * and the next press ships exactly that.
+ * Pressing Deploy in a field with a dirty setting edit waits for the blur-triggered edit(s) to settle and then
+ * deploys seamlessly against the updated review version (aborting without deploying if an edit fails or is refused).
+ * Pressing Deploy while a non-edit structural command still saves, or pressing Save only while a draft still stages,
+ * sends nothing until that write settles so the user reviews what they ship.
  */
 export function useStoreChangeActions(organizationSlug: string, environment: EnvironmentRef,
   /** The version of the review the user sees: every action acts on exactly it, and a newer one is refused. */
-  version: string, onAdmitted: (deploymentId: string) => void, placementLoss: PlacementLoss = NO_PLACEMENT_LOSS) {
+  version: string, onAdmitted: (deploymentId: string) => void, placementLoss: PlacementLoss = NO_PLACEMENT_LOSS,
+  removed: readonly string[] = []) {
   const writer = useStoreWriter(organizationSlug);
   const tap = useDeployTap(organizationSlug);
   const saveTap = useSaveTap(organizationSlug);
@@ -50,19 +56,28 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
   // What the user types to confirm: where the data goes from.
   const place = environmentKey(environment);
   const [loss, setLoss] = useState<Loss | null>(null);
+  const [review, setReview] = useState<DeployReview | null>(null);
   // Settles the Save waiting on the dialog: true once it saves, false when the dialog closes first.
   const savePending = useRef<((saved: boolean) => void) | null>(null);
   const admitting = useStoreBusy(organizationSlug, environment).has("deploying") || tap.preparing;
   // The mark shows only after a render, so two clicks in one tick need this lock to admit one Deployment.
   const inFlight = useRef(false);
+  const latestVersion = useRef(version);
+  useLayoutEffect(() => {
+    latestVersion.current = version;
+  });
   // When the press began: the newest write then, and whether one moving the review was saving. A pointer press starts
-  // before the field it leaves blurs, so a press ships only if no such write was in flight at any point since it began.
-  const gesture = useRef({ mark: Number.POSITIVE_INFINITY, saving: false });
+  // before the field it leaves blurs, so Deploy distinguishes scalar edits (which it awaits) from structural writes.
+  const gesture = useRef({ mark: Number.POSITIVE_INFINITY, saving: false, nonEditSaving: false });
   useEffect(() => {
     // A held key's repeats are the same press. A held Enter's repeat clicks are deliberate presses of their own.
     const mark = (event: Event) => {
       if (event instanceof KeyboardEvent && event.repeat) return;
-      gesture.current = { mark: writeMark(queryClient), saving: reviewMoving(queryClient, organizationSlug, environment, Number.POSITIVE_INFINITY) };
+      gesture.current = {
+        mark: writeMark(queryClient),
+        saving: reviewMoving(queryClient, organizationSlug, environment, Number.POSITIVE_INFINITY),
+        nonEditSaving: reviewMoving(queryClient, organizationSlug, environment, Number.POSITIVE_INFINITY, { includeEdits: false }),
+      };
     };
     document.addEventListener("pointerdown", mark, true);
     document.addEventListener("keydown", mark, true);
@@ -73,21 +88,54 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
   }, [queryClient, organizationSlug, environment]);
 
   /** Deploys or saves; resolves with how it went, holding what it would delete when the Store asks first. */
-  async function run(action: Action, { accept, version }: { accept: readonly string[]; version: string }, message: Message = null, choice = PRUNES): Promise<Outcome> {
+  const extra: RiskLine[] = [
+    ...placementLoss.items.map((item): RiskLine => ({ key: `loss:${item.name}`, subject: item.name, label: "Deletes data", risk: "loss", detail: item.detail })),
+    ...removed.map((name): RiskLine => ({ key: `removed:${name}`, subject: name, label: "Removed", risk: "loss" })),
+  ];
+  const confirm: Confirm = (ask) => {
+    if (!hasRisk(ask?.draft ?? null, ask?.picks ?? [], extra)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const cancel = () => {
+        setReview(null);
+        resolve(false);
+      };
+      setReview({ ask, extra, confirm: () => resolve(true), cancel });
+    });
+  };
+
+  async function run(action: Action, { accept, version }: { accept: readonly string[]; version: string }, message: Message = null, choice = PRUNES,
+    asks: Confirm | null = null): Promise<Outcome> {
     // Read now, not from the last render: the press that got here may have just staged the field it left.
-    const { mark, saving } = gesture.current;
+    const { mark, saving, nonEditSaving } = gesture.current;
     // Each press is judged once: a later one with no pointer or key before it (assistive tech) starts from here.
-    gesture.current = { mark: writeMark(queryClient), saving: false };
-    if (saving || reviewMoving(queryClient, organizationSlug, environment, mark)) return { status: "staging" };
+    gesture.current = { mark: writeMark(queryClient), saving: false, nonEditSaving: false };
+    let effectiveVersion = version;
+    if (action === "deploy") {
+      if (nonEditSaving || reviewMoving(queryClient, organizationSlug, environment, mark, { includeEdits: false })) {
+        return { status: "staging" };
+      }
+      if (editFailedSince(queryClient, organizationSlug, environment, mark)) {
+        return { status: "failed" };
+      }
+      const editsSettled = await waitForPendingEdits(queryClient, organizationSlug, environment);
+      if (!editsSettled) return { status: "failed" };
+      if (reviewMoving(queryClient, organizationSlug, environment, mark, { includeEdits: false })) {
+        return { status: "staging" };
+      }
+      // Preserve explicit confirmation-evidence version when retrying volume-loss acceptance; otherwise
+      // pick up the fresh diff version landed by the awaited edit(s).
+      if (accept.length === 0) {
+        effectiveVersion = cachedDiffVersion(queryClient, organizationSlug, environment) ?? latestVersion.current;
+      }
+    } else if (saving || reviewMoving(queryClient, organizationSlug, environment, mark)) {
+      return { status: "staging" };
+    }
     const id = crypto.randomUUID();
-    const words = message?.trim() || null;
     const command: ConfigCommand = action === "deploy"
-      ? admitDeploy(environment, id, { version, acceptVolumeLoss: accept, message: words })
-      : { command: "publish", environment, version, accept_volume_loss: [...accept], message: words };
-    // A Store from before no_prune refuses a Deploy carrying it, so only a Deploy that keeps other services sends it.
-    if (command.command === "admit" && command.admit === "deploy" && choice.noPrune) command.no_prune = true;
+      ? deployCommand(id, { accept, version: effectiveVersion }, message, choice)
+      : { command: "publish", environment, version: effectiveVersion, accept_volume_loss: [...accept], message: message?.trim() || null };
     try {
-      if (command.command === "admit" && command.admit === "deploy") await tap.admit(command, ["confirmation_required"]);
+      if (command.command === "admit" && command.admit === "deploy") await tap.admit(command, ["confirmation_required"], asks);
       else if (command.command === "publish") await saveTap.save(command, ["confirmation_required"]);
       if (action === "deploy") onAdmitted(id);
       return { status: "done" };
@@ -96,6 +144,12 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
       // Anything else the writer toasted.
       return check ? { status: "asks", loss: { action, check, message, choice } } : { status: "failed" };
     }
+  }
+
+  function deployCommand(id: string, { accept, version }: { accept: readonly string[]; version: string }, message: Message, choice: DeployChoice) {
+    const command = admitDeploy(environment, id, { version, acceptVolumeLoss: accept, message: message?.trim() || null });
+    if (choice.noPrune) command.no_prune = true;
+    return command;
   }
 
   function ask(outcome: Outcome) {
@@ -119,26 +173,40 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
 
   function deploy(message: Message, choice = PRUNES) {
     if (inFlight.current) return;
+    inFlight.current = true;
+    const asks = choice.approved === true ? null : confirm;
+    const done = () => {
+      inFlight.current = false;
+      setReview(null);
+    };
     if (placementLoss.items.length > 0) {
-      setLoss({ action: "deploy", check: { items: placementLoss.items, evidence: { accept: placementLoss.accept, version: placementLoss.version(version) }, losesWrites: placementLoss.losesWrites }, message, choice });
+      const check = { items: placementLoss.items, evidence: { accept: placementLoss.accept, version: placementLoss.version(version) }, losesWrites: placementLoss.losesWrites };
+      void tap.approve(deployCommand(crypto.randomUUID(), { accept: [], version }, message, choice), asks)
+        .then((signed) => { if (signed) setLoss({ action: "deploy", check, message, choice }); })
+        .finally(done);
       return;
     }
-    inFlight.current = true;
-    void run("deploy", { accept: [], version }, message, choice).then(ask).finally(() => { inFlight.current = false; });
+    void run("deploy", { accept: [], version }, message, choice, asks).then(ask).finally(done);
   }
 
   function discard(path: string | null, target: DiscardTarget = "head") {
     return writer.commit({ command: "discard", environment, path, version, target });
   }
 
+  function discardPaths(paths: readonly string[]) {
+    return writer.commit({ command: "discard", environment, path: null, paths: [...paths], version });
+  }
+
   return {
     deploy,
     admitting,
     preparingDeploy: tap.preparing,
+    signing: tap.signing,
+    review,
     save,
     discard,
+    discardPaths,
     dialog: (<>
-      {tap.sheet}
       {saveTap.sheet}
       <DeletionDialog
         open={loss !== null}

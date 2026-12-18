@@ -1,26 +1,28 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { MachineId, Signed } from "@ployz/sdk";
+import type { Signed } from "@ployz/sdk";
 import { Schema } from "effect";
-import { removalApprovalBody } from "@ployz/sdk/authority";
 import { rustMachineIdSchema } from "#/lib/schema";
-import { PasskeyDeclined, passkeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { type Approval, approve, type SessionOwner } from "#/modules/passkeys/browser-session";
+import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
 
 const UNREAD = "Couldn't read your cluster. Try again.";
 
 export const removalOperation = () => crypto.randomUUID().replaceAll("-", "");
 
-export async function signRemoval(cluster: { readonly publicKey: string }, machine: MachineId, operation: string, now = Date.now()): Promise<Signed> {
-  const body = removalApprovalBody({ cluster: cluster.publicKey, machine, operation, issued_at: now, signer: "passkey" });
-  try {
-    return await signWithPasskey(body, "workflow");
-  } catch (error) {
-    throw passkeyDeclined(error);
-  }
-}
-
-export async function signRemovalInOrganization(queryClient: QueryClient, organizationSlug: string, machine: string, operation = removalOperation()) {
+export async function signRemovalInOrganization(
+  queryClient: QueryClient, organizationSlug: string, machine: string, owner: SessionOwner | null, operation = removalOperation(),
+): Promise<Approval<Signed> | null> {
   const fresh = await freshSealing(queryClient, organizationSlug, () => new PasskeyDeclined({ message: UNREAD }));
   if (fresh.sealing.state !== "ready") return null;
-  return signRemoval(fresh.sealing, Schema.decodeUnknownSync(rustMachineIdSchema)(machine), operation);
+  const cluster = fresh.sealing.publicKey;
+  const { removalApprovalBody } = await import("@ployz/sdk/authority");
+  const id = Schema.decodeUnknownSync(rustMachineIdSchema)(machine);
+  return approve({
+    owner, cluster, purpose: "workflow",
+    answer: (signer, sign) => sign(removalApprovalBody({ cluster, machine: id, operation, issued_at: Date.now(), signer })),
+  });
 }
+
+export const sendRemoval = <R>(approval: Approval<Signed> | null, deliver: (approval: Signed | null) => Promise<R>): Promise<R> =>
+  approval === null ? deliver(null) : approval.send(deliver);

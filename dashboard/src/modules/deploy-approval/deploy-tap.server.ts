@@ -1,4 +1,5 @@
 import "@tanstack/react-start/server-only";
+import { runsPloyz03 } from "#/modules/runtime/daemon-compat";
 import type { EnvironmentRef, JsonValue, Parent, PlanView, RuleView } from "@ployz/sdk";
 import { type Against, type CommitAsked, reopens, sourceNeed } from "@ployz/sdk/authority";
 import { Effect, Fiber } from "effect";
@@ -21,14 +22,12 @@ import type { SourceOn } from "#/modules/deploy-approval/source-step";
 import { incompleteKeys } from "#/modules/runtime/runtime-view";
 
 /** What a Server needs to check a passkey's versions. */
-const SIGNS = ["ployz.container.signed-version.proposal.v1", "ployz.authority.scoped-keys.v1"];
+export const SIGNS = ["ployz.container.signed-version.proposal.v1", "ployz.authority.scoped-keys.v1"];
 
 /** What it also needs to take an automatic deploy rule a passkey signed as a step of a bundle. */
 const SIGNS_RULE = [...SIGNS, "ployz.container.deploy-rule.v1"];
 
 export const SIGNS_PICK = [...SIGNS_RULE, "ployz.container.selected-commit.v1"];
-
-const runsPloyz03 = ({ device_enforcement }: { readonly device_enforcement?: boolean | null }) => device_enforcement === false;
 
 export function outdated(servers: readonly { readonly name: string; readonly runtime: { readonly capabilities?: readonly string[]; readonly device_enforcement?: boolean | null } }[], needs: readonly string[]) {
   const older = servers.find(({ runtime }) =>
@@ -97,6 +96,15 @@ type TapInput = {
   readonly at?: AdmitDeploy["at"];
 };
 
+function splitTag(plan: PlanView, signs: ReadonlySet<string>): string | null {
+  const versions = new Map<string, Set<string>>();
+  for (const spec of (plan.target ?? []).filter((spec) => signs.has(spec.name) && !spec.container.image.includes("@sha256:"))) {
+    const tag = spec.container.image;
+    versions.set(tag, new Set([...versions.get(tag) ?? [], plan.pins?.[spec.name]?.image ?? ""]));
+  }
+  return [...versions].find(([, pinned]) => pinned.size > 1)?.[0] ?? null;
+}
+
 export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor: Actor, input: TapInput) {
   // The Store holds the read to an Environment-bound token's own Environment.
   const access = yield* requireAccess(actor, input.organizationSlug, "changes:deploy", "store");
@@ -115,11 +123,16 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     if (refusal !== null) return { kind: "refused", message: refusal } satisfies DeployPlan;
   }
   const signs = new Set(unsigned.filter((entry) => entry.needs === "version").map((entry) => entry.service));
-  const tags = signs.size < unsigned.length ? [] : (plan.target ?? []).filter((spec) => signs.has(spec.name))
-    .map((spec) => spec.container.image).filter((image) => !image.includes("@sha256:"));
+  const signsEvery = signs.size === unsigned.length;
+  const pickedPins = signsEvery ? Object.entries(plan.pins ?? {}).filter(([name]) => signs.has(name)).map(([, pin]) => pin) : [];
+  const tagsToLookUp = signsEvery ? (plan.target ?? []).filter((spec) => signs.has(spec.name) && plan.pins?.[spec.name] === undefined)
+    .map((spec) => spec.container.image).filter((image) => !image.includes("@sha256:")) : [];
+  const split = signsEvery ? splitTag(plan, signs) : null;
+  if (split !== null) return { kind: "refused", message: `Services on ${split} would run different versions of it. Update each of them, or deploy them one at a time.` } satisfies DeployPlan;
   const signer = input.classify === true ? null : actor.userId;
-  const pins = signer === null || tags.length === 0 ? Effect.succeed([])
-    : Fiber.join(yield* Effect.forkScoped(pinImageDigests([...new Set(tags)])));
+  const looked = signer === null || tagsToLookUp.length === 0 ? Effect.succeed([])
+    : Fiber.join(yield* Effect.forkScoped(pinImageDigests([...new Set(tagsToLookUp)])));
+  const pins = looked.pipe(Effect.map((images) => [...images, ...pickedPins]));
   // The Store keeps each Service's last approved version with its Sealed values, so support never reads it. A Store that
   // can't say leaves each Service with nothing to compare with, so every mount of existing data asks.
   const parents = signs.size === 0 || access.kind === "support" ? Effect.succeed({}) : callStore(access.organization.id, actor.userId, {
@@ -324,7 +337,7 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
     ...frame.machines.map(({ machine }) => [machine.id, machine.name] as const),
   ]);
   const against: Against = {
-    parents: yield* asked.parents, trusted, containers: listed?.containers ?? [],
+    parents: yield* admitted(organizationId, yield* asked.parents), trusted, containers: listed?.containers ?? [],
     unanswered: [...roster].filter(([id]) => !answered.has(id)).map(([, name]) => name),
   };
   const members = frame.machines.filter(({ machine }) => machine.runtime.sealing?.kind === "held" && machine.runtime.sealing.public_key === cluster)
@@ -335,6 +348,15 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
     Effect.catch((error) => Effect.succeed(refused(error.cause instanceof Error ? error.cause.message : "Couldn't look up an image's digest. Try again."))),
   );
 }, Effect.scoped);
+
+const admitted = (organizationId: string, parents: Readonly<Record<string, Parent>>) => Effect.gen(function* () {
+  const signed = Object.entries(parents).flatMap(([name, parent]) => parent.parent === "signed" ? [[name, parent] as const] : []);
+  if (signed.length === 0) return parents;
+  const session = yield* (yield* OrganizationRuntime).open(organizationId);
+  if (session.status !== "connected") return parents;
+  const at = yield* clusterRead(session.connected.admittedAt(signed.map(([, parent]) => parent.statement)));
+  return { ...parents, ...Object.fromEntries(signed.map(([name, parent], index) => [name, { ...parent, admitted_at: at[index] ?? null }])) };
+}).pipe(Effect.scoped, Effect.orElseSucceed(() => parents));
 
 /** The Containers of `namespace` that each Server lists itself, or null when Cloud reached none of them. */
 const listContainers = (organizationId: string, namespace: string) => Effect.gen(function* () {

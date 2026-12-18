@@ -32,6 +32,15 @@ error() {
     exit 1
 }
 
+download() {
+    curl -sSL --retry 3 --connect-timeout 10 --speed-time 30 --speed-limit 1 "$@"
+}
+
+# curl's exit codes for a request that couldn't connect, timed out or was cut off.
+network_failure() {
+    case $1 in 6|7|18|28|35|52|55|56|92) return 0 ;; *) return 1 ;; esac
+}
+
 cli_archive() {
     case "$1:$2" in
         Linux:x86_64) echo ployz_linux_amd64.tar.gz ;;
@@ -142,7 +151,7 @@ resolve_install() {
             ;;
     esac
     dest=$(mktemp)
-    if ! curl -fsSL -o "$dest" "$PLOYZ_CHANNEL_URL/$requested" || ! resolved=$(channel_version_from_file "$dest" "$pattern"); then
+    if ! download -f -o "$dest" "$PLOYZ_CHANNEL_URL/$requested" || ! resolved=$(channel_version_from_file "$dest" "$pattern"); then
         rm -f "$dest"
         error "$requested channel is unavailable"
     fi
@@ -155,16 +164,45 @@ has_default_route() {
     ip "$1" route show 2>/dev/null | grep -q '^default'
 }
 
-# Why the release host didn't answer. github.com has no IPv6 address, so a server with only an
-# IPv6 route can never reach it.
 unreachable() {
+    echo "ERROR: Couldn't reach GitHub or ployz.sh. Run the command again" >&2
+    echo "  $1 from $PLOYZ_GITHUB_URL and $PLOYZ_FALLBACK_URL (curl exit $primary_code, $code)" >&2
+    sed 's/^/  /' "$tmp_dir/curl.err" >&2
     host=${PLOYZ_GITHUB_URL#*://}
     host=${host%%/*}
     if [ "$host" = github.com ] && command -v ip >/dev/null 2>&1 &&
         ! has_default_route -4 && has_default_route -6; then
-        error "Can't reach $host, which serves Ployz releases: this server has no IPv4 route, and github.com has no IPv6 address. Give the server outbound IPv4, or NAT64 and DNS64: https://ployz.dev/docs/servers/add-a-server#ipv6-only-servers"
+        echo "  This server has no IPv4 route, and github.com has no IPv6 address. Give the server outbound IPv4, or NAT64 and DNS64: https://ployz.dev/docs/servers/add-a-server#ipv6-only-servers" >&2
+    else
+        case $primary_code:$code in
+            [67]:[67]) echo "  Check this server's outbound internet access." >&2 ;;
+        esac
     fi
-    error "Can't reach $host, which serves Ployz releases. Check this server's outbound internet access."
+    exit 1
+}
+
+fetch_asset_or_fall_back() {
+    code=0
+    status=$(download -w '%{http_code}' -o "$tmp_dir/$1" "$base_url/$1" 2> "$tmp_dir/curl.err") || code=$?
+    primary_code=$code
+    if network_failure "$code" && [ "$base_url" = "$PLOYZ_GITHUB_URL/releases/download/v$version" ]; then
+        if [ "$code" = 6 ] || [ "$code" = 7 ]; then
+            echo "Can't reach $PLOYZ_GITHUB_URL; downloading from $PLOYZ_FALLBACK_URL" >&2
+        else
+            echo "$PLOYZ_GITHUB_URL is slow from here; downloading from $PLOYZ_FALLBACK_URL" >&2
+        fi
+        base_url="$PLOYZ_FALLBACK_URL/releases/download/v$version"
+        code=0
+        status=$(download -w '%{http_code}' -o "$tmp_dir/$1" "$base_url/$1" 2> "$tmp_dir/curl.err") || code=$?
+    fi
+    network_failure "$code" || cat "$tmp_dir/curl.err" >&2
+    case $code in
+        0) ;;
+        *)
+            network_failure "$code" && unreachable "$1"
+            status=
+            ;;
+    esac
 }
 
 install_cli() {
@@ -178,33 +216,30 @@ install_cli() {
 
     archive=$(cli_archive "$(uname -s)" "$(uname -m)") || \
         error "Unsupported platform: $(uname -s) $(uname -m)"
+    if [ -x "$INSTALL_BIN_DIR/ployz" ] && [ "$("$INSTALL_BIN_DIR/ployz" --version 2>/dev/null)" = "$version" ]; then
+        echo "ployz $version is already installed"
+        return 0
+    fi
     base_url="$PLOYZ_GITHUB_URL/releases/download/v$version"
 
     # Every release has checksums.txt, so a 404 for it means the release doesn't exist.
     # A file:// mirror, as verify-release.sh uses, answers 000 when curl succeeds.
-    # curl exits 6 when the name doesn't resolve and 7 when nothing answers. Then the release comes
-    # through the fallback, and only if that can't connect either does the install stop.
-    status=$(curl -sSL -w '%{http_code}' -o "$tmp_dir/checksums.txt" "$base_url/checksums.txt") || {
-        case $? in
-            6|7)
-                echo "Can't reach $PLOYZ_GITHUB_URL; downloading the release through $PLOYZ_FALLBACK_URL" >&2
-                base_url="$PLOYZ_FALLBACK_URL/releases/download/v$version"
-                status=$(curl -sSL -w '%{http_code}' -o "$tmp_dir/checksums.txt" "$base_url/checksums.txt") || {
-                    case $? in 6|7) unreachable ;; esac
-                    status=
-                }
-                ;;
-            *) status= ;;
-        esac
-    }
+    fetch_asset_or_fall_back checksums.txt
     case "$status" in
         2??|000) ;;
         404) error "There's no Ployz release $version. Releases: $PLOYZ_GITHUB_URL/releases" ;;
         *) error "Failed to download checksums.txt${status:+ (HTTP $status)}" ;;
     esac
-    curl -fsSL -o "$tmp_dir/$archive" "$base_url/$archive" || error "Failed to download $archive"
-    curl -fsSL -o "$tmp_dir/checksums.txt.minisig" "$base_url/checksums.txt.minisig" || \
-        error "Failed to download checksums.txt.minisig; ployz $version may predate signed releases"
+    fetch_asset_or_fall_back "$archive"
+    case "$status" in
+        2??|000) ;;
+        *) error "Failed to download $archive" ;;
+    esac
+    fetch_asset_or_fall_back checksums.txt.minisig
+    case "$status" in
+        2??|000) ;;
+        *) error "Failed to download checksums.txt.minisig; ployz $version may predate signed releases" ;;
+    esac
     status=0
     verify_signature "$tmp_dir/checksums.txt" "$tmp_dir/checksums.txt.minisig" "$version" "$tmp_dir" || status=$?
     case $status in

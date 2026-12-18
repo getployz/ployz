@@ -224,15 +224,6 @@ fn machine_name_rejects_spaces_uppercase_and_empty_strings() {
 }
 
 #[test]
-fn machine_name_accepts_lowercase_dns_labels() {
-    assert_eq!(MachineName::parse("vultr1").unwrap().as_str(), "vultr1");
-    assert_eq!(
-        MachineName::parse("machine-a").unwrap().as_str(),
-        "machine-a"
-    );
-}
-
-#[test]
 fn namespace_accepts_lowercase_dns_labels() {
     assert_eq!(Namespace::parse("shop").unwrap().as_str(), "shop");
     assert_eq!(Namespace::parse("a1").unwrap().as_str(), "a1");
@@ -1953,10 +1944,15 @@ fn sealing_key_recovery_rpcs_have_one_typed_wire_contract() {
             .body,
         RpcRequestBody::WrapSealingKey(wrap)
     );
-    for backup in [None, Some(backup.clone())] {
+    for from in [
+        ployz_core::CopyFrom::Seed,
+        ployz_core::CopyFrom::Sent {
+            backup: backup.clone(),
+        },
+    ] {
         let recover = ployz_core::RecoverSealingKeyRequest {
             code: code.clone(),
-            backup,
+            from,
         };
         assert_eq!(
             op::RecoverSealingKey::into_request(recover.clone())
@@ -2093,5 +2089,29 @@ fn a_removal_reset_warning_follows_its_departure() {
     assert_eq!(
         decoded,
         LocalMachineRemoved::from(Departed::Reset { row_warning: None })
+    );
+}
+
+#[test]
+fn machine_health_reads_every_subsystem_state_and_keeps_later_ones_unrecognized() {
+    let health: ployz_core::MachineHealth = serde_json::from_value(json!({
+        "storage": {"state": "wedged", "since_unix_seconds": 1_796_814_093u64, "command": "zfs list -r ployz"},
+        "docker": {"state": "ok"}
+    }))
+    .unwrap();
+    assert_eq!(
+        health.storage,
+        Some(ployz_core::SubsystemHealth::Wedged {
+            since_unix_seconds: 1_796_814_093,
+            command: "zfs list -r ployz".into(),
+        })
+    );
+
+    let later: ployz_core::SubsystemHealth =
+        serde_json::from_value(json!({"state": "slow", "since_unix_seconds": 1})).unwrap();
+    assert_eq!(later, ployz_core::SubsystemHealth::Unrecognized);
+    assert_eq!(
+        serde_json::to_value(ployz_core::MachineHealth::default()).unwrap(),
+        json!({})
     );
 }

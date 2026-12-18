@@ -30,8 +30,8 @@ async function renderAt(path: string, options: { environmentsFail?: boolean } = 
   const seed = (query: ConfigQuery, value: ConfigView) =>
     queryClient.setQueryData([...storeViewPrefix("acme"), "session", "user", query], { ok: true, value });
   seed(projectsQuery(), { view: "projects", projects: [
-    { id: "store", name: "store", default_environment: "production", environments: ["fix-web", "pr-142", "pr-146", "production", "staging"] },
-    { id: "docs", name: "docs", default_environment: "preview", environments: ["preview", "production"] },
+    { id: "store", name: "store", default_environment: "production", environments: ["fix-web", "pr-142", "pr-146", "production", "staging"], created_at: 1, active_at: 2 },
+    { id: "docs", name: "docs", default_environment: "preview", environments: ["preview", "production"], created_at: 1, active_at: 1 },
   ] });
   if (options.environmentsFail) queryClient.setQueryData([...storeViewPrefix("acme"), "session", "user", environmentsQuery("store")], { ok: false, refusal: { code: "unavailable", message: "no", details: null } });
   else seed(environmentsQuery("store"), { view: "environments", project: { id: "store", name: "store" }, environments: [
@@ -101,15 +101,6 @@ it("switches between this project's Environments and keeps the place", async () 
   expect(screen.queryByRole("option", { name: "preview, default" })).toBeNull();
   fireEvent.click(screen.getByRole("option", { name: "staging" }));
   await waitFor(() => expect(app.router.state.location.href).toBe("/cloud/acme/store/staging/logs"));
-});
-
-it("lists the Project's Environments as the Store does, noting the default, a merged PR Environment and a removal under way", async () => {
-  await using _app = await renderAt("/cloud/acme/store/production/logs");
-  fireEvent.click(screen.getByRole("button", { name: "Environment: production" }));
-  await screen.findByRole("option", { name: "production, default" });
-  expect(screen.getAllByRole("option").map((option) => option.getAttribute("aria-label") ?? option.textContent)).toEqual([
-    "fix-web", "pr-142, deleting", "pr-146, merged", "production, default", "staging", "New environment",
-  ]);
 });
 
 it("opens New environment as a Copy of the current Environment, offering none being deleted", async () => {

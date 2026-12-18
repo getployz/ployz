@@ -16,6 +16,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
+  failure,
   actionLabel = "Confirm",
   cancelLabel = "Cancel",
   pendingLabel,
@@ -28,6 +29,7 @@ export function ConfirmDialog({
   title: ReactNode;
   /** One description, announced whole: it may hold blocks, like a list, as well as a sentence. */
   description?: ReactNode;
+  failure?: ReactNode;
   actionLabel?: string;
   cancelLabel?: string;
   pendingLabel?: string;
@@ -58,6 +60,7 @@ export function ConfirmDialog({
           {description ? (
             <AlertDialogDescription render={<div />}>{description}</AlertDialogDescription>
           ) : null}
+          {failure}
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>{cancelLabel}</AlertDialogCancel>

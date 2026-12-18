@@ -79,6 +79,7 @@ fn discarded_mount_reversal_affects_automatic_deploy_only_after_save() {
         .write(
             &who,
             &ployz_store::Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse("web.configs.errors").unwrap()),
@@ -1356,6 +1357,8 @@ fn a_push_deploy_refuses_a_hostname_another_namespace_publishes() {
                 hostname: Some(hostname.clone()),
                 prefix: None,
                 port: None,
+                login: None,
+                only_add: false,
             },
             &trusted,
         )
@@ -1876,7 +1879,7 @@ fn a_deploy_whose_rule_was_ended_since_its_tap_deploys_nothing_and_leaves_it_end
 }
 
 #[test]
-fn the_rule_list_says_whether_each_rule_is_on_on_hold_or_revoked() {
+fn the_rule_list_says_whether_each_rule_is_on_waiting_or_revoked() {
     let (store, who) = shop();
     publish(&store, &who);
     approve_rule(&store, &who, 1).unwrap();
@@ -1905,7 +1908,7 @@ fn the_rule_list_says_whether_each_rule_is_on_on_hold_or_revoked() {
 
     add_git_service(&store, &who, 5, "worker");
     publish(&store, &who);
-    assert_eq!(listed(&store)[0].1, ployz_store::RuleState::OnHold);
+    assert_eq!(listed(&store)[0].1, ployz_store::RuleState::WaitsForDeploy);
 
     end_rule(&store, &who, 2);
     assert_eq!(listed(&store)[0].1, ployz_store::RuleState::Revoked);
@@ -1917,6 +1920,7 @@ fn plan(store: &ConfigStore, who: &Actor) -> ployz_store::PlanView {
         .read(
             who,
             &ployz_store::PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 target: true,
@@ -1941,6 +1945,7 @@ fn sources(store: &ConfigStore, who: &Actor, services: &[&str]) -> Vec<String> {
         .read(
             who,
             &ployz_store::PlanQuery {
+                reapply: Vec::new(),
                 services: services
                     .iter()
                     .map(|service| ServiceName::parse(*service).unwrap())
@@ -2208,10 +2213,7 @@ fn a_push_under_a_rule_waits_for_approval_again_once_a_setting_changed() {
     assert!(automated.admitted.is_empty());
     assert_eq!(
         reasons(&automated),
-        vec![
-            "web changed since the automatic deploy rule was signed. Your next deploy \
-             signs a new rule."
-        ]
+        vec!["web changed. Pushes wait for your next deploy."]
     );
     // Approved again over the new settings, the next push deploys.
     approve_rule(&store, &who, 2).unwrap();
@@ -2224,10 +2226,7 @@ fn a_push_under_a_rule_waits_for_approval_again_once_a_setting_changed() {
     assert!(automated.admitted.is_empty());
     assert_eq!(
         reasons(&automated),
-        vec![
-            "web changed since the automatic deploy rule was signed. Your next deploy \
-             signs a new rule."
-        ]
+        vec!["web changed. Pushes wait for your next deploy."]
     );
 }
 
@@ -2242,10 +2241,7 @@ fn a_new_service_on_the_rules_branch_holds_the_push_and_shows_in_the_rule_view()
     assert!(automated.admitted.is_empty());
     assert_eq!(
         reasons(&automated),
-        vec![
-            "worker changed since the automatic deploy rule was signed. Your next deploy \
-             signs a new rule."
-        ]
+        vec!["worker changed. Pushes wait for your next deploy."]
     );
     // The view the dashboard reads names what holds the push, so it can be approved.
     let view = store
@@ -3131,10 +3127,7 @@ fn ships_the_service_running_its_image_under_a_rule(verified_for: &str) {
     assert!(automated.admitted.is_empty());
     assert_eq!(
         reasons(&automated),
-        vec![
-            "worker changed since the automatic deploy rule was signed. Your next deploy \
-             signs a new rule."
-        ]
+        vec!["worker changed. Pushes wait for your next deploy."]
     );
     let view: ployz_store::RuleView = store
         .read(
@@ -3448,6 +3441,7 @@ fn plan_pick(store: &ConfigStore, who: &Actor, commit: &str) -> ployz_store::Pic
         .read_trusted(
             who,
             &ployz_store::PlanQuery {
+                reapply: Vec::new(),
                 services: vec![web.clone()],
                 target: true,
                 at: [(web, ployz_store::CommitSha::parse(commit).unwrap())].into(),
@@ -3615,6 +3609,62 @@ fn a_pick_that_signs_is_refused_without_its_statement_or_with_one_under_another_
         let refused = deploy_pick(&store, H2, 1, selected).unwrap_err();
         assert_eq!(refused.code, RpcErrorCode::InvalidArgument, "{refused:?}");
     }
+}
+
+#[test]
+fn a_staged_commit_update_is_the_pick_a_deploy_signs_and_builds() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    set(&store, &who, "web.autoDeploy", json!(false));
+    set(&store, &who, "web.update", json!(H2));
+    let plan: ployz_store::PlanView = store
+        .read_trusted(
+            &who,
+            &ployz_store::PlanQuery {
+                target: true,
+                ..ployz_store::PlanQuery::default()
+            },
+            &permitted(),
+        )
+        .unwrap();
+    let [pick] = plan.picks.as_slice() else {
+        panic!("one pick: {plan:?}");
+    };
+    assert_eq!(pick.commit.as_str(), H2);
+    assert!(pick.signs);
+
+    let deploy = |n: u8, selected| {
+        store.write_trusted(
+            &person(),
+            &ployz_store::Admit::Deploy(ployz_store::Deploy {
+                id: ployz_store::DeploymentId::parse(format!(
+                    "00000000-0000-4000-8000-0000000007{n:02}"
+                ))
+                .unwrap(),
+                environment: EnvironmentRef::default(),
+                services: Vec::new(),
+                version: None,
+                upload: None,
+                accept_volume_loss: Vec::new(),
+                message: None,
+                prune: false,
+                no_prune: false,
+                versions: Vec::new(),
+                copies: Vec::new(),
+                recreate: Vec::new(),
+                rule: None,
+                at: Default::default(),
+                selected,
+            }),
+            &permitted(),
+        )
+    };
+    let refused = deploy(1, Vec::new()).unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::InvalidArgument, "{refused:?}");
+    let deployed = deploy(2, vec![picked(&store, &who, H2)]).unwrap();
+    let built = store.github_input(&build_id(&deployed.id, "web")).unwrap();
+    assert_eq!(built.commit.as_str(), H2);
 }
 
 #[test]

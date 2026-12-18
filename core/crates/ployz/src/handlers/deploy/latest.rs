@@ -1,8 +1,6 @@
 use clap::ArgMatches;
 use ployz_core::ServiceName;
-use ployz_store::{
-    Admit, Behind, DeploymentId, ImageFreshness, Latest, SourceCommit, SourceState, SourcesQuery,
-};
+use ployz_store::{Admit, Behind, DeploymentId, Latest, SourceCommit, SourceState, SourcesQuery};
 
 use super::super::store::{Store, environment, mint};
 use super::{Error, linked, open_events, ship};
@@ -88,42 +86,49 @@ fn commit_move(state: &SourceState) -> Option<String> {
     ))
 }
 
-pub(in crate::handlers) fn behind(state: &SourceState) -> Option<String> {
-    let latest = state.latest.as_ref()?;
-    let when = match &latest.at {
-        Some(at) => match chrono::DateTime::parse_from_rfc3339(at) {
-            Ok(at) => format!(", {}", ui::ago(at.to_utc(), chrono::Utc::now())),
-            Err(_) => String::new(),
-        },
-        None => String::new(),
-    };
-    let branch = ui::escaped(state.branch.as_str());
-    match state.behind? {
-        Behind::UpToDate => None,
-        Behind::Commits { count } => Some(format!(
-            "{} behind {branch} ({}{when})",
-            commits(count),
-            short(latest)
-        )),
-        Behind::Older { .. } | Behind::Changed => Some(format!(
-            "Branch changed: {branch} is at {}{when}",
-            short(latest)
-        )),
-    }
+pub(in crate::handlers) struct Available {
+    pub(in crate::handlers) to: String,
+    pub(in crate::handlers) from: String,
+    pub(in crate::handlers) line: String,
 }
 
-pub(in crate::handlers) fn new_image(image: &ImageFreshness) -> Option<String> {
-    let latest = image.latest.as_ref()?;
-    if image.running.as_deref()? == latest.digest {
+pub(in crate::handlers) fn available(
+    view: &ployz_store::SourcesView,
+    service: &ServiceName,
+) -> Option<Available> {
+    if let Some(state) = view.sources.iter().find(|state| state.service == *service) {
+        let (running, latest) = (state.running.as_ref()?, state.latest.as_ref()?);
+        if state.auto_deploy || running.sha == latest.sha {
+            return None;
+        }
+        let count = match state.behind {
+            Some(Behind::Commits { count }) => format!(" ({})", commits(count)),
+            _ => String::new(),
+        };
+        return Some(Available {
+            to: latest.sha.as_str().to_owned(),
+            from: running.sha.as_str().to_owned(),
+            line: format!(
+                "Update available: {} → {}{count}",
+                short(running),
+                short(latest)
+            ),
+        });
+    }
+    let image = view.images.iter().find(|image| image.service == *service)?;
+    let (running, latest) = (image.running.as_deref()?, image.latest.as_ref()?);
+    if image.auto_update || running == latest.digest {
         return None;
     }
-    let since = chrono::DateTime::from_timestamp(latest.changed_at, 0)?;
-    Some(format!(
-        "New image for {} ({}, {})",
-        ui::escaped(&image.tag),
-        short_digest(&latest.digest),
-        ui::ago(since, chrono::Utc::now())
-    ))
+    Some(Available {
+        to: latest.digest.clone(),
+        from: running.to_owned(),
+        line: format!(
+            "Update available: {} → {}",
+            short_digest(running),
+            short_digest(&latest.digest)
+        ),
+    })
 }
 
 fn short_digest(digest: &str) -> &str {

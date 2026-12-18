@@ -674,6 +674,7 @@ fn planned_restarts(store: &ConfigStore, who: &Actor, services: &[&str]) -> Opti
         .read(
             who,
             &crate::PlanQuery {
+                reapply: Vec::new(),
                 environment: EnvironmentRef::default(),
                 services: services.iter().map(|service| name(service)).collect(),
                 target: false,

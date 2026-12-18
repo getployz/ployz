@@ -1,5 +1,4 @@
 
-/** The PORT Ployz gives every Service that sets none of its own; Core's DEFAULT_SERVICE_PORT. */
 export const PLATFORM_HTTP_PORT = 8080;
 
 type ServiceExportContext = {
@@ -7,17 +6,25 @@ type ServiceExportContext = {
   environmentId: string;
   environmentSlug: string;
   privateDns: string;
+  publicDomain?: string | null;
 };
 
 type ManagedServiceExport = { readonly key: string; readonly description: string; readonly value: string };
 
 export function getManagedServiceExports(service: ServiceExportContext): ManagedServiceExport[] {
-  return [
+  const exports: ManagedServiceExport[] = [
     {
       key: "PLOYZ_PRIVATE_DOMAIN",
       description: "The private DNS name of the service.",
       value: `${service.privateDns}.internal`,
     },
+    ...(service.publicDomain
+      ? [{
+          key: "PLOYZ_PUBLIC_DOMAIN",
+          description: "The primary public hostname of the service.",
+          value: service.publicDomain,
+        }]
+      : []),
     {
       key: "PORT",
       description: "The default HTTP port when PORT is unset.",
@@ -44,4 +51,5 @@ export function getManagedServiceExports(service: ServiceExportContext): Managed
       value: service.id,
     },
   ];
+  return exports;
 }

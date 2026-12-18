@@ -4,6 +4,7 @@ import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { Data, Effect, Schema } from "effect";
 import { sha256Hex } from "#/lib/hash.server";
 import { endClusterIngress } from "#/modules/ingress/cloudflare.cluster-gone.server";
+import { resolveByResourceKind } from "#/modules/notifications/notifications.server";
 import { storeSystem } from "#/modules/config-store/config-store.server";
 import { releasingExpectation } from "#/modules/runtime/connections.server";
 import { rustMachineIdSchema } from "#/lib/schema";
@@ -14,6 +15,7 @@ import {
 import { clusterRead, OrganizationRuntime, SESSION_CLOSE_CLUSTER_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { managementClientCleared, Ployz } from "#/modules/runtime/ployz.server";
 import { organizationPairing } from "#/modules/runtime/tables";
+import { forgetMachineSigners } from "#/modules/observe-ingest/machine-signers.server";
 import { Database } from "#/server/database.server";
 import { Conflict } from "#/server/public-error";
 import { RemovalEndpoints, type RemovalEndpoint } from "#/modules/runtime/removal-endpoints";
@@ -132,6 +134,7 @@ export const disableOrganizationPairing = Effect.fn("PairingRemoval.disable")(
           .where(eq(organizationPairing.organizationId, organizationId));
         // This also retires the old generation's preferred-entry flag.
         yield* drizzle.delete(organizationMachine).where(eq(organizationMachine.organizationId, organizationId));
+        yield* forgetMachineSigners({ organizationId });
         // Every device's capability goes at once; clearing each Server's `cli-*` holders below confirms it.
         yield* drizzle.delete(serverAccess).where(eq(serverAccess.organizationId, organizationId));
         attempt = { ...pairing, removalStartedAt, removalEndpoints };
@@ -225,22 +228,31 @@ const lockCluster = Effect.fn("PairingRemoval.lockCluster")(function* (organizat
  * Store commits `cluster_forgotten` on its own and it is idempotent, so if the Cloud-row transaction then fails, running
  * Forget Servers again finishes it.
  */
-export const forgetCluster = Effect.fn("PairingRemoval.forgetCluster")(function* (organizationId: string, seen: ClusterSeen) {
+export const forgetCluster = Effect.fn("PairingRemoval.forgetCluster")(function* <E, R>(
+  organizationId: string,
+  seen: ClusterSeen,
+  running: Effect.Effect<string[], E, R>,
+) {
   const database = yield* Database;
   return yield* database.transaction(Effect.gen(function* () {
     const now = yield* lockCluster(organizationId);
     if (now.seen.generation !== seen.generation || now.seen.servers.join() !== seen.servers.join()) {
       return { kind: "changed" as const };
     }
+    const stillRunning = yield* running;
+    if (stillRunning.length > 0) return { kind: "running" as const, running: stillRunning };
     const written = yield* storeSystem(organizationId, { event: "cluster_forgotten" });
     const { drizzle } = yield* Database;
     yield* drizzle.delete(organizationMachine).where(eq(organizationMachine.organizationId, organizationId));
+    yield* forgetMachineSigners({ organizationId });
     yield* drizzle.delete(clusterSealingKey).where(eq(clusterSealingKey.organizationId, organizationId));
     yield* drizzle.delete(clusterSealingKeyGenerator).where(eq(clusterSealingKeyGenerator.organizationId, organizationId));
     yield* deleteEnrollmentTokens(organizationId);
     yield* drizzle.delete(enrollmentAllocation).where(eq(enrollmentAllocation.organizationId, organizationId));
     yield* drizzle.delete(machineRemoveAttempt).where(eq(machineRemoveAttempt.organizationId, organizationId));
     yield* drizzle.delete(organizationPairing).where(eq(organizationPairing.organizationId, organizationId));
+    yield* resolveByResourceKind(organizationId, "server");
+    yield* resolveByResourceKind(organizationId, "volume");
     yield* endClusterIngress(organizationId);
     return { kind: "forgotten" as const, cancelled: written.written === "automated" ? written.cancelled : [] };
   }));
@@ -325,6 +337,8 @@ export const revokeOrganizationPairing = Effect.fn("PairingRemoval.revoke")(
       const confirmed = current.removalEndpoints.every((endpoint) => endpoint.status === "confirmed");
       if (confirmed) {
         yield* drizzle.delete(organizationPairing).where(eq(organizationPairing.organizationId, organizationId));
+        yield* resolveByResourceKind(organizationId, "server");
+        yield* resolveByResourceKind(organizationId, "volume");
         yield* endClusterIngress(organizationId);
       }
       return { confirmed, endpoints: current.removalEndpoints.map((endpoint) => ({

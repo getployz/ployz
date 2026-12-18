@@ -389,7 +389,7 @@ async fn chall(
         "http://{host}:{port}{}{token}",
         ployz_core::ACME_CHALLENGE_PREFIX
     );
-    let client = reqwest::Client::builder()
+    let client = ployz_core::http_client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .timeout(std::time::Duration::from_secs(2))
@@ -650,7 +650,7 @@ mod tests {
 
     impl Acme {
         async fn open(directory_url: &str) -> Self {
-            let http = reqwest::Client::builder()
+            let http = ployz_core::http_client_builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .no_proxy()
                 .timeout(Duration::from_secs(2))

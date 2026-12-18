@@ -237,6 +237,7 @@ fn deploying_one_of_two_services_running_an_image_ships_the_other_too() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 services: vec![name("worker")],
                 target: true,
                 ..PlanQuery::default()
@@ -265,4 +266,24 @@ fn deploying_one_of_two_services_running_an_image_ships_the_other_too() {
             .all(|name| shipped.iter().any(|s| s == name)),
         "{shipped:?}"
     );
+}
+
+#[test]
+fn a_named_deploy_starts_after_a_repository_service_it_leaves_out() {
+    let (store, who) = shop();
+    set(&store, &who, "api.after", json!(["web"])).unwrap();
+    let id = admit(&store, &who, 1, &["api"]);
+    assert!(store.sources(&id).unwrap().is_empty());
+
+    set(&store, &who, "api.after", json!(["nope"])).unwrap();
+    let plan = store.read(
+        &who,
+        &PlanQuery {
+            reapply: Vec::new(),
+            services: vec![name("api")],
+            target: true,
+            ..PlanQuery::default()
+        },
+    );
+    refused(plan.map(drop), &["api starts after nope"]);
 }

@@ -28,5 +28,19 @@ describe("managed service exports", () => {
         }),
       ]),
     );
+    expect(exports.find((item) => item.key === "PLOYZ_PUBLIC_DOMAIN")).toBeUndefined();
+  });
+
+  it("includes PLOYZ_PUBLIC_DOMAIN only when the service has a public hostname", () => {
+    const exports = getManagedServiceExports({ ...service, publicDomain: "app.example.com" });
+
+    expect(exports).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          key: "PLOYZ_PUBLIC_DOMAIN",
+          value: "app.example.com",
+        }),
+      ]),
+    );
   });
 });

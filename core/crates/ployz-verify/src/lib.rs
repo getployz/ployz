@@ -6,9 +6,13 @@ mod acme_issuance;
 #[cfg(test)]
 mod approval_binding;
 #[cfg(test)]
+mod backup_chain;
+#[cfg(test)]
 mod baton_local;
 #[cfg(test)]
 mod baton_mesh;
+#[cfg(test)]
+mod baton_passed_over;
 #[cfg(test)]
 mod baton_past;
 #[cfg(test)]
@@ -57,6 +61,8 @@ mod runtime_rows;
 mod selected_commit;
 #[cfg(test)]
 mod service_floor;
+#[cfg(test)]
+mod session_version;
 #[cfg(test)]
 mod sign_in_store;
 #[cfg(test)]

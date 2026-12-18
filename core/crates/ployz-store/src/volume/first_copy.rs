@@ -75,3 +75,28 @@ pub(crate) fn place(
     }
     Ok(None)
 }
+
+/// Place `volume`'s first copy on `to`. Writes nothing and returns false when another
+/// Server holds the place.
+pub(crate) fn pin(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+    volume: &str,
+    to: MachineId,
+) -> Result<bool, RpcError> {
+    match first_copies(tx, environment)?.get(volume) {
+        Some(machine) => Ok(*machine == to),
+        None => {
+            tx.execute(
+                "INSERT INTO config_volume_first_copy (environment_id, volume_id, machine_id) \
+                 VALUES (?1, ?2, ?3)",
+                &[
+                    environment.as_str().into(),
+                    volume.into(),
+                    to.to_string().as_str().into(),
+                ],
+            )?;
+            Ok(true)
+        }
+    }
+}

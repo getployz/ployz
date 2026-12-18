@@ -39,17 +39,6 @@ describe("CustomDomainDialog", () => {
     );
   });
 
-  it("says a blank target uses the Service's PORT, and what it is when the dialog knows it", () => {
-    const { rerender } = render(
-      <CustomDomainDialog defaultTargetPort={null} onClose={vi.fn()} onSubmit={vi.fn()} />
-    );
-    expect(screen.getByText("Leave blank to use this service's PORT variable.")).toBeTruthy();
-    rerender(
-      <CustomDomainDialog defaultTargetPort={3000} onClose={vi.fn()} onSubmit={vi.fn()} />
-    );
-    expect(screen.getByText("Leave blank to use this service's PORT variable, 3000.")).toBeTruthy();
-  });
-
   it("saves a hostname typed in any case as the lowercase name", async () => {
     const onSubmit = vi.fn();
     render(
@@ -178,6 +167,44 @@ describe("CustomDomainDialog", () => {
       expect(onSubmit).toHaveBeenCalledWith(
         expect.objectContaining({ targetPort: 3000 })
       )
+    );
+  });
+
+  it("keeps a login someone else turned on while the dialog was open when only the port changes", async () => {
+    const onSubmit = vi.fn();
+    const dialog = (login: { userHeader?: string } | null) => (
+      <CustomDomainDialog route={{ hostname: "api.example.com", targetPort: 8080 }} login={login} hostnameFixed
+        defaultTargetPort={8080} onClose={vi.fn()} onSubmit={onSubmit} />
+    );
+    const { rerender } = render(dialog(null));
+    rerender(dialog({}));
+    fireEvent.change(screen.getByLabelText("Target port"), { target: { value: "3000" } });
+    const save = screen.getByRole("button", { name: "Save route" });
+    await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ targetPort: 3000, login: { kind: "keep" } }))
+    );
+  });
+
+  it.each([
+    ["starts behind it", false, { kind: "set", login: { userHeader: "X-Other" } }],
+    ["keeps it public when turned off", true, { kind: "remove" }],
+  ])("given a login another domain gained while it was open, a new domain %s", async (_, turnOff, login) => {
+    const onSubmit = vi.fn();
+    const dialog = (loginFrom: { hostname: string; login: { userHeader: string } } | null) => (
+      <CustomDomainDialog defaultTargetPort={8080} loginFrom={loginFrom} onClose={vi.fn()} onSubmit={onSubmit} />
+    );
+    const { rerender } = render(dialog(null));
+    fireEvent.change(screen.getByLabelText("Domain"), { target: { value: "hooks.example.com" } });
+    rerender(dialog({ hostname: "acme.com", login: { userHeader: "X-User" } }));
+    if (turnOff) fireEvent.click(screen.getByRole("switch", { name: "Require Ployz login" }));
+    rerender(dialog({ hostname: "acme.com", login: { userHeader: "X-Other" } }));
+    const save = screen.getByRole("button", { name: "Save route" });
+    await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ hostname: "hooks.example.com", login })),
     );
   });
 

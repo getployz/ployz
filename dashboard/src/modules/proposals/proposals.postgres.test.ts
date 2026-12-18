@@ -16,23 +16,23 @@ import { member } from "#/modules/organization/tables";
 import { refusalFor } from "#/modules/organization/permissions";
 import {
   advanceProposal,
-  fillDeploy,
   createProposal,
   decideProposal,
+  askedStanding,
   getProposal,
   MISMATCHED_APPROVAL,
   MISMATCHED_DEVICE,
-  UNSIGNED_APPROVAL,
+  MOVED_APPROVAL,
   pendingProposals,
   presentProposal,
   proposalStatus,
   stageStep,
   sweepProposals,
 } from "#/modules/proposals/proposals.server";
-import { DEPLOY_MOVED, type ProposalStep } from "#/modules/proposals/proposal";
+import type { ProposalStep } from "#/modules/proposals/proposal";
 import type { CliCall } from "#/modules/commands/cli-call.server";
 import { proposalsCliRoutes } from "#/modules/proposals/proposals.cli.server";
-import { approvalShow } from "#/modules/proposals/proposals.commands.server";
+import { waitingAsks } from "#/modules/deploy-asks/deploy-asks.server";
 import { proposeServiceAct, proposeStoreWrite } from "#/modules/proposals/proposal-link.server";
 import { operationProposals } from "#/modules/proposals/tables";
 import type { Change, ConfigCommand, ConfigQuery, ConfigStore, ConfigTrusted, DiffView, MachineId } from "@ployz/sdk";
@@ -42,17 +42,17 @@ import { readStore } from "#/modules/config-store/config-store.server";
 import { RunningObserver } from "#/modules/config-store/running-evidence.server";
 import { envPath } from "#/modules/config-store/setting-paths";
 import { type DeployLink, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
-import { createOrganizationToken, revokeCredential } from "#/modules/identity/organization-token.server";
 import { OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { serviceAct } from "#/modules/service-act/tables";
 import { AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
+import { organizationAsks } from "#/modules/policy/tables";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
-import { answer, approveSigned, passkeyOf, signedApproval, trusting } from "#/test/passkey-approval";
-import { NOT_YOUR_PASSKEY, PasskeyTrust, UNREACHED_PASSKEY, UNTRUSTED_DEVICE, UNTRUSTED_PASSKEY } from "#/modules/passkeys/passkey-check.server";
+import { answer, approveSigned, passkeyOf, sessionApproval, signedApproval, trusting } from "#/test/passkey-approval";
+import { NOT_YOUR_PASSKEY, PasskeyTrust, SESSION_OVER, UNREACHED_PASSKEY, UNTRUSTED_DEVICE, UNTRUSTED_PASSKEY } from "#/modules/passkeys/passkey-check.server";
 import { signingInput } from "#/modules/passkeys/passkey-statement";
-import { proposalStatement } from "#/modules/proposals/proposal-statement";
+import { proposalStatement, statementOperation } from "#/modules/proposals/proposal-statement";
 import { withRows } from "#/test/organization-runtime";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000b301";
@@ -63,7 +63,6 @@ const BROWSER = "00000000-0000-4000-8000-00000000b3a0";
 /** The agent login's token the CLI asks with. */
 const AGENT_TOKEN = "00000000-0000-4000-8000-00000000b3a2";
 const ASKED = "00000000-0000-4000-8000-00000000b3b0";
-const ASKED_AGAIN = "00000000-0000-4000-8000-00000000b3b1";
 const DEPLOYMENT = "00000000-0000-4000-8000-00000000b306";
 const CONTAINER = "c".repeat(64);
 const MACHINE = "b".repeat(32);
@@ -133,14 +132,8 @@ const shop = Effect.fn(function* () {
   const enforce = (on: boolean) => { enforcing = on; };
   /** The Services the Servers run in shop/production besides what it holds, as a full Deploy's prune sees them. */
   const runs = (names: readonly string[]) => { running = names.map((name) => `${found.namespace}/${name}`); };
-  /** How many Deployments the Store holds with the id the proposal's Deploy admits. */
-  const admitted = (proposal: string) => provided(Effect.gen(function* () {
-    const { drizzle } = yield* Database;
-    const [row] = yield* drizzle.select({ steps: operationProposals.steps }).from(operationProposals).where(eq(operationProposals.id, proposal));
-    const [step] = row?.steps ?? [];
-    const id = step !== undefined && "deploy" in step ? step.deploy.command.id : expect.fail("not a deploy");
-    return (yield* drizzle.execute(sql`select id from config_deployment where id = ${id}`, "objects")).length;
-  }));
+  const admitted = (id: string) => provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.execute(sql`select id from config_deployment where id = ${id}`, "objects")
+    .pipe(Effect.map((rows) => rows.length))));
   const write = (command: ConfigCommand) => Effect.promise(() => store.write(ORGANIZATION, command, acmeWeb()));
   return { provided, cluster, agent, owner, found, acts, ended, call, staged, enforce, runs, write, admitted, store };
 });
@@ -199,8 +192,7 @@ it.live("an approval runs the first step, each done step starts the next, and a 
     expect(yield* provided(proposalStatus(owner, id))).toMatchObject({ ok: true, value: { steps: [{ state: "done" }, { state: "done" }] } });
   }));
 
-// Catches a session or agent token approving its own ask: only the decider's own passkey, over these steps, runs anything.
-it.live("an approval without the decider's passkey answering this proposal as it stands runs nothing", () =>
+it.live("an approval that doesn't answer this proposal as it stands runs nothing", () =>
   Effect.gen(function* () {
     const { call, staged, acts, cluster, provided, owner, agent } = yield* shop();
     const id = yield* staged;
@@ -214,7 +206,7 @@ it.live("an approval without the decider's passkey answering this proposal as it
       return { ...owner, userId: person?.id ?? expect.fail("no person"), role: "member" } satisfies Caller;
     }));
     const refused = (decision: Parameters<typeof decideProposal>[2]) => cluster(decideProposal(owner, id, decision));
-    expect(yield* refused({ approve: {} })).toEqual({ ok: false, message: UNSIGNED_APPROVAL });
+    expect(yield* refused({ approve: {} })).toEqual({ ok: false, message: MOVED_APPROVAL });
     // Another member's passkey, the owner's passkey over another proposal, and an answer made for another origin.
     expect(yield* refused(yield* provided(signedApproval(bo, id)))).toEqual({ ok: false, message: NOT_YOUR_PASSKEY, passkey: "untrusted" });
     const otherSigned = yield* provided(signedApproval(owner, other));
@@ -226,8 +218,10 @@ it.live("an approval without the decider's passkey answering this proposal as it
     const swap = (steps: ProposalStep[]) => provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.update(operationProposals).set({ steps }).where(eq(operationProposals.id, id))));
     const [row] = yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.select({ steps: operationProposals.steps }).from(operationProposals).where(eq(operationProposals.id, id))));
     const steps = row?.steps ?? expect.fail("no steps");
+    const seen = yield* Effect.promise(async () => statementOperation(await proposalStatement({ id, steps })));
     yield* swap([...steps].reverse());
     expect(yield* refused(signed)).toEqual({ ok: false, message: MISMATCHED_APPROVAL });
+    expect(yield* refused({ approve: { seen } })).toEqual({ ok: false, message: MOVED_APPROVAL });
     yield* swap(steps);
     // A passkey no Server trusts, while the Servers answer.
     const untrusted = { entry: () => Effect.succeed(null), trusted: () => Effect.succeed([{ id: MACHINE, server: "machine-2", passkeys: [], keys: null }]) };
@@ -236,6 +230,41 @@ it.live("an approval without the decider's passkey answering this proposal as it
     expect(yield* provided(proposalStatus(agent, id))).toMatchObject({ ok: true, value: { status: "presented" } });
     // The same answer from the owner's own passkey, trusted by a Server, approves it and starts the first step.
     expect(yield* refused(signed).pipe(Effect.provideService(PasskeyTrust, trusting(passkey)))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    expect(yield* acts).toMatchObject([{ verb: "stop", step: 0, proposal: id }]);
+  }));
+
+it.live("a browser session's answer approves only for this Cluster, while it is live, signed by its own key", () =>
+  Effect.gen(function* () {
+    const { call, staged, acts, cluster, provided, owner } = yield* shop();
+    const id = yield* staged;
+    yield* call("proposal_present", { proposal: id });
+    const passkey = yield* provided(passkeyOf(owner.userId));
+    const ours = Buffer.alloc(32, 9).toString("base64");
+    const now = Date.now();
+    const live = { issued_at: now - 60_000, expires_at: now + 14 * 60_000 };
+    const decide = (decision: Parameters<typeof decideProposal>[2]) =>
+      cluster(decideProposal(owner, id, decision)).pipe(Effect.provideService(PasskeyTrust, trusting(passkey)));
+
+    const elsewhere = yield* provided(sessionApproval(owner, id, ours, live));
+    const other = yield* provided(sessionApproval(owner, id, Buffer.alloc(32, 8).toString("base64"), live));
+    expect(yield* decide(other)).toEqual({ ok: false, message: MISMATCHED_APPROVAL });
+    expect(yield* decide(yield* provided(sessionApproval(owner, id, ours, { issued_at: now - 20 * 60_000, expires_at: now - 5 * 60_000 })))).toEqual({ ok: false, message: SESSION_OVER });
+    const forged = yield* provided(sessionApproval(owner, id, ours, live, generateKeyPairSync("ed25519").privateKey));
+    expect(yield* decide(forged)).toEqual({ ok: false, message: MISMATCHED_APPROVAL });
+    expect(yield* acts).toEqual([]);
+
+    expect(yield* decide(elsewhere)).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    expect(yield* acts).toMatchObject([{ verb: "stop", step: 0, proposal: id }]);
+  }));
+
+it.live("a plan no Server checks a passkey for approves on the operation the person saw", () =>
+  Effect.gen(function* () {
+    const { call, staged, acts, cluster, provided, owner } = yield* shop();
+    const id = yield* staged;
+    yield* call("proposal_present", { proposal: id });
+    const [pending] = yield* provided(pendingProposals(ORGANIZATION));
+    const seen = yield* Effect.promise(async () => statementOperation(await proposalStatement(pending ?? expect.fail("no proposal"))));
+    expect(yield* cluster(decideProposal(owner, id, { approve: { seen } }))).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(yield* acts).toMatchObject([{ verb: "stop", step: 0, proposal: id }]);
   }));
 
@@ -438,70 +467,15 @@ const deployable = Effect.fn(function* () {
   return shopped;
 });
 
-const Linked = Schema.Struct({ ok: Schema.Literal(true), value: Schema.Struct({ proposal_id: Schema.String, status: Schema.Literal("presented"), url: Schema.String }) });
+const Linked = Schema.Struct({ ok: Schema.Literal(true), value: Schema.Struct({ proposal_id: Schema.String, status: Schema.Literal("presented"), url: Schema.String, message: Schema.String }) });
 
 /** The agent's `deploy`, answered with the one link a person opens. */
 const linkOf = (answer: ToolOutcome) =>
   Schema.decodeUnknownOption(Linked)(answer).pipe(Option.map(({ value }) => value), Option.getOrElse(() => expect.fail(`no link: ${JSON.stringify(answer)}`)));
 
-it.live("an agent's Deploy becomes one proposal with one link, and one person's approval admits it once", () =>
-  Effect.gen(function* () {
-    const { call, cluster, provided, owner, admitted } = yield* deployable();
-    const { proposal_id: id, url } = linkOf(yield* call("deploy", {}));
-    expect(url).toBe(`http://localhost:3000/cloud/shop/approve/${id}`);
-    expect(yield* provided(pendingProposals(ORGANIZATION))).toMatchObject([{ id, status: "presented", steps: [{ verb: "deploy" }] }]);
-    expect(yield* admitted(id)).toBe(0);
-    expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
-    expect(yield* admitted(id)).toBe(1);
-    // A second answer, and the sweep that runs the step again, admit nothing more.
-    expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false, message: expect.stringContaining("already decided") });
-    yield* cluster(sweepProposals());
-    expect(yield* admitted(id)).toBe(1);
-    // The proposal reads as its Deployment: not done until it lands.
-    expect(yield* provided(proposalStatus(owner, id))).toMatchObject({ ok: true, value: { steps: [{ state: expect.stringMatching(/^(accepted|running)$/) }], deployment: expect.any(Number) } });
-    yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.execute(sql`update config_deployment set status = 'applied' where organization_id = ${ORGANIZATION} and id <> ${DEPLOYMENT}`)));
-    expect(yield* provided(proposalStatus(owner, id))).toMatchObject({ ok: true, value: { steps: [{ state: "done" }] } });
-  }));
-
-it.live("an Environment edited after the link was made is denied at the tap and admits nothing", () =>
-  Effect.gen(function* () {
-    const { call, cluster, provided, owner, write, admitted } = yield* deployable();
-    const { proposal_id: id } = linkOf(yield* call("deploy", {}));
-    yield* write({ command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.replicas", value: 2 }] });
-    expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false, message: DEPLOY_MOVED });
-    // The one who asked said yes: a plan that moved under them is denied, not withdrawn.
-    expect(yield* provided(proposalStatus(owner, id))).toMatchObject({ ok: true, value: { status: "denied", withdrawn: false } });
-    expect(yield* admitted(id)).toBe(0);
-  }));
-
-it.live("a session that signed out before the tap leaves the Deploy unrun, though its owner is still a member", () =>
-  Effect.gen(function* () {
-    const { call, cluster, provided, owner, admitted } = yield* deployable();
-    const { proposal_id: id } = linkOf(yield* call("deploy", {}));
-    yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.delete(session).where(eq(session.id, BROWSER))));
-    expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false, message: expect.stringContaining("is gone") });
-    expect(yield* admitted(id)).toBe(0);
-    expect(yield* provided(proposalStatus(owner, id))).toMatchObject({ ok: true, value: { status: "denied", withdrawn: false } });
-  }));
-
-it.live("a Deploy asked with no_prune is admitted with no_prune, not as a Deploy that removes what else runs", () =>
-  Effect.gen(function* () {
-    const { call, cluster, owner, store } = yield* deployable();
-    const { proposal_id: id } = linkOf(yield* call("deploy", { no_prune: true }));
-    const writes = vi.spyOn(store, "write");
-    expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: true });
-    expect(writes.mock.calls.map(([, command]) => command)).toMatchObject([{ command: "admit", admit: "deploy", no_prune: true }]);
-  }));
-
 const linkedId = (link: DeployLink) => link !== null && "linked" in link ? link.linked.proposal_id : expect.fail(`no link: ${JSON.stringify(link)}`);
 
-/** The Deploy step proposal `id` holds now. */
-const deployStep = (id: string) => Effect.gen(function* () {
-  const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select({ status: operationProposals.status, steps: operationProposals.steps }).from(operationProposals).where(eq(operationProposals.id, id));
-  const [step] = row?.steps ?? [];
-  return step !== undefined && "deploy" in step ? { status: row?.status, ...step.deploy } : expect.fail("not a deploy");
-});
+const deployAll = (id: string): ConfigCommand => ({ command: "admit", admit: "deploy", id, environment: production, services: [], version: null, accept_volume_loss: [] });
 
 /** `cache`, an image Service with a Volume: a Server that enforces device approval runs it only signed. */
 const withCache = ({ write }: { readonly write: (command: ConfigCommand) => Effect.Effect<unknown> }) => Effect.gen(function* () {
@@ -512,24 +486,16 @@ const withCache = ({ write }: { readonly write: (command: ConfigCommand) => Effe
 
 const madePassword: Change[] = [{ op: "set", path: envPath("web", "PASSWORD"), value: "made" }];
 
-/** An approval page's fill of `changes`, sent at `seen`, the version the page loaded: by default the one the proposal holds now. */
-const filledBy = (decider: Caller, id: string, seen?: string | null, changes = madePassword) => Effect.gen(function* () {
-  return yield* fillDeploy(decider, id, seen === undefined ? (yield* deployStep(id)).command.version ?? null : seen, changes);
-});
-
-/** The revision a review version names. */
-const revisionOf = (version: string | null | undefined) => Number(/^(\d+):/u.exec(version ?? "")?.[1]);
-
 /**
  * The Store as it answers a copy whose password has no value yet: it refuses to plan until an edit sets it. With `loss`,
  * a Deploy then deletes the data in `data`, which it asks to accept by name and a person to approve, and admits once both
  * are redeemed. Every other answer is the Store's own.
  */
 const pendingCopy = (store: ConfigStore, diff: DiffView) => {
-  const answers = { pending: true, loss: false, effect: true };
+  const answers = { pending: true, loss: false };
   const read = store.read.bind(store);
   const write = store.write.bind(store);
-  vi.spyOn(store, "read").mockImplementation((organization: string, query: ConfigQuery, trusted?: ConfigTrusted) => {
+  vi.spyOn(store, "read").mockImplementation(async (organization: string, query: ConfigQuery, trusted?: ConfigTrusted) => {
     if (!answers.pending || query.query !== "plan") return read(organization, query, trusted);
     return Promise.reject(new RpcError({ code: "invalid_argument", message: "web.PASSWORD has no value yet.", details: {
       variable: "web.PASSWORD", environment: ENVIRONMENT, pending: [{ service: "web", id: SERVICE, key: "PASSWORD", generated: "password" }],
@@ -545,11 +511,11 @@ const pendingCopy = (store: ConfigStore, diff: DiffView) => {
     const [version = ""] = (command.version ?? "").split("#loss-");
     const approval = `${version}:loss`;
     if (!(command.accept_volume_loss ?? []).includes("data")) {
-      throw new RpcError({ code: "confirmation_required", message: "Deploying loses data of data. Accept each by name", details: { accept: ["data"], version: `${version}#loss-0` } });
+      throw new RpcError({ code: "confirmation_required", message: "Deploying loses data of data. Accept each by name", details: { volumes: [{ name: "data", deletes: [{ machine_id: MACHINE }] }], accept: ["data"], version: `${version}#loss-0` } });
     }
     if (trusted?.approval === "required" || JSON.stringify(trusted?.approval) !== JSON.stringify({ approved: approval })) {
       throw new RpcError({ code: "approval_required", message: "A human must approve this first: deletes data", details: {
-        approval, effects: answers.effect ? [{ kind: "deletes_volume", name: "data", node: "data", path: "data" }] : [], diff: { ...diff, version },
+        approval, effects: [{ kind: "deletes_volume", name: "data", node: "data", path: "data" }], diff: { ...diff, version },
       } });
     }
     return write(organization, { ...command, version: null, accept_volume_loss: [] }, trusted && { ...trusted, approval: "not_required" }, principal);
@@ -557,126 +523,82 @@ const pendingCopy = (store: ConfigStore, diff: DiffView) => {
   return answers;
 };
 
+it.live("an agent's Deploy leaves its changes staged under its name, waits as one ask, and a person's Deploy settles it", () =>
+  Effect.gen(function* () {
+    const { call, provided, agent, admitted, write } = yield* deployable();
+    expect(yield* call("service_update", { service: "web", set: { replicas: 3 } })).toMatchObject({ ok: true });
+    const { proposal_id: id, url, message } = linkOf(yield* call("deploy", {}));
+    expect(url).toBe(`http://localhost:3000/cloud/shop/approve/${id}`);
+    expect(message).toContain("Staged 1 change in shop/production.");
+    expect(yield* admitted(id)).toBe(0);
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toMatchObject([{ id, count: 1, asker: { client: "Ployz agent", via: "dashboard" } }]);
+    expect(yield* provided(pendingProposals(ORGANIZATION))).toEqual([]);
+    expect(yield* provided(askedStanding(agent, id))).toMatchObject({ status: "presented" });
+    expect(yield* provided(linkDeploy(agent, admitDeploy(production, id)))).toMatchObject({ linked: { proposal_id: id, status: "presented" } });
+    const uploaded = { ...admitDeploy(production, crypto.randomUUID()), upload: { digest: "sha256:aa", base: null } };
+    expect(yield* provided(linkDeploy(agent, uploaded))).toMatchObject({ refused: { code: "unsupported", message: expect.stringContaining("can't deploy uploaded code") } });
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toMatchObject([{ id }]);
+
+    yield* write(deployAll(ASKED));
+    expect(yield* provided(askedStanding(agent, id))).toMatchObject({ status: "approved", deployment_id: ASKED });
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toEqual([]);
+    expect(yield* admitted(id)).toBe(0);
+  }));
+
+it.live("an agent's Deploy that loses Volume data waits as one ask where only Destructive deploys ask first", () =>
+  Effect.gen(function* () {
+    const { call, provided, store } = yield* deployable();
+    yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.insert(organizationAsks).values({ organizationId: ORGANIZATION, agentDeploys: "allow" })));
+    const answers = pendingCopy(store, yield* provided(readStore(ORGANIZATION, { query: "diff", environment: production })));
+    answers.pending = false;
+    answers.loss = true;
+    expect(yield* call("service_update", { service: "web", set: { replicas: 3 } })).toMatchObject({ ok: true });
+    const { proposal_id: id } = linkOf(yield* call("deploy", {}));
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toMatchObject([{ id, reason: "destructive" }]);
+  }));
+
+it.live("a person who writes over an agent's waiting changes settles its ask as discarded, and the agent hears so", () =>
+  Effect.gen(function* () {
+    const { call, provided, agent, write } = yield* deployable();
+    expect(yield* call("service_update", { service: "web", set: { replicas: 3 } })).toMatchObject({ ok: true });
+    const { proposal_id: id } = linkOf(yield* call("deploy", { request_key: "deploy-once" }));
+    yield* write({ command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.replicas", value: 1 }] });
+    expect(yield* provided(askedStanding(agent, id))).toMatchObject({ status: "denied", reason: expect.stringContaining("discarded your 1 change in shop/production") });
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toEqual([]);
+    expect(yield* provided(linkDeploy(agent, admitDeploy(production, id)))).toMatchObject({ refused: { code: "conflict" } });
+    expect(yield* call("deploy", { request_key: "deploy-once" })).toMatchObject({ ok: false, refusal: { message: expect.stringContaining("discarded your 1 change") } });
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toEqual([]);
+  }));
+
+it.live("the same Deploy asked twice at once is one ask, and its ID asked through another credential is refused", () =>
+  Effect.gen(function* () {
+    const { cluster, provided, agent, write } = yield* deployable();
+    yield* write({ command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.replicas", value: 3 }] });
+    const command = admitDeploy(production, ASKED);
+    const [first, second] = yield* Effect.all([cluster(linkDeploy(agent, command)), cluster(linkDeploy(agent, command))], { concurrency: 2 });
+    expect(linkedId(second)).toBe(linkedId(first));
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toHaveLength(1);
+    const other: Caller = { ...agent, credential: { kind: "token", id: AGENT_TOKEN, grant: FULL_GRANT, made: "agent" } };
+    expect(yield* cluster(linkDeploy(other, command))).toMatchObject({ refused: { code: "conflict" } });
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toHaveLength(1);
+  }));
+
+it.live("an agent's Deploy with nothing staged is refused, and nothing waits", () =>
+  Effect.gen(function* () {
+    const { call, provided } = yield* deployable();
+    expect(yield* call("deploy", {})).toMatchObject({ ok: false });
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toEqual([]);
+  }));
+
 it.live("a keyless CLI Deploy queues as before when Cloud can't read every Server; an agent's is refused", () =>
   Effect.gen(function* () {
     const shopped = yield* deployable();
     const { provided, agent } = shopped;
     yield* withCache(shopped);
-    // No Server answers Cloud, so nothing says whether one would refuse `cache` unsigned. Each Server still checks it.
     const command = admitDeploy(production, ASKED);
     expect(yield* provided(linkDeploy({ ...agent, via: "cli" }, command))).toBeNull();
     expect(yield* provided(linkDeploy(agent, command))).toMatchObject({ refused: { message: expect.stringContaining("Couldn't reach your servers") } });
-    expect(yield* provided(pendingProposals(ORGANIZATION))).toEqual([]);
-  }));
-
-it.live("a full Deploy's prune is on the approval page, and a Service running there since is refused, not pruned", () =>
-  Effect.gen(function* () {
-    const { call, cluster, provided, owner, admitted, runs } = yield* deployable();
-    runs(["old"]);
-    const { proposal_id: id } = linkOf(yield* call("deploy", {}));
-    expect(yield* provided(deployStep(id))).toMatchObject({ review: { review: { effects: [{ kind: "removes_service", name: "old" }] } } });
-    expect(yield* provided(approvalShow.invoke(owner, { proposal: id }, { approved: null, key: null }))).toMatchObject({ ok: true, output: { steps: [{ destroys: expect.arrayContaining(["Removes service old"]) }] } });
-    runs(["old", "other"]);
-    expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false });
-    expect(yield* admitted(id)).toBe(0);
-    expect(yield* provided(deployStep(id))).toMatchObject({ status: "denied" });
-  }));
-
-it.live("the same Deploy asked twice at once is one proposal, and its Deployment id asked with another body is refused", () =>
-  Effect.gen(function* () {
-    const { cluster, provided, agent } = yield* deployable();
-    const command = admitDeploy(production, ASKED);
-    const [first, second] = yield* Effect.all([cluster(linkDeploy(agent, command)), cluster(linkDeploy(agent, command))], { concurrency: 2 });
-    expect(linkedId(second)).toBe(linkedId(first));
-    expect(yield* provided(pendingProposals(ORGANIZATION))).toHaveLength(1);
-    expect(yield* cluster(linkDeploy(agent, { ...command, no_prune: true }))).toMatchObject({ refused: { code: "conflict" } });
-    expect(yield* provided(pendingProposals(ORGANIZATION))).toHaveLength(1);
-  }));
-
-it.live("a copy whose password has no value yet and whose Deploy loses data takes one fill and one tap, the loss bound first", () =>
-  Effect.gen(function* () {
-    const { cluster, provided, owner, agent, admitted, store } = yield* deployable();
-    const answers = pendingCopy(store, yield* provided(readStore(ORGANIZATION, { query: "diff", environment: production })));
-    answers.loss = true;
-    const id = linkedId(yield* cluster(linkDeploy(agent, admitDeploy(production, ASKED))));
-    expect((yield* provided(deployStep(id))).review).toBeUndefined();
-    expect(yield* cluster(filledBy(owner, id))).toMatchObject({ ok: true });
-    expect(yield* provided(deployStep(id))).toMatchObject({
-      command: { accept_volume_loss: ["data"], version: expect.stringMatching(/#loss-0$/) },
-      review: { review: { effects: [{ kind: "deletes_volume", name: "data" }] } },
-    });
-    expect(yield* provided(approvalShow.invoke(owner, { proposal: id }, { approved: null, key: null })))
-      .toMatchObject({ ok: true, output: { steps: [{ destroys: ["Deletes volume data. Not recoverable."] }], deploy: { version: expect.not.stringContaining("#loss-") } } });
-    expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
-    expect(yield* admitted(id)).toBe(1);
-  }));
-
-it.live("a Volume loss the Deploy accepted that the review doesn't name still shows on the CLI's approval", () =>
-  Effect.gen(function* () {
-    const { cluster, provided, owner, agent, store } = yield* deployable();
-    const answers = pendingCopy(store, yield* provided(readStore(ORGANIZATION, { query: "diff", environment: production })));
-    answers.loss = true;
-    answers.effect = false;
-    const id = linkedId(yield* cluster(linkDeploy(agent, admitDeploy(production, ASKED))));
-    expect(yield* cluster(filledBy(owner, id))).toMatchObject({ ok: true });
-    expect(yield* provided(approvalShow.invoke(owner, { proposal: id }, { approved: null, key: null })))
-      .toMatchObject({ ok: true, output: { steps: [{ destroys: ["Loses data on volume data. Not recoverable."] }] } });
-  }));
-
-it.live("a fill another edit beat denies the proposal, even an edit that made the same password", () =>
-  Effect.gen(function* () {
-    const { cluster, provided, owner, agent, store, write } = yield* deployable();
-    const answers = pendingCopy(store, yield* provided(readStore(ORGANIZATION, { query: "diff", environment: production })));
-
-    const id = linkedId(yield* cluster(linkDeploy(agent, admitDeploy(production, ASKED))));
-    // One edit made the password and changed the replicas. No fill of this proposal wrote it.
-    yield* write({ command: "edit", environment: production, expect: revisionOf((yield* provided(deployStep(id))).command.version), changes: [...madePassword, { op: "set", path: "web.replicas", value: 2 }] });
-    expect(yield* cluster(filledBy(owner, id))).toMatchObject({ ok: false, message: DEPLOY_MOVED });
-    expect(yield* provided(deployStep(id))).toMatchObject({ status: "denied" });
-
-    answers.pending = true;
-    const stale = linkedId(yield* cluster(linkDeploy(agent, admitDeploy(production, ASKED_AGAIN))));
-    yield* write({ command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.replicas", value: 3 }] });
-    expect(yield* cluster(filledBy(owner, stale))).toMatchObject({ ok: false, message: DEPLOY_MOVED });
-    expect(yield* provided(deployStep(stale))).toMatchObject({ status: "denied" });
-  }));
-
-it.live("a second approval page that loaded before the first page's fill resumes that fill and makes no password of its own", () =>
-  Effect.gen(function* () {
-    const { cluster, provided, owner, agent, admitted, store } = yield* deployable();
-    pendingCopy(store, yield* provided(readStore(ORGANIZATION, { query: "diff", environment: production })));
-    const id = linkedId(yield* cluster(linkDeploy(agent, admitDeploy(production, ASKED))));
-    const loaded = (yield* provided(deployStep(id))).command.version ?? null;
-    const first = yield* cluster(filledBy(owner, id, loaded));
-    expect(first).toMatchObject({ ok: true });
-    const bound = (yield* provided(deployStep(id))).command.version;
-    expect(yield* cluster(filledBy(owner, id, loaded, [{ op: "set", path: envPath("web", "PASSWORD"), value: "made again" }]))).toEqual(first);
-    expect((yield* provided(deployStep(id))).command.version).toBe(bound);
-    expect(revisionOf((yield* provided(readStore(ORGANIZATION, { query: "diff", environment: production }))).version)).toBe(revisionOf(bound));
-    expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
-    expect(yield* admitted(id)).toBe(1);
-  }));
-
-it.live("the same Deploy asked again after its approval finds that proposal; another body under its id is refused", () =>
-  Effect.gen(function* () {
-    const { cluster, owner, agent, admitted } = yield* deployable();
-    const command = admitDeploy(production, ASKED);
-    const id = linkedId(yield* cluster(linkDeploy(agent, command)));
-    expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
-    expect(yield* cluster(linkDeploy(agent, command))).toMatchObject({ linked: { proposal_id: id, status: "approved" } });
-    expect(yield* cluster(linkDeploy(agent, { ...command, no_prune: true }))).toMatchObject({ refused: { code: "conflict" } });
-    expect(yield* admitted(id)).toBe(1);
-  }));
-
-it.live("a full Deploy whose only reviewed prune target is gone by the tap is refused, not run", () =>
-  Effect.gen(function* () {
-    const { call, cluster, provided, owner, admitted, runs } = yield* deployable();
-    runs(["old"]);
-    const { proposal_id: id } = linkOf(yield* call("deploy", {}));
-    expect(yield* provided(deployStep(id))).toMatchObject({ review: { review: { effects: [{ kind: "removes_service", name: "old" }] } } });
-    runs([]);
-    expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false });
-    expect(yield* admitted(id)).toBe(0);
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toEqual([]);
   }));
 
 it.live("a CLI that signs with its device key gets no link for a Pending value or a Volume loss", () =>
@@ -689,7 +611,7 @@ it.live("a CLI that signs with its device key gets no link for a Pending value o
     answers.pending = false;
     answers.loss = true;
     expect(yield* cluster(linkDeploy(device, signed))).toBeNull();
-    expect(yield* provided(pendingProposals(ORGANIZATION))).toEqual([]);
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toEqual([]);
   }));
 
 it.live("a Deploy a Server on Ployz 0.3 would refuse unsigned gets no link, and nothing waits for approval", () =>
@@ -700,18 +622,7 @@ it.live("a Deploy a Server on Ployz 0.3 would refuse unsigned gets no link, and 
     expect(yield* cluster(linkDeploy(agent, admitDeploy(production, ASKED)))).toMatchObject({
       refused: { code: "conflict", message: expect.stringContaining("Upgrade machine-2 first.") },
     });
-    expect(yield* provided(pendingProposals(ORGANIZATION))).toEqual([]);
-  }));
-
-it.live("an agent token revoked before the tap gets nothing run, though its owner is still a member", () =>
-  Effect.gen(function* () {
-    const { cluster, provided, owner, admitted } = yield* deployable();
-    const minted = yield* provided(createOrganizationToken({ ...owner, via: "agent" }, { name: "agent", expiresInDays: 1, kind: "agent" }));
-    const id = linkedId(yield* cluster(linkDeploy({ ...owner, via: "agent", credential: { kind: "token", id: minted.id, grant: FULL_GRANT, made: "agent" } }, admitDeploy(production, ASKED))));
-    yield* provided(revokeCredential(owner, minted.id));
-    expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false, message: expect.stringContaining("is gone") });
-    expect(yield* admitted(id)).toBe(0);
-    expect(yield* provided(deployStep(id))).toMatchObject({ status: "denied" });
+    expect(yield* provided(waitingAsks(ORGANIZATION))).toEqual([]);
   }));
 
 it.live("the CLI follows an agent's redeploy to the Deployment it admits, and stops when it can't start", () =>
@@ -756,14 +667,14 @@ it.live("an agent's held restart reads back through the CLI credential that aske
     expect(yield* Effect.promise(() => refused.json())).toMatchObject({ error: { code: "not_found" } });
   }));
 
-it.live("the CLI follows a Deploy's proposal only through the credential that asked, and reads only its status", () =>
+it.live("the CLI follows a Deploy's ask only through the credential that asked, and reads only its status", () =>
   Effect.gen(function* () {
-    const { cluster, provided, agent } = yield* deployable();
+    const { cluster, provided, agent, write } = yield* deployable();
+    yield* write({ command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.replicas", value: 3 }] });
     const asker: CliCall["caller"] = { userId: agent.userId, organization: agent.organization, role: "owner", support: null, via: "agent", credential: { kind: "token", id: AGENT_TOKEN, grant: { permissions: null, environment: null }, made: "agent" } };
     const id = linkedId(yield* cluster(linkDeploy(asker, admitDeploy(production, ASKED))));
     const read = (caller: CliCall["caller"]) => provided(proposalsCliRoutes["GET proposals/:id"]({ caller, id, request: new Request("http://cloud.test") }));
-    expect(yield* read(asker)).toEqual({ proposal: { status: "presented", reason: null, deployment_id: ASKED, url: expect.stringContaining(`/cloud/shop/approve/${id}`) } });
-    // The same person's staging token can't read the production proposal its maker's sign-in asked for.
+    expect(yield* read(asker)).toEqual({ proposal: { status: "presented", reason: null, url: expect.stringContaining(`/cloud/shop/approve/${id}`) } });
     const staging: CliCall["caller"] = { ...asker, via: "cli", credential: { kind: "token", id: "token-staging", grant: { permissions: null, environment: "00000000-0000-4000-8000-00000000b3ff" }, made: "cli" } };
     const refused = yield* read(staging);
     if (!(refused instanceof Response)) return expect.fail(`read: ${JSON.stringify(refused)}`);

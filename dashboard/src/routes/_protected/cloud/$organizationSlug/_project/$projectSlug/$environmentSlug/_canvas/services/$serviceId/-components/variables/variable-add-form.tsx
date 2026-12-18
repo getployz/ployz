@@ -11,7 +11,7 @@ import type { ReferenceTarget } from "#/modules/variables/variable-autocomplete"
 import { sealedValueProblem } from "@ployz/sdk/authority";
 import { getSealedVariableCollisionMessage } from "#/modules/variables/variable-raw-editor";
 import { parseDisplayToParts } from "#/modules/variables/variable-template";
-import { variableKeyError, type VariableRecord } from "#/modules/variables/variables";
+import { variableKeyError, variableNameFold, type VariableRecord } from "#/modules/variables/variables";
 import type { SealedControls, VariableAddInput } from "./variable-types";
 
 type VariableAddFormState = {
@@ -103,8 +103,10 @@ export function VariableAddForm({
     onCancel();
   }
 
-  const typedKey = state.key.trim().toUpperCase();
+  const typedKey = state.key.trim();
   const keyError = typedKey ? variableKeyError(typedKey) : null;
+  const replaced = variables.find((variable) => variableNameFold(variable.key) === variableNameFold(typedKey));
+  const keptCase = !replaced && typedKey !== typedKey.toUpperCase();
   // A secret sealed here needs a value: Add waits for one rather than saying so before anything is typed.
   const awaitsSecret = sealing?.state === "ready" && state.sealed && state.value === "";
   const valueError = !state.sealed
@@ -118,7 +120,7 @@ export function VariableAddForm({
     // Invalid input stays in the form, as typed, with the reason under it.
     if (!key || keyError || valueError || awaitsSecret) return;
 
-    const existing = variables.find((variable) => variable.key === key);
+    const existing = variables.find((variable) => variableNameFold(variable.key) === variableNameFold(key));
     if (existing) {
       if (existing.value.type === "sealed") {
         toast.error(getSealedVariableCollisionMessage(existing.key));
@@ -131,10 +133,9 @@ export function VariableAddForm({
     save();
   }
 
-  /** Writes the variable as the form has it, sealed or not; an overwrite replaces the existing one. */
   function save() {
     onCreateVariable({
-      key: typedKey,
+      key: replaced?.key ?? typedKey,
       value: state.value,
       sealed: state.sealed,
       exported: state.exported,
@@ -161,10 +162,12 @@ export function VariableAddForm({
             onChange={(event) =>
               dispatch({ type: "keyChanged", value: event.target.value })
             }
-            className="font-mono text-xs uppercase"
+            className="font-mono text-xs"
             aria-invalid={keyError ? true : undefined}
           />
-          {keyError ? <FieldError>{keyError}</FieldError> : null}
+          {keyError ? <FieldError>{keyError}</FieldError> : keptCase ? (
+            <FieldDescription>Saved as <code>{typedKey}</code>, not {typedKey.toUpperCase()}</FieldDescription>
+          ) : null}
         </Field>
         <Field>
           <FieldLabel htmlFor="variable-value">Value</FieldLabel>
@@ -260,8 +263,10 @@ export function VariableAddForm({
         onOpenChange={(open) => {
           if (!open) dispatch({ type: "overwriteCleared" });
         }}
-        title="Variable overwrite detected"
-        description="This will replace the existing variable’s value."
+        title={replaced ? `Replace ${replaced.key}?` : "Variable overwrite detected"}
+        description={replaced && replaced.key !== typedKey
+          ? `${typedKey} and ${replaced.key} are one variable. This replaces ${replaced.key}’s value.`
+          : "This will replace the existing variable’s value."}
         actionLabel="Overwrite"
         pendingLabel="Overwriting…"
         variant="destructive"

@@ -104,57 +104,65 @@ export const readServiceUptime = Effect.fn("Uptime.readService")(function* (acto
   const since = (series: UptimeSeries, from: number) => clampSince(series, new Date(from), now);
   const to = new Date(checked.to);
 
-  const [open] = yield* drizzle
-    .select({ id: uptimeIncident.id })
-    .from(uptimeIncident)
-    .where(and(of(uptimeIncident), isNull(uptimeIncident.closedAt)));
-  const [probed] = open !== undefined ? [] : yield* drizzle
-    .select({ at: uptimeResult.scheduledAt })
-    .from(uptimeResult)
-    .where(and(of(uptimeResult), gte(uptimeResult.scheduledAt, since("raw", 0))))
-    .limit(1);
-  const status = open !== undefined ? "unreachable" : probed === undefined ? "pending" : "up";
-
   // The hourly rollup counts the whole hours that end before raw retention's next hour and by `to`; raw probes count the rest.
   const rawFrom = since("raw", checked.from);
   const split = rawFrom.getTime() === checked.from ? rawFrom : new Date(Math.ceil(rawFrom.getTime() / HOUR_MS) * HOUR_MS);
   const hoursEnd = Math.floor(Math.min(split.getTime(), checked.to) / HOUR_MS) * HOUR_MS;
   const rawStart = new Date(Math.max(rawFrom.getTime(), hoursEnd));
-  const [hourly] = split.getTime() === checked.from ? [] : yield* drizzle
-    .select({
-      passing: sql<number | null>`sum(${uptimeResultHourly.probes} - ${uptimeResultHourly.failures})`.mapWith(Number),
-      counted: sql<number | null>`sum(${uptimeResultHourly.probes})`.mapWith(Number),
-    })
-    .from(uptimeResultHourly)
-    .where(and(
-      of(uptimeResultHourly),
-      gte(uptimeResultHourly.hour, since("hourly", checked.from)),
-      lte(uptimeResultHourly.hour, new Date(hoursEnd - HOUR_MS)),
-    ));
-  const [raw] = yield* drizzle
-    .select({
-      passing: sql<number>`count(*) FILTER (WHERE ${uptimeResult.verdict} = 'pass')`.mapWith(Number),
-      counted: sql<number>`count(*) FILTER (WHERE ${uptimeResult.verdict} IN ('pass', 'fail'))`.mapWith(Number),
-    })
-    .from(uptimeResult)
-    .where(and(of(uptimeResult), countedKinds, between(uptimeResult.scheduledAt, rawStart, to)));
+
+  const [[open], [probed], [hourly], [raw], incidentRows, checks, points, named] = yield* Effect.all([
+    drizzle
+      .select({ id: uptimeIncident.id })
+      .from(uptimeIncident)
+      .where(and(of(uptimeIncident), isNull(uptimeIncident.closedAt))),
+    drizzle
+      .select({ at: uptimeResult.scheduledAt })
+      .from(uptimeResult)
+      .where(and(of(uptimeResult), gte(uptimeResult.scheduledAt, since("raw", 0))))
+      .limit(1),
+    split.getTime() === checked.from
+      ? Effect.succeed<{ passing: number | null; counted: number | null }[]>([])
+      : drizzle
+          .select({
+            passing: sql<number | null>`sum(${uptimeResultHourly.probes} - ${uptimeResultHourly.failures})`.mapWith(Number),
+            counted: sql<number | null>`sum(${uptimeResultHourly.probes})`.mapWith(Number),
+          })
+          .from(uptimeResultHourly)
+          .where(and(
+            of(uptimeResultHourly),
+            gte(uptimeResultHourly.hour, since("hourly", checked.from)),
+            lte(uptimeResultHourly.hour, new Date(hoursEnd - HOUR_MS)),
+          )),
+    drizzle
+      .select({
+        passing: sql<number>`count(*) FILTER (WHERE ${uptimeResult.verdict} = 'pass')`.mapWith(Number),
+        counted: sql<number>`count(*) FILTER (WHERE ${uptimeResult.verdict} IN ('pass', 'fail'))`.mapWith(Number),
+      })
+      .from(uptimeResult)
+      .where(and(of(uptimeResult), countedKinds, between(uptimeResult.scheduledAt, rawStart, to))),
+    drizzle
+      .select({
+        id: uptimeIncident.id,
+        openedAt: uptimeIncident.openedAt,
+        closedAt: uptimeIncident.closedAt,
+        openedBy: uptimeIncident.openedBy,
+      })
+      .from(uptimeIncident)
+      .where(and(
+        of(uptimeIncident),
+        lte(uptimeIncident.openedAt, to),
+        or(isNull(uptimeIncident.closedAt), gte(uptimeIncident.closedAt, since("incidents", checked.from))),
+      ))
+      .orderBy(desc(uptimeIncident.openedAt), desc(uptimeIncident.id)),
+    perCheck(checked) && rawFrom.getTime() === checked.from ? readChecks(of, rawFrom, to) : Effect.succeed(null),
+    readPoints(of, window, pointSource(window, now.getTime()), since),
+    drizzle.select({ region: uptimeRegion.region, name: uptimeRegion.name }).from(uptimeRegion),
+  ], { concurrency: "unbounded" });
+
+  const status = open !== undefined ? "unreachable" : probed === undefined ? "pending" : "up";
   const counted = (hourly?.counted ?? 0) + (raw?.counted ?? 0);
   const uptime = counted === 0 ? null : ((hourly?.passing ?? 0) + (raw?.passing ?? 0)) / counted;
 
-  const incidentRows = yield* drizzle
-    .select({
-      id: uptimeIncident.id,
-      openedAt: uptimeIncident.openedAt,
-      closedAt: uptimeIncident.closedAt,
-      openedBy: uptimeIncident.openedBy,
-    })
-    .from(uptimeIncident)
-    .where(and(
-      of(uptimeIncident),
-      lte(uptimeIncident.openedAt, to),
-      or(isNull(uptimeIncident.closedAt), gte(uptimeIncident.closedAt, since("incidents", checked.from))),
-    ))
-    .orderBy(desc(uptimeIncident.openedAt), desc(uptimeIncident.id));
   const incidents = yield* Effect.forEach(incidentRows, (row) =>
     decodeEvidence(row.openedBy, { onExcessProperty: "error" }).pipe(
       Effect.mapError((cause) => new Error(`Incident ${row.id} has opened_by the dashboard can't read: ${cause}`)),
@@ -167,14 +175,11 @@ export const readServiceUptime = Effect.fn("Uptime.readService")(function* (acto
       })),
     ));
 
-  const checks = perCheck(checked) && rawFrom.getTime() === checked.from ? yield* readChecks(of, rawFrom, to) : null;
-  const points = yield* readPoints(of, window, pointSource(window, now.getTime()), since);
   const codes = [...new Set([
     ...points.map((point) => point.region),
     ...(checks ?? []).map((result) => result.region),
     ...incidents.flatMap((incident) => incident.observations.map((observation) => observation.region)),
   ])];
-  const named = yield* drizzle.select({ region: uptimeRegion.region, name: uptimeRegion.name }).from(uptimeRegion);
   const regions = { ...Object.fromEntries(codes.map((code) => [code, null])), ...Object.fromEntries(named.map((row) => [row.region, row.name])) };
   const latest = (yield* Effect.forEach(Object.keys(regions), (region) => readLatest(of, region, rawFrom, to), { concurrency: 4 })).flat();
   const probe = probeRequestedAt === null || now.getTime() - probeRequestedAt.getTime() > probeShownMs(timeoutMs) ? null : {

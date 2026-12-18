@@ -4,6 +4,7 @@ import { Clock, Effect, Option } from "effect";
 import type { MachineId } from "@ployz/sdk";
 import { machineTokenCurrent, parseMachineToken } from "#/modules/observe-ingest/machine-token";
 import { organizationOfSigningMachine, verifyManagementSignature } from "#/modules/observe-ingest/machine-signers.server";
+import { resolveServerOfflineIfActive } from "#/modules/machines/server-offline-notifications.server";
 import { organizationMachine } from "#/modules/machines/tables";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
@@ -34,8 +35,29 @@ export const authenticateMachineToken = Effect.fn("ObserveIngest.otlpToken")(fun
 });
 
 const SEEN_GRANULARITY_SECONDS = 30;
+const SEEN_THROTTLE_MS = 60_000;
+
+const seenByDatabase = new WeakMap<object, Map<string, number>>();
 
 export const recordMachineSeen = Effect.fn("ObserveIngest.machineSeen")(function* (sender: OtlpSender) {
+  const { drizzle } = yield* Database;
+  let written = seenByDatabase.get(drizzle);
+  if (written === undefined) {
+    written = new Map();
+    seenByDatabase.set(drizzle, written);
+  }
+  const key = `${sender.organizationId}:${sender.machineId}`;
+  const now = yield* Clock.currentTimeMillis;
+  if (now - (written.get(key) ?? -Infinity) < SEEN_THROTTLE_MS) return;
+  written.set(key, now);
+  yield* seen(sender).pipe(
+    Effect.catchCause((cause) => Effect.sync(() => written.delete(key)).pipe(
+      Effect.andThen(Effect.logWarning("Cannot record a Machine's last report.", { cause })),
+    )),
+  );
+});
+
+const seen = Effect.fn("ObserveIngest.seen")(function* (sender: OtlpSender) {
   const { drizzle } = yield* Database;
   yield* drizzle.update(organizationMachine).set({ observeSeenAt: sql`now()` }).where(and(
     eq(organizationMachine.organizationId, sender.organizationId),
@@ -45,6 +67,7 @@ export const recordMachineSeen = Effect.fn("ObserveIngest.machineSeen")(function
       lt(organizationMachine.observeSeenAt, sql`${checkedNow()} - make_interval(secs => ${SEEN_GRANULARITY_SECONDS})`),
     ),
   ));
+  yield* resolveServerOfflineIfActive(sender.organizationId, sender.machineId);
 });
 
 /**
@@ -90,7 +113,6 @@ export const forwardOtlp = Effect.fn("ObserveIngest.otlpForward")(function* (
       try: () => upstream.arrayBuffer(),
       catch: (cause) => new Unavailable({ message: "Cloud's observe Collector is not answering.", userFacing: true, cause }),
     });
-    yield* recordMachineSeen(sender).pipe(Effect.catchCause((cause) => Effect.logWarning("Cannot record a Machine's last report.", { cause })));
     return new Response(reply, {
       status: 200,
       headers: { "content-type": upstream.headers.get("content-type") ?? contentType, "cache-control": "no-store" },

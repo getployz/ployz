@@ -29,6 +29,8 @@ use crate::enrollment::output::{ingress_incomplete, server_json};
 
 mod add;
 pub(super) mod clean;
+#[cfg(test)]
+mod direct_apply_tests;
 pub(super) mod drain;
 mod endpoint;
 pub(super) mod enroll;
@@ -71,6 +73,7 @@ pub(super) fn clear_build_cache(
     out.reply(&json!({ "build_cache": { "cleared": true } }), || {
         crate::ui::stream(format_args!("Cleared this host user's Ployz build cache."));
     })
+    .map_err(Into::into)
 }
 
 /// Whether this CLI holds a Device key, so its Management connections dial as that Device.
@@ -302,7 +305,7 @@ impl IngressFollowUp<'_> {
     fn log_hints(&self, error: Error) -> Error {
         crate::enrollment::output::ingress_log_hints(
             error,
-            |args| self.command(args),
+            |args| self.command(args).line(),
             |id| self.server(id),
         )
     }
@@ -448,11 +451,13 @@ pub(crate) async fn apply_update(
             } else {
                 format!("{name} couldn't take the change; its record is unchanged.")
             });
-            return out.json_only(&json!({
-                "server": null,
-                "endpoint": seeding,
-                "target_error": error,
-            }));
+            return out
+                .json_only(&json!({
+                    "server": null,
+                    "endpoint": seeding,
+                    "target_error": error,
+                }))
+                .map_err(Into::into);
         }
         (Err((true, error)), _) => {
             let (ip, link) = unanswered(client, &selector).await;
@@ -552,12 +557,14 @@ pub(crate) async fn apply_update(
         );
     }
     if accepts_ingress != Some(true) {
-        return out.json_only(&json!({
-            "server": server_json(&machine),
-            "endpoint": seeding,
-            "public_ip_pinned": public_ip_pinned,
-            "next": next,
-        }));
+        return out
+            .json_only(&json!({
+                "server": server_json(&machine),
+                "endpoint": seeding,
+                "public_ip_pinned": public_ip_pinned,
+                "next": next,
+            }))
+            .map_err(Into::into);
     }
     let unobserved = |error| match error {
         RoleWaitError::Connect(error) => Error::from(error),
@@ -954,7 +961,7 @@ pub(super) fn set_command(command: Command) -> Command {
 
 pub(super) fn upgrade_command(command: Command) -> Command {
     base(command, "Upgrade the daemon on explicitly selected Servers, one at a time, or every Server behind")
-                .long_about("Upgrade the daemon on explicitly selected Servers, one at a time, stopping at the first failure. When every daemon upgraded and any selected Server holds the ingress role, every Server with that role then moves its Ingress Proxy to the Caddy that release ships. Signed in to Cloud without --context or --connect, Cloud runs each upgrade along the Organization's Release Channel; an exact version needs --context. --all has Cloud upgrade every Server behind the Release Channel, one at a time, as the dashboard's Upgrade does, and returns once it starts.")
+                .long_about("Upgrade the daemon on explicitly selected Servers, one at a time, stopping at the first failure. When every daemon upgraded and any selected Server holds the ingress role, every Server with that role then moves its Ingress Proxy to the Caddy that release ships. Signed in to Cloud without --context or --connect, Cloud runs each upgrade along the Organization's Release Channel; an exact version needs --context. --all has Cloud upgrade every Server behind the Release Channel, one at a time, as the dashboard's Upgrade does, and follows each to its outcome; Ctrl-C stops following, not the upgrade.")
                 .arg_required_else_help(true)
                 .arg(
                     positional("version", false)
@@ -1008,6 +1015,9 @@ pub(super) fn provisioning_flags(command: Command) -> Command {
                 .value_hint(ValueHint::FilePath)
                 .help("SSH private key for DESTINATION"),
         )
+        .arg(switch("replace-docker", None).help(
+            "Replace a Docker Ployz can't use with Docker's own packages; Docker restarts",
+        ))
         .arg(switch("accept-new-host-key", None).help(
             "Trust DESTINATION's SSH host key if this computer has none for it; a changed key is still refused",
         ))

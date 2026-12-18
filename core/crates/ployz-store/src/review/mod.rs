@@ -95,6 +95,11 @@ pub struct DiffView {
     #[serde(default)]
     #[ts(as = "Option<Vec<crate::BrokenReference>>", optional)]
     pub broken: Vec<crate::BrokenReference>,
+    /// Who staged each change people wrote: first the rows the review lists, then rows
+    /// staged before that it no longer lists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::Staged>>", optional)]
+    pub staged_by: Vec<crate::Staged>,
 }
 
 /// An Environment's default region on both sides of a comparison.
@@ -206,6 +211,11 @@ pub struct NodeChange {
     /// to take its new files.
     #[serde(default)]
     pub restarts: Vec<ployz_core::ServiceName>,
+    /// Domains it opens to anyone: added beside a domain behind Ployz login, or with
+    /// their own login taken off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub public_domains: Vec<String>,
 }
 
 impl NodeChange {
@@ -361,7 +371,57 @@ pub(crate) fn review(tx: &mut dyn Tx, environment: &Environment) -> Result<Revie
     }
     by_name(&mut view.changes);
     by_name(&mut view.draft_changes);
+    view.staged_by = crate::staged::of(tx, id, &view)?;
     Ok(Review { view, saved, head })
+}
+
+const REGION_ROW: &str = "region";
+
+fn row_keys(change: &NodeChange) -> impl Iterator<Item = (String, String)> + '_ {
+    let lineage = change.row.lineage();
+    let node = change.path();
+    let whole = (change.lifecycle != ReviewLifecycleKind::Update)
+        .then(|| (format!("{lineage}:node"), node.clone()));
+    let settings = (change.lifecycle == ReviewLifecycleKind::Update)
+        .then_some(&change.settings)
+        .into_iter()
+        .flatten()
+        .map(move |row| {
+            let place = row
+                .path
+                .strip_prefix(&node)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .unwrap_or(&row.path);
+            (format!("{lineage}:{place}"), row.path.clone())
+        });
+    whole.into_iter().chain(settings)
+}
+
+pub(crate) fn changed_rows(
+    before: &SavedEnvironmentIntent,
+    after: &SavedEnvironmentIntent,
+) -> Result<BTreeSet<String>, RpcError> {
+    let mut keys: BTreeSet<String> = authored::compare(before, after, &[])?
+        .changes
+        .iter()
+        .flat_map(|change| row_keys(change).map(|(key, _)| key).collect::<Vec<_>>())
+        .collect();
+    if !same_region(before.region.as_ref(), after.region.as_ref()) {
+        keys.insert(REGION_ROW.to_owned());
+    }
+    Ok(keys)
+}
+
+pub(crate) fn staged_rows(view: &DiffView) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = view
+        .review_changes()
+        .iter()
+        .flat_map(|change| row_keys(change).collect::<Vec<_>>())
+        .collect();
+    if view.region.is_some() || view.draft_region.is_some() {
+        rows.push((REGION_ROW.to_owned(), SettingPath::REGION.to_string()));
+    }
+    rows
 }
 
 /// Services, then Volumes, then Configs, each by name. A node removed and one recreated
@@ -518,6 +578,7 @@ fn compare(
         saved_ran_nothing: false,
         effects: BTreeSet::new(),
         broken: Vec::new(),
+        staged_by: Vec::new(),
         changes: changes
             .groups
             .into_iter()
@@ -566,6 +627,7 @@ fn compare(
                     settings,
                     data,
                     restarts,
+                    public_domains: Vec::new(),
                 })
             })
             .collect::<Result<_, RpcError>>()?,
@@ -738,6 +800,45 @@ pub(crate) fn consent(saved: Option<&Saved>) -> &[crate::VolumeLoss] {
     saved.map_or(&[], |saved| saved.accepted.as_slice())
 }
 
+pub(crate) fn public_domains(changes: &mut [NodeChange], working: &SavedEnvironmentIntent) {
+    for change in changes {
+        if change.node.node_type != EnvironmentNodeType::Service {
+            continue;
+        }
+        let gated = (working.services.iter())
+            .find(|service| service.id == change.node.id)
+            .is_some_and(|service| {
+                service
+                    .config
+                    .routes
+                    .iter()
+                    .any(|route| route.login.is_some())
+                    || (service.config.managed_hostnames.iter())
+                        .any(|managed| managed.login.is_some())
+            });
+        let edits: Vec<crate::DomainChange> = (change.settings.iter())
+            .filter_map(crate::DomainChange::of)
+            .flatten()
+            .collect();
+        let required = |domain: &str| {
+            edits.iter().any(|login| {
+                login.domain == domain && matches!(login.edit, crate::DomainEdit::LoginRequired(_))
+            })
+        };
+        change.public_domains = (edits.iter())
+            .filter(|edit| match edit.edit {
+                crate::DomainEdit::Added { .. } => gated && !required(&edit.domain),
+                crate::DomainEdit::LoginRemoved => true,
+                crate::DomainEdit::Removed
+                | crate::DomainEdit::Repointed { .. }
+                | crate::DomainEdit::LoginRequired(_)
+                | crate::DomainEdit::LoginChanged(_) => false,
+            })
+            .map(|edit| edit.domain.clone())
+            .collect();
+    }
+}
+
 /// Core compares a new Service with its introduction, which holds the source it was
 /// added with, so its create gets [`introduced_source`]. One changed since already has
 /// its row.
@@ -857,6 +958,7 @@ fn renames(view: &mut DiffView, working: &SavedEnvironmentIntent, head: &SavedEn
                 settings: vec![row],
                 data: None,
                 restarts: Vec::new(),
+                public_domains: Vec::new(),
             }),
         }
     }

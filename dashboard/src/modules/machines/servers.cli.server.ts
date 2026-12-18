@@ -8,6 +8,7 @@ import { checkForgetServers, forgetServers, forgetServersAsked } from "#/modules
 import { readCliNamespaceCleanup } from "#/modules/machines/namespace-cleanup.server";
 import { readCliServerDrain } from "#/modules/machines/server-drain.server";
 import { provideServerAccess } from "#/modules/machines/server-access.server";
+import { readServersBeingAdded } from "#/modules/machines/add-server/setup-failure.server";
 import { CleanNamespace, DrainServer, ForgetServer, ForgetServers, RemoveServer, ServerAccessAsk } from "#/modules/operations/cli-wire";
 import { cleanNamespace, drainServer, forgetServer, refusedFor, removeServer } from "#/modules/operations/operations.server";
 import { OPERATIONS } from "#/modules/operations/operations";
@@ -116,6 +117,12 @@ export const serversCliRoutes = {
     Effect.gen(function* () {
       const cleanup = Schema.is(Uuid)(id) ? yield* readCliNamespaceCleanup(caller.organization.id, id) : null;
       return cleanup ?? missingRefusal("No such namespace clean.");
+    }),
+  "GET server-adds": ({ caller }) =>
+    Effect.gen(function* () {
+      const refusal = refusedFor(caller, "servers:read", "organization");
+      if (refusal !== null) return cliRefusalResponse(refusal.refusal);
+      return { adding: yield* readServersBeingAdded(caller.organization.id) };
     }),
   "GET forget-servers": ({ caller }) =>
     Effect.gen(function* () {

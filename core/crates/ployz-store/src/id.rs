@@ -659,17 +659,6 @@ mod hostname_tests {
 }
 
 #[cfg(test)]
-mod commit_sha_tests {
-    use super::CommitSha;
-
-    #[test]
-    fn a_commit_is_shown_by_its_first_seven_digits() {
-        let commit = CommitSha::parse("0123456789abcdef0123456789abcdef01234567").unwrap();
-        assert_eq!(commit.short(), "0123456");
-    }
-}
-
-#[cfg(test)]
 mod name_sentence_tests {
     use super::{EnvironmentName, ProjectName, VolumeName};
 

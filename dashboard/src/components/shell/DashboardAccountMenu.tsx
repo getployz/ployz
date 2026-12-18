@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { Building2Icon, ChevronsUpDownIcon, HouseIcon, LogOutIcon, PlusIcon, ShieldCheckIcon, UserIcon } from "lucide-react";
 import { Button } from "#/components/ui/button";
 import {
@@ -78,6 +78,7 @@ export default function DashboardAccountMenu({
   const auth = useAuth();
   const signOut = useSignOut();
   const navigate = useNavigate();
+  const router = useRouter();
   const { userTheme, setTheme } = useTheme();
   const section = useDashboardSection();
   const current = section === "account" || section === "security";
@@ -87,9 +88,18 @@ export default function DashboardAccountMenu({
   const own = organizations.filter((candidate) => candidate.access === "member");
   const supported = organizations.filter((candidate) => candidate.access === "support");
 
-  function switchTo(slug: string) {
+  function destinationFor(slug: string) {
     // The open agent thread belongs to this Organization, so it stays behind.
-    void navigate({ ...getDashboardDestination({ kind: "all", organizationSlug: slug }, section), search: { chat: undefined } });
+    return { ...getDashboardDestination({ kind: "all", organizationSlug: slug }, section), search: { chat: undefined } };
+  }
+
+  function switchTo(slug: string) {
+    void navigate(destinationFor(slug));
+  }
+
+  function preloadOrganization(slug: string) {
+    if (slug === scope.organizationSlug) return;
+    void router.preloadRoute(destinationFor(slug)).catch(() => {});
   }
 
   async function handleSignOut() {
@@ -169,7 +179,9 @@ export default function DashboardAccountMenu({
             <DropdownMenuSubContent>
               <DropdownMenuRadioGroup value={scope.organizationSlug} onValueChange={switchTo}>
                 {own.map((candidate) => (
-                  <DropdownMenuRadioItem key={candidate.id} value={candidate.slug}>
+                  <DropdownMenuRadioItem key={candidate.id} value={candidate.slug}
+                    onPointerEnter={() => preloadOrganization(candidate.slug)}
+                    onFocus={() => preloadOrganization(candidate.slug)}>
                     <OrganizationLabel organization={candidate} />
                   </DropdownMenuRadioItem>
                 ))}
@@ -181,7 +193,9 @@ export default function DashboardAccountMenu({
                     <DropdownMenuLabel>Support</DropdownMenuLabel>
                     <DropdownMenuRadioGroup value={scope.organizationSlug} onValueChange={switchTo}>
                       {supported.map((candidate) => (
-                        <DropdownMenuRadioItem key={candidate.id} value={candidate.slug}>
+                        <DropdownMenuRadioItem key={candidate.id} value={candidate.slug}
+                          onPointerEnter={() => preloadOrganization(candidate.slug)}
+                          onFocus={() => preloadOrganization(candidate.slug)}>
                           <OrganizationLabel organization={candidate} />
                         </DropdownMenuRadioItem>
                       ))}

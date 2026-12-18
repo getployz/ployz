@@ -28,11 +28,11 @@ concurrency:
 permissions:
   contents: read
 
-# CI does not use debugger symbols or per-checkout incremental compilation.
 env:
   # Only merge queue runs receive write keys; all other runs use R2 read-only keys.
   # Missing credentials (including fork PRs) select the GitHub-cache fallback.
   KACHE_WRITER: ${{ github.event_name == 'merge_group' }}
+  KACHE_GITHUB_WRITES: merge_group
   KACHE_S3_BUCKET: >-
     ${{ ((github.event_name == 'merge_group') && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID) &&
         ((github.event_name == 'merge_group') && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY) &&
@@ -43,9 +43,6 @@ env:
   KACHE_S3_SECRET_ACCESS_KEY: ${{ (github.event_name == 'merge_group') && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY }}
   # Without write keys a writer silently falls back to read keys, so setup-rust fails it instead.
   KACHE_S3_WRITES: ${{ (github.event_name == 'merge_group') && secrets.KACHE_S3_ACCESS_KEY_ID != '' && secrets.KACHE_S3_SECRET_ACCESS_KEY != '' && vars.KACHE_S3_BUCKET != '' }}
-  CARGO_PROFILE_DEV_DEBUG: 0
-  CARGO_PROFILE_TEST_DEBUG: 0
-  CARGO_INCREMENTAL: 0
 
 jobs:
   changes:
@@ -159,12 +156,54 @@ jobs:
         run: |
           cargo test --locked --manifest-path scripts/real-wait-lint/Cargo.toml
           cargo run --locked --manifest-path scripts/real-wait-lint/Cargo.toml -- crates/*
+      - name: Check the core crates' modules depend on each other in one direction
+        run: |
+          cargo test --locked --manifest-path scripts/module-cycles/Cargo.toml
+          cargo run --locked --manifest-path scripts/module-cycles/Cargo.toml -- crates/ployz-model crates/ployz-authority crates/ployz-core crates/ployz-ui crates/ployz-connect
       - name: Check the daemon stays outside the CLI graph
         run: |
-          if cargo tree --package ployz --target all --edges normal --prefix none --locked | grep -q '^ployzd '; then
-            echo 'ployz must not depend on the Linux-only ployzd crate'
+          if cargo tree --package ployz --target all --edges normal --prefix none --locked | grep -Eq '^ployzd(-(volplugin|core|api))? '; then
+            echo 'ployz must not depend on the Linux-only ployzd crates'
             exit 1
           fi
+
+  template-catalog:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'rust-tests')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    env:
+      KACHE_S3_ACCESS_KEY_ID: ''
+      KACHE_S3_SECRET_ACCESS_KEY: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: templates/template-spec.d.ts
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: getployz/templates
+          ref: main
+          path: templates-catalog
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: templates-catalog/package.json
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+      - name: Build the catalog against this commit's template types
+        working-directory: templates-catalog
+        env:
+          PLOYZ_CHECKOUT: ${{ github.workspace }}
+        run: pnpm install --frozen-lockfile && pnpm typecheck && pnpm build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: template-catalog
+          path: templates-catalog/dist
+          retention-days: 7
 
   # Each shard builds one group of crates on its own runner and runs half of their tests:
   # the job is bound by the runner's 4 cores. Groups build without workspace-wide feature
@@ -174,8 +213,8 @@ jobs:
     defaults:
       run:
         working-directory: core
-    needs: changes
-    if: contains(fromJSON(needs.changes.outputs.jobs), 'rust-tests')
+    needs: [changes, template-catalog]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.jobs), 'rust-tests') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -189,10 +228,10 @@ jobs:
         include:
           # Every crate the other groups leave out, so a new crate's tests run here.
           - group: cli
-            packages: --workspace --exclude ployzd --exclude ployz-store --exclude ployz-agent-tools --exclude ployz-verify
+            packages: --workspace --exclude ployzd --exclude ployzd-api --exclude ployzd-core --exclude ployzd-volplugin --exclude ployz-store --exclude ployz-agent-tools --exclude ployz-verify
             node: true
           - group: daemon
-            packages: -p ployzd
+            packages: -p ployzd -p ployzd-api -p ployzd-core -p ployzd-volplugin
           # The Store suites, and the agent tools' that drive a Store, on SQLite, then on Postgres.
           - group: store
             packages: -p ployz-store -p ployz-agent-tools
@@ -251,6 +290,16 @@ jobs:
         env:
           PLOYZ_CONFIG: ${{ runner.temp }}/hostile-ployz-config.yaml
         run: cargo test --doc ${{ matrix.packages }} --all-features --locked
+      - uses: actions/download-artifact@v4
+        if: matrix.group == 'store' && matrix.half == 1 && !cancelled()
+        with:
+          name: template-catalog
+          path: ${{ runner.temp }}/template-catalog
+      - name: Plan every template in the catalog built against this commit
+        if: matrix.group == 'store' && matrix.half == 1 && !cancelled()
+        env:
+          PLOYZ_BUILT_CATALOG: ${{ runner.temp }}/template-catalog
+        run: cargo run --locked -p ployz-store --example check_template_catalog -- "$PLOYZ_BUILT_CATALOG"
       # A throwaway server: durability only slows each test's new database.
       - name: Stop the test Postgres syncing to disk
         if: matrix.postgres && needs.changes.outputs.postgres == 'true'

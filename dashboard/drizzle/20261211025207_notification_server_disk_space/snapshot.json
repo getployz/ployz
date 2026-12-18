@@ -1,0 +1,63 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "45e8416d-16db-4fb3-a6b8-b3fae555f9fe",
+  "prevIds": [
+    "de34b949-9dda-4dd6-9099-3b2455e47559"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "notification_preference"
+      ],
+      "writes": [
+        "s|ck|public.notification_preference.notification_preference_type_check"
+      ],
+      "reads": [
+        "n|tbl|public.notification_preference",
+        "n|sch|public",
+        "n|col|public.notification_preference.type",
+        "e|col|public.notification_preference.type"
+      ],
+      "sqlHash": "0c6b2d0e454c2e70"
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "notification"
+      ],
+      "writes": [
+        "s|ck|public.notification.notification_kind_check"
+      ],
+      "reads": [
+        "n|tbl|public.notification",
+        "n|sch|public",
+        "n|col|public.notification.kind",
+        "e|col|public.notification.kind"
+      ],
+      "sqlHash": "ee446405b67b8ce6"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"notification_preference\",\"notification_preference_type_check\"]",
+      "set": {
+        "value": "\"type\" in ('uptime','deploy-failed','upgrade-failed','crash','server-offline','domain-attention','volume-space','server-disk-space')"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"notification\",\"notification_kind_check\"]",
+      "set": {
+        "value": "\"kind\" in ('uptime','deploy-failed','upgrade-failed','crash','server-offline','domain-attention','volume-space','server-disk-space')"
+      }
+    }
+  ]
+}

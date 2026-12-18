@@ -10,13 +10,12 @@ it's an ordinary service you can change like any other.
 > [!WARNING]
 > A database lives on one server. Add a [mirror](mirror-a-volume.md) of its volume
 > to keep a backup on another of your servers, which you can [restore](restore-a-volume.md) or
-> move the database to. A mirror isn't an offsite backup, so also take your own dumps and keep
-> them off your servers: see [Back up a database](#back-up-a-database).
+> move the database to. A mirror isn't an offsite backup: see [Back up a database](#back-up-a-database).
 
 ## Add a database
 
 1. On your project's canvas, click **Create**.
-2. Choose **Database**, then **PostgreSQL**, **MySQL**, **Redis** or **MongoDB**.
+2. Choose **Database**, then **PostgreSQL**, **MySQL**, **Redis**, **MongoDB** or another database.
 3. Its data goes on a 5 GB [volume](volumes.md). For more room, click the volume, open its
    **Settings**, type a new **Storage limit** and press Enter. After you deploy it, grow it on
    Ployz Cloud from the volume's panel, or change it with `ployz volume set NAME --size N`.
@@ -31,8 +30,9 @@ ployz service add postgres --template postgres
 ```
 
 It takes `postgres`, `mysql`, `redis` or `mongodb`, and an agent's `service_add` takes the same
-`template`. Neither the CLI nor an agent sees the password: Ployz Cloud makes it and seals it
-to your servers straight away, so this also waits for a server.
+`template`. From the CLI, `ployz` generates the password on your computer and seals it to your
+pinned server key before submitting the batch, so Ployz Cloud never sees it. An agent's `service_add`
+has Ployz Cloud generate and seal it to your servers straight away. Both wait for a server.
 
 You get a service named after the database. Its connection variables are exported for your
 other services to reference. They use Railway's names, like `PGHOST` and `PGPASSWORD`, so an
@@ -41,7 +41,8 @@ app moving from Railway can keep reading them.
 The password is 32 random letters, made in your browser and
 [sealed](variables.md#seal-a-secret) there, so Ployz Cloud never sees it. Only your servers
 can open it, so **Database** waits for a server: until one is added, the menu says
-**Add a server first**, and after a lost key it says **Run ployz recover on a server first**.
+**You need a server to deploy a template** with an **Add server** button, and after a lost key
+it says **Run ployz recover on a server first**.
 
 Each environment gets its own password. A [copy](../environments/environments.md) or a
 [pull request's preview](../environments/preview-environments.md) starts with the password
@@ -93,10 +94,11 @@ If 5432 is taken on your laptop, pick another local port, like `15432:5432`.
 
 ## Back up a database
 
-A [mirror](mirror-a-volume.md) keeps a backup of the database's volume on another of
-your servers. For an offsite backup, dump each database on a schedule, from a computer you trust
-or a CI job, and store the dumps
-away from your servers, such as in object storage. A dump kept on the same server is lost with
+[Back up its volume](backups.md) to your own S3 bucket for a copy off your servers. A backup holds
+the files as they were, so the database may recover on first start, as after a power cut.
+
+For a dump you can load anywhere, dump each database on a schedule from a computer you trust or a
+CI job, and store the dumps away from your servers. A dump kept on the same server is lost with
 it. Dumps are CLI-only for now. Keep `-T`: it sends the dump to the file unchanged.
 
 ```sh

@@ -190,6 +190,12 @@ pub fn prepare(mut input: PreparationInput) -> Result<Prepared, RpcError> {
 }
 
 impl Prepared {
+    /// The Namespace of the frozen deployment.
+    #[must_use]
+    pub fn namespace(&self) -> &ployz_core::Namespace {
+        &self.frozen.intent.namespace
+    }
+
     /// What `service` builds from, when it builds from a checkout.
     #[must_use]
     pub fn input_of(&self, service: &ServiceName) -> Option<BuildInput<'_>> {
@@ -499,6 +505,28 @@ fn freeze(
         uploaded,
         builder_of,
     })
+}
+
+#[must_use]
+pub fn needs_command_modes(deployment: &Value) -> bool {
+    deployment
+        .get("snapshots")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|snapshot| snapshot.get("config"))
+        .any(|config| {
+            config.get("after").is_some()
+                || config.get("replaceEntrypoint").is_some()
+                || [
+                    config.get("startCommand"),
+                    config.get("preDeployCommand"),
+                    config.pointer("/healthcheck/command"),
+                ]
+                .into_iter()
+                .flatten()
+                .any(Value::is_array)
+        })
 }
 
 pub fn image_builders(deployment: &Value) -> Result<BTreeMap<ServiceName, ServiceName>, RpcError> {
@@ -1214,5 +1242,29 @@ mod tests {
                 vec![]
             )
         );
+    }
+
+    #[test]
+    fn a_builder_needs_command_modes_only_for_what_an_older_one_refuses() {
+        let deployment =
+            |config: Value| json!({"snapshots": [{"config": {"image": "a"}}, {"config": config}]});
+        for config in [
+            json!({"after": ["db"]}),
+            json!({"replaceEntrypoint": false}),
+            json!({"startCommand": ["serve"]}),
+            json!({"preDeployCommand": ["migrate"]}),
+            json!({"healthcheck": {"type": "command", "command": ["check"]}}),
+        ] {
+            assert!(needs_command_modes(&deployment(config.clone())), "{config}");
+        }
+        for config in [
+            json!({"startCommand": "serve", "preDeployCommand": "migrate"}),
+            json!({"healthcheck": {"type": "command", "command": "check"}}),
+        ] {
+            assert!(
+                !needs_command_modes(&deployment(config.clone())),
+                "{config}"
+            );
+        }
     }
 }

@@ -1,6 +1,7 @@
 import type { EnvironmentView } from "@ployz/sdk";
 import { templateTokens } from "@ployz/sdk/config";
 import { Schema } from "effect";
+import { variableNameFold } from "./variables";
 
 /**
  * `${{ }}` references as the client (autocomplete, add form, display) and the server use them, so this must not import
@@ -126,7 +127,7 @@ export function renameReferences(text: string, owner: string, service: string, k
   const { parts } = parseDisplayToParts(text, () => true);
   let renamed = false;
   const switched = parts.map((part): ValuePart => {
-    if (part.kind !== "ref" || part.key !== key) return part;
+    if (part.kind !== "ref" || variableNameFold(part.key) !== variableNameFold(key)) return part;
     if ((part.owner ?? owner) !== service) return part;
     renamed = true;
     return { ...part, key: to };
@@ -136,11 +137,30 @@ export function renameReferences(text: string, owner: string, service: string, k
 
 const SERVICE_VARIABLE = /^([^.]+)\.env\.([^.]+)$/u;
 const isText = Schema.is(Schema.String);
+const EMPTY_REFERRERS: readonly string[] = [];
+const referrersBySettings = new WeakMap<EnvironmentView["settings"], (service: string, key: string) => readonly string[]>();
 
-export function variableReferrers(view: EnvironmentView, service: string, key: string): string[] {
-  return view.settings.flatMap(({ path, value }) => {
+export function variableReferrers(view: EnvironmentView): (service: string, key: string) => readonly string[] {
+  const cached = referrersBySettings.get(view.settings);
+  if (cached) return cached;
+  const referrers = new Map<string, string[]>();
+  for (const { path, value } of view.settings) {
+    if (!isText(value) || !value.includes("${{")) continue;
     const [, owner, own] = SERVICE_VARIABLE.exec(path) ?? [];
-    if (owner === undefined || own === undefined || !isText(value)) return [];
-    return renameReferences(value, owner, service, key, key) === null ? [] : [`${owner}.${own}`];
-  });
+    if (owner === undefined || own === undefined) continue;
+    const referenced = new Set<string>();
+    for (const token of templateTokens(value)) {
+      if (token.kind === "ref") referenced.add(referenceId(token.service ?? owner, token.key));
+    }
+    for (const id of referenced) {
+      const list = referrers.get(id);
+      if (list === undefined) referrers.set(id, [`${owner}.${own}`]);
+      else list.push(`${owner}.${own}`);
+    }
+  }
+  const lookup = (service: string, key: string): readonly string[] => referrers.get(referenceId(service, key)) ?? EMPTY_REFERRERS;
+  referrersBySettings.set(view.settings, lookup);
+  return lookup;
 }
+
+const referenceId = (service: string, key: string) => `${service}\0${variableNameFold(key)}`;

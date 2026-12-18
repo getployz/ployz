@@ -292,7 +292,7 @@ class Registry(unittest.TestCase):
         ledger = boat.REGISTRY / "bakes.ledger"
         boat.write(ledger, [*bakes, bakes[2]])
         boat.write(boat.registry("live"), dict(run="live", image=bakes[0], sandboxes={}))
-        service = boat.REGISTRY / "core/crates/ployzd/src/corrosion/service.rs"
+        service = boat.REGISTRY / "core/crates/ployzd-core/src/corrosion/service.rs"
         service.parent.mkdir(parents=True)
         service.write_text('pub const IMAGE: &str = "corrosion:test";')
         self.provider.core = boat.REGISTRY / "core"

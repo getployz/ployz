@@ -1,6 +1,7 @@
 import type { AuthSession } from "#/auth/auth";
 import { announceSignOut, authClient } from "#/auth/auth-client";
 import { Data, Result } from "effect";
+import { forgetAllSessions } from "#/modules/passkeys/browser-session";
 import { useHydrated, useMatch, useRouter } from "@tanstack/react-router";
 
 type AuthSessionValue = {
@@ -39,6 +40,7 @@ export function useSignOut() {
           throw response.error;
         }
         announceSignOut();
+        await forgetAllSessions();
 
         await router.navigate({ to: "/", reloadDocument: true });
         return Result.succeed(undefined);

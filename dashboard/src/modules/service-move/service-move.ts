@@ -76,6 +76,11 @@ export function moveAlert(latest: ServiceMoveProgress | null | undefined) {
   }
 }
 
+export const EnvironmentMoveSubject = Schema.Struct({
+  organizationSlug: Schema.NonEmptyString,
+  environmentId: Schema.NonEmptyString,
+});
+
 export const MoveServiceInput = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
   environmentId: Schema.NonEmptyString,

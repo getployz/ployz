@@ -24,8 +24,8 @@ import { rustMachineIdSchema } from "#/lib/schema";
 import { joinCode } from "#/modules/machines/join-code.server";
 import {
   forgetOrganizationSealingKey,
-  forgetPasskeyCopies,
-  hasPasskeyCopy,
+  forgetRecoveryCopies,
+  hasRecoveryCopy,
   lockOrganizationSealingKey,
   recordFirstRecoveryBackup,
   recordReportedSealingPublicKey,
@@ -50,6 +50,7 @@ import {
   knownAddresses, machineAddresses, withAddresses,
 } from "#/modules/runtime/connections.server";
 import { checkedNow } from "#/db/tables";
+import { keepSetupOutcome, setupFailureWire } from "#/modules/machines/add-server/setup-failure.server";
 
 const TOKEN_PREFIX = "pmet_";
 
@@ -228,6 +229,7 @@ export const readMachineEnrollment = Effect.fn("MachineEnrollment.read")(
       .select({
         joinedMachineId: schemaMachineEnrollmentToken.joinedMachineId,
         expired: sql<boolean>`${schemaMachineEnrollmentToken.expiresAt} <= ${checkedNow()}`,
+        failure: schemaMachineEnrollmentToken.setupFailure,
       })
       .from(schemaMachineEnrollmentToken)
       .where(and(
@@ -237,7 +239,8 @@ export const readMachineEnrollment = Effect.fn("MachineEnrollment.read")(
       .limit(1);
     if (!row) return yield* new NotFound({ message: "Enrollment not found." });
     if (row.joinedMachineId !== null) return { status: "joined" as const, machineId: row.joinedMachineId };
-    return { status: row.expired ? "expired" as const : "pending" as const };
+    if (row.expired) return { status: "expired" as const };
+    return row.failure === null ? { status: "pending" as const } : { status: "failed" as const, failure: setupFailureWire(row.failure) };
   },
 );
 
@@ -271,6 +274,7 @@ export const recordMachineSetupReport = Effect.fn("MachineEnrollment.recordSetup
     const { drizzle } = yield* Database;
     const [row] = yield* drizzle
       .select({
+        id: schemaMachineEnrollmentToken.id,
         userId: schemaMachineEnrollmentToken.createdByUserId,
         organizationId: schemaMachineEnrollmentToken.organizationId,
         joinedMachineId: schemaMachineEnrollmentToken.joinedMachineId,
@@ -283,6 +287,7 @@ export const recordMachineSetupReport = Effect.fn("MachineEnrollment.recordSetup
     if (row === undefined || !setupReportAccepted(row, input.report.outcome, row.now)) {
       return yield* new NotFound({ message: "Enrollment not found." });
     }
+    yield* keepSetupOutcome(row.id, input.report, row.now);
     yield* (yield* PostHog).capture({
       userId: row.userId,
       organizationId: row.organizationId,
@@ -480,7 +485,7 @@ const forgetBackupThatSealsNothing = Effect.fn("MachineEnrollment.forgetBackupTh
   );
   if (sealed === null || sealed.length > 0) return false;
   yield* forgetOrganizationSealingKey(organizationId, publicKey);
-  yield* forgetPasskeyCopies(organizationId);
+  yield* forgetRecoveryCopies(organizationId);
   yield* Effect.logInfo("The Organization's Sealing Key sealed nothing, so its founder makes a new one.")
     .pipe(Effect.annotateLogs({ organizationId, forgotten: publicKey }));
   return true;
@@ -489,7 +494,7 @@ const forgetBackupThatSealsNothing = Effect.fn("MachineEnrollment.forgetBackupTh
 const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string, claimed: "new" | "resumed") {
   const organizationKey = yield* lockOrganizationSealingKey(organizationId);
   if (organizationKey === undefined) return { kind: "back_up" as const };
-  if (organizationKey.recoveryBlob === null && !(yield* hasPasskeyCopy(organizationId, organizationKey.publicKey))) {
+  if (organizationKey.recoveryBlob === null && !(yield* hasRecoveryCopy(organizationId, organizationKey.publicKey))) {
     return { kind: "back_up" as const };
   }
   if (claimed === "new" && (yield* forgetBackupThatSealsNothing(organizationId, organizationKey.publicKey))) return { kind: "back_up" as const };
@@ -1098,9 +1103,8 @@ export const completeMachineEnrollment = Effect.fn(
     // completion never sees the founder's IP, and the hourly sync covers a lost event.
     yield* requestClusterDomainSync(token.organizationId);
     yield* recordJoined(input.token, machineId, { founder: true });
-    // Its published Environments deploy to it, durably: a retried completion sends this again, and Inngest runs it once.
     yield* sendInngestEvent(configFirstServerJoined.create({ organizationId: token.organizationId, machineId })).pipe(
-      Effect.catch((error) => Effect.logWarning("Deploying to the first Server was not requested; its Deploy button does it.", error)),
+      Effect.catch((error) => Effect.logWarning("The first Server's join was not announced.", error)),
     );
     return { machineId, recoveryBackupDigest };
   },

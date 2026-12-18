@@ -1,7 +1,6 @@
 use std::{collections::BTreeMap, net::Ipv4Addr, process, time::Duration};
 
-#[path = "support/containers.rs"]
-mod containers;
+use crate::support::containers;
 
 use ployz_core::{
     ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation,

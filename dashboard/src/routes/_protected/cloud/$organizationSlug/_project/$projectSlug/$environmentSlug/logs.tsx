@@ -1,10 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { streamRemote } from "#/collections/route-data";
+import { logHistoryStatusQueryOptions } from "#/modules/runtime/log-history.queries";
 import { ContainerLogs } from "./-components/logs/container-logs";
 
 export const Route = createFileRoute(
   "/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/logs",
 )({
   staticData: { section: "logs" },
+  loader: ({ context, params }) => {
+    streamRemote(context, logHistoryStatusQueryOptions(params.organizationSlug));
+  },
   component: RouteComponent,
 });
 

@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { Act, Answer, Ask, ConfigCommand, ConfigWritten, JsonValue, Place, CommandRun, ToolResult, Write } from "@ployz/sdk";
+import type { Act, Answer, Ask, CatalogQuery, ConfigCommand, ConfigWritten, JsonValue, Place, CommandRun, ToolResult, Write } from "@ployz/sdk";
 import { Cause, Effect, Schema } from "effect";
 import type { ToolOutcome } from "#/modules/agent/agent";
 import { agentResume, agentStart, CATALOG, finish, GATED, COMPILED_TOOLS, untilWrite } from "#/modules/agent/agent-tools";
@@ -12,12 +12,14 @@ import { AppConfig } from "#/server/config.server";
 import type { Called } from "#/modules/commands/define";
 import { runCommand } from "#/modules/commands/commands.server";
 import { callStore } from "#/modules/config-store/config-store.server";
+import { catalogRefusal, readTemplateIndex, readTemplateSpec, type TemplateCatalogError } from "#/modules/template-catalog/template-catalog.server";
 import { agentSecretRefusal } from "#/modules/agent/agent-secrets";
 import type { StoreAnswer, StoreCall, StoreResult } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal } from "#/lib/refusal";
 import type { JsonObject } from "#/db/tables";
 import { type AgentCaller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
-import { type DeployLinked, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
+import { askDestructive, askOnVolumeLoss, type DeployLinked, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
+import { stagingAgent } from "#/modules/deploy-asks/staging-agent";
 import { changeDecision } from "#/modules/policy/asks.server";
 import { createProposal, presentProposal, proposalStatus, stageStep, waitingProposals } from "#/modules/proposals/proposals.server";
 import type { ProposalStatus } from "#/modules/proposals/proposal";
@@ -179,12 +181,20 @@ export const runGated = Effect.fn("Agent.runGated")(function* (caller: AgentCall
   }
   const required = approver && (decision === null || decision.effect === "ask");
   const call = { operation: "write", command: asked } as const;
-  const gate = { asks: approvalAsks(decision), permissions: callerPermissions(caller), environment: callerEnvironment(caller) };
+  const gate = { asks: approvalAsks(decision), permissions: callerPermissions(caller), environment: callerEnvironment(caller), agent: stagingAgent(caller) };
   const { result: stored, confirmed } = yield* writeDecided(decision, (approval) => callStore(caller.organization.id, caller.userId, call, { ...gate, approval }), required);
   if (!stored.ok && stored.refusal.code === "approval_required") {
+    if (asked.command === "admit" && asked.admit === "deploy") {
+      const waits = yield* askDestructive(caller, asked);
+      if (waits !== null) return "refused" in waits ? { result: { ok: false, refusal: waits.refused }, nothingDestroyed: false } satisfies Gated : { linked: waits.linked } satisfies Gated;
+    }
     const proposed = yield* proposeStoreWrite(caller, asked, stored.refusal);
     const linked = proposed === null ? null : linkedOf(proposed);
     return linked === null ? { result: { ok: false, refusal: needsPerson(asked) }, nothingDestroyed: false } satisfies Gated : { linked } satisfies Gated;
+  }
+  if (!stored.ok && asked.command === "admit" && asked.admit === "deploy") {
+    const waits = yield* askOnVolumeLoss(caller, asked, stored.refusal);
+    if (waits !== null) return "refused" in waits ? { result: { ok: false, refusal: waits.refused }, nothingDestroyed: false } satisfies Gated : { linked: waits.linked } satisfies Gated;
   }
   const result = shownTo(caller, call, stored);
   return { result, nothingDestroyed: result.ok && required && !confirmed } satisfies Gated;
@@ -244,13 +254,27 @@ const ran = (caller: AgentCaller, run: CommandRun) => Effect.gen(function* () {
 const storeAnswer = <C extends StoreCall>(caller: AgentCaller, call: C) => Effect.gen(function* () {
   const secret = call.operation === "write" ? agentSecretRefusal(call.command) : null;
   if (secret !== null) return answered({ ok: false, refusal: secret });
-  const result = yield* callStore(caller.organization.id, caller.userId, call, { approval: "not_required", permissions: callerPermissions(caller), environment: callerEnvironment(caller) });
+  const result = yield* callStore(caller.organization.id, caller.userId, call, {
+    approval: "not_required", permissions: callerPermissions(caller), environment: callerEnvironment(caller), agent: stagingAgent(caller),
+  });
   return answered(shownTo(caller, call, result));
 });
+
+/** The template catalog's answer to an agent's read, as the CLI's MCP host reads it. */
+const catalogAnswer = (query: CatalogQuery): Effect.Effect<StoreResult<unknown>> => {
+  const read: Effect.Effect<unknown, TemplateCatalogError> = query.query === "index"
+    ? readTemplateIndex().pipe(Effect.map((templates) => ({ templates })))
+    : readTemplateSpec(query.id, query.variant);
+  return read.pipe(
+    Effect.map((value): StoreResult<unknown> => ({ ok: true, value })),
+    Effect.catch((error) => Effect.succeed<StoreResult<unknown>>({ ok: false, refusal: catalogRefusal(error) })),
+  );
+};
 
 const agentRead = (caller: AgentCaller) => (ask: Ask) => Effect.gen(function* () {
   if (ask.at === "store") return yield* storeAnswer(caller, { operation: "read", query: ask.ask });
   if (ask.at === "command") return yield* ran(caller, ask.ask);
+  if (ask.at === "catalog") return answered(yield* catalogAnswer(ask.ask));
   return answered(yield* callCloud(caller, { ask: ask.ask }));
 });
 

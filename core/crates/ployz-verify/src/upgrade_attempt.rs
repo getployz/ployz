@@ -14,8 +14,8 @@
 //! systemd restarts it (`Restart=always` in `machine_daemon_service_unit`, installer/host.rs), and daemon start
 //! reconciles before it serves (`Daemon::start`, before it serves). The worker is its own unit (`ployzd::installer::upgrade::launch_worker`),
 //! `ployzd install` its own process, and the volume plugin its own unit
-//! (`volume_plugin_service_unit` in installer/host.rs), which admits through `admit_mutation`
-//! (`ployzd::volume_plugin::storage::VolumeStorage::admit_mutation`).
+//! (`volume_plugin_service_unit` in installer/host.rs), which asks only to create the first Pool,
+//! through `creation_gate` (`ployzd::volume_plugin::storage::VolumeStorage::creation_gate`).
 //!
 //! Daemon start clears the marker only if its `settle` wins `try_installation` (`ployzd::installer::upgrade::settle`).
 //! Otherwise `settle` returns Ok, `reconcile` drops it and the daemon
@@ -269,7 +269,7 @@ enum Asker {
     /// A daemon RPC, through `admit_installation` (local_machine/turns.rs) or the Update
     /// fast path (`try_mutation` in `LocalMachine::update`). It runs only while the daemon serves.
     Daemon,
-    /// The volume plugin's `ployzd::volume_plugin::storage::VolumeStorage::admit_mutation`, its own unit.
+    /// The volume plugin's `ployzd::volume_plugin::storage::VolumeStorage::creation_gate`, its own unit.
     Plugin,
     /// The fix: a release before it, which gates on the marker as the code as it is does.
     Older,
@@ -1187,7 +1187,7 @@ impl Model for UpgradeAttempt {
     /// request. And the same with `.upgrade-active` and no receipt, which no step writes
     /// (`mark_active`, `ployzd::installer::upgrade::request_locked`, follows the Accepted write) but `try_mutation` and
     /// `reconcile_for_install` refuse, as ployzd's
-    /// ``ployzd::machine_api::local_tests::upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary`` and ``ployzd::build::tests::durable_upgrade_marker_refuses_build_before_execution`` write it.
+    /// ``ployzd_api::machine_api::local_tests::upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary`` and ``ployzd_api::build_tests::durable_upgrade_marker_refuses_build_before_execution`` write it.
     fn init_states(&self) -> Vec<State> {
         let start = State {
             receipt: None,
@@ -1377,7 +1377,7 @@ fn story(model: &UpgradeAttempt, path: &[(State, Option<Action>)]) -> String {
         let what = led_by.map_or_else(
             || {
                 if state.marker {
-                    "start: .upgrade-active and no receipt, as ployzd's `ployzd::machine_api::local_tests::upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary` writes it; the daemon serves".to_owned()
+                    "start: .upgrade-active and no receipt, as ployzd-api's `ployzd_api::machine_api::local_tests::upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary` writes it; the daemon serves".to_owned()
                 } else {
                     "start: no receipt, no marker, no upgrade requested; the daemon serves"
                         .to_owned()

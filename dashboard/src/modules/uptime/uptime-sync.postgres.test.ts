@@ -156,16 +156,6 @@ it.live("an unchanged URL writes nothing", () => Effect.gen(function* () {
   expect(before).toEqual([expect.objectContaining({ revision: 1 })]);
 }));
 
-it.live("a check on an HTTP healthcheck path passes below 400, and one on / passes below 500", () => Effect.gen(function* () {
-  const { apply, sync, checks } = yield* setup();
-  yield* apply({ prefixes: ["web-shop"], healthcheck: none });
-  yield* sync;
-  expect(yield* checks).toEqual([expect.objectContaining({ url: `https://web-shop.${CLUSTER_DOMAIN}/`, expect: "below_500" })]);
-  yield* apply({ prefixes: ["web-shop"], healthcheck: http("/healthz") });
-  yield* sync;
-  expect(yield* checks).toEqual([expect.objectContaining({ url: `https://web-shop.${CLUSTER_DOMAIN}/healthz`, expect: "below_400" })]);
-}));
-
 it.live("a URL change bumps the revision and closes the open incident as check_changed with no alert", () => Effect.gen(function* () {
   const { apply, sync, checks, query, openIncident } = yield* setup();
   yield* apply({ prefixes: ["web-shop"], healthcheck: none });

@@ -341,6 +341,7 @@ fn a_yes_to_a_first_save_asks_again_once_its_draft_is_discarded() {
         .write_trusted(
             &who,
             &ployz_store::Discard {
+                paths: Vec::new(),
                 environment: at("staging"),
                 target: None,
                 path: None,

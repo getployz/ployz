@@ -21,8 +21,8 @@ it("opens a creator where the pane was right-clicked, or in the view's middle fr
   expect(result.current.position).toEqual({ x: 1000, y: 800 });
   expect(result.current.placeAtLastRightClick()).toEqual({ x: 1000, y: 800 });
 
-  act(() => result.current.openAtCenter("service", "database"));
-  expect(result.current).toMatchObject({ open: "service", panel: "database", position: { x: 600, y: 600 } });
+  act(() => result.current.openAtCenter("service", "template"));
+  expect(result.current).toMatchObject({ open: "service", panel: "template", position: { x: 600, y: 600 } });
 });
 
 it("moves a node that would land on another clear of it, and a switch keeps that spot", () => {

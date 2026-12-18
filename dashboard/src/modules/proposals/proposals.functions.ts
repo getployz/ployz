@@ -1,8 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
-import type { Change } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import { requireAccess } from "#/modules/organization/access.server";
-import { askerConnections, askerNames, decideProposal, fillDeploy, getProposal, pendingProposals, type ProposalView } from "#/modules/proposals/proposals.server";
+import { askerConnections, askerNames, decideProposal, getProposal, pendingProposals, type ProposalView } from "#/modules/proposals/proposals.server";
 import { rolledBack } from "#/modules/proposals/proposal";
 import { Decision } from "#/modules/proposals/proposal-decision";
 import { planRollback, stageRollback, unstageRollback } from "#/modules/volumes/volumes.server";
@@ -79,17 +78,4 @@ export const unstageRollbackServerFn = createServerFn({ method: "POST" })
     const rolls = proposal.status === "presented" ? rolledBack(proposal.steps) : null;
     if (rolls === null) return;
     yield* unstageRollback(access, { project: proposal.project, environment: proposal.environment }, rolls.volume, data.into);
-  })));
-
-/** A Pending value the approval page made and sealed: set to a sealed secret, and nothing else. */
-const isMade = Schema.is(Schema.Struct({ op: Schema.Literal("set"), path: Schema.String, value: Schema.Struct({ secret: Schema.Struct({}) }) }));
-const Made = Schema.declare<Change>((value): value is Change => isMade(value));
-
-/** The approval page's one edit: each Pending value its Deploy needs, made and sealed in this browser, at the version the page loaded. */
-export const fillDeployServerFn = createServerFn({ method: "POST" })
-  .middleware(authenticated)
-  .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String, id: Schema.String, version: Schema.NullOr(Schema.String), changes: Schema.Array(Made).check(Schema.isMaxLength(256)) })))
-  .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
-    const access = yield* requireAccess(context.actor, data.organizationSlug, "changes:deploy");
-    return yield* fillDeploy({ ...access, credential: context.actor.credential }, data.id, data.version, data.changes);
   })));

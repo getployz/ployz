@@ -12,8 +12,9 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~
   staticData: { section: "account" },
   loader: async ({ context, params }) => {
     const scope = { queryClient: context.queryClient, sessionId: context.session.session.id, userId: context.session.user.id };
+    const reads = prefetchRemote(scope, ...accountReads(scope));
     await requireOrganization(context, params.organizationSlug);
-    return prefetchRemote(scope, ...accountReads(scope));
+    return reads;
   },
   component: AccountPage,
 });

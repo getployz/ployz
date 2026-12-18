@@ -4,7 +4,7 @@ use ployz_core::{
     BridgeEndpointCapacity, ByteCapacity, InspectTelemetry, MachineTelemetry, TelemetryObservation,
 };
 
-pub(super) fn observation(scope: InspectTelemetry) -> Option<TelemetryObservation> {
+pub(crate) fn observation(scope: InspectTelemetry) -> Option<TelemetryObservation> {
     let bridge = BridgeEndpointCapacity::new(1_024, 0);
     match scope {
         InspectTelemetry::None => None,

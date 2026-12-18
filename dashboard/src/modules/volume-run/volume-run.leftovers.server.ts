@@ -5,13 +5,16 @@ import { parseDockerVolumeName } from "#/modules/runtime/naming";
 import { confirmedCopy, leftoverRm, mayHoldOnlyWrites } from "#/modules/volume-run/plan";
 import type { ConfirmedCopy, Member, VolumeRunView } from "#/modules/volume-run/volume-run";
 import { observeVolumeMembers } from "#/modules/volume-run/volume-run.cluster.server";
-import { configVolumeNames, type CopyObserver, type NameInspector, observeOrganizationCopies, orphanSlotNames } from "#/modules/volume-run/volume-run.orphans.server";
+import { configVolumeNames, type CopyObserver, type NameInspector, observeOrganizationCopies, orphanSlotNames, unheldRootNames } from "#/modules/volume-run/volume-run.orphans.server";
 import { insertLeftoverDelete } from "#/modules/volume-run/volume-run.rows.server";
-import type { StoreRefusal } from "#/lib/refusal";
+import { SERVERS_UNANSWERED_MESSAGE, type StoreRefusal } from "#/lib/refusal";
 import type { Actor } from "#/modules/identity/actor";
+import { refusalWords } from "#/modules/machines/server-web-traffic.server";
 import type { OperationAsked } from "#/modules/operations/asked";
 import type { Gate } from "#/modules/operations/gate.server";
 import { requireAccess } from "#/modules/organization/access.server";
+import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
+import { Conflict, Validation } from "#/server/public-error";
 
 /**
  * A copy a deleted Volume left on a Server that the orphan sweep keeps, because its Server may hold writes no other
@@ -139,14 +142,94 @@ export const deleteLeftover = Effect.fn("VolumeRun.deleteLeftover")(function* (
   return { ok: true, run } satisfies Deleted;
 });
 
-/** The copies deleted Volumes left on one Server that only a person deletes, for its page. */
+/** A stranded root volume on a Server whose namespace no longer exists in the Config Store. */
+export type OrphanRootVolume = {
+  readonly docker_volume: string;
+  readonly server: string;
+  readonly machine_id: MachineId;
+  readonly bound_bytes: number | null;
+};
+
+export type ServerLeftovers = {
+  readonly slots: readonly LeftoverCopy[];
+  readonly roots: readonly OrphanRootVolume[];
+};
+
+function orphanRoot(dockerVolume: string, member: Member): OrphanRootVolume | null {
+  if (!member.answered || member.view.copy?.kind !== "root" || member.view.copy.seed) return null;
+  return {
+    docker_volume: dockerVolume,
+    server: member.machine.name,
+    machine_id: member.machine.id,
+    bound_bytes: member.boundBytes ?? null,
+  };
+}
+
+/** The copies and stranded roots deleted Volumes left on one Server, for its page. */
 export const listServerLeftovers = Effect.fn("VolumeRun.listServerLeftovers")(function* (
   actor: Actor,
   input: { readonly organizationSlug: string; readonly machineId: MachineId },
 ) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:read");
-  const leftovers = yield* listLeftovers(organization.id).pipe(
-    Effect.catch((error) => Effect.logWarning("Leftover list failed.", { organizationId: organization.id, error }).pipe(Effect.as([]))),
+  const found = yield* Effect.gen(function* () {
+    const copies = yield* observeOrganizationCopies(organization.id);
+    if (copies.length === 0) return { slots: [], roots: [] } satisfies ServerLeftovers;
+    const config = yield* configVolumeNames(organization.id);
+    const slotNames = orphanSlotNames(copies, config);
+    const rootNames = unheldRootNames(copies, config);
+    const [slotGroups, rootGroups] = yield* Effect.all([
+      Effect.forEach(slotNames, (name) => observeVolumeMembers(organization.id, name).pipe(
+        Effect.map((members) => members.flatMap((member) => leftover(name, member) ?? [])),
+        Effect.catch((error) => Effect.logWarning("Leftover inspect failed.", { organizationId: organization.id, name, error }).pipe(Effect.as([]))),
+      ), { concurrency: 4 }),
+      Effect.forEach(rootNames, (name) => observeVolumeMembers(organization.id, name).pipe(
+        Effect.map((members) => members.flatMap((member) => orphanRoot(name, member) ?? [])),
+        Effect.catch((error) => Effect.logWarning("Orphan root inspect failed.", { organizationId: organization.id, name, error }).pipe(Effect.as([]))),
+      ), { concurrency: 4 }),
+    ]);
+    return {
+      slots: slotGroups.flat().filter((copy) => copy.machine_id === input.machineId),
+      roots: rootGroups.flat().filter((root) => root.machine_id === input.machineId),
+    } satisfies ServerLeftovers;
+  }).pipe(
+    Effect.catch((error) => Effect.logWarning("Leftover list failed.", { organizationId: organization.id, error }).pipe(Effect.as({ slots: [], roots: [] } satisfies ServerLeftovers))),
   );
-  return leftovers.filter((copy) => copy.machine_id === input.machineId);
+  return found;
 });
+
+/** Move an unowned root volume on a Server into Server Trash so it can be restored into an environment or deleted. */
+export const trashOrphanRoot = Effect.fn("VolumeRun.trashOrphanRoot")(function* (
+  actor: Actor,
+  input: { readonly organizationSlug: string; readonly machineId: MachineId; readonly dockerVolume: string },
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
+  if (parseDockerVolumeName(input.dockerVolume) === null) {
+    return yield* new Validation({ message: "Expected a Docker volume name.", userFacing: true });
+  }
+  if ((yield* configVolumeNames(organization.id)).has(input.dockerVolume)) {
+    return yield* new Conflict({ message: `${input.dockerVolume} belongs to a volume in an environment.`, userFacing: true });
+  }
+  const members = yield* observeVolumeMembers(organization.id, input.dockerVolume).pipe(
+    Effect.mapError(() => new Validation({ message: SERVERS_UNANSWERED_MESSAGE, userFacing: true })),
+  );
+  const member = members.find((each) => each.machine.id === input.machineId);
+  if (member === undefined || orphanRoot(input.dockerVolume, member) === null) {
+    return yield* new Conflict({
+      message: `${input.dockerVolume} is no longer an unowned root volume on this server.`,
+      userFacing: true,
+    });
+  }
+  const opened = yield* (yield* OrganizationRuntime).open(organization.id);
+  if (opened.status !== "connected") {
+    return yield* new Validation({ message: SERVERS_UNANSWERED_MESSAGE, userFacing: true });
+  }
+  const removals = yield* opened.connected.removeVolumes({
+    volumes: [{ machine_id: input.machineId, name: input.dockerVolume }],
+    force: false,
+  }).pipe(Effect.mapError((error) => new Validation({ message: refusalWords(error), userFacing: true })));
+  const failed = removals.find((removal) => removal.outcome.status === "failed");
+  if (failed !== undefined && failed.outcome.status === "failed") {
+    return yield* new Validation({ message: failed.outcome.error.message, userFacing: true });
+  }
+  return { docker_volume: input.dockerVolume };
+}, Effect.scoped);

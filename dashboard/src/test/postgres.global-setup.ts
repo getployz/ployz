@@ -99,7 +99,7 @@ export async function startPostgresServer() {
     // The image's init server listens only on its socket, so the mapped port is ready only once
     // the real server is up.
     await waitForPostgres(url);
-    await execFile(process.execPath, ["node_modules/drizzle-kit/bin.cjs", "migrate"], {
+    await execFile(process.execPath, ["node_modules/drizzle-kit/bin.js", "migrate"], {
       cwd: process.cwd(),
       env: { ...process.env, DATABASE_URL: url.href },
       maxBuffer: 20 * 1024 * 1024,

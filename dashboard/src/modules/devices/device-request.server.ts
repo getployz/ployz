@@ -1,8 +1,10 @@
 import "@tanstack/react-start/server-only";
+import { createHash } from "node:crypto";
 import { and, eq, gt, sql } from "drizzle-orm";
-import { Effect } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { deviceCode } from "@ployz/sdk/authority";
 import { type DeviceMember, deviceRequest } from "#/modules/devices/tables";
+import { approvingDevice, ownPasskeyOfCredential } from "#/modules/passkeys/passkeys.server";
 import { Database } from "#/server/database.server";
 import { checkedNow } from "#/db/tables";
 
@@ -17,11 +19,11 @@ export type DeviceTerms = { readonly cluster: string; readonly members: readonly
  * approves it under. The same key again refreshes it, keeping an approval only while its terms are unchanged, and an
  * expired request at its code gives way; null when another key's request holds the code.
  */
-export const requestDevice = Effect.fn("Devices.requestDevice")(function* (organizationId: string, key: string, terms: DeviceTerms | null) {
+export const requestDevice = Effect.fn("Devices.requestDevice")(function* (organizationId: string, userId: string, key: string, terms: DeviceTerms | null) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.insert(deviceRequest)
     .values({
-      organizationId, code: deviceCode(key), key, cluster: terms?.cluster ?? null, members: terms?.members ?? null,
+      organizationId, code: deviceCode(key), key, requestedBy: userId, cluster: terms?.cluster ?? null, members: terms?.members ?? null,
       expiresAt: sql`now() + interval '24 hours'`,
     })
     .onConflictDoUpdate({
@@ -34,6 +36,9 @@ export const requestDevice = Effect.fn("Devices.requestDevice")(function* (organ
         approval: sql`case when ${deviceRequest.key} = excluded.key and ${deviceRequest.expiresAt} > ${checkedNow()}
           and ${deviceRequest.cluster} is not distinct from excluded.cluster and ${deviceRequest.members} is not distinct from excluded.members
           then ${freshApproval} end`,
+        refusal: sql`case when ${deviceRequest.key} = excluded.key then ${deviceRequest.refusal} end`,
+        requestedBy: sql`case when ${deviceRequest.key} = excluded.key and ${deviceRequest.expiresAt} > ${checkedNow()}
+          then coalesce(${deviceRequest.requestedBy}, excluded.requested_by) else excluded.requested_by end`,
         expiresAt: sql`excluded.expires_at`,
         createdAt: sql`case when ${deviceRequest.key} = excluded.key then ${deviceRequest.createdAt} else excluded.created_at end`,
       },
@@ -48,7 +53,7 @@ export const readDeviceRequest = Effect.fn("Devices.readDeviceRequest")(function
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({
     code: deviceRequest.code, key: deviceRequest.key, cluster: deviceRequest.cluster, members: deviceRequest.members,
-    approval: freshApproval, expiresAt: deviceRequest.expiresAt,
+    approval: freshApproval, refusal: deviceRequest.refusal, expiresAt: deviceRequest.expiresAt,
   })
     .from(deviceRequest)
     .where(and(eq(deviceRequest.organizationId, organizationId), eq(deviceRequest.code, code), gt(deviceRequest.expiresAt, checkedNow())))
@@ -69,7 +74,7 @@ export const approveDeviceRequest = Effect.fn("Devices.approveDeviceRequest")(fu
 ) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.update(deviceRequest)
-    .set({ approval: approval.text, approvedAt: checkedNow() })
+    .set({ approval: approval.text, approvedAt: checkedNow(), refusal: null })
     .where(and(
       eq(deviceRequest.organizationId, organizationId), eq(deviceRequest.code, code), eq(deviceRequest.key, key),
       gt(deviceRequest.expiresAt, checkedNow()), eq(deviceRequest.cluster, approval.terms.cluster),
@@ -77,4 +82,34 @@ export const approveDeviceRequest = Effect.fn("Devices.approveDeviceRequest")(fu
     ))
     .returning({ code: deviceRequest.code });
   return rows.length > 0;
+});
+
+const Answered = Schema.Struct({
+  proposal: Schema.Struct({ assertions: Schema.Array(Schema.Struct({ credential_id: Schema.String })).check(Schema.isMinLength(1)) }),
+});
+
+export const refuseDeviceRequest = Effect.fn("Devices.refuseDeviceRequest")(function* (
+  caller: { readonly organizationId: string; readonly userId: string },
+  code: string,
+  refused: { readonly key: string; readonly approval: string; readonly servers: readonly string[]; readonly devices: readonly string[] },
+) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select({ approval: deviceRequest.approval }).from(deviceRequest).where(and(
+    eq(deviceRequest.organizationId, caller.organizationId), eq(deviceRequest.code, code), eq(deviceRequest.key, refused.key),
+    eq(deviceRequest.requestedBy, caller.userId), gt(deviceRequest.expiresAt, checkedNow()),
+  ));
+  if (row?.approval == null || createHash("sha256").update(row.approval).digest("hex") !== refused.approval) return null;
+  const answered = Schema.decodeUnknownOption(Schema.fromJsonString(Answered))(row.approval);
+  const passkey = Option.isNone(answered) ? null
+    : yield* ownPasskeyOfCredential(caller.userId, answered.value.proposal.assertions[0]?.credential_id ?? "");
+  const dropped = yield* drizzle.update(deviceRequest)
+    .set({ approval: null, approvedAt: null, refusal: { servers: refused.servers, passkey: passkey?.code ?? null } })
+    .where(and(
+      eq(deviceRequest.organizationId, caller.organizationId), eq(deviceRequest.code, code), eq(deviceRequest.key, refused.key),
+      eq(deviceRequest.approval, row.approval),
+    ))
+    .returning({ code: deviceRequest.code });
+  if (dropped.length === 0) return null;
+  const from = passkey === null ? null : yield* approvingDevice(caller.userId, refused.devices);
+  return { passkey, approveFrom: from?.device ?? null };
 });

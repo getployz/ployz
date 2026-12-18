@@ -26,13 +26,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("lets pointer users submit a valid image and blocks invalid or pending selections", () => {
+it("lets pointer users submit a valid image and blocks invalid or pending selections", async () => {
   const select = vi.fn();
   const view = render(<ImageSelector onSelectImage={select} />);
   const input = screen.getByRole("textbox", { name: "Container image" });
   const submit = screen.getByRole("button", { name: "Continue" });
   expect(submit.hasAttribute("disabled")).toBe(true);
   fireEvent.change(input, { target: { value: "not an image" } });
+  expect(input.hasAttribute("aria-invalid")).toBe(false);
+  expect(submit.hasAttribute("disabled")).toBe(true);
+  await screen.findByText("Invalid Docker image");
   fireEvent.click(submit);
   expect(select).not.toHaveBeenCalled();
   fireEvent.change(input, { target: { value: " nginx:alpine " } });
@@ -45,12 +48,13 @@ it("lets pointer users submit a valid image and blocks invalid or pending select
   expect(select).toHaveBeenCalledTimes(1);
 });
 
-it("starts from the current image, with the caret at its end", () => {
+it("starts from the current image, with the caret at its end", async () => {
   render(<ImageSelector initialImage="redis:7-alpine" onSelectImage={vi.fn()} />);
   const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Container image" });
   expect(input.value).toBe("redis:7-alpine");
   expect(document.activeElement).toBe(input);
   expect([input.selectionStart, input.selectionEnd]).toEqual([14, 14]);
+  await screen.findByRole("link", { name: "hub.docker.com/_/redis" });
 });
 
 it.each([false, true])("shows an initial read failure and recovers (empty snapshot: %s)", async (empty) => {

@@ -12,32 +12,31 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ployz_core::config::{
-    ClientSealedValue, CompiledEnvironmentIntent, CompiledNodeConfig, Generator, PlainText,
-    ResolveVariablesInput, ResolveVariablesResult, ResolvedConfigFile, ResolverValue,
-    SavedServiceIntent, SavedVariableIntent, SavedVariableValue, SecretCiphertext, ServiceEnvValue,
-    ValueFingerprint, ValuePart, ValuePartOwner, VariableProducer, VariableValue, is_deleted_owner,
-    parse_variable_template, render_variable_parts, resolve_config_file, resolve_variables,
+    Characters, ClientSealedValue, CompiledEnvironmentIntent, CompiledNodeConfig, Generator,
+    InputRules, Keypair, PlainText, ResolveVariablesInput, ResolveVariablesResult,
+    ResolvedConfigFile, ResolverValue, SavedServiceIntent, SavedVariableIntent, SavedVariableValue,
+    SecretCiphertext, ServiceEnvValue, ValueFingerprint, ValuePart, ValuePartOwner,
+    VariableProducer, VariableValue, is_deleted_owner, parse_variable_template,
+    render_variable_parts, resolve_config_file, resolve_variables,
 };
 use ployz_core::{ConfigFileName, EnvPart, EnvValue, RpcError, SealedScope, ServiceName, Template};
 use ring::rand::{SecureRandom as _, SystemRandom};
 use serde_json::{Map, Value, json};
+use zeroize::Zeroizing;
 
 use crate::EnvironmentId;
 use crate::followup::{FollowUp, Place};
 use crate::scope::Environment;
 use crate::sealing::plain_fingerprint;
+use crate::settings::SecretInput;
 use crate::typed_address::{self, Typed};
 use crate::{client_sealed, error};
 
-/// A variable's name: letters, digits and `_`, not starting with a digit, at most
-/// 128 characters. Stored uppercase, as the dashboard stores it.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct VariableKey(String);
 
 impl VariableKey {
-    /// The regular expression a stored key matches, for JSON Schema `pattern`. `parse`
-    /// also accepts lowercase and stores it uppercase.
-    pub(crate) const PATTERN: &'static str = "^[A-Z_][A-Z0-9_]{0,127}$";
+    pub(crate) const PATTERN: &'static str = "^[A-Za-z_][A-Za-z0-9_]{0,127}$";
 
     pub(crate) fn parse(key: &str) -> Result<Self, RpcError> {
         let valid = key.len() <= 128
@@ -49,11 +48,15 @@ impl VariableKey {
                 json!({ "example": "DATABASE_URL" }),
             ));
         }
-        Ok(Self(key.to_ascii_uppercase()))
+        Ok(Self(key.to_owned()))
     }
 
     pub(crate) fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub(crate) fn names(&self, stored: &str) -> bool {
+        self.0.eq_ignore_ascii_case(stored)
     }
 }
 
@@ -63,24 +66,37 @@ impl fmt::Display for VariableKey {
     }
 }
 
+struct GeneratedWrite {
+    generator: Generator,
+    overwrites: Overwrites,
+    public: Option<String>,
+}
+
+enum Overwrites {
+    OnlyPending,
+    AnyUnsealed,
+}
+
 /// What a new value asks for.
 enum Input {
     Text(String),
     /// `{"secret": true}` or `{"secret": false}`: keep the stored secret.
     Keep,
     Seal(String),
-    /// `{"secret": {"sealedFor": ..., "value": ..., "generated"?: ...}}`: a value the
-    /// browser sealed for this Environment, stored as it came, with how it made it.
-    ClientSealed(ClientSealedValue, Option<Generator>),
-    /// `{"secret": {"generate": true}}`: a random secret, unless one is stored already.
-    Generate,
-    /// `${{ secret(…) }}`: a plain value the Store makes, unless one is stored already.
-    Generated(Generator),
+    ClientSealed(ClientSealedValue, Option<GeneratedWrite>),
+    /// `{"secret": {"generate": true | "${{ secret(…) }}"}}`: a random secret, unless a
+    /// sealed one is stored already.
+    GenerateSealed(Generator),
+    GeneratePlain(Generator),
+    Asked(String, InputRules),
 }
 
 /// A variable's value as reads show it: text with references by Service name,
 /// `{"secret": true}`, or `{"secret": false}` for a secret still without a value.
 pub(crate) fn shown(variable: &SavedVariableIntent, names: &BTreeMap<String, String>) -> Value {
+    if matches!(variable.value, VariableValue::Pending { .. }) {
+        return json!({ "secret": true });
+    }
     shown_value(&variable.value.to_saved_value(), names)
 }
 
@@ -135,7 +151,7 @@ pub(crate) fn find<'intent>(
     service
         .variables
         .iter()
-        .find(|variable| variable.key == key.as_str())
+        .find(|variable| key.names(&variable.key))
         .ok_or_else(|| {
             let keys = service
                 .variables
@@ -174,15 +190,32 @@ pub(crate) fn set(
         .service(service)?
         .variables
         .iter()
-        .find(|variable| variable.key == key.as_str());
+        .find(|variable| key.names(&variable.key));
+    let asked_keypair = match &input {
+        Some(
+            Input::GenerateSealed(Generator::Keypair(keypair))
+            | Input::ClientSealed(
+                _,
+                Some(GeneratedWrite {
+                    generator: Generator::Keypair(keypair),
+                    ..
+                }),
+            ),
+        ) => Some(keypair),
+        _ => None,
+    };
+    if let Some(keypair) = asked_keypair {
+        refuse_shared_public(environment.service(service)?, key, keypair)?;
+    }
     let kept = |current: &SavedVariableIntent| (current.value.clone(), None);
+    let mut public_half = None;
     let (value, typed) = match (input, current) {
         (None, None) => return Err(invalid(key, "a new variable needs a value")),
         (None, Some(current)) => kept(current),
         (Some(Input::Keep), Some(current)) if secret(current) => kept(current),
         (Some(Input::Keep), _) => return Err(invalid(key, "it holds no secret to keep")),
         // Only a person's browser makes a Pending value, so Cloud never sees it.
-        (Some(Input::Generate), Some(current))
+        (Some(Input::GenerateSealed(_)), Some(current))
             if matches!(current.value, VariableValue::Pending { .. }) =>
         {
             let variable = format!("{service}.{key}");
@@ -192,29 +225,44 @@ pub(crate) fn set(
             ));
         }
         // A retried edit must not rotate a secret its referrers and a database already use.
-        (Some(Input::Generate), Some(current))
+        (Some(Input::GenerateSealed(_)), Some(current))
             if matches!(current.value, VariableValue::Sealed { .. }) =>
         {
             kept(current)
         }
-        (Some(Input::Generate), _) => {
-            let letters = crate::password_generator();
+        (Some(Input::Asked(..)), Some(current))
+            if matches!(current.value, VariableValue::Sealed { .. }) =>
+        {
+            kept(current)
+        }
+        (Some(Input::Asked(input, rules)), _) => {
+            (VariableValue::AwaitsInput { input, rules }, None)
+        }
+        (Some(Input::GenerateSealed(generator @ Generator::Keypair(_))), _) => {
+            (VariableValue::Pending { generator }, None)
+        }
+        (Some(Input::GenerateSealed(generator)), _)
+            if sealer.recipient.is_none() && sealer.awaits_server =>
+        {
+            (VariableValue::Pending { generator }, None)
+        }
+        (Some(Input::GenerateSealed(generator)), _) => {
             let sealed = sealer.seal(
                 &environment.summary.id,
                 &environment.service(service)?.id,
                 key.as_str(),
-                &generate(&letters)?,
+                &make_secret(&generator)?.secret,
             )?;
             (
                 VariableValue::Sealed {
                     ciphertext: Some(sealed.value),
                     fingerprint: made_fingerprint(sealed.fingerprint),
-                    generator: Some(letters),
+                    generator: Some(generator),
                 },
                 None,
             )
         }
-        (Some(Input::Text(_) | Input::Generated(_)), Some(current)) if secret(current) => {
+        (Some(Input::Text(_) | Input::GeneratePlain(_)), Some(current)) if secret(current) => {
             return Err(error::conflict(
                 format!(
                     "{key} is a secret, and a secret never becomes plain text: set a new secret, or unset it first"
@@ -224,12 +272,12 @@ pub(crate) fn set(
         }
         // Asking again for the generator a variable has keeps its value: a retried edit or
         // a re-applied patch must not rotate a password a database already initialized with.
-        (Some(Input::Generated(generator)), Some(current))
+        (Some(Input::GeneratePlain(generator)), Some(current))
             if current.generator() == Some(&generator) && !current.awaits_value() =>
         {
             kept(current)
         }
-        (Some(Input::Generated(generator)), _) => (generated_value(generator)?, None),
+        (Some(Input::GeneratePlain(generator)), _) => (generated_value(generator)?, None),
         (Some(Input::Text(text)), _) => {
             let old = current.map_or(&[][..], |current| current.value.parts());
             let (labels, removed) = (environment.shown_names(), environment.removed_names());
@@ -261,19 +309,42 @@ pub(crate) fn set(
             return Err(sealer.refuse(key.as_str(), invalid(key, client_sealed::PLAINTEXT_REFUSED)));
         }
         // A made value fills only a new or Pending one: two browsers filling it, or a
-        // stale fill over a value set since, keeps what a database may already use.
-        (Some(Input::ClientSealed(_, Some(_))), Some(current))
-            if !matches!(current.value, VariableValue::Pending { .. }) =>
-        {
-            kept(current)
-        }
-        (Some(Input::ClientSealed(value, generator)), _) => {
+        // stale fill over a value set since, keeps what is already stored.
+        (
+            Some(Input::ClientSealed(
+                _,
+                Some(GeneratedWrite {
+                    overwrites: Overwrites::OnlyPending,
+                    ..
+                }),
+            )),
+            Some(current),
+        ) if !matches!(current.value, VariableValue::Pending { .. }) => kept(current),
+        // An explicit client-sealed generate never rotates a sealed secret that referrers
+        // or a database already use, while replacing plain text and Pending values.
+        (
+            Some(Input::ClientSealed(
+                _,
+                Some(GeneratedWrite {
+                    overwrites: Overwrites::AnyUnsealed,
+                    ..
+                }),
+            )),
+            Some(current),
+        ) if matches!(current.value, VariableValue::Sealed { .. }) => kept(current),
+        (Some(Input::ClientSealed(value, generated)), _) => {
             let receiver = client_sealed::Receiver {
                 environment: &environment.summary.id,
                 service: environment.service(service)?,
             };
             let sealed =
                 client_sealed::accept(value, key, &receiver, |message| invalid(key, message))?;
+            let (generator, public) = generated.map_or((None, None), |generated| {
+                (Some(generated.generator), generated.public)
+            });
+            if let (Some(Generator::Keypair(keypair)), Some(public)) = (&generator, public) {
+                public_half = Some((keypair.public_variable().to_owned(), public));
+            }
             (
                 VariableValue::Sealed {
                     ciphertext: Some(sealed.value),
@@ -289,7 +360,7 @@ pub(crate) fn set(
             || uuid::Uuid::new_v4().to_string(),
             |current| current.id.clone(),
         ),
-        key: key.as_str().to_owned(),
+        key: current.map_or_else(|| key.as_str().to_owned(), |current| current.key.clone()),
         description: current.and_then(|current| current.description.clone()),
         exported: exported.unwrap_or_else(|| current.is_some_and(|current| current.exported)),
         value,
@@ -305,7 +376,87 @@ pub(crate) fn set(
         Some(variable) => *variable = next,
         None => variables.push(next),
     }
+    if let Some((public, value)) = public_half {
+        put_public(environment, service, &public, value)?;
+    }
     Ok((true, typed))
+}
+
+pub(crate) fn keypair_public_written(value: &Value) -> Option<VariableKey> {
+    let secret = value
+        .get("secret")
+        .or_else(|| value.get("value")?.get("secret"))?;
+    secret.get("public")?;
+    let Ok(Some(Generator::Keypair(keypair))) =
+        Generator::parse(secret.get("generated")?.as_str()?)
+    else {
+        return None;
+    };
+    VariableKey::parse(keypair.public_variable()).ok()
+}
+
+fn refuse_shared_public(
+    service: &SavedServiceIntent,
+    key: &VariableKey,
+    keypair: &Keypair,
+) -> Result<(), RpcError> {
+    let public = VariableKey::parse(keypair.public_variable())?;
+    refuse_reserved(&public)?;
+    let shared = service.variables.iter().find(|other| {
+        !key.names(&other.key)
+            && matches!(
+                other.generator(),
+                Some(Generator::Keypair(theirs)) if public.names(theirs.public_variable())
+            )
+    });
+    match shared {
+        Some(other) => Err(error::conflict(
+            format!("{public} already holds the public key of {}", other.key),
+            json!({ "variable": key.as_str(), "public": public.as_str() }),
+        )),
+        None => Ok(()),
+    }
+}
+
+fn put_public(
+    environment: &mut Environment,
+    service: &ServiceName,
+    public: &str,
+    value: String,
+) -> Result<(), RpcError> {
+    let fingerprint = made_fingerprint(plain_fingerprint(&[ValuePart::Text {
+        value: value.clone(),
+    }]));
+    let value = VariableValue::Plain {
+        text: PlainText::Literal(value),
+        fingerprint,
+    };
+    let variables = &mut environment.service_mut(service)?.variables;
+    match variables
+        .iter_mut()
+        .find(|variable| variable.key.eq_ignore_ascii_case(public))
+    {
+        Some(variable) if variable.value.is_secret() => Err(error::conflict(
+            format!(
+                "{public} is a secret, and a keypair's public key is plain text: unset it first"
+            ),
+            json!({ "variable": public }),
+        )),
+        Some(variable) => {
+            variable.value = value;
+            Ok(())
+        }
+        None => {
+            variables.push(SavedVariableIntent {
+                id: uuid::Uuid::new_v4().to_string(),
+                key: public.to_owned(),
+                description: None,
+                exported: true,
+                value,
+            });
+            Ok(())
+        }
+    }
 }
 
 /// What `value` asks [`set`] for `key`, read before Working State: a new value, an
@@ -338,11 +489,17 @@ fn parse(key: &VariableKey, value: Value) -> Result<(Option<Input>, Option<bool>
 /// Ployz provides these; a Service's own value would lie about its name and address.
 /// PORT is meant to be set. Only setting is refused, so an Environment that already
 /// holds one can still unset it.
-fn refuse_reserved(key: &VariableKey) -> Result<(), RpcError> {
-    if key.as_str() != "PORT" && ployz_core::config::BUILT_IN_VARIABLES.contains(&key.as_str()) {
+pub(crate) fn refuse_reserved(key: &VariableKey) -> Result<(), RpcError> {
+    if key.as_str().eq_ignore_ascii_case("PORT") && key.as_str() != "PORT" {
+        return Err(error::invalid(
+            format!("{key} would be a second spelling of PORT; use PORT"),
+            json!({ "example": "PORT" }),
+        ));
+    }
+    if ployz_core::config::is_reserved_variable(key.as_str()) {
         return Err(error::invalid(
             format!("{key} is set by Ployz; pick another name"),
-            json!({ "reserved": key.as_str() }),
+            json!({ "reserved": key.as_str().to_ascii_uppercase() }),
         ));
     }
     Ok(())
@@ -363,8 +520,14 @@ pub(crate) fn rename(
 ) -> Result<Option<Vec<(ServiceName, VariableKey)>>, RpcError> {
     refuse_reserved(to)?;
     let node = environment.service(service)?;
-    let has = |name: &VariableKey| node.variables.iter().any(|v| v.key == name.as_str());
-    match (has(key), key != to && has(to)) {
+    let has = |name: &VariableKey| node.variables.iter().any(|v| name.names(&v.key));
+    let stored = node.variables.iter().find(|v| key.names(&v.key));
+    let to_other = node
+        .variables
+        .iter()
+        .any(|v| to.names(&v.key) && stored.is_none_or(|stored| stored.key != v.key));
+    let key = &stored.map_or_else(|| key.clone(), |stored| VariableKey(stored.key.clone()));
+    match (has(key), key != to && to_other) {
         // A rename onto a name in use would lose one value: refuse, and change neither.
         (true, true) => {
             return Err(error::conflict(
@@ -395,7 +558,7 @@ pub(crate) fn rename(
             ValuePart::Ref {
                 owner: ValuePartOwner::Service { lineage_id },
                 key: reads,
-            } if *lineage_id == lineage && reads == key.as_str()
+            } if *lineage_id == lineage && key.names(reads)
         )
     };
     let files: Vec<String> = environment
@@ -410,7 +573,7 @@ pub(crate) fn rename(
                 .map(move |(file, _)| format!("{}/{file}", config.name))
         })
         .collect();
-    if !files.is_empty() {
+    if !files.is_empty() && !key.names(to.as_str()) {
         return Err(error::conflict(
             format!(
                 "{} references {service}.{key}; change those references first",
@@ -449,7 +612,7 @@ pub(crate) fn rename(
             let mut rewrote = false;
             for part in parts.iter_mut() {
                 if let ValuePart::Ref { owner, key: wanted } = part
-                    && wanted == key.as_str()
+                    && key.names(wanted)
                     && references(owner, own, &lineage)
                 {
                     to.as_str().clone_into(wanted);
@@ -465,7 +628,7 @@ pub(crate) fn rename(
         .service_mut(service)?
         .variables
         .iter_mut()
-        .find(|variable| variable.key == key.as_str())
+        .find(|variable| key.names(&variable.key))
         .ok_or_else(|| error::corrupt("variable"))?;
     to.as_str().clone_into(&mut variable.key);
     Ok(Some(referrers))
@@ -495,7 +658,7 @@ fn referrers(
             let parts = variable.value.parts();
             let uses = parts.iter().any(|part| {
                 matches!(part, ValuePart::Ref { owner, key: wanted }
-                    if wanted == key.as_str() && references(owner, own, lineage))
+                    if key.names(wanted) && references(owner, own, lineage))
             });
             if uses {
                 let name = crate::scope::service_name(referrer)?;
@@ -740,7 +903,7 @@ pub(crate) fn set_exported(
         .service_mut(service)?
         .variables
         .iter_mut()
-        .find(|variable| variable.key == key.as_str())
+        .find(|variable| key.names(&variable.key))
         .ok_or_else(|| error::corrupt("variable"))?;
     let changed = variable.exported != exported;
     variable.exported = exported;
@@ -758,11 +921,11 @@ pub(crate) fn unset(
     let variables = &mut environment.service_mut(service)?.variables;
     let before = variables.clone();
     if exported {
-        for variable in variables.iter_mut().filter(|v| v.key == key.as_str()) {
+        for variable in variables.iter_mut().filter(|v| key.names(&v.key)) {
             variable.exported = false;
         }
     } else {
-        variables.retain(|variable| variable.key != key.as_str());
+        variables.retain(|variable| !key.names(&variable.key));
     }
     Ok(*variables != before)
 }
@@ -786,6 +949,78 @@ fn holds_text(value: &Value) -> bool {
         Value::Object(fields) => fields.values().any(holds_text),
         Value::Array(items) => items.iter().any(holds_text),
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
+/// Whether `value` holds a generated secret request (`{"secret": {"generate": true}}`),
+/// anywhere in the JSON value.
+pub(crate) fn holds_generated_secret(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(field, value)| {
+            (field == "secret" && matches!(SecretInput::of(value), Some(SecretInput::Generate(_))))
+                || holds_generated_secret(value)
+        }),
+        Value::Array(items) => items.iter().any(holds_generated_secret),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => false,
+    }
+}
+
+/// A generated secret request, as [`set`] reads it from a value, and the exported
+/// flag asked beside it.
+pub(crate) struct NewGeneratedSecret {
+    generator: Generator,
+    exported: Option<bool>,
+}
+
+impl NewGeneratedSecret {
+    pub(crate) const fn generator(&self) -> &Generator {
+        &self.generator
+    }
+
+    /// The value that asks [`set`] for `sealed` in place of `{"generate": ...}`,
+    /// preserving the generator metadata, overwrite semantics, and exported flag.
+    pub(crate) fn sealed(&self, sealed: &ClientSealedValue, public: Option<&str>) -> Value {
+        let mut sealed = serde_json::to_value(sealed).expect("a client-sealed value is JSON");
+        if let Some(fields) = sealed.as_object_mut() {
+            fields.insert("generated".into(), json!(self.generator.to_string()));
+            fields.insert("replace".into(), json!(true));
+            if let Some(public) = public {
+                fields.insert("public".into(), json!(public));
+            }
+        }
+        match self.exported {
+            Some(exported) => json!({ "value": { "secret": sealed }, "exported": exported }),
+            None => json!({ "secret": sealed }),
+        }
+    }
+}
+
+/// The generated secret `value` asks [`set`] to generate and seal as `key`, read as
+/// [`set`] reads it.
+///
+/// # Errors
+/// What [`set`] refuses in `value` before it reads Working State.
+pub(crate) fn new_generated_secret(
+    key: &VariableKey,
+    value: &Value,
+) -> Result<Option<NewGeneratedSecret>, RpcError> {
+    match parse(key, value.clone())? {
+        (Some(Input::GenerateSealed(generator)), exported) => Ok(Some(NewGeneratedSecret {
+            generator,
+            exported,
+        })),
+        (
+            Some(
+                Input::Text(_)
+                | Input::Keep
+                | Input::Seal(_)
+                | Input::ClientSealed(..)
+                | Input::GeneratePlain(_)
+                | Input::Asked(..),
+            )
+            | None,
+            _,
+        ) => Ok(None),
     }
 }
 
@@ -824,8 +1059,9 @@ pub(crate) fn new_secret(key: &VariableKey, value: &Value) -> Result<Option<NewS
                 Input::Text(_)
                 | Input::Keep
                 | Input::ClientSealed(..)
-                | Input::Generate
-                | Input::Generated(_),
+                | Input::GenerateSealed(_)
+                | Input::GeneratePlain(_)
+                | Input::Asked(..),
             )
             | None,
             _,
@@ -849,22 +1085,72 @@ fn plaintext_secret(value: &Value) -> Option<&str> {
     }
 }
 
+/// What `{"secret":{"generate":true}}` generates: 32 letters.
+pub const DEFAULT_SECRET_GENERATOR: &str = r#"${{ secret(32, "a-zA-Z") }}"#;
+
+fn default_secret_generator() -> Generator {
+    Generator::parse(DEFAULT_SECRET_GENERATOR)
+        .ok()
+        .flatten()
+        .expect("DEFAULT_SECRET_GENERATOR is a secret() call")
+}
+
 fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
     if let Some(plaintext) = plaintext_secret(&value) {
         return Ok(Input::Seal(plaintext.to_owned()));
     }
     match value {
         Value::String(text) => match Generator::parse(&text) {
-            Ok(Some(generator)) => Ok(Input::Generated(generator)),
+            Ok(Some(generator @ (Generator::Characters(_) | Generator::Uuid(_)))) => {
+                Ok(Input::GeneratePlain(generator))
+            }
+            Ok(Some(Generator::Keypair(_))) => Err(invalid(
+                key,
+                "keypair(…) makes a private key, which is always sealed, so it is never a plain value",
+            )),
             Ok(None) => Ok(Input::Text(text)),
             Err(refused) => Err(invalid(key, &refused.to_string())),
         },
         Value::Object(fields) if fields.len() == 1 => match fields.get("secret") {
             Some(Value::Bool(_)) => Ok(Input::Keep),
             Some(Value::Object(asked))
-                if asked.len() == 1 && asked.get("generate") == Some(&Value::Bool(true)) =>
+                if asked.contains_key("awaitInput")
+                    && asked
+                        .keys()
+                        .all(|field| field == "awaitInput" || field == "rules") =>
             {
-                Ok(Input::Generate)
+                let rules = match asked.get("rules") {
+                    None => InputRules::default(),
+                    Some(rules) => serde_json::from_value::<InputRules>(rules.clone())
+                        .ok()
+                        .filter(|rules| rules.can_hold().is_ok())
+                        .ok_or_else(|| invalid(key, "awaitInput's rules don't parse"))?,
+                };
+                match asked.get("awaitInput") {
+                    Some(Value::String(input)) if input_name(input) => {
+                        Ok(Input::Asked(input.clone(), rules))
+                    }
+                    _ => Err(invalid(key, "awaitInput takes the template input's name")),
+                }
+            }
+            Some(Value::Object(asked)) if asked.len() == 1 && asked.contains_key("generate") => {
+                match asked.get("generate") {
+                    Some(Value::Bool(true)) => {
+                        Ok(Input::GenerateSealed(default_secret_generator()))
+                    }
+                    Some(Value::String(spec)) => match Generator::parse(spec) {
+                        Ok(Some(generator)) => Ok(Input::GenerateSealed(generator)),
+                        Ok(None) => Err(invalid(
+                            key,
+                            "generate takes true or a secret(…) call, such as ${{ secret(32) }}",
+                        )),
+                        Err(refused) => Err(invalid(key, &refused.to_string())),
+                    },
+                    _ => Err(invalid(
+                        key,
+                        "generate takes true or a secret(…) call, such as ${{ secret(32) }}",
+                    )),
+                }
             }
             // A fixed message: a serde error would echo the value.
             Some(Value::Object(asked)) if asked.contains_key("sealedFor") => {
@@ -883,8 +1169,54 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
                             })
                     })
                     .transpose()?;
+                let replace = sealed
+                    .remove("replace")
+                    .map(|replace| {
+                        replace
+                            .as_bool()
+                            .ok_or_else(|| invalid(key, "replace takes a boolean"))
+                    })
+                    .transpose()?
+                    .unwrap_or(false);
+                let public = sealed.remove("public");
+                let public = match (&generator, public) {
+                    (Some(Generator::Keypair(keypair)), Some(Value::String(public)))
+                        if keypair.admits_public(&public) =>
+                    {
+                        if key.names(keypair.public_variable()) {
+                            return Err(invalid(
+                                key,
+                                "a keypair's public key needs a variable of its own",
+                            ));
+                        }
+                        Some(public)
+                    }
+                    (Some(Generator::Keypair(_)), _) => {
+                        return Err(invalid(
+                            key,
+                            "a keypair's private key comes with its public key, in its encoding",
+                        ));
+                    }
+                    (_, Some(_)) => return Err(invalid(key, "public comes only with a keypair")),
+                    (_, None) => None,
+                };
+                let generated = match (generator, replace) {
+                    (Some(generator), replace) => Some(GeneratedWrite {
+                        generator,
+                        overwrites: if replace {
+                            Overwrites::AnyUnsealed
+                        } else {
+                            Overwrites::OnlyPending
+                        },
+                        public,
+                    }),
+                    (None, true) => {
+                        return Err(invalid(key, "replace requires generated"));
+                    }
+                    (None, false) => None,
+                };
                 serde_json::from_value(Value::Object(sealed))
-                    .map(|value| Input::ClientSealed(value, generator))
+                    .map(|value| Input::ClientSealed(value, generated))
                     .map_err(|_| {
                         invalid(key, "expected sealedFor and a value sealed in the browser")
                     })
@@ -898,9 +1230,8 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
     }
 }
 
-/// A new value `generator` makes, with its fingerprint.
 fn generated_value(generator: Generator) -> Result<VariableValue, RpcError> {
-    let value = generate(&generator)?;
+    let value = make_secret(&generator)?.secret.as_str().to_owned();
     let fingerprint = made_fingerprint(plain_fingerprint(&[ValuePart::Text {
         value: value.clone(),
     }]));
@@ -930,7 +1261,9 @@ pub(crate) fn make_generated(
         .iter_mut()
         .flat_map(|service| service.variables.iter_mut())
     {
-        if let (true, Some(generator)) = (variable.awaits_value(), variable.generator().cloned()) {
+        if let (true, Some(generator @ (Generator::Characters(_) | Generator::Uuid(_)))) =
+            (variable.awaits_value(), variable.generator().cloned())
+        {
             variable.value = generated_value(generator)?;
         }
     }
@@ -956,10 +1289,50 @@ pub(crate) fn refuse_awaiting(
     Ok(())
 }
 
-/// A value `generator` makes: each character drawn uniformly from its alphabet.
-pub(crate) fn generate(generator: &Generator) -> Result<String, RpcError> {
-    let alphabet = generator.alphabet();
-    let length = usize::from(generator.length());
+/// A secret `generator` makes, and for a keypair the public half it writes beside it.
+pub struct SealedGenerated {
+    pub sealed: ClientSealedValue,
+    pub public: Option<String>,
+}
+
+pub struct MadeSecret {
+    pub secret: Zeroizing<String>,
+    pub public: Option<String>,
+}
+
+pub(crate) fn make_secret(generator: &Generator) -> Result<MadeSecret, RpcError> {
+    match generator {
+        Generator::Characters(characters) => Ok(MadeSecret {
+            secret: Zeroizing::new(generate(characters)?),
+            public: None,
+        }),
+        Generator::Keypair(keypair) => {
+            let mut seed = Zeroizing::new([0_u8; 32]);
+            SystemRandom::new()
+                .fill(seed.as_mut())
+                .map_err(|_| error::unavailable("No randomness to make a key from"))?;
+            let (secret, public) = keypair.made_from(&seed);
+            Ok(MadeSecret {
+                secret,
+                public: Some(public),
+            })
+        }
+        Generator::Uuid(uuid) => {
+            let mut bytes = [0_u8; 16];
+            SystemRandom::new()
+                .fill(&mut bytes)
+                .map_err(|_| error::unavailable("No randomness to make a UUID from"))?;
+            Ok(MadeSecret {
+                secret: Zeroizing::new(uuid.made_from(bytes)),
+                public: None,
+            })
+        }
+    }
+}
+
+pub(crate) fn generate(characters: &Characters) -> Result<String, RpcError> {
+    let alphabet = characters.alphabet();
+    let length = usize::from(characters.length());
     if alphabet.is_empty() {
         return Err(error::internal("a generator without characters"));
     }
@@ -997,11 +1370,23 @@ fn exported_flag(key: &VariableKey, value: Value) -> Result<bool, RpcError> {
 
 /// Why what needs `variable`'s Pending value, such as `db.PASSWORD`, is refused:
 /// only a person's browser makes it, at their next dashboard Deploy.
+pub(crate) fn awaiting_input(variable: &str) -> String {
+    format!("{variable} needs a value. Set it at Deploy.")
+}
+
 pub(crate) fn awaiting_dashboard(variable: &str) -> String {
     format!("{variable} has no value yet. Deploy from the dashboard to make it.")
 }
 
 /// A refused variable value: never echoed.
+fn input_name(input: &str) -> bool {
+    !input.is_empty()
+        && input.len() <= 128
+        && input
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':'))
+}
+
 fn invalid(key: &VariableKey, message: &str) -> RpcError {
     error::invalid(
         format!("{key}: {message}"),
@@ -1331,7 +1716,7 @@ fn not_set_read<'a>(
             return None;
         };
         let found = producers.iter().rev().find(|producer| {
-            producer.key == *key
+            producer.key.eq_ignore_ascii_case(key)
                 && match owner {
                     ValuePartOwner::Self_ => producer.owner_id == self_owner_id,
                     ValuePartOwner::Service { .. } => producer.owner == *owner,
@@ -1518,7 +1903,7 @@ fn cycle(compiled: &CompiledEnvironmentIntent, path: &[String]) -> RpcError {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_pattern_a_stored_key_matches_agrees_with_what_parse_accepts() {
+    fn the_pattern_agrees_with_what_parse_accepts_and_parse_keeps_the_case() {
         let pattern = regex::Regex::new(super::VariableKey::PATTERN).unwrap();
         let long = |length: usize, fill: &str| fill.repeat(length);
         for text in [
@@ -1541,20 +1926,16 @@ mod tests {
             &format!("9{}", long(10, "A")),
         ] {
             let parsed = super::VariableKey::parse(text);
-            assert_eq!(
-                parsed.is_ok(),
-                pattern.is_match(&text.to_ascii_uppercase()),
-                "{text:?}"
-            );
+            assert_eq!(parsed.is_ok(), pattern.is_match(text), "{text:?}");
             if let Ok(key) = parsed {
-                assert!(pattern.is_match(key.as_str()), "{text:?}");
+                assert_eq!(key.as_str(), text);
             }
         }
     }
 
     #[test]
     fn a_generated_value_has_the_length_and_charset_asked() {
-        let generator = Generator::new(64, "a-f0-9").unwrap();
+        let generator = Characters::new(64, "a-f0-9").unwrap();
         let alphabet = generator.alphabet();
         let value = super::generate(&generator).unwrap();
         assert_eq!(value.len(), 64);
@@ -1565,7 +1946,7 @@ mod tests {
     fn generated_values_differ_and_reach_every_character() {
         // 3 characters over 256 × 256 draws: a skewed or stuck draw misses one or
         // repeats a value. Asserted without printing either value.
-        let generator = Generator::new(256, "abc").unwrap();
+        let generator = Characters::new(256, "abc").unwrap();
         let first = super::generate(&generator).unwrap();
         let second = super::generate(&generator).unwrap();
         assert!(first != second, "two draws matched");

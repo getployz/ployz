@@ -18,6 +18,7 @@ status only when someone should look.
 | --- | --- |
 | Green dot, no word | The server is up and in touch with your other servers. |
 | **Building** | Online, and running builds right now. |
+| **Degraded** | Online, but its storage stopped answering. Hover it to see since when. |
 | **Offline** | Your other servers can't reach it. See [A server shows Offline](../troubleshooting/servers.md#a-server-shows-offline). |
 | **Unknown** | Ployz can't tell whether it's up. Check it as you would an offline one. |
 | **Upgrading** | Ployz is upgrading it. See [Upgrade Ployz on a server](#upgrade-ployz-on-a-server). |
@@ -56,6 +57,15 @@ Click a server. Its page shows its status and public IP address, then:
 
   ![A server's Resources: CPU, memory and disk meters over CPU, memory and network charts](../images/server-resources.png)
 
+- **Host**: what the server reads of its OS every five minutes: **Swap**, whether a **Reboot** is
+  needed to finish an update, whether **Automatic OS updates** are on, whether **SSH password
+  login** is allowed (with a password or through PAM's password prompt), and the **Open ports**
+  listening on every address or a public one. UDP ports in the range the OS hands to outgoing
+  connections aren’t listed, since a program’s outgoing UDP socket looks the same. A firewall in front of
+  the server can still block the listed ports. Ployz only reads these and never changes them.
+  A fact the server couldn't read has no row, and a server on an older Ployz version has no Host
+  section. A server that runs builds with under 4 GB of memory and no swap warns that builds can run
+  it out of memory. Your agent's **server_show** reports the same facts under `host`.
 - **Running here**: the server's services, with the CPU and memory each uses on this server now,
   refreshed when you open or return to the page. A service with no recent readings on this server
   shows **–**. Past five, **All 12 services** opens the
@@ -119,12 +129,19 @@ ployz login
 
 It opens one page in your browser. Confirm the sign-in code, then check that the page shows the
 same 20-character device code as your terminal, such as `mmg42-klgyq-p3w7d-xa5re`, and choose
-**Approve**. Your passkey approves this computer on every server that doesn't trust
+**Approve**, then **Use passkey**. Your passkey approves this computer on every server that doesn't trust
 it yet, and `login` waits, then lists what each server did. Approving needs an owner or admin
 whose passkey your servers trust. Ployz Cloud only passes the approval on, and each server checks
 your passkey and the device it names. A server that's down then doesn't get the device; run
 `ployz login` again once it's back. While any server still runs a release before 0.4, `login`
 signs you in, approves nothing, and warns with the `ployz server upgrade` command to run first.
+
+If a server doesn't trust the passkey you approved with, `login` names the server and the passkey
+and exits 3. It prints what fixes it: `ployz device approve` with the passkey's code, run from a
+device your servers trust (named when Ployz Cloud knows one), or `sudo ployz key add pk1_…` on each
+server that refused. The page shows the same, with **Ask to be trusted**. That approval is dropped,
+so the next `ployz login` waits for a new one, which you can give with another passkey. With
+`--json`, `device.refusal` holds the servers, the passkey and each fix's command under `next`.
 
 `exec` and `port-forward` use the device only once a server approves it, so a login nobody
 approves leaves them as they were.
@@ -298,13 +315,24 @@ terminal. `ployz device rm <code>` removes the device or passkey under the code 
 that answers, and shows which one each server removed, or `not present`. A server refuses a passkey and a device with the same key, so a code names one of
 them.
 
-When someone leaves the Organization, run `ployz device rm` on each of their passkeys as well as
-their devices.
+When someone leaves or is removed from the Organization, their passkeys, and the devices they
+signed in to Ployz Cloud with, stay trusted on your servers until a person with a trusted key
+removes them. Removing someone in the dashboard asks for your passkey to do it at once. Otherwise
+**Settings → Members** lists them under **Removing from servers**: click **Authenticate**, or run:
+
+```sh
+ployz device rm --left
+```
+
+Each server checks your signature itself, and a server that's offline removes the keys once it's
+back. Until every server has, `ployz device ls` and **Removing from servers** show the servers
+still waiting. Remove any other device of theirs with `ployz device rm <code>`.
 
 ### Add a CI or agent key
 
-A CI or agent key lets a pipeline or an agent ship new images of services a person approved,
-with no terminal and no device. An agent gets its key from
+A CI or agent key lets a pipeline or an agent ship a new image, variables and start command of
+services a person approved, with no terminal and no device. Volumes, domains, ports, registry
+logins, removals and anything outside its environments still need a person. An agent gets its key from
 [`ployz login --agent`](../cli/overview.md#log-an-agent-in). Make a CI key from your approved device:
 
 ```sh
@@ -346,6 +374,20 @@ ployz key scope mmg42klgyq --env production --service web
 The flags name the whole new grant. A volume or a name the key holds that you leave out is
 dropped, so name them again to keep them. `ployz key scope` always prints what the key holds now
 on each server and what it becomes.
+
+To let a key mount one more volume and keep everything else it holds, use `--add-volume`:
+
+```sh
+ployz key scope mmg42klgyq --add-volume db/data-2
+```
+
+A key's volume is one particular volume, so a service that moves to a new one leaves the key
+behind. When you run `ployz service move` and deploy it, `ployz volume failover`,
+`ployz volume start-anyway` or `ployz volume rollback` from the CLI, each key that could mount
+the old volume moves to the new one, signed by your device, and the command prints
+`Key <code> now mounts <new> in place of <old>.` The same operation from the dashboard leaves the
+key on the old volume. Its next deploy then refuses with the `ployz key scope --add-volume` line
+that lets it, and deploying again without running that line fails the same way.
 
 A change that only narrows the key goes through without asking. One that widens it, drops a
 volume or the name, or that a server doesn't answer for, asks first, and `--yes` makes it fail
@@ -473,8 +515,8 @@ so the other server runs it even if it never ran that version. A copy an
 what a server answered when it first checked that build with GitHub, while the rule's approval
 stands. A copy of a version nobody signed
 doesn't move: the drain reports it as failed and leaves it where it runs. Turn off **Run services here**, then
-run `ployz deploy` from an approved device to move those off. A service whose volume is on the
-server moves with its data when it can; see [Services with a volume](#services-with-a-volume).
+run `ployz deploy` from an approved device to move those off. A service that writes a volume on
+the server stays there; see [Services with a volume](#services-with-a-volume).
 
 `ployz server drain` sends the same signatures, read from Ployz Cloud, even with `--connect`.
 Signed out, it changes nothing when any copy could move to another server, since it can't read
@@ -488,10 +530,9 @@ next: ployz login
 ```
 
 To move everything off now, click **Drain** and confirm. The dialog lists what runs on the server and
-badges what won't move as planned: **Moves with data** when its volume moves with it, **Skipped**
-when no project owns it, which draining leaves where it is, **Stays** with the reason when its
-data can't move with it, and **Global** for a service that runs on every server, in a project or
-not, which stops the drain, as below.
+badges what won't move: **Skipped** when no project owns it, which draining leaves where it is,
+**Stays** with the reason when its data is on the server, and **Global** for a service that runs
+on every server, in a project or not, which stops the drain, as below.
 Draining turns services off for the server, then moves each replicated service's containers to
 your other servers one at a time. Each new container runs
 the same image, and each one starts, is healthy and is routed by every server's proxy before the
@@ -542,8 +583,7 @@ later deploy with `pull: never` runs whatever image the
 server holds under the tag.
 Pre-deploy commands don't run again, and nothing is deployed. The drain starts once you confirm:
 the dialog is the approval. Drains in one organization run one
-at a time: a second one reads **Queued · Waiting on web-1**. While a drain waits on a
-[volume it moves](#services-with-a-volume), another can run. While a drain runs, the
+at a time: a second one reads **Queued · Waiting on web-1**. While a drain runs, the
 **Drain** row counts the services left to move and lists them as **Pending**; each one leaves the
 list as it leaves the server. You can leave the page while one runs.
 If your servers don't answer when a drain's turn comes, as while one restarts, the drain reads
@@ -562,8 +602,8 @@ drain.
 
 A service stays running where it is, and is reported with the reason, when:
 
-- it mounts a bind mount or a Docker volume on the server (tmpfs mounts don't count), or a volume
-  the drain can't move (see [below](#services-with-a-volume));
+- it mounts a bind mount or a Docker volume on the server (tmpfs mounts don't count), or writes a
+  volume there (see [below](#services-with-a-volume));
 - its containers run different versions, because a deploy hasn't finished: deploy it first. A
   replica a deploy left on its old version in a
   [region with no server that can run it](../services/regions.md#when-no-server-is-in-the-region)
@@ -577,33 +617,22 @@ A service stays running where it is, and is reported with the reason, when:
 
 ### Services with a volume
 
-When the replicated services have moved, the drain moves each service whose
-[volume](../services/volumes.md) is on the server, one at a time, the same way
-[`ployz volume move`](../services/move-a-volume.md) does: the volume copies while the service keeps
-running, then the service stops while its last changes copy and starts on the other server. It
-goes to a server that answers, runs services, isn't draining, has managed storage and is in a
-region the service may run in. A server that already holds a mirror of the volume comes first,
-then servers in the drained server's region, each by name. If one would refuse the move, the drain
-asks the next. While a volume moves, the **Drain** row reads **Draining · Moving data to web-3**,
-the service's line names the run, and `ployz volume runs data` lists it.
+A drain doesn't move a service that writes a [volume](../services/volumes.md) on the server. It
+leaves the service where it is and says so:
 
-A service stays where it is, and its line says why, when:
+```text
+shop-production/db  stays on web-1 (it writes a volume here; move it with ployz service move db --to <another server> --project shop --env production, then ployz deploy --project shop --env production)
+```
 
-- it mounts more than one volume;
-- another service, or a container on another server, uses its volume;
-- more than one of its containers runs on the volume, or none runs;
-- its volume allows shared writes;
-- another run on the volume hasn't finished;
-- the drained server runs an older Ployz: the line reads **Upgrade web-1 to move data with the drain**;
-- no server can take it, or each one that could would refuse the move: the line gives the reason.
+Move each one yourself, before or after the drain:
 
-If you stop the service, or start another container on its volume, while it moves, the move ends
-before the service stops and the service stays as you left it. If a move fails, its line says why
-and names the release run that follows it: the release puts the volume back on the drained server
-and starts the service there when its container is still there, or, when it had already started on
-the other server, the release finishes it there and the service reads moved. When Ployz Cloud can't confirm where it runs, the line names the run and the
-`ployz volume release data` line that finishes it. The drain moves volumes for up to a day after it started; one it had no time for
-reads **Not tried**.
+```sh
+ployz volume mirror data --to web-3 --wait
+ployz service move db --to web-3
+ployz deploy
+```
+
+See [Move a volume](../services/move-a-volume.md).
 
 While a volume moves to `web-3`, or a moved service still has to start there, Ployz Cloud refuses
 to drain `web-3` or turn off **Run services here** for it:
@@ -637,10 +666,10 @@ services are off, and when one of those moves fails without leaving anything beh
 service still runs on that server, but that failure alone doesn't make this server's drain incomplete. Turning services back on doesn't
 move anything back.
 
-`ployz server drain web-2` does the same from the CLI, moves volumes too, and exits non-zero if
-anything stayed or failed, apart from that other server's move. A service that moved with its data
-counts as moved. It follows the drain for as long as Ployz Cloud runs it, up to a day while volumes
-move. A global service stops it before it starts, as in the dialog.
+`ployz server drain web-2` does the same from the CLI and exits non-zero if anything stayed or
+failed, apart from that other server's move, so a service it left for its volume makes it exit
+non-zero. It follows the drain for as long as Ployz Cloud runs it. A global service stops it before
+it starts, as in the dialog.
 
 Under **Web traffic** on a server's page, **Takes web traffic** is a switch. On, the line under it
 reads **Your domains point at 203.0.113.10**: the server's address. When your servers use
@@ -786,8 +815,8 @@ Each server's page shows the Ployz release it runs. When a newer release is out 
 organization's channel (Stable unless you [choose Beta](#choose-stable-or-beta-releases)) and a
 server is behind, the top of the **Servers** page offers **Upgrade to `0.3.1`**.
 Click it to upgrade every server that's behind, one at a time in name order. Your apps keep running
-while they do. While an upgrade runs, the top of the page reads **Upgrading 1/4**, and the server
-upgrading reads **Upgrading**.
+while they do. Every server it takes reads **Queued** right away, the server upgrading reads
+**Upgrading**, and the top of the page names it: **Upgrading web-2 · 2 of 4**. A reload shows the same.
 
 When you upgrade from `0.3.0-beta.6`, where [the first server needs
 SSH](#servers-on-02-or-030-beta6-and-earlier), upgrade every server back to back: upgraded servers don't
@@ -823,9 +852,15 @@ other servers wait: automatic upgrades skip that release until a newer one is ou
 reads **Upgrade failed**, and the top of the page offers **Upgrade to `0.3.1`** to carry on yourself.
 On the server's page, **Show details** has the exact error to copy, and **Try again** retries. Once an upgrade of that release succeeds, automatic upgrades pick it up again.
 
-Every member of the organization gets one email about it, naming the server, the release, and
-whether it went back to the release it ran before. Members who set **Failed automatic upgrades** to **None** under
-[Notifications](../account/notifications.md) don't. An upgrade you start by hand sends no email.
+A server that was busy with another install, went offline or couldn't be reached when its turn came
+reads **Didn't upgrade**, and its page says why: **`0.3.1` didn't start: web-1 was busy with another
+install or upgrade.** Nothing changed on it, and the other servers carry on.
+
+Each of these puts one notification per server in the [Inbox](../account/notifications.md), and a later
+upgrade that succeeds clears it. An upgrade that failed, rolled back, or stopped reporting for 20
+minutes also sends every member one email, naming the server, the release, and where it was left,
+whether it ran automatically or you started it. Members who set **Failed upgrades** to **None** under
+[Notifications](../account/notifications.md) don't get it.
 
 ### Upgrade one server
 
@@ -854,16 +889,18 @@ can break, then `1.x`. When a new line like 0.5 or 1.0 is published, the top of 
 links **Ployz 0.5 is out** to its release notes. Nothing installs the new line for you: your servers
 stay on their line and keep getting its upgrades.
 
-Servers on 0.4.0-beta.6 or older look for upgrades on the 0.3 line, so they never find a newer
-0.4 beta. Upgrade each one once by exact version, such as
-`ployz server upgrade 0.4.0-beta.7 web-1 --connect ssh://root@203.0.113.10`. From then on they follow
-the 0.4 line.
+Servers on 0.3, or on 0.4.0-beta.6 or older, look for upgrades on the 0.3 line, and that line now
+leads to 0.4: `ployz server upgrade stable web-1` takes a 0.3.19 Server to 0.4.0, and from then on
+it follows the 0.4 line. Run it with a 0.4 CLI. A 0.3.19 CLI upgrades the Server but leaves its
+Ingress doors closed, so your apps stop answering on ports 80 and 443. To open them again, run
+`ployz ingress use public --connect ssh://root@203.0.113.10` with a 0.4 CLI.
 
 ### Upgrade from the CLI
 
 `ployz server upgrade --all` does what **Upgrade to `0.3.1`** does: Ployz Cloud upgrades every server
-behind your organization's channel, one at a time in name order. It names those servers and returns
-once the upgrade starts; `ployz server ls` shows each server's release as it goes. It needs you
+behind your organization's channel, one at a time in name order. It names those servers and follows
+each to its outcome, naming any server that didn't start and why. Ctrl-C stops following, not the
+upgrade. It needs you
 signed in, without `--context` or `--connect`. Without Ployz Cloud, name each server instead. The
 [Ployz agent](../account/agent-sidebar.md) can upgrade every server behind the same way.
 
@@ -1170,6 +1207,12 @@ alone isn't enough here: the rerun with the old `ployz` puts the old daemon back
    mirror on another server isn't listed. A volume Docker made with no name shows as
    **Anonymous volume**. Type the server's name and click **Remove**.
 
+A member can't remove or forget a server, so the same dialog ends in **Ask to approve** instead.
+That files an approval request for exactly that removal and shows its link to send to an owner or
+admin. It waits in their agent sidebar under **Waiting on you**, asked by you from the dashboard.
+When one of them approves it with their passkey, the removal runs as them. Deny on your own
+request withdraws it. Your only server can't be asked for this way.
+
 Every server Ployz reaches the removed one through must run a Ployz that can forget servers. If
 one doesn't, the removal stops and says "Server removal needs a newer Ployz on web-1". Upgrade that
 server, then remove again.
@@ -1234,8 +1277,12 @@ There is one way to take a server out while others remain: another server forget
 never sent anything. `ployz server rm` and `ployz server forget` do this from your approved device
 (see [What needs an approved device](#what-needs-an-approved-device)), and answering y, or passing `--yes`, is your yes. The
 **Remove server** and **Forget server** dialogs do it through Ployz Cloud: confirm the dialog,
-then your passkey approves that one removal, and the server that forgets checks it. Use a
-passkey your servers trust (see [Add a passkey](#add-a-passkey)); an approval lasts 15 minutes.
+then choose **Use passkey** on the **Verify your identity** card. Your passkey approves that one
+removal, and the server that forgets checks it. For 15 minutes after you use your passkey, the
+dialogs don't ask again in that browser; see [This browser](../account/security.md#this-browser). Use a passkey your servers trust (see
+[Add a passkey](#add-a-passkey)); if yours isn't trusted, the dialog links to **Security**. An
+approval lasts 15 minutes. If the removal fails, **Try again** sends it again without asking for
+your passkey a second time.
 Either way it takes seconds. If none of the other servers answers Ployz Cloud,
 the dashboard's removal fails, names them and changes nothing: bring one back online, or forget the
 ones that are gone, then remove the server again.
@@ -1271,8 +1318,7 @@ never reaches it. The volumes it held come back only where they have a
 [mirror](../services/volumes.md#when-its-server-goes-down); the rest are lost with it.
 
 When the server is offline, its page shows **Forget web-2** under **Danger**. Click **Forget
-server**, type its name, then click **Forget**. Your passkey then approves the forget, as it does
-a removal.
+server**, type its name, then click **Forget**. You verify with your passkey, as for a removal.
 
 The dashboard offers **Forget server** only while the server shows as offline. When it still
 shows as up but doesn't answer within 10 seconds, forget it from the CLI and say yes:
@@ -1312,6 +1358,9 @@ A reset empties `/var/lib/ployz`, apart from host preparation's `prepare/`. That
 Ployz, so keep nothing of your own in it.
 That reset can delete the server's mirrors, so don't use it while a mirror there may be the last copy
 of a volume.
+The reset keeps the server's volume data. Its volumes come back with no writer, so the next deploy
+names each one with a `ployz volume restore` line. Run it, then deploy again to start the service on
+its data. A server whose disk was wiped gets new, empty volumes on the first deploy.
 
 Before Ployz 0.3.11, that refused plain `ployz server add` still put the forgotten server back on
 your list, under its old id, and a second add leaves two servers with the same name. To clear it,
@@ -1384,10 +1433,12 @@ If you deleted all your servers at your provider, forget them:
 2. Ployz lists the servers and their volumes. Type your organization's slug and click **Forget
    servers**.
 
-Ployz refuses while any server answers. Your projects, settings and deployment history stay, but
+Ployz refuses while any server answers, or reported to Ployz Cloud in the last 10 minutes: a server
+that still reports is running, often one that can't reach `relay.ployz.dev`, so the **Servers** page
+doesn't offer to forget it. Your projects, settings and deployment history stay, but
 volume data on the forgotten servers can't be recovered. Forgetting also deletes your organization's
 enrollment tokens, so a `ployz server add` line you printed earlier stops working: make a new one
-for each server you add. When you add a server again, Ployz deploys
-your environments to it. If your organization has sealed values and a
+for each server you add. When you add a server again, run `ployz deploy` or press **Deploy** to
+deploy your environments to it. If your organization has sealed values and a
 [recovery code](recovery-code.md), that server's sealed values stay locked until you give it the
 code with `ployz recover`, or you [start fresh](recovery-code.md#start-fresh).

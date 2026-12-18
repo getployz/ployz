@@ -1,0 +1,2 @@
+ALTER TABLE "notification_preference" DROP CONSTRAINT "notification_preference_type_check", ADD CONSTRAINT "notification_preference_type_check" CHECK ("type" in ('uptime','deploy-failed','upgrade-failed','crash','server-offline','domain-attention','volume-space','server-disk-space'));--> statement-breakpoint
+ALTER TABLE "notification" DROP CONSTRAINT "notification_kind_check", ADD CONSTRAINT "notification_kind_check" CHECK ("kind" in ('uptime','deploy-failed','upgrade-failed','crash','server-offline','domain-attention','volume-space','server-disk-space'));

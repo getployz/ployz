@@ -1,6 +1,8 @@
 import * as React from "react"
+import { flushSync } from "react-dom"
 import { CheckIcon, XIcon } from "lucide-react"
 import { cn } from "#/lib/utils"
+import { fieldExit } from "#/lib/escape-field"
 import { FieldError } from "#/components/ui/field"
 import { Spinner } from "#/components/ui/spinner"
 import {
@@ -109,7 +111,9 @@ function ConfirmableInput({
       e.preventDefault()
       e.stopPropagation()
       e.nativeEvent.stopImmediatePropagation()
-      handleCancel()
+      const exit = fieldExit(e.currentTarget)
+      flushSync(handleCancel)
+      exit?.focus({ preventScroll: true })
       return
     }
     onKeyDown?.(e)

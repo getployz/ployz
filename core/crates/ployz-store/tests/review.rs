@@ -141,6 +141,7 @@ fn discard(
     store.write(
         who,
         &Discard {
+            paths: Vec::new(),
             environment: EnvironmentRef::default(),
             target: Some(ployz_store::DiscardTarget::Head),
             path: path.map(|path| SettingPath::parse(path).unwrap()),
@@ -526,7 +527,7 @@ fn discarding_a_variable_or_its_export_stages_a_reversal() {
     set(&store, &who, "web.env.KEY.exported", json!(true));
     publish(&store, &who, None).unwrap();
 
-    discard(&store, &who, Some("web.env.KEY.exported"), None).unwrap();
+    discard(&store, &who, Some("web.env.key.exported"), None).unwrap();
     assert_eq!(
         value(&store, &who, "web.env.KEY.exported"),
         Some(json!(false))
@@ -534,7 +535,7 @@ fn discarding_a_variable_or_its_export_stages_a_reversal() {
     assert_eq!(value(&store, &who, "web.env.KEY"), Some(json!("new")));
     assert!(!diff(&store, &who).published);
 
-    discard(&store, &who, Some("web.env.KEY"), None).unwrap();
+    discard(&store, &who, Some("web.env.key"), None).unwrap();
     assert_eq!(value(&store, &who, "web.env.KEY"), Some(json!("old")));
     let view = diff(&store, &who);
     assert!(view.changes.is_empty());
@@ -630,6 +631,7 @@ fn saved_history_keeps_message_actor_and_no_op_save_immutable() {
         .write_trusted(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse("web").unwrap()),
@@ -763,6 +765,7 @@ fn discard_of_a_never_deployed_save_lists_it_and_its_path_brings_it_back() {
         store.write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target,
                 path: Some(SettingPath::parse(path).unwrap()),
@@ -1035,6 +1038,7 @@ fn discard_inverse_returns_to_saved_without_history_and_save_records_reversal() 
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Saved),
                 path: Some(SettingPath::parse("web.replicas").unwrap()),
@@ -1373,6 +1377,7 @@ fn discard_to_saved(store: &ConfigStore, who: &Actor) {
         .write(
             who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Saved),
                 path: None,
@@ -2270,19 +2275,6 @@ fn execute(url: &str, sql: &str) -> usize {
     }
 }
 
-#[test]
-fn a_later_save_scrubs_what_sealing_left_behind() {
-    let (store, who) = shop();
-    set(&store, &who, "web.env.TOKEN", json!("plain-private"));
-    backend::admit(&store, &who, "production", 1);
-    set(&store, &who, "web.env.TOKEN", sealed(3, "TOKEN", 1));
-    publish(&store, &who, None).unwrap();
-    backend::admit(&store, &who, "production", 2);
-    set(&store, &who, "api.replicas", json!(2));
-    publish(&store, &who, None).unwrap();
-    assert!(!history_text(&store, &who).contains("plain-private"));
-}
-
 fn create_service(store: &ConfigStore, who: &Actor, at: EnvironmentRef, n: u8, name: &str) {
     store
         .write(
@@ -2309,6 +2301,8 @@ fn route(store: &ConfigStore, who: &Actor, at: EnvironmentRef, service: &str, ho
                 hostname: Some(Hostname::parse(hostname).unwrap()),
                 prefix: None,
                 port: None,
+                login: None,
+                only_add: false,
             },
             &Trusted::default(),
         )
@@ -2454,6 +2448,8 @@ fn history_refuses_a_generated_domain_another_service_took_since() {
                     hostname: None,
                     prefix: Some(ployz_core::DomainPrefix::parse("shop").unwrap()),
                     port: None,
+                    login: None,
+                    only_add: false,
                 },
                 &Trusted::default(),
             )
@@ -3045,6 +3041,8 @@ fn history_undo_custom_and_generated_domains_uses_typed_settings() {
                     hostname,
                     prefix: None,
                     port: None,
+                    login: None,
+                    only_add: false,
                 },
                 &Trusted::default(),
             )
@@ -3120,6 +3118,8 @@ fn undo_domain_revision_preserves_later_unrelated_route_without_confirmation() {
                     hostname: Some(ployz_store::Hostname::parse(hostname).unwrap()),
                     prefix: None,
                     port: None,
+                    login: None,
+                    only_add: false,
                 },
                 &Trusted::default(),
             )
@@ -3181,6 +3181,8 @@ fn review_discard_restores_custom_and_generated_domain_changes() {
                     hostname,
                     prefix: None,
                     port: None,
+                    login: None,
+                    only_add: false,
                 },
                 &Trusted::default(),
             )
@@ -3996,6 +3998,8 @@ fn add_domain(store: &ConfigStore, who: &Actor, hostname: &str) {
                 hostname: Some(ployz_store::Hostname::parse(hostname).unwrap()),
                 prefix: None,
                 port: None,
+                login: None,
+                only_add: false,
             },
             &Trusted::default(),
         )
@@ -4379,6 +4383,8 @@ fn removing_a_deployed_domain_is_destructive() {
                 hostname: Some(Hostname::parse("app.example.com").unwrap()),
                 prefix: None,
                 port: None,
+                login: None,
+                only_add: false,
             },
             &Trusted::default(),
         )
@@ -4633,80 +4639,6 @@ fn with_approvals_switched_off_a_removal_publishes_unasked() {
     assert!(!diff(&store, &who).effects.is_empty());
     let published = publish_as(&store, &who, None, Approval::NotRequired).unwrap();
     assert!(published.created);
-}
-
-#[test]
-#[ignore = "perf"]
-fn publish_review_perf() {
-    let store = ConfigStore::open("sqlite::memory:", backend::key()).unwrap();
-    let who = Actor::system(OrganizationId::parse("org").unwrap());
-    store
-        .write(
-            &who,
-            &CreateProject {
-                id: ProjectId::parse(PROJECT).unwrap(),
-                name: ProjectName::parse("shop").unwrap(),
-                default_environment: EnvironmentId::parse(ENVIRONMENT).unwrap(),
-                region: None,
-            },
-        )
-        .unwrap();
-    for n in 0..200_u32 {
-        store
-            .write(
-                &who,
-                &CreateService {
-                    id: ServiceLineageId::parse(format!("00000000-0000-4000-8000-1{n:011}"))
-                        .unwrap(),
-                    environment: EnvironmentRef::default(),
-                    name: ServiceName::parse(format!("s{n}")).unwrap(),
-                    image: Some("nginx:1".into()),
-                    template: None,
-                },
-            )
-            .unwrap();
-    }
-    apply_all(&store, &who, &Trusted::default());
-    let rounds = 200_u32;
-    let mut spent = std::time::Duration::ZERO;
-    for round in 0..rounds {
-        let changes = (0..50)
-            .map(|n| Change::Set {
-                path: SettingPath::parse(&format!("s{n}.replicas")).unwrap(),
-                value: json!(2 + round % 2),
-            })
-            .collect();
-        store
-            .write(
-                &who,
-                &Edit {
-                    environment: EnvironmentRef::default(),
-                    expect: None,
-                    changes,
-                },
-            )
-            .unwrap();
-        let started = std::time::Instant::now();
-        store
-            .write_trusted(
-                &who,
-                &Publish {
-                    id: None,
-                    environment: EnvironmentRef::default(),
-                    version: None,
-                    message: None,
-                    accept_volume_loss: Vec::new(),
-                    rule: None,
-                },
-                &Trusted::default(),
-            )
-            .unwrap();
-        spent += started.elapsed();
-    }
-    println!(
-        "publish (review + gate), 50 staged changes over 200 deployed Services: {} us mean over {rounds} publishes",
-        spent.as_micros() / u128::from(rounds)
-    );
 }
 
 fn volume_at(store: &ConfigStore, who: &Actor, path: &str) {

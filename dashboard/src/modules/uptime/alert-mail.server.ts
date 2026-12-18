@@ -3,10 +3,12 @@ import { sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { environmentPlace } from "#/modules/config-store/store-places.server";
 import { includesMonitoring } from "#/modules/billing/billing.server";
+import { instantEdge } from "#/lib/time-range";
+import { emitNotification, resolveNotification } from "#/modules/notifications/notifications.server";
 import { queueOrganizationMail } from "#/modules/notifications/recipients.server";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
-import { uptimeAlertMail, type UptimeAlert } from "./alert-mail";
+import { failedWith, uptimeAlertMail, type UptimeAlert } from "./alert-mail";
 import { IncidentEvidence } from "./uptime-status";
 
 /** Older than this, an alert tells of an incident too late to act on, so it never sends. */
@@ -71,14 +73,43 @@ const openedState = Effect.fn("Uptime.openedState")(function* (incidentId: strin
 
 const sendOne = Effect.fn("Uptime.sendAlert")(function* (row: Claimed, now: Date) {
   // The incident stays recorded; an Organization without Production just isn't mailed about it.
-  if (!(yield* includesMonitoring(row.organizationId))) return yield* settle(row.id, "expired", now);
+  if (!(yield* includesMonitoring(row.organizationId))) {
+    if (row.kind === "resolved") {
+      yield* resolveNotification(row.organizationId, `uptime:${row.incidentId}`, now);
+    }
+    return yield* settle(row.id, "expired", now);
+  }
   if (row.kind === "resolved") {
     const opened = yield* openedState(row.incidentId);
     if (opened === "pending" || opened === "sending") return yield* settle(row.id, "pending", now);
+    yield* resolveNotification(row.organizationId, `uptime:${row.incidentId}`, now);
     if (opened !== "sent") return yield* settle(row.id, "expired", now);
   }
   const alert = yield* loadAlert(row);
   if (Option.isNone(alert)) return yield* settle(row.id, "failed", now);
+  if (alert.value.kind === "opened") {
+    yield* emitNotification({
+      organizationId: row.organizationId,
+      kind: "uptime",
+      dedupeKey: `uptime:${row.incidentId}`,
+      severity: "destructive",
+      title: `${alert.value.service.name} is down`,
+      body: `${alert.value.project} / ${alert.value.environment} · ${failedWith(alert.value.observations)}`,
+      target: {
+        kind: "service",
+        organizationSlug: alert.value.organization.slug,
+        project: alert.value.project,
+        environment: alert.value.environment,
+        serviceId: alert.value.service.id,
+        tab: "monitoring",
+        from: instantEdge(alert.value.openedAt.getTime() - 3_600_000),
+      },
+      resourceKind: "service",
+      resourceId: alert.value.service.id,
+      countMode: "keep",
+      now,
+    });
+  }
   const config = yield* AppConfig;
   yield* queueOrganizationMail({
     organizationId: row.organizationId,
@@ -94,11 +125,21 @@ const sendOne = Effect.fn("Uptime.sendAlert")(function* (row: Claimed, now: Date
  * wants uptime email. A claim moves a row to `sending`, so two runs never mail one alert twice.
  */
 export const sendUptimeAlerts = Effect.fn("Uptime.sendAlerts")(function* (now: Date) {
-  const { drizzle } = yield* Database;
+  const database = yield* Database;
+  const { drizzle } = database;
   const at = now.toISOString();
-  yield* drizzle.execute(sql`
-    update uptime_alert set state = 'expired', updated_at = ${at}::timestamptz
-    where state in ('pending', 'sending') and created_at < ${at}::timestamptz - ${MAX_AGE}::interval`);
+  yield* database.transaction(Effect.gen(function* () {
+    const tx = yield* Database;
+    const expired = yield* tx.drizzle.execute<{ organizationId: string; incidentId: string; kind: "opened" | "resolved" }>(sql`
+      update uptime_alert set state = 'expired', updated_at = ${at}::timestamptz
+      where state in ('pending', 'sending') and created_at < ${at}::timestamptz - ${MAX_AGE}::interval
+      returning organization_id as "organizationId", incident_id as "incidentId", kind`, "objects");
+    for (const row of expired) {
+      if (row.kind === "resolved") {
+        yield* resolveNotification(row.organizationId, `uptime:${row.incidentId}`, now);
+      }
+    }
+  }));
   const claimed = yield* drizzle.execute<Claimed>(sql`
     update uptime_alert set state = 'sending', attempts = attempts + 1, updated_at = ${at}::timestamptz
     where id in (

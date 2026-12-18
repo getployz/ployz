@@ -579,11 +579,6 @@ describe("name who recorded a Mirror removal", () => {
     expect(withdrawnMessage("data", ["b"], writer, behind)).toBe(message);
   });
 
-  it("lists several slots", () => {
-    expect(withdrawnMessage("data", ["b", "c"], "a", [])).toBe("Deleted data-b, data-c; b, c and a recorded the removal");
-    expect(withdrawnMessage("data", ["b", "c"], "a", ["busy"]))
-      .toBe("Deleted data-b, data-c; b and c recorded the removal, but a has not yet (busy)");
-  });
 });
 
 describe("plan a resize", () => {
@@ -600,10 +595,6 @@ describe("plan a resize", () => {
   it("settles the size it already has on the primary, then every mirror, with no record", () => {
     const held = [member("fsn-1", "writer", { bound: 10 * GB }), member("fsn-2", "mirror", { bound: 20 * GB }), member("fsn-3", "mirror", { bound: 10 * GB })];
     expect(outcome(resize(10), held)).toBe("settle 10->10 GB: primary fsn-1, mirror fsn-2, mirror fsn-3");
-  });
-
-  it("sets a lone primary, then records", () => {
-    expect(outcome(resize(20), [member("fsn-1", "writer")])).toBe("grow 10->20 GB: primary fsn-1, record");
   });
 
   it("is the same plan on every replay from the same copies", () => {

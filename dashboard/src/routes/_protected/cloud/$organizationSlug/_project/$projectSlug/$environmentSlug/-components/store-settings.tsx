@@ -5,8 +5,10 @@ import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { ConfirmableInput } from "#/components/store-write/confirmable-input";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
+import { RelativeTime } from "#/components/relative-time";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
-import { environmentsQuery, useStoreView } from "#/modules/config-store/store-view.queries";
+import { appliedQuery, environmentsQuery, useCachedStoreView, useStoreView } from "#/modules/config-store/store-view.queries";
+import { appliedFrom } from "#/modules/config-store/store-applied";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { rememberProjectRename } from "#/modules/config-store/renamed-projects";
 import { dnsLabelError } from "#/modules/config-store/store-services";
@@ -25,6 +27,8 @@ type Place = { organizationSlug: string; projectSlug: string; environmentSlug: s
 export function StoreEnvironmentSettings({ organizationSlug, projectSlug, environmentSlug, onDeleted }: Place & { onDeleted?: () => void }) {
   const navigate = useNavigate();
   const listing = useStoreView(organizationSlug, environmentsQuery(projectSlug));
+  const ref = { project: projectSlug, environment: environmentSlug };
+  const appliedView = useCachedStoreView(organizationSlug, appliedQuery(ref));
   // A Project deleted here or elsewhere opens Projects; any other refusal leaves the page empty.
   if (!listing.ok) return listing.refusal.code === "not_found" ? <Navigate to="/cloud/$organizationSlug/~" params={{ organizationSlug }} replace /> : null;
   const { environments } = listing.value;
@@ -34,13 +38,20 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
     ? `${environmentSlug} is ${projectSlug}'s default environment. Make another the default to delete it, or delete the project.`
     : undefined;
   const copiedFrom = environment?.copied_from ?? null;
+  const applied = appliedView?.ok ? appliedView.value.applied : null;
   return (
     <>
-    {copiedFrom !== null ? (
+    {copiedFrom !== null || applied !== null ? (
       <SettingsSection id="environment" title="Environment">
-        <SettingsRow label="Copied from" commit="none" control={environments.some((row) => row.name === copiedFrom)
-          ? <Link to={ENVIRONMENT_INDEX_ROUTE_TO} params={{ organizationSlug, projectSlug, environmentSlug: copiedFrom }} className="underline underline-offset-4">{copiedFrom}</Link>
-          : <span className="text-muted-foreground">{copiedFrom}</span>} />
+        {copiedFrom !== null ? (
+          <SettingsRow label="Copied from" commit="none" control={environments.some((row) => row.name === copiedFrom)
+            ? <Link to={ENVIRONMENT_INDEX_ROUTE_TO} params={{ organizationSlug, projectSlug, environmentSlug: copiedFrom }} className="underline underline-offset-4">{copiedFrom}</Link>
+            : <span className="text-muted-foreground">{copiedFrom}</span>} />
+        ) : null}
+        {applied !== null ? (
+          <SettingsRow label="ployz.ts" commit="none"
+            hint={<><span className="font-mono">{appliedFrom(applied)}</span>{applied.by ? ` · ${applied.by}` : null} · <RelativeTime date={new Date(applied.at * 1000)} /></>} />
+        ) : null}
       </SettingsSection>
     ) : null}
     {environment ? (

@@ -6,8 +6,7 @@
     reason = "Fixed JSON results use indexing; missing entries must fail the test."
 )]
 
-#[path = "support/big_stack.rs"]
-mod big_stack;
+use crate::support::big_stack;
 
 use ployz::connect::Call;
 use ployz_store::testing::backend::PinAs;
@@ -501,7 +500,7 @@ async fn builds_git_services_then_retries() {
                 Ok(ployz::sdk::Sources {
                     checkouts,
                     upload: None,
-                    reader: None,
+                    readers: std::collections::BTreeMap::new(),
                 }),
             )
             .await
@@ -780,7 +779,7 @@ async fn redeploys_sharing_a_dockerfile(reaches_data: bool) {
                 Ok(ployz::sdk::Sources {
                     checkouts,
                     upload: None,
-                    reader: None,
+                    readers: std::collections::BTreeMap::new(),
                 }),
             )
             .await
@@ -1126,7 +1125,7 @@ async fn builds_an_upload_then_reuses_it() {
                 Ok(ployz::sdk::Sources {
                     checkouts: std::collections::BTreeMap::new(),
                     upload: dir,
-                    reader: None,
+                    readers: std::collections::BTreeMap::new(),
                 }),
             )
             .await

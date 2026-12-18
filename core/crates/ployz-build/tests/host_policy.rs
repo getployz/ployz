@@ -25,9 +25,11 @@ fn worker_started() -> String {
 
 struct Host {
     policy: HostPolicy,
+    _host_builder: ployz_build::test_support::HostBuilder,
 }
 impl Host {
     fn new(script: &str) -> Self {
+        let host_builder = ployz_build::test_support::hold_host_builder();
         let root = std::env::temp_dir().join(format!("ployz-policy-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(root.join("private")).unwrap();
         fs::set_permissions(
@@ -46,6 +48,7 @@ impl Host {
                 active_timeout: Duration::from_secs(10),
                 ..Default::default()
             },
+            _host_builder: host_builder,
         }
     }
     fn file(&self, name: &str) -> PathBuf {

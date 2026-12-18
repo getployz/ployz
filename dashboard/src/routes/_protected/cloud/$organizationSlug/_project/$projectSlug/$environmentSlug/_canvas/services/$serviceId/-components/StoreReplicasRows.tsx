@@ -81,7 +81,7 @@ export function StoreReplicasRows({ options, servers, value, deployed, home, cap
                     {matched === 1 ? "1 Server" : `${matched} Servers`}
                   </span>
                   <WhereSelect label={`Region of row ${index + 1}`} wheres={wheres} row={row} taken={taken} nameOf={nameOf} matching={matching}
-                    changed={changed} disabled={!live || (sharing !== null && row.region === sharing.region && wheres.length < 2)}
+                    changed={changed} disabled={!live || options.length === 0 || (sharing !== null && row.region === sharing.region && wheres.length < 2)}
                     onChange={(picked) => update(index, { region: picked.region, pool: picked.pool, followsHome: row.followsHome === true && picked.region === row.region })}
                     onFilter={filterable ? () => setFiltering(index) : null} />
                   <Stepper label={`Replicas in ${where}`} count={row.count} changed={changed}

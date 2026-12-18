@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import * as passkeyFunctions from "#/modules/passkeys/passkeys.functions";
@@ -26,7 +26,7 @@ function stubAuthenticator() {
 
 /** `reads` answer the list's reads in turn; later ones find no passkeys. */
 async function renderAs(access: "member" | "support", ...reads: Promise<PasskeysView>[]) {
-  const list = vi.spyOn(passkeyFunctions, "listPasskeysServerFn").mockResolvedValue({ observed: true, approveFrom: null, passkeys: [], devices: [] });
+  const list = vi.spyOn(passkeyFunctions, "listPasskeysServerFn").mockResolvedValue({ observed: true, approveFrom: null, canAsk: false, passkeys: [], devices: [] });
   for (const read of reads) list.mockReturnValueOnce(read);
   const root = createRootRoute();
   const signedIn = createRoute({ getParentRoute: () => root, id: "_protected" });
@@ -61,12 +61,12 @@ it.each([
     challenge: "AA", user: { id: "AA", name: "ada@example.com", displayName: "Ada" }, rp: { name: "Ployz" }, pubKeyCredParams: [],
   }));
   vi.spyOn(passkeyFunctions, "finishPasskeyServerFn").mockImplementation(finish);
-  const trusted = (code: string) => ({ code, checkCode: `${code}xxxxxxxxxx`, installLine: `pk1_${code}`, account: "ada@example.com", createdAt: "2026-11-07T09:00:00.000Z", recovery: false, servers: [{ server: "web-1", approval: { by: "server" as const } }] });
+  const trusted = (code: string) => ({ code, checkCode: `${code}xxxxxxxxxx`, installLine: `pk1_${code}`, account: "ada@example.com", createdAt: "2026-11-07T09:00:00.000Z", recovery: false, asked: false, servers: [{ server: "web-1", approval: { by: "server" as const } }] });
   let answerFirst = () => {};
   await renderAs("member",
     // The page's first read, still waiting on a Server when the new passkey is filed.
-    new Promise((resolve) => { answerFirst = () => resolve({ observed: true, approveFrom: null, passkeys: [trusted("aaaaaaaaaa")], devices: [] }); }),
-    Promise.resolve({ observed: true, approveFrom: null, passkeys: [trusted("aaaaaaaaaa"), trusted("bbbbbbbbbb")], devices: [] }));
+    new Promise((resolve) => { answerFirst = () => resolve({ observed: true, approveFrom: null, canAsk: false, passkeys: [trusted("aaaaaaaaaa")], devices: [] }); }),
+    Promise.resolve({ observed: true, approveFrom: null, canAsk: false, passkeys: [trusted("aaaaaaaaaa"), trusted("bbbbbbbbbb")], devices: [] }));
 
   fireEvent.click(await screen.findByRole("button", { name: "Add passkey" }));
   await waitFor(() => expect(passkeyFunctions.finishPasskeyServerFn).toHaveBeenCalled());
@@ -81,12 +81,16 @@ it("hides passkeys from a support visit without asking for them", async () => {
   expect(list).not.toHaveBeenCalled();
 });
 
+const renderList = (list: ReactNode) =>
+  render(<QueryClientProvider client={new QueryClient()}>{list}</QueryClientProvider>);
+
 it("gives one command that approves a passkey on every server, from the device of yours they trust", () => {
-  const passkey = { code: "q3x7mfk2pa", checkCode: "q3x7m-fk2pa-b4c5d-e6f7g", installLine: "pk1_q3x7m", account: "ada@example.com", createdAt: "2026-11-07T09:00:00.000Z", recovery: false };
+  const passkey = { code: "q3x7mfk2pa", checkCode: "q3x7m-fk2pa-b4c5d-e6f7g", installLine: "pk1_q3x7m", account: "ada@example.com", createdAt: "2026-11-07T09:00:00.000Z", recovery: false, asked: false };
   const servers = Array.from({ length: 91 }, (_, index) => ({ server: `web-${index}`, approval: null }));
-  render(<PasskeyList view={{
+  renderList(<PasskeyList organizationSlug="acme" view={{
     observed: true,
     approveFrom: { device: "dddddddddd", lastActiveAt: "2026-11-07T08:00:00.000Z" },
+    canAsk: false,
     passkeys: [{ ...passkey, servers }],
     devices: [],
   }} />);
@@ -94,20 +98,28 @@ it("gives one command that approves a passkey on every server, from the device o
   expect(screen.getByText("ployz device approve q3x7m-fk2pa-b4c5d-e6f7g")).toBeDefined();
   expect(screen.getByText("dddddddddd")).toBeDefined();
   expect(screen.queryByText("web-1")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Ask to be trusted" })).toBeNull();
+  expect(screen.queryByText("sudo ployz key add pk1_q3x7m")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /each server/ }));
+  expect(screen.getByText("sudo ployz key add pk1_q3x7m")).toBeDefined();
   cleanup();
 
-  render(<PasskeyList view={{ observed: true, approveFrom: null, passkeys: [{ ...passkey, servers: [
+  renderList(<PasskeyList organizationSlug="acme" view={{ observed: true, approveFrom: null, canAsk: true, passkeys: [{ ...passkey, servers: [
     { server: "web-1", approval: { by: "server" } },
     { server: "web-2", approval: null },
   ] }], devices: [] }} />);
   expect(screen.getByText("Trusted on 1 of 2 servers")).toBeDefined();
   expect(screen.getByText("Approve it from a device your servers trust:")).toBeDefined();
+  expect(screen.getByText("ployz device approve q3x7m-fk2pa-b4c5d-e6f7g")).toBeDefined();
+  expect(screen.getByText("sudo ployz key add pk1_q3x7m")).toBeDefined();
+  expect(screen.getByRole("button", { name: "Ask to be trusted" })).toBeDefined();
   cleanup();
 
-  render(<PasskeyList view={{ observed: true, approveFrom: null, passkeys: [{ ...passkey, servers: [
+  renderList(<PasskeyList organizationSlug="acme" view={{ observed: true, approveFrom: null, canAsk: true, passkeys: [{ ...passkey, servers: [
     { server: "web-1", approval: { by: "server" } },
     { server: "web-2", approval: { by: "device", code: "dddddddddd" } },
   ] }], devices: [] }} />);
   expect(screen.getByText("Trusted on every server")).toBeDefined();
   expect(screen.queryByText(/ployz device approve/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Ask to be trusted" })).toBeNull();
 });

@@ -1,6 +1,6 @@
 ---
 title: Security
-description: Your passkeys and devices, which servers trust each one, where you're signed in, and your connected agents.
+description: Your passkeys and devices, which servers trust each one, this browser's 15 minutes after a passkey, members' passkeys waiting for trust, where you're signed in, and your connected agents.
 ---
 
 Security lists what can sign or act as you. Click your avatar at the bottom of the sidebar and
@@ -11,9 +11,15 @@ Your servers decide what they trust, not Ployz Cloud. A passkey or device you ad
 server only once that server trusts it, and Ployz Cloud can't make a server trust anything.
 Security asks each of your servers what it trusts while the page is open.
 
-## Passkeys
+## Passkeys and devices
 
-Each passkey you added, by the code `ployz device ls` shows, with which servers trust it:
+One list of what your servers accept as you: your passkeys first, then the computers you approved.
+Each row says **Passkey** or **Computer** and shows which servers trust it.
+
+Your servers check that someone was at your passkey, not who: if your passkey allows a plain click or
+touch, that's enough to approve. Recovering the Sealing Key still asks your passkey to verify you.
+
+Each passkey you added is listed by the code `ployz device ls` shows, with which servers trust it:
 
 - **Trusted on every server**, or **Trusted on web-1** when you have one server.
 - **Trusted on 2 of 3 servers**, with the servers that don't trust it named under it, or that
@@ -26,24 +32,41 @@ Each passkey you added, by the code `ployz device ls` shows, with which servers 
 To add one, choose **Add passkey**. With none, the list says **No passkey yet** and offers
 **Add a passkey**.
 
-A passkey that some server doesn't trust yet shows the command that approves it on every server.
-Run it on a computer whose device your servers trust. Security names that device when it knows
-one:
+A passkey that some server doesn't trust yet shows how to approve it. When Security knows a device
+of yours that your servers trust, it names that device and shows the command to run on it:
 
 ```sh
 ployz device approve 3dcgu-crdnx-p3w7d-xa5re
 ```
 
-When no device of yours is trusted, choose **No trusted device? Add it on each server instead**
-for the `sudo ployz key add pk1_…` command to run on each server. See
+If you don't have that device, choose **Don't have that device? Add it on each server instead** for
+the `sudo ployz key add pk1_…` command to run on each server. When Security knows no trusted device
+of yours, it shows both `sudo ployz key add pk1_…` and `ployz device approve` directly. See
 [Add a passkey](../servers/manage-servers.md#add-a-passkey).
+
+When an owner or admin has a passkey your servers already trust, you can also choose **Ask to be
+trusted**. Your organization's owners and admins see your passkey on their Security page under
+**Waiting for trust**, and the row says **Waiting for an owner or admin** until one of them trusts
+it. A deploy or approval your servers refuse because they don't trust your passkey shows the same
+steps.
+
+## Waiting for trust
+
+Owners and admins see each member's passkey that member asked to have trusted, with who asked and
+when. If your servers don't trust any of your own passkeys yet, the section says so and **Trust** is
+disabled. Your own asks stay hidden until you approve one of your passkeys from a trusted device or
+on each server.
+
+When your servers trust a passkey of yours, choose **Trust** on a row, confirm, and use a passkey
+your servers trust. Each server checks your approval itself before it trusts that passkey, as it
+does for `ployz device approve`. The row goes away once every server trusts it. If a server refuses,
+the dialog says which server refused and why. If it refused because it doesn't trust your passkey,
+the dialog links to Security and shows how to trust it. Trying again asks your passkey again.
 
 The list checks again every few seconds until every server trusts each passkey.
 
-## Devices
-
-Each computer you signed in with `ployz login`, by the first 10 characters of its device code,
-with which servers trust it, as for passkeys. A trusted device has full access to your servers.
+Each computer you signed in with `ployz login` is listed by the first 10 characters of its device
+code, with which servers trust it, as for passkeys. A trusted device has full access to your servers.
 
 A computer shows here once its `ployz` has told Ployz Cloud its device, which a signed-in `ployz`
 command does. To trust one, run `ployz login` on it and approve it with your passkey on the page
@@ -52,6 +75,23 @@ full code that computer prints. See [Approve a device](../servers/manage-servers
 
 Removing a passkey or a device from your servers takes `ployz device rm <code>` from a trusted
 device or a server's own terminal. Ployz Cloud can't remove one.
+
+### This browser
+
+After you use your passkey once, that browser signs everything else in the dashboard without
+asking again for 15 minutes: deploys, automatic deploy rules and picked commits, preview approvals,
+removing or forgetting a server, signing in behind a Ployz login, the Trash, and volume restores,
+mirrors and starts. Your servers stop taking it after 15 minutes by their own clock. An automatic
+deploy rule or approval you signed in those 15 minutes keeps working after them.
+
+Changes to who and what your servers trust always ask for your passkey: adding servers, devices and
+passkeys, removing a device or passkey, Private Access, backups and restores from a backup, and
+recovery.
+
+While it lasts, the list shows **This browser**. Choose **End** to end it early. Signing out ends it
+too. Either way the browser deletes its key in every tab, and the next deploy asks for your passkey.
+A server that doesn't answer the End keeps it until the 15 minutes are up.
+A browser that can't keep a key asks every time.
 
 ## Sessions
 

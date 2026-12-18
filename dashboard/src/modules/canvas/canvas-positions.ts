@@ -13,12 +13,16 @@ export const canvasPositionSchema = Schema.Struct({
   resourceId: row.fields.resourceId,
   x: row.fields.x,
   y: row.fields.y,
+  groupId: row.fields.groupId,
   createdAt: row.fields.createdAt,
   updatedAt: row.fields.updatedAt,
 });
 export type CanvasPosition = typeof canvasPositionSchema.Type;
 
-export const canvasResourceTypes = ["service", "volume", "config"] as const;
+export const canvasMemberResourceTypes = ["service", "volume", "config"] as const;
+export const canvasResourceTypes = ["service", "volume", "config", "group"] as const;
+
+const optionalGroupIdSchema = Schema.optional(Schema.NullOr(Schema.String.check(Schema.isUUID())));
 
 /** One node's place: the Org Store collection's key. */
 export function canvasPositionKey(item: Pick<CanvasPosition, "resourceType" | "resourceId">) {
@@ -32,11 +36,25 @@ export const updateCanvasPositionSchema = Schema.Struct({
   resourceId: Schema.String.check(Schema.isUUID()),
   x: Schema.Finite,
   y: Schema.Finite,
+  groupId: optionalGroupIdSchema,
 });
 export type UpdateCanvasPositionInput = typeof updateCanvasPositionSchema.Type;
 
 /** The most nodes one canvas places at once: every node it draws on its first look. */
 export const MAX_PLACED_NODES = 500;
+
+export const updateCanvasPositionsBatchSchema = Schema.Struct({
+  organizationSlug: Schema.NonEmptyString,
+  environmentId: Schema.String.check(Schema.isUUID()),
+  positions: Schema.Array(Schema.Struct({
+    resourceType: Schema.Literals(canvasResourceTypes),
+    resourceId: Schema.String.check(Schema.isUUID()),
+    x: Schema.Finite,
+    y: Schema.Finite,
+    groupId: optionalGroupIdSchema,
+  })).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_PLACED_NODES)),
+});
+export type UpdateCanvasPositionsBatchInput = typeof updateCanvasPositionsBatchSchema.Type;
 
 export const placeCanvasNodesSchema = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
@@ -46,6 +64,7 @@ export const placeCanvasNodesSchema = Schema.Struct({
     resourceId: Schema.NonEmptyString.check(Schema.isMaxLength(255)),
     x: Schema.Finite,
     y: Schema.Finite,
+    groupId: optionalGroupIdSchema,
   })).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_PLACED_NODES)),
 });
 export type PlaceCanvasNodesInput = typeof placeCanvasNodesSchema.Type;

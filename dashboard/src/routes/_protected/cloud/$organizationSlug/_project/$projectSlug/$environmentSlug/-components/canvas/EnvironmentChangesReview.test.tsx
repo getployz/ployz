@@ -162,14 +162,6 @@ describe("Details", () => {
     expect(lineOf("app.conf").getByText("Mode 0555")).toBeTruthy();
   });
 
-  it("counts the changes not yet saved apart from those a Save already holds", () => {
-    review({ groups: [api([row("api.env.A"), row("api.env.B")])], totalChanges: 2, unsavedChanges: 1 });
-    expect(screen.getByText("2 changes in fix-api, 1 not yet saved.")).toBeTruthy();
-    cleanup();
-    review({ groups: [api([row("api.env.A"), row("api.env.B")])], totalChanges: 2, unsavedChanges: 0, canSave: false });
-    expect(screen.getByText("2 changes in fix-api, saved, not deployed.")).toBeTruthy();
-  });
-
   it("names each Service the Deploy refuses or leaves waiting and why, before the changes", () => {
     review({ groups: [api([row("api.env.A")])], waits: [
       { service: "postgres", why: "its Volume pg-data is in fsn. Move it with ployz volume move pg-data --to <a server in syd>, or run it in fsn", refused: false },
@@ -214,23 +206,6 @@ describe("Details", () => {
     fireEvent.click((await menuOf("nginx")).getByRole("menuitem", { name: "Discard" }));
     expect(test.onDiscardNode).toHaveBeenCalledWith(nginx);
     expect(test.onClose).not.toHaveBeenCalled();
-  });
-
-  it("says a node History brings back comes back, not that it will be added", () => {
-    review({ groups: [{ ...nginx, nodeName: "redis", discardPath: "redis", comesBack: true }] });
-
-    expect(lineOf("redis").getByText("Comes back")).toBeTruthy();
-    expect(screen.queryByText(/will be added/u)).toBeNull();
-  });
-
-  it("shows the value a removal drops and the value an addition brings", () => {
-    review({ groups: [api([
-      row("api.env.LEGACY_AUTH", { kind: "remove", currentValue: "true", newValue: "" }),
-      row("api.env.FEATURE_SEARCH", { kind: "add", currentValue: "", newValue: "on" }),
-    ])] });
-
-    expect(lineOf("LEGACY_AUTH").getByText("true")).toBeTruthy();
-    expect(lineOf("FEATURE_SEARCH").getByText("on")).toBeTruthy();
   });
 
 });

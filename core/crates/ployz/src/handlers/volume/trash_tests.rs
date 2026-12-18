@@ -1,9 +1,10 @@
 use ployz_core::{
     DockerVolumeName, MachineId, MachineRow, MembershipObservation, PoolBy, PoolRead, Row, RowOp,
-    RpcErrorCode, RuntimeChange, RuntimeRows, RuntimeView, SlotId, SlotRole, TrashId, VolumeCopy,
+    RpcErrorCode, RuntimeChange, RuntimeRows, RuntimeView, SlotId, SlotRole, TrashEntry, TrashId,
+    TrashPlace, VolumeCopy,
 };
 
-use super::{empty_request, empty_retry, named, proven};
+use super::{empty_request, empty_retry, named, proven, restore_into_next, restore_trash_bound};
 use crate::global_fixtures::machine;
 use crate::handlers::volume::restore::{Seen, Unseen};
 
@@ -79,7 +80,7 @@ fn old_copy() -> VolumeCopy {
 }
 
 fn refused(seen: &[Seen]) -> RpcErrorCode {
-    proven(&name(), entry(), id('1'), &view(), seen)
+    proven(&name(), entry(), id('1'), false, &view(), seen)
         .unwrap_err()
         .report()
         .code
@@ -100,6 +101,7 @@ fn a_deleted_volume_comes_back_only_when_every_server_of_the_view_answers_with_n
         &name(),
         entry(),
         id('1'),
+        false,
         &view(),
         &with(seen("web-2", Ok(None))),
     )
@@ -114,11 +116,30 @@ fn a_deleted_volume_comes_back_only_when_every_server_of_the_view_answers_with_n
     assert_eq!(refused(&[here]), RpcErrorCode::Unavailable);
     let quiet = with(seen("web-2", Ok(None)));
     assert_eq!(
-        proven(&name(), entry(), id('3'), &view(), &quiet)
+        proven(&name(), entry(), id('3'), false, &view(), &quiet)
             .unwrap_err()
             .report()
             .code,
         RpcErrorCode::Unavailable
+    );
+}
+
+#[test]
+fn a_replace_takes_the_place_of_a_copy_here_only() {
+    let mut here = seen("web-1", Ok(Some(old_copy())));
+    here.pinned = Some(vec![entry()]);
+    let quiet = seen("web-2", Ok(None));
+    let both = [here, quiet];
+    assert_eq!(refused(&both), RpcErrorCode::Conflict);
+    proven(&name(), entry(), id('1'), true, &view(), &both).unwrap();
+
+    let held = with(seen("web-2", Ok(Some(old_copy()))));
+    assert_eq!(
+        proven(&name(), entry(), id('1'), true, &view(), &held)
+            .unwrap_err()
+            .report()
+            .code,
+        RpcErrorCode::Conflict
     );
 }
 
@@ -178,7 +199,7 @@ fn a_restore_refuses_an_answer_that_proves_nothing() {
         read: Some(PoolRead::Unheld),
         ..seen("web-2", Ok(None))
     };
-    proven(&name(), entry(), id('1'), &view(), &with(unheld)).unwrap();
+    proven(&name(), entry(), id('1'), false, &view(), &with(unheld)).unwrap();
 }
 
 /// The Server that took the pin must still show it, alone, in the Pool it proves from. An
@@ -229,4 +250,103 @@ fn the_retry_of_a_refused_empty_still_keeps_entries_being_restored() {
             crate::cli::connection(crate::cli::leaf_matches(&refused)),
         );
     }
+}
+
+#[test]
+fn restore_into_parses_scope_and_conflicts_with_replace() {
+    let parse =
+        |argv: &str| crate::cli::command().try_get_matches_from(shell_words::split(argv).unwrap());
+    let parsed = parse(
+        "ployz volume trash restore aeaqcaibaeaqcaibaeaqcaibae --server web-1 --into data-restored --project my-app --env production",
+    )
+    .unwrap();
+    let leaf = crate::cli::leaf_matches(&parsed);
+    assert_eq!(
+        leaf.get_one::<String>("into").map(String::as_str),
+        Some("data-restored")
+    );
+    assert_eq!(
+        leaf.get_one::<String>("server").map(String::as_str),
+        Some("web-1")
+    );
+    assert_eq!(
+        leaf.get_one::<String>("project").map(String::as_str),
+        Some("my-app")
+    );
+    assert_eq!(
+        leaf.get_one::<String>("env").map(String::as_str),
+        Some("production")
+    );
+
+    assert!(
+        parse(
+            "ployz volume trash restore aeaqcaibaeaqcaibaeaqcaibae --server web-1 --into data-restored --replace",
+        )
+        .is_err()
+    );
+    assert!(
+        parse(
+            "ployz volume trash restore aeaqcaibaeaqcaibaeaqcaibae --server web-1 --into data-restored --even-with-data",
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn restore_trash_bound_prefers_recorded_bound_with_safe_floor() {
+    let entry_with = |bound_bytes: Option<u64>, used_bytes: u64| TrashEntry {
+        id: entry(),
+        place: TrashPlace::Root,
+        name: name(),
+        origin: None,
+        trashed_at: 1_700_000_000,
+        expires_at: 1_700_604_800,
+        used_bytes,
+        bound_bytes,
+        restoring: false,
+    };
+    assert_eq!(
+        restore_trash_bound(&entry_with(Some(10_000_000_000), 2_000_000_000))
+            .unwrap()
+            .get(),
+        10_000_000_000
+    );
+    assert_eq!(
+        restore_trash_bound(&entry_with(Some(500_000), 200_000))
+            .unwrap()
+            .get(),
+        1_000_000
+    );
+    assert_eq!(
+        restore_trash_bound(&entry_with(Some(2_000_000_000), 3_000_000_000))
+            .unwrap()
+            .get(),
+        3_000_000_000
+    );
+    assert_eq!(
+        restore_trash_bound(&entry_with(None, 2_000_000_000))
+            .unwrap()
+            .get(),
+        5_000_000_000
+    );
+    assert_eq!(
+        restore_trash_bound(&entry_with(None, 8_000_000_000))
+            .unwrap()
+            .get(),
+        8_000_000_000
+    );
+}
+
+#[test]
+fn restore_into_next_names_mount_and_deploy_in_target_environment() {
+    let project = ployz_store::ProjectName::parse("my-app").unwrap();
+    let environment = ployz_store::EnvironmentName::parse("production").unwrap();
+    let volume = ployz_store::VolumeName::parse("data-restored").unwrap();
+    assert_eq!(
+        restore_into_next(&project, &environment, &volume),
+        vec![
+            "ployz set SERVICE.mounts.data-restored=/path --project my-app --env production",
+            "ployz deploy --project my-app --env production",
+        ]
+    );
 }

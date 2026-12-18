@@ -1,6 +1,6 @@
 /** @data-source runtime: SSE runtime rows */
 import { cachedByCollectionScope, getDbClient, type CollectionScope } from "#/collections/scope";
-import { collectionOptions } from "@tanstack/react-db";
+import { BasicIndex, collectionOptions } from "@tanstack/react-db";
 import { Option, Schema } from "effect";
 
 /**
@@ -82,6 +82,19 @@ export const runtimeSealingSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("awaits_recovery"), public_key: Schema.String }),
 ]);
 
+/** What a Server reads of its host's OS setup; each null fact went unread. Ployz never changes them. */
+export const hostPostureSchema = Schema.Struct({
+  memoryTotalBytes: Schema.NullOr(Schema.Number),
+  swapTotalBytes: Schema.NullOr(Schema.Number),
+  swapFreeBytes: Schema.NullOr(Schema.Number),
+  rebootRequired: Schema.NullOr(Schema.Boolean),
+  automaticUpdates: Schema.NullOr(Schema.Boolean),
+  sshPasswordAuth: Schema.NullOr(Schema.Boolean),
+  publicListeners: Schema.NullOr(Schema.Array(Schema.Struct({ protocol: Schema.String, port: Schema.Number }))),
+});
+
+export type HostPosture = typeof hostPostureSchema.Type;
+
 /** A Machine row as the entry reports it. `membership` is an open Runtime value; `serverStatus` reads it. */
 export const runtimeMachineRowSchema = Schema.Struct({
   id: Schema.String,
@@ -111,6 +124,9 @@ export const runtimeMachineRowSchema = Schema.Struct({
   sealing: Schema.NullOr(runtimeSealingSchema),
   /** The storage the Server's record publishes; null while unknown, as from an older daemon. */
   storage: Schema.NullOr(Schema.Literals(["stateless", "ready", "pool"])),
+  degraded: Schema.NullOr(Schema.Struct({ subsystem: Schema.Literals(["storage"]), sinceMs: Schema.Number })),
+  /** Null before the Server's first reading and from an older daemon. */
+  hostPosture: Schema.NullOr(hostPostureSchema),
   membership: Schema.String,
   /** Whether the entry heard from this Server's daemon; null before it probed it. */
   heard: Schema.NullOr(Schema.Literals(["answered", "unanswered"])),
@@ -133,7 +149,6 @@ export type RuntimeServiceRecord = {
   readonly serviceId: string;
   readonly containers: readonly RuntimeContainerRecord[];
   readonly hookContainers: readonly RuntimeContainerRecord[];
-  readonly observedAt: string;
 };
 
 /**
@@ -241,9 +256,22 @@ export const runtimeEventSchemas = {
 export type RuntimeEventName = keyof typeof runtimeEventSchemas;
 export type RuntimeEvent = { [N in RuntimeEventName]: { readonly name: N; readonly data: typeof runtimeEventSchemas[N]["Type"] } }[RuntimeEventName];
 
+/** An initial hub snapshot handed from SSR so runtime pages render without a connecting flash. */
+export type RuntimeSnapshot = {
+  readonly status: RuntimeHubStatus;
+  readonly rows: readonly RuntimeRow[];
+  readonly at: string | null;
+};
+
 /** Whether a status says Cloud has no Cluster rows to show, so the rows it held must go. */
 export const clearsRows = (status: RuntimeHubStatus) =>
   status.status === "no_connection" || status.status === "unreachable" || status.status === "needs_upgrade";
+
+function sameHubStatus(a: RuntimeHubStatus, b: RuntimeHubStatus): boolean {
+  if (a.status !== b.status) return false;
+  if (a.status === "unreachable" && b.status === "unreachable") return a.reason === b.reason;
+  return true;
+}
 
 const LOST = new Error("Live status dropped. Showing what Ployz Cloud last saw.");
 
@@ -260,6 +288,8 @@ function createRuntimeRows(organizationSlug: string, scope: CollectionScope) {
     startSync: true,
     // The rows live as long as the page, which streams into them whether or not a view reads them now.
     gcTime: 0,
+    autoIndex: "eager",
+    defaultIndexType: BasicIndex,
     sync: {
       sync: (params) => {
         controls = params;
@@ -345,9 +375,12 @@ function createRuntimeRows(organizationSlug: string, scope: CollectionScope) {
       }
       case "runtime.rows": {
         const { at, ops } = event.data;
+        const current = statusRow();
+        const shouldWriteAt = at !== null && current.at !== at;
+        if (ops.length === 0 && !shouldWriteAt) return;
         update(sync, (writes) => {
           for (const op of ops) writes.apply(op);
-          if (at !== null) writes.put({ ...statusRow(), at });
+          if (shouldWriteAt) writes.put({ ...current, at });
         });
         return;
       }
@@ -358,7 +391,9 @@ function createRuntimeRows(organizationSlug: string, scope: CollectionScope) {
           return;
         }
         const status = event.data;
-        update(sync, (writes) => writes.put({ ...statusRow(), status }));
+        const current = statusRow();
+        if (sameHubStatus(current.status, status)) return;
+        update(sync, (writes) => writes.put({ ...current, status }));
       }
     }
   };
@@ -366,6 +401,16 @@ function createRuntimeRows(organizationSlug: string, scope: CollectionScope) {
   return {
     collection,
     receive,
+    /** Seed from an SSR snapshot only while still in the initial connecting state, so live SSE events are never overwritten. */
+    seed: (initial: RuntimeSnapshot) => {
+      const sync = controls;
+      if (sync === null || ready || statusRow().status.status !== "connecting") return;
+      if (clearsRows(initial.status)) {
+        replaceAll(sync, [{ kind: "status", key: "status", status: initial.status, at: null }]);
+        return;
+      }
+      replaceAll(sync, [...initial.rows, { kind: "status", key: "status", status: initial.status, at: initial.at }]);
+    },
     /** The stream dropped: the rows stay as they were, marked as the last Cloud had, until its next snapshot. */
     lost: () => {
       const sync = controls;
@@ -427,9 +472,13 @@ const recordOf = (container: RuntimeContainerRow): RuntimeContainerRecord => {
 };
 
 /** The Services the Container rows make up, by identity; a Service's id is its newest Container's. */
-export function servicesOf(containers: readonly RuntimeContainerRow[], observedAt: string): RuntimeServiceRecord[] {
+export function servicesOf(containers: readonly RuntimeContainerRow[]): RuntimeServiceRecord[] {
   const grouped = new Map<string, RuntimeContainerRow[]>();
-  for (const container of containers) grouped.set(container.identity, [...(grouped.get(container.identity) ?? []), container]);
+  for (const container of containers) {
+    const members = grouped.get(container.identity);
+    if (members) members.push(container);
+    else grouped.set(container.identity, [container]);
+  }
   return [...grouped].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([identity, members]) => {
     const newest = members.reduce((a, b) => (b.createdAt > a.createdAt || (b.createdAt === a.createdAt && b.id > a.id) ? b : a));
     return {
@@ -438,7 +487,6 @@ export function servicesOf(containers: readonly RuntimeContainerRow[], observedA
       serviceId: newest.serviceId,
       containers: members.filter((member) => member.kind === "service_container").map(recordOf),
       hookContainers: members.filter((member) => member.kind !== "service_container").map(recordOf),
-      observedAt,
     };
   });
 }

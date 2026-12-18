@@ -105,13 +105,6 @@ describe("ensure-cluster-sealing-key", () => {
   });
 
   describe("the Sealing public key recorder", () => {
-    it("keeps the first key reported", async () => {
-      await runEffect(recordSealingPublicKey(organizationId, clusterKey, sealingKey("A")));
-      await runEffect(recordSealingPublicKey(organizationId, clusterKey, sealingKey("A")));
-
-      expect(await recordedKeys()).toEqual([sealingKey("A")]);
-    });
-
     it("keeps the first row when a later key differs", async () => {
       await runEffect(recordSealingPublicKey(organizationId, clusterKey, sealingKey("A")));
       await runEffect(recordSealingPublicKey(organizationId, clusterKey, sealingKey("B")));

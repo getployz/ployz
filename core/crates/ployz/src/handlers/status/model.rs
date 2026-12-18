@@ -97,6 +97,9 @@ pub(in crate::handlers) enum Subject {
     UnderBuildFloor {
         machine: MachineName,
     },
+    StorageNotAnswering {
+        machine: MachineName,
+    },
     NoCopies {
         service: QualifiedService,
     },

@@ -32,6 +32,7 @@ env:
   # Merge queue runs and main's own runs receive write keys; all other runs use R2 read-only keys.
   # Missing credentials (including fork PRs) select the GitHub-cache fallback.
   KACHE_WRITER: ${{ github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
+  KACHE_GITHUB_WRITES: merge_group,schedule
   KACHE_S3_BUCKET: >-
     ${{ ((github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_READ_ACCESS_KEY_ID) &&
         ((github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_READ_SECRET_ACCESS_KEY) &&
@@ -101,10 +102,10 @@ jobs:
             echo "::error::A merge queue run has no R2 write credentials, so the compiler cache would not be saved."
             exit 1
           fi
-      - uses: kunobi-ninja/kache-action@78ff455251aa37139061201a39113a1924994035 # v1
+      - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029 # v1
         if: inputs.release-tag == ''
         with:
-          version: 0.18.0
+          version: 2.4.0
           s3-bucket: ${{ env.KACHE_S3_BUCKET }}
           s3-region: ${{ env.KACHE_S3_REGION }}
           s3-endpoint: ${{ env.KACHE_S3_ENDPOINT }}
@@ -112,12 +113,8 @@ jobs:
           s3-secret-access-key: ${{ env.KACHE_S3_SECRET_ACCESS_KEY }}
           s3-prefix: ployz2/kache-v1
           manifest-key: release-${{ matrix.binary }}-${{ matrix.arch }}-${{ runner.os }}-${{ runner.arch }}
-          cache-key-prefix: kache-release-${{ matrix.binary }}-${{ matrix.arch }}
-          cache-dir: ${{ runner.temp }}/kache
           cache-executables: true
           cache-c-cpp: true
-          warm: true
-          sync: false
           save-cache: ${{ env.KACHE_WRITER == 'true' }}
           pr-comment: false
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
@@ -172,10 +169,10 @@ jobs:
             echo "::error::A merge queue run has no R2 write credentials, so the compiler cache would not be saved."
             exit 1
           fi
-      - uses: kunobi-ninja/kache-action@78ff455251aa37139061201a39113a1924994035 # v1
+      - uses: kunobi-ninja/kache-action@061011817fd04b0e460f79d6bb3c115b1fc8f029 # v1
         if: inputs.release-tag == ''
         with:
-          version: 0.18.0
+          version: 2.4.0
           s3-bucket: ${{ env.KACHE_S3_BUCKET }}
           s3-region: ${{ env.KACHE_S3_REGION }}
           s3-endpoint: ${{ env.KACHE_S3_ENDPOINT }}
@@ -183,12 +180,8 @@ jobs:
           s3-secret-access-key: ${{ env.KACHE_S3_SECRET_ACCESS_KEY }}
           s3-prefix: ployz2/kache-v1
           manifest-key: release-ployz-darwin-${{ matrix.arch }}-${{ runner.os }}-${{ runner.arch }}
-          cache-key-prefix: kache-release-darwin-${{ matrix.arch }}
-          cache-dir: ${{ runner.temp }}/kache
           cache-executables: true
           cache-c-cpp: true
-          warm: true
-          sync: false
           save-cache: ${{ env.KACHE_WRITER == 'true' }}
           pr-comment: false
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0

@@ -1,8 +1,9 @@
 import type {
   BuildView, ChangeKind, DiscardTarget, DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentWarning, DeployWarning, DiffView, JsonValue, NodeChange, NodeOutcome, NodeStatus, Outcome, RowId,
-  ServiceListing,
+  ServiceListing, StagedBy,
 } from "@ployz/sdk";
 import { Option, Schema } from "effect";
+import { listNames } from "#/lib/plural";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { settingTitle } from "./catalog";
 import { healthcheckOf } from "./healthcheck";
@@ -35,6 +36,7 @@ export type ChangeRow = {
   detail?: string;
   /** What the change loses, which Details shows in red. */
   loss?: string;
+  publicDomains?: readonly string[];
   /** A placement change's steps, in the order the Deploy runs them. */
   steps?: readonly string[];
 };
@@ -87,50 +89,73 @@ export const homesOf = (change: DiffView["region"], home: string | null): Homes 
  * Rows discard by their Store path (`web.replicas`), a Service by its name, a Volume by `volumes.VOLUME`.
  */
 export function changeGroups(diff: Pick<DiffView, "changes">, services: readonly ServiceListing[], homes: Homes = [DEFAULT_REGION, DEFAULT_REGION]): ChangeGroup[] {
-  return diff.changes.map((node) => ({
-    owner: "store",
-    nodeType: node.type,
-    nodeId: node.id,
-    nodeName: node.name,
-    discardPath: nodePath(node),
-    row: node.row,
-    lifecycle: node.lifecycle,
-    changeCount: node.settings.length + (node.lifecycle === "update" ? 0 : 1),
-    restarts: node.restarts,
-    canDiscard: true,
-    serviceSourceType: services.find((service) => service.id === node.id)?.source,
-    rows: node.settings.map((row) => {
-      const setting = settingWithin(node, row.path);
-      const title = settingTitle(setting);
-      const label = row.configName ? `Config mount ${row.configName}`
-        : isConfigMountSetting(setting) ? "Config mount"
-        : setting === "name" ? "Name" : setting === "source.branch" ? "Branch" : title ?? untitledLabel(node.type, setting);
-      const variable = node.type === "service" && isEnvSetting(setting);
-      const [before, after] = setting === "source" ? sourceChange(row.before, row.after)
-        : setting === "source.branch" ? [branchText(row.before), branchText(row.after)]
-        : setting === "memLimit" ? [memorySize(row.before), memorySize(row.after)]
-        : setting === "cpuLimit" ? [cpuCount(row.before), cpuCount(row.after)]
-        : node.type === "service" && setting === "replicas" ? replicaChange(row.before, row.after, homes)
-        : [shownValue(row.before), shownValue(row.after)];
-      const file = (value: JsonValue) => value === null ? null : Option.getOrThrowWith(decodeFile(value),
-        () => new Error(`Could not read Config file comparison for ${row.path}.`));
-      const configFile = node.type === "config" && setting.startsWith("files.") ? { before: file(row.before), after: file(row.after) } : undefined;
-      return {
-        changeKey: `${node.id}:${row.path}`,
-        path: row.path,
-        row: row.row,
-        kind: row.kind,
-        label,
-        name: variable ? envKeyOf(setting) : label,
-        variable,
-        currentValue: configFile ? configFile.before === null ? "" : "File" : before,
-        newValue: configFile ? configFile.after === null ? "" : "File" : after,
-        configFile,
-        // Whether Discard takes this path alone is the Store's to say.
-        canDiscard: row.canRestore,
-      };
-    }),
-  }));
+  return diff.changes.map((node) => {
+    const sourceType = services.find((service) => service.id === node.id)?.source;
+    return {
+      owner: "store",
+      nodeType: node.type,
+      nodeId: node.id,
+      nodeName: node.name,
+      discardPath: nodePath(node),
+      row: node.row,
+      lifecycle: node.lifecycle,
+      changeCount: node.settings.length + (node.lifecycle === "update" ? 0 : 1),
+      restarts: node.restarts,
+      canDiscard: true,
+      serviceSourceType: sourceType,
+      rows: node.settings.map((row) => {
+        const setting = settingWithin(node, row.path);
+        const title = settingTitle(setting);
+        const label = row.configName ? `Config mount ${row.configName}`
+          : isConfigMountSetting(setting) ? "Config mount"
+          : setting === "name" ? "Name" : setting === "source.branch" ? "Branch"
+          : setting === "update" ? sourceType === "git" ? "Commit" : "Image"
+          : title ?? untitledLabel(node.type, setting);
+        const variable = node.type === "service" && isEnvSetting(setting);
+        const [before, after] = setting === "source" ? sourceChange(row.before, row.after)
+          : setting === "source.branch" ? [branchText(row.before), branchText(row.after)]
+          : setting === "update" ? updateChange(row.before, row.after)
+          : setting === "memLimit" ? [memorySize(row.before), memorySize(row.after)]
+          : setting === "cpuLimit" ? [cpuCount(row.before), cpuCount(row.after)]
+          : node.type === "service" && setting === "replicas" ? replicaChange(row.before, row.after, homes)
+          : [shownValue(row.before), shownValue(row.after)];
+        const file = (value: JsonValue) => value === null ? null : Option.getOrThrowWith(decodeFile(value),
+          () => new Error(`Could not read Config file comparison for ${row.path}.`));
+        const configFile = node.type === "config" && setting.startsWith("files.") ? { before: file(row.before), after: file(row.after) } : undefined;
+        const publicDomains = (node.public_domains ?? []).filter((domain) => rowDomains(row).includes(domain));
+        return {
+          changeKey: `${node.id}:${row.path}`,
+          path: row.path,
+          row: row.row,
+          kind: setting === "update" && row.after !== null ? "update" : row.kind,
+          label,
+          name: variable ? envKeyOf(setting) : label,
+          variable,
+          currentValue: configFile ? configFile.before === null ? "" : "File" : before,
+          newValue: configFile ? configFile.after === null ? "" : "File" : after,
+          configFile,
+          // Whether Discard takes this path alone is the Store's to say.
+          canDiscard: row.canRestore,
+          publicDomains,
+        };
+      }),
+    };
+  });
+}
+
+const updateSchema = Schema.Struct({ to: Schema.String, from: Schema.optional(Schema.NullOr(Schema.String)) });
+
+function updateChange(before: JsonValue, after: JsonValue): [string, string] {
+  const read = (value: JsonValue) => Option.getOrNull(Schema.decodeUnknownOption(updateSchema)(value));
+  const short = (version: string | null | undefined) => (version ?? "").replace(/^sha256:/, "").slice(0, 7);
+  const [was, next] = [read(before), read(after)];
+  return [short(next?.from ?? was?.to), short(next?.to)];
+}
+
+function rowDomains(row: NodeChange["settings"][number]): string[] {
+  const route = Schema.decodeUnknownOption(Schema.Struct({ hostname: Schema.String }))(row.after);
+  if (Option.isSome(route)) return [route.value.hostname];
+  return Object.values(row.hostnames ?? {});
 }
 
 export const regionName = (region: string | null) => region ?? DEFAULT_REGION;
@@ -200,8 +225,8 @@ function sameReviewRow(left: ChangeRow, right: ChangeRow): boolean {
 
 /** The diff values a cell words: text, a sealed value (the Store never sends its plaintext) or one still unset, a route. */
 const decodeShown = Schema.decodeUnknownOption(Schema.Union([
-  Schema.String, Schema.Struct({ secret: Schema.Boolean }), Schema.Struct({ hostname: Schema.String }),
-  Schema.Array(Schema.Struct({ prefix: Schema.String, targetPort: Schema.NullOr(Schema.Number) })),
+  Schema.String, Schema.Struct({ secret: Schema.Boolean }), Schema.Struct({ hostname: Schema.String, login: Schema.optional(Schema.Unknown) }),
+  Schema.Array(Schema.Struct({ prefix: Schema.String, targetPort: Schema.NullOr(Schema.Number), login: Schema.optional(Schema.Unknown) })),
   // A Volume's storage.
   Schema.Struct({ kind: Schema.Literal("provisioned"), maximumBytes: Schema.Number }), Schema.Struct({ kind: Schema.Literal("docker") }),
 ]));
@@ -220,25 +245,29 @@ function cpuCount(value: JsonValue): string {
   return `${value} ${value === 1 ? "vCPU" : "vCPUs"}`;
 }
 
-/**
- * A diff value as a cell shows it: text as is, a sealed one as Sealed or needing a value, a route by its hostname, a
- * healthcheck by its path or command and timeout, generated domains by name and port, a Volume's storage by its limit;
- * else its JSON.
- */
+const withLogin = ({ login }: { login?: unknown }) => login === undefined || login === null ? "" : " · Ployz login";
+
 export function shownValue(value: JsonValue): string {
   if (value === null) return "";
   const check = healthcheckOf(value);
-  if (check) return `${check.text} within ${check.timeoutSeconds}s`;
+  if (check) return `${check.text}${check.port === undefined ? "" : ` on port ${check.port}`} within ${check.timeoutSeconds}s`;
   return Option.match(decodeShown(value), {
     onNone: () => JSON.stringify(value),
     onSome: (shown) => {
-      if (Schema.is(Schema.String)(shown)) return shown;
-      if ("hostname" in shown) return shown.hostname;
+      if (Schema.is(Schema.String)(shown)) return shownText(shown);
+      if ("hostname" in shown) return `${shown.hostname}${withLogin(shown)}`;
       if ("secret" in shown) return shown.secret ? "Sealed" : "Not set";
       if ("kind" in shown) return volumeStorageText(shown);
-      return shown.map(({ prefix, targetPort }) => targetPort === null ? prefix : `${prefix} → port ${targetPort}`).join(", ");
+      return shown.map((managed) => `${managed.targetPort === null ? managed.prefix : `${managed.prefix} → port ${managed.targetPort}`}${withLogin(managed)}`).join(", ");
     },
   });
+}
+
+const invisible = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+function shownText(text: string): string {
+  if (text.search(invisible) === -1 && text.trim() === text) return text;
+  return JSON.stringify(text).replace(invisible, (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`);
 }
 
 /** The Deployment as a Cancel the Store hasn't answered shows it: Cancelling, while it still runs or waits. */
@@ -383,6 +412,11 @@ export function deploysLabel({ services, ships, remove }: Pick<DeploymentSummary
 
 const time = (seconds: number | null) => seconds === null ? null : new Date(seconds * 1000);
 
+export function stagedByLabel(staged: readonly StagedBy[] | undefined, by: string | null | undefined) {
+  const names = [...new Set((staged ?? []).filter((one) => one.agent !== undefined || one.name !== by).map((one) => one.agent?.client ?? one.name))];
+  return names.length > 0 ? `staged by ${listNames(names)}` : null;
+}
+
 /** Who admitted a Deployment (nobody for the Store's own automation), and when it was admitted, started and ended. */
 export function admission(deployment: DeploymentSummary) {
   return {
@@ -489,6 +523,9 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
         return `${kept}. That copy wrote ${Math.ceil(found.written_bytes / 2 ** 20)} MiB after the move; none of it is on ${found.on}`;
       }
       case "old_copy":
+        if (found.old_writer?.retired) return `${name ?? found.service}'s failover to ${found.on} never started, and its copy on ${found.old_writer.on} was retired. Retire the failover on ${found.on}, then start ${name ?? found.service} on ${found.old_writer.on} with ployz volume start-anyway`;
+        if (found.old_writer?.running) return `${name ?? found.service} still runs on ${found.old_writer.on}, and its failover to ${found.on} never started. Retire the failover on ${found.on} to keep ${name ?? found.service} on ${found.old_writer.on}`;
+        if (found.old_writer) return `${name ?? found.service}'s failover to ${found.on} never started and ${name ?? found.service} isn't running on ${found.old_writer.on}, so this deploy starts ${name ?? found.service} on ${found.on} from its Mirror's point. The copy on ${found.old_writer.on} is kept stopped`;
         if (found.unanswered) return `An old ${name ?? found.service} may still be running on ${found.on}. Retire it there once ${found.on} answers`;
         if (found.held_back) return `An old ${name ?? found.service} on ${found.on} is kept stopped. Retire it there so it never starts again`;
         return `In use by an old ${name ?? found.service} on ${found.on}. Retire it there to stop it for good`;

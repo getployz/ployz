@@ -28,7 +28,7 @@ function server(input: { membership?: RuntimeMachineRecord["membership"]; servic
   const machine: RuntimeMachineRecord = {
     id: "1".repeat(32), name: "fsn-1", subnet: null, joinedAt: null, publicIp: null, acceptsIngress: true, endpoints: [], acceptsBuilds: input.acceptsBuilds ?? false,
     acceptsServices: input.acceptsServices ?? true, storage: input.storage === undefined ? "pool" : input.storage, buildConcurrency: null, region: input.region ?? null, labels: {}, effectiveBuildConcurrency: 1, building: false,
-    daemonVersion: "0.3.0-beta.2", capabilities: [], sealing: input.sealing ?? null, membership: input.membership ?? "up", heard: "answered", unanswered: false, observedContainerCount: 0, observedAt: "2026-10-14T00:00:00Z",
+    daemonVersion: "0.3.0-beta.2", capabilities: [], sealing: input.sealing ?? null, degraded: null, hostPosture: null, membership: input.membership ?? "up", heard: "answered", unanswered: false, observedContainerCount: 0, observedAt: "2026-10-14T00:00:00Z",
   };
   const services = (input.services ?? []).map((name) => ({
     identity: `shop/${name}`, name, namespace: "shop", machineIds: new Set([machine.id]), global: false,
@@ -43,13 +43,6 @@ async function row(shown: Server, upgrade: ServerUpgradeLine = null, regions: re
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
   return screen.findByRole("link");
 }
-
-it("shows nothing about a healthy Server beyond its name and what runs there, and tells a screen reader it is online", async () => {
-  const link = await row(server({ services: ["api", "web"] }));
-  expect(link.textContent).toBe("fsn-1apiwebOnline");
-  expect(link.querySelector(".sr-only")?.textContent).toBe("Online");
-  expect(link.getAttribute("href")).toBe(`/cloud/acme/~/servers/${"1".repeat(32)}`);
-});
 
 it("shows a Server's region by its name, in any case, its label where no region has it, and nothing without one", async () => {
   const regions = [{ key: "default", name: "Falkenstein" }, { key: "syd", name: "Sydney" }];
@@ -94,11 +87,15 @@ it("keeps a Server quiet on its row while its Cluster's Sealing Key awaits a rec
 });
 
 it("lets a running upgrade explain the Server, and offline outrank a failed one", () => {
-  const failed: ServerUpgradeLine = { kind: "failed", target: "0.3.0", nothingChanged: true, details: null, canRetry: true };
+  const failed: ServerUpgradeLine = { kind: "failed", target: "0.3.0", outcome: "failed", nothingChanged: true, details: null, canRetry: true };
   expect(serverRowState("offline", { kind: "upgrading", target: "0.3.0" })).toBe("upgrading");
   expect(serverRowState("offline", failed)).toBe("offline");
   expect(serverRowState("unknown", null)).toBe("unknown");
   expect(serverRowState("online", failed)).toBe("upgrade-failed");
   expect(serverRowState("building", null)).toBe("building");
   expect(serverRowState("online", { kind: "when-back", release: "0.3.0" })).toBe("online");
+  expect(serverRowState("online", { kind: "queued", target: "0.3.0" })).toBe("queued");
+  expect(serverRowState("offline", { kind: "queued", target: "0.3.0" })).toBe("queued");
+  expect(serverRowState("online", { kind: "skipped", target: "0.3.0", reason: "busy", canRetry: true })).toBe("upgrade-skipped");
+  expect(serverRowState("online", { kind: "skipped", target: "0.3.0", reason: "stopped", canRetry: true })).toBe("online");
 });

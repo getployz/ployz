@@ -1,15 +1,23 @@
 import "@tanstack/react-start/server-only";
 import type {
-  RecoverSealingKeyWithPasskeyRequest,
+  BackupBucketSet,
+  BackupNowDone,
+  BucketBackups,
+  SetBackupBucketRequest,
+  RecoverWithCopyRequest,
   SealingKeyRecovered,
-  WrapSealingKeyForPasskeyRequest,
-  WrapSealingKeyForPasskeyResponse,
+  WrapRecoveryCopyRequest,
+  WrapRecoveryCopyResponse,
   AccessChanged,
   ConfirmationTerms,
   MachineId,
   ConfirmedStart,
   FailoverChoice,
   Retired,
+  KeyTrustAnswer,
+  SessionEndAnswer,
+  SessionSigned,
+  SessionWitnessed,
   MirrorAdded,
   MirrorRemoved,
   Places,
@@ -48,9 +56,13 @@ import type {
   RuntimeChange,
   RuntimeView,
   Signed,
+  Timestamp,
   TrashEmptied,
   TrashList,
+  TrashRestoredInto,
   TrashRestores,
+  RemoveVolumesRequest,
+  VolumeRemoval,
   VolumeSwitchReply,
   VolumeSwitchRequest,
   WatchOptions,
@@ -160,23 +172,35 @@ export interface PloyzSession {
   readonly startAnywayTerms: (server: MachineId, volumes: string[]) => Effect.Effect<ConfirmationTerms, PloyzSdkError>;
   readonly confirmStart: (step: Signed) => Effect.Effect<ConfirmedStart, PloyzSdkError>;
   readonly retire: (step: Signed) => Effect.Effect<Retired, PloyzSdkError>;
+  readonly trustKey: (step: Signed) => Effect.Effect<KeyTrustAnswer[], PloyzSdkError>;
+  readonly removeKey: (step: Signed, machine: MachineId) => Effect.Effect<KeyTrustAnswer, PloyzSdkError>;
+  readonly endSession: (end: Signed) => Effect.Effect<SessionEndAnswer[], PloyzSdkError>;
+  readonly admittedAt: (versions: readonly Signed[]) => Effect.Effect<(Timestamp | null)[], PloyzSdkError>;
+  readonly witnessSession: (signed: SessionSigned) => Effect.Effect<SessionWitnessed, PloyzSdkError>;
   readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
   readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;
+  readonly listBucketBackups: (machine: MachineTarget) => Effect.Effect<BucketBackups, PloyzSdkError>;
+  readonly backupNow: (machine: MachineTarget, volume: string) => Effect.Effect<BackupNowDone, PloyzSdkError>;
+  readonly setBackupBucket: (machine: MachineTarget, request: SetBackupBucketRequest) => Effect.Effect<BackupBucketSet, PloyzSdkError>;
   /** One Server's Trash as it lists it now. */
   readonly listTrash: (machine: MachineTarget) => Effect.Effect<TrashList, PloyzSdkError>;
   /** Restore each entry a person's passkey approved on `machine`; each refused entry is one of the result's failures. */
   readonly restoreTrash: (machine: MachineTarget, approval: Signed) => Effect.Effect<TrashRestores, PloyzSdkError>;
+  /** Restore one Trash entry on `machine` into a new Volume approved by a person's passkey. */
+  readonly restoreTrashInto: (machine: MachineTarget, bound: number, approval: Signed) => Effect.Effect<TrashRestoredInto, PloyzSdkError>;
   /** Empty exactly the entries a person's passkey approved on `machine`. */
   readonly emptyTrash: (machine: MachineTarget, approval: Signed) => Effect.Effect<TrashEmptied, PloyzSdkError>;
+  /** Remove Docker Volumes on target Machines (moves plugin-managed roots into Trash when not in use). */
+  readonly removeVolumes: (request: RemoveVolumesRequest) => Effect.Effect<VolumeRemoval[], PloyzSdkError>;
   /** Bring every Machine of the Cluster to hold its Sealing Key, generating one only on `generator`. */
   readonly backfillSealingKey: (request: BackfillSealingKeyRequest) => Effect.Effect<BackfillSealingKeyReport, PloyzSdkError>;
-  readonly wrapSealingKeyForPasskey: (
+  readonly wrapRecoveryCopy: (
     machine: MachineTarget,
-    request: WrapSealingKeyForPasskeyRequest,
-  ) => Effect.Effect<WrapSealingKeyForPasskeyResponse, PloyzSdkError>;
-  readonly recoverSealingKeyWithPasskey: (
+    request: WrapRecoveryCopyRequest,
+  ) => Effect.Effect<WrapRecoveryCopyResponse, PloyzSdkError>;
+  readonly recoverWithCopy: (
     machine: MachineTarget,
-    request: RecoverSealingKeyWithPasskeyRequest,
+    request: RecoverWithCopyRequest,
   ) => Effect.Effect<SealingKeyRecovered, PloyzSdkError>;
   /**
    * Ask one Server to Upgrade; resending it with the same attempt ID is the poll.
@@ -460,12 +484,22 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     startAnywayTerms: (server, volumes) => sdkPromise("start anyway terms", () => client.startAnywayTerms({ server, volumes })),
     confirmStart: (step) => sdkPromise("confirm start", () => client.confirmStart(step)),
     retire: (step) => sdkPromise("retire", () => client.retire(step)),
+    trustKey: (step) => sdkPromise("trust key", () => client.trustKey(step)),
+    removeKey: (step, machine) => sdkPromise("remove key", () => client.removeKey(step, machine)),
+    endSession: (end) => sdkPromise("end session", () => client.endSession(end)),
+    admittedAt: (versions) => sdkPromise("read admitted versions", () => client.admittedAt([...versions])),
+    witnessSession: (signed) => sdkPromise("witness session", () => client.witnessSession(signed)),
     snapshotVolume: (machine, name, request) =>
       sdkPromise("snapshot volume", () => client.snapshotVolume(machine, { name, ask: { kind: "manual", request } })),
     listSnapshots: (machine, dockerVolume) => sdkPromise("list snapshots", () => client.listSnapshots(machine, dockerVolume)),
+    listBucketBackups: (machine) => sdkPromise("list bucket backups", () => client.listBucketBackups(machine)),
+    backupNow: (machine, volume) => sdkPromise("back up now", () => client.backupNow(machine, { volume })),
+    setBackupBucket: (machine, request) => sdkPromise("set backup bucket", () => client.setBackupBucket(machine, request)),
     listTrash: (machine) => sdkPromise("list trash", () => client.listTrash(machine)),
     restoreTrash: (machine, approval) => sdkPromise("restore trash", () => client.restoreTrash(machine, approval)),
+    restoreTrashInto: (machine, bound, approval) => sdkPromise("restore trash into", () => client.restoreTrashInto(machine, bound, approval)),
     emptyTrash: (machine, approval) => sdkPromise("empty trash", () => client.emptyTrash(machine, approval)),
+    removeVolumes: (request) => sdkPromise("remove volumes", () => client.removeVolumes(request)),
     volumeSwitch: (machine, request) =>
       sdkPromise("volume switch", () => client.volumeSwitch(machine, request)),
     inspectContainer: (machine, container) =>
@@ -480,10 +514,10 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     copyContainerImage: (source, container, dest) =>
       sdkPromise("copy container image", () => client.copyContainerImage(source, container, dest)),
     backfillSealingKey: (request) => sdkPromise("backfill sealing key", () => client.backfillSealingKey(request)),
-    wrapSealingKeyForPasskey: (machine, request) =>
-      sdkPromise("wrap sealing key for passkey", () => client.wrapSealingKeyForPasskey(machine, request)),
-    recoverSealingKeyWithPasskey: (machine, request) =>
-      sdkPromise("recover sealing key with passkey", () => client.recoverSealingKeyWithPasskey(machine, request)),
+    wrapRecoveryCopy: (machine, request) =>
+      sdkPromise("wrap recovery copy", () => client.wrapRecoveryCopy(machine, request)),
+    recoverWithCopy: (machine, request) =>
+      sdkPromise("recover with copy", () => client.recoverWithCopy(machine, request)),
     requestMachineUpgrade: (machine, attemptId, release) =>
       sdkPromise("request machine upgrade", () => client.requestMachineUpgrade(machine, { attempt_id: attemptId, release })),
     publishCertificateMaterial: (request) =>

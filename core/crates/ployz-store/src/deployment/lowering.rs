@@ -763,6 +763,27 @@ pub(super) fn lower(
             variables::refuse_too_big(service.config.private_dns.as_str(), env)?;
         }
     }
+    let names: BTreeSet<&ServiceName> = saved
+        .services
+        .iter()
+        .map(|service| &service.config.private_dns)
+        .collect();
+    for service in &saved.services {
+        if let Some(after) = service
+            .config
+            .after
+            .iter()
+            .find(|after| !names.contains(after))
+        {
+            return Err(error::invalid(
+                format!(
+                    "This Environment can't deploy: {} starts after {after}, which isn't a Service in this Environment.",
+                    service.config.private_dns
+                ),
+                json!({ "path": "after" }),
+            ));
+        }
+    }
     let snapshots: Vec<(ServiceConfig, LowerDeploymentSnapshot)> = compiled
         .node_snapshots
         .into_iter()
@@ -1075,7 +1096,7 @@ pub(super) fn lower(
         .filter(|(services, _)| !narrowed || services.iter().any(|name| shipped.contains(*name)))
         .map(|(_, warning)| warning)
         .collect();
-    refuse_pending(environment, saved, &warnings)?;
+    refuse_pending(environment, saved, &warnings, deploys)?;
     Ok(Lowered {
         input: input(with(false, &none)),
         shipped,
@@ -1092,18 +1113,28 @@ fn refuse_pending(
     environment: &EnvironmentId,
     saved: &SavedEnvironmentIntent,
     warnings: &[DeploymentWarning],
+    deploys: impl Fn(&SavedServiceIntent) -> bool,
 ) -> Result<(), RpcError> {
     let mut pending = Vec::new();
     for service in &saved.services {
         for variable in &service.variables {
-            if let ployz_core::config::VariableValue::Pending { generator } = &variable.value {
-                pending.push((
-                    format!("{}.{}", service.slug, variable.key),
-                    service,
-                    variable,
-                    generator,
-                ));
-            }
+            let made = match &variable.value {
+                ployz_core::config::VariableValue::Pending { generator } => Ok(generator),
+                ployz_core::config::VariableValue::AwaitsInput { input, rules } => {
+                    Err((input, rules))
+                }
+                ployz_core::config::VariableValue::Plain { .. }
+                | ployz_core::config::VariableValue::Generated { .. }
+                | ployz_core::config::VariableValue::Arriving { .. }
+                | ployz_core::config::VariableValue::Sealed { .. }
+                | ployz_core::config::VariableValue::NotSet => continue,
+            };
+            pending.push((
+                format!("{}.{}", service.slug, variable.key),
+                service,
+                variable,
+                made,
+            ));
         }
     }
     let left_out = |warning: &DeploymentWarning| match warning {
@@ -1124,26 +1155,81 @@ fn refuse_pending(
         | DeploymentWarning::Deploy { .. }
         | DeploymentWarning::Unrecognized(_) => None,
     };
+    let reads_pending_public = || {
+        saved
+            .services
+            .iter()
+            .filter(|reader| deploys(reader))
+            .flat_map(|reader| {
+                let mounted = reader.config_attachments.iter().flat_map(|mount| {
+                    saved
+                        .configs
+                        .iter()
+                        .filter(move |config| config.resource_id == mount.config_resource_id)
+                        .flat_map(|config| config.files.values())
+                        .flat_map(|file| &file.content)
+                });
+                reader
+                    .variables
+                    .iter()
+                    .flat_map(|variable| variable.value.parts())
+                    .chain(mounted)
+            })
+            .filter_map(ployz_core::config::ValuePart::service_ref)
+            .find_map(|(lineage, key)| {
+                pending.iter().find_map(|(name, owner, _, made)| {
+                    let Ok(ployz_core::config::Generator::Keypair(keypair)) = made else {
+                        return None;
+                    };
+                    (owner.lineage_id == lineage
+                        && keypair.public_variable().eq_ignore_ascii_case(key))
+                    .then(|| name.clone())
+                })
+            })
+    };
     let Some(needed) = warnings
         .iter()
         .filter_map(left_out)
         .find(|name| pending.iter().any(|(pending, ..)| pending == name))
+        .or_else(reads_pending_public)
     else {
         return Ok(());
     };
+    let typed = pending
+        .iter()
+        .any(|(name, .., made)| *name == needed && made.is_err());
     let pending: Vec<Value> = pending
         .into_iter()
-        .map(|(_, service, variable, generator)| {
-            json!({
+        .map(|(_, service, variable, made)| match made {
+            Ok(generator) => json!({
                 "service": service.slug,
                 "id": service.id,
                 "key": variable.key,
                 "generated": generator.to_string(),
-            })
+            }),
+            Err((input, rules)) => {
+                let mut item = json!({
+                    "service": service.slug,
+                    "id": service.id,
+                    "key": variable.key,
+                    "input": input,
+                });
+                if !rules.is_empty()
+                    && let Some(fields) = item.as_object_mut()
+                {
+                    fields.insert("rules".to_owned(), json!(rules));
+                }
+                item
+            }
         })
         .collect();
+    let message = if typed {
+        crate::variables::awaiting_input(&needed)
+    } else {
+        crate::variables::awaiting_dashboard(&needed)
+    };
     Err(error::invalid(
-        crate::variables::awaiting_dashboard(&needed),
+        message,
         json!({ "variable": needed, "environment": environment.as_str(), "pending": pending }),
     ))
 }
@@ -1152,6 +1238,15 @@ fn refuse_pending(
 /// Deployment rather than leave it queued.
 fn awaiting_reseal(service: &str, key: &str) -> RpcError {
     let variable = format!("{service}.{key}");
+    if key == "PORT" {
+        return error::invalid(
+            format!(
+                "{variable} was sealed before Ployz 0.4, and PORT can't be sealed now: Ployz reads it to route traffic. \
+                 Set {variable} again as plain text, then deploy"
+            ),
+            json!({ "variable": variable, "reseal": "pending" }),
+        );
+    }
     error::invalid(
         format!(
             "{variable} is waiting for Ployz Cloud to reseal it for the Cluster, and this Deploy would leave it out. \
@@ -1170,6 +1265,7 @@ pub(super) fn built(config: &ServiceConfig) -> ServiceConfig {
         ServiceSource::Git { .. } | ServiceSource::Empty { .. } | ServiceSource::ImageFrom { .. }
     ) {
         config.settings.source = ServiceSource::pending(&config.settings.private_dns);
+        config.settings.update = None;
     }
     config
 }

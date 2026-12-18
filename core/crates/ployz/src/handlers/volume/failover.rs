@@ -43,17 +43,15 @@ pub(in crate::handlers) fn start_anyway_command(command: Command) -> Command {
 }
 
 pub(in crate::handlers) fn retire_command(command: Command) -> Command {
-    store::scoped(
-        command.about(
-            "Stop an old copy of a Volume's service for good, on a Server a failover went past",
-        ),
-    )
+    store::scoped(command.about(
+        "Stop an old copy of a Volume's service for good, or drop a failover that never started",
+    ))
     .arg(positional("volume", true).help("Volume name"))
     .arg(
         value("on", None)
             .value_name("SERVER")
             .required(true)
-            .help("The Server the old copy is on"),
+            .help("The Server the old copy or the failover is on"),
     )
     .arg(crate::cli::yes("Retire without asking"))
 }
@@ -67,7 +65,47 @@ struct Located {
     listed: ployz_store::VolumesView,
 }
 
+struct Found {
+    volume: VolumeName,
+    namespace: Namespace,
+    docker: DockerVolumeName,
+    environment: EnvironmentRef,
+    listed: ployz_store::VolumesView,
+}
+
+impl Found {
+    fn serving(self, saved: Option<&ServiceName>) -> Result<Located, Error> {
+        let service = service_of(&self.volume, &self.listed.volumes, saved)?;
+        Ok(Located {
+            volume: self.volume,
+            namespace: self.namespace,
+            docker: self.docker,
+            service,
+            environment: self.environment,
+            listed: self.listed,
+        })
+    }
+}
+
+fn service_of(
+    volume: &VolumeName,
+    listed: &[ployz_store::VolumeListing],
+    saved: Option<&ServiceName>,
+) -> Result<ServiceName, Error> {
+    match (
+        only_service(volume, crate::failover::mounting(volume, listed)),
+        saved,
+    ) {
+        (Err(_), Some(saved)) => Ok(saved.clone()),
+        (mounted, _) => mounted,
+    }
+}
+
 fn located(root: &ArgMatches) -> Result<Located, Error> {
+    found(root)?.serving(None)
+}
+
+fn found(root: &ArgMatches) -> Result<Found, Error> {
     let matches = leaf_matches(root);
     let volume = store::volume_name(matches, "volume")?;
     let store = store::store(root)?;
@@ -81,12 +119,10 @@ fn located(root: &ArgMatches) -> Result<Located, Error> {
     let listed = store.read(&ployz_store::VolumesQuery {
         environment: environment.clone(),
     })?;
-    let service = only_service(&volume, crate::failover::mounting(&volume, &listed.volumes))?;
-    Ok(Located {
+    Ok(Found {
         volume,
         namespace,
         docker,
-        service,
         environment,
         listed,
     })
@@ -289,8 +325,7 @@ pub(in crate::handlers) fn failover(
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
-    let at = located(root)?;
-    crate::failover::one_governed_volume(&at.listed.volumes, &at.service)?;
+    let found = found(root)?;
     let store = store::store(root)?;
     let runtime = crate::handlers::runtime()?;
     let to = matches.get_one::<String>("to").map(String::as_str);
@@ -302,11 +337,18 @@ pub(in crate::handlers) fn failover(
             root,
             &cluster,
             "failover",
-            (&at.docker, &format!("failover of {}", at.volume)),
+            (&found.docker, &format!("failover of {}", found.volume)),
         )?;
         Ok::<_, Error>((client, machines, pending))
     })?;
-    if let Some(step) = pending.step() {
+    let saved = pending.step();
+    let saved_service = saved
+        .as_ref()
+        .and_then(|step| step.open().ok())
+        .map(|body| body.service);
+    let at = found.serving(saved_service.as_ref())?;
+    crate::failover::one_governed_volume(&at.listed.volumes, &at.service)?;
+    if let Some(step) = saved {
         let body = step.open().map_err(Error::command)?;
         let named = to.map(|to| named(&machines, to)).transpose()?;
         if !resumes(&body, &at.service, named) {
@@ -326,11 +368,13 @@ pub(in crate::handlers) fn failover(
             ));
         };
         let (into, taken_at) = (landed.name.clone(), landed.taken_at);
-        let started = runtime
-            .block_on(pending.send(&client, step, |step| record_failover(&store, &at, step)))?;
+        let started = pending.finish(&runtime, &client, step, |step| {
+            record_failover(&store, &at.environment, step)
+        })?;
         let listed = store.read(&ployz_store::VolumesQuery {
             environment: at.environment.clone(),
         })?;
+        crate::handlers::key::repoint(matches, &replaced(&at, &listed.volumes, &body.volumes));
         let restored = crate::failover::restored_as(&listed.volumes, &into)
             .map_or_else(|| into.to_string(), ToString::to_string);
         return failed_over(
@@ -405,9 +449,9 @@ pub(in crate::handlers) fn failover(
             ),
         ));
     }
-    let (into, birth, restored) =
+    let (into, birth, restored, staged) =
         match pending_restore(&store, &at.environment, &at.volume, seconds)? {
-            Some(pending) => (pending.into, pending.birth, pending.name),
+            Some(pending) => (pending.into, pending.birth, pending.name, false),
             None => {
                 let staged = store.write(&ployz_store::RestoreVolume {
                     id: ployz_store::VolumeId::parse(store::mint())?,
@@ -417,7 +461,7 @@ pub(in crate::handlers) fn failover(
                     name: None,
                     keep_as_new: false,
                 })?;
-                (staged.into, staged.birth, staged.volume.name)
+                (staged.into, staged.birth, staged.volume.name, true)
             }
         };
     let listed = store.read(&ployz_store::VolumesQuery {
@@ -432,20 +476,36 @@ pub(in crate::handlers) fn failover(
             ),
         ));
     }
-    let started = runtime.block_on(async {
-        let terms = crate::failover::failover_terms(
-            &client,
-            &choice,
-            at.service.clone(),
-            (&into, &birth),
-            &moves,
-        )
-        .await?;
-        let step = signed_confirmation(&signer, &terms)?;
-        pending
-            .send(&client, step, |step| record_failover(&store, &at, step))
-            .await
+    let terms = runtime.block_on(crate::failover::failover_terms(
+        &client,
+        &choice,
+        at.service.clone(),
+        (&into, &birth),
+        &moves,
+    ))?;
+    let step = signed_confirmation(&signer, &terms)?;
+    let started = pending
+        .finish(&runtime, &client, step, |step| {
+            record_failover(&store, &at.environment, step)
+        })
+        .map_err(|unsent| match unsent {
+            Unsent::Refused(refused) if staged => {
+                let report = refused.report();
+                Error::coded(
+                    report.code,
+                    format!(
+                        "{} {restored} stays staged for it; discard it with {}.",
+                        report.message,
+                        discard_restore(matches, &at.service, (&at.volume, &restored)),
+                    ),
+                )
+            }
+            Unsent::Refused(error) | Unsent::Failed(error) => error,
+        })?;
+    let listed = store.read(&ployz_store::VolumesQuery {
+        environment: at.environment.clone(),
     })?;
+    crate::handlers::key::repoint(matches, &replaced(&at, &listed.volumes, &terms.volumes));
     failed_over(
         out,
         &at,
@@ -456,13 +516,79 @@ pub(in crate::handlers) fn failover(
     )
 }
 
+fn in_the_way(
+    matches: &ArgMatches,
+    listed: &[ployz_store::VolumeListing],
+    named: &VolumeName,
+) -> Result<(), Error> {
+    for (from, restored) in failover_leftovers(listed, named) {
+        let mounted = listed
+            .iter()
+            .filter(|listing| listing.volume.name == restored)
+            .flat_map(|listing| &listing.mounts)
+            .next();
+        if let Some(mount) = mounted {
+            return Err(Error::coded(
+                RpcErrorCode::Conflict,
+                format!(
+                    "{restored} is staged in place of {from}, so Start anyway can't start {}. Finish its failover with {}, or discard it with {}, then start anyway again. Nothing was sent.",
+                    mount.service,
+                    store::next(matches, &["volume", "failover", from.as_str()]),
+                    discard_restore(matches, &mount.service, (&from, &restored)),
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn discard_restore(
+    matches: &ArgMatches,
+    service: &ServiceName,
+    (from, restored): (&VolumeName, &VolumeName),
+) -> String {
+    format!(
+        "{} and {}",
+        store::next(matches, &["discard", &format!("volumes.{restored}")]),
+        store::next(matches, &["discard", &format!("{service}.mounts.{from}")]),
+    )
+}
+
+fn failover_leftovers(
+    listed: &[ployz_store::VolumeListing],
+    named: &VolumeName,
+) -> Vec<(VolumeName, VolumeName)> {
+    let restore = |listing: &ployz_store::VolumeListing| listing.restore.clone();
+    let from_named = |listing: &ployz_store::VolumeListing| {
+        listing.volume.name == *named
+            || restore(listing)
+                .is_some_and(|restore| restore.moved && restore.from.as_ref() == Some(named))
+    };
+    let sources: BTreeSet<&VolumeName> = listed
+        .iter()
+        .filter(|listing| from_named(listing))
+        .map(|listing| &listing.volume.name)
+        .collect();
+    listed
+        .iter()
+        .filter_map(|listing| {
+            let restore = restore(listing)?;
+            let from = restore.from?;
+            (restore.state == ployz_store::RestoreState::Pending
+                && !restore.moved
+                && sources.contains(&from))
+            .then(|| (from, listing.volume.name.clone()))
+        })
+        .collect()
+}
+
 fn record_failover(
     store: &store::Store<'_>,
-    at: &Located,
+    environment: &EnvironmentRef,
     step: Signed<ConfirmationStep>,
 ) -> Result<(), Error> {
     store.write(&ployz_store::RecordFailover {
-        environment: at.environment.clone(),
+        environment: environment.clone(),
         step,
     })?;
     Ok(())
@@ -495,7 +621,7 @@ fn failed_over(
                 "Deploy to start it there. If {skipped} comes back, retire its old copy with ployz volume retire {restored} --on {skipped}."
             ));
         },
-    )
+    ).map_err(Into::into)
 }
 
 pub(in crate::handlers) fn start_anyway(
@@ -503,9 +629,17 @@ pub(in crate::handlers) fn start_anyway(
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
+    let store = store::store(root)?;
+    let listed = store.read(&ployz_store::VolumesQuery {
+        environment: store::environment(matches)?,
+    })?;
+    in_the_way(
+        matches,
+        &listed.volumes,
+        &store::volume_name(matches, "volume")?,
+    )?;
     let at = located_back(root)?;
     crate::failover::one_governed_volume(&at.listed.volumes, &at.service)?;
-    let store = store::store(root)?;
     let on = matches
         .get_one::<String>("on")
         .cloned()
@@ -541,8 +675,21 @@ pub(in crate::handlers) fn start_anyway(
             .first()
             .map(|confirmed| when(confirmed.taken_at))
             .unwrap_or_default();
-        let started = runtime
-            .block_on(pending.send(&client, step, |step| record_start_anyway(&store, &at, step)))?;
+        let mut remounted = Vec::new();
+        let started = pending.finish(&runtime, &client, step, |step| {
+            remounted = record_start_anyway(&store, &at.environment, step)?;
+            Ok(())
+        })?;
+        let listed = store
+            .read(&ployz_store::VolumesQuery {
+                environment: at.environment.clone(),
+            })
+            .map(|listed| listed.volumes)
+            .unwrap_or_default();
+        crate::handlers::key::repoint(
+            matches,
+            &self::remounted(&at, (remounted, &listed), &body.volumes),
+        );
         return started_anyway(
             out,
             &at,
@@ -575,33 +722,110 @@ pub(in crate::handlers) fn start_anyway(
         .first()
         .map(|confirmed| when(confirmed.taken_at))
         .unwrap_or_default();
-    asked(
-        root,
-        &format!(
+    let question = if terms.before.iter().any(|holder| holder.machine == server) {
+        format!(
+            "{service}'s failover to {silent} never started. Start it again on {on} from {volume}? Nothing is lost."
+        )
+    } else {
+        format!(
             "{service} was handed to {silent}. Start it again on {on} from {volume} as of {point}? Anything {silent} wrote after that may be lost, and {on} refuses while {silent} answers."
-        ),
-        &format!("Starting {service} anyway"),
-    )?;
+        )
+    };
+    asked(root, &question, &format!("Starting {service} anyway"))?;
     let signer = device_signer(root)?;
-    let started = runtime.block_on(async {
-        let step = signed_confirmation(&signer, &terms)?;
-        pending
-            .send(&client, step, |step| record_start_anyway(&store, &at, step))
-            .await
+    let step = signed_confirmation(&signer, &terms)?;
+    let mut remounted = Vec::new();
+    let started = pending.finish(&runtime, &client, step, |step| {
+        remounted = record_start_anyway(&store, &at.environment, step)?;
+        Ok(())
     })?;
+    let listed = store
+        .read(&ployz_store::VolumesQuery {
+            environment: at.environment.clone(),
+        })
+        .map(|listed| listed.volumes)
+        .unwrap_or_default();
+    crate::handlers::key::repoint(
+        matches,
+        &self::remounted(&at, (remounted, &listed), &terms.volumes),
+    );
     started_anyway(out, &at, (&on, &silent), &point, started.number)
+}
+
+fn replaced(
+    at: &Located,
+    listed: &[ployz_store::VolumeListing],
+    volumes: &[ployz_core::authority::ConfirmedVolume],
+) -> Vec<crate::handlers::key::Replaced> {
+    volumes
+        .iter()
+        .filter_map(|confirmed| {
+            let mirror = confirmed.mirror.as_ref()?;
+            let (listing, restore) = listed.iter().find_map(|listing| {
+                let restore = listing.restore.as_ref()?;
+                (restore.into.as_ref() == Some(&confirmed.name)
+                    && restore.source.as_ref() == Some(&mirror.of))
+                .then_some((listing, restore))
+            })?;
+            let origin =
+                ployz_core::VolumeOrigin::expected(restore.source_birth.as_ref(), &mirror.of)
+                    .ok()?;
+            Some(crate::handlers::key::Replaced {
+                service: at.service.clone(),
+                from: crate::handlers::key::lineage(
+                    listed,
+                    &at.service,
+                    ployz_core::authority::GrantVolume {
+                        origin,
+                        name: mirror.of.clone(),
+                    },
+                ),
+                to: ployz_core::authority::GrantVolume {
+                    origin: confirmed.origin,
+                    name: confirmed.name.clone(),
+                },
+                from_name: restore
+                    .from
+                    .as_ref()
+                    .map_or_else(|| mirror.of.to_string(), ToString::to_string),
+                to_name: listing.volume.name.to_string(),
+            })
+        })
+        .collect()
 }
 
 fn record_start_anyway(
     store: &store::Store<'_>,
-    at: &Located,
+    environment: &EnvironmentRef,
     step: Signed<ConfirmationStep>,
-) -> Result<(), Error> {
-    store.write(&ployz_store::RecordStartAnyway {
-        environment: at.environment.clone(),
+) -> Result<Vec<ployz_store::Remounted>, Error> {
+    let recorded = store.write(&ployz_store::RecordStartAnyway {
+        environment: environment.clone(),
         step,
     })?;
-    Ok(())
+    Ok(recorded.remounted)
+}
+
+fn remounted(
+    at: &Located,
+    (remounted, listed): (Vec<ployz_store::Remounted>, &[ployz_store::VolumeListing]),
+    signed: &[ployz_core::authority::ConfirmedVolume],
+) -> Vec<crate::handlers::key::Replaced> {
+    remounted
+        .into_iter()
+        .filter(|remounted| {
+            signed.iter().any(|confirmed| {
+                confirmed.name == remounted.to.name && confirmed.origin == remounted.to.origin
+            })
+        })
+        .map(|remounted| crate::handlers::key::Replaced {
+            service: at.service.clone(),
+            from: crate::handlers::key::lineage(listed, &at.service, remounted.from),
+            to: remounted.to,
+            from_name: remounted.from_name.to_string(),
+            to_name: remounted.to_name.to_string(),
+        })
+        .collect()
 }
 
 fn started_anyway(
@@ -628,7 +852,7 @@ fn started_anyway(
                 "Deploy to start it there. If {silent} comes back, retire its copy with ployz volume retire {volume} --on {silent}."
             ));
         },
-    )
+    ).map_err(Into::into)
 }
 
 struct Pending {
@@ -714,25 +938,44 @@ impl Pending {
         }
     }
 
-    async fn send(
+    fn finish(
         &self,
+        runtime: &tokio::runtime::Runtime,
         client: &crate::connect::Client,
         step: Signed<ConfirmationStep>,
         record: impl FnOnce(Signed<ConfirmationStep>) -> Result<(), Error>,
-    ) -> Result<crate::failover::ConfirmedStart, Error> {
+    ) -> Result<crate::failover::ConfirmedStart, Unsent> {
         self.keep(&step)?;
-        let started = match crate::failover::confirm(client, step.clone()).await {
+        let started = match runtime.block_on(crate::failover::confirm(client, step.clone())) {
             Ok(started) => started,
+            Err(error) if may_have_landed(&error) => return Err(Unsent::Failed(error.into())),
             Err(error) => {
-                if !may_have_landed(&error) {
-                    self.done(&step)?;
-                }
-                return Err(error.into());
+                self.done(&step)?;
+                return Err(Unsent::Refused(error.into()));
             }
         };
         record(step.clone())?;
         self.done(&step)?;
         Ok(started)
+    }
+}
+
+enum Unsent {
+    Refused(Error),
+    Failed(Error),
+}
+
+impl From<Error> for Unsent {
+    fn from(error: Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl From<Unsent> for Error {
+    fn from(unsent: Unsent) -> Self {
+        match unsent {
+            Unsent::Refused(error) | Unsent::Failed(error) => error,
+        }
     }
 }
 
@@ -752,7 +995,7 @@ fn resumes(body: &ConfirmationStep, service: &ServiceName, target: Option<Machin
 }
 
 fn may_have_landed(error: &ployz_core::RpcError) -> bool {
-    error.code.retry() == ployz_core::rpc::Retry::Now || error.code == RpcErrorCode::Internal
+    error.code.retry() == ployz_core::Retry::Now || error.code == RpcErrorCode::Internal
 }
 
 #[derive(Debug, PartialEq)]
@@ -761,6 +1004,17 @@ struct OldCopy {
     number: u64,
     branch: Option<ployz_core::authority::StepDigest>,
     unanswered: bool,
+    old_writer: Option<ployz_core::OldWriter>,
+}
+
+fn failover_beside(
+    warnings: &[DeployWarning],
+    server: MachineId,
+    service: &ServiceName,
+) -> Option<String> {
+    crate::failover::unstarted_failovers(warnings, server)
+        .find(|failover| failover.service == service)
+        .map(|failover| crate::failover::keep_old_writer(&failover))
 }
 
 fn old_copy(
@@ -776,6 +1030,7 @@ fn old_copy(
             number,
             branch,
             unanswered,
+            old_writer,
             ..
         } = warning
         else {
@@ -786,6 +1041,7 @@ fn old_copy(
             number,
             branch,
             unanswered,
+            old_writer,
         })
     })
 }
@@ -802,18 +1058,29 @@ pub(in crate::handlers) fn retire(
         .ok_or_else(|| Error::usage("name the Server with --on"))?;
     let (service, volume) = (&at.service, &at.volume);
     let runtime = crate::handlers::runtime()?;
-    let (client, server, birth, number, branch) = runtime.block_on(async {
+    let found = runtime.block_on(async {
         let mut client = crate::handlers::route::connect(matches, context(matches)).await?;
         let machines = client.machines().await?;
         let server = named(&machines, &on)?;
+        let line = crate::failover::failover_line_on(&client, server, service, &at.namespace).await;
+        let staged = line
+            .as_ref()
+            .and_then(|line| staged_failover(&at.listed.volumes, volume, &line.origins));
         let warnings = crate::failover::old_copies_on(&client, &machines, &at.namespace).await;
+        if let Some(refusal) = failover_beside(&warnings, server, service) {
+            return Err(Error::coded(RpcErrorCode::Conflict, refusal));
+        }
         let Some(OldCopy {
             birth,
             number,
             branch,
             unanswered,
+            old_writer,
         }) = old_copy(warnings, server, service)
         else {
+            if let (Some(from), Some(true)) = (staged, line.map(|line| line.dropped)) {
+                return Ok(Err(from));
+            }
             return Err(Error::not_found(format!(
                 "{on} has no old {service} a failover went past, so there's nothing to retire."
             )));
@@ -824,18 +1091,72 @@ pub(in crate::handlers) fn retire(
                 format!("{on} isn't answering. Retire its old {service} once it answers."),
             ));
         }
-        Ok::<_, Error>((client, server, birth, number, branch))
+        Ok::<_, Error>(Ok((
+            client, server, birth, number, branch, old_writer, staged,
+        )))
     })?;
-    asked(
-        root,
-        &format!(
-            "Stop the old {service} on {on} for good? Its data stays there, read-only and not in use."
-        ),
-        &format!("Retiring the old {service}"),
-    )?;
+    let (client, server, birth, number, branch, old_writer, staged) = match found {
+        Ok(found) => found,
+        Err(from) => {
+            discard_failover(root, &at, &from)?;
+            return out.reply(
+                &json!({ "volume": volume, "service": service, "server": on, "discarded": true }),
+                || {
+                    crate::ui::stream(format!(
+                        "Discarded the failover on {on}, which was already dropped. {service} mounts {from} again."
+                    ));
+                },
+            ).map_err(Into::into);
+        }
+    };
+    let discards = if staged.is_some() && old_writer.is_some() {
+        " and discard it"
+    } else {
+        ""
+    };
+    match &old_writer {
+        Some(writer) if writer.retired => asked(
+            root,
+            &format!(
+                "Drop the failover of {service} on {on}{discards}? Nothing is lost: the copy on {on} never started. Then start {service} on {} with ployz volume start-anyway.",
+                writer.on
+            ),
+            &format!("Dropping the failover of {service}"),
+        )?,
+        Some(writer) if writer.running => asked(
+            root,
+            &format!(
+                "Drop the failover of {service} on {on}{discards}? {service} keeps running on {}. Nothing is lost: the copy on {on} never started.",
+                writer.on
+            ),
+            &format!("Dropping the failover of {service}"),
+        )?,
+        Some(writer) => asked(
+            root,
+            &format!(
+                "Drop the failover of {service} on {on}{discards}? Nothing is lost: the copy on {on} never started. Deploy next to start {service} on {} again.",
+                writer.on
+            ),
+            &format!("Dropping the failover of {service}"),
+        )?,
+        None => asked(
+            root,
+            &format!(
+                "Stop the old {service} on {on} for good? Its data stays there, read-only and not in use."
+            ),
+            &format!("Retiring the old {service}"),
+        )?,
+    }
     let signer = device_signer(root)?;
-    runtime.block_on(async {
-        let terms = crate::failover::retire_terms(&client, server, birth, (number, branch)).await?;
+    let retired = runtime.block_on(async {
+        let terms = crate::failover::retire_terms(
+            &client,
+            server,
+            birth,
+            (number, branch),
+            old_writer.is_some(),
+        )
+        .await?;
         let (body, bundle) = RetireStep::drafted(&terms, SignerKey::Device(signer.public().into()))
             .map_err(Error::command)?;
         let step = Signed::proposed(
@@ -843,17 +1164,106 @@ pub(in crate::handlers) fn retire(
             Signed::sign(&bundle, &signer).map_err(Error::command)?,
         )
         .map_err(Error::command)?;
-        crate::failover::retire(&client, step).await?;
-        Ok::<_, Error>(())
+        Ok::<_, Error>(crate::failover::retire(&client, step).await?)
     })?;
-    out.reply(
-        &json!({ "volume": volume, "service": service, "server": on, "number": number }),
-        || {
-            crate::ui::stream(format!(
-                "Retired the old {service} on {on}. It never starts there again."
+    let discarded = match (&old_writer, &staged) {
+        (Some(_), Some(from)) => {
+            discard_failover(root, &at, from)?;
+            " and discarded it"
+        }
+        _ => "",
+    };
+    let rechecked = || {
+        let mut said = String::new();
+        if !retired.cleared.is_empty() {
+            said.push_str(&format!(
+                " {} can deploy {service} again.",
+                retired.cleared.join(", ")
             ));
+        }
+        if retired.unasked {
+            said.push_str(
+                " Couldn't ask the servers it went past; each checks again at its next deploy.",
+            );
+        }
+        if !retired.waiting.is_empty() {
+            said.push_str(&format!(
+                " {} didn't answer; each checks again at its next deploy.",
+                retired.waiting.join(", ")
+            ));
+        }
+        said
+    };
+    out.reply(
+        &json!({ "volume": volume, "service": service, "server": on, "number": number, "cleared": retired.cleared, "waiting": retired.waiting, "unasked": retired.unasked, "discarded": !discarded.is_empty() }),
+        || match &old_writer {
+            Some(writer) if writer.retired => crate::ui::stream(format!(
+                "Dropped the failover on {on}{discarded}. Start {service} on {} with ployz volume start-anyway.{}",
+                writer.on,
+                rechecked()
+            )),
+            Some(writer) if writer.running => crate::ui::stream(format!(
+                "Dropped the failover on {on}{discarded}. {service} keeps running on {}.{}",
+                writer.on,
+                rechecked()
+            )),
+            Some(writer) => crate::ui::stream(format!(
+                "Dropped the failover on {on}{discarded}. Deploy to start {service} on {} again.{}",
+                writer.on,
+                rechecked()
+            )),
+            None => crate::ui::stream(format!(
+                "Retired the old {service} on {on}. It never starts there again."
+            )),
         },
-    )
+    ).map_err(Into::into)
+}
+
+fn staged_failover(
+    listed: &[ployz_store::VolumeListing],
+    restored: &VolumeName,
+    origins: &[ployz_core::VolumeOrigin],
+) -> Option<VolumeName> {
+    let listing = listed
+        .iter()
+        .find(|listing| listing.volume.name == *restored && !listing.deployed)?;
+    let restore = listing.restore.clone()?;
+    let origin = ployz_core::VolumeOrigin::of(restore.birth.as_ref()?).ok()?;
+    (!restore.moved && origins.contains(&origin)).then_some(restore.from?)
+}
+
+fn discard_failover(root: &ArgMatches, at: &Located, from: &VolumeName) -> Result<(), Error> {
+    store::store(root)?.write(&failover_discard(
+        &at.environment,
+        &at.service,
+        (&at.volume, from),
+    )?)?;
+    Ok(())
+}
+
+fn failover_discard(
+    environment: &EnvironmentRef,
+    service: &ServiceName,
+    (restored, from): (&VolumeName, &VolumeName),
+) -> Result<ployz_store::Batch, Error> {
+    let discard = |path: String| -> Result<ployz_store::BatchCommand, Error> {
+        Ok(ployz_store::BatchCommand::Discard(ployz_store::Discard {
+            paths: Vec::new(),
+            environment: environment.clone(),
+            target: None,
+            path: Some(ployz_store::SettingPath::parse(&path)?),
+            version: None,
+        }))
+    };
+    Ok(ployz_store::Batch {
+        environment: environment.clone(),
+        commands: vec![
+            discard(format!("{service}.mounts.{restored}"))?,
+            discard(format!("{service}.mounts.{from}"))?,
+            discard(format!("volumes.{restored}"))?,
+        ],
+        expect: None,
+    })
 }
 
 #[cfg(test)]

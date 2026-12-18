@@ -614,7 +614,7 @@ def fingerprints(image):
 
 
 def corrosion_image(core):
-    return re.search(r'pub const IMAGE: &str = "([^"]+)"', (core / "crates/ployzd/src/corrosion/service.rs").read_text()).group(1)
+    return re.search(r'pub const IMAGE: &str = "([^"]+)"', (core / "crates/ployzd-core/src/corrosion/service.rs").read_text()).group(1)
 
 
 def bake_name(corrosion):

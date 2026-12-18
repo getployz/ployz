@@ -11,7 +11,10 @@ your app always gets the database of the environment it runs in.
 
 1. Open your service and go to the **Variables** tab.
 2. Click **New Variable**, and enter a **Key** and a **Value**. Keys use letters, digits and
-   underscores and can't start with a digit. Ployz uppercases what you type.
+   underscores and can't start with a digit. Ployz keeps the key exactly as you type it, so an
+   image that reads `http_proxy` or `NEO4J_server_memory_heap_max__size` gets that name. Keys that
+   differ only in case are one variable: adding `database_url` to a service that has
+   `DATABASE_URL` replaces `DATABASE_URL`'s value, and the form names the key it replaces.
 3. Tick **Sealed** for a secret: you can't read it back or unseal it. Leave it unticked for a
    value you want to see, or one that holds a [reference](#reference-another-services-variable).
    Click **Add**. If a value can't be sealed, the form says why and keeps what you typed.
@@ -42,6 +45,11 @@ puts a setting back to its default.
 
 From the CLI, `ployz set web.env.API_URL --rename PUBLIC_API_URL` renames a variable. Its value
 moves with it, and a sealed variable stays sealed. Deploy to give your service the new name.
+A rename can change only the case, such as `HTTP_PROXY` to `http_proxy`.
+
+`ployz set` and agents print each variable as the service spells it, with a note when that isn't
+what you typed, so `ployz set web.env.database_url=…` on a service with `DATABASE_URL` says it
+changed `DATABASE_URL`.
 
 In Ployz Cloud, open the variable's menu in the service's Variables tab and choose Rename. If
 Ployz refuses the new name, the dashboard shows why.
@@ -118,6 +126,10 @@ service still gets the real value when it deploys.
   database before your app needs it. A sealed variable added after the version you roll back
   to stays, with its value, on a service that stays. A service added after that version goes,
   with its variables. Delete a sealed variable yourself if you don't want it.
+- A password a template asks for, installed before your first server or by an agent, waits for
+  you: every deploy of the environment is refused until it has a value. **Deploy** in the
+  dashboard asks for it, and so does `ployz deploy` in a terminal. It's sealed in your browser or
+  on your computer before Ployz Cloud gets it.
 - A sealed value is stored exactly as typed, so it can't hold a
   [reference](#reference-another-services-variable) or [generate a value](#generate-a-value).
   The dashboard and `ployz set ... --secret` refuse a value containing `${{`. Leave the variable
@@ -165,6 +177,41 @@ PIN=${{ secret(8, "0-9") }}
 - Before Ployz 0.3.6, a value typed as `${{ secret(32) }}` was saved as that text. Values saved
   then stay as they are; typing it now makes a value.
 
+### Generate a UUID
+
+Write `${{ uuid() }}` for a random version 4 UUID, such as the ID Sentry Relay registers with:
+
+```sh
+RELAY_ID=${{ uuid() }}
+```
+
+- It's lowercase with hyphens, like `3f2b8c1e-9a4d-4e7b-8c21-5d6f0a9b7e34`.
+- Otherwise it works like `secret()`: each environment makes its own, it stays until you change
+  it, and it must be the whole value. A template seals it, like the passwords it generates.
+
+### Generate a keypair
+
+A [template](../cli/templates.md) can make an Ed25519 keypair for a service, such as the
+credentials Sentry Relay signs with:
+
+```sh
+RELAY_SECRET_KEY=${{ keypair("ed25519", "RELAY_PUBLIC_KEY") }}
+```
+
+- The private key is sealed, like any [sealed secret](#seal-a-secret). It's made on the computer
+  that installs the template, in your browser or by `ployz template install`, and Ployz Cloud
+  never sees it.
+- The public key goes in the plain variable the keypair names, here `RELAY_PUBLIC_KEY` on the
+  same service. Other services can [reference](#reference-another-services-variable) it, as
+  `${{ relay.RELAY_PUBLIC_KEY }}`.
+- Both are written in URL-safe base64 without padding, as Sentry Relay reads them. Add
+  `"base64"` (standard, padded) or `"hex"` as a third argument for another encoding. The
+  private key is the key's 32-byte seed.
+- Each environment makes its own pair. A [copy](../environments/environments.md) or a
+  [preview](../environments/preview-environments.md) makes a new one at its first deploy from
+  the dashboard, and fills in the public key with it.
+- A keypair is always sealed: a plain variable can't hold one.
+
 ## Reference another service's variable
 
 A reference fills a variable with another variable's value. Write `${{ SERVICE.KEY }}` for
@@ -202,13 +249,14 @@ reference to any variable either way.
 
 | Variable | Value |
 | --- | --- |
-| `PORT` | `8080`, unless you set it. Domains without a target port, and the healthcheck of a service without domains, reach your app on this port. |
+| `PORT` | `8080`, unless you set it. Domains without a target port, and the healthcheck of a service without domains, reach your app on this port. A service whose domains and healthcheck all name their own port doesn't get one, so an app that reads `PORT` for something else keeps its own default. |
 | `PLOYZ_PRIVATE_DOMAIN` | The service's [private address](private-networking.md), like `web.internal` |
+| `PLOYZ_PUBLIC_DOMAIN` | The service's primary public hostname when it has a [domain](domains.md): its first custom domain, else its first generated domain. Only services with a domain provide it; referencing it on a private service, or removing its last domain, leaves a **Broken reference**. |
 | `PLOYZ_SERVICE_NAME` | The service's private name, like `web` |
 | `PLOYZ_ENVIRONMENT_NAME` | The environment's name, like `production` |
 | `PLOYZ_SERVICE_ID`, `PLOYZ_ENVIRONMENT_ID` | The service's and the environment's IDs |
 
-Of these, only `PORT` reaches your app on its own. To read another one, reference it in a
+Of these, only `PORT` reaches your app on its own, when it uses one. To read another one, reference it in a
 variable of your own, like `SELF_HOST=${{ PLOYZ_PRIVATE_DOMAIN }}`. The **Variables** tab lists
 them, with their values, under your own variables.
 

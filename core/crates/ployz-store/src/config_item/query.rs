@@ -91,12 +91,20 @@ pub(crate) fn configs(
     query: &ConfigsQuery,
 ) -> Result<ConfigsView, RpcError> {
     let environment = scope::environment(tx, who, &query.environment)?;
-    let configs = listed(tx, &environment)?
+    let review = review::review(tx, &environment)?;
+    configs_with_review(&environment, &review)
+}
+
+pub(crate) fn configs_with_review(
+    environment: &scope::Environment,
+    review: &review::Review,
+) -> Result<ConfigsView, RpcError> {
+    let configs = listed_with_review(environment, review)?
         .into_iter()
         .map(|(listing, _)| listing)
         .collect();
     Ok(ConfigsView {
-        environment: environment.summary,
+        environment: environment.summary.clone(),
         configs,
     })
 }
@@ -147,6 +155,13 @@ fn listed(
     environment: &scope::Environment,
 ) -> Result<Vec<(ConfigListing, SavedConfigIntent)>, RpcError> {
     let review = review::review(tx, environment)?;
+    listed_with_review(environment, &review)
+}
+
+fn listed_with_review(
+    environment: &scope::Environment,
+    review: &review::Review,
+) -> Result<Vec<(ConfigListing, SavedConfigIntent)>, RpcError> {
     let working = &environment.working;
     let names = environment.names();
     let removed = review

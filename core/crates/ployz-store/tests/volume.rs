@@ -492,6 +492,9 @@ fn a_volume_restores_only_from_a_volume_in_its_environment() {
                     at: 1_790_000_000,
                     moved: None,
                     birth: None,
+                    took_over_mounts: false,
+                    backup: None,
+                    trash: None,
                 }),
                 storage: VolumeKind::Docker {},
                 id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
@@ -722,6 +725,7 @@ fn a_discard_never_puts_a_mount_back_where_another_volume_now_mounts() {
         .write(
             &who,
             &ployz_store::Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(path("web.mounts.data")),
@@ -779,6 +783,7 @@ fn a_deployed_volume_removal_discards_alone() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse("volumes.data").unwrap()),
@@ -1009,6 +1014,7 @@ fn a_deploy_of_named_services_asks_to_accept_a_staged_volume_removal() {
         .read(
             &who,
             &PlanQuery {
+                reapply: Vec::new(),
                 services: vec![ServiceName::parse("web").unwrap()],
                 ..PlanQuery::default()
             },
@@ -1689,6 +1695,7 @@ fn a_deployed_volume_rename_discards_by_its_row() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(path(&row.path)),
@@ -2508,6 +2515,7 @@ fn shared_writes_applies_at_once_and_is_no_diff_row() {
         .write(
             &who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(ployz_store::DiscardTarget::Head),
                 path: Some(SettingPath::parse("volumes.data").unwrap()),
@@ -2897,6 +2905,94 @@ fn every_retry_of_a_staged_restore_reads_the_birth_it_was_staged_with() {
 }
 
 #[test]
+fn a_restore_records_whether_it_took_over_its_volume() {
+    for keep_as_new in [false, true] {
+        let (store, who) = shop();
+        restore(&store, &who, keep_as_new);
+        let restored = store
+            .read(
+                &who,
+                &VolumeQuery {
+                    environment: EnvironmentRef::default(),
+                    volume: VolumeName::parse("data-2").unwrap(),
+                },
+            )
+            .unwrap()
+            .volume
+            .restore
+            .unwrap();
+        assert_eq!(
+            restored.took_over_mounts, !keep_as_new,
+            "kept as new: {keep_as_new}"
+        );
+    }
+}
+
+#[test]
+fn a_backup_restore_takes_the_mounts_only_at_the_revision_they_were_chosen_at() {
+    let (store, who) = shop();
+    let at = |store: &ConfigStore| {
+        let query = EnvironmentQuery {
+            environment: EnvironmentRef::default(),
+            path: None,
+            all: false,
+        };
+        store.read(&who, &query).unwrap().environment.revision.0
+    };
+    let chosen = at(&store);
+    let restore = |reviewed: Option<u64>| -> ployz_store::RestoreBackup {
+        serde_json::from_value(json!({
+            "id": "00000000-0000-4000-8000-000000000009",
+            "name": "data-restored",
+            "origin": "a".repeat(64),
+            "manifest": "b".repeat(64),
+            "bound": 1_000_000_000_u64,
+            "at": 1_765_000_000_000_u64,
+            "made_at": 1_765_000_100_000_u64,
+            "nonce": "c".repeat(32),
+            "replaces": "data",
+            "reviewed": reviewed,
+        }))
+        .unwrap()
+    };
+    let web = [Mount {
+        service: ServiceName::parse("web").unwrap(),
+        path: "/data".into(),
+    }];
+
+    assert_eq!(
+        code(store.write(&who, &restore(None))),
+        RpcErrorCode::InvalidArgument
+    );
+    assert_eq!(
+        code(store.write(&who, &restore(Some(chosen - 1)))),
+        RpcErrorCode::Conflict
+    );
+    assert_eq!(at(&store), chosen, "a refused restore writes nothing");
+    assert_eq!(mounts_of(&store, &who, "data"), web);
+
+    let staged = store.write(&who, &restore(Some(chosen))).unwrap();
+    assert_eq!(
+        staged.volume.storage,
+        VolumeKind::Provisioned {
+            maximum_bytes: 1_000_000_000.try_into().unwrap()
+        },
+        "the restored Volume keeps the backup's size limit, not the default"
+    );
+    assert_eq!(mounts_of(&store, &who, "data-restored"), web);
+    assert!(mounts_of(&store, &who, "data").is_empty());
+
+    let later: CreateVolume = serde_json::from_value(
+        json!({ "id": "00000000-0000-4000-8000-000000000010", "name": "later" }),
+    )
+    .unwrap();
+    store.write(&who, &later).unwrap();
+    let replayed = store.write(&who, &restore(Some(chosen))).unwrap();
+    assert_eq!(replayed, staged, "a resent restore answers as it first did");
+    assert_eq!(mounts_of(&store, &who, "data-restored"), web);
+}
+
+#[test]
 fn a_restore_kept_as_new_leaves_the_service_on_its_volume() {
     let (store, who) = shop();
     restore(&store, &who, true);
@@ -3086,7 +3182,271 @@ fn a_start_anyway_mounts_the_service_back_on_the_volume_its_move_left() {
         mounts_of(&store, &who, "data-2").is_empty(),
         "the move's volume stays, not in use"
     );
-    store
+    let moved = namespace.volume_name(
+        &ployz_core::DockerVolumeName::for_resource("00000000-0000-4000-8000-000000000010")
+            .unwrap(),
+    );
+    assert_eq!(
+        recorded.remounted,
+        [ployz_store::Remounted {
+            from: ployz_core::authority::GrantVolume {
+                origin: ployz_core::VolumeOrigin::legacy(&moved),
+                name: moved,
+            },
+            from_name: VolumeName::parse("data-3").unwrap(),
+            to: ployz_core::authority::GrantVolume {
+                origin: ployz_core::VolumeOrigin::legacy(&old),
+                name: old.clone(),
+            },
+            to_name: VolumeName::parse("data").unwrap(),
+        }]
+    );
+    let again = store
         .write(&who, &record(ployz_core::VolumeOrigin::legacy(&old)))
         .unwrap();
+    assert!(again.remounted.is_empty(), "{again:?}");
+}
+
+#[test]
+fn discarding_a_staged_restore_and_its_mount_change_leaves_the_volume_as_deployed() {
+    let (store, who) = shop();
+    admit(&store, &who, 1, &[], None).unwrap();
+    run(&store, 1, Vec::new());
+    let before = diff(&store, &who).review_changes();
+    let staged = restore(&store, &who, false);
+    assert!(mounts_of(&store, &who, "data").is_empty());
+    for discarded in [
+        format!("volumes.{}", staged.volume.name),
+        "web.mounts.data".to_owned(),
+    ] {
+        store
+            .write(
+                &who,
+                &Discard {
+                    paths: Vec::new(),
+                    environment: EnvironmentRef::default(),
+                    target: None,
+                    path: Some(path(&discarded)),
+                    version: None,
+                },
+            )
+            .unwrap();
+    }
+    assert!(
+        listed(&store, &who)
+            .iter()
+            .all(|listing| listing.volume.name != staged.volume.name)
+    );
+    assert_eq!(
+        mounts_of(&store, &who, "data"),
+        [Mount {
+            service: ServiceName::parse("web").unwrap(),
+            path: "/data".into(),
+        }]
+    );
+    assert_eq!(diff(&store, &who).review_changes(), before);
+}
+
+const TRASH_ENTRY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn trash_machine() -> MachineId {
+    MachineId::parse("d".repeat(32)).unwrap()
+}
+
+/// Stage a restore of Trash entry `TRASH_ENTRY` into Volume `restored`, mounted by `web`.
+fn restore_trash(store: &ConfigStore, who: &Actor) -> ployz_store::RestoreStaged {
+    use ployz_core::authority::Timestamp;
+    let staged = store
+        .write(
+            who,
+            &ployz_store::RestoreTrash {
+                id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
+                environment: EnvironmentRef::default(),
+                name: VolumeName::parse("restored").unwrap(),
+                trash_id: TRASH_ENTRY.parse().unwrap(),
+                machine: trash_machine(),
+                source_name: "old-shop_vol-data".into(),
+                bound: 2_000_000_000.try_into().unwrap(),
+                at: Timestamp::from_millis(1_765_000_000_000).unwrap(),
+                made_at: Timestamp::from_millis(1_765_000_100_000).unwrap(),
+                nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            who,
+            &Edit {
+                environment: EnvironmentRef::default(),
+                expect: None,
+                changes: vec![Change::Set {
+                    path: SettingPath::parse("web.mounts.restored").unwrap(),
+                    value: json!("/restored"),
+                }],
+            },
+        )
+        .unwrap();
+    staged
+}
+
+fn trash_into_approval(
+    staged: &ployz_store::RestoreStaged,
+    edit: impl FnOnce(&mut ployz_core::authority::TrashIntoApproval),
+) -> ployz_core::authority::TrashIntoApproval {
+    use ployz_core::authority::{Signer, SignerKey, Timestamp, TrashIntoApproval, TrashIntoTerms};
+    let signer = Signer::from_seed(&[7; 32]);
+    let mut body = TrashIntoApproval::drafted(&TrashIntoTerms {
+        cluster: ployz_core::SealingPublicKey::from_bytes([5; 32]),
+        machine: trash_machine(),
+        id: TRASH_ENTRY.parse().unwrap(),
+        namespace: staged.namespace.clone(),
+        into: staged.into.clone(),
+        birth: staged.birth.clone(),
+        issued_at: Timestamp::from_millis(1_000).unwrap(),
+        signer: SignerKey::Device(signer.public().into()),
+    });
+    edit(&mut body);
+    body
+}
+
+fn record_trash(
+    store: &ConfigStore,
+    who: &Actor,
+    approval: ployz_core::authority::Signed<ployz_core::authority::TrashIntoApproval>,
+) -> Result<ployz_store::VolumeStaged, RpcError> {
+    store.write(
+        who,
+        &ployz_store::RecordTrashRestore {
+            environment: EnvironmentRef::default(),
+            approval,
+        },
+    )
+}
+
+fn signed(
+    body: &ployz_core::authority::TrashIntoApproval,
+) -> ployz_core::authority::Signed<ployz_core::authority::TrashIntoApproval> {
+    let signer = ployz_core::authority::Signer::from_seed(&[7; 32]);
+    ployz_core::authority::Signed::sign(body, &signer).unwrap()
+}
+
+fn listed_restore(store: &ConfigStore, who: &Actor) -> ployz_store::RestoreListing {
+    store
+        .read(
+            who,
+            &VolumeQuery {
+                environment: EnvironmentRef::default(),
+                volume: VolumeName::parse("restored").unwrap(),
+            },
+        )
+        .unwrap()
+        .volume
+        .restore
+        .unwrap()
+}
+
+#[test]
+fn a_trash_restore_names_its_entry_and_blocks_a_deploy_until_its_server_made_the_volume() {
+    let (store, who) = shop();
+    let staged = restore_trash(&store, &who);
+    let listed = listed_restore(&store, &who);
+    assert_eq!(
+        (
+            listed.state,
+            listed.from,
+            listed.source,
+            listed.into,
+            listed.birth
+        ),
+        (
+            ployz_store::RestoreState::Pending,
+            None,
+            None,
+            Some(staged.into.clone()),
+            Some(staged.birth)
+        ),
+        "the entry is in no Namespace, so nothing names it as a source"
+    );
+    assert_eq!(
+        listed.trash,
+        Some(ployz_core::config::RestoredTrash {
+            id: TRASH_ENTRY.parse().unwrap(),
+            machine: trash_machine(),
+        })
+    );
+
+    admit(&store, &who, 1, &[], None).unwrap();
+    let refused = store
+        .claim(&id(1), &RunnerId::parse("runner").unwrap())
+        .unwrap_err();
+    assert_eq!(
+        refused.message,
+        "restored hasn't been restored yet. Restore it again, or discard it."
+    );
+}
+
+#[test]
+fn a_recorded_trash_restore_lets_the_deploy_mount_the_new_volume() {
+    let (store, who) = shop();
+    let staged = restore_trash(&store, &who);
+    let approval = signed(&trash_into_approval(&staged, |_| {}));
+    record_trash(&store, &who, approval.clone()).unwrap();
+    record_trash(&store, &who, approval).expect("a retry records nothing new");
+    assert_eq!(
+        listed_restore(&store, &who).state,
+        ployz_store::RestoreState::Ready
+    );
+
+    admit(&store, &who, 1, &[], None).unwrap();
+    store
+        .claim(&id(1), &RunnerId::parse("runner").unwrap())
+        .unwrap();
+}
+
+#[test]
+fn a_trash_restore_records_only_a_signed_approval_of_the_entry_it_was_staged_with() {
+    let (store, who) = shop();
+    let staged = restore_trash(&store, &who);
+    let unsigned =
+        ployz_core::authority::Signed::unsigned(&trash_into_approval(&staged, |_| {})).unwrap();
+    let other_namespace = ployz_core::Namespace::parse("other-production").unwrap();
+    for (approval, why) in [
+        (unsigned, "unsigned"),
+        (
+            signed(&trash_into_approval(&staged, |body| {
+                body.id = "bbbbbbbbbbbbbbbbbbbbbbbbbb".parse().unwrap();
+            })),
+            "another entry",
+        ),
+        (
+            signed(&trash_into_approval(&staged, |body| {
+                body.machine = MachineId::parse("e".repeat(32)).unwrap();
+            })),
+            "another Server",
+        ),
+        (
+            signed(&trash_into_approval(&staged, |body| {
+                body.birth.nonce = ployz_core::BirthNonce::from_bytes([9; 16]);
+            })),
+            "another birth",
+        ),
+        (
+            signed(&trash_into_approval(&staged, |body| {
+                body.namespace = other_namespace.clone();
+                body.birth.namespace = other_namespace.clone();
+            })),
+            "another environment",
+        ),
+    ] {
+        assert_eq!(
+            code(record_trash(&store, &who, approval)),
+            RpcErrorCode::InvalidArgument,
+            "{why}"
+        );
+    }
+    assert_eq!(
+        listed_restore(&store, &who).state,
+        ployz_store::RestoreState::Pending,
+        "a refused approval records nothing"
+    );
 }

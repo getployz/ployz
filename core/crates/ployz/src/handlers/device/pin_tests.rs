@@ -7,6 +7,7 @@ use serde_json::json;
 use super::*;
 use crate::cloud::login::Secret;
 use crate::context::{Connection, ConnectionSource, SelectedConnections};
+use std::path::Path;
 
 const ORGANIZATION: &str = "org-1";
 
@@ -34,7 +35,7 @@ fn cloud(backed_up: SealingPublicKey) -> Credential {
             ),
             "POST /api/cli/sealing/recovery" => (
                 200,
-                json!({"publicKey": backed_up, "backup": null, "digest": null}),
+                json!({"publicKey": backed_up, "backup": null, "digest": null, "generation": 0}),
             ),
             other => panic!("unexpected {other}"),
         },

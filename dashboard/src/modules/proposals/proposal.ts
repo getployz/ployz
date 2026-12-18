@@ -1,6 +1,6 @@
 import type { Act, ConfigCommand, DestructiveEffect, JsonValue, ServerRef, ServiceVerb } from "@ployz/sdk";
-import { destroyedLine, type StoreReview } from "#/modules/deploy-approval/review";
-import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
+import { destroyedLine } from "#/modules/deploy-approval/review";
+import type { Permission } from "#/modules/organization/permissions";
 
 export const PROPOSAL_STATUSES = ["draft", "presented", "approved", "denied"] as const;
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
@@ -18,30 +18,12 @@ export type ServiceStep = {
 };
 
 /**
- * What the Store asks a person to approve before a Deploy runs: what it destroys, a full Deploy's prune included, and
- * the digest admission redeems, so a Deploy that would destroy anything else by then is refused, not run.
- */
-export type DeployReview = { readonly digest: string; readonly review: StoreReview };
-
-/**
- * A Deploy a caller that can't sign asked for, held whole as the Store will admit it: its Environment, Services, flags,
- * upload and the review version it is bound to, and once a person approved it, the versions their passkey signed.
- * `asked` digests the request as it came, so the same Deployment id asked with another body is refused. `review` is
- * missing only while a Pending value waits for the approval page to make it. `filled` is the revision the approval
- * page's edit of those values wrote, recorded as soon as it lands, so a later page resumes that fill rather than make
- * them again, and only that edit counts as this proposal's.
- */
-export type DeployStep = {
-  readonly verb: "deploy";
-  readonly deploy: { readonly command: AdmitDeploy; readonly asked: string; readonly review?: DeployReview; readonly filled?: number };
-};
-
-/**
  * One call an agent made that needs a person, held as it was asked so that approving it runs exactly that call: a Cloud
  * operation, a published command or a Store write. `digest` is the plan the person approves, Cloud's operation digest
  * or the Store's `version:digest`: the call runs only while its plan still has that digest. `title` and `effects` are
  * what the card shows. `protected` marks one asked in a Protected Environment, which only someone who can protect it
- * approves. `started` is set once Cloud took it.
+ * approves. `lacks` marks a person's ask from the dashboard for what their role doesn't hold: only someone holding it
+ * approves, and the step runs as them. `started` is set once Cloud took it.
  */
 export type CallStep = {
   readonly verb: "call";
@@ -50,12 +32,11 @@ export type CallStep = {
   readonly effects: readonly DestructiveEffect[];
   readonly digest: string;
   readonly protected?: true;
+  readonly lacks?: Permission;
   readonly started?: true;
 };
 
-export type ProposalStep = ServiceStep | DeployStep | CallStep;
-
-export const isDeploy = (step: ProposalStep): step is DeployStep => step.verb === "deploy";
+export type ProposalStep = ServiceStep | CallStep;
 
 export const isCall = (step: ProposalStep): step is CallStep => step.verb === "call";
 
@@ -77,8 +58,7 @@ export const rolledBack = (steps: readonly ProposalStep[]) => {
   return null;
 };
 
-/** Why a Deploy's proposal was denied when its Environment moved after it was asked for. */
-export const DEPLOY_MOVED = "This deploy changed since it was asked for. Ask again.";
+export const asksPasskey = (steps: readonly ProposalStep[]) => removedServer(steps) !== null || rolledBack(steps) !== null;
 
 /** Why a proposal's steps stopped before they all ran: the step that didn't start, and why. */
 export type ProposalHalt = { readonly index: number; readonly reason: string };
@@ -98,24 +78,13 @@ const VERBS = { restart: "Restart", stop: "Stop", start: "Start" } as const sati
 export const stepName = (step: Pick<ServiceStep, "service" | "runtime">) =>
   step.runtime === step.service ? step.runtime : `${step.runtime} (${step.service})`;
 
-/** What a step's Deploy ships: the Services it names, or every one. */
-const shipped = ({ deploy }: DeployStep) => (deploy.command.services ?? []).join(", ") || "all services";
-
-/** A step as its card line reads: `Stop web`, `Stop web on fra-1`, `Deploy web, api`, or a call's own title, `Forget fra-1`. */
 export const stepTitle = (step: ProposalStep) =>
-  isDeploy(step) ? `Deploy ${shipped(step)}`
-  : isCall(step) ? step.title
+  isCall(step) ? step.title
   : `${VERBS[step.verb]} ${stepName(step)}${step.only === null ? "" : ` on ${step.only.name}`}`;
 
-/** The Service a step acts on, for the lines that list it: a Deploy names what it ships, and a call has none. */
-export const stepService = (step: ProposalStep) => (isDeploy(step) ? shipped(step) : isCall(step) ? null : step.service);
+export const stepService = (step: ProposalStep) => (isCall(step) ? null : step.service);
 
-/**
- * What a step takes away, as the card's Destroys list words it: nothing for a start, nor for a Deploy, whose page lists
- * it. A Save destroys nothing itself, so its lines say the next Deploy does.
- */
 export const stepLosses = (step: ProposalStep) => {
-  if (isDeploy(step)) return [];
   if (isCall(step)) return step.effects.map((effect) => destroyedLine(effect, "write" in step.call ? step.call.write.command : undefined));
   if (step.verb === "start") return [];
   return [destroyedLine({ kind: step.verb === "stop" ? "stops_service" : "restarts_service", name: stepName(step), node: "", path: "" })];

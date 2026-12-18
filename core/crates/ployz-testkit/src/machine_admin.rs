@@ -238,7 +238,7 @@ impl Cluster {
         else {
             return Ok(false);
         };
-        if !body.machine.matches_request(request) {
+        if !request.matches_allocation(&body.machine) {
             return Err(TestkitError::Rpc(
                 "the waiting join does not match the registration".into(),
             ));

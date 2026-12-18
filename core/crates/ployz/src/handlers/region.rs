@@ -68,7 +68,7 @@ pub(super) fn ls(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
             region.servers.join(", "),
         ]);
     }
-    out.reply(&listed, || ui::rows(&table))
+    out.reply(&listed, || ui::rows(&table)).map_err(Into::into)
 }
 
 pub(super) fn rename(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -89,4 +89,5 @@ pub(super) fn rename(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
         &json!({ "region": named.key, "name": named.name }),
         format!("Renamed {} to {}. Nothing restarts.", named.key, named.name),
     )
+    .map_err(Into::into)
 }

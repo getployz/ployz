@@ -1,0 +1,9 @@
+disallowed-methods = [
+    { path = "bollard::Docker::start_container", reason = "start through crate::docker::holder::start, which refuses a second running holder of a Volume" },
+    { path = "std::process::Command::new", reason = "run host programs through crate::host_command, which bounds each call and fences one that hangs" },
+    { path = "tokio::process::Command::new", reason = "run host programs through crate::host_command, which bounds each call and fences one that hangs" },
+    { path = "reqwest::get", reason = "use ployz_core::http_client().get(...) so the ring TLS provider is installed" },
+    { path = "reqwest::Client::new", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },
+    { path = "reqwest::Client::default", reason = "use ployz_core::http_client() so the ring TLS provider is installed" },
+    { path = "reqwest::Client::builder", reason = "use ployz_core::http_client_builder() so the ring TLS provider is installed" },
+]

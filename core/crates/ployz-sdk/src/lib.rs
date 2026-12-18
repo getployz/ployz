@@ -1,5 +1,5 @@
 //! Napi package `@ployz/sdk`. Public payloads are derived from the Rust wire types
-//! (`ployz::sdk::generated_files`, written by the `sdk-generated` bin).
+//! (`ployz_client::sdk::generated_files`, written by the `sdk-generated` bin).
 //!
 //! The handwritten façade wraps the native Cloud session, the Config Store, and the
 //! agent tools.
@@ -13,8 +13,8 @@ use boundary::{
 };
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use ployz::connect::diagnostics::{DialOutcome, DialRecord, DialTimings, should_emit};
-use ployz::sdk;
+use ployz_client::connect::diagnostics::{DialOutcome, DialRecord, DialTimings, should_emit};
+use ployz_client::sdk;
 use ployz_core::{
     DataLossConfirmation, ManagementClientLabel, Namespace, RemoveVolumesRequest, RpcError,
 };
@@ -22,14 +22,14 @@ use ployz_core::{
 /// One cancellable connection attempt.
 #[napi]
 pub struct PendingConnection {
-    connections: std::sync::Mutex<Option<Vec<ployz::context::Connection>>>,
+    connections: std::sync::Mutex<Option<Vec<ployz_client::context::Connection>>>,
     cancel: tokio_util::sync::CancellationToken,
     timed_out: std::sync::atomic::AtomicBool,
     timings: std::sync::Mutex<Option<serde_json::Value>>,
     sampled: bool,
     diagnose: bool,
     correlation: Option<String>,
-    expect: Option<ployz::connect::ClusterExpectation>,
+    expect: Option<ployz_client::connect::ClusterExpectation>,
 }
 
 /// The stack each of the SDK's tokio threads gets, as the CLI's runner thread does: a
@@ -72,14 +72,14 @@ pub fn start_connections(
     #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
 ) -> Result<PendingConnection> {
     // Cloud's container log keeps stderr; its own logger never sees these (#3786).
-    ployz::sdk::stderr_log::install();
+    ployz_client::sdk::stderr_log::install();
     let connections = parse_connections(connections)?;
     let expect = parse_expect(expect)?;
     if connections.is_empty() {
         return Err(invalid_argument("connections must not be empty"));
     }
     let diagnose = matches!(connections.as_slice(), [connection]
-        if matches!(connection.transport(), ployz::context::Transport::Management(_)));
+        if matches!(connection.transport(), ployz_client::context::Transport::Management(_)));
     Ok(PendingConnection {
         connections: std::sync::Mutex::new(Some(connections)),
         cancel: tokio_util::sync::CancellationToken::new(),
@@ -145,7 +145,7 @@ impl PendingConnection {
             .map_err(|_| Error::from_reason("connection lock failed"))?
             .take()
             .ok_or_else(|| Error::from_reason("connection already awaited"))?;
-        let connector = std::sync::Arc::new(ployz::connect::SystemConnector::default());
+        let connector = std::sync::Arc::new(ployz_client::connect::SystemConnector::default());
         let timings = std::sync::Arc::new(std::sync::Mutex::new(DialTimings::default()));
         let started = std::time::Instant::now();
         let result = tokio::select! {
@@ -155,7 +155,7 @@ impl PendingConnection {
                 unanswered: true,
                 target_unreached: false,
             }),
-            result = ployz::connect::diagnostics::scope(std::sync::Arc::clone(&timings), sdk::connect_expecting(connections, connector, self.expect)) => result,
+            result = ployz_client::connect::diagnostics::scope(std::sync::Arc::clone(&timings), sdk::connect_expecting(connections, connector, self.expect)) => result,
         };
         let total_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let outcome = match &result {
@@ -370,6 +370,27 @@ impl Client {
         to_json(&self.inner.pending_joins().await.map_err(rpc_to_napi)?)
     }
 
+    /// When a Server admitted each of `versions` while its session was live, in order: null
+    /// for one no session signed or none admitted.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` for a malformed version, or transport errors.
+    #[napi(ts_return_type = "Promise<(Timestamp | null)[]>")]
+    pub async fn admitted_at(
+        &self,
+        #[napi(ts_arg_type = "Signed[]")] versions: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>> =
+            from_js(versions).map_err(invalid_argument)?;
+        to_json(
+            &self
+                .inner
+                .admitted_at(&versions)
+                .await
+                .map_err(rpc_to_napi)?,
+        )
+    }
+
     /// Hand the entry Machine `approval`, a signed approval of a join waiting there.
     ///
     /// # Errors
@@ -385,6 +406,79 @@ impl Client {
     #[napi(ts_return_type = "{ verified: boolean; foreign: string[] } | null")]
     pub fn cluster(&self) -> Result<serde_json::Value> {
         to_json(&self.inner.cluster())
+    }
+
+    /// Hand a key trust a person's passkey approved to each Server it names; each checks it
+    /// itself. One answer per Server, refused or not.
+    ///
+    /// # Errors
+    /// Returns a generated [`RpcError`] JSON payload when `step` is not a signed trust or the
+    /// session is closed.
+    #[napi(ts_return_type = "Promise<KeyTrustAnswer[]>")]
+    pub async fn trust_key(
+        &self,
+        #[napi(ts_arg_type = "Signed")] step: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let step = from_js(step).map_err(invalid_argument)?;
+        to_json(&self.inner.trust_key(step).await.map_err(rpc_to_napi)?)
+    }
+
+    /// Hand a key removal a person signed to one Server, which checks it itself.
+    ///
+    /// # Errors
+    /// Returns a generated [`RpcError`] JSON payload when `step` is not a signed removal or
+    /// the session is closed.
+    #[napi(ts_return_type = "Promise<KeyTrustAnswer>")]
+    pub async fn remove_key(
+        &self,
+        #[napi(ts_arg_type = "Signed")] step: serde_json::Value,
+        machine: String,
+    ) -> Result<serde_json::Value> {
+        let step = from_js(step).map_err(invalid_argument)?;
+        let machine = from_js(serde_json::Value::String(machine)).map_err(invalid_argument)?;
+        to_json(
+            &self
+                .inner
+                .remove_key(step, machine)
+                .await
+                .map_err(rpc_to_napi)?,
+        )
+    }
+
+    /// Hand a dashboard session's End, signed by the session's own key, to every Server;
+    /// each checks it itself. One answer per Server, refused or not.
+    ///
+    /// # Errors
+    /// Returns a generated [`RpcError`] JSON payload when `end` is not a signed End or the
+    /// session is closed.
+    #[napi(ts_return_type = "Promise<SessionEndAnswer[]>")]
+    pub async fn end_session(
+        &self,
+        #[napi(ts_arg_type = "Signed")] end: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let end = from_js(end).map_err(invalid_argument)?;
+        to_json(&self.inner.end_session(end).await.map_err(rpc_to_napi)?)
+    }
+
+    /// Hand one Server `signed`, a statement a browser's session signed that Cloud keeps, so
+    /// it stands after the session.
+    ///
+    /// # Errors
+    /// Returns a generated [`RpcError`] JSON payload when no session live on that Server
+    /// signed it.
+    #[napi(ts_return_type = "Promise<SessionWitnessed>")]
+    pub async fn witness_session(
+        &self,
+        #[napi(ts_arg_type = "SessionSigned")] signed: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let signed = from_js(signed).map_err(invalid_argument)?;
+        to_json(
+            &self
+                .inner
+                .witness_session(signed)
+                .await
+                .map_err(rpc_to_napi)?,
+        )
     }
 
     /// Inspect identity and Management Client labels on this session.
@@ -684,7 +778,7 @@ impl Client {
         machine: String,
         #[napi(ts_arg_type = "DrainScope")] scope: serde_json::Value,
     ) -> Result<serde_json::Value> {
-        let scope: ployz::drain::DrainScope = from_js(scope).map_err(invalid_argument)?;
+        let scope: ployz_client::drain::DrainScope = from_js(scope).map_err(invalid_argument)?;
         let report = self
             .inner
             .drain_machine(&machine, &scope)
@@ -771,6 +865,32 @@ impl Client {
         let restored = self
             .inner
             .restore_trash(&machine, approval)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&restored)
+    }
+
+    /// Restore the one entry `approval` names on `machine` into the new Volume it names,
+    /// bounded by `bound` bytes, with the person's approval of exactly that there.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `approval` is not a signed restore
+    /// into a new Volume on `machine`, `bound` is not a positive byte count, the session is
+    /// closed, `machine` is not visible or its Ployz predates it, or the Server refuses it
+    /// or doesn't answer.
+    #[napi(ts_return_type = "Promise<TrashRestoredInto>")]
+    pub async fn restore_trash_into(
+        &self,
+        machine: String,
+        #[napi(ts_arg_type = "number")] bound: serde_json::Value,
+        #[napi(ts_arg_type = "Signed")] approval: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let bound = from_js(bound).map_err(invalid_argument)?;
+        let approval = from_js(approval).map_err(invalid_argument)?;
+        let restored = self
+            .inner
+            .restore_trash_into(&machine, bound, approval)
             .await
             .map_err(rpc_to_napi)?;
         to_json(&restored)
@@ -1028,6 +1148,65 @@ impl Client {
         to_json(&taken)
     }
 
+    /// The Cluster's bucket and every backup in it, as `machine` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when the session is closed, `machine`
+    /// is not visible, or the Server refuses, as it does with no bucket.
+    #[napi(ts_return_type = "Promise<BucketBackups>")]
+    pub async fn list_bucket_backups(&self, machine: String) -> Result<serde_json::Value> {
+        let listed = self
+            .inner
+            .list_bucket_backups(&machine)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&listed)
+    }
+
+    /// Back up a Volume now on `machine`, the Server that writes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `request` is not a
+    /// `BackupNowRequest`, the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<BackupNowDone>")]
+    pub async fn backup_now(
+        &self,
+        machine: String,
+        #[napi(ts_arg_type = "BackupNowRequest")] request: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let request = from_js(request).map_err(invalid_argument)?;
+        let done = self
+            .inner
+            .backup_now(&machine, request)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&done)
+    }
+
+    /// Hand `machine` a signed bucket record and the Recovery copy of the Sealing Key it
+    /// writes to the bucket.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `request` is not a
+    /// `SetBackupBucketRequest`, the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<BackupBucketSet>")]
+    pub async fn set_backup_bucket(
+        &self,
+        machine: String,
+        #[napi(ts_arg_type = "SetBackupBucketRequest")] request: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let request = from_js(request).map_err(invalid_argument)?;
+        let set = self
+            .inner
+            .set_backup_bucket(&machine, request)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&set)
+    }
+
     /// A Volume's snapshots on `machine`, the Server that writes it, newest first.
     ///
     /// # Errors
@@ -1155,7 +1334,7 @@ impl Client {
         &self,
         #[napi(ts_arg_type = "BackfillSealingKeyRequest")] request: serde_json::Value,
     ) -> Result<serde_json::Value> {
-        let request: ployz::sealing_backfill::BackfillSealingKeyRequest =
+        let request: ployz_client::sealing_backfill::BackfillSealingKeyRequest =
             from_js(request).map_err(invalid_argument)?;
         let report = self
             .inner
@@ -1165,44 +1344,44 @@ impl Client {
         to_json(&report)
     }
 
-    /// Ask `machine`, which holds the Sealing Key, to copy it to the recovery key a passkey
-    /// declares.
+    /// Ask `machine`, which holds the Sealing Key, to copy it to the recipient a trusted
+    /// passkey or Device declares.
     ///
     /// # Errors
     ///
     /// Returns a generated [`RpcError`] JSON payload when `request` is not a
-    /// WrapSealingKeyForPasskeyRequest, the session is closed, or the Machine refuses it.
-    #[napi(ts_return_type = "Promise<WrapSealingKeyForPasskeyResponse>")]
-    pub async fn wrap_sealing_key_for_passkey(
+    /// WrapRecoveryCopyRequest, the session is closed, or the Machine refuses it.
+    #[napi(ts_return_type = "Promise<WrapRecoveryCopyResponse>")]
+    pub async fn wrap_recovery_copy(
         &self,
         machine: String,
-        #[napi(ts_arg_type = "WrapSealingKeyForPasskeyRequest")] request: serde_json::Value,
+        #[napi(ts_arg_type = "WrapRecoveryCopyRequest")] request: serde_json::Value,
     ) -> Result<serde_json::Value> {
         let request = from_js(request).map_err(invalid_argument)?;
         let wrapped = self
             .inner
-            .wrap_sealing_key_for_passkey(&machine, request)
+            .wrap_recovery_copy(&machine, request)
             .await
             .map_err(rpc_to_napi)?;
         to_json(&wrapped)
     }
 
-    /// Hand `machine`, which awaits the Sealing Key, the key a passkey's copy held.
+    /// Hand `machine`, which awaits the Sealing Key, the key a recovery copy held.
     ///
     /// # Errors
     ///
     /// Returns a generated [`RpcError`] JSON payload when `request` is not a
-    /// RecoverSealingKeyWithPasskeyRequest, the session is closed, or the Machine refuses it.
+    /// RecoverWithCopyRequest, the session is closed, or the Machine refuses it.
     #[napi(ts_return_type = "Promise<SealingKeyRecovered>")]
-    pub async fn recover_sealing_key_with_passkey(
+    pub async fn recover_with_copy(
         &self,
         machine: String,
-        #[napi(ts_arg_type = "RecoverSealingKeyWithPasskeyRequest")] request: serde_json::Value,
+        #[napi(ts_arg_type = "RecoverWithCopyRequest")] request: serde_json::Value,
     ) -> Result<serde_json::Value> {
         let request = from_js(request).map_err(invalid_argument)?;
         let recovered = self
             .inner
-            .recover_sealing_key_with_passkey(&machine, request)
+            .recover_with_copy(&machine, request)
             .await
             .map_err(rpc_to_napi)?;
         to_json(&recovered)
@@ -1545,11 +1724,11 @@ impl Default for RuntimeRows {
     }
 }
 
-fn volume_fate(destroy_volumes: bool) -> ployz::deploy::VolumeFate {
+fn volume_fate(destroy_volumes: bool) -> ployz_client::deploy::VolumeFate {
     if destroy_volumes {
-        ployz::deploy::VolumeFate::Destroy
+        ployz_client::deploy::VolumeFate::Destroy
     } else {
-        ployz::deploy::VolumeFate::Preserve
+        ployz_client::deploy::VolumeFate::Preserve
     }
 }
 
@@ -1603,7 +1782,7 @@ pub async fn pin_images(tags: Vec<String>) -> Result<serde_json::Value> {
     let mut lookups = tokio::task::JoinSet::new();
     for tag in tags {
         lookups.spawn(async move {
-            let pinned = ployz::pin_public(&tag).await;
+            let pinned = ployz_client::pin_public(&tag).await;
             (tag, pinned)
         });
     }
@@ -1611,10 +1790,9 @@ pub async fn pin_images(tags: Vec<String>) -> Result<serde_json::Value> {
     while let Some(joined) = lookups.join_next().await {
         let (tag, image) = joined.map_err(|error| Error::from_reason(error.to_string()))?;
         let image = image.map_err(|error| match error {
-            ployz::PinError::NotATag { .. } | ployz::PinError::NeedsCredentials { .. } => {
-                invalid_argument(error)
-            }
-            ployz::PinError::TimedOut { .. } | ployz::PinError::Unread { .. } => {
+            ployz_client::PinError::NotATag { .. }
+            | ployz_client::PinError::NeedsCredentials { .. } => invalid_argument(error),
+            ployz_client::PinError::TimedOut { .. } | ployz_client::PinError::Unread { .. } => {
                 rpc_to_napi(RpcError::unavailable(error.to_string()))
             }
         })?;

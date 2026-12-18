@@ -2,6 +2,8 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import type { EnvironmentRef, ServiceListing } from "@ployz/sdk";
 import { toast } from "sonner";
 import { useCollectionScope } from "#/collections/use-collection-scope";
+import { isDatabaseTemplate } from "#/modules/template-catalog/template-catalog";
+import { catalogTemplatesOptions } from "#/modules/template-catalog/template-catalog.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { requireView, storeViewOptions, volumesQuery } from "#/modules/config-store/store-view.queries";
 import {
@@ -14,12 +16,12 @@ function useCloseService() {
   const navigate = useNavigate();
   return {
     params,
-    close: () => void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, replace: true, search: (prev) => prev }),
+    close: () => void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, replace: true, search: (prev) => prev, resetScroll: false }),
   };
 }
 
 /**
- * Stages a Store Service's removal: a Deploy removes what runs; until then Discard brings it back. A Database Preset's
+ * Stages a Store Service's removal: a Deploy removes what runs; until then Discard brings it back. A database template's
  * Volume, mounted by it alone, goes with it once the Service's removal is accepted; the Deploy asks before deleting
  * its data.
  */
@@ -28,9 +30,11 @@ export function useRemoveStoreService(environment: EnvironmentRef, service: Serv
   const writer = useStoreWriter(params.organizationSlug);
   const scope = useCollectionScope();
 
-  // The preset's own Volumes, as mounted before its removal; read from the Store on a cold cache.
+  // A database template's own Volumes, as mounted before its removal; read from the Store on a cold cache. When the
+  // catalog can't be reached the Service goes alone and its Volumes stay.
   async function ownVolumes() {
-    if (!service.template) return [];
+    const catalog = await scope.queryClient.ensureQueryData(catalogTemplatesOptions()).catch(() => null);
+    if (!isDatabaseTemplate(service.template, catalog?.ok ? catalog.value : undefined)) return [];
     const view = requireView(await scope.queryClient.ensureQueryData(
       storeViewOptions(params.organizationSlug, scope, volumesQuery(environment))));
     return view.volumes.filter((volume) =>

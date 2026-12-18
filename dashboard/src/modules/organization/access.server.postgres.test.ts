@@ -2,7 +2,8 @@ import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
-import { requireAccess, SupportStaff, supportStaffOf } from "#/modules/organization/access.server";
+import { listAccessibleOrganizations, requireAccess, SupportStaff, supportStaffOf } from "#/modules/organization/access.server";
+import { organizationSetup } from "#/modules/organization-setup/tables";
 import { setSupportAccess } from "#/modules/support-access/support-access.server";
 import type { Database } from "#/server/database.server";
 import { startPostgresTestHarness, type PostgresTestHarness } from "#/test/postgres";
@@ -47,5 +48,18 @@ describe("support access", () => {
     expect(await staffAccess()).toBe("support");
     await switchTo(false);
     expect(await staffAccess()).toBe("not_found");
+  });
+});
+
+describe("onboarding", () => {
+  const onboarding = (userId: string) => run(listAccessibleOrganizations({ userId })).then((rows) => rows.find((row) => row.slug === SLUG)?.onboarding);
+
+  it("is the founder's until it's finished; someone invited before then never sees it", async () => {
+    const [{ id: invited }] = await harness.db.insert(user).values({ email: "invited@example.test", name: "Invited" }).returning({ id: user.id }) as [{ id: string }];
+    await harness.db.insert(member).values({ userId: invited, organizationId: ORGANIZATION, role: "owner", createdAt: new Date(Date.now() + 1_000) });
+    expect(await onboarding(owner)).toBe(true);
+    expect(await onboarding(invited)).toBe(false);
+    await harness.db.insert(organizationSetup).values({ organizationId: ORGANIZATION, completedAt: new Date() });
+    expect(await onboarding(owner)).toBe(false);
   });
 });

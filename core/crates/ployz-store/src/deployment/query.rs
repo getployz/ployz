@@ -69,6 +69,12 @@ pub struct PlanQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub deployment: Option<DeploymentId>,
+    /// Plan a reapply of these deployed Services instead: each as it runs, its generated
+    /// domains under the Cluster Domain the caller holds now, lowered for a Device to
+    /// sign before a Door switch admits it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ServiceName>>")]
+    pub reapply: Vec<ServiceName>,
     /// With `target`, plan deploying each commit a person picked, by the Service they
     /// named: the one that builds it, or one that runs its image.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -141,6 +147,16 @@ pub struct PlanView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<crate::Pick>>")]
     pub picks: Vec<crate::Pick>,
+    /// For a reapply, the image each Service's tag runs as now; else the update a person
+    /// picked for it. The versions a client signs pin its tag to it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<ServiceName, crate::TagPin>>")]
+    pub pins: BTreeMap<ServiceName, crate::TagPin>,
+    /// For a reapply: the digest of each Service's spec as its runner will send it, which
+    /// a signed version must name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<ServiceName, String>>")]
+    pub sends: BTreeMap<ServiceName, ployz_core::authority::PayloadDigest>,
 }
 
 /// A Service a Deploy ships that its Servers run only signed, and nothing signed covers.
@@ -253,6 +269,11 @@ pub struct OwnedNamespace {
         as = "Option<BTreeMap<ServiceName, Vec<ployz_core::Region>>>"
     )]
     pub replica_regions: BTreeMap<ServiceName, Vec<ployz_core::Region>>,
+    /// Its Project or Environment is in Trash or being removed, so nothing may be
+    /// restored into it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub trashed: bool,
 }
 
 /// One page of an Environment's Deployments, newest first.
@@ -360,9 +381,13 @@ pub(crate) fn plan(
     if let Some(id) = &query.deployment {
         return redeploy_plan(tx, who, trusted, (environment, id), query);
     }
+    if !query.reapply.is_empty() {
+        return reapply_plan(tx, who, trusted, environment, query);
+    }
     let mut review = review::review(tx, &environment)?;
     let rows = review::service_rows(&mut review.view.changes);
     crate::domain::name_generated(tx, &environment, &review.head, trusted, rows)?;
+    review::public_domains(&mut review.view.changes, &environment.working);
     let namespace = deployment::namespace(tx, who, &environment.summary)?;
     let target = canonicalize_environment_intent(environment.working.clone());
     // Which Docker Volumes a removal deletes only the Servers can say. Naming
@@ -404,12 +429,16 @@ pub(crate) fn plan(
         None,
         opening.as_ref(),
     )?;
-    let (lowered, volumes, unsigned, sources, picks) = match query.target {
+    let (lowered, volumes, unsigned, sources, picks, pins) = match query.target {
         true => {
             // The specs of the Services it ships, for a Device to approve before it
             // admits the Deploy.
             trusted.writes(&environment.summary.id)?;
             let lowered = saved_target(tx, who, trusted, (&environment, &target), &services)?;
+            let picked =
+                deployment::update::picked(tx, &environment.summary.id, &target, |name| {
+                    lowered.iter().any(|spec| spec.name == *name)
+                })?;
             let unsigned = deployment::versions::unsigned(
                 tx,
                 (
@@ -419,6 +448,7 @@ pub(crate) fn plan(
                 ),
                 &target,
                 (&frozen.nodes, &lowered),
+                &picked.pins_by_runtime_name,
             )?;
             let volumes = crate::volume::birth::planned(tx, &environment.summary.id, &target)?;
             let sources = deployment::versions::unsourced(
@@ -427,17 +457,31 @@ pub(crate) fn plan(
                 &target,
                 (&frozen.nodes, &lowered),
             )?;
+            let updated = picked.commits_by_runtime_name;
+            let mut at = picked.commits_by_slug;
+            at.extend(query.at.clone());
             let picks = deployment::pick::picks(
                 tx,
                 (&environment.summary.id, &namespace),
                 &target,
                 &lowered,
-                &query.at,
+                &at,
             )?
             .into_iter()
-            .map(|picked| picked.pick)
+            .map(|picked| {
+                let mut pick = picked.pick;
+                pick.update = updated.get(&pick.builder_service) == Some(&pick.commit);
+                pick
+            })
             .collect();
-            (Some(lowered), volumes, unsigned, sources, picks)
+            (
+                Some(lowered),
+                volumes,
+                unsigned,
+                sources,
+                picks,
+                picked.pins_by_runtime_name,
+            )
         }
         false => (
             None,
@@ -445,6 +489,7 @@ pub(crate) fn plan(
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            BTreeMap::new(),
         ),
     };
     let regions = target
@@ -514,6 +559,100 @@ pub(crate) fn plan(
         unsigned,
         sources,
         picks,
+        pins,
+        sends: BTreeMap::new(),
+    })
+}
+
+fn reapply_plan(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    trusted: &crate::Trusted,
+    environment: scope::Environment,
+    query: &PlanQuery,
+) -> Result<PlanView, RpcError> {
+    trusted.writes(&environment.summary.id)?;
+    let id = environment.summary.id.clone();
+    let namespace = deployment::namespace(tx, who, &environment.summary)?;
+    let cluster_domain = trusted
+        .domains
+        .cluster_domain
+        .as_ref()
+        .map(|cluster| &cluster.name);
+    let reapplied = deployment::admit::reapplied(
+        tx,
+        who,
+        (&environment, &query.reapply),
+        (&namespace, cluster_domain),
+    )?;
+    let mut saved = reapplied.saved.clone();
+    crate::volume::size::held(tx, &id, &mut saved.volumes)?;
+    let ships = deployment::ships(
+        &reapplied.frozen.nodes,
+        deployment::Targeting::Named(&reapplied.services),
+        &saved,
+    );
+    let target = deployment::lower_held(
+        tx,
+        &id,
+        &saved,
+        &ships,
+        (namespace.clone(), cluster_domain),
+        &who.organization,
+    )?
+    .created(true);
+    let mut pins = BTreeMap::new();
+    for service in saved
+        .services
+        .iter()
+        .filter(|service| reapplied.frozen.hands(service))
+    {
+        let ployz_core::config::ServiceSource::Image { image, .. } = &service.config.source else {
+            continue;
+        };
+        let name = &service.config.private_dns;
+        if let Some(pin) =
+            deployment::versions::applied_pin(tx, id.as_str(), (service.id.as_str(), name))?
+                .filter(|pin| pin.tag == *image)
+        {
+            pins.insert(name.clone(), pin);
+        }
+    }
+    let unsigned = deployment::versions::unsigned_pinned(
+        tx,
+        (&id, who.organization.as_str(), &namespace),
+        &saved,
+        (&reapplied.frozen.nodes, &target),
+        &pins,
+    )?;
+    let mut sends = BTreeMap::new();
+    for spec in &target {
+        let mut pinned = spec.clone();
+        if let Some(pin) = pins.get(&spec.name) {
+            pinned.container.image.clone_from(&pin.image);
+        }
+        let digest = ployz_core::authority::PayloadDigest::of(&pinned, &namespace)
+            .map_err(|_| error::corrupt("Service spec"))?;
+        sends.insert(spec.name.clone(), digest);
+    }
+    let version = review::review(tx, &environment)?.view.version;
+    Ok(PlanView {
+        namespace,
+        environment: environment.summary,
+        version,
+        changes: Vec::new(),
+        unresolved: vec![Unresolved::Operations],
+        target: Some(target),
+        regions: BTreeMap::new(),
+        replicas: BTreeMap::new(),
+        rows: BTreeMap::new(),
+        preferences: BTreeMap::new(),
+        volumes: PlannedVolumes::new(),
+        unsigned,
+        sources: Vec::new(),
+        picks: Vec::new(),
+        pins,
+        sends,
     })
 }
 
@@ -541,16 +680,17 @@ fn redeploy_plan(
             json!({ "deployment": id }),
         ));
     }
-    let (target, volumes) = match query.target {
+    let (target, volumes, unsigned) = match query.target {
         true => {
             trusted.writes(&environment.summary.id)?;
             let saved = deployment::held_revision(tx, &stored)?;
             let target =
                 deployment::lowered(tx, &stored, &saved)?.created(!stored.targeting().is_full());
             let volumes = crate::volume::birth::planned(tx, &environment.summary.id, &saved)?;
-            (Some(target), volumes)
+            let unsigned = deployment::versions::unsigned_replay(tx, &stored, &saved, &target)?;
+            (Some(target), volumes, unsigned)
         }
-        false => (None, PlannedVolumes::new()),
+        false => (None, PlannedVolumes::new(), Vec::new()),
     };
     let version = review::review(tx, &environment)?.view.version;
     Ok(PlanView {
@@ -565,9 +705,11 @@ fn redeploy_plan(
         rows: BTreeMap::new(),
         preferences: BTreeMap::new(),
         volumes,
-        unsigned: Vec::new(),
+        unsigned,
         sources: Vec::new(),
         picks: Vec::new(),
+        pins: BTreeMap::new(),
+        sends: BTreeMap::new(),
     })
 }
 
@@ -607,6 +749,18 @@ pub(crate) fn saved_target(
     (environment, target): (&scope::Environment, &SavedEnvironmentIntent),
     services: &[ServiceName],
 ) -> Result<Vec<RequestedServiceSpec>, RpcError> {
+    let namespace = deployment::namespace(tx, who, &environment.summary)?;
+    saved_target_in(tx, who, trusted, (environment, target), services, namespace)
+}
+
+pub(crate) fn saved_target_in(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    trusted: &crate::Trusted,
+    (environment, target): (&scope::Environment, &SavedEnvironmentIntent),
+    services: &[ServiceName],
+    namespace: ployz_core::Namespace,
+) -> Result<Vec<RequestedServiceSpec>, RpcError> {
     let id = &environment.summary.id;
     let mut saved = target.clone();
     crate::volume::size::held(tx, id, &mut saved.volumes)?;
@@ -617,7 +771,6 @@ pub(crate) fn saved_target(
         },
         removals: deployment::ServiceRemovals::default(),
     };
-    let namespace = deployment::namespace(tx, who, &environment.summary)?;
     let cluster_domain = trusted
         .domains
         .cluster_domain
@@ -637,10 +790,13 @@ pub(crate) fn saved_target(
 /// Every Namespace `who`'s Environments own.
 pub(crate) fn namespaces(tx: &mut dyn Tx, who: &Actor) -> Result<NamespacesView, RpcError> {
     let rows = tx.query(
-        "SELECT n.namespace, p.name, e.name, e.working FROM config_namespace n \
-         JOIN config_environment e ON e.id = n.environment_id \
-         JOIN config_project p ON p.id = e.project_id \
-         WHERE n.organization_id = ?1 ORDER BY n.namespace",
+        &format!(
+            "SELECT n.namespace, p.name, e.name, e.working, {} FROM config_namespace n \
+             JOIN config_environment e ON e.id = n.environment_id \
+             JOIN config_project p ON p.id = e.project_id \
+             WHERE n.organization_id = ?1 ORDER BY n.namespace",
+            crate::removal::mark::removing("e.id", "p.id")
+        ),
         &[who.organization.as_str().into()],
     )?;
     let namespaces = rows
@@ -667,6 +823,7 @@ pub(crate) fn namespaces(tx: &mut dyn Tx, who: &Actor) -> Result<NamespacesView,
                 unread: intent.is_none(),
                 region: intent.and_then(|intent| intent.region),
                 replica_regions,
+                trashed: row.int(4)? != 0,
             })
         })
         .collect::<Result<_, RpcError>>()?;
@@ -681,7 +838,16 @@ pub(crate) fn namespace(
     let environment = scope::environment(tx, who, &query.environment)?;
     let namespace = deployment::namespace(tx, who, &environment.summary)?;
     let head = deployment::head(tx, &environment)?;
-    let clusters = deployment::cluster_domains(tx, &environment.summary.id, &head)?;
+    namespace_with_head(tx, &environment, namespace, &head)
+}
+
+pub(crate) fn namespace_with_head(
+    tx: &mut dyn Tx,
+    environment: &scope::Environment,
+    namespace: ployz_core::Namespace,
+    head: &crate::review::Head,
+) -> Result<NamespaceView, RpcError> {
+    let clusters = deployment::cluster_domains(tx, &environment.summary.id, head)?;
     let applied = &head.applied;
     // Containers run as Applied State has them, under the name the Service has now.
     let services = applied
@@ -728,7 +894,7 @@ pub(crate) fn namespace(
         }
     }
     Ok(NamespaceView {
-        environment: environment.summary,
+        environment: environment.summary.clone(),
         namespace,
         services,
         authored: Some(authored),

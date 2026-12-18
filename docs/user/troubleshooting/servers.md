@@ -44,6 +44,18 @@ You'll see `Unsupported platform`, `Ployz requires systemd`, `unsupported Machin
 
 Use an amd64 (x86_64) or arm64 (aarch64) server running a Linux distribution with systemd.
 
+## The server couldn't reach GitHub
+
+You'll see `Couldn't reach GitHub. Run the command again (it resumes)`, or the same with
+`GitHub or ployz.sh`. The install line from the dashboard says
+`Couldn't reach GitHub or ployz.sh. Run the command again`. Ployz retries each download and
+switches to ployz.sh when GitHub is slow or unreachable, so the download didn't get through from
+the server.
+
+Run the same command again. `ployz` picks up the download where it stopped (the install line
+starts over), and a server that already has this release skips it. If it keeps failing, check the
+server's outbound access with `curl -I https://ployz.sh`.
+
 ## The install stops while preparing ZFS
 
 The server can't set up managed volumes as it is. Find your message below for the fix. Either way,
@@ -106,38 +118,67 @@ only**; see [Start without ZFS](../servers/add-a-server.md#start-without-zfs) fo
 
 ## The install stops while checking Docker
 
-The server already has a Docker that Ployz can't use. Setup stops before it changes anything, so
-fix Docker and run the command again. Or uninstall Docker, and Ployz installs a current one.
+The server already has a Docker that Ployz can't use. Setup checks before it installs or
+changes anything, and lists every problem it found, with the full detail below:
+
+```text
+error: Docker on this server is too old
+  Docker 26.1 (needs 29.2+)
+  Buildx 0.13 (needs 0.18+)
+  containerd image store off
+Fix: sudo ployz server add --code ... --replace-docker
+  Replaces Debian's Docker packages with Docker's own
+
+1. Docker 26.1.5+dfsg1 from Debian's docker.io package is too old: ...
+2. Docker Buildx 0.13.1+ds1 from the docker-buildx package is too old: ...
+3. Docker isn't using the containerd image store, ...
+```
+
+When Docker came from a package manager, run the `Fix:` line: `--replace-docker` fixes every
+problem listed in one run. In a terminal, Ployz asks first instead. It names the packages it
+removes, any other package that needs them and would go too (such as `podman`), and how many
+running containers restart. Images and containers made before the
+containerd image store was on stay on disk, hidden until you turn the store off. Volumes stay.
+
+To fix Docker yourself instead:
 
 - `Docker is installed but not running. Start it (systemctl start docker) and run this again.`
 
   Run `sudo systemctl start docker`, then run the command again.
 
-- `Docker ... is too old: Ployz needs Docker 29.2 or newer. Upgrade Docker, or uninstall it and run this again so Ployz installs a current one.`
+- `Docker ... from Debian's docker.io package is too old: Ployz needs Docker 29.2 or newer.`
 
-  Upgrade Docker from the source you installed it from. A distribution's own Docker package, like
-  Amazon Linux's `docker`, is often older: remove it with `sudo dnf remove docker` or
-  `sudo apt-get remove docker.io`, then run the command again.
+  Remove every package of the distribution's Docker, not just `docker.io`. On Debian 13,
+  `docker-cli` and `docker-buildx` are packages of their own, and Docker's installer fails on the
+  files they leave:
 
-  Ployz 0.3.2 and earlier then fail to start the Docker they install: `restart Docker: Job for
-  docker.service failed`. Run `sudo systemctl reset-failed docker.socket docker.service` and
-  `sudo systemctl restart docker.socket docker.service`, then run the command again.
+  ```sh
+  sudo apt-get remove docker.io docker-doc docker-compose docker-cli docker-buildx podman-docker containerd runc
+  ```
 
-- `Docker Buildx ... is too old: Ployz needs Buildx 0.18 or newer. Upgrade Docker, or uninstall it and run this again so Ployz installs a current one.`
+  On Amazon Linux, run `sudo dnf remove docker`. Then run the command again, and Ployz installs
+  Docker. If you already removed only `docker.io`, Ployz removes what's left before it installs.
 
-  Upgrade the buildx plugin along with Docker, or uninstall Docker.
+- `Docker's packages can't install beside ..., left from an earlier Docker. Removing them would also remove ...`
 
-- `Docker isn't using the containerd image store, which Ployz needs to build and move images between Servers. Enable it in /etc/docker/daemon.json ("features": {"containerd-snapshotter": true}) and restart Docker, or uninstall Docker and run this again.`
+  Another package, such as `podman`, needs what the earlier Docker left behind. Run the command
+  again with `--replace-docker` to remove them all, or remove them yourself first.
 
-  Add `"features": {"containerd-snapshotter": true}` to `/etc/docker/daemon.json` and run
-  `sudo systemctl restart docker`. Images you pulled before switching don't carry over, so pull
-  them again.
+- `Docker Buildx ... from the docker-buildx package is too old: Ployz needs Buildx 0.18 or newer.`
 
-- `Docker's live-restore is off, and Ployz can't turn it on because /etc/docker/daemon.json isn't a JSON object (...)`
+  Docker's own Engine is installed, but Debian's Buildx still holds the plugin. Swap it:
+  `sudo apt-get remove docker-buildx && sudo apt-get install docker-buildx-plugin`.
 
-  Ployz adds `"live-restore": true` to `/etc/docker/daemon.json` itself, but only to a file it
-  can read. Fix the file, or add the setting yourself and run `sudo systemctl reload docker`,
-  then run the command again.
+- `Docker isn't using the containerd image store, which Ployz needs to build and move images between Servers.`
+
+  Upgrading Docker over an old `/var/lib/docker` keeps the old store. Add
+  `"features": {"containerd-snapshotter": true}` to `/etc/docker/daemon.json` and run
+  `sudo systemctl restart docker`. Images you pulled before don't carry over, so pull them again.
+
+- `Ployz can't change Docker's settings because /etc/docker/daemon.json isn't a JSON object (...)`
+
+  Ployz adds its settings to `/etc/docker/daemon.json` itself, but only to a file it can read.
+  Fix the file, then run the command again.
 
 - `Ployz turned on live-restore in /etc/docker/daemon.json, but Docker still reports it off after a reload...`
 
@@ -251,6 +292,12 @@ token won't work after a reset. Add it again with `--reset` and a new token. Sig
 `ployz server add root@HOST --reset` to add it over SSH, which makes its own token. The reset
 removes every container Ployz runs on that server, so its apps go down, and it can delete its
 mirrors, so don't use it while a mirror there may be the last copy of a volume.
+
+When the server would start your organization's cluster again, as the first server after
+[Forget servers](../servers/manage-servers.md#forget-servers-you-deleted), only the line works.
+Over SSH it says `This Server already used its First Key`. Run
+`ployz server add --command --reset`, run the line it prints at a terminal on the server, and type
+the code it asks for after the reset.
 
 ## The first server is already in a Cluster
 
@@ -689,6 +736,20 @@ server: it keeps its place among your servers until it reboots or you remove it.
    services come back, and [When its server goes down](../services/volumes.md#when-its-server-goes-down)
    to bring a volume back from its mirror with `ployz volume failover` before you deploy.
 
+## A server shows Degraded
+
+A ZFS call on the server didn't answer within its time limit, so Ployz stopped it. Volumes on that
+server refuse changes until storage answers again. Its running services keep serving.
+
+`ployz status` says **Storage stopped answering** and names the call that hung. `ployz server ls`
+shows the server as `degraded (storage)`.
+
+1. Run `sudo zpool status` on the server. A suspended Pool usually means its disk went away.
+2. Once the disk is back, run `sudo zpool clear` on that Pool. If the call is stuck inside the
+   kernel, only a reboot frees it.
+
+Upgrades and installs still run while storage is degraded.
+
 ## A command says a server is down
 
 `ployz ps`, `ployz server ls`, `ployz metrics` and `ployz logs` print
@@ -794,8 +855,9 @@ that routed this call`, or `target Machine RPC timed out` if it gives up first; 
 still names the cause.
 
 Something between your servers, often a provider's network or a VPN with a smaller packet size,
-drops packets above a size. From 0.3.7, each server checks every minute that a full-size packet
-reaches each other server. When it doesn't, the server finds the largest size that does and sends
+drops packets above a size. From 0.3.7, each server checks every 5 minutes, and at once for a
+server that just joined, that a full-size packet reaches each other server. When it doesn't, the
+server finds the largest size that does and sends
 to that server in packets of that size, so nothing fails. `ployz server show` on that server then
 lists the peer with its smaller size, as in `peer = web-2 0.4 ms, mtu 1310`; a peer at full size
 shows no size. The server tries full
@@ -805,7 +867,7 @@ size again every 10 minutes and goes back to it once the path carries it, loggin
 The warning above means even 1280-byte packets, the smallest IPv6 allows, are lost, so Ployz can't
 work around it. Ask your provider why UDP packets on port 51820 above that size are dropped between
 the two servers, or move one of them. Once full-size packets cross again, the warning goes away
-within a minute. A server on 0.3.6 or earlier doesn't check, so it can't name the cause; a call
+within 5 minutes. A server on 0.3.6 or earlier doesn't check, so it can't name the cause; a call
 routed through it says `target Machine RPC timed out` instead.
 
 ## The server a command entered by can't reach another
@@ -844,19 +906,21 @@ Before 0.4.0 these commands said only that `web-3` didn't answer.
 
 Ployz keeps its own iptables rules first in `INPUT` and Docker's `DOCKER-USER` chain. A tool that
 later inserts rules above them or flushes them, such as ufw-docker, `firewall-cmd --reload` or a
-security agent, can cut services off from other servers. Ployz applies its rules again every
-minute, so traffic returns within a minute with no restart.
+security agent, can cut services off from other servers. Ployz checks its rules every 5 minutes
+and puts back whatever is missing or out of place, so traffic returns within 5 minutes with no
+restart. A check that finds everything in place changes nothing.
 
 When a rule Ployz keeps first was missing or no longer first, `journalctl -u ployz` names it, as in
 `restored firewall rules that were missing or no longer first: filter DOCKER-USER: -i ployz-wg -o ployz -j ACCEPT`.
 The line also names the TCP clamp on `ployz-wg` when it was missing. It doesn't name rules inside
-Ployz's own `PLOYZ-` chains, which Ployz rewrites whole each minute, or its NAT rule, which Docker
-moves down every time it creates a network or restarts. When the line repeats every minute,
-something keeps rewriting the firewall. Find it and have it add its rules below Ployz's.
+Ployz's own `PLOYZ-` chains, which Ployz rewrites whole whenever another tool changed them, or its
+NAT rule, which Docker moves down every time it creates a network or restarts. When the line
+repeats at every check, something keeps rewriting the firewall. Find it and have it add its
+rules below Ployz's.
 
 If iptables fails, for example because another program holds its lock for more than 10 seconds,
-the log says `failed to reapply firewall rules` with iptables' reason, and Ployz tries again a
-minute later. Ployz 0.3.16 and earlier put the rules back only when the server restarts.
+the log says `failed to reapply firewall rules` with iptables' reason, and Ployz tries again 5
+minutes later. Ployz 0.3.16 and earlier put the rules back only when the server restarts.
 
 ## A server that runs firewalld doesn't answer your other servers
 
@@ -888,7 +952,7 @@ sudo firewall-cmd --reload
 `ployz-wg` only carries traffic from your own servers and the apps on them. Trusting it lets them
 reach anything listening on this server's private address, as they could without firewalld, while
 Ployz keeps its own ports closed to everything else. On some older systems the reload also clears
-Ployz's own iptables rules; Ployz puts them back within a minute, as
+Ployz's own iptables rules; Ployz puts them back within 5 minutes, as
 [Services on other servers stop answering after a firewall change](#services-on-other-servers-stop-answering-after-a-firewall-change)
 describes. On Ployz 0.3.16 and earlier, run `sudo systemctl restart ployz` after the reload
 instead.
@@ -984,9 +1048,9 @@ while `ployz service ls` shows the target running.
 Your organization has no server, so nothing can deploy.
 
 [Add a server](../servers/add-a-server.md): run `ployz server add --command`, or click **Add
-server** and run its line. Your projects and settings are kept. Once it joins,
-**Deploy** is back and Ployz deploys your environments to it. Staged changes stay in the bottom
-bar.
+server** and run its line. Your projects and settings are kept. Once it joins, **Deploy** is
+back: press it, or run `ployz deploy`, to deploy your environments to it. Staged changes stay in
+the bottom bar.
 
 ## The server's disk is filling up
 

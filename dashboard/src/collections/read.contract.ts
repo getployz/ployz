@@ -20,6 +20,22 @@ export const collectionReadInput = Schema.Struct({
 export type CollectionReadInput = typeof collectionReadInput.Type;
 export type CollectionName = CollectionReadInput["table"];
 
+export const orgStoreBatchReadInput = Schema.Struct({
+  userId: Schema.String,
+  organizationSlug: Schema.String,
+});
+
+export type OrgStoreBatchReadInput = typeof orgStoreBatchReadInput.Type;
+
+type OrgCollectionRow<Name extends CollectionName> =
+  Extract<(typeof orgCollections)[number], { readonly name: Name }> extends { key: (row: infer Row) => string }
+    ? Row
+    : never;
+
+export type OrgStoreBatchRead = {
+  [K in CollectionName]: { full: true; rows: OrgCollectionRow<K>[]; cursor: string };
+};
+
 /**
  * What a change stream event names: an Org Store collection, another change a feature declares (`organization` for
  * the organization state read, `server_upgrade` for the Servers' latest Upgrade attempts), or a Config Store table

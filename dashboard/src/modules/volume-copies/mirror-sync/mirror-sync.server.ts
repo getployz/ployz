@@ -29,6 +29,7 @@ export type MirrorStep =
   | { readonly kind: "pulling"; readonly mirror: string; readonly target: string }
   | { readonly kind: "current"; readonly mirror: string; readonly snapshot: string }
   | { readonly kind: "refused"; readonly mirror: string; readonly message: string }
+  | { readonly kind: "followed"; readonly mirror: string }
   | { readonly kind: "unknown"; readonly server: string }
   | { readonly kind: "unasked"; readonly server: string; readonly why: string };
 
@@ -123,6 +124,8 @@ function outcomeLines(name: string, sync: MirrorSync): string[] {
             return `${step.mirror} already holds ${step.snapshot}`;
           case "refused":
             return `${step.mirror} refused the pull: ${step.message}`;
+          case "followed":
+            return `skipped ${step.mirror}, its writer keeps it current`;
           case "unknown":
             return mayHaveReached(name, step.server);
           case "unasked":
@@ -290,7 +293,8 @@ const syncOnce = Effect.fn("MirrorSync.sync")(function* (organizationId: string,
         continue;
       }
       const resent = yield* pull(member, copy, target, writerNewest?.name === target ? copy.newest?.guid : undefined);
-      if (resent.ok && resent.copy?.kind === "slot" && resent.copy.pull === null) idle.push({ member, copy: resent.copy });
+      if (!resent.ok && resent.reason === "followed") steps.push({ kind: "followed", mirror: named(member) });
+      else if (resent.ok && resent.copy?.kind === "slot" && resent.copy.pull === null) idle.push({ member, copy: resent.copy });
       else if (resent.ok || resent.reason === "busy") busy.push({ kind: "pulling", mirror: named(member), target });
       else if (resent.reason === "unanswered") busy.push({ kind: "unknown", server: member.machine.name });
       else if (resent.reason === "unasked") busy.push({ kind: "unasked", server: member.machine.name, why: resent.message });
@@ -330,6 +334,8 @@ const syncOnce = Effect.fn("MirrorSync.sync")(function* (organizationId: string,
       const pulling = handed.copy?.kind === "slot" ? pullingTo(handed.copy) : null;
       if (handed.ok) {
         steps.push({ kind: "handed_off", mirror: named(member), target: target.name });
+      } else if (handed.reason === "followed") {
+        steps.push({ kind: "followed", mirror: named(member) });
       } else if (handed.reason === "busy" || pulling !== null) {
         steps.push({ kind: "pulling", mirror: named(member), target: pulling ?? target.name });
       } else if (handed.reason === "unanswered") {

@@ -8,14 +8,13 @@ import { toast } from "sonner";
 import { isUnauthorized, toErrorMessage } from "#/lib/error-message";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import type { RegionOption } from "#/modules/machines/server-regions";
-import { firstServerRegion, regionLabels, regionOptions } from "#/modules/machines/server-region-rules";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 
 /**
  * The Organization's regions with their names: those the Servers' `labels` hold and those given a name. Undefined
  * until the Store first answers, and unread while `labels` is undefined; empty after a refusal or a failed read.
  */
-export function useRegions(organizationSlug: string, labels: readonly string[] | undefined): readonly NamedRegion[] | undefined {
+function useRegions(organizationSlug: string, labels: readonly string[] | undefined): readonly NamedRegion[] | undefined {
   const scope = useCollectionScope();
   const [read] = useQueries({ queries: [{
     ...storeViewOptions(organizationSlug, scope, { query: "regions", labels: [...labels ?? []] }),
@@ -27,17 +26,36 @@ export function useRegions(organizationSlug: string, labels: readonly string[] |
   return read.data !== undefined || read.isError ? [] : undefined;
 }
 
-/**
- * The region a new Environment runs in, by the Engine's one rule: the Cluster's first Server's. `settled` waits for the
- * first observation. Null without a current one, which leaves the Environment in default.
- */
-export type NewEnvironmentRegion = { readonly settled: boolean; readonly region: string | null };
+/** A new Environment takes the first Server's region. Without a current observation, the Store uses its default. */
+export function useNewEnvironmentRegion(organizationSlug: string) {
+  const { status, machines } = useRuntimeLens(organizationSlug);
+  return {
+    settled: status !== "connecting",
+    async resolveRegion() {
+      if (status !== "observed") return null;
+      const { firstServerRegion } = await import("./server-region-rules");
+      return firstServerRegion(machines);
+    },
+  };
+}
 
-export function useNewEnvironmentRegion(organizationSlug: string): NewEnvironmentRegion {
-  const runtime = useRuntimeLens(organizationSlug);
-  if (runtime.status === "connecting") return { settled: false, region: null };
-  if (runtime.status !== "observed") return { settled: true, region: null };
-  return { settled: true, region: firstServerRegion(runtime.machines) };
+function useRegionRules() {
+  const [rules, setRules] = useState<typeof import("./server-region-rules")>();
+  useEffect(() => {
+    let active = true;
+    void import("./server-region-rules").then(setRules, () => {
+      if (active) toast.error("Couldn’t load region choices. Reload to try again.", { id: "region-choices" });
+    });
+    return () => { active = false; };
+  }, []);
+  return rules;
+}
+
+export function useMachineRegions(organizationSlug: string, machines: readonly { readonly region: string | null }[]) {
+  const rules = useRegionRules();
+  const labels = rules?.regionLabels(machines);
+  const regions = useRegions(organizationSlug, labels);
+  return { labels, regions };
 }
 
 export type NewRegion =
@@ -111,7 +129,8 @@ function withName(result: StoreResult<ConfigView> | undefined, region: NamedRegi
  */
 export function useRegionOptions(organizationSlug: string, kept: readonly string[] = []): RegionOption[] {
   const { machines, status } = useRuntimeLens(organizationSlug);
+  const rules = useRegionRules();
   // Read once the Servers are known: a read with no labels yet is asked again under another key when they arrive.
-  const names = useRegions(organizationSlug, status === "connecting" ? undefined : regionLabels(machines));
-  return regionOptions(machines, names, kept);
+  const names = useRegions(organizationSlug, status === "connecting" ? undefined : rules?.regionLabels(machines));
+  return rules?.regionOptions(machines, names, kept) ?? [];
 }

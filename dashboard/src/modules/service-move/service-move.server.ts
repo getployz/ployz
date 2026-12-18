@@ -187,6 +187,24 @@ export const latestServiceMove = Effect.fn("ServiceMove.latest")(function* (
   return row === undefined ? null : progressOf(row);
 });
 
+export const latestEnvironmentServiceMoves = Effect.fn("ServiceMove.latestByEnvironment")(function* (
+  organizationId: string,
+  environmentId: string,
+) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle
+    .selectDistinctOn([serviceMove.service])
+    .from(serviceMove)
+    .where(and(
+      eq(serviceMove.organizationId, organizationId),
+      eq(serviceMove.environmentId, environmentId),
+    ))
+    .orderBy(serviceMove.service, desc(serviceMove.requestedAt), desc(serviceMove.id));
+  const byService: Record<string, ServiceMoveProgress | null> = {};
+  for (const row of rows) byService[row.service] = progressOf(row);
+  return byService;
+});
+
 export const moveChoices = Effect.fn("ServiceMove.choices")(function* (organizationId: string, qualified: string) {
   const { connections, expect } = yield* deployDialOf(organizationId);
   if (connections.length === 0) return yield* new Conflict({ userFacing: true, message: SERVERS_UNANSWERED_MESSAGE });

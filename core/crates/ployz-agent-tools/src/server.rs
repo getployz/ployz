@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use super::ToolId;
 use super::act::{Run, latest, operate, operations, resolve, roster, server_show, servers};
 use super::cloud::{
-    ContainersAnswer, MetricRow, MetricsAnswer, Operation, OperationsAnswer, RunState, ServerState,
-    ServersAnswer, UnknownEnd,
+    AddingServer, ContainersAnswer, MetricRow, MetricsAnswer, Operation, OperationsAnswer,
+    RunState, ServerReport, ServerState, ServersAnswer, UnknownEnd,
 };
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
@@ -106,7 +106,7 @@ impl Tool for ServerAdd {
     const NAME: &'static str = "server_add";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Add a Server";
-    const DESCRIPTION: &'static str = "The command a person runs to add a Server to a region. With no region it joins the default one. Nothing changes until they run it.";
+    const DESCRIPTION: &'static str = "The command a person runs to add a Server to a region. With no region it joins the default one. Nothing changes until they run it. server_show tracks it.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::Anywhere;
 
@@ -145,7 +145,7 @@ impl Tool for ServerShow {
     const NAME: &'static str = "server_show";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Show Servers";
-    const DESCRIPTION: &'static str = "Show your Servers, or one: state, release and any newer one, settings, the Environments running there, leftovers no Environment owns and the latest operation, and a failed, lost or interrupted Drain a later operation hides. One named Server also shows each Service's use and its disk. Also the Organization's upgrade policy: its Release Channel and whether Servers upgrade on their own.";
+    const DESCRIPTION: &'static str = "Show your Servers, or one: state, release and any newer one, settings, host facts, the Environments running there, leftovers no Environment owns and the latest operation, and a failed, lost or interrupted Drain a later operation hides. One named Server also shows each Service's use and its disk. Also the Organization's upgrade policy: its Release Channel and whether Servers upgrade on their own.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::CloudOnly { local_next: None };
 
@@ -238,6 +238,7 @@ impl Tool for ServerShow {
                         .map(latest),
                     "failed_drain": page.as_ref().and_then(failed_drain),
                     "settings": server.settings,
+                    "host": host(server),
                     "region": server.region,
                     "running_here": usage.as_ref().and_then(|usage| usage.as_ref().ok()).map(|usage| &usage.services),
                     "disk": usage.as_ref().and_then(|usage| usage.as_ref().ok()).map(|usage| disk(&usage.metrics)),
@@ -246,12 +247,52 @@ impl Tool for ServerShow {
                 }))
             })
             .collect::<Result<Vec<_>, Stop>>()?;
-        let next = answer.servers.is_empty().then_some(NO_SERVERS_NEXT);
-        Ok(json!({ "servers": shown, "seen": answer.seen, "upgrade_policy": policy, "next": next }))
+        let adding = match self.server {
+            Some(_) => Vec::new(),
+            None => answer.adding.unwrap_or_default(),
+        };
+        let next = (answer.servers.is_empty() && adding.is_empty()).then_some(NO_SERVERS_NEXT);
+        Ok(json!({
+            "servers": shown,
+            "adding": adding.iter().map(adding_server).collect::<Vec<_>>(),
+            "seen": answer.seen,
+            "upgrade_policy": policy,
+            "next": next,
+        }))
     }
 }
 
 const USAGE_MINUTES: u32 = 5;
+
+fn adding_server(adding: &AddingServer) -> Value {
+    json!({
+        "enrollment": adding.enrollment,
+        "name": adding.name,
+        "since": adding.since,
+        "step": adding.step,
+        "failure": adding.failure.as_ref().map(|failure| json!({
+            "step": failure.step,
+            "headline": failure.headline,
+            "error": failure.error,
+            "blockers": failure.blockers,
+            "fix_note": failure.fix_note,
+            "at": failure.at,
+            "next": match failure.fix_flag() {
+                Some(flag) => format!("Ask the person to run the same install command again on the Server with {flag} added, if they agree to replace its Docker. Never run it yourself."),
+                None => "Ask the person to fix what it names and run the same install command again on the Server.".to_owned(),
+            },
+        })),
+    })
+}
+
+fn host(server: &ServerReport) -> Value {
+    let mut host = serde_json::to_value(server.host_posture.clone().unwrap_or_default())
+        .unwrap_or_else(|_| json!({}));
+    if let (Some(memory), Some(host)) = (server.memory_total_bytes, host.as_object_mut()) {
+        host.insert("memory_total_bytes".into(), memory.into());
+    }
+    host
+}
 
 fn disk(metrics: &[MetricRow]) -> Vec<Value> {
     metrics

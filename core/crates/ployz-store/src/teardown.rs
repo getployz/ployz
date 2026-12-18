@@ -196,6 +196,13 @@ pub struct ProjectListing {
     pub default_environment: EnvironmentName,
     /// Its Environments, by name.
     pub environments: Vec<EnvironmentName>,
+    /// When it was created, in seconds since the Unix epoch; unknown for a Project from before
+    /// the Store kept it that never saved or deployed.
+    #[ts(type = "number | null")]
+    pub created_at: Option<i64>,
+    /// Its newest Save, Deployment or creation, in seconds since the Unix epoch.
+    #[ts(type = "number | null")]
+    pub active_at: Option<i64>,
 }
 
 /// The Organization whose configuration the Store forgot.
@@ -331,7 +338,12 @@ pub(crate) fn set_asks(
 pub(crate) fn projects(tx: &mut dyn Tx, who: &Actor) -> Result<ProjectsView, RpcError> {
     let rows = tx.query(
         &format!(
-            "SELECT p.id, p.name, d.name, e.name FROM config_project p \
+            "SELECT p.id, p.name, d.name, e.name, p.created_at, \
+             (SELECT MAX(s.saved_at) FROM config_saved s \
+              JOIN config_environment x ON x.id = s.environment_id WHERE x.project_id = p.id), \
+             (SELECT MAX(r.admitted) FROM config_deployment r \
+              JOIN config_environment x ON x.id = r.environment_id WHERE x.project_id = p.id) \
+             FROM config_project p \
              JOIN config_environment d ON d.id = p.default_environment_id \
              JOIN config_environment e ON e.project_id = p.id \
              WHERE p.organization_id = ?1 AND {} AND {} ORDER BY p.name, e.name",
@@ -346,12 +358,20 @@ pub(crate) fn projects(tx: &mut dyn Tx, who: &Actor) -> Result<ProjectsView, Rpc
         let environment = row.parse::<EnvironmentName>(3, "Project")?;
         match projects.last_mut() {
             Some(project) if project.id == id => project.environments.push(environment),
-            _ => projects.push(ProjectListing {
-                id,
-                name: row.parse::<ProjectName>(1, "Project")?,
-                default_environment: row.parse::<EnvironmentName>(2, "Project")?,
-                environments: vec![environment],
-            }),
+            _ => {
+                let created_at = row.optional_int(4)?;
+                projects.push(ProjectListing {
+                    id,
+                    name: row.parse::<ProjectName>(1, "Project")?,
+                    default_environment: row.parse::<EnvironmentName>(2, "Project")?,
+                    environments: vec![environment],
+                    created_at,
+                    active_at: [created_at, row.optional_int(5)?, row.optional_int(6)?]
+                        .into_iter()
+                        .flatten()
+                        .max(),
+                })
+            }
         }
     }
     Ok(ProjectsView { projects })
@@ -411,6 +431,7 @@ pub(crate) fn remove_organization(
     }
     scope::lock_all(tx, members)?;
     for project in &trashed {
+        crate::removal::mark::finish_members(tx, project)?;
         crate::storage::ranked::take(crate::storage::ranked::Lock::project(project));
         tx.execute(
             "DELETE FROM config_project WHERE id = ?1",
@@ -506,7 +527,7 @@ pub(crate) fn forget_cluster(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Deploym
         .map(|row| row.parse::<EnvironmentId>(0, "Environment"))
         .collect::<Result<Vec<_>, RpcError>>()?;
     // Every Deployment write locks its Environment; so does this, against a concurrent admission.
-    scope::lock_all(tx, environments)?;
+    scope::lock_all(tx, environments.clone())?;
     let cancelled = deployment::cancel_in_flight(tx, who)?;
     for table in CLUSTER_TABLES {
         tx.execute(
@@ -514,6 +535,21 @@ pub(crate) fn forget_cluster(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Deploym
             &[organization.into()],
         )?;
     }
+    let now = crate::storage::now();
+    for environment in &environments {
+        crate::storage::ranked::take(crate::storage::ranked::Lock::environment(environment));
+        tx.execute(
+            "UPDATE config_environment SET cluster_forgotten_at = ?2 WHERE id = ?1",
+            &[environment.as_str().into(), now.into()],
+        )?;
+    }
+    tx.execute(
+        "INSERT INTO config_volume_forgotten_birth (environment_id, volume_id, birth) \
+         SELECT environment_id, volume_id, birth FROM config_volume_birth WHERE environment_id IN \
+         (SELECT id FROM config_environment WHERE organization_id = ?1) \
+         ON CONFLICT DO NOTHING",
+        &[organization.into()],
+    )?;
     for table in [
         "config_volume_storage",
         "config_volume_birth",

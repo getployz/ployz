@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+pub use crate::canvas::{CanvasQuery, CanvasView};
 pub use crate::config_item::query::{
     ConfigItemQuery, ConfigItemView, ConfigListing, ConfigMountChange, ConfigsQuery, ConfigsView,
 };
@@ -25,10 +26,11 @@ pub use crate::service::query::{
     Rollout, RolloutEffect, RolloutStage, ServiceListing, ServiceQuery, ServiceReference,
     ServiceView, ServicesQuery, ServicesView, SourceKind,
 };
-pub use crate::settings::query::{EnvironmentQuery, EnvironmentView, SettingRow};
+pub use crate::settings::query::{EnvironmentQuery, EnvironmentView, SettingDefault, SettingRow};
+pub use crate::template::{TemplatePlanQuery, TemplatePlanView};
 pub use crate::volume::query::{
-    RemovalsQuery, RemovalsView, RestoreListing, RestoreState, VolumeListing, VolumeQuery,
-    VolumeView, VolumesQuery, VolumesView,
+    BornVolume, RemovalsQuery, RemovalsView, RestoreListing, RestoreState, RestoredBackup,
+    VolumeListing, VolumeQuery, VolumeView, VolumesQuery, VolumesView,
 };
 
 use crate::Call;
@@ -150,6 +152,8 @@ macro_rules! queries {
 
 queries! {
     |tx, who, trusted, q|
+    /// An Environment's canvas snapshot: compact Settings, Services, Diff, Volumes, Configs, Namespace and Rule in one transaction.
+    Canvas(CanvasQuery) -> CanvasView as * => crate::canvas::canvas(tx, who, trusted, q);
     /// An Environment's Settings.
     Environment(EnvironmentQuery) -> EnvironmentView
         => crate::settings::query::environment(tx, who, q);
@@ -198,7 +202,7 @@ queries! {
     Domain(crate::DomainQuery) -> crate::DomainView => crate::domain::domain(tx, who, q, trusted);
     /// An Environment's Volumes.
     Volumes(VolumesQuery) -> VolumesView => crate::volume::query::volumes(tx, who, q);
-    Volume(VolumeQuery) -> VolumeView => crate::volume::query::volume(tx, who, q);
+    Volume(VolumeQuery) -> VolumeView as * => crate::volume::query::volume(tx, who, q);
     /// The deployed Volumes a full Deploy would remove.
     Removals(RemovalsQuery) -> RemovalsView => crate::volume::query::removals(tx, who, q);
     /// An Environment's Configs.
@@ -256,4 +260,14 @@ queries! {
     /// Each Git Service's Running and Latest.
     Sources(crate::SourcesQuery) -> crate::SourcesView
         => crate::build::states(tx, who, q);
+    /// Plan an application template into an atomic Batch, sealing slots, and groups.
+    TemplatePlan(TemplatePlanQuery) -> TemplatePlanView
+        => crate::template::plan_query(tx, who, q);
+    /// Plan a project file into its Environment: what differs, what it removes, and
+    /// the edits since its last apply that it overwrites.
+    ProjectPlan(crate::ProjectPlanQuery) -> crate::ProjectPlanView
+        => crate::project_plan::plan_query(tx, who, q);
+    /// What an Environment last applied from its project file, and what it set.
+    Applied(crate::AppliedQuery) -> crate::AppliedView
+        => crate::project_plan::applied_query(tx, who, q);
 }

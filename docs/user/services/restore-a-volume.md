@@ -59,5 +59,5 @@ the writer. Run again, it says the writer is already there. See
 - **A point is volume data, not a database point in time.** It holds the files as the mirror last
   copied them. A database may need to recover on first start, as after a power cut. For a clean
   dump, see [Back up a database](databases.md#back-up-a-database).
-- **Points stay on your servers.** A mirror isn't an offsite backup, and S3 backups are not here
-  yet. For a copy off your servers, see [Back up a database](databases.md#back-up-a-database).
+- **Points stay on your servers.** A mirror isn't an offsite backup. For a copy off your servers,
+  [back up your volumes](backups.md).

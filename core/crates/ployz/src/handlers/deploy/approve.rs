@@ -10,7 +10,7 @@ use clap::ArgMatches;
 use ployz_core::authority::{
     Against, Approved, ApprovedChange, AutoDeployRule, Before, Births, Held, Mounts,
     ReviewedSource, RuleBodyDigest, RuleId, RuleSummary, RuleTerms, SelectedCommit, ServiceVersion,
-    Signed, SignedSource, SignerKey, Timestamp, Unknown, birth,
+    SessionAdmission, Signed, SignedSource, SignerKey, Timestamp, Unknown, birth,
     deploy::{ChangeError, content_addressed},
     rule::Builder,
     rule_draft::{RuleSourceView, renewed_platform},
@@ -34,7 +34,7 @@ use super::super::key::members::Member;
 use super::super::permissions::{Decision, Effect, deploy_decision};
 use super::super::store::{Backend, Store};
 use super::super::{Error, route};
-use super::silent::{self, ImageEdit};
+use super::silent::{self, ServiceEdit};
 use crate::cli::Rerun;
 use crate::cluster::Call;
 use crate::connect::Client;
@@ -52,6 +52,7 @@ pub(in crate::handlers) struct DeviceApproval {
     /// saves.
     pub(in crate::handlers) rule: Option<SavedRule>,
     pub(in crate::handlers) selected: Vec<Signed<SelectedCommit>>,
+    pub(in crate::handlers) replaced: Vec<crate::handlers::key::Replaced>,
 }
 
 /// The Cluster as this Device sees it: the Sealing key every Server holds and the
@@ -83,6 +84,12 @@ pub(in crate::handlers) struct Behind {
 /// How long `ployz deploy` waits to learn whether a Server enforces Device approval.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
+#[derive(Clone, Copy)]
+pub(in crate::handlers) enum Consent<'a> {
+    Terminal { names_removals: bool },
+    Form(&'a dyn Fn(&[String]) -> Result<(), Error>),
+}
+
 /// Sign the versions a Deploy ships, when this CLI holds a key. None otherwise: Cloud holds
 /// the Deploy for a person to approve, and a Server refuses what nobody approved. The
 /// Servers are asked while the Store plans.
@@ -101,14 +108,67 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 /// when the Store can't lower the plan; returns the plan's or the key's error.
 ///
 /// [`silent::sign`]: super::silent::sign
-pub(in crate::handlers) fn sign(
+pub(in crate::handlers) fn signed(
     matches: &ArgMatches,
     store: &Store,
     (environment, services): (&EnvironmentRef, &[ServiceName]),
-    edits: &[ImageEdit],
-    at: &BTreeMap<ServiceName, CommitSha>,
+    (edits, at): (&[ServiceEdit], &BTreeMap<ServiceName, CommitSha>),
+    by: Consent<'_>,
 ) -> Result<Option<DeviceApproval>, Error> {
+    let mut asks = Asks::IfNeeded;
+    loop {
+        match sign_asking(
+            matches,
+            store,
+            (environment, services),
+            (edits, at),
+            by,
+            asks,
+        )? {
+            Outcome::Done(approval) => return Ok(*approval),
+            Outcome::AskWithServersEvidence => asks = Asks::Always,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asks {
+    IfNeeded,
+    Always,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reader {
+    Prompt,
+    Form,
+    Unread,
+}
+
+fn reader(form: bool, decided: Option<&Decision>, asks: Asks) -> Reader {
+    match (form, decided) {
+        (false, None) => Reader::Prompt,
+        (false, Some(_)) => Reader::Unread,
+        (true, _) if asks == Asks::Always => Reader::Form,
+        (true, Some(decided)) if decided.effect != Effect::Allow => Reader::Form,
+        (true, _) => Reader::Unread,
+    }
+}
+
+enum Outcome {
+    Done(Box<Option<DeviceApproval>>),
+    AskWithServersEvidence,
+}
+
+fn sign_asking(
+    matches: &ArgMatches,
+    store: &Store,
+    (environment, services): (&EnvironmentRef, &[ServiceName]),
+    (edits, at): (&[ServiceEdit], &BTreeMap<ServiceName, CommitSha>),
+    by: Consent<'_>,
+    asks: Asks,
+) -> Result<Outcome, Error> {
     let plan_query = PlanQuery {
+        reapply: Vec::new(),
         environment: environment.clone(),
         services: services.to_vec(),
         target: true,
@@ -123,7 +183,7 @@ pub(in crate::handlers) fn sign(
             ));
         }
         if !crate::agent_login::acting() && store.heard_as_agent()? {
-            return Ok(None);
+            return Ok(Outcome::Done(Box::new(None)));
         }
         silent::refuse_forget(matches)?;
         let view = store
@@ -143,8 +203,11 @@ pub(in crate::handlers) fn sign(
             ));
         }
         silent::servers_ready(matches)?;
-        let plan = store.read(&plan_query)?;
-        return silent::sign(matches, store, (environment, plan), edits, &key).map(Some);
+        let plan = store
+            .retry_after_making_pending(environment, || store.try_read(&plan_query))
+            .map_err(|error| store.fail(error))?;
+        return silent::sign(matches, store, (environment, plan), edits, &key)
+            .map(|approval| Outcome::Done(Box::new(Some(approval))));
     }
     let key = crate::device::key::path(&super::super::config_path(matches)?);
     let Ok(Some(signing)) = DeviceSigning::load(&key) else {
@@ -154,7 +217,7 @@ pub(in crate::handlers) fn sign(
                  Cloud. Nothing deployed.",
             ));
         }
-        return Ok(None);
+        return Ok(Outcome::Done(Box::new(None)));
     };
     let (decide, decided) = std::sync::mpsc::channel();
     let evidence = {
@@ -163,7 +226,9 @@ pub(in crate::handlers) fn sign(
     };
     let (probe, plan) = std::thread::scope(|scope| {
         let probe = scope.spawn(|| probe(matches));
-        let plan = store.read(&plan_query);
+        let plan = store
+            .retry_after_making_pending(environment, || store.try_read(&plan_query))
+            .map_err(|error| store.fail(error));
         (probe.join().unwrap_or(Probe::Unknown), plan)
     });
     let enforcing = match probe {
@@ -182,18 +247,19 @@ pub(in crate::handlers) fn sign(
                  the deploy. Run ployz status, then deploy again.",
             ));
         }
+        Probe::AwaitsRecovery(waiting) => return Err(awaits_recovery(&waiting, "the deploy")),
         Probe::Signing(enforcing) => enforcing,
     };
     admit(matches, &enforcing.behind, SIGNED_VERSION_CAPABILITY)?;
-    if !at.is_empty() && !enforcing.cannot_check_picks.is_empty() {
+    let mut plan = plan?;
+    let picks = std::mem::take(&mut plan.picks);
+    if (!at.is_empty() || !picks.is_empty()) && !enforcing.cannot_check_picks.is_empty() {
         return Err(outdated(
             matches,
             &enforcing.cannot_check_picks,
             SELECTED_COMMIT_CAPABILITY,
         ));
     }
-    let mut plan = plan?;
-    let picks = std::mem::take(&mut plan.picks);
     if !at.is_empty() && picks.is_empty() {
         return Err(Error::coded(
             RpcErrorCode::Unsupported,
@@ -210,11 +276,19 @@ pub(in crate::handlers) fn sign(
             json!({ "service": pick.builder_service, "commit": pick.commit }),
         ));
     }
-    let decided = match unasked(matches) {
+    let (form, names_removals) = match by {
+        Consent::Form(form) => (Some(form), false),
+        Consent::Terminal { names_removals } => (None, names_removals),
+    };
+    let decided = match unasked(matches) || form.is_some() {
         true => Some(decision(store, &plan.environment, &plan.changes)?),
         false => None,
     };
-    if let Some(decided) = &decided {
+    let reader = reader(form.is_some(), decided.as_ref(), asks);
+    let person_answers = reader == Reader::Form;
+    if let Some(decided) = &decided
+        && (form.is_none() || decided.effect == Effect::Deny)
+    {
         refused(decided)?;
     }
     let now = Timestamp::now();
@@ -234,39 +308,59 @@ pub(in crate::handlers) fn sign(
     );
     let mut target = ruled.building(plan.target)?.ok_or_else(unplanned)?;
     let sources = sourced(matches, store, environment, &ruled.sources, &target)?;
-    let pins = pin_tags(matches, &target)?;
+    let unpicked: Vec<RequestedServiceSpec> = (target.iter())
+        .filter(|spec| !plan.pins.contains_key(&spec.name))
+        .cloned()
+        .collect();
+    let mut pins = pin_tags(matches, &unpicked)?;
+    pins.extend(
+        (plan.pins.iter())
+            .filter(|(name, _)| target.iter().any(|spec| spec.name == **name))
+            .map(|(name, pin)| (name.clone(), pin.image.clone())),
+    );
     let namespace = plan.namespace;
     let mounts = target.iter().any(named_mounts);
-    let _ = decide.send(mounts);
+    let parents = parents(store, environment, &target);
+    let _ = decide.send(Asked {
+        mounts,
+        admissions: (parents.values())
+            .filter_map(|parent| match parent {
+                Parent::Signed { statement, .. } => SessionAdmission::of(statement),
+                Parent::Missing { .. } => None,
+            })
+            .collect(),
+    });
     let evidence = (evidence.join().ok().flatten())
-        .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster))
-        .filter(|evidence| evidence.answers_for_itself || decided.is_none());
+        .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster));
+    let relayed = evidence
+        .as_ref()
+        .is_some_and(|evidence| !evidence.answers_for_itself);
+    let evidence =
+        evidence.filter(|evidence| evidence.answers_for_itself || reader != Reader::Unread);
+    let unweighed = relayed && evidence.is_none();
     if evidence.is_none() && mounts && decided.is_none() {
         crate::ui::warn(
             "Couldn't reach your servers to compare volumes with the version you approved, \
              so every volume shows in full and asks for your yes. Try again when they answer.",
         );
     }
-    let before = bases(
-        store,
-        environment,
-        (&target, &namespace),
-        &evidence,
-        enforcing.cluster,
-    );
-    let minted = birth::mint(
+    let before = bases(parents, &namespace, &evidence, enforcing.cluster);
+    let minted = match birth::mint(
         &mut target,
         (&namespace, &plan.volumes, Some(&before)),
         now,
         |name| birth::nonce(&seed, name),
-    )
-    .map_err(|error| {
-        Error::caused(
-            RpcErrorCode::InvalidArgument,
-            "Can't sign this deploy",
-            error,
-        )
-    })?;
+    ) {
+        Ok(minted) => minted,
+        Err(_) if unweighed && form.is_some() => return Ok(Outcome::AskWithServersEvidence),
+        Err(error) => {
+            return Err(Error::caused(
+                RpcErrorCode::InvalidArgument,
+                "Can't sign this deploy",
+                error,
+            ));
+        }
+    };
     let held = evidence.as_ref().and_then(|evidence| {
         let listing = evidence.listing.as_ref()?;
         let unheard = (unanswered(&enforcing, evidence, listing).into_iter())
@@ -277,6 +371,16 @@ pub(in crate::handlers) fn sign(
             .collect();
         Some(Held::of(&namespace, &listing.containers, unheard))
     });
+    let direct = evidence
+        .as_ref()
+        .is_some_and(|evidence| evidence.answers_for_itself);
+    let adopted = birth::adopt(
+        &mut target,
+        (&namespace, &plan.volumes, held.as_ref().filter(|_| direct)),
+        now,
+        |name| birth::nonce(&seed, name),
+    );
+    let minted: ployz_core::authority::Births = minted.into_iter().chain(adopted).collect();
     let mounts = Mounts {
         namespace: &namespace,
         volumes: &plan.volumes,
@@ -287,18 +391,46 @@ pub(in crate::handlers) fn sign(
             held: held.as_ref(),
         }),
     };
-    let approved =
-        ApprovedChange::of(&target, &namespace, (&pins, &sources), &mounts).map_err(|error| {
-            match error {
-                ChangeError::Digest(error) => Error::command(error),
-                ChangeError::Mounts(error) => Error::caused(
-                    RpcErrorCode::InvalidArgument,
-                    "Can't sign this deploy",
-                    error,
-                ),
-            }
-        })?;
+    let approved = match ApprovedChange::of(&target, &namespace, (&pins, &sources), &mounts) {
+        Ok(approved) => approved,
+        Err(ChangeError::Mounts(_)) if unweighed && form.is_some() => {
+            return Ok(Outcome::AskWithServersEvidence);
+        }
+        Err(ChangeError::Digest(error)) => return Err(Error::command(error)),
+        Err(ChangeError::Mounts(error)) => {
+            return Err(Error::caused(
+                RpcErrorCode::InvalidArgument,
+                "Can't sign this deploy",
+                error,
+            ));
+        }
+    };
     show(&approved, flag(matches, "show-signed"));
+    let removed = match names_removals {
+        true => removals(&plan.changes),
+        false => Vec::new(),
+    };
+    let moves = birth::moves(&target, &namespace, &before);
+    let volumes = match moves.is_empty() {
+        true => Vec::new(),
+        false => {
+            store
+                .read(&ployz_store::VolumesQuery {
+                    environment: environment.clone(),
+                })?
+                .volumes
+        }
+    };
+    let replaced = moves
+        .into_iter()
+        .map(|moved| crate::handlers::key::Replaced {
+            from: crate::handlers::key::lineage(&volumes, &moved.service, moved.from),
+            service: moved.service,
+            to: moved.to,
+            from_name: moved.from_name,
+            to_name: moved.to_name,
+        })
+        .collect();
     let forget_older = flag(matches, "forget-older");
     if forget_older {
         crate::ui::note(forgetting(&approved));
@@ -335,13 +467,45 @@ pub(in crate::handlers) fn sign(
         ));
     }
     if approved.is_empty() && source.is_none() && selecting.is_empty() {
-        return Ok(Some(DeviceApproval {
+        if let (Some(form), Some(decided)) = (form, &decided)
+            && (person_answers
+                || !signs_unasked(
+                    decided,
+                    false,
+                    (&approved, None, None),
+                    store.again().switch("yes"),
+                ))
+        {
+            if unweighed {
+                return Ok(Outcome::AskWithServersEvidence);
+            }
+            form(&form_lines(
+                (&namespace, &approved, None, &[]),
+                None,
+                (&picks, &plan.changes, &[]),
+            ))?;
+        }
+        if form.is_none()
+            && decided.is_none()
+            && !removed.is_empty()
+            && !flag(matches, "yes")
+            && !crate::cli::approves_by_link(matches)
+        {
+            consent(
+                (&namespace, &approved, None, &[]),
+                (None, &removed),
+                store.again().switch("yes"),
+                |question, refusal, declined| crate::ui::confirm(question, refusal, declined),
+            )?;
+        }
+        return Ok(Outcome::Done(Box::new(Some(DeviceApproval {
             versions: Vec::new(),
             version: plan.version,
             approved,
             rule: None,
             selected: Vec::new(),
-        }));
+            replaced: Vec::new(),
+        }))));
     }
     let pushes = (source.as_ref())
         .filter(|drafted| on_push(&drafted.summary, &built))
@@ -377,8 +541,47 @@ pub(in crate::handlers) fn sign(
     let rule = source
         .as_ref()
         .map(|drafted| (&drafted.summary, drafted.change));
-    let signed_at = match decided.is_some() && !signs_picks {
-        true => {
+    let signed_at = match (form, &decided) {
+        (Some(form), Some(decided)) => {
+            let unasked = !person_answers
+                && signs_unasked(
+                    decided,
+                    signs_picks,
+                    (&approved, rule, pushes.as_deref()),
+                    store.again().switch("yes"),
+                );
+            if !unasked {
+                if unweighed {
+                    return Ok(Outcome::AskWithServersEvidence);
+                }
+                let ruled: Vec<String> = (source.iter())
+                    .flat_map(|drafted| {
+                        super::super::github_rule::lines(
+                            plan.environment.name.as_str(),
+                            &drafted.summary,
+                            pushes.is_some(),
+                        )
+                        .into_iter()
+                        .chain(
+                            (drafted.withdrawals.iter())
+                                .map(super::super::github_rule::withdrawal_line),
+                        )
+                    })
+                    .collect();
+                form(&form_lines(
+                    (
+                        &namespace,
+                        &approved,
+                        rule.map(|(summary, _)| summary),
+                        &picked_services,
+                    ),
+                    pushes.as_deref(),
+                    (&picks, &plan.changes, &ruled),
+                ))?;
+            }
+            Timestamp::now()
+        }
+        _ if decided.is_some() && !signs_picks => {
             let chosen = decided.as_ref().is_some_and(|decided| decided.chosen);
             headless(
                 (chosen, crate::ui::unattended()),
@@ -387,14 +590,14 @@ pub(in crate::handlers) fn sign(
             )?;
             Timestamp::now()
         }
-        false => consent(
+        _ => consent(
             (
                 &namespace,
                 &approved,
                 rule.map(|(summary, _)| summary),
                 &picked_services,
             ),
-            pushes.as_deref(),
+            (pushes.as_deref(), &removed),
             store.again().switch("yes"),
             |question, refusal, declined| {
                 if flag(matches, "yes") && !signs_picks {
@@ -423,6 +626,7 @@ pub(in crate::handlers) fn sign(
                 signer,
                 proposal: None,
                 parent: None,
+                from: None,
             })?;
             let births = target
                 .iter()
@@ -493,13 +697,14 @@ pub(in crate::handlers) fn sign(
             })
         })
         .collect::<Result<_, Error>>()?;
-    Ok(Some(DeviceApproval {
+    Ok(Outcome::Done(Box::new(Some(DeviceApproval {
         versions,
         version: plan.version,
         approved,
         rule,
         selected,
-    }))
+        replaced,
+    }))))
 }
 
 fn unruled(pick: &Pick) -> Error {
@@ -516,10 +721,11 @@ fn unruled(pick: &Pick) -> Error {
 /// Whether this Device's own `--at` named `pick`: its commit, for a Service it builds or
 /// runs.
 fn asked_for(pick: &Pick, at: &BTreeMap<ServiceName, CommitSha>) -> bool {
-    at.iter().any(|(service, commit)| {
-        *commit == pick.commit
-            && (pick.builder_service == *service || pick.run_services.contains(service))
-    })
+    pick.update
+        || at.iter().any(|(service, commit)| {
+            *commit == pick.commit
+                && (pick.builder_service == *service || pick.run_services.contains(service))
+        })
 }
 
 pub(super) fn picked(picks: &[Pick]) -> Vec<String> {
@@ -836,118 +1042,62 @@ pub(super) fn flag(matches: &ArgMatches, name: &str) -> bool {
 }
 
 pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
-    use ployz_core::authority::{VariableChange, VariablePart, shown::Shown};
+    use ployz_core::authority::RowRisk;
     let say = |line: String| crate::ui::note(crate::ui::escaped(&line));
-    for change in approved {
+    let shown: Vec<&ApprovedChange> = (approved.iter())
+        .filter(|change| exact || !change.summary.is_unchanged())
+        .collect();
+    let width = (shown.iter())
+        .map(|change| change.summary.service.as_str().chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut risky: Vec<_> = (shown.iter())
+        .flat_map(|change| {
+            (change.summary.rows.iter())
+                .filter(|row| row.risk != RowRisk::None)
+                .map(move |row| (change, row))
+        })
+        .collect();
+    risky.sort_by_key(|(_, row)| row.risk);
+    for (change, row) in risky {
+        let tone = match row.risk {
+            RowRisk::Loss => crate::ui::Tone::Bad,
+            RowRisk::Warning | RowRisk::None => crate::ui::Tone::Change,
+        };
+        let line = format!(
+            "! {:<width$}  {}",
+            change.summary.service.as_str(),
+            row_words(row)
+        );
+        crate::ui::note(tone.paint(crate::ui::escaped(&line)));
+    }
+    for change in &shown {
         let summary = &change.summary;
-        if summary.is_unchanged() && !exact {
-            continue;
+        let mut name = summary.service.to_string();
+        for row in summary.rows.iter().filter(|row| row.risk == RowRisk::None) {
+            let line = format!("  {name:<width$}  {}", row_words(row));
+            match row.shows {
+                ployz_core::authority::RowShows::Note => {
+                    crate::ui::note(crate::ui::Tone::Muted.paint(crate::ui::escaped(&line)));
+                }
+                ployz_core::authority::RowShows::Value { .. }
+                | ployz_core::authority::RowShows::Chips { .. }
+                | ployz_core::authority::RowShows::Configs { .. }
+                | ployz_core::authority::RowShows::Ports { .. } => say(line),
+            }
+            name.clear();
         }
-        say(match summary.changes.is_empty() {
-            true => summary.service.to_string(),
-            false => format!("{}  {}", summary.service, summary.changes.join(", ")),
-        });
-        let row = |label: &str, value: String| say(format!("  {label:<10} {value}"));
         if let Some(reviewed) = &summary.source {
             let source = &reviewed.source;
-            row(
-                "Source",
-                format!(
-                    "{} on {} at {}",
-                    reviewed.repository,
-                    source.git_ref,
-                    source.commit.short()
-                ),
-            );
+            say(format!(
+                "  {name:<width$}  Source  {} on {} at {}",
+                reviewed.repository,
+                source.git_ref,
+                source.commit.short()
+            ));
         }
-        if !exact {
-            if !summary.host.is_empty() {
-                row("Host", summary.host.join(", "));
-            }
-            continue;
-        }
-        if summary.source.is_none() {
-            let image = &summary.image;
-            let mut shown = image.repository.clone();
-            if let Some(tag) = &image.tag {
-                shown = format!("{shown}:{tag}");
-            }
-            if let Some(digest) = &image.digest {
-                shown = format!("{shown} ({})", digest.get(..12).unwrap_or(digest));
-            }
-            if let Some(was) = &image.was {
-                shown = format!("{shown}, was {was}");
-            }
-            row("Image", shown);
-        }
-        let variables: Vec<String> = (summary.variables.iter())
-            .map(|variable| {
-                let value: String = (variable.value.iter())
-                    .map(|part| match part {
-                        VariablePart::Text { text } => Shown::text(text).to_string(),
-                        VariablePart::Sealed {
-                            key,
-                            service,
-                            service_id,
-                        } => {
-                            let from = match (service, service_id) {
-                                (Some(service), _) => format!(" from {}", Shown::text(service)),
-                                (None, Some(_)) => " from another service".to_owned(),
-                                (None, None) => String::new(),
-                            };
-                            format!("[sealed {}{from}]", Shown::text(key))
-                        }
-                    })
-                    .collect();
-                let name = Shown::text(&variable.name);
-                match variable.change {
-                    Some(VariableChange::Removed) => format!("{name} removed"),
-                    Some(VariableChange::Added) => format!("{name}={value} (added)"),
-                    Some(VariableChange::Changed) => format!("{name}={value} (changed)"),
-                    None => format!("{name}={value}"),
-                }
-            })
-            .collect();
-        for (index, variable) in variables.into_iter().enumerate() {
-            row(if index == 0 { "Variables" } else { "" }, variable);
-        }
-        for (index, mount) in summary.storage.iter().enumerate() {
-            let data = if mount.fresh {
-                "new"
-            } else {
-                mount.data.as_str()
-            };
-            let subpath = (mount.subpath.as_deref()).map_or_else(String::new, |subpath| {
-                format!(", subpath {}", Shown::text(subpath))
-            });
-            let access = if mount.read_only {
-                "read-only"
-            } else {
-                "read-write"
-            };
-            row(
-                if index == 0 { "Storage" } else { "" },
-                format!(
-                    "{} at {}{subpath}, {access}, {data}",
-                    Shown::text(&mount.volume),
-                    Shown::text(&mount.target)
-                ),
-            );
-        }
-        if let Some(placement) = &summary.placement {
-            row("Placement", placement.clone());
-        }
-        if let Some(command) = &summary.command {
-            row("Command", command.clone());
-        }
-        if let Some(health) = &summary.health {
-            row("Health", health.clone());
-        }
-        for (index, host) in summary.host.iter().enumerate() {
-            row(if index == 0 { "Host" } else { "" }, host.clone());
-        }
-        for (index, other) in summary.other.iter().enumerate() {
-            row(if index == 0 { "Other" } else { "" }, other.clone());
+        if exact {
+            show_signed(summary, width);
         }
     }
     if exact {
@@ -957,6 +1107,192 @@ pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
         }
     } else if !approved.is_empty() {
         crate::ui::note("Add --show-signed to see every detail and the exact text your key signs.");
+    }
+}
+
+fn rows(approved: &[ApprovedChange]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for change in approved
+        .iter()
+        .filter(|change| !change.summary.is_unchanged())
+    {
+        let summary = &change.summary;
+        for row in &summary.rows {
+            let mark = match row.risk {
+                ployz_core::authority::RowRisk::None => ' ',
+                ployz_core::authority::RowRisk::Loss | ployz_core::authority::RowRisk::Warning => {
+                    '!'
+                }
+            };
+            lines.push(format!("{mark} {}  {}", summary.service, row_words(row)));
+        }
+        if let Some(reviewed) = &summary.source {
+            lines.push(format!(
+                "  {}  Source  {} on {} at {}",
+                summary.service,
+                reviewed.repository,
+                reviewed.source.git_ref,
+                reviewed.source.commit.short()
+            ));
+        }
+    }
+    lines
+}
+
+fn row_words(row: &ployz_core::authority::SummaryRow) -> String {
+    use ployz_core::authority::{DiffSign, RowShows, VariableChange};
+    let mark = |mark: Option<VariableChange>| match mark {
+        None => "",
+        Some(VariableChange::Added) => "+",
+        Some(VariableChange::Changed) => "~",
+        Some(VariableChange::Removed) => "-",
+    };
+    let shows = match &row.shows {
+        RowShows::Value {
+            before,
+            after,
+            digest,
+            ..
+        } => {
+            let mut words = match before {
+                Some(before) => format!("{before} → {after}"),
+                None => after.clone(),
+            };
+            if let Some(digest) = digest {
+                words.push_str(&format!("  {}", digest.get(..7).unwrap_or(digest)));
+            }
+            words
+        }
+        RowShows::Chips { chips } => (chips.iter())
+            .map(|chip| {
+                let lock = if chip.sealed { "sealed " } else { "" };
+                format!("{lock}{}{}", mark(chip.mark), chip.text)
+            })
+            .collect::<Vec<_>>()
+            .join("  "),
+        RowShows::Configs { files } => (files.iter())
+            .map(|file| {
+                let changed = (file.lines.iter())
+                    .filter(|line| matches!(line.sign, DiffSign::Added | DiffSign::Removed))
+                    .count();
+                match (file.mark, changed) {
+                    (Some(VariableChange::Changed), 1) => format!("~{} (1 line)", file.name),
+                    (Some(VariableChange::Changed), lines) if lines > 0 => {
+                        format!("~{} ({lines} lines)", file.name)
+                    }
+                    (mark_of, _) => format!("{}{}", mark(mark_of), file.name),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("  "),
+        RowShows::Ports { ports } => (ports.iter())
+            .map(|port| {
+                format!(
+                    "{}{}:{} → {}/{}",
+                    mark(port.mark),
+                    port.hostname,
+                    port.public,
+                    port.container,
+                    port.protocol
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("  "),
+        RowShows::Note => String::new(),
+    };
+    let mut words = String::new();
+    if let Some(subject) = &row.subject {
+        words.push_str(subject);
+        words.push_str("  ");
+    }
+    words.push_str(&row.label);
+    if !shows.is_empty() {
+        words.push_str("  ");
+        words.push_str(&shows);
+    }
+    words
+}
+
+fn show_signed(summary: &ployz_core::authority::ChangeSummary, width: usize) {
+    use ployz_core::authority::{VariableChange, VariablePart, shown::Shown};
+    let say = |line: String| crate::ui::note(crate::ui::escaped(&line));
+    let row = |label: &str, value: String| say(format!("  {:width$}  {label:<10} {value}", ""));
+    if summary.source.is_none() {
+        let image = &summary.image;
+        let mut shown = image.repository.clone();
+        if let Some(tag) = &image.tag {
+            shown = format!("{shown}:{tag}");
+        }
+        if let Some(digest) = &image.digest {
+            shown = format!("{shown} (sha256:{digest})");
+        }
+        row("Image", shown);
+    }
+    let variables: Vec<String> = (summary.variables.iter())
+        .map(|variable| {
+            let value: String = (variable.value.iter())
+                .map(|part| match part {
+                    VariablePart::Text { text } => Shown::text(text).to_string(),
+                    VariablePart::Sealed {
+                        key,
+                        service,
+                        service_id,
+                    } => {
+                        let from = match (service, service_id) {
+                            (Some(service), _) => format!(" from {}", Shown::text(service)),
+                            (None, Some(_)) => " from another service".to_owned(),
+                            (None, None) => String::new(),
+                        };
+                        format!("[sealed {}{from}]", Shown::text(key))
+                    }
+                })
+                .collect();
+            let name = Shown::text(&variable.name);
+            match variable.change {
+                Some(VariableChange::Removed) => format!("{name} removed"),
+                Some(VariableChange::Added) => format!("{name}={value} (added)"),
+                Some(VariableChange::Changed) => format!("{name}={value} (changed)"),
+                None => format!("{name}={value}"),
+            }
+        })
+        .collect();
+    for (index, variable) in variables.into_iter().enumerate() {
+        row(if index == 0 { "Variables" } else { "" }, variable);
+    }
+    for (index, mount) in summary.storage.iter().enumerate() {
+        let data = if mount.fresh {
+            "new"
+        } else {
+            mount.data.as_str()
+        };
+        let subpath = (mount.subpath.as_deref()).map_or_else(String::new, |subpath| {
+            format!(", subpath {}", Shown::text(subpath))
+        });
+        let access = if mount.read_only {
+            "read-only"
+        } else {
+            "read-write"
+        };
+        row(
+            if index == 0 { "Storage" } else { "" },
+            format!(
+                "{} at {}{subpath}, {access}, {data}",
+                Shown::text(&mount.volume),
+                Shown::text(&mount.target)
+            ),
+        );
+    }
+    for (label, value) in [
+        ("Placement", &summary.placement),
+        ("Command", &summary.command),
+        ("Health", &summary.health),
+    ] {
+        if let Some(value) = value {
+            row(label, value.clone());
+        }
+    }
+    for (index, host) in summary.host.iter().enumerate() {
+        row(if index == 0 { "Host" } else { "" }, host.clone());
     }
 }
 
@@ -1111,7 +1447,7 @@ fn refused(decision: &Decision) -> Result<(), Error> {
         Effect::Allow => Ok(()),
         Effect::Ask => Err(Error::detailed(
             RpcErrorCode::ConfirmationRequired,
-            format!("{} A person approves it by link.", decision.reason),
+            format!("{} A person deploys it from a link.", decision.reason),
             json!({ "decision": "ask" }),
         )),
         Effect::Deny => Err(Error::detailed(
@@ -1120,6 +1456,68 @@ fn refused(decision: &Decision) -> Result<(), Error> {
             json!({ "decision": "deny" }),
         )),
     }
+}
+
+fn removals(changes: &[NodeChange]) -> Vec<String> {
+    (changes.iter())
+        .filter(|change| change.lifecycle == ployz_core::config::ReviewLifecycleKind::Delete)
+        .map(|change| change.name.clone())
+        .collect()
+}
+
+pub(super) fn removals_need_yes(
+    matches: &ArgMatches,
+    store: &Store,
+    environment: &EnvironmentRef,
+    agent: bool,
+) -> Result<(), Error> {
+    if agent
+        || crate::ui::unasked().is_none()
+        || flag(matches, "yes")
+        || crate::ci_key::from_env().is_some()
+        || store.local().is_some() && no_servers(matches)
+    {
+        return Ok(());
+    }
+    let plan = store.read(&PlanQuery {
+        reapply: Vec::new(),
+        environment: environment.clone(),
+        services: Vec::new(),
+        target: false,
+        deployment: None,
+        at: BTreeMap::new(),
+    })?;
+    let removed = removals(&plan.changes);
+    if removed.is_empty() {
+        return Ok(());
+    }
+    Err(Error::detailed(
+        RpcErrorCode::from(crate::ui::ALLOWED_NEEDS_CONFIRM),
+        format!(
+            "This deploy removes {}. Without a terminal, run it again with --yes. Nothing \
+             deployed.",
+            listed(&removed)
+        ),
+        json!({ "decision": "allow", "removes": removed }),
+    )
+    .hint(Hint::from(store.again().switch("yes"))))
+}
+
+fn no_servers(matches: &ArgMatches) -> bool {
+    let Ok(config) = crate::handlers::config_path(matches) else {
+        return false;
+    };
+    crate::connect::resolve_connections(
+        &config,
+        crate::cli::connection(matches),
+        matches
+            .try_get_one::<String>("context")
+            .ok()
+            .flatten()
+            .map(String::as_str),
+        &ployz_core::MachineLayout::production().socket(),
+    )
+    .is_err()
 }
 
 /// `agent` when a coding agent or the agent login runs this, whose words differ from a person's.
@@ -1283,7 +1681,7 @@ fn consent(
         Option<&RuleSummary>,
         &[ServiceName],
     ),
-    pushes: Option<&str>,
+    (pushes, removed): (Option<&str>, &[String]),
     yes: Rerun,
     mut confirm: impl FnMut(&str, &dyn Fn(Unasked) -> Error, &'static str) -> Result<(), Error>,
 ) -> Result<Timestamp, Error> {
@@ -1312,12 +1710,97 @@ fn consent(
         .hint(answer.clone())
     };
     let pushes = pushes.map_or_else(String::new, |pushes| format!(", then {pushes}"));
+    let changed: Vec<&str> = match approved {
+        [] => services.clone(),
+        _ => (approved.iter())
+            .filter(|change| !change.summary.is_unchanged())
+            .map(|change| change.service.as_str())
+            .collect(),
+    };
+    let question = match (changed.as_slice(), removed) {
+        (_, []) => format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
+        ([], _) => format!("Remove {} from {namespace}{pushes}?", listed(removed)),
+        _ => format!(
+            "Deploy {} and remove {} in {namespace}{pushes}?",
+            changed.join(", "),
+            listed(removed)
+        ),
+    };
     confirm(
-        &format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
+        &question,
         &refusal,
         "Cancelled. Nothing signed or deployed.",
     )?;
     Ok(Timestamp::now())
+}
+
+fn signs_unasked(
+    decided: &Decision,
+    signs_picks: bool,
+    signs: (
+        &[ApprovedChange],
+        Option<(&RuleSummary, RuleChange)>,
+        Option<&str>,
+    ),
+    yes: Rerun,
+) -> bool {
+    decided.effect == Effect::Allow
+        && !signs_picks
+        && headless((decided.chosen, true), signs, yes).is_ok()
+}
+
+fn form_lines(
+    (namespace, approved, rule, picked): (
+        &Namespace,
+        &[ApprovedChange],
+        Option<&RuleSummary>,
+        &[ServiceName],
+    ),
+    pushes: Option<&str>,
+    (picks, changes, ruled): (&[Pick], &[NodeChange], &[String]),
+) -> Vec<String> {
+    let pushes = pushes.map_or_else(String::new, |pushes| format!(", then {pushes}"));
+    use ployz_core::config::{EnvironmentNodeType, ReviewLifecycleKind};
+    let removed: Vec<String> = (changes.iter())
+        .filter(|change| change.lifecycle == ReviewLifecycleKind::Delete)
+        .map(|change| change.name.to_string())
+        .collect();
+    let mut services: Vec<&str> = (approved.iter())
+        .filter(|change| !change.summary.is_unchanged())
+        .map(|change| change.service.as_str())
+        .collect();
+    if services.is_empty() {
+        services = (changes.iter())
+            .filter(|change| {
+                change.node.node_type == EnvironmentNodeType::Service
+                    && change.lifecycle != ReviewLifecycleKind::Delete
+            })
+            .map(|change| change.name.as_str())
+            .collect();
+    }
+    if services.is_empty() && removed.is_empty() {
+        services = self::services(approved, rule, picked);
+    }
+    let mut lines = vec![match (services.is_empty(), removed.is_empty()) {
+        (true, true) => format!("Deploy to {namespace}{pushes}?"),
+        (false, true) => format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
+        (true, false) => format!("Remove {} from {namespace}{pushes}?", removed.join(", ")),
+        (false, false) => format!(
+            "Deploy {} and remove {} in {namespace}{pushes}?",
+            services.join(", "),
+            removed.join(", ")
+        ),
+    }];
+    lines.extend(removed.iter().map(|name| format!("{name} (delete)")));
+    lines.extend(rows(approved));
+    lines.extend(ruled.iter().cloned());
+    lines.extend(self::picked(picks));
+    let marked = marked(approved, rule);
+    if !marked.is_empty() {
+        lines.push("Needs your yes:".to_owned());
+        lines.extend(marked.iter().map(|line| format!("  {line}")));
+    }
+    lines
 }
 
 /// Lists `marked`, the mount lines a person must say yes to, each after its Service, and
@@ -1337,8 +1820,14 @@ pub(in crate::handlers) fn ask_data(
     confirm("Use the data marked above?", refusal, declined)
 }
 
+struct Asked {
+    mounts: bool,
+    admissions: Vec<SessionAdmission>,
+}
+
 struct Evidence {
     entry: Member,
+    admitted: Vec<(SessionAdmission, Timestamp)>,
     answers_for_itself: bool,
     /// Each Server this route knew of, by the name it reports.
     names: BTreeMap<MachineId, String>,
@@ -1352,14 +1841,14 @@ struct Listing {
     containers: Vec<ContainerObservation>,
 }
 
-fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> Option<Evidence> {
+fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<Asked>) -> Option<Evidence> {
     let context = matches
         .try_get_one::<String>("context")
         .ok()
         .flatten()
         .map(String::as_str);
     let runtime = super::super::runtime().ok()?;
-    let (client, machines, details, answers_for_itself) = runtime.block_on(async {
+    let (mut client, machines, details, answers_for_itself) = runtime.block_on(async {
         tokio::time::timeout(PROBE_TIMEOUT, async {
             let mut client = route::connect_full(matches, context).await.ok()?;
             // The entry the dial confirmed, which every read below goes through.
@@ -1388,7 +1877,17 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
         .filter(|seen| (seen.machine.runtime.docker_disk()).is_some_and(|disk| disk.nearly_full))
         .map(|seen| seen.machine.id)
         .collect();
-    let listing = if decided.recv().unwrap_or(false) {
+    let asked = decided.recv().ok();
+    let admitted = match &asked {
+        Some(asked) if !asked.admissions.is_empty() => {
+            let at = runtime.block_on(client.admitted_at(asked.admissions.clone()));
+            (asked.admissions.iter().copied().zip(at))
+                .filter_map(|(admission, at)| Some((admission, at?)))
+                .collect()
+        }
+        Some(_) | None => Vec::new(),
+    };
+    let listing = if asked.is_some_and(|asked| asked.mounts) {
         let (live, down_with_full_disk) = runtime.block_on(async {
             tokio::join!(
                 client.live_services_from(&machines, EnvironmentValues::Redacted),
@@ -1423,30 +1922,33 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
     };
     Some(Evidence {
         entry: Member::of(details),
+        admitted,
         answers_for_itself,
         names,
         listing,
     })
 }
 
-/// Each Service of `target`'s last approved version, checked against `evidence`'s keys
-/// for `cluster`. Without evidence every one is unknown, whatever Cloud says.
-fn bases(
+fn parents(
     store: &Store,
     environment: &EnvironmentRef,
-    (target, namespace): (&[RequestedServiceSpec], &Namespace),
+    target: &[RequestedServiceSpec],
+) -> BTreeMap<ServiceName, Parent> {
+    store
+        .read(&ParentQuery {
+            environment: environment.clone(),
+            services: target.iter().map(|spec| spec.name.clone()).collect(),
+        })
+        .map(|parents| parents.services)
+        .unwrap_or_default()
+}
+
+fn bases(
+    parents: BTreeMap<ServiceName, Parent>,
+    namespace: &Namespace,
     evidence: &Option<Evidence>,
     cluster: SealingPublicKey,
 ) -> BTreeMap<ServiceName, Before> {
-    let services: Vec<ServiceName> = target.iter().map(|spec| spec.name.clone()).collect();
-    // A Config Store too old to answer leaves every Service unknown.
-    let parents = store
-        .read(&ParentQuery {
-            environment: environment.clone(),
-            services,
-        })
-        .map(|parents| parents.services)
-        .unwrap_or_default();
     parents
         .into_iter()
         .map(|(service, parent)| {
@@ -1457,13 +1959,21 @@ fn bases(
                     statement, spec, ..
                 } => match evidence {
                     None => Before::Claimed(Unknown::Unread, spec),
-                    Some(evidence) => Approved::verify(
-                        &statement,
-                        (*spec).clone(),
-                        (&evidence.entry.trusted, cluster),
-                        (namespace, &service),
-                    )
-                    .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved),
+                    Some(evidence) => {
+                        let admitted = SessionAdmission::of(&statement).and_then(|asked| {
+                            (evidence.admitted.iter())
+                                .find(|(admission, _)| *admission == asked)
+                                .map(|(_, at)| *at)
+                        });
+                        Approved::verify(
+                            &statement,
+                            (*spec).clone(),
+                            (&evidence.entry.trusted, cluster),
+                            (namespace, &service),
+                            admitted,
+                        )
+                        .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved)
+                    }
                 },
             };
             (service, before)
@@ -1610,16 +2120,34 @@ pub(in crate::handlers) fn pin_tags(
     if tagged.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let lookups = tagged.iter().map(|spec| pin_public(&spec.container.image));
+    let unique: BTreeSet<&str> = tagged
+        .iter()
+        .map(|spec| spec.container.image.as_str())
+        .collect();
+    let unique_list: Vec<&str> = unique.into_iter().collect();
+    let lookups = unique_list.iter().map(|image| pin_public(image));
     let found = super::super::runtime()?.block_on(futures_util::future::join_all(lookups));
-    tagged
+    let mut resolved = BTreeMap::new();
+    for (image, result) in unique_list.into_iter().zip(found) {
+        match result {
+            Ok(pin) => {
+                resolved.insert(image, pin.as_str().to_owned());
+            }
+            Err(error) => {
+                if let Some(spec) = tagged.iter().find(|spec| spec.container.image == image) {
+                    return Err(unpinnable(matches, spec, error));
+                }
+            }
+        }
+    }
+    Ok(tagged
         .into_iter()
-        .zip(found)
-        .map(|(spec, found)| match found {
-            Ok(pin) => Ok((spec.name.clone(), pin.as_str().to_owned())),
-            Err(error) => Err(unpinnable(matches, spec, error)),
+        .filter_map(|spec| {
+            resolved
+                .get(spec.container.image.as_str())
+                .map(|pin| (spec.name.clone(), pin.clone()))
         })
-        .collect()
+        .collect())
 }
 
 pub(in crate::handlers) fn keyless(matches: &ArgMatches) -> bool {
@@ -1632,12 +2160,25 @@ pub(in crate::handlers) fn keyless(matches: &ArgMatches) -> bool {
         })
 }
 
+pub(in crate::handlers) fn awaits_recovery(names: &[String], what: &str) -> Error {
+    Error::coded(
+        RpcErrorCode::Unavailable,
+        format!(
+            "{} {} waiting for the cluster's key, so this device can't sign {what}. Give it the key from this computer, then try again.",
+            names.join(", "),
+            if names.len() == 1 { "is" } else { "are" },
+        ),
+    )
+    .hint(Hint::Next(crate::recovery_copy::RECOVER_LINE.to_owned()))
+}
+
 /// What the Servers say about checking what this device signs.
 #[derive(Debug, PartialEq)]
 pub(in crate::handlers) enum Probe {
     Signing(Enforcing),
     /// None reported the Cluster's Sealing key.
     NoClusterKey,
+    AwaitsRecovery(Vec<String>),
     /// No Server answered in time.
     Unknown,
 }
@@ -1705,7 +2246,22 @@ async fn asked(client: &Client, machines: &BTreeSet<MachineId>) -> BTreeMap<Mach
 fn enforced(observed: &[MachineObservation], answered: &BTreeMap<MachineId, bool>) -> Probe {
     let Some(cluster) = cluster_sealing_key(observed.iter().map(|observed| &observed.machine))
     else {
-        return Probe::NoClusterKey;
+        let waiting: Vec<_> = observed
+            .iter()
+            .map(|observed| &observed.machine)
+            .filter(|machine| {
+                matches!(
+                    machine.runtime.sealing,
+                    Some(ployz_core::Sealing::AwaitsRecovery { .. })
+                )
+            })
+            .map(|machine| machine.name.to_string())
+            .collect();
+        return if waiting.is_empty() {
+            Probe::NoClusterKey
+        } else {
+            Probe::AwaitsRecovery(waiting)
+        };
     };
     let mut machines: Vec<_> = observed
         .iter()

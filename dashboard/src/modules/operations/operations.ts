@@ -44,6 +44,7 @@ export const OPERATIONS = {
   "volume.resize": operation("services:control", "volume_resize"),
   "volume.seed": operation("changes:stage", "volume_seed"),
   "volume.rollback": operation("servers:operate", { none: "A resend carries the same signed copy step, which the Machine takes once per proposal step and only finishes; a landed one answers its Volume." }),
+  "volume.backup": operation("changes:deploy", { none: "A second call while one runs is told it is already backing up; a later one takes another backup that pruning drops on schedule." }),
   "service.restart": operation("services:control", "service_restart"),
   "service.start": operation("services:control", "service_start"),
   "service.stop": operation("services:control", "service_stop"),

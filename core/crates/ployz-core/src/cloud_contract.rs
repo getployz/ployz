@@ -24,8 +24,14 @@ pub const REQUEST_KEY_HEADER: &str = "x-ployz-request-key";
 /// The request header a person's own `ployz` resends a call with once Cloud asked: the
 /// digest of the plan they said yes to.
 pub const APPROVAL_HEADER: &str = "x-ployz-approval";
-/// The request header that names a detected coding agent, for telemetry only.
+/// The request header that names a detected coding agent, which Cloud names who staged a
+/// change by. The caller asserts it; nothing verifies it.
 pub const AGENT_HEADER: &str = "x-ployz-agent";
+/// The request header `ployz mcp` sends as [`SURFACE_MCP`]: the agent calls through
+/// Local MCP rather than the plain CLI, which Cloud names who staged a change by.
+pub const SURFACE_HEADER: &str = "x-ployz-surface";
+/// [`SURFACE_HEADER`]'s value from `ployz mcp`.
+pub const SURFACE_MCP: &str = "mcp";
 /// The reply header that carries Cloud's machine-readable code for a refusal.
 pub const ERROR_CODE_HEADER: &str = "Ployz-Error-Code";
 /// The reply header that names, in a stable `snake_case` word, why Cloud refused an

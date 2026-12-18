@@ -28,7 +28,7 @@ pub(crate) fn command(command: Command) -> Command {
          refuses while any answers. Projects, settings and Deployment history stay; \
          Volume data on these Servers can't be recovered, and the Organization's \
          enrollment tokens are deleted. The next ployz server add \
-         starts over, and Environments with a saved or deployed revision deploy to it.\n\n\
+         starts over; run ployz deploy afterwards to deploy your Environments to it.\n\n\
          Either form asks yes or no first; --yes answers it. Without a terminal or --yes it \
          fails with exit 4, naming what goes.",
     )
@@ -159,6 +159,7 @@ pub(super) fn already_forgotten(
         "server": crate::enrollment::output::server_json(selected),
         "already_forgotten": true,
     }))
+    .map_err(Into::into)
 }
 
 /// Cloud's check, which waits on every Server before it answers.
@@ -197,6 +198,7 @@ fn finished(
         }
         crate::ui::hint(&Hint::Next("ployz server add".into()));
     })
+    .map_err(Into::into)
 }
 
 fn server_names(check: &ForgetCheck) -> String {

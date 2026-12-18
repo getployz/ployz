@@ -13,9 +13,8 @@ export const serverDrainPreview = (organizationSlug: string, machineId: string) 
   staleTime: 10_000,
 });
 
-// A Drain's Volume lines read their Volume Runs, so a run's change refetches the Drains too.
 export const serverDrainChange = defineChange({
   name: "server_drain",
-  sources: ["server_drain_attempt", "volume_run"],
+  sources: ["server_drain_attempt"],
   invalidate: (_slug, scope) => void scope.queryClient.invalidateQueries({ queryKey: serverDrains.keys.all }),
 });

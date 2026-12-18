@@ -3,7 +3,7 @@
 //! median it prints. Trunk's copy also times Store-sealed values, which head refuses.
 //!
 //! ```text
-//! cargo nextest run -p ployz-store -E 'binary(lowering_perf)' --run-ignored all --no-capture
+//! cargo nextest run -p ployz-store -E 'binary(integration) & test(/^lowering_perf::/)' --run-ignored all --no-capture
 //! ```
 
 use ployz_core::ServiceName;

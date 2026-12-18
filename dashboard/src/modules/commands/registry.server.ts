@@ -25,7 +25,7 @@ import { serverUpgradePolicySet, serverUpgradePolicyShow } from "#/modules/serve
 import { uptimeCommand } from "#/modules/uptime/uptime.commands.server";
 import { orgAsks } from "#/modules/policy/asks.commands.server";
 import { trashLs, trashRestore } from "#/modules/config-store/trash.commands.server";
-import { serverTrashEmpty, serverTrashLs, serverTrashRestore } from "#/modules/trash/trash.commands.server";
+import { serverTrashEmpty, serverTrashLs, serverTrashRestore, serverTrashRestoreInto } from "#/modules/trash/trash.commands.server";
 import { serverJoins } from "#/modules/machines/add-server/passkey-join.commands.server";
 import { analyticsGoalAdd, analyticsGoalRm, analyticsOn, analyticsShow } from "#/modules/web-analytics/analytics.commands.server";
 
@@ -63,6 +63,6 @@ export const COMMANDS = [
   analyticsGoalRm,
 ] as const;
 
-const COMPILED_IN = [orgLeave, approvalApprove, serverTrashLs, serverTrashRestore, serverTrashEmpty, serverJoins] as const;
+const COMPILED_IN = [orgLeave, approvalApprove, serverTrashLs, serverTrashRestore, serverTrashRestoreInto, serverTrashEmpty, serverJoins] as const;
 
 export const RUNNABLE = [...COMMANDS, ...COMPILED_IN] as const;

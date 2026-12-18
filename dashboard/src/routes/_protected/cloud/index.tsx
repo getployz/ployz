@@ -21,7 +21,7 @@ export const Route = createFileRoute("/_protected/cloud/")({
     if (!slug) return;
 
     throw redirect({
-      to: search.welcome ? "/cloud/$organizationSlug/~/setup" : "/cloud/$organizationSlug/~",
+      to: search.welcome ? "/cloud/$organizationSlug/welcome" : "/cloud/$organizationSlug/~",
       search: {},
       replace: true,
       params: { organizationSlug: slug },

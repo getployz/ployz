@@ -17,14 +17,16 @@ mod runner_cancellation;
     reason = "the SDK agent tests share this mock and use helpers this suite does not"
 )]
 mod support;
+use crate::support::{inspect_telemetry as inspect_telemetry_fixture, memory};
 use ployz_store::testing::backend::PinAs;
 use support::*;
 
 use std::{num::NonZeroU64, process::Stdio, sync::atomic::Ordering, time::Duration};
 
 use ployz::deploy::{
-    DeployError, DeployEvent, DeployIntent, DeployOperation, DeployOutcome, DeployWarning,
-    ExecutionError, FailedOperation, OperationStatus, PlanError, PruneRefusal, VolumeFate,
+    DeployClientExt as _, DeployError, DeployEvent, DeployIntent, DeployOperation, DeployOutcome,
+    DeployWarning, ExecutionError, FailedOperation, OperationStatus, PlanError, PruneRefusal,
+    VolumeFate,
 };
 use ployz_core::{
     ContainerId, MachineId, MachineStorageObservation, Namespace, OperationPhase,

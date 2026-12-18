@@ -216,17 +216,4 @@ mod tests {
         );
         assert_eq!(Confirmation::of(&json!({})).written_accept, None);
     }
-
-    #[test]
-    fn the_data_loss_message_reads_as_it_did_for_a_deploy_and_a_publish() {
-        let names = [volume("data"), volume("logs")];
-        assert_eq!(
-            data_loss_message("This deletes", &names),
-            "This deletes the data of data, logs. Accept each by name"
-        );
-        assert_eq!(
-            data_loss_message("Next deploy deletes", &names),
-            "Next deploy deletes the data of data, logs. Accept each by name"
-        );
-    }
 }

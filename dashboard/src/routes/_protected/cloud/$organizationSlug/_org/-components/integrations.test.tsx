@@ -89,6 +89,53 @@ it("sends nothing when the passkey doesn't approve the key, and says why on the 
   expect(functions.setPrivateAccessServerFn).not.toHaveBeenCalled();
 });
 
+it("resends the same approval without asking the passkey again when Cloud didn't answer", async () => {
+  observed = servers("none", "none");
+  await show();
+  const set = vi.mocked(functions.setPrivateAccessServerFn);
+  set.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  fireEvent.change(screen.getByLabelText("Auth key"), { target: { value: KEY } });
+  await act(async () => { fireEvent.submit(screen.getByLabelText("Auth key").closest("form") as HTMLFormElement); });
+
+  changing = () => {
+    observed = servers("running", "running");
+    return Promise.resolve({ servers: [{ id: FRA, name: "fra-1", router: true }, { id: AMS, name: "ams-1", router: true }], failures: [] });
+  };
+  await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Try again" })); });
+
+  expect(await screen.findByText("Connected")).toBeTruthy();
+  expect(set).toHaveBeenCalledTimes(2);
+  expect(set.mock.calls[1]).toEqual(set.mock.calls[0]);
+  expect(approvedKey.sealAndApprove).toHaveBeenCalledOnce();
+});
+
+it("asks the passkey again after the Servers refuse the approval", async () => {
+  observed = servers("none", "none");
+  await show();
+  const set = vi.mocked(functions.setPrivateAccessServerFn);
+  set.mockRejectedValueOnce({ _tag: "PublicError", code: "VALIDATION_FAILED", message: "fra-1 refused: the passkey is not approved on this Machine" });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  fireEvent.change(screen.getByLabelText("Auth key"), { target: { value: KEY } });
+  await act(async () => { fireEvent.submit(screen.getByLabelText("Auth key").closest("form") as HTMLFormElement); });
+
+  expect(await screen.findByRole("link", { name: "Open Security" })).toBeTruthy();
+  changing = () => Promise.resolve({ servers: [], failures: [] });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Connect" })); });
+
+  expect(approvedKey.sealAndApprove).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the key and points to Security when a Server doesn't trust the passkey", async () => {
+  observed = servers("none", "none");
+  await show();
+
+  await connect({ servers: [], failures: [{ id: FRA, name: "fra-1", problem: "not_running", message: "fra-1 joins a tailnet only with your approval: the passkey is not approved on this Machine" }] }, servers("none", "none"));
+
+  expect(await screen.findByRole("link", { name: "Open Security" })).toBeTruthy();
+  expect((screen.getByLabelText("Auth key") as HTMLInputElement).value).toBe(KEY);
+});
+
 it("calls a Server that didn't answer Connect running once it reports its router running, not refused", async () => {
   observed = servers("none", "none");
   await show();

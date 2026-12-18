@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { ChangeKind } from "@ployz/sdk";
 import { ArrowRightIcon, MinusIcon, MoreVerticalIcon, PencilIcon, PlusIcon, Undo2Icon } from "lucide-react";
+import { RelativeTime } from "#/components/relative-time";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
@@ -21,7 +22,6 @@ export type EnvironmentChangesReviewProps = {
   unsavedChanges?: number;
   waits?: readonly DeployWait[];
   canDeploy: boolean;
-  pausedServices?: readonly string[];
   /** Working State differs from Saved State: Save only saves it without deploying. */
   canSave: boolean;
   /** The latest Save when every Deploy of it ran nothing, so its changes never reached a Server. */
@@ -42,6 +42,16 @@ export type EnvironmentChangesReviewProps = {
   onDiscardRow: (group: ChangeGroup, path: string) => void;
   /** Lists after the changes: the broken references. */
   after?: ReactNode;
+  authors?: readonly Authored[] | undefined;
+};
+
+export type Authored = {
+  key: string;
+  name: string | null;
+  at: Date | null;
+  why?: ReactNode;
+  groups: ChangeGroup[];
+  onDiscard?: (() => void) | undefined;
 };
 
 /**
@@ -49,8 +59,8 @@ export type EnvironmentChangesReviewProps = {
  * Save only in the footer.
  */
 export function EnvironmentChangesReview(props: EnvironmentChangesReviewProps) {
-  const { environment, canSave, canDeploy, totalChanges, unsavedChanges = totalChanges, waits = [], onClose, after, message, onMessageChange, ranNothingSave = null, pausedServices = [] } = props;
-  const staged = canSave || totalChanges > 0 || pausedServices.length > 0;
+  const { environment, canSave, canDeploy, totalChanges, unsavedChanges = totalChanges, waits = [], onClose, after, message, onMessageChange, ranNothingSave = null } = props;
+  const staged = canSave || totalChanges > 0;
   const saving = !canSave ? "saved, not deployed" : unsavedChanges > 0 && unsavedChanges < totalChanges ? `${unsavedChanges} not yet saved` : "not yet saved";
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -59,7 +69,6 @@ export function EnvironmentChangesReview(props: EnvironmentChangesReviewProps) {
           <DialogTitle>Environment changes</DialogTitle>
           <DialogDescription>
             {!staged ? "Nothing staged here"
-              : totalChanges === 0 && !canSave ? `Auto-deploy paused for ${listNames([...pausedServices])}.`
               : `${plural(totalChanges, "change")} in ${environment}, ${saving}.`}
             {staged && ranNothingSave !== null ? ` Save #${ranNothingSave}'s deploy ran nothing, so none of its changes reached a server.` : null}
           </DialogDescription>
@@ -72,12 +81,33 @@ export function EnvironmentChangesReview(props: EnvironmentChangesReviewProps) {
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
           {staged ? <WaitList waits={waits} /> : null}
-          {staged ? <ChangeGroups {...props} /> : null}
+          {staged && props.authors ? props.authors.map((author) => <AuthorSection key={author.key} author={author} {...props} />)
+            : staged ? <ChangeGroups {...props} /> : null}
           {after ? <div className="flex flex-col gap-3">{after}</div> : null}
         </div>
         {staged ? <Footer {...props} /> : null}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function AuthorSection({ author, ...props }: EnvironmentChangesReviewProps & { author: Authored }) {
+  if (author.name === null) return <ChangeGroups {...props} groups={author.groups} />;
+  return (
+    <section aria-label={author.name}>
+      <div className="flex items-center gap-3 border-b py-1.5">
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium">
+            {author.name}{author.at ? <span className="font-normal text-muted-foreground"> · <RelativeTime date={author.at} /></span> : null}
+          </p>
+          {author.why ? <p className="text-xs text-muted-foreground">{author.why}</p> : null}
+        </div>
+        {author.onDiscard ? (
+          <Button variant="ghost" size="sm" className="text-muted-foreground" disabled={props.busy?.has("discarding")} onClick={author.onDiscard}>Discard</Button>
+        ) : null}
+      </div>
+      <ChangeGroups {...props} groups={author.groups} />
+    </section>
   );
 }
 
@@ -152,6 +182,11 @@ export function ChangeGroups({ groups, onDiscardNode, onDiscardRow, discarding }
                 {group.unreached ? <span className="shrink-0 text-muted-foreground">Not reached</span> : null}
               </p>
               {row.loss !== undefined ? <p className="text-destructive">{row.loss}</p> : null}
+              {row.publicDomains?.map((domain) => (
+                <p key={domain} className="text-warning">
+                  {row.label === "Custom domain" ? "Public, without Ployz login" : `${domain} is public, without Ployz login`}
+                </p>
+              ))}
               {row.detail !== undefined ? <p className="text-muted-foreground">{row.detail}</p> : null}
               {row.steps?.length ? <p className="text-muted-foreground">{row.steps.join(" · ")}</p> : null}
               {restarts}
@@ -232,9 +267,9 @@ export function Value({ kind, before, after }: { kind: ChangeKind; before: strin
   return (
     <span className="ph-no-capture flex max-w-[min(15rem,40vw)] min-w-0 items-center justify-end gap-1.5 font-mono text-xs" title={shown}>
       {kind === "update" && before ? (
-        <><span className="truncate text-muted-foreground">{before}</span><ArrowRightIcon className="size-3 shrink-0 text-muted-foreground" /></>
+        <><span className="overflow-hidden text-ellipsis whitespace-pre text-muted-foreground">{before}</span><ArrowRightIcon className="size-3 shrink-0 text-muted-foreground" /></>
       ) : null}
-      <span className={cn("truncate", kindText[kind], kind === "remove" && "line-through")}>{shown}</span>
+      <span className={cn("overflow-hidden text-ellipsis whitespace-pre", kindText[kind], kind === "remove" && "line-through")}>{shown}</span>
     </span>
   );
 }

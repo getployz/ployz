@@ -1,6 +1,6 @@
 ---
 name: verify-copy-order
-description: Model-check how Deploy runs order their copies by gen (the run's one gen minted at execution start from the operator's clock and the plan's newest copy, the destination's OlderThanIn guard, the boot pass) against two operators, a skewed clock, a stale plan snapshot, a dead run's late steps, replication lag and a power cycle, with the Stateright model in core/crates/ployz-verify/src/copy_order.rs. Use when a change touches core/crates/ployz-decide/src/copy_gen.rs, Gens or Start in core/crates/ployz/src/deploy/exec/gens.rs, Facts::newest_copy in deploy/planning.rs, Approved::confirm in deploy/pipeline.rs, or newer_in in ployzd's machine/local_machine/rotation.rs.
+description: Model-check how Deploy runs order their copies by gen (the run's one gen minted at execution start from the operator's clock and the plan's newest copy, the destination's OlderThanIn guard, the boot pass) against two operators, a skewed clock, a stale plan snapshot, a dead run's late steps, replication lag and a power cycle, with the Stateright model in core/crates/ployz-verify/src/copy_order.rs. Use when a change touches core/crates/ployz-decide/src/copy_gen.rs, Gens or Start in core/crates/ployz-client/src/deploy/exec/gens.rs, Facts::newest_copy in deploy/planning.rs, Approved::confirm in deploy/pipeline.rs, or newer_in in ployzd's machine/local_machine/rotation.rs.
 ---
 
 # Verify copy order

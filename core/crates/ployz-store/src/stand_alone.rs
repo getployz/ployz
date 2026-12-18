@@ -181,12 +181,11 @@ fn text_of(part: &ValuePart, chain: &[Owner], depth: usize) -> Option<String> {
             .any(|producer| producer.owner_lineage_id == *lineage_id)
     })?;
     let owner = chain.get(at)?;
-    let producer = owner
-        .producers
-        .iter()
-        .find(|producer| producer.owner_lineage_id == *lineage_id && producer.key == *key)?;
+    let producer = owner.producers.iter().find(|producer| {
+        producer.owner_lineage_id == *lineage_id && producer.key.eq_ignore_ascii_case(key)
+    })?;
     match &producer.value {
-        SavedVariableValue::Literal { value } if key == PRIVATE_DOMAIN_KEY => {
+        SavedVariableValue::Literal { value } if producer.key == PRIVATE_DOMAIN_KEY => {
             Some(private_dns::qualify(value, owner.namespace.as_ref()?))
         }
         SavedVariableValue::Literal { value } => Some(value.clone()),

@@ -1,4 +1,4 @@
-import type { RowOp, ServiceObservation } from "@ployz/sdk";
+import type { MachineRow, RowOp, ServiceObservation } from "@ployz/sdk";
 import { FOURS, NORMAL, ONES, TWOS } from "#/modules/metrics/metrics.verify-fixture";
 import { requirements } from "#/modules/runtime/daemon-compat";
 import { applyBrowserOps, rowOpsForBrowser } from "#/modules/runtime/runtime-row-projection";
@@ -48,14 +48,42 @@ export const verifyKinRuntimeRows = (): RuntimeRow[] => {
   return project(ops);
 };
 
-/** The browser rows `FAKE_SERVERS` shows: four Servers, one down and one on an older Ployz, and six Services. */
+const wedged = (row: MachineRow): MachineRow => ({
+  ...row,
+  machine: {
+    ...row.machine,
+    runtime: { ...row.machine.runtime, health: { storage: { state: "wedged", since_unix_seconds: Math.floor(Date.now() / 1000) - 42 * 60, command: "zfs list" } } },
+  },
+});
+
+const posture = (row: MachineRow): MachineRow => ({
+  ...row,
+  machine: {
+    ...row.machine,
+    runtime: {
+      ...row.machine.runtime,
+      memory_total_bytes: 2_000_000_000,
+      host_posture: {
+        swap_total_bytes: 0,
+        swap_free_bytes: 0,
+        reboot_required: true,
+        automatic_updates: true,
+        ssh_password_auth: false,
+        public_listeners: [{ protocol: "tcp", port: 22 }, { protocol: "tcp", port: 80 }, { protocol: "tcp", port: 443 }, { protocol: "udp", port: 51820 }],
+      },
+    },
+  },
+});
+
+export const verifyRuntimeMachineRows = () => [
+  posture(machine(NORMAL, "fra-1", "up", "0.3.0", [requirements.liveLogs.capability], "fra")),
+  machine(ONES, "fra-2", "down", "0.3.0", [requirements.liveLogs.capability], "fra"),
+  machine(TWOS, "syd-1", "up", "0.2.4", [requirements.liveLogs.capability], "syd"),
+  wedged(machine(FOURS, "ams-1", "up", "0.3.0", [requirements.liveLogs.capability])),
+];
+
 export const verifyRuntimeRows = (): RuntimeRow[] => {
-  const ops: RowOp[] = [
-    machine(NORMAL, "fra-1", "up", "0.3.0", [requirements.liveLogs.capability], "fra"),
-    machine(ONES, "fra-2", "down", "0.3.0", [requirements.liveLogs.capability], "fra"),
-    machine(TWOS, "syd-1", "up", "0.2.4", [requirements.liveLogs.capability], "syd"),
-    machine(FOURS, "ams-1", "up", "0.3.0", [requirements.liveLogs.capability]),
-  ].map((row) => ({ op: "put", kind: "machine", row }));
+  const ops: RowOp[] = verifyRuntimeMachineRows().map((row) => ({ op: "put", kind: "machine", row }));
   for (const container of [
     ...service("api", [NORMAL, TWOS]),
     ...service("cron", [NORMAL]),

@@ -10,6 +10,7 @@ import { FormDevtoolsPanel } from "@tanstack/react-form-devtools";
 import { ReactQueryDevtoolsPanel } from "@tanstack/react-query-devtools";
 import { ThemeProvider } from "#/components/theme-provider";
 import { Toaster } from "#/components/ui/sonner";
+import { IdentityStep } from "#/modules/passkeys/identity-step-dialog";
 import { getAuthSession } from "#/auth/auth";
 import {
   getServerThemeClassName,
@@ -73,10 +74,14 @@ export const Route = createRootRouteWithContext<{
 function RootComponent() {
   const { theme } = Route.useLoaderData();
   useEffect(() => writeTimeZone(), []);
+  useEffect(() => {
+    void import("@ployz/sdk/warm").then(({ warmWasm }) => warmWasm()).catch(() => undefined);
+  }, []);
   return (
     <ThemeProvider theme={theme}>
       <Outlet />
       <Toaster />
+      <IdentityStep />
     </ThemeProvider>
   );
 }

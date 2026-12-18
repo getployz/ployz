@@ -104,34 +104,32 @@ the data changed since, the push keeps it and your next deploy asks; see
 **Settings → Source** shows two rows for a service that builds from a Git branch:
 
 - **Running** is the commit the service runs, with its title. Click the commit to open it on GitHub.
-- **Latest** is the newest commit on the branch, with how far behind the service is and when it
-  was committed, such as `3 commits behind · 2 hours ago`. If the branch was rewritten so the
-  running commit isn't on it anymore, it says `Branch changed`.
+- With **Auto-deploy** off, **Update available** shows when the branch has a newer commit, with the
+  running and newest commits and how many commits apart they are, such as
+  `a1b2c3d → 9f8e7d6 · 3 commits`. The service's card says **Update available** too.
 
-**Deploy latest** builds and deploys the newest commit, using the service's last saved settings.
-Staged changes stay staged.
+An update is only information until you take it. **Update** stages the newest commit as a change:
+**Environment changes** lists it as `Commit a1b2c3d → 9f8e7d6`, and **Discard** drops it. Your next
+**Deploy** builds and runs that commit, and your passkey signs it as the pick. Changing the
+repository or branch drops a staged update. With **Auto-deploy** on, pushes deploy on their own and
+no update shows.
 
-**Deploy** builds the newest commit of every service it deploys, so **Environment changes** lists a
-`Commit 3f2a91c → 9c1d0e4` row for each one it moves, with how many commits that is. When a deploy
-takes a service back to an older commit and **Auto-deploy** is on, the row says
-`Next push replaces it`.
-
-From the CLI, `ployz status` adds a line for each service that runs behind its branch, and suggests
-the command that catches it up:
+From the CLI, `ployz status` adds a line for each service with an update, and suggests the command
+that stages it:
 
 ```text
 $ ployz status
 ...
-web = 3 commits behind main (9c1d0e4, 2h ago)
-next: ployz deploy web --latest
+web = Update available: a1b2c3d → 9f8e7d6 (3 commits)
+next: ployz update web
 ```
 
-`ployz deploy web --latest` deploys web's saved settings at the newest commit on its branch, and
-leaves staged changes staged. It prints the commits it moves between:
+`ployz deploy web --latest` still deploys web's saved settings at the newest commit on its branch
+right away, and leaves staged changes staged. It prints the commits it moves between:
 
 ```text
 $ ployz deploy web --latest
-web  Commit 3f2a91c → 9c1d0e4 (3 commits)
+web  Commit a1b2c3d → 9f8e7d6 (3 commits)
 ```
 
 Agents do the same with the `deploy` tool's `latest` option.
@@ -141,15 +139,17 @@ Agents do the same with the `deploy` tool's `latest` option.
 Your servers deploy a push only under an automatic deploy rule you approve from an
 [approved device](../servers/manage-servers.md#what-needs-an-approved-device), or with a
 [passkey](../servers/manage-servers.md#add-a-passkey) your servers trust. The rule stands for
-every future push, so each approval is its own prompt.
+every future push. In the 15 minutes after you use your passkey, the dashboard signs it without
+asking again; see [This browser](../account/security.md#this-browser).
 
 In the dashboard, connect a service to its repository and click **Save**. Save shows the
-repository and branch, the builder, the servers and each service's settings, and **Save with
-passkey** signs the rule with what you save, in one prompt. A later Save asks again only when it
+repository and branch, the builder, the servers and each service's settings, and **Save**
+asks for your passkey once, for the rule and what you save, unless you used it in the last 15
+minutes. A later Save asks again only when it
 changes something the rule covers. Each branch deploys under its own rule, which covers every service that builds from that
 branch, whatever its **Auto-deploy**. One Save renews one branch's rule. If it changes services on
-another branch too, that branch's pushes show **On hold** under **Automatic deploys** until your
-next deploy signs its rule again. A service on a branch with no rule gets one when you deploy it, and a
+another branch too, new pushes to that branch wait for your next deploy, which signs its rule
+again. A service on a branch with no rule gets one when you deploy it, and a
 service moving to another branch comes off its old branch's rule in the same prompt.
 
 **Deploy** does the same: when no rule approves what it saves, even before you have one, its
@@ -180,16 +180,17 @@ the tap, the deploy is refused:
 `Automatic deploys changed since you looked. Check them, then try again.`
 
 In **Settings**, click the environment: **Automatic deploys** lists each rule, such as **Pushes to main**.
-`ployz github rule ls` lists them too, each **on**, **on hold** or **revoked**.
-**Approve again** signs its next generation in one prompt, for the services, settings and servers as
-they are now. Use it when pushes to the branch are on hold, after you add a server, or when a push
-is refused. Save or discard any staged changes first. Approving again pins Ployz's own builder.
+`ployz github rule ls` lists them too, each **on**, **waits for deploy** or **revoked**. A rule
+waits for deploy when a service it covers changed since it was signed. New pushes then wait: the
+branch's latest commit shows on the canvas as a change, and your next deploy signs the rule again,
+for the services, settings and servers as they are now.
 
 **Revoke** ends that rule with one prompt, and leaves the environment's other rules as they are.
+If your servers don't trust your passkey, the dialog says so before it asks, with a link to
+**Security**. If Ployz Cloud doesn't answer, **Try again** doesn't ask for your passkey again.
 Pushes to its branch stop deploying under it, each server refuses
 the rule once it sees the ending, and a Save never approves it again. A **Deploy** of a service the rule built shows the rule again, as
-`Approves pushes from acme/web on main`, and your passkey signs it with the deploy. **Approve
-again** does the same without deploying. If the rule changed after the page loaded, for example
+`Approves pushes from acme/web on main`, and your passkey signs it with the deploy. If the rule changed after the page loaded, for example
 in another tab, nothing is revoked:
 `The rule changed since this page loaded. Reload.`
 A deploy signed before you revoked the rule, and sent after, deploys nothing:
@@ -199,7 +200,7 @@ When Save or Deploy can't ask your passkey for the rule, for example because a s
 your servers don't trust your passkey, or a server runs an older `ployz`, it goes on without the
 rule and tells you why. Pushes then hold until a Deploy signs the rule. If you can stage changes but
 not deploy them, Save never asks: it tells you when pushes hold until someone who can deploy
-approves the rule. **Approve again** saves nothing when it can't sign the rule, and says why. When none of your servers checks approvals, pushes deploy without a rule:
+approves the rule. When none of your servers checks approvals, pushes deploy without a rule:
 `None of your servers checks approvals, so pushes deploy without a rule.`
 
 There's no separate command to approve a rule. From the CLI, `ployz deploy` signs it with your
@@ -282,10 +283,11 @@ deploy of another environment from it builds on your servers.
 
 - **A saved change waits for you.** A Save or Deploy in the dashboard, or `ployz deploy`, signs
   the change with the rule. A change saved without it, such as a CLI save with no deploy, to a service the rule covers, its settings or
-  how it builds, or a new service that builds from the rule's branch, holds pushes until you
-  approve the rule again. Settings shows **Pushes to main are on hold** with what changed: click
-  **Approve again**. Your next Deploy, or `ployz deploy`, also signs the rule with it and names
-  what changed, as `changed     web since the last approval`. A push that changes only
+  how it builds, or a new service that builds from the rule's branch, makes new pushes wait for
+  your next deploy. The latest waiting commit shows on the canvas as a change to deploy, and the
+  service's **Auto-deploy** says **New pushes wait for your next deploy.** Your next Deploy, or
+  `ployz deploy`, signs the rule and names what changed, as
+  `changed     web since the last approval`. A push that changes only
   the code deploys as before, and so does a new replica count.
 - **A push carries every saved change.** It deploys the environment as saved, so a service
   no rule approves, such as a new one that builds from another repository, goes with it and
@@ -294,8 +296,8 @@ deploy of another environment from it builds on your servers.
   and the next push deploys.
 - **A new server waits for a service that keeps data there.** The rule names the servers it was
   approved for. A service with a volume, a folder from its server or other host access runs only
-  on those, so after you [add a server](../servers/add-a-server.md), click **Approve again**
-  under **Automatic deploys**, or deploy: either signs the rule again for every server. A service that keeps nothing on its server runs on any server.
+  on those, so after you [add a server](../servers/add-a-server.md), deploy: that signs the rule
+  again for every server. A service that keeps nothing on its server runs on any server.
 - **Pause pushes** for one service by turning off its **Auto-deploy**. The rule stands, so
   **Deploy** still builds the branch's newest commit with no prompt.
 - **Revoke it** under **Automatic deploys**, or with `ployz github rule end`. When more than one
@@ -342,8 +344,7 @@ ployz deploy web --at 3f2a91c
 It prints the same rows, and your yes signs the version with this device. A version that needs
 signing always asks, even with `--yes`. A CI or agent key can't pick a version.
 
-An agent asks with its `deploy` tool's `at`: one service and a full commit SHA. You approve it
-like [any deploy the agent asks for](../account/connect-an-agent.md#approve-a-deploy).
+An agent can't pick a version. It asks you to choose **Deploy a version…** here instead.
 
 - **Auto-deploy stays as it is.** With it on, the review says **Next push replaces it**: your
   next push deploys the branch's newest commit again. Turn **Auto-deploy** off first to stay on

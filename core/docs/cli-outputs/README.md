@@ -39,7 +39,7 @@ Totals: 666 command blocks (store 228, cloud 144, cluster 114, cloud-cluster 180
 
 ## The contract as the code states it
 
-From `core/crates/ployz/src/ui/result.rs` and `ui/exit.rs`:
+From `core/crates/ployz-ui/src/result.rs` and `exit.rs`:
 
 ```
                   without --json               with --json

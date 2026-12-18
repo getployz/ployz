@@ -19,6 +19,7 @@ const fn call(command: &'static str, args: &'static [&'static str]) -> Call {
 }
 
 const CALLS: &[Call] = &[
+    call("apply", &["apply", "--yes"]),
     call(
         "approval approve",
         &[
@@ -32,6 +33,26 @@ const CALLS: &[Call] = &[
         "approval wait",
         &["approval", "wait", "6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a"],
     ),
+    call(
+        "backup add",
+        &[
+            "backup",
+            "add",
+            "https://s3.example.com/backups",
+            "--credentials-stdin",
+        ],
+    ),
+    call(
+        "backup adopt",
+        &[
+            "backup",
+            "adopt",
+            "https://s3.example.com/backups",
+            "--credentials-stdin",
+        ],
+    ),
+    call("backup list", &["backup", "list"]),
+    call("backup now", &["backup", "now", "data"]),
     call("build", &["build"]),
     call("cloud reset", &["cloud", "reset", "--yes"]),
     call("cluster name", &["cluster", "name"]),
@@ -99,6 +120,7 @@ const CALLS: &[Call] = &[
     call("history undo", &["history", "undo", "1", "--preview"]),
     call("ingress", &["ingress"]),
     call("ingress use", &["ingress", "use", "public"]),
+    call("init", &["init"]),
     call("key add", &["key", "add", "--ci", "--env", "production"]),
     call("key ls", &["key", "ls"]),
     call("key rm", &["key", "rm", "ABCD-EFGH"]),
@@ -117,6 +139,7 @@ const CALLS: &[Call] = &[
     call("org use", &["org", "use", "acme"]),
     call("permissions", &["permissions"]),
     call("permissions check", &["permissions", "check", "deploy"]),
+    call("plan", &["plan"]),
     call("preview close", &["preview", "close", "42"]),
     call("preview deploy", &["preview", "deploy", "42"]),
     call("preview ls", &["preview", "ls"]),
@@ -182,8 +205,12 @@ const CALLS: &[Call] = &[
     call("service stop", &["service", "stop", "web"]),
     call("set", &["set", "web.replicas=3"]),
     call("status", &["status"]),
+    call("template install", &["template", "install", "postgres"]),
+    call("template ls", &["template", "ls"]),
+    call("template show", &["template", "show", "postgres"]),
     call("trash rm", &["trash", "rm", "shop", "--yes"]),
     call("unset", &["unset", "web.replicas"]),
+    call("update", &["update", "web"]),
     call("volume add", &["volume", "add", "data"]),
     call("volume failover", &["volume", "failover", "data"]),
     call("volume inspect", &["volume", "inspect", "data"]),
@@ -244,6 +271,7 @@ const CALLS: &[Call] = &[
     call("link", &["link"]),
     call("login", &["login"]),
     call("logout", &["logout"]),
+    call("open", &["open", "grafana.example.com"]),
     call("logs", &["logs", "web"]),
     call("server logs", &["server", "logs"]),
     call("exec", &["exec", "web", "--", "true"]),
@@ -261,6 +289,7 @@ fn ployz(home: &std::path::Path, args: &[&str], json: bool) -> Output {
         .args(args)
         .current_dir(home)
         .env("HOME", home)
+        .env("PLOYZ_TEMPLATES_URL", ployz_store::testing::catalog::url())
         .env("AI_AGENT", "off")
         .env(
             "PLOYZ_STORE",

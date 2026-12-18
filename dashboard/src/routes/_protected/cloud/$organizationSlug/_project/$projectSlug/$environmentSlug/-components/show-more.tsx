@@ -1,11 +1,21 @@
 import { Button } from "#/components/ui/button";
 import { Skeleton } from "#/components/ui/skeleton";
 
-/** Skeleton rows standing in for a list page on its way. */
-export function ListRowSkeletons() {
-  return <div aria-hidden className="flex flex-col gap-3 p-2">
-    {[0, 1, 2].map((row) => <div key={row} className="flex flex-col gap-1.5"><Skeleton className="h-4 w-48" /><Skeleton className="h-3 w-32" /></div>)}
-  </div>;
+/** Skeleton rows sized to match `Item size="sm"` list rows (66px tall, gap-1) for zero layout shift. */
+export function ListRowSkeletons({ count = 3 }: { count?: number }) {
+  return (
+    <div aria-hidden className="flex flex-col gap-1">
+      {Array.from({ length: count }, (_, row) => (
+        <div key={row} className="flex w-full items-center justify-between gap-2.5 rounded-lg border border-transparent px-3 py-2.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <Skeleton className="h-5 w-48 max-w-full" />
+            <Skeleton className="h-5 w-32 max-w-full" />
+          </div>
+          <Skeleton className="h-4 w-16 shrink-0" />
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /** The end of a paged list: Show more while another page exists, skeleton rows while it loads. */

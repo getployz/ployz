@@ -92,7 +92,6 @@ const authority = fakeGithubAuthority({ connect: users.connect }).service;
 
 const stateOf = (location: string) => new URL(location).searchParams.get("state") ?? "";
 const landing = (path: string) => Object.fromEntries(new URL(path, "http://cloud").searchParams);
-const landingPage = (path: string) => new URL(path, "http://cloud").pathname;
 
 it.live("links only installations the person who started the connect owns on GitHub, in any Organization they manage", () =>
   Effect.gen(function* () {
@@ -119,11 +118,10 @@ it.live("links only installations the person who started the connect owns on Git
 
     const shopInstall = stateOf(yield* run(startGithubConnect(ada, "shop", false)));
     const [body, signature] = shopInstall.split(".");
-    const forge = (value: { organizationId: string; userId: string; expiresAt: number; existing: boolean; returnTo?: string }) => `${Buffer.from(JSON.stringify(value)).toString("base64url")}.${signature}`;
+    const forge = (value: { organizationId: string; userId: string; expiresAt: number; existing: boolean }) => `${Buffer.from(JSON.stringify(value)).toString("base64url")}.${signature}`;
     const forged = forge({ organizationId: LAB, userId: ada.userId, expiresAt: Date.now() + 60_000, existing: true });
-    const forgedReturn = forge({ organizationId: SHOP, userId: ada.userId, expiresAt: Date.now() + 60_000, existing: false, returnTo: "//evil.test" });
     const complete = (actor: typeof ada, params: Record<string, string>) => run(completeGithubConnect(actor, new URLSearchParams(params)));
-    for (const state of ["", "nonsense", forged, forgedReturn, `${body}.${"A".repeat(signature?.length ?? 0)}`]) {
+    for (const state of ["", "nonsense", forged, `${body}.${"A".repeat(signature?.length ?? 0)}`]) {
       expect(yield* failure(completeGithubConnect(ada, new URLSearchParams({ state, code: "ada-code" })))).toBe("Forbidden");
     }
     expect(yield* failure(completeGithubConnect(bob, new URLSearchParams({ state: shopInstall, code: "ada-code" })))).toBe("Forbidden");
@@ -151,13 +149,6 @@ it.live("links only installations the person who started the connect owns on Git
     }
     expect(landing(yield* complete(bob, { state: labExisting, code: "mallory-code" }))).toEqual({ section: "github", connect: "not-admin" });
     expect(yield* linked(LAB)).toEqual([]);
-
-    // A connect started from setup lands back on setup, with the same outcome or offer.
-    const labSetup = stateOf(yield* run(startGithubConnect(bob, "lab", true, "setup")));
-    const fromSetup = yield* complete(bob, { state: labSetup, code: "mallory-code" });
-    expect([landingPage(fromSetup), landing(fromSetup)]).toEqual(["/cloud/lab/~/setup", { connect: "not-admin" }]);
-    const offeredOnSetup = yield* complete(bob, { state: labSetup, code: "carol-code" });
-    expect([landingPage(offeredOnSetup), Object.keys(landing(offeredOnSetup))]).toEqual(["/cloud/lab/~/setup", ["offer"]]);
 
     const offered = landing(yield* complete(bob, { state: labExisting, code: "carol-code" }));
     expect(offered["section"]).toBe("github");

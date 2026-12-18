@@ -1,7 +1,7 @@
 import type { CertificateObservation, ContainerObservation, DockerVolume, MachineRow, MachineRuntime, RowOp, RuntimeView, Sealing } from "@ployz/sdk";
 import { Schema } from "effect";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
-import { isBuilding } from "#/modules/machines/server-status";
+import { degradedSubsystem, isBuilding } from "#/modules/machines/server-status";
 import { machineStorage } from "#/modules/runtime/runtime-view";
 import {
   runtimeCertificateRecordSchema,
@@ -44,9 +44,24 @@ function machineForBrowser({ machine, membership, heard }: MachineRow, derived: 
     capabilities: [...(machine.runtime.capabilities ?? [])],
     sealing: runtimeSealing(machine.runtime),
     storage: machineStorage({ machine }),
+    degraded: degradedSubsystem(machine.runtime),
+    hostPosture: hostPosture(machine.runtime),
     membership,
     heard: heard ?? null,
   }, strict);
+}
+
+function hostPosture({ host_posture: posture, memory_total_bytes }: MachineRuntime) {
+  if (!posture) return null;
+  return {
+    memoryTotalBytes: memory_total_bytes ?? null,
+    swapTotalBytes: posture.swap_total_bytes ?? null,
+    swapFreeBytes: posture.swap_free_bytes ?? null,
+    rebootRequired: posture.reboot_required ?? null,
+    automaticUpdates: posture.automatic_updates ?? null,
+    sshPasswordAuth: posture.ssh_password_auth ?? null,
+    publicListeners: posture.public_listeners?.map(({ protocol, port }) => ({ protocol, port })) ?? null,
+  };
 }
 
 function runtimeSealing(runtime: MachineRuntime & { sealing?: Sealing | null }) {

@@ -262,7 +262,7 @@ export const cancelMachineRemoveAttemptActivity = Effect.fn(
 
 export const loadMachineDataLoss = Effect.fn("MachineRemoval.loadDataLoss")(
   function* (actor: Actor, input: LoadMachineDataLossInput) {
-    const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:remove");
+    const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:read");
     const runtime = yield* OrganizationRuntime;
     const session = yield* runtime.open(organization.id);
     if (session.status !== "connected") {

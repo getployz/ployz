@@ -5,6 +5,6 @@ disallowed-methods = [
     { path = "ployz_store::Command::decode", reason = "pass whole_numbers(value): napi hands whole numbers above u32::MAX over as floats" },
     { path = "ployz_store::Command::sent", reason = "pass whole_numbers(value): napi hands whole numbers above u32::MAX over as floats" },
     { path = "ployz_agent_tools::start", reason = "pass whole_numbers(value): napi hands whole numbers above u32::MAX over as floats" },
-    { path = "ployz::sdk::github_report", reason = "pass whole_numbers(value): napi hands whole numbers above u32::MAX over as floats" },
-    { path = "ployz::sdk::Session::volume_switch", reason = "pass whole_numbers(value): napi hands whole numbers above u32::MAX over as floats" },
+    { path = "ployz_client::sdk::github_report", reason = "pass whole_numbers(value): napi hands whole numbers above u32::MAX over as floats" },
+    { path = "ployz_client::sdk::Session::volume_switch", reason = "pass whole_numbers(value): napi hands whole numbers above u32::MAX over as floats" },
 ]

@@ -1257,6 +1257,7 @@ mod tests {
         #[test]
         fn a_sigterm_mid_build_unwinds_its_staged_values_and_capture() {
             use std::os::unix::fs::PermissionsExt as _;
+            let _host_builder = ployz_build::test_support::hold_host_builder();
             let directory = tempfile::tempdir().unwrap();
             let bin = directory.path().join("bin");
             let tmp = directory.path().join("tmp");

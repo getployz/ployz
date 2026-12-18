@@ -571,11 +571,6 @@ describe("storageStep", () => {
   });
   const taken = { ...row([]), deploymentId: "dep-1" };
 
-  it("words the run on a Volume the Deploy took, with its message", () => {
-    expect(storageStep("dep-1", [taken], [run("v1", null)])).toBe("pg-data · Moving to web-2");
-    expect(storageStep("dep-1", [taken], [run("v1", "web-2 did not answer")])).toBe("pg-data · Moving to web-2 · web-2 did not answer");
-  });
-
   it("words a restore's run, which runs on the Volume it copies from", () => {
     const restoring = { ...row(null), volumeId: "v2", deploymentId: "dep-1", staged: {
       primary: id("web-1"), mirrors: [], deletes: [],

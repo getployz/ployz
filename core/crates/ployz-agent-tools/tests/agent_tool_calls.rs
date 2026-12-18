@@ -11,10 +11,10 @@ use std::time::Duration;
 use ployz_store::testing::backend;
 
 use ployz_agent_tools::{
-    Act, Action, Ask, Call, CloudQuery, DashboardPage, Fix, Gate, Held, HeldOn, INSTRUCTIONS,
-    LabelChange, MetricsQuery, MetricsSince, MetricsSubject, Place, Refusal, STEP_BUDGET, Step,
-    StoreAt, Timestamp, ToolResult, VolumeRun, WAIT_CAP_SECONDS, Write, Writes, catalog, example,
-    lint, resume, start,
+    Act, Action, Ask, Call, CatalogQuery, CloudQuery, DashboardPage, Fix, Gate, Held, HeldOn,
+    INSTRUCTIONS, LabelChange, MetricsQuery, MetricsSince, MetricsSubject, Place, Refusal,
+    STEP_BUDGET, Step, StoreAt, Timestamp, ToolResult, VolumeRun, WAIT_CAP_SECONDS, Write, Writes,
+    catalog, example, lint, resume, start,
 };
 use ployz_core::{
     BuildConcurrencyUpdate, DeployOutcome, DeployPreview, MachineLogService, ServiceName,
@@ -146,6 +146,21 @@ fn answer(
             .map(|view| serde_json::to_value(view).unwrap()),
         Ask::Cloud(query) => cloud(Cloud::Ask(query)),
         Ask::Command(run) => published(&run),
+        Ask::Catalog(CatalogQuery::Index) => {
+            Ok(serde_json::to_value(ployz_store::testing::catalog::index()).unwrap())
+        }
+        Ask::Catalog(CatalogQuery::Template { id, variant }) => {
+            let index = ployz_store::testing::catalog::index();
+            ployz_store::template_catalog::find(&index, &id)
+                .and_then(|entry| entry.variant(variant.as_deref()))
+                .map(|_| {
+                    serde_json::to_value(ployz_store::testing::catalog::variant_spec(
+                        &id,
+                        variant.as_deref(),
+                    ))
+                    .unwrap()
+                })
+        }
     }
 }
 
@@ -734,6 +749,45 @@ fn a_new_volume_on_a_second_replica_is_refused_in_a_whole_sentence() {
         "data would be attached to web; set replicas to 1, or add it with shared writes on"
     );
     assert!(refusal.next.is_empty(), "{refusal:?}");
+}
+
+#[test]
+fn a_variable_comes_back_as_the_service_spells_it() {
+    let store = shop();
+    call(
+        &store,
+        "service_add",
+        json!({ "name": "web", "image": "traefik/whoami" }),
+        "add-1",
+    )
+    .ok();
+    let set = |env: Value, key: &str| {
+        call(
+            &store,
+            "service_update",
+            json!({ "service": "web", "set": { "env": env } }),
+            key,
+        )
+        .ok()
+    };
+    let added = set(
+        json!({ "http_proxy": "http://proxy:3128", "DATABASE_URL": "postgres://one" }),
+        "set-1",
+    );
+    assert_eq!(
+        added["changed"],
+        json!(["env.DATABASE_URL", "env.http_proxy"])
+    );
+    assert_eq!(
+        added["notes"],
+        json!(["web gets http_proxy exactly as typed, not HTTP_PROXY"])
+    );
+    let updated = set(json!({ "database_url": "postgres://two" }), "set-2");
+    assert_eq!(updated["changed"], json!(["env.DATABASE_URL"]));
+    assert_eq!(
+        updated["notes"],
+        json!(["web has DATABASE_URL, so this changed DATABASE_URL, not a new database_url"])
+    );
 }
 
 #[test]
@@ -1804,6 +1858,73 @@ fn an_undeployed_project_is_removed_in_one_call() {
 }
 
 #[test]
+fn environment_show_says_which_services_run_as_the_servers_report_them() {
+    let store = deployed_shop();
+    call(
+        &store,
+        "service_add",
+        json!({ "name": "worker", "image": "traefik/whoami" }),
+        "add-worker",
+    )
+    .ok();
+    let shown_as = |service: &str, state: &str, exit_code: Value, unanswered: Value, key: &str| {
+        let mut cloud = |cloud: Cloud| match cloud {
+            Cloud::Ask(CloudQuery::Containers { .. }) => Ok(json!({
+                "containers": [{
+                    "server": "web-1", "service": service, "state": state, "exit_code": exit_code,
+                    "health": null, "restarts": null, "image": "nginx", "deployment": null,
+                }],
+                "servers": ["web-1", "web-2"],
+                "seen": {
+                    "seen_by": null, "observed_at": null, "read_at": 0, "age_seconds": null,
+                    "from": "server", "unanswered": unanswered,
+                },
+            })),
+            Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+            Cloud::Act(act) => panic!("a read acts on nothing: {act:?}"),
+        };
+        let shown = drive(
+            &store,
+            in_org(),
+            "environment_show",
+            json!({}),
+            key,
+            &mut cloud,
+        )
+        .ok();
+        let status = shown["services"]
+            .as_array()
+            .and_then(|services| services.iter().find(|listed| listed["name"] == service))
+            .map(|listed| listed["status"].clone())
+            .unwrap_or_default();
+        (status, shown["note"].clone())
+    };
+    let shown = |state: &str, exit_code: Value, unanswered: Value, key: &str| {
+        shown_as("web", state, exit_code, unanswered, key)
+    };
+    assert_eq!(
+        shown("running", Value::Null, json!([]), "show-1"),
+        (json!("online"), Value::Null)
+    );
+    assert_eq!(
+        shown("exited", json!(130), json!([]), "show-2"),
+        (json!("crashed"), Value::Null)
+    );
+    assert_eq!(
+        shown("exited", json!(130), json!(["web-2"]), "show-3"),
+        (json!("cant_reach_servers"), Value::Null)
+    );
+    assert_eq!(
+        shown("exited", json!(130), json!(["web-1", "web-2"]), "show-4"),
+        (Value::Null, json!("No Server answered."))
+    );
+    assert_eq!(
+        shown_as("worker", "exited", json!(1), json!([]), "show-5"),
+        (json!("crashed"), Value::Null)
+    );
+}
+
+#[test]
 fn environment_show_lists_trash_and_undo_restores_from_it() {
     let store = shop();
     store
@@ -2509,7 +2630,11 @@ fn service_add_creates_a_database_from_its_template_with_a_password_nobody_sees(
         "db-0",
     )
     .refused();
-    assert_eq!(refusal.code, RpcErrorCode::InvalidArgument, "{refusal:?}");
+    assert_eq!(refusal.code, RpcErrorCode::NotFound, "{refusal:?}");
+    assert!(
+        refusal.valid.contains(&"postgres".to_owned()),
+        "{refusal:?}"
+    );
     let refusal = call(
         &store,
         "service_add",
@@ -2559,7 +2684,7 @@ fn service_add_creates_a_database_from_its_template_with_a_password_nobody_sees(
     );
     assert_eq!(
         settings["db.template"],
-        json!({ "id": "postgres", "version": 1 })
+        json!({ "id": "postgres", "version": 2 })
     );
     assert_eq!(
         settings["db.healthcheck"]["command"],
@@ -5076,6 +5201,8 @@ fn missing_targets() -> Vec<(&'static str, Value)> {
         ("metrics", json!({ "service": "web", "deployment": 99 })),
         ("volume_show", json!({ "volume": "nope" })),
         ("volume_show", json!({ "environment": "nope" })),
+        ("template_list", json!({ "category": "nope" })),
+        ("template_show", json!({ "template": "nope" })),
     ]
 }
 
@@ -5959,4 +6086,101 @@ fn an_agent_deploys_a_members_pull_request_as_a_preview_and_a_forks_waits_for_a_
         fork.message,
         "Not deployed: approve ada's commit with your passkey"
     );
+}
+
+#[test]
+fn template_tools_list_show_and_install() {
+    let store = shop();
+    let trusted = Trusted {
+        domains: ployz_store::DomainEvidence {
+            cluster_domain: Some(ployz_store::ClusterDomain {
+                name: ployz_store::Hostname::parse("org.ployz.app").unwrap(),
+                status: ployz_store::ClusterDomainStatus::Ready,
+            }),
+            ..ployz_store::DomainEvidence::default()
+        },
+        ..with_server()
+    };
+
+    let listed = drive_as(
+        &store,
+        (&who(), &trusted),
+        in_org(),
+        "template_list",
+        json!({}),
+        "tpl-list",
+        &mut no_cloud,
+    )
+    .ok();
+    assert_eq!(listed["templates"].as_array().unwrap().len(), 8);
+
+    let shown = drive_as(
+        &store,
+        (&who(), &trusted),
+        in_org(),
+        "template_show",
+        json!({ "template": "n8n" }),
+        "tpl-show",
+        &mut no_cloud,
+    )
+    .ok();
+    assert_eq!(shown["template"]["id"], json!("n8n"));
+
+    let installed = drive_as(
+        &store,
+        (&who(), &trusted),
+        in_org(),
+        "template_install",
+        json!({ "template": "n8n" }),
+        "tpl-install",
+        &mut no_cloud,
+    );
+    assert_eq!(installed.writes, 1);
+    let installed = installed.ok();
+    assert_eq!(installed["staged"], json!(true));
+    assert_eq!(installed["services"]["n8n"], json!("n8n"));
+    assert_eq!(installed["services"]["postgres"], json!("n8n-postgres"));
+    assert_eq!(
+        installed["services"].as_object().map(serde_json::Map::len),
+        Some(2)
+    );
+
+    let queue = drive_as(
+        &store,
+        (&who(), &trusted),
+        in_org(),
+        "template_install",
+        json!({ "template": "n8n", "variant": "queue", "name": "flows" }),
+        "tpl-install-queue",
+        &mut no_cloud,
+    )
+    .ok();
+    assert_eq!(queue["variant"], json!("queue"));
+    assert_eq!(queue["services"]["worker"], json!("flows-worker"));
+    assert_eq!(queue["services"]["redis"], json!("flows-redis"));
+
+    let unknown = drive_as(
+        &store,
+        (&who(), &trusted),
+        in_org(),
+        "template_install",
+        json!({ "template": "n8n", "variant": "cluster" }),
+        "tpl-install-unknown-variant",
+        &mut no_cloud,
+    )
+    .refused();
+    assert_eq!(unknown.code, RpcErrorCode::NotFound);
+
+    // Custom hostnames are refused in template_install (pointing to domain_set afterwards).
+    let custom_refused = drive_as(
+        &store,
+        (&who(), &trusted),
+        in_org(),
+        "template_install",
+        json!({ "template": "n8n", "domains": { "n8n": "n8n.example.com" } }),
+        "tpl-custom-domain",
+        &mut no_cloud,
+    )
+    .refused();
+    assert_eq!(custom_refused.code, RpcErrorCode::InvalidArgument);
 }

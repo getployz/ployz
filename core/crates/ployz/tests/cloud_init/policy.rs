@@ -200,7 +200,7 @@ async fn machine_init_and_add_send_policy_in_creation_without_an_update() {
             .unwrap()
             .machine
             .unwrap();
-        assert!(policy.matches(&observed));
+        assert_eq!(ployz_core::InitialMachinePolicy::from(&observed), policy);
         assert!(!events.entries().contains(&"update_machine"));
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -89,8 +89,14 @@ fn add(hostname: Option<&str>, port: Option<u16>) -> AddDomain {
         service: ServiceName::parse("web").unwrap(),
         hostname: hostname.map(host),
         prefix: None,
-        port,
+        port: Some(port),
+        login: None,
+        only_add: false,
     }
+}
+
+fn login(value: Value) -> ployz_core::config::ServiceRouteLogin {
+    serde_json::from_value(value).unwrap()
 }
 
 fn add_prefix(prefix: &str) -> AddDomain {
@@ -210,7 +216,7 @@ fn a_service_takes_several_generated_domains_by_prefix() {
         .write_trusted(
             &who,
             &AddDomain {
-                port: Some(3000),
+                port: Some(Some(3000)),
                 ..add_prefix("shop")
             },
             &cloud(),
@@ -320,6 +326,85 @@ fn a_custom_domain_is_added_retargeted_and_held_by_one_service() {
         .write_trusted(&who, &add(Some("app.example.com"), Some(3000)), &cloud())
         .unwrap();
     assert_eq!(retarget.written.domain.port, Some(3000));
+    let login_only = AddDomain {
+        port: None,
+        login: Some(Some(login(json!({})))),
+        ..add(Some("app.example.com"), None)
+    };
+    let gated_only = store.write_trusted(&who, &login_only, &cloud()).unwrap();
+    assert_eq!(gated_only.written.domain.port, Some(3000));
+
+    let gated = login(json!({ "open": ["/webhook/*"], "userHeader": "X-WEBAUTH-USER" }));
+    let with_login = |value: Option<Option<ployz_core::config::ServiceRouteLogin>>| AddDomain {
+        login: value,
+        ..add(Some("app.example.com"), Some(3000))
+    };
+    let required = store
+        .write_trusted(&who, &with_login(Some(Some(gated.clone()))), &cloud())
+        .unwrap();
+    assert_eq!(required.written.domain.login, Some(gated.clone()));
+    assert_eq!(required.written.staged.len(), 1);
+    let kept = store
+        .write_trusted(&who, &with_login(None), &cloud())
+        .unwrap();
+    assert_eq!(
+        (kept.written.domain.login, kept.written.staged.len()),
+        (Some(gated), 0)
+    );
+    let diff: DiffView = store
+        .read_trusted(&who, &DiffQuery::default(), &cloud())
+        .unwrap();
+    let lines: Vec<String> = diff
+        .changes
+        .iter()
+        .flat_map(|change| &change.settings)
+        .filter_map(DomainChange::of)
+        .flatten()
+        .map(|domain| domain.to_string())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "added app.example.com on port 3000",
+            "app.example.com requires Ployz login, except /webhook/*, and sends who signed in as X-WEBAUTH-USER"
+        ]
+    );
+    for refused in [
+        json!({ "open": ["/a"], "only": ["/b"] }),
+        json!({ "open": ["webhook"] }),
+        json!({ "userHeader": "X WEBAUTH" }),
+    ] {
+        let error = store
+            .write_trusted(
+                &who,
+                &with_login(Some(Some(login(refused.clone())))),
+                &cloud(),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{refused}");
+    }
+    let removed = store
+        .write_trusted(&who, &with_login(Some(None)), &cloud())
+        .unwrap();
+    assert_eq!(removed.written.domain.login, None);
+    let rows = rows(&store, &who, &cloud());
+    assert_eq!(rows[0].domain.login, None);
+    let wire = serde_json::to_value(AddDomain {
+        login: Some(None),
+        ..add(Some("app.example.com"), None)
+    })
+    .unwrap();
+    assert_eq!(wire["login"], Value::Null);
+    let omitted: AddDomain = serde_json::from_value(json!({
+        "service": "web", "hostname": "app.example.com"
+    }))
+    .unwrap();
+    assert_eq!(omitted.login, None);
+
+    let reset = store
+        .write_trusted(&who, &add(Some("app.example.com"), None), &cloud())
+        .unwrap();
+    assert_eq!(reset.written.domain.port, None);
 
     // Another Service, in any Environment, can't take it.
     let taken = store
@@ -541,6 +626,40 @@ fn effects(store: &ConfigStore, who: &Actor) -> Vec<(DestructiveKind, String, St
         .into_iter()
         .map(|effect| (effect.kind, effect.name, effect.path))
         .collect()
+}
+
+#[test]
+fn a_hostname_the_servers_still_serve_is_listed_as_deployed_until_its_removal_deploys() {
+    let deployed = |store: &ConfigStore, who: &Actor| -> Vec<String> {
+        store
+            .read_trusted(who, &DomainsQuery::default(), &cloud())
+            .unwrap()
+            .deployed
+    };
+    let (store, who) = deployed_generated_domain();
+    assert!(deployed(&store, &who).is_empty());
+    store
+        .write_trusted(&who, &set_prefix(None, "shop"), &cloud())
+        .unwrap();
+    assert_eq!(deployed(&store, &who), ["web.acme.ployz.app"]);
+
+    let (store, who) = shop();
+    store
+        .write_trusted(&who, &add(Some("app.example.com"), None), &cloud())
+        .unwrap();
+    admit(&store, &who, 1, &cloud()).unwrap();
+    apply(&store, 1);
+    store
+        .write_trusted(
+            &who,
+            &RemoveDomain {
+                environment: EnvironmentRef::default(),
+                domain: "app.example.com".into(),
+            },
+            &cloud(),
+        )
+        .unwrap();
+    assert_eq!(deployed(&store, &who), ["app.example.com"]);
 }
 
 #[test]
@@ -1060,6 +1179,7 @@ fn set_prefix(environment: Option<&str>, prefix: &str) -> SetGeneratedDomain {
         prefix: ployz_core::DomainPrefix::parse(prefix).unwrap(),
         domain: None,
         port: None,
+        login: None,
     }
 }
 
@@ -1129,6 +1249,33 @@ fn a_generated_prefix_changes_to_a_free_dns_label() {
     assert_eq!(cleared.staged.len(), 1);
     assert_eq!(cleared.domain.port, None);
     assert_eq!(cleared.domain.shown(), "shop.acme.ployz.app");
+    let gated = login(json!({ "only": ["/ghost/*"] }));
+    let set_login = |value| SetGeneratedDomain {
+        login: Some(value),
+        ..set_prefix(None, "shop")
+    };
+    let required = store
+        .write_trusted(&who, &set_login(Some(gated.clone())), &trusted)
+        .unwrap();
+    assert_eq!(
+        (required.domain.login.clone(), required.staged.len()),
+        (Some(gated.clone()), 1)
+    );
+    let kept = store
+        .write_trusted(&who, &set_prefix(None, "shop"), &trusted)
+        .unwrap();
+    assert_eq!(
+        (kept.domain.login, kept.staged.len()),
+        (Some(gated.clone()), 0)
+    );
+    let readded = store
+        .write_trusted(&who, &add(None, Some(8080)), &trusted)
+        .unwrap();
+    assert_eq!(readded.written.domain.login, Some(gated));
+    let removed = store
+        .write_trusted(&who, &set_login(None), &trusted)
+        .unwrap();
+    assert_eq!((removed.domain.login, removed.staged.len()), (None, 1));
 }
 
 #[test]
@@ -1536,6 +1683,7 @@ fn a_restored_generated_prefix_never_takes_a_hostname_a_custom_domain_holds() {
     assert_eq!(refused.code, RpcErrorCode::Conflict, "{refused:?}");
 
     let discard = ployz_store::Discard {
+        paths: Vec::new(),
         environment: at(None),
         target: Some(ployz_store::DiscardTarget::Saved),
         path: None,
@@ -1556,6 +1704,7 @@ fn reapply(
     store.write_trusted(
         who,
         &Command::Admit(Admit::Reapply(Reapply {
+            versions: Vec::new(),
             id: deployment(n),
             environment: EnvironmentRef::default(),
             services: services
@@ -1790,6 +1939,146 @@ fn only_the_stores_own_automation_reapplies_and_only_what_runs() {
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
     let refused = reapply(&store, &who, 2, &["api"], &tunnel()).unwrap_err();
     assert_eq!(refused.code, RpcErrorCode::NotFound, "{refused:?}");
+}
+
+fn signed(trusted: Trusted) -> Trusted {
+    Trusted {
+        runs_signed: true,
+        ..trusted
+    }
+}
+
+fn version(
+    service: &str,
+    digest: ployz_core::authority::PayloadDigest,
+) -> ployz_store::PostedVersion {
+    use ployz_core::authority::{ServiceVersion, Signed, Signer, SignerKey, Timestamp};
+    let signer = Signer::from_seed(&[8; 32]);
+    let statement = Signed::sign(
+        &ServiceVersion {
+            forget_older: false,
+            cluster: ployz_core::SealingPublicKey::from_bytes([9; 32]),
+            namespace: ployz_core::Namespace::parse("shop-production").unwrap(),
+            service: ServiceName::parse(service).unwrap(),
+            digest,
+            signed_at: Timestamp::now(),
+            signer: SignerKey::Device(signer.public().into()),
+            proposal: None,
+            parent: None,
+            from: None,
+        },
+        &signer,
+    )
+    .unwrap();
+    ployz_store::PostedVersion {
+        statement,
+        pin: None,
+        births: Default::default(),
+        source: None,
+    }
+}
+
+#[test]
+fn a_reapply_nothing_signed_is_refused_before_it_queues() {
+    let (store, who) = web_with_staged_edits();
+    let refused = reapply(&store, &who, 2, &["web"], &signed(tunnel())).unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+    assert_eq!(refused.details["unsigned"][0]["service"], "web");
+    assert_eq!(
+        refused.message,
+        "Nothing signed what web would run now, so no server would start it. Nothing was deployed."
+    );
+    let Written::Deployment(queued) = reapply(&store, &who, 3, &["web"], &tunnel()).unwrap() else {
+        panic!("a reapply nothing refuses queues");
+    };
+    assert_eq!(queued.number, Some(2), "the refused reapply took no number");
+}
+
+#[test]
+fn a_reapply_admits_under_versions_signed_for_its_plan() {
+    let (store, who) = web_with_staged_edits();
+    let trusted = signed(tunnel());
+    let web = ServiceName::parse("web").unwrap();
+    let plan = store
+        .read_trusted(
+            &who,
+            &PlanQuery {
+                reapply: vec![web.clone()],
+                target: true,
+                ..PlanQuery::default()
+            },
+            &trusted,
+        )
+        .unwrap();
+    assert_eq!(
+        plan.unsigned
+            .iter()
+            .map(|unsigned| unsigned.service.as_str())
+            .collect::<Vec<_>>(),
+        ["web"]
+    );
+    let spec = plan
+        .target
+        .unwrap()
+        .into_iter()
+        .find(|spec| spec.name == web)
+        .unwrap();
+    assert!(
+        spec.ports.iter().any(|port| matches!(port,
+            ployz_core::PortPublication::Ingress { hostname, .. } if hostname.as_str() == "web.acme-apps.com")),
+        "the plan lowers web under the Cluster Domain it switches to: {:?}",
+        spec.ports
+    );
+    let digest = ployz_core::authority::PayloadDigest::of(&spec, &plan.namespace).unwrap();
+    assert_eq!(plan.sends.get(&web), Some(&digest));
+    let reapply = |id: u8, signed: ployz_core::authority::PayloadDigest| {
+        store.write_trusted(
+            &who,
+            &Command::Admit(Admit::Reapply(Reapply {
+                versions: vec![version("web", signed)],
+                id: deployment(id),
+                environment: EnvironmentRef::default(),
+                services: vec![web.clone()],
+                message: None,
+            })),
+            &trusted,
+        )
+    };
+    let mut other = spec;
+    other.container.image = "nginx:2".into();
+    let stale = ployz_core::authority::PayloadDigest::of(&other, &plan.namespace).unwrap();
+    let refused = reapply(2, stale).unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+    let admitted = reapply(3, digest).unwrap();
+    assert!(matches!(admitted, Written::Deployment(_)), "{admitted:?}");
+}
+
+#[test]
+fn a_redeploy_of_a_deploy_nothing_signed_is_refused_before_it_queues() {
+    let (store, who) = web_referencing_worker();
+    let refused = store
+        .write_trusted(
+            &who,
+            &Command::Admit(Admit::Retry(Retry {
+                id: deployment(2),
+                deployment: deployment(1),
+                rolls_back: None,
+                version: None,
+                accept_volume_loss: Vec::new(),
+                versions: Vec::new(),
+                copies: Vec::new(),
+            })),
+            &signed(cloud()),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+    let unsigned: Vec<&str> = refused.details["unsigned"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|unsigned| unsigned["service"].as_str().unwrap())
+        .collect();
+    assert_eq!(unsigned, ["web", "worker"]);
 }
 
 fn deploy_only(store: &ConfigStore, who: &Actor, n: u8, service: &str) {
@@ -2040,4 +2329,421 @@ fn a_deploy_with_generated_domains_and_no_cluster_domain_says_how_to_remove_them
         refused.details["next"],
         "ployz domain rm web --project shop --env production"
     );
+}
+
+#[test]
+fn public_domain_resolves_with_custom_over_generated_precedence_and_across_services_and_configs() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &CreateService {
+                id: ServiceLineageId::parse(uuid(6)).unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ServiceName::parse("worker").unwrap(),
+                image: Some("redis:7".into()),
+                template: None,
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::CreateConfig {
+                id: ployz_store::ConfigId::parse(uuid(7)).unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ployz_core::ConfigName::parse("app-cfg").unwrap(),
+                mounts: vec![ployz_store::ConfigMountAt {
+                    service: ServiceName::parse("worker").unwrap(),
+                    dir: "/etc/app".into(),
+                }],
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::PutConfigFile {
+                environment: EnvironmentRef::default(),
+                config: ployz_core::ConfigName::parse("app-cfg").unwrap(),
+                file: ployz_core::ConfigFileName::parse("public.txt").unwrap(),
+                content: "url=https://${{ web.PLOYZ_PUBLIC_DOMAIN }}/hook".into(),
+                mode: None,
+                uid: None,
+                gid: None,
+            },
+        )
+        .unwrap();
+
+    // Private service: Edit is not refused, Diff reports BrokenReference, Deploy omits the var.
+    edit(
+        &store,
+        &who,
+        "web.env.WEBHOOK_URL",
+        "https://${{ PLOYZ_PUBLIC_DOMAIN }}/",
+    );
+    edit(
+        &store,
+        &who,
+        "worker.env.WEB_URL",
+        "https://${{ web.PLOYZ_PUBLIC_DOMAIN }}",
+    );
+    let diff: DiffView = store.read(&who, &DiffQuery::default()).unwrap();
+    assert_eq!(diff.broken.len(), 3, "{:?}", diff.broken);
+    assert!(diff.broken.iter().all(|reference| {
+        reference.reads == "PLOYZ_PUBLIC_DOMAIN"
+            && reference.missing
+                == ployz_store::Missing::Variable {
+                    from: ServiceName::parse("web").unwrap(),
+                }
+    }));
+
+    admit(&store, &who, 1, &cloud()).unwrap();
+    let runner = RunnerId::parse("runner").unwrap();
+    let claimed = store.claim(&deployment(1), &runner).unwrap();
+    let web_env = &claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap()
+        .container
+        .environment;
+    assert!(!web_env.contains_key("WEBHOOK_URL"));
+    assert!(claimed.deployment.warnings.iter().any(|warning| matches!(
+        warning,
+        ployz_store::DeploymentWarning::NotSet {
+            variable,
+            broken: true,
+            ..
+        } if variable == "WEBHOOK_URL"
+    )));
+    store
+        .record(
+            &deployment(1),
+            &runner,
+            RunEvidence::NotExecuted("test".into()),
+        )
+        .unwrap();
+
+    // Generated domain clears broken refs and expands to the generated hostname everywhere.
+    store
+        .write_trusted(&who, &add(None, None), &cloud())
+        .unwrap();
+    let diff: DiffView = store.read(&who, &DiffQuery::default()).unwrap();
+    assert!(diff.broken.is_empty(), "{:?}", diff.broken);
+
+    admit(&store, &who, 2, &cloud()).unwrap();
+    let claimed = store.claim(&deployment(2), &runner).unwrap();
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    let worker = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "worker")
+        .unwrap();
+    assert_eq!(
+        web.container.environment["WEBHOOK_URL"],
+        ployz_core::EnvValue::Text("https://web.acme.ployz.app/".into())
+    );
+    assert_eq!(
+        worker.container.environment["WEB_URL"],
+        ployz_core::EnvValue::Text("https://web.acme.ployz.app".into())
+    );
+    assert_eq!(
+        worker.configs()[0].content,
+        b"url=https://web.acme.ployz.app/hook"
+    );
+    store
+        .record(
+            &deployment(2),
+            &runner,
+            RunEvidence::NotExecuted("test".into()),
+        )
+        .unwrap();
+
+    // Custom domain takes precedence over the generated domain.
+    store
+        .write_trusted(&who, &add(Some("zz.example.com"), None), &cloud())
+        .unwrap();
+    admit(&store, &who, 3, &cloud()).unwrap();
+    let claimed = store.claim(&deployment(3), &runner).unwrap();
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    let worker = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "worker")
+        .unwrap();
+    assert_eq!(
+        web.container.environment["WEBHOOK_URL"],
+        ployz_core::EnvValue::Text("https://zz.example.com/".into())
+    );
+    assert_eq!(
+        worker.container.environment["WEB_URL"],
+        ployz_core::EnvValue::Text("https://zz.example.com".into())
+    );
+    assert_eq!(
+        worker.configs()[0].content,
+        b"url=https://zz.example.com/hook"
+    );
+}
+
+#[test]
+fn removing_the_last_domain_reports_broken_public_domain_references() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &CreateService {
+                id: ServiceLineageId::parse(uuid(6)).unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ServiceName::parse("worker").unwrap(),
+                image: Some("redis:7".into()),
+                template: None,
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::CreateConfig {
+                id: ployz_store::ConfigId::parse(uuid(7)).unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ployz_core::ConfigName::parse("app-cfg").unwrap(),
+                mounts: vec![ployz_store::ConfigMountAt {
+                    service: ServiceName::parse("worker").unwrap(),
+                    dir: "/etc/app".into(),
+                }],
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::PutConfigFile {
+                environment: EnvironmentRef::default(),
+                config: ployz_core::ConfigName::parse("app-cfg").unwrap(),
+                file: ployz_core::ConfigFileName::parse("public.txt").unwrap(),
+                content: "host=${{ web.PLOYZ_PUBLIC_DOMAIN }}".into(),
+                mode: None,
+                uid: None,
+                gid: None,
+            },
+        )
+        .unwrap();
+    store
+        .write_trusted(&who, &add(None, None), &cloud())
+        .unwrap();
+    store
+        .write_trusted(&who, &add(Some("app.example.com"), None), &cloud())
+        .unwrap();
+    edit(
+        &store,
+        &who,
+        "web.env.SELF_URL",
+        "https://${{ PLOYZ_PUBLIC_DOMAIN }}",
+    );
+    edit(
+        &store,
+        &who,
+        "worker.env.WEB_URL",
+        "https://${{ web.PLOYZ_PUBLIC_DOMAIN }}",
+    );
+
+    // Removing one domain while another remains leaves no broken reference.
+    let first = store
+        .write_trusted(
+            &who,
+            &RemoveDomain {
+                environment: EnvironmentRef::default(),
+                domain: "app.example.com".into(),
+            },
+            &cloud(),
+        )
+        .unwrap();
+    assert!(first.broken.is_empty(), "{:?}", first.broken);
+
+    // Removing the last domain reports self, cross-service, and Config file references.
+    let last = store
+        .write_trusted(
+            &who,
+            &RemoveDomain {
+                environment: EnvironmentRef::default(),
+                domain: "web".into(),
+            },
+            &cloud(),
+        )
+        .unwrap();
+    assert_eq!(last.broken.len(), 3, "{:?}", last.broken);
+    let diff: DiffView = store.read(&who, &DiffQuery::default()).unwrap();
+    assert_eq!(diff.broken, last.broken);
+}
+
+#[test]
+fn a_new_domain_beside_one_behind_the_login_starts_behind_it_unless_told_otherwise() {
+    let (store, who) = shop();
+    let gate = login(json!({ "open": ["/webhook/*"] }));
+    store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                login: Some(Some(gate.clone())),
+                ..add(None, None)
+            },
+            &cloud(),
+        )
+        .unwrap();
+    let copied = store
+        .write_trusted(&who, &add(Some("app.example.com"), None), &cloud())
+        .unwrap();
+    assert_eq!(copied.written.domain.login, Some(gate.clone()));
+    assert_eq!(copied.gated_by.as_deref(), Some("web.acme.ployz.app"));
+    let public = store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                login: Some(None),
+                ..add(Some("hooks.example.com"), None)
+            },
+            &cloud(),
+        )
+        .unwrap();
+    assert_eq!(public.written.domain.login, None);
+    assert_eq!(public.gated_by.as_deref(), Some("web.acme.ployz.app"));
+    let generated = store
+        .write_trusted(&who, &add_prefix("shop"), &cloud())
+        .unwrap();
+    assert_eq!(generated.written.domain.login, Some(gate));
+    store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                login: Some(None),
+                ..add_prefix("open")
+            },
+            &cloud(),
+        )
+        .unwrap();
+    let again = store
+        .write_trusted(&who, &add(Some("hooks.example.com"), Some(3000)), &cloud())
+        .unwrap();
+    assert_eq!((again.written.domain.login, again.gated_by), (None, None));
+
+    let diff: DiffView = store
+        .read_trusted(&who, &DiffQuery::default(), &cloud())
+        .unwrap();
+    let public: Vec<&String> = (diff.changes.iter())
+        .flat_map(|change| &change.public_domains)
+        .collect();
+    assert_eq!(public, ["open.acme.ployz.app", "hooks.example.com"]);
+}
+
+#[test]
+fn an_add_only_write_refuses_to_change_a_domain_the_service_has() {
+    let (store, who) = shop();
+    let gate = login(json!({}));
+    store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                login: Some(Some(gate.clone())),
+                ..add(None, None)
+            },
+            &cloud(),
+        )
+        .unwrap();
+    store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                login: Some(None),
+                ..add(Some("app.example.com"), None)
+            },
+            &cloud(),
+        )
+        .unwrap();
+    admit(&store, &who, 1, &cloud()).unwrap();
+    apply(&store, 1);
+
+    let only_add = |add: AddDomain| AddDomain {
+        only_add: true,
+        ..add
+    };
+    for (edit, domain, free) in [
+        (
+            only_add(AddDomain {
+                login: Some(None),
+                ..add(None, None)
+            }),
+            "web.acme.ployz.app",
+            json!("web-2"),
+        ),
+        (
+            only_add(add(Some("app.example.com"), Some(8080))),
+            "app.example.com",
+            Value::Null,
+        ),
+        (
+            only_add(AddDomain {
+                login: Some(None),
+                ..add_prefix("web")
+            }),
+            "web.acme.ployz.app",
+            json!("web-2"),
+        ),
+    ] {
+        let refused = store.write_trusted(&who, &edit, &cloud()).unwrap_err();
+        assert_eq!(refused.code, RpcErrorCode::Conflict, "{}", refused.message);
+        assert_eq!(
+            (
+                &refused.details["already_added"],
+                &refused.details["free_prefix"]
+            ),
+            (&json!(domain), &free)
+        );
+    }
+    let again = store
+        .write_trusted(&who, &only_add(add(None, None)), &cloud())
+        .unwrap();
+    assert!(!again.added && again.written.staged.is_empty());
+    let mut logins: Vec<_> = (rows(&store, &who, &cloud()).into_iter())
+        .map(|row| (row.domain.shown().to_owned(), row.domain.login))
+        .collect();
+    logins.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        logins,
+        [
+            ("app.example.com".to_owned(), None),
+            ("web.acme.ployz.app".to_owned(), Some(gate))
+        ]
+    );
+
+    store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                login: Some(None),
+                ..add(None, None)
+            },
+            &cloud(),
+        )
+        .unwrap();
+    let diff: DiffView = store
+        .read_trusted(&who, &DiffQuery::default(), &cloud())
+        .unwrap();
+    let public: Vec<&String> = (diff.changes.iter())
+        .flat_map(|change| &change.public_domains)
+        .collect();
+    assert_eq!(public, ["web.acme.ployz.app"]);
 }

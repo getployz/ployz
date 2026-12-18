@@ -1,5 +1,5 @@
-import { Suspense, useDeferredValue, useState, type ReactNode } from "react";
-import { useQueryErrorResetBoundary, useSuspenseQuery } from "@tanstack/react-query";
+import { Suspense, useDeferredValue, useEffect, useState, type ReactNode } from "react";
+import { useQueryClient, useQueryErrorResetBoundary, useSuspenseQuery } from "@tanstack/react-query";
 import { CatchBoundary, Link, useLoaderData, type ErrorComponentProps } from "@tanstack/react-router";
 import { XIcon } from "lucide-react";
 import type { DeploymentSummary, ServiceListing, VolumeListing } from "@ployz/sdk";
@@ -52,7 +52,20 @@ type MonitoringProps = {
 export function MonitoringTab(props: MonitoringProps) {
   const { environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const scope = { organizationSlug: props.organizationSlug, environmentId };
-  const prefetch = usePrefetchServiceUptime(scope, props.service.id);
+  const queryClient = useQueryClient();
+  const prefetchUptime = usePrefetchServiceUptime(scope, props.service.id);
+  const prefetch = (range: TimeRange) => {
+    prefetchUptime(range);
+    void queryClient.prefetchQuery(serviceMetricsQueryOptions({
+      organizationSlug: props.organizationSlug, environmentId, service: props.service.name, from: range.from, to: range.to,
+    }));
+  };
+  // Start service metrics alongside uptime so nested Suspense boundaries don't serialize them.
+  useEffect(() => {
+    void queryClient.prefetchQuery(serviceMetricsQueryOptions({
+      organizationSlug: props.organizationSlug, environmentId, service: props.service.name, from: props.range.from, to: props.range.to,
+    }));
+  }, [queryClient, props.organizationSlug, environmentId, props.service.name, props.range.from, props.range.to]);
   const toggle = <RangePicker range={props.range} onRange={props.onRange} onHover={prefetch} />;
   return (
     <CatchBoundary getResetKey={() => props.service.id} errorComponent={MonitoringError}>

@@ -188,6 +188,33 @@ fn a_chain_starts_one_depth_after_another() {
 }
 
 #[test]
+fn a_removal_that_has_begun_reads_as_removing_not_starting() {
+    use ployz_core::deploy_progress::RowPhase;
+    use ployz_store::RowState;
+    let machines = [MachineId::random(), MachineId::random()];
+    let row = service_row(
+        QualifiedService::parse("shop/api").unwrap(),
+        None,
+        None,
+        machines
+            .iter()
+            .zip([&RowState::Completed, &RowState::Pending])
+            .map(|(machine, state)| Replica {
+                machine: *machine,
+                server: "s001",
+                state,
+                timing: Timing::Unavailable,
+                starts: false,
+                updates: None,
+            }),
+    );
+    assert_eq!(
+        row.state,
+        crate::ui::progress::State::Running(RowPhase::RemovingContainer)
+    );
+}
+
+#[test]
 fn a_diamond_places_the_join_below_its_deepest_side() {
     let groups = [
         group("db", &[]),

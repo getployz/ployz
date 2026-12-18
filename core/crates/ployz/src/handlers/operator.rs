@@ -388,7 +388,7 @@ pub fn exec(root: &ArgMatches, out: crate::ui::Raw) -> Result<crate::ui::Done, E
                         ));
                         crate::ui::printed();
                         gaps.warn();
-                        return gaps.outcome().map(|()| out.end());
+                        return gaps.outcome().map(|()| out.end()).map_err(Into::into);
                     }
                     return Err(error.into());
                 }
@@ -966,7 +966,7 @@ impl Reading<'_> {
                 ) if !first => {
                     // Nothing answers any more: the Servers that stopped are named, and that is the end.
                     if !gaps.is_complete() {
-                        return gaps.outcome();
+                        return gaps.outcome().map_err(Into::into);
                     }
                     Vec::new()
                 }
@@ -1003,7 +1003,7 @@ impl Reading<'_> {
             );
             if !options.follow {
                 print.await?;
-                return gaps.outcome();
+                return gaps.outcome().map_err(Into::into);
             }
             let until_in = options.until_unix_seconds.map(|until| {
                 std::time::Duration::from_secs(
@@ -1043,7 +1043,7 @@ impl Reading<'_> {
                     .until_unix_seconds
                     .is_some_and(|until| Utc::now().timestamp() >= until)
             {
-                return gaps.outcome();
+                return gaps.outcome().map_err(Into::into);
             }
             // A container removed under the stream reads as an error; a replacement that
             // shows up in the next few looks makes it the end of that container's lines.
@@ -1051,7 +1051,7 @@ impl Reading<'_> {
                 && !self.replaced(client, &running, &cancellation).await
             {
                 if cancellation.is_cancelled() {
-                    return gaps.outcome();
+                    return gaps.outcome().map_err(Into::into);
                 }
                 return Err(error);
             }
@@ -1160,6 +1160,7 @@ fn build_logs(
             crate::ui::stream(format_args!("{}", build.log));
         }
     })
+    .map_err(Into::into)
 }
 
 pub fn machine_logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done, Error> {
@@ -1199,7 +1200,7 @@ pub fn machine_logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::u
                 None,
             )
             .await?;
-            gaps.outcome().map(|()| out.end())
+            gaps.outcome().map(|()| out.end()).map_err(Into::into)
         })
     })
 }
@@ -1506,13 +1507,16 @@ async fn print_logs(
             newest.pop_front();
         }
     }
-    newest.iter().try_for_each(|entry| {
-        out.put(&Live {
-            entry,
-            utc,
-            deployments,
+    newest
+        .iter()
+        .try_for_each(|entry| {
+            out.put(&Live {
+                entry,
+                utc,
+                deployments,
+            })
         })
-    })
+        .map_err(Into::into)
 }
 
 struct Live<'a> {

@@ -3,20 +3,33 @@ title: Move a volume
 description: Move a volume and the service that mounts it to another server.
 ---
 
-A volume lives on one server. To move a service whose one container writes a volume, move the
-service. Its data moves with it into a new volume on the other server, and the next deploy runs
-the move:
+A volume lives on one server. To move a service whose one container writes a volume, mirror the
+volume onto the other server, then move the service. Its data moves with it into a new volume on
+that server, and the next deploy runs the move:
 
 ```sh
+ployz volume mirror data --to web-2 --wait
 ployz service move db --to web-2
 ployz deploy
 ```
 
-The service stops for about the time of one mirror pull, up to `--max-downtime` (20 s by default).
-If the new copy fails before it serves, the deploy starts the old one again.
+Without a [mirror](mirror-a-volume.md) on `web-2`, the deploy refuses the move and `db` keeps
+running on `web-1`. In Ployz Cloud, **Move** shows such a server as **No mirror** and
+doesn't let you pick it.
 
-For such a service, `ployz volume move` is refused with
-`… is the writer here, and a stateful Service's data changes Server only with ployz service move SERVICE --to SERVER. Nothing changed.`
+The service stops for about the time of one mirror pull, up to `--max-downtime` (20 s by default).
+If the new copy fails before it serves, the deploy starts the old one again. If `web-2` stops
+answering once `web-1` has handed the service on, the deploy can't tell whether `web-2` has it, so
+`db` stays stopped on `web-1` and may still be running on `web-2`. Follow what the deploy prints;
+see
+[When a deploy handed it to a server that stopped answering](volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
+
+For such a service, `ployz volume move` is refused before anything changes:
+
+```text
+db writes data. Move it with ployz service move db --to web-2 --project shop --env production, then ployz deploy --project shop --env production.
+```
+
 For other volumes, `ployz volume move` takes the volume, and the service that mounts it, to
 another server:
 
@@ -53,8 +66,9 @@ with, such as the Deploy sheet in Ployz Cloud, it reads "moves data to syd". The
 the move with the line that runs it. See
 [When a volume is outside the region](regions.md#when-a-volume-is-outside-the-region).
 
-A [drain](../servers/manage-servers.md#services-with-a-volume) moves each service with its volume
-the same way, one at a time, and names each one it can't move, with the reason.
+A [drain](../servers/manage-servers.md#services-with-a-volume) doesn't move a service that writes a
+volume. It leaves the service where it is and says so. Move each one with `ployz service move`, then
+deploy, before or after the drain.
 
 If you staged a mirror change before the move, the next deploy refuses it: the change was made for
 the server the volume left. Discard it, edit the volume's mirrors again and deploy.

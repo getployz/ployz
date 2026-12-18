@@ -41,7 +41,7 @@ it("reopens a refused custom domain with the Store's reason under the field unti
 
   render(<StoreNetworkingSection state={state} validatePrivateDns={() => null} />);
   fireEvent.click(screen.getByRole("button", { name: "Custom domain" }));
-  fireEvent.change(screen.getByLabelText("Domain"), { target: { value: "under_score.рф" } });
+  fireEvent.change(await screen.findByLabelText("Domain"), { target: { value: "under_score.рф" } });
   const save = screen.getByRole("button", { name: "Save route" });
   await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
   fireEvent.click(save);
@@ -85,14 +85,14 @@ it("refuses a custom domain another add is still saving, in any spelling the Sto
 
   render(<StoreNetworkingSection state={state} validatePrivateDns={() => null} />);
   fireEvent.click(screen.getByRole("button", { name: "Custom domain" }));
-  fireEvent.change(screen.getByLabelText("Domain"), { target: { value: "bücher.example.com" } });
+  fireEvent.change(await screen.findByLabelText("Domain"), { target: { value: "bücher.example.com" } });
   const save = screen.getByRole("button", { name: "Save route" });
   await waitFor(() => expect(save.hasAttribute("disabled")).toBe(false));
   fireEvent.click(save);
   await waitFor(() => expect(screen.queryByLabelText("Domain")).toBeNull());
 
   fireEvent.click(screen.getByRole("button", { name: "Custom domain" }));
-  const domain = screen.getByLabelText("Domain");
+  const domain = await screen.findByLabelText("Domain");
   fireEvent.change(domain, { target: { value: "BÜCHER.example.com" } });
   fireEvent.blur(domain);
   expect(await screen.findByText("Already on this service.")).toBeTruthy();

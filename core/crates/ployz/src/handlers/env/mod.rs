@@ -239,12 +239,14 @@ pub(super) fn new(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
     let created = store.write(&create)?;
     let environment = &created.environment;
     let Some(from) = &created.copied_from else {
-        return out.reply(&created, || {
-            crate::ui::stream(format_args!(
-                "Created Environment {} in Project {}.",
-                environment.name, environment.project
-            ));
-        });
+        return out
+            .reply(&created, || {
+                crate::ui::stream(format_args!(
+                    "Created Environment {} in Project {}.",
+                    environment.name, environment.project
+                ));
+            })
+            .map_err(Into::into);
     };
     let next = (!created.staged.is_empty()).then(|| {
         let ship = sync::ship(&store, ployz_store::EnvironmentRef::of(environment));
@@ -271,6 +273,7 @@ pub(super) fn new(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
         }
         followed.say();
     })
+    .map_err(Into::into)
 }
 
 pub(super) fn ls(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -279,6 +282,7 @@ pub(super) fn ls(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
         project: project(matches)?,
     })?;
     out.list(&listed, &environments(&listed))
+        .map_err(Into::into)
 }
 
 pub(super) fn default(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -287,6 +291,7 @@ pub(super) fn default(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
     let set = SetDefaultEnvironment { environment };
     let listed = store(root)?.write(&set)?;
     out.list(&listed, &environments(&listed))
+        .map_err(Into::into)
 }
 
 pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -313,6 +318,7 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             restored.project
         ),
     )
+    .map_err(Into::into)
 }
 
 pub(super) fn asks(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -379,7 +385,7 @@ pub(super) fn asks(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
                 organization.destructive_deploys,
             ),
         );
-    out.fields(&answer, &record)
+    out.fields(&answer, &record).map_err(Into::into)
 }
 
 enum Chosen {

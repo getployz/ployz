@@ -4,6 +4,7 @@ import type { DeploymentView, ServerRow } from "@ployz/sdk";
 import { ContainerLogs } from "../logs/container-logs";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
 import { LatestButton, LogEmpty } from "../logs/log-scroll";
+import { TerminalText } from "../logs/terminal-text";
 import { Skeleton } from "#/components/ui/skeleton";
 import { cn } from "#/lib/utils";
 import { buildInterrupted, missingDeployLogs, nodeStatusLabels, outcomeReason, shownNodeStatus, unstartedServices } from "#/modules/config-store/store-deployments";
@@ -97,11 +98,11 @@ function StoreBuildLog({ deploymentId, service }: { deploymentId: string; servic
   }, [following, result.ok]);
   if (!result.ok) return <p className="text-muted-foreground">{result.refusal.message}</p>;
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col @max-5xl:h-96 @max-5xl:flex-none">
+    <div className="relative flex min-h-0 flex-1 flex-col">
       <pre ref={element} aria-label={`${service} build output`} tabIndex={0}
         onScroll={({ currentTarget: pre }) => setFollowing(pre.scrollHeight - pre.scrollTop - pre.clientHeight <= 48)}
-        className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-6 break-words whitespace-pre-wrap">
-        {log || "No output yet."}
+        className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-5 break-words whitespace-pre-wrap">
+        {log ? <TerminalText text={log} /> : "No output yet."}
       </pre>
       {following ? null : <LatestButton onClick={() => setFollowing(true)} />}
     </div>

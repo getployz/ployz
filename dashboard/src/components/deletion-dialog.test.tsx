@@ -168,6 +168,28 @@ describe("DeletionDialog", () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it("tries a failed deletion again with the approval it has, and asks for a new one once the servers changed", async () => {
+    const appeared = volume("uploads-old", 0.4);
+    const deletes = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(check([service("web"), appeared])).mockResolvedValue(undefined);
+    const approve = vi.fn().mockResolvedValue(deletes);
+    const onOpenChange = renderDialog({ load: vi.fn().mockResolvedValue(check([service("web")])), approve });
+    const input = screen.getByRole("textbox", { name: /to confirm/ });
+    fireEvent.change(input, { target: { value: "shop/staging" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Delete" }).hasAttribute("disabled")).toBe(false));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await screen.findByText("uploads-old");
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(deletes).toHaveBeenCalledTimes(2);
+
+    fireEvent.change(input, { target: { value: "shop/staging" } });
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(approve).toHaveBeenCalledTimes(2);
+    expect(approve).toHaveBeenLastCalledWith("evidence:2");
+  });
+
   it("marks what appeared since it opened and asks again, typed afresh, with the new evidence", async () => {
     const appeared = volume("uploads-old", 0.4);
     const confirm = vi.fn().mockResolvedValueOnce(check([service("web"), appeared])).mockResolvedValue(undefined);

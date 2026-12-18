@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "tests spawn their own fixtures")]
+
 use std::{
     fs,
     net::{SocketAddr, TcpListener, TcpStream},
@@ -8,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ployz::{
+use ployz_connect::{
     connect::{Connector, SystemConnector},
     context::{Connection, SshDestination},
 };

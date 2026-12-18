@@ -51,6 +51,23 @@ fn no_container_is_not_running_only_when_every_server_reported() {
 }
 
 #[test]
+fn a_replica_seen_running_counts_and_none_seen_running_needs_every_server() {
+    let partial = Watch::Observed { whole: false };
+    assert_eq!(
+        status(Some(&[Down]), partial),
+        ServiceStatus::CantReachServers
+    );
+    assert_eq!(
+        status(Some(&[Idle]), partial),
+        ServiceStatus::CantReachServers
+    );
+    assert_eq!(
+        status(Some(&[Serving, Down]), partial),
+        ServiceStatus::Online
+    );
+}
+
+#[test]
 fn never_guesses_without_current_evidence() {
     assert_eq!(
         status(Some(&[Serving]), Watch::Unreachable),

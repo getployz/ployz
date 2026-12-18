@@ -40,10 +40,9 @@ use tonic::{Request, Response, Status};
 
 #[path = "enroll_http.rs"]
 mod enroll_http;
-#[path = "../support/inspect_telemetry.rs"]
-mod inspect_telemetry_fixture;
 #[path = "servers.rs"]
 mod servers;
+use crate::support::inspect_telemetry as inspect_telemetry_fixture;
 
 pub use enroll_http::{CallbackReply, EnrollListen, EventLog, ReportReply};
 pub use servers::{
@@ -501,7 +500,8 @@ impl JoinDaemon {
             }
             self.inner.ensure_requests.lock().unwrap().push(new.clone());
             let machine = self.inner.current_machine.lock().unwrap().clone();
-            let eligibility = new.resolved_spec.placement_eligibility_in_namespace(
+            let eligibility = ployz_core::resolved_placement_eligibility(
+                &new.resolved_spec,
                 &new.slot.namespace,
                 &machine,
                 None,
@@ -811,7 +811,7 @@ impl FakeMachine for JoinDaemon {
             && self.inner.refuses_unsigned_joins.load(Ordering::SeqCst)
         {
             self.inner.join_attempts.fetch_add(1, Ordering::SeqCst);
-            return Err(ployz_core::rpc::hinted_status(
+            return Err(ployz_core::hinted_status(
                 tonic::Code::PermissionDenied,
                 &ployz_core::authority::AuthorityRefusal::Unsigned {
                     purpose: ployz_core::authority::Purpose::Join,
@@ -1209,6 +1209,12 @@ impl FakeMachine for JoinDaemon {
         unused()
     }
     async fn read_routed_copies(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        unused()
+    }
+    async fn push_route_hint(
         &self,
         _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {

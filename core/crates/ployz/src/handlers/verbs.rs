@@ -8,12 +8,14 @@ use serde::Serialize;
 #[cfg(feature = "verify-faults")]
 use super::debug;
 use super::{
-    Error, account, approval, build, catalog, cloud, cluster, completion, config, config_item,
-    context, deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link,
-    login, mcp, metrics, operator, permissions, preview, private_access, project, recovery, region,
-    review, server, service, trash, up, volume,
+    Error, account, approval, backup, build, catalog, cloud, cluster, completion, config,
+    config_item, context, deploy, device, docs, domain, env, events, github, github_rule, ingress,
+    key, link, login, mcp, metrics, open, operator, permissions, preview, private_access, project,
+    project_file, project_init, recovery, region, review, server, service, template, trash, up,
+    volume,
 };
-use crate::ui::{self, Run};
+use crate::ui;
+type Run = ui::Run<Error>;
 use Approval::{Always, Depends, Never};
 
 /// Whether a call can destroy something live, and so whether it needs approval.
@@ -761,6 +763,8 @@ pub(crate) const METRICS: Verb = Verb::cloud(
     Run::Result(metrics::metrics),
 )
 .docs("observe/metrics.md");
+pub(crate) const OPEN: Verb =
+    Verb::cloud("open", Never, open::command, Run::Result(open::open)).docs("services/domains.md");
 pub(crate) const ORG_BUILD_ORDER: Verb = Verb::cloud(
     "org build-order",
     Depends,
@@ -848,6 +852,36 @@ pub(crate) const PS: Verb = Verb::cloud(
     Run::Result(service::processes),
 )
 .docs("troubleshooting/deployments.md");
+pub(crate) const BACKUP_ADD: Verb = Verb::local(
+    "backup add",
+    Always,
+    backup::add_command,
+    Run::Result(backup::add),
+)
+.docs("services/backups.md")
+.stdin(&[("--credentials-stdin", Stdin::Only)]);
+pub(crate) const BACKUP_ADOPT: Verb = Verb::local(
+    "backup adopt",
+    Always,
+    backup::adopt_command,
+    Run::Result(backup::adopt),
+)
+.docs("servers/recovery-code.md")
+.stdin(&[("--credentials-stdin", Stdin::Only)]);
+pub(crate) const BACKUP_LIST: Verb = Verb::local(
+    "backup list",
+    Never,
+    backup::list_command,
+    Run::Result(backup::list),
+)
+.docs("services/backups.md");
+pub(crate) const BACKUP_NOW: Verb = Verb::cloud(
+    "backup now",
+    Never,
+    volume::backup::now_command,
+    Run::Result(volume::backup::now),
+)
+.docs("services/backups.md");
 pub(crate) const RECOVER: Verb = Verb::local(
     "recover",
     Never,
@@ -891,7 +925,10 @@ pub(crate) const SERVER_ADD: Verb = Verb::cloud(
     server::enroll::command,
     Run::Events(server::enroll::add),
 )
-.stdin(&[("--token-stdin", Stdin::Only)])
+.stdin(&[
+    ("--token-stdin", Stdin::Only),
+    ("--credentials-stdin", Stdin::Only),
+])
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("servers/add-a-server.md");
 pub(crate) const SERVER_BUILD_CACHE_CLEAR: Verb = Verb::local(
@@ -1078,6 +1115,13 @@ pub(crate) const UNSET: Verb = Verb::cloud(
     Run::Result(config::unset),
 )
 .docs("services/variables.md");
+pub(crate) const UPDATE: Verb = Verb::cloud(
+    "update",
+    Never,
+    config::update_command,
+    Run::Result(config::update),
+)
+.docs("deploy/docker-image.md");
 pub(crate) const UP: Verb = Verb::cloud("up", Depends, up::command, Run::Events(up::up));
 pub(crate) const VOLUME_ADD: Verb = Verb::cloud(
     "volume add",
@@ -1189,6 +1233,49 @@ pub(crate) const VOLUME_RM: Verb = Verb::cloud(
     Run::Result(volume::remove),
 )
 .docs("services/volumes.md");
+pub(crate) const INIT: Verb = Verb::cloud(
+    "init",
+    Never,
+    project_init::init_command,
+    Run::Result(project_init::init),
+)
+.docs("cli/ployz-ts.md");
+pub(crate) const PLAN: Verb = Verb::cloud(
+    "plan",
+    Never,
+    project_file::plan_command,
+    Run::Result(project_file::plan),
+)
+.docs("cli/ployz-ts.md");
+pub(crate) const APPLY: Verb = Verb::cloud(
+    "apply",
+    Depends,
+    project_file::apply_command,
+    Run::Result(project_file::apply),
+)
+.docs("cli/ployz-ts.md");
+pub(crate) const TEMPLATE_INSTALL: Verb = Verb::cloud(
+    "template install",
+    Never,
+    template::install_command,
+    Run::Result(template::install),
+)
+.docs("cli/templates.md")
+.stdin(&[("--file", Stdin::OnDash), ("--secret-file", Stdin::OnDash)]);
+pub(crate) const TEMPLATE_LS: Verb = Verb::local(
+    "template ls",
+    Never,
+    template::list_command,
+    Run::Result(template::list),
+)
+.docs("cli/templates.md");
+pub(crate) const TEMPLATE_SHOW: Verb = Verb::local(
+    "template show",
+    Never,
+    template::show_command,
+    Run::Result(template::show),
+)
+.docs("cli/templates.md");
 pub(crate) const TRASH_RM: Verb = Verb::cloud(
     "trash rm",
     Always,
@@ -1271,8 +1358,13 @@ pub(crate) const VOLUME_SYNC: Verb = Verb::cloud(
 .docs("services/mirror-a-volume.md");
 
 pub(crate) const VERBS: &[Verb] = &[
+    APPLY,
     APPROVAL_APPROVE,
     APPROVAL_WAIT,
+    BACKUP_ADD,
+    BACKUP_ADOPT,
+    BACKUP_LIST,
+    BACKUP_NOW,
     BUILD,
     CLOUD_RESET,
     CLUSTER_NAME,
@@ -1342,6 +1434,7 @@ pub(crate) const VERBS: &[Verb] = &[
     HISTORY_RESTORE,
     INGRESS,
     INGRESS_USE,
+    INIT,
     HISTORY_UNDO,
     KEY_ADD,
     KEY_LS,
@@ -1354,6 +1447,7 @@ pub(crate) const VERBS: &[Verb] = &[
     LOGS,
     MCP,
     METRICS,
+    OPEN,
     ORG_BUILD_ORDER,
     ORG_LEAVE,
     ORG_LS,
@@ -1361,6 +1455,7 @@ pub(crate) const VERBS: &[Verb] = &[
     ORG_RM,
     ORG_USE,
     PERMISSIONS,
+    PLAN,
     PERMISSIONS_CHECK,
     PREVIEW_CLOSE,
     PREVIEW_DEPLOY,
@@ -1407,9 +1502,13 @@ pub(crate) const VERBS: &[Verb] = &[
     SERVICE_STOP,
     SET,
     STATUS,
+    TEMPLATE_INSTALL,
+    TEMPLATE_LS,
+    TEMPLATE_SHOW,
     TRASH_RM,
     UNSET,
     UP,
+    UPDATE,
     VOLUME_ADD,
     VOLUME_FAILOVER,
     VOLUME_INSPECT,
@@ -1441,6 +1540,10 @@ const GROUPS: &[Group] = &[
     Group {
         path: "approval",
         command: deploy::approval_group,
+    },
+    Group {
+        path: "backup",
+        command: backup::group,
     },
     Group {
         path: "cloud",
@@ -1518,6 +1621,10 @@ const GROUPS: &[Group] = &[
     Group {
         path: "service",
         command: service::group,
+    },
+    Group {
+        path: "template",
+        command: template::group,
     },
     Group {
         path: "trash",

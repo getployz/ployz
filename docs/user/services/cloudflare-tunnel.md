@@ -12,8 +12,8 @@ Both ways work with the same services and domains. Ployz runs the tunnel on ever
 takes web traffic, so a request reaches your app whichever server Cloudflare picks.
 The tunnel carries TCP and UDP. It doesn't carry `ping`, so a WARP client can't ping through it.
 
-A new organization can choose Cloudflare Tunnel before its first server, in **Setup** or on the
-card that gives the install line; see
+A new organization can choose Cloudflare Tunnel before its first server, under **Options** on
+the install line; see
 [Choose a name and Cloudflare Tunnel first](../servers/add-a-server.md#choose-a-name-and-cloudflare-tunnel-first).
 
 ## Switch from the dashboard
@@ -63,8 +63,9 @@ switch redeploys only the services that publish an address that moves, as they r
 the old way in only once your servers serve every new address. A service that isn't running stays
 stopped. Changes you haven't deployed stay staged, so `ployz diff` still shows them. Services you
 deployed separately may redeploy one at a time. The switch stops if one of those environments is
-still deploying. Wait for that deployment to finish, then switch again. It also stops at a service
-that needs your passkey to deploy. Deploy that service from the dashboard, then switch again.
+still deploying. Wait for that deployment to finish, then switch again. If a service it redeploys
+needs your passkey, **Switch** asks for it before anything changes. A service deployed after you
+clicked stops the switch before any port opens, so switch again.
 
 While a switch runs, **Traffic** shows what your servers use right now. A second switch the
 same way joins the running one. One the other way is refused until it finishes.
@@ -118,6 +119,8 @@ which doors each server opens. Agents can read the same.
 `ployz cluster web-traffic cloudflare` and `ployz cluster web-traffic public` ask for the same
 switch from the CLI. They wait for an owner or admin to approve it in the dashboard, as do
 agents. Approved while a switch the same way already runs, they say so and start no second one.
+When the switch redeploys a service that needs your passkey, they start nothing and print a link
+to the switch in the dashboard instead.
 
 ## Open a tunnel you made yourself
 

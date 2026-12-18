@@ -124,13 +124,19 @@ An agent app can also use the Ployz tools without the CLI; see
 by hand for every project:
 
 ```sh
-ployz login --agent --env staging
 claude mcp add -s user ployz -- ployz mcp
 ```
 
-For Codex, run `codex mcp add ployz -- ployz mcp`. `ployz mcp` doesn't use your login. It acts as
-this computer's agent login, which `ployz login --agent` adds beside yours. Until you add one,
-every tool call fails and names the command.
+For Codex, run `codex mcp add ployz -- ployz mcp`.
+
+`ployz mcp` acts as you, counted as an agent. Where the environment's **Agent deploys** is
+**Allow**, its deploys sign with this computer's device key and go out like yours. Where it's
+**Ask first**, it asks you in the agent's app, or gives a link when the app can't ask. Attaching a
+volume's existing data always asks. Deleting something also asks unless **Destructive deploys** is
+**Allow**. See [Deploy with AI agents](../account/deploy-with-ai-agents.md).
+
+If this computer has an [agent login](#log-an-agent-in), or `PLOYZ_KEY` is set, `ployz mcp` acts
+as that instead and never uses the device key.
 
 ### Log an agent in
 
@@ -152,10 +158,15 @@ dashboard.
 PLOYZ_LOGIN=agent ployz deploy --env staging --approve link
 ```
 
+Like a CI key, it signs a new image, variables and start command by itself with
+`ployz deploy --image SERVICE=IMAGE --var SERVICE.NAME=VALUE --start-command SERVICE=COMMAND`;
+see [Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key). Its MCP
+tools sign nothing, so their deploys that change a service wait for a person.
+
 An agent login always counts as an agent, and never says yes for you. Its deploys wait for a
 person where the environment's **Agent deploys** is **Ask first**, and so does anything
-destructive where **Destructive deploys** is: with `--approve link` it prints a link you approve
-with your passkey, and without it the command stops with exit 4 and names `--approve link`. It
+destructive where **Destructive deploys** is: with `--approve link` its changes stay staged and it
+prints a link where you deploy them, and without it the command stops with exit 4 and names `--approve link`. It
 refuses `--yes` and never prompts, even in a terminal, except that `ployz env rm` and
 `ployz project rm` take `--yes` from it to confirm what goes. Where **Destructive deploys** asks
 first, in any of a project's environments for `project rm`, each prints a link a person approves
@@ -167,8 +178,8 @@ first line of stderr.
 Your own login still works beside it. An agent that runs commands in your terminal without
 `PLOYZ_LOGIN=agent` acts as you, and can answer your questions. Ployz counts it as an agent only
 when it recognizes one. Ployz can't stop a process that
-runs as you from reading your device key either. To keep every yes with a person, give the agent
-only `ployz mcp`, or set `PLOYZ_LOGIN=agent` in its environment.
+runs as you from reading your device key either. To keep every yes with a person, add an agent
+login and set `PLOYZ_LOGIN=agent` in the agent's environment.
 
 There is one agent login per computer. To replace it, run `ployz logout --agent`, which revokes
 its token and removes its key from your servers, then `ployz login --agent` again. Once its token
@@ -213,8 +224,10 @@ commands that move, mirror, release or restore a copy or remove a mirror, and
 `org_member_remove`, which removes a member or revokes an invite. Staging a removal, such as `service_remove`, deletes nothing until the next deploy, so it
 isn't marked.
 
-By default an agent's deploy comes back with a link where you review and approve it, and so does
-anything [destructive](../account/permissions.md#what-counts-as-destructive). The environment's
+By default an agent's deploy leaves its changes staged under its name and comes back with a link
+where you deploy them from the canvas. Anything
+[destructive](../account/permissions.md#what-counts-as-destructive) comes back with a link to a
+proposal you approve. The environment's
 **Agent deploys** and **Destructive deploys** settings can let them run instead; a destructive
 call then comes back once with what it destroys, and runs when the agent repeats it with
 `approve` set to the yes Ployz handed back. Stops, restarts, drains and upgrades run without
@@ -232,9 +245,9 @@ agent can resend it without running it twice.
 Agent apps that run `ployz mcp` and support MCP tasks, such as Claude Code and VS Code 1.149 or
 later, follow a deploy, redeploy or started deployment as a task instead. The task shows each
 step as the deployment goes, then its result, with no 30-minute limit. A deploy that waits for
-your approval shows as a task that asks you to open the approval page. An app that can't open
-links gets the approval link in the tool's reply, as before. Opening the page approves nothing:
-the task waits until you approve or deny there, then follows the deployment. Cancelling the task cancels the deployment, as
+you shows as a task that asks you to open its page. An app that can't open links gets the link in
+the tool's reply, as before. Opening the page deploys nothing: the task waits until you deploy or
+discard the agent's changes, then follows the deployment. Cancelling the task cancels the deployment, as
 `deployment_cancel` would.
 
 ## Search the docs
@@ -357,6 +370,24 @@ These `ployz env` commands do what the dashboard's environment controls do. See
 A copy's changes arrive staged, not deployed: run `ployz deploy --env qa` to start it. Its volumes
 start empty. `ployz env --help` lists the rest.
 
+## Require a Ployz login from the CLI
+
+These do what the domain's **Require Ployz login** switch does. See
+[Require a Ployz login](../services/domains.md#require-a-ployz-login).
+
+| In the dashboard | From the CLI |
+| --- | --- |
+| **Require Ployz login** on a new domain | `ployz domain add web grafana.example.com --login` |
+| **Require Ployz login** on a domain you have | `ployz domain set web grafana.example.com --login` |
+| **Open paths** | `--login-open /webhook/*`, once per path |
+| **Login paths**, with **Require login only on these paths** checked | `--login-only /admin/*`, once per path |
+| **User header** | `--login-user-header X-WEBAUTH-USER` |
+| Turning the switch off | `ployz domain set web grafana.example.com --login=off` |
+| A new public domain beside one behind the login | `ployz domain add web hooks.example.com --login=off` |
+
+Any login flag replaces the domain's whole login. `ployz get web.domains` shows each domain's
+login, and `ployz open grafana.example.com` opens it signed in with this computer's key when the domain has no user header.
+
 ## Deploy without a key
 
 On a computer with no device key or `PLOYZ_KEY`, `deploy` and `up` print a link when servers
@@ -405,7 +436,8 @@ ployz approval wait 6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a
 ```
 
 `ployz approval wait` waits up to 10 minutes again, then follows the deployment and exits as the
-deploy would have. A denied link exits 4. For a link anything else printed, such as an agent's
+deploy would have. A denied link exits 4, as does a deploy whose staged changes moved since it was asked
+for: it reads as denied everywhere at once, and the one who asked asks again. For a link anything else printed, such as an agent's
 `ployz server rm`, it waits for the decision and exits 0 once a person approves; Ployz Cloud
 then runs it.
 
@@ -429,10 +461,10 @@ the secret `PLOYZ_KEY`:
 ployz key add --ci --env staging --name github-actions
 
 # In CI, with the secret PLOYZ_KEY set
-ployz deploy web --image web=ghcr.io/acme/web:1.5.0 --project my-app --env staging
+ployz deploy web --image web=ghcr.io/acme/web:1.5.0 --var web.APP_VERSION=1.5.0 --project my-app --env staging
 ```
 
-The key signs new images on your servers, and acts in Ployz Cloud by itself: it needs no other
+The key signs new images, variables and start commands on your servers, and acts in Ployz Cloud by itself: it needs no other
 secret. In Cloud it can read what you can read, and stage and deploy changes, in the one
 Environment it names. A key with several `--env` reaches every Environment in Cloud, and your
 servers still take its deploys only in the ones it names. Its deploys don't wait for anyone's
@@ -688,6 +720,7 @@ Scripts can tell failures apart by exit code:
 | 3 | You got a result, but part of it is missing or didn't happen: some servers didn't answer, the output stopped partway, or some work couldn't be done. Examples: a `ployz server drain` that leaves a service where it is because no other server can take it, a `ployz env rm`, `ployz project rm` or `ployz env shutdown` whose removal didn't finish, a deploy that applied but couldn't see every server, left an old replica that may still get requests or left a service waiting, a `ployz status` with a server that joined down or not answering, or a deploy a newer one replaced or someone cancelled. A deploy that failed exits 1, unless it went live first and left an old replica running, which exits 3. The output says what's left. Run it again once the servers are back, or once there's somewhere for the work to go. |
 | 4 | It needs an answer nobody gave: a question with nobody to ask, such as a missing `--yes`, a choice no flag made or a secret nothing piped in, or an approval link nobody approved yet. With `--json` the error's `code` is `confirmation_required`, `choice_required`, `secret_required`, `approval_required` or `allowed_needs_confirm`. A denied link exits 4 too. The error names the command that answers it, such as `ployz approval wait <id>`. |
 | 5 | You aren't allowed to: your role or your token refuses it, or only a person can do it. The error says what you can't do, such as "You can't deploy here." |
+| 6 | `ployz plan --detailed-exit-code` found changes to apply. |
 | 130 | You cancelled: pressed Ctrl-C, didn't confirm a prompt, or said no. Before the work starts, nothing changes. A `ployz deploy` following its Deployment also cancels this way on SIGTERM, which CI runners, `timeout` and container stops send, and on Linux on SIGHUP, which closing its terminal or losing its SSH session sends. Under `nohup` it ignores SIGHUP and goes on. A `ployz deploy` cancelled after its services applied keeps them, and its `--json` says `applied`. Once Ployz Cloud runs it, as with a `server rm` or `server upgrade` it's following, Ctrl-C only stops the following: the work goes on in Cloud and finishes on its own. A `server upgrade` run from your computer works the same way: the server goes on with the upgrade it took, and `ployz server show` says how it ended. |
 
 If `ployz exec -T db -- true` finds no running container on the servers that answered,
@@ -723,7 +756,7 @@ A command that deletes something, such as `ployz project rm shop`, shows what go
 `Remove Project shop? [y/N]`. Anything but y, or Ctrl-C, cancels. `--yes` answers ahead. Without a
 terminal, in CI, with `--json`, or when nobody is there to answer it never asks: without `--yes` it exits 4 and
 prints the command to run again with `--yes`. Commands that would otherwise ask you to choose, such as `ployz ctx use` without
-a name or the storage choice in `ployz server add`, exit 4 with `choice_required` and name the flag or argument that chooses. A `deploy`, with or without
+a name or the storage choice in `ployz server add`, exit 4 with `choice_required` and name the flag or argument that chooses. `ployz server add` on a server whose Docker it can't use asks before replacing it; `--replace-docker` answers ahead, and without a terminal it exits 4 and prints the command again with `--replace-docker`. Its `--json` error lists every problem in `details.blockers` and sets `details.fix` to `replace_docker` when that flag fixes them all. A `deploy`, with or without
 `--skip-deploy`, that deletes a volume's data asks yes or no in a terminal. Without one it changes
 nothing, exits with `confirmation_required` and names the command to run again with `--yes`. See
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first).

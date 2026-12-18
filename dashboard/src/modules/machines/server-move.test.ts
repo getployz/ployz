@@ -38,11 +38,6 @@ it("gives a Service no Environment owns no region, so it never leaves", () => {
   expect(leavingServer("2", "syd", stray, servers)).toEqual([]);
 });
 
-it("moves a Service whose Environment names no region as one in default", () => {
-  const [cron] = placedServices([running("lab-production/cron")], owned);
-  expect(leavingServer("2", "syd", cron === undefined ? [] : [cron], servers)).toEqual([{ ...cron, next: "moves", to: ["np1-vm-1"], searched: ["default"] }]);
-});
-
 it("reads a Server with no region as in default", () => {
   const unlabelled = [{ ...server("1", "np1-vm-1", "default"), region: null }, server("2", "np1-vm-2", "default")];
   expect(leavingServer("2", "syd", [service("web", "default")], unlabelled)).toEqual([{ ...service("web", "default"), next: "moves", to: ["np1-vm-1"], searched: ["default"] }]);

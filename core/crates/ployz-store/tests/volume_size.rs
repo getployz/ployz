@@ -460,6 +460,7 @@ fn discard(store: &ConfigStore, who: &Actor, target: DiscardTarget) {
         .write(
             who,
             &Discard {
+                paths: Vec::new(),
                 environment: EnvironmentRef::default(),
                 target: Some(target),
                 path: None,

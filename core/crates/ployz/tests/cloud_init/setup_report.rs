@@ -24,6 +24,15 @@ fn step_names(report: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// The reports after the one that says the run started, which comes first.
+fn after_start(reports: &[(usize, Value)]) -> &[(usize, Value)] {
+    let Some(((_, started), rest)) = reports.split_first() else {
+        panic!("expected a started report first: {reports:?}");
+    };
+    assert_eq!(started, &json!({ "outcome": "started" }));
+    rest
+}
+
 /// Join on this host through its local socket, as the pasted command does.
 async fn join_locally(do_not_track: bool) -> (std::process::Output, EnrollListen) {
     let mut registration = registration();
@@ -70,7 +79,7 @@ async fn success_reports_the_profile_and_every_step_after_the_callback() {
     let (_, enroll) = join_locally(false).await;
 
     let reports = enroll.reports();
-    let [(completions, report)] = reports.as_slice() else {
+    let [(completions, report)] = after_start(&reports) else {
         panic!("expected one report: {reports:?}");
     };
     assert_eq!(*completions, 1, "the report follows the final callback");
@@ -123,7 +132,7 @@ async fn a_run_dialing_another_host_reports_no_host_profile() {
 
     assert!(!output.status.success());
     let reports = enroll.reports();
-    let [(_, report)] = reports.as_slice() else {
+    let [(_, report)] = after_start(&reports) else {
         panic!("expected one report: {reports:?}");
     };
     assert_eq!(at(report, "/outcome"), "failed");
@@ -190,7 +199,7 @@ async fn failed_storage_reports_the_step_and_error_once() {
     let (error, reports, _) = refuse_zfs(ReportReply::Status(200)).await;
 
     assert_eq!(error, "ZFS refused");
-    let [(completions, report)] = reports.as_slice() else {
+    let [(completions, report)] = after_start(&reports) else {
         panic!("expected one report: {reports:?}");
     };
     assert_eq!(*completions, 0);
@@ -208,7 +217,7 @@ async fn a_rejected_or_hung_report_leaves_the_outcome_unchanged() {
         let (error, reports, elapsed) = refuse_zfs(reply).await;
 
         assert_eq!(error, "ZFS refused");
-        assert_eq!(reports.len(), 1);
+        assert_eq!(after_start(&reports).len(), 1);
         assert!(
             elapsed < Duration::from_secs(6),
             "a hung report must give up quickly: {elapsed:?}"

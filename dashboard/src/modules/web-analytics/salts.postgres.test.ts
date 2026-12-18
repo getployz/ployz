@@ -7,7 +7,7 @@ import { owners } from "#/modules/config-store/store-lookup.server";
 import { ackSalts, pruneSalts, saltWindow, setSiteAnalytics, siteDay, withholdToday } from "#/modules/web-analytics/salts.server";
 import { analyticsGoal, analyticsSalt, analyticsSite } from "#/modules/web-analytics/tables";
 import { Database } from "#/server/database.server";
-import { seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
+import { acmeWeb, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000f401";
 const PROJECT = "00000000-0000-4000-8000-00000000f402";
@@ -87,6 +87,21 @@ it.live("turning a site on issues today and the next two days, and only on sites
   yield* provide(setSiteAnalytics(ORGANIZATION, PRODUCTION, { enabled: false }));
   expect(yield* provide(ackSalts(ORGANIZATION))).toEqual({ sites: [] });
   expect(yield* days(PRODUCTION)).toHaveLength(3);
+}), 60_000);
+
+it.live("a Project in Trash leaves the other sites' salts in the ack", () => Effect.gen(function* () {
+  const { provide, namespace } = yield* setup();
+  const store = yield* provide(cloudStore);
+  const blog = "00000000-0000-4000-8000-00000000f405";
+  yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_project", id: "00000000-0000-4000-8000-00000000f406", name: "blog", default_environment: blog }));
+  yield* provide(Effect.gen(function* () {
+    const { drizzle } = yield* Database;
+    yield* drizzle.execute(sql`insert into config_namespace (organization_id, namespace, environment_id) values (${ORGANIZATION}, 'blog-prod', ${blog})`);
+  }).pipe(Effect.orDie));
+  yield* Effect.promise(() => store.write(ORGANIZATION, { command: "remove", project: "blog", environment: null, version: null }, { ...acmeWeb(), trash: 3600 }));
+  yield* provide(setSiteAnalytics(ORGANIZATION, PRODUCTION, { enabled: true }));
+  const ack = yield* provide(ackSalts(ORGANIZATION));
+  expect(ack.sites.map((site) => site.namespace)).toEqual([namespace("production")]);
 }), 60_000);
 
 it.live("an ack never recreates a withheld today, and keeps the salts it already issued", () => Effect.gen(function* () {

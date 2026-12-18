@@ -33,13 +33,14 @@ trust.
 4. Under **Live previews at once**, pick how many previews can be live together, from 2 to 12.
 5. Click **Turn on**. The sheet lists what you're approving: who can deploy, which
    environment's secrets each preview gets, by name, where previews run and how many, and which
-   services copy. Your passkey confirms it once, and your servers check it themselves.
+   services copy. Click **Turn on** there, and your passkey confirms it once. Your servers check
+   it themselves.
 
 <!-- screenshot: Preview settings with staging, two servers and Up to 5 -->
 
 Every open pull request of the repository now has a **Deploy as a preview** link.
 
-To change a setting later, click **Edit**. Before you sign again, the sheet shows what changes,
+To change a setting later, click **Edit**. Before you save, the sheet shows what changes,
 like `Up to 5 → 8 live previews`. Live previews pick up the change at their next deploy.
 
 To stop, click **Turn off** and confirm with your passkey. Every live preview closes, its data is

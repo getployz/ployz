@@ -1,0 +1,142 @@
+{
+  "appVersion": "13.0",
+  "category": "observability",
+  "description": "Dashboards and alerts for your metrics and logs, backed by PostgreSQL.",
+  "groups": [
+    {
+      "children": [],
+      "members": [
+        "grafana",
+        "postgres"
+      ],
+      "name": "Grafana"
+    }
+  ],
+  "icon": "grafana",
+  "id": "grafana",
+  "name": "Grafana",
+  "services": [
+    {
+      "env": {
+        "GF_DATABASE_HOST": {
+          "value": "${{ postgres.PGHOST }}:${{ postgres.PGPORT }}"
+        },
+        "GF_DATABASE_NAME": {
+          "value": "${{ postgres.PGDATABASE }}"
+        },
+        "GF_DATABASE_PASSWORD": {
+          "value": "${{ postgres.POSTGRES_PASSWORD }}"
+        },
+        "GF_DATABASE_TYPE": {
+          "value": "postgres"
+        },
+        "GF_DATABASE_USER": {
+          "value": "${{ postgres.PGUSER }}"
+        },
+        "GF_SERVER_ROOT_URL": {
+          "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}"
+        },
+        "PORT": {
+          "value": "3000"
+        }
+      },
+      "healthcheck": {
+        "path": "/api/health",
+        "timeoutSeconds": 60
+      },
+      "key": "grafana",
+      "public": {
+        "port": 3000
+      },
+      "source": {
+        "image": "grafana/grafana:13.0",
+        "kind": "image"
+      },
+      "template": {
+        "id": "grafana",
+        "version": 4
+      }
+    },
+    {
+      "env": {
+        "DATABASE_URL": {
+          "exported": true,
+          "value": "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+        },
+        "PGDATA": {
+          "exported": true,
+          "value": "/var/lib/postgresql/data/pgdata"
+        },
+        "PGDATABASE": {
+          "exported": true,
+          "value": "${{ POSTGRES_DB }}"
+        },
+        "PGHOST": {
+          "exported": true,
+          "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+        },
+        "PGPASSWORD": {
+          "exported": true,
+          "value": "${{ POSTGRES_PASSWORD }}"
+        },
+        "PGPORT": {
+          "exported": true,
+          "value": "5432"
+        },
+        "PGUSER": {
+          "exported": true,
+          "value": "${{ POSTGRES_USER }}"
+        },
+        "POSTGRES_DB": {
+          "exported": true,
+          "value": "grafana"
+        },
+        "POSTGRES_PASSWORD": {
+          "exported": true,
+          "value": "${{ secret(32, \"a-zA-Z\") }}"
+        },
+        "POSTGRES_USER": {
+          "exported": true,
+          "value": "postgres"
+        },
+        "SSL_CERT_DAYS": {
+          "exported": true,
+          "value": "820"
+        }
+      },
+      "healthcheck": {
+        "command": "pg_isready -h 127.0.0.1 -p 5432"
+      },
+      "key": "postgres",
+      "source": {
+        "image": "ghcr.io/railwayapp-templates/postgres-ssl:18",
+        "kind": "image"
+      },
+      "template": {
+        "id": "postgres",
+        "version": 2
+      }
+    }
+  ],
+  "version": 4,
+  "volumes": [
+    {
+      "key": "grafana-data",
+      "mounts": [
+        {
+          "path": "/var/lib/grafana",
+          "service": "grafana"
+        }
+      ]
+    },
+    {
+      "key": "postgres-data",
+      "mounts": [
+        {
+          "path": "/var/lib/postgresql/data",
+          "service": "postgres"
+        }
+      ]
+    }
+  ]
+}

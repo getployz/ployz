@@ -34,7 +34,8 @@ You have an app and want a platform's push to deploy, previews and dashboard, wi
 platform for the servers. Or you already run a server by hand and miss having a platform.
 
 You can invite your team to an organization as owners, admins or members. A volume lives on one
-server. You can add a mirror, a copy on another of your servers, but not offsite yet. If a server
+server. You can add a mirror, a copy on another of your servers, and back up to your own S3
+bucket. If a server
 goes down, what ran only there stops until it's back. Read the
 [Production checklist](../production-checklist.md) before you move real users.
 
@@ -61,8 +62,7 @@ running if it's down or goes away. Their generated `ployz.app` addresses, and cu
 that CNAME to them, rely on Ployz's DNS; custom domains with
 [A records](../services/domains.md#point-dns-at-your-servers) pointing at your servers don't.
 
-The CLI and the software Ployz installs on your servers are Apache-2.0. The dashboard is
-AGPL-3.0, and you can [run it yourself](../self-hosting.md). The code is at
+Ployz is Apache-2.0, and you can [run the dashboard yourself](../self-hosting.md). The code is at
 [github.com/getployz/ployz](https://github.com/getployz/ployz).
 
 **Next:** [deploy your first app](quick-start.md).

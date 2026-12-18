@@ -22,16 +22,8 @@ use ployz_store::{
 };
 use serde_json::{Value, json};
 
-#[expect(dead_code, reason = "Each test file uses only some of these.")]
-#[path = "support/ci_key.rs"]
-mod ci_key;
-#[expect(
-    dead_code,
-    unused_imports,
-    reason = "This file's Engine answers only the Server list."
-)]
-#[path = "connect/support.rs"]
-mod engine;
+use crate::connect::support as engine;
+use crate::support::ci_key;
 
 /// Where the CLI's Config Store is.
 enum Target {
@@ -67,6 +59,7 @@ fn unexplained(home: &std::path::Path) -> Command {
         .env_remove("PLOYZ_STORE")
         .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
+        .env("PLOYZ_TEMPLATES_URL", ployz_store::testing::catalog::url())
         .env_remove("PLOYZ_PROJECT")
         .env_remove("PLOYZ_ENV");
     command
@@ -702,6 +695,21 @@ fn sealing_cloud(state: Option<SealingState>) -> Target {
     }
 }
 
+fn awaiting_cloud() -> Target {
+    Target::Cloud {
+        url: cloud(
+            dispatch,
+            std::sync::Arc::default(),
+            |_| Trusted {
+                awaits_server: true,
+                ..evidence()
+            },
+            Some(SealingState::NoServer),
+        ),
+        who: "alice",
+    }
+}
+
 /// The bodies of every request to `path` that `cloud` took so far.
 fn requests_to(cloud: &Target, path: &str) -> Vec<Value> {
     REQUESTS
@@ -893,6 +901,16 @@ impl Seen {
                 409,
                 json!({ "_tag": "PublicError", "code": "CONFLICT", "message": "Your servers aren't answering. Try again once they are." }),
             ),
+            ("POST", ["upgrade-servers"]) => (
+                200,
+                json!({
+                    "channel": "stable",
+                    "servers": [
+                        { "id": CLOUD_SERVER, "name": "web-1", "attempt": "upg_1" },
+                        { "id": BUSY_SERVER, "name": "web-3", "attempt": "upg_busy" },
+                    ],
+                }),
+            ),
             ("POST", ["servers", BUSY_SERVER, "upgrade"]) => (202, json!({ "id": "upg_busy" })),
             ("GET", ["server-upgrades", "upg_busy"]) => (
                 200,
@@ -1051,6 +1069,7 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
         assert_eq!(
             added.get("staged"),
             Some(&json!([
+                "web.after",
                 "web.cpuLimit",
                 "web.healthcheck",
                 "web.image",
@@ -1058,13 +1077,16 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
                 "web.memLimit",
                 "web.placement",
                 "web.preDeployCommand",
+                "web.preDeployTimeout",
                 "web.privateDns",
+                "web.replaceEntrypoint",
                 "web.replicas",
                 "web.restartPolicy",
                 "web.snapshotBeforeStart",
                 "web.startCommand",
                 "web.stopGracePeriod",
                 "web.stopSignal",
+                "web.update",
                 "web.updateOrder"
             ]))
         );
@@ -1087,14 +1109,14 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
         let got = ok(store, &["get", "web"]);
         assert_eq!(
             got.pointer("/settings").unwrap().as_array().unwrap().len(),
-            18
+            22
         );
         // Read beside a Service, its domains show even when it has none.
         assert_eq!(got.get("domains"), Some(&json!([])));
         // Service names are lowercase, so `WEB` reads Service `web` with its domains.
         assert_eq!(ok(store, &["get", "WEB"]).get("domains"), Some(&json!([])));
         assert_eq!(
-            got.pointer("/settings/9"),
+            got.pointer("/settings/12"),
             Some(&json!({ "path": "web.replicas", "value": 3, "default": 1, "apply": "staged" }))
         );
         assert_eq!(
@@ -1108,6 +1130,7 @@ fn an_agent_creates_an_image_service_and_reads_its_settings() {
                 "restartPolicy": "unless-stopped",
                 "startCommand": "nginx -g 'daemon off;'",
                 "stopGracePeriod": 30,
+                "preDeployTimeout": 300,
             }))
         );
 
@@ -1192,6 +1215,27 @@ fn a_service_takes_a_stop_signal_and_grace_period() {
     }
 }
 
+#[test]
+fn a_service_takes_a_pre_deploy_timeout_up_to_an_hour() {
+    for store in &targets() {
+        shop_with_web(store);
+        assert_eq!(setting(store, "web.preDeployTimeout"), json!(300));
+        let set = ok(store, &["set", "web.preDeployTimeout=1800"]);
+        assert_eq!(set.get("staged"), Some(&json!(["web.preDeployTimeout"])));
+        assert_eq!(setting(store, "web.preDeployTimeout"), json!(1800));
+        for assignment in ["web.preDeployTimeout=0", "web.preDeployTimeout=3601"] {
+            let refused = error(store, &["set", assignment]);
+            assert_eq!(refused["code"], "invalid_argument", "{refused}");
+            assert_eq!(
+                refused["message"],
+                "preDeployTimeout: Use 1 to 3600 seconds."
+            );
+        }
+        ok(store, &["unset", "web.preDeployTimeout"]);
+        assert_eq!(setting(store, "web.preDeployTimeout"), json!(300));
+    }
+}
+
 fn cloud_with_a_server() -> Target {
     let observe: Observe = |_| Trusted {
         sealing: Some(SealingRecipient {
@@ -1200,7 +1244,7 @@ fn cloud_with_a_server() -> Target {
         ..evidence()
     };
     Target::Cloud {
-        url: cloud(dispatch, std::sync::Arc::default(), observe, None),
+        url: cloud(dispatch, std::sync::Arc::default(), observe, ready()),
         who: "alice",
     }
 }
@@ -1232,7 +1276,7 @@ fn service_add_creates_a_database_from_its_template_with_a_sealed_password() {
     );
     assert_eq!(
         setting(cloud, "db.template"),
-        json!({ "id": "postgres", "version": 1 })
+        json!({ "id": "postgres", "version": 2 })
     );
     assert_eq!(
         setting(cloud, "db.mounts.db-data-2"),
@@ -1241,10 +1285,22 @@ fn service_add_creates_a_database_from_its_template_with_a_sealed_password() {
     let writes = requests_to(cloud, "/api/config/write");
     let batch = writes.last().unwrap();
     assert_eq!(batch["command"], "batch", "{batch}");
-    assert_eq!(
-        batch["commands"][2]["changes"][0]["value"]["env"]["POSTGRES_PASSWORD"],
-        json!({ "value": { "secret": { "generate": true } }, "exported": true })
+    let password = &batch["commands"][2]["changes"][0]["value"]["env"]["POSTGRES_PASSWORD"];
+    assert_eq!(password["exported"], json!(true), "{password}");
+    assert!(
+        password["value"]["secret"].get("generate").is_none(),
+        "CLI must seal generated passwords client-side: {password}"
     );
+    assert_eq!(
+        password["value"]["secret"]["generated"],
+        json!(ployz_store::DEFAULT_SECRET_GENERATOR),
+        "{password}"
+    );
+    assert!(
+        password["value"]["secret"]["sealedFor"].is_string(),
+        "{password}"
+    );
+    assert_eq!(requests_to(cloud, "/api/config/sealing").len(), 1);
 }
 
 fn shop_with_web(store: &Target) {
@@ -2466,6 +2522,38 @@ fn an_agent_adds_checks_and_removes_domains() {
 }
 
 #[test]
+fn removing_the_last_domain_prints_the_broken_public_domain_reference() {
+    let store = Target::Local(tempfile::tempdir().unwrap());
+    ok(&store, &["project", "new", "shop"]);
+    ok(&store, &["service", "add", "web", "--image", "nginx"]);
+    ok(&store, &["service", "add", "worker", "--image", "redis:7"]);
+    ok(&store, &["domain", "add", "web", "app.example.com"]);
+    ok(
+        &store,
+        &[
+            "set",
+            "worker.env.WEB_URL=https://${{ web.PLOYZ_PUBLIC_DOMAIN }}",
+        ],
+    );
+    ok(&store, &["deploy", "--skip-deploy"]);
+
+    let home = tempfile::tempdir().unwrap();
+    let output = store
+        .command(home.path())
+        .env("AI_AGENT", "0")
+        .args(["domain", "rm", "app.example.com"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text =
+        String::from_utf8(output.stdout).unwrap() + &String::from_utf8(output.stderr).unwrap();
+    assert!(
+        text.contains("worker.env.WEB_URL references web.PLOYZ_PUBLIC_DOMAIN"),
+        "{text}"
+    );
+}
+
+#[test]
 fn domain_add_explains_invalid_custom_hostnames() {
     let long_label = format!("{}.example.com", "a".repeat(64));
     let long_name = format!(
@@ -2628,6 +2716,8 @@ fn a_standalone_deploy_names_the_generated_domains_to_remove() {
                     hostname: None,
                     prefix: Some(ployz_core::DomainPrefix::parse(prefix).unwrap()),
                     port: None,
+                    login: None,
+                    only_add: false,
                 },
                 &Trusted::default(),
             )
@@ -3735,11 +3825,11 @@ fn get_patch_get_round_trips_and_the_environment_shows_only_what_is_set() {
         assert_eq!(whole.get("values"), None);
         assert_eq!(
             whole["hidden_defaults"],
-            json!(13),
-            "the 18 Settings less the 5 shown"
+            json!(17),
+            "the 22 Settings less the 5 shown"
         );
         let all = ok(store, &["get", "--all"]);
-        assert_eq!(all["settings"].as_array().unwrap().len(), 18);
+        assert_eq!(all["settings"].as_array().unwrap().len(), 22);
         assert_eq!(all.get("hidden_defaults"), None);
 
         ok(store, &["set", "web.memLimit=1GiB"]);
@@ -5637,7 +5727,26 @@ fn secrets_arrive_on_stdin_or_an_env_file_and_never_print() {
             "api.env.URL=http://${{ web.DB_HOST }}",
         ],
     );
-    assert_eq!(set["staged"], json!(["web.env.DB_HOST", "api.env.URL"]));
+    assert_eq!(set["staged"], json!(["web.env.db_host", "api.env.URL"]));
+    assert!(
+        set["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|noted| noted["note"] == "web gets db_host exactly as typed, not DB_HOST"),
+        "{set}"
+    );
+    let updated = ok(store, &["set", "web.env.DB_HOST=db2"]);
+    assert_eq!(updated["staged"], json!(["web.env.db_host"]));
+    assert!(
+        updated["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|noted| noted["note"]
+                == "web has db_host, so this changed db_host, not a new DB_HOST"),
+        "{updated}"
+    );
     assert_eq!(set["next"], json!("ployz deploy"));
     let (code, sealed) = ployz_with_stdin(store, &["set", "web.env.TOKEN", "--secret"], "s3cr3t\n");
     assert_eq!(code, Some(0), "{sealed}");
@@ -5661,11 +5770,10 @@ fn secrets_arrive_on_stdin_or_an_env_file_and_never_print() {
         2,
     );
 
-    // A variable that is secret stays secret; the others are plain.
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(
         file.path(),
-        "\u{feff}# app\nexport QUOTED=\"a b\\n\" # comment\nRAW='lit ${{ LEVEL }} # inside' # comment\nTOKEN=rotated-s3cr3t\nLEVEL=info # comment\nexport\tTAB_EXPORT=works\nTAB_COMMENT=first\t# ignored # later\n",
+        "\u{feff}# app\nexport QUOTED=\"a b\\n\" # comment\nRAW='lit ${{ LEVEL }} # inside' # comment\ntoken=rotated-s3cr3t\nLEVEL=info # comment\nexport\tTAB_EXPORT=works\nTAB_COMMENT=first\t# ignored # later\n",
     )
     .unwrap();
     let path = file.path().to_str().unwrap();
@@ -5685,7 +5793,7 @@ fn secrets_arrive_on_stdin_or_an_env_file_and_never_print() {
     assert_eq!(
         env,
         json!({
-            "DB_HOST": "db",
+            "db_host": "db2",
             "LEVEL": "info",
             "QUOTED": "a b\n",
             "RAW": "lit ${{ LEVEL }} # inside",
@@ -7401,6 +7509,41 @@ fn signed_in_an_upgrade_runs_in_cloud_along_the_release_channel() {
 }
 
 #[test]
+fn upgrading_every_server_behind_follows_each_to_its_outcome_and_names_the_one_that_never_started()
+{
+    let (target, seen) = running();
+    let (code, upgraded) = ployz(Some(&target), &["server", "upgrade", "--all"]);
+    assert_eq!(
+        code,
+        Some(3),
+        "a Server that took no upgrade makes it partial: {upgraded}"
+    );
+    assert_eq!(
+        upgraded["attempts"][0]["server"],
+        json!(CLOUD_SERVER),
+        "{upgraded}"
+    );
+    assert_eq!(upgraded["attempts"][0]["outcome"], json!("succeeded"));
+    assert_eq!(
+        upgraded["skipped"],
+        json!([{ "server": BUSY_SERVER, "reason": "The Server was busy with a build or another Upgrade, or went offline, so it took no Upgrade." }])
+    );
+    assert_eq!(
+        upgraded["follow_up_error"]["message"],
+        json!("Skipped Server web-3; it took no Upgrade."),
+        "{upgraded}"
+    );
+    assert_eq!(
+        seen.runs(),
+        [
+            "POST upgrade-servers".to_owned(),
+            "GET server-upgrades/upg_1".to_owned(),
+            "GET server-upgrades/upg_busy".to_owned(),
+        ]
+    );
+}
+
+#[test]
 fn a_cloud_upgrade_skips_an_offline_or_busy_server_by_name_and_upgrades_the_rest() {
     let (target, seen) = running();
     let (code, upgraded) = ployz(
@@ -8287,6 +8430,51 @@ fn a_local_volume_restore_reaches_for_the_servers_instead_of_needing_cloud() {
 }
 
 #[test]
+fn a_cloud_volume_mirror_and_its_removal_reach_for_the_servers_instead_of_starting_cloud_runs() {
+    let (cloud, seen) = running();
+    ok(&cloud, &["project", "new", "shop"]);
+    ok(&cloud, &["service", "add", "db", "--image", "postgres:17"]);
+    ok(
+        &cloud,
+        &["volume", "add", "data", "--mount", "db:/var/lib/postgresql"],
+    );
+
+    for args in [
+        &["volume", "mirror", "data", "--to", "web-2"][..],
+        &["volume", "mirror", "data", "--to", "web-3"],
+        &["volume", "mirror", "rm", "data-web-2", "--yes"],
+        &[
+            "volume",
+            "mirror",
+            "data",
+            "--to",
+            "web-2",
+            "--connect",
+            "tcp://127.0.0.1:1",
+        ],
+        &[
+            "volume",
+            "mirror",
+            "rm",
+            "data-web-2",
+            "--yes",
+            "--connect",
+            "tcp://127.0.0.1:1",
+        ],
+    ] {
+        let (code, json) = ployz(Some(&cloud), args);
+
+        assert!(seen.runs().is_empty(), "{args:?}: {:?}", seen.runs());
+        assert_eq!(code, Some(1), "{args:?}: {json}");
+        assert_eq!(
+            json["error"]["message"],
+            "shop/production has no deployed Namespace, so no Server holds data",
+            "{args:?}: {json}"
+        );
+    }
+}
+
+#[test]
 fn set_seals_each_new_secret_in_the_cli_and_cloud_never_sees_its_plain_text() {
     let keypair = Keypair::generate();
     let state = SealingState::Ready(keypair.public().to_string());
@@ -8485,6 +8673,19 @@ fn set_refuses_a_new_secret_until_a_server_holds_the_sealing_key_and_writes_noth
     assert_eq!(missing["code"], json!("not_found"), "{missing}");
     // A plain variable still goes through: nothing to seal.
     ok(&cloud, &["set", "web.env.LOG_LEVEL=info"]);
+
+    let awaiting = &awaiting_cloud();
+    ok(awaiting, &["project", "new", "shop"]);
+    ok(awaiting, &["volume", "add", "db-data"]);
+    ok(
+        awaiting,
+        &["service", "add", "db", "--template", "postgres"],
+    );
+    assert!(sealed_in_writes(awaiting).is_empty());
+    assert_eq!(
+        ok(awaiting, &["get", "db.env.POSTGRES_PASSWORD"]).pointer("/settings/0/value"),
+        Some(&json!({ "secret": true }))
+    );
 }
 
 #[test]

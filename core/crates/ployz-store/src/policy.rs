@@ -299,6 +299,21 @@ pub(crate) fn load(
     Ok(stored(tx, environment, service)?.unwrap_or_default())
 }
 
+/// Every stored Deployment Policy in `environment`, by Service ID. Services absent from the map
+/// use [`Policy::default`].
+pub(crate) fn load_all(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+) -> Result<std::collections::BTreeMap<String, Policy>, RpcError> {
+    tx.query(
+        "SELECT service_id, policy FROM config_service_policy WHERE environment_id = ?1",
+        &[environment.as_str().into()],
+    )?
+    .iter()
+    .map(|row| Ok((row.text(0)?.to_owned(), row.json(1, "Deployment Policy")?)))
+    .collect()
+}
+
 /// `service`'s Deployment Policy in `environment`, if one was ever set.
 pub(crate) fn stored(
     tx: &mut dyn Tx,

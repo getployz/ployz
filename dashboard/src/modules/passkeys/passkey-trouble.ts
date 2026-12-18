@@ -8,10 +8,13 @@ import type { StoreRefusal } from "#/lib/refusal";
  */
 export type PasskeyTrouble = "unanswered" | "untrusted";
 
-/** `recover` when every Server waits for `ployz recover` and the person's recovery code. */
-export type Problem = { readonly message: string; readonly passkey?: PasskeyTrouble; readonly recover?: true };
+/**
+ * `recover` when every Server waits for `ployz recover` and the person's recovery code. `cancelled` when the person
+ * backed out of the identity step, which nothing needs to say.
+ */
+export type Problem = { readonly message: string; readonly passkey?: PasskeyTrouble; readonly recover?: true; readonly cancelled?: true };
 
-export const SECURITY_FROM = ["deploy", "approval", "device", "preview", "rule", "private-access", "join", "trash"] as const;
+export const SECURITY_FROM = ["deploy", "approval", "device", "preview", "rule", "private-access", "join", "trash", "server", "volume"] as const;
 export type SecurityFrom = (typeof SECURITY_FROM)[number];
 
 export function refusalProblem(refusal: StoreRefusal): Problem {

@@ -3,7 +3,8 @@ import { CipherSuite } from "@hpke/core";
 import { DhkemX25519HkdfSha256, HkdfSha256 } from "@hpke/dhkem-x25519";
 import { describe, expect, it } from "vitest";
 import { fromBase64, toBase64 } from "#/lib/bytes";
-import { CopyUnopenable, openCopy, recoveryKeyPair, sealToServer } from "./passkey-copy-crypto";
+import { CopyUnopenable } from "./seal-error";
+import { openCopy, recoveryKeyPair, sealToServer } from "./passkey-copy-crypto";
 
 const suite = new CipherSuite({ kem: new DhkemX25519HkdfSha256(), kdf: new HkdfSha256(), aead: new Chacha20Poly1305() });
 const encoder = new TextEncoder();

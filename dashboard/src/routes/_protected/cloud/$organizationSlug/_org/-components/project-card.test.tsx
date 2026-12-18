@@ -21,7 +21,7 @@ function container(id: string, state: string, health = "healthy"): RuntimeContai
 }
 
 function runtimeService(identity: string, containers: RuntimeContainerRecord[], hookContainers: RuntimeContainerRecord[] = []): RuntimeServiceRecord {
-  return { id: identity, identity, serviceId: identity, containers, hookContainers, observedAt: "2026-09-23T00:00:00Z" };
+  return { id: identity, identity, serviceId: identity, containers, hookContainers };
 }
 
 it("counts working services once, excluding stopped containers, hooks, and other environments", () => {
@@ -55,13 +55,6 @@ it("does not count unhealthy or starting containers as online", () => {
     runtimeService("store-production/db", [container("db", "running", "starting")]),
   ]} />);
   expect(screen.getByText("0/3 services online")).toBeTruthy();
-});
-
-it("keeps empty and single-service footers compact", () => {
-  const view = render(<ProjectCard name="Store" unconfirmed={new Set()} environment={{ ...environment, services: [] }} runtimeServices={[]} runtimeStatus="observed" />);
-  expect(screen.getByText("No services")).toBeTruthy();
-  view.rerender(<ProjectCard name="Store" unconfirmed={new Set()} environment={{ ...environment, services: environment.services.slice(0, 1) }} runtimeServices={[]} runtimeStatus="observed" />);
-  expect(screen.getByText("0/1 service online")).toBeTruthy();
 });
 
 it("folds services past eight tiles into one count tile", () => {

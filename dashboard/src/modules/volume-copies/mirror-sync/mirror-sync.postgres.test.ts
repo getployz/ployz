@@ -329,6 +329,21 @@ describe("the mirror sync", () => {
     expect(await status()).toEqual([]);
   });
 
+  it("skips a mirror its writer follows, pulling or not, blames it for nothing, and still hands the others their pull", async () => {
+    await harness.pool.query(`update volume_placement set mirrors = '["${web("web-2")}", "${web("web-3")}"]'`);
+    const followed: Ask = (asker, machine, expected, want, adds) => want.kind === "mirror" && machine.name === "web-2"
+      ? Effect.succeed<CopyAnswer>({ ok: false, reason: "followed", copy: COPIES.pulling, message: "db's mirror on web-2 follows its writer" })
+      : ask(asker, machine, expected, want, adds);
+    const synced = () => run(syncMirrors(organizationId, volume), { observe: () => Effect.succeed(members), ask: followed });
+    for (const copy of ["pulling", "mirror"] as const) {
+      asked = [];
+      members = [member("web-1", "writer"), member("web-2", copy), member("web-3", "mirror")];
+      expect((await synced()).lines).toEqual(["skipped db-web-2, its writer keeps it current", "db-web-3 is pulling w-1-5"]);
+      expect(asked).toEqual(["snapshot web-1", "mirror web-3"]);
+    }
+    expect((await harness.pool.query(`select machine_id from volume_mirror_status where failure is not null`)).rows).toEqual([]);
+  });
+
   it("records no failure when a newer run fences the hand-off", async () => {
     mirrorAnswer = { ok: false, reason: "stale", copy: COPIES.mirror, message: "a newer run took db" };
     expect((await sync()).lines).toEqual(["db-web-2 refused the pull: a newer run took db"]);

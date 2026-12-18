@@ -7,10 +7,11 @@ import { SSH_UPGRADE } from "#/modules/machines/installer";
 import { CopyBlock } from "#/modules/machines/add-server/copy-block";
 import type { UnreachableReason } from "#/modules/runtime/runtime.collection";
 import { useRoleGate } from "#/modules/organization/members.queries";
-import { newestAttempt } from "#/modules/server-upgrade/server-upgrade";
+import { Spinner } from "#/components/ui/spinner";
 import { UPGRADE_REFUSED, useRequestUpgrade } from "#/modules/server-upgrade/server-upgrade.hooks";
 import { useQuery } from "@tanstack/react-query";
 import { latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
+import { runningServersQueryOptions } from "#/modules/machines/forget-servers.queries";
 import { ForgetServersDialog, useForgetServersGate } from "../../../-components/forget-servers-dialog";
 
 /** Why Cloud can't use a Server that answers, by which older Ployz it runs, and what its upgrade brings. */
@@ -30,8 +31,6 @@ const OLDER = {
 export function ServersUnreachable({ organizationSlug, reason = null }: {
   organizationSlug: string; reason?: UnreachableReason | "needs_upgrade" | null;
 }) {
-  const [forgetting, setForgetting] = useState(false);
-  const { allowed, reason: forgetRefused } = useForgetServersGate(organizationSlug);
   if (reason === "awaits_key") {
     return (
       <Empty variant="first-run">
@@ -64,6 +63,28 @@ export function ServersUnreachable({ organizationSlug, reason = null }: {
       </Empty>
     );
   }
+  return <ForgetUnlessRunning organizationSlug={organizationSlug} />;
+}
+
+function ForgetUnlessRunning({ organizationSlug }: { organizationSlug: string }) {
+  const [forgetting, setForgetting] = useState(false);
+  const { allowed, reason: forgetRefused } = useForgetServersGate(organizationSlug);
+  const read = useQuery(runningServersQueryOptions(organizationSlug));
+  const running = read.isFetchedAfterMount && !read.isError ? read.data : undefined;
+  const noneRunning = running?.length === 0;
+  if (!noneRunning) {
+    return (
+      <Empty variant="first-run">
+        <EmptyHeader>
+          <EmptyMedia variant="icon"><WifiOffIcon /></EmptyMedia>
+          <EmptyTitle>Can’t reach your servers right now</EmptyTitle>
+          {running !== undefined && (
+            <EmptyDescription>They’re still running. Check that they can reach relay.ployz.dev.</EmptyDescription>
+          )}
+        </EmptyHeader>
+      </Empty>
+    );
+  }
   return (
     <Empty variant="first-run">
       <EmptyHeader>
@@ -93,8 +114,9 @@ export function ServersStaleAlert() {
 /** The entry runs a Ployz without live status. Cloud still upgrades it, since upgrades read the Servers another way. */
 function NeedsUpgrade({ organizationSlug }: { organizationSlug: string }) {
   const gate = useRoleGate(organizationSlug, "servers:operate", UPGRADE_REFUSED);
-  const latest = useQuery(latestServerUpgradesQueryOptions(organizationSlug)).data?.servers ?? {};
-  const { pendingFrom, upgrade } = useRequestUpgrade(organizationSlug, newestAttempt(Object.values(latest))?.attemptId ?? null, null);
+  const latest = Object.values(useQuery(latestServerUpgradesQueryOptions(organizationSlug)).data?.servers ?? {});
+  const { pending, upgrade } = useRequestUpgrade(organizationSlug, null);
+  const upgrading = pending || latest.some((row) => row.outcome === "queued" || row.outcome === "running");
   return (
     <Empty variant="first-run">
       <EmptyHeader>
@@ -106,8 +128,8 @@ function NeedsUpgrade({ organizationSlug }: { organizationSlug: string }) {
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent className="max-w-xl text-left">
-        <Button disabled={!gate.allowed || pendingFrom !== undefined} title={gate.reason} onClick={upgrade}>
-          {pendingFrom === undefined ? "Upgrade servers" : "Upgrading…"}
+        <Button disabled={!gate.allowed || upgrading} title={gate.reason} onClick={upgrade}>
+          {upgrading ? <Spinner data-icon="inline-start" /> : null}{upgrading ? "Upgrading…" : "Upgrade servers"}
         </Button>
         <CopyBlock value={SSH_UPGRADE} />
       </EmptyContent>

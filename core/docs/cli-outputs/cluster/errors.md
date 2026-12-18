@@ -34,9 +34,10 @@ $ ployz server rm gamma
 
 stderr:
 ```
+! Server gamma is running Services: shop-production/web.
+next: ployz server drain gamma
 Removing Server gamma through context default:
-└─ Volumes only this Server holds, lost with it:
-   └─ store
+└─ No Volumes are lost.
 Based on what the connected Server can see; other Servers may hold more.
 
 error: Remove Server gamma needs your yes, and there's no terminal to ask in. Nothing removed.
@@ -65,9 +66,9 @@ $ ployz server ls
 stdout:
 ```
 SERVER	REGION	POOL	MEMBERSHIP	STORAGE	PUBLIC IP	SUBNET	DAEMON	OS
-alpha	default	-	up	Docker only	203.0.113.10	10.210.0.0/24	0.4.0-beta.6	Ubuntu 24.04.5 LTS x86_64
-beta	default	-	up	Docker only	203.0.113.10	10.210.1.0/24	0.4.0-beta.6	Ubuntu 24.04.5 LTS x86_64
-gamma	default	-	up	Docker only	203.0.113.10	10.210.2.0/24	0.4.0-beta.6	Ubuntu 24.04.5 LTS x86_64
+alpha	default	-	up	Docker only	203.0.113.10	10.210.0.0/24	0.4.2-beta.1	Ubuntu 24.04.5 LTS x86_64
+beta	default	-	up	Docker only	203.0.113.10	10.210.1.0/24	0.4.2-beta.1	Ubuntu 24.04.5 LTS x86_64
+gamma	default	-	up	Docker only	203.0.113.10	10.210.2.0/24	0.4.2-beta.1	Ubuntu 24.04.5 LTS x86_64
 ```
 
 stderr:
@@ -97,35 +98,35 @@ stdout:
         "accepts_ingress": true,
         "accepts_services": true,
         "advertised_endpoints": [
-          "192.168.128.2:51820",
+          "192.168.176.2:51820",
           "203.0.113.10:51820"
         ],
         "build_concurrency": null,
-        "id": "f73a7d5f15ed40db8cdb3b0766344083",
+        "id": "5c24d23080464796ae26a20a87ea1dc3",
         "labels": {
           "region": "default"
         },
         "name": "alpha",
         "public_ip": "203.0.113.10",
-        "public_key": "uryjYBs2NDBiuY5XwagAlj2NbV4oZaCm0LT0MU0gTC0=",
+        "public_key": "VgSvVW2uz1gUUeYYx0ofQPZo2H/mRsQJUudDjbLZKgQ=",
         "runtime": {
           "architecture": "x86_64",
           "building": false,
-          "daemon_version": "0.4.0-beta.6",
+          "daemon_version": "0.4.2-beta.1",
           "device_enforcement": true,
           "docker_disk_flags": {
             "nearly_full": false,
             "under_build_floor": true
           },
           "docker_version": "29.1.3",
-          "hostname": "ea9f0ff99a73",
+          "hostname": "245bea787dfb",
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
-          "management_identity": "adaa87cc9ad2349d672113ba2cb73d96351f437380431f90e10c2d5aae3320a3",
+          "management_identity": "e7c70cecbcde36f6d80e69520bab5af11211a4cde369b1326aa5d4eeaf8403c6",
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
           "storage": {
-            "observed_at_unix_seconds": 1796450754,
+            "observed_at_unix_seconds": 1796836398,
             "storage": {
               "state": "stateless"
             }
@@ -149,35 +150,35 @@ stdout:
         "accepts_ingress": true,
         "accepts_services": true,
         "advertised_endpoints": [
-          "192.168.128.3:51820",
+          "192.168.176.3:51820",
           "203.0.113.10:51820"
         ],
         "build_concurrency": null,
-        "id": "fd7e32fc1b0e4c44af605bb3a25adacd",
+        "id": "33295477ffc144f7a12803048a4cdca1",
         "labels": {
           "region": "default"
         },
         "name": "beta",
         "public_ip": "203.0.113.10",
-        "public_key": "qKKU6MQE433XrCS0+/15pZEG8JPrBUwThtR3nKQu9go=",
+        "public_key": "WAfEDT+jGMnt0x7mqCUYSGrtCGR2On5EaUvOtVU9eGQ=",
         "runtime": {
           "architecture": "x86_64",
           "building": false,
-          "daemon_version": "0.4.0-beta.6",
+          "daemon_version": "0.4.2-beta.1",
           "device_enforcement": true,
           "docker_disk_flags": {
             "nearly_full": false,
             "under_build_floor": true
           },
           "docker_version": "29.1.3",
-          "hostname": "9039fe500084",
+          "hostname": "99cf76a88bc4",
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
-          "management_identity": "168986678145957eadb7e4ab907cecef882f98d5f8cc26ff4ad4a868f11e1112",
+          "management_identity": "50724835594648cfcb02e227151ea7e93482b12e02f54e649fda8689424ecb83",
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
           "storage": {
-            "observed_at_unix_seconds": 1796450776,
+            "observed_at_unix_seconds": 1796836417,
             "storage": {
               "state": "stateless"
             }
@@ -196,8 +197,8 @@ stdout:
         "mtu": 1420
       },
       "rtt": {
-        "median_ns": 2738262,
-        "population_stddev_ns": 5542282
+        "median_ns": 384714,
+        "population_stddev_ns": 802006
       },
       "selected_endpoint": null,
       "storage": {
@@ -214,35 +215,35 @@ stdout:
         "accepts_ingress": true,
         "accepts_services": true,
         "advertised_endpoints": [
-          "192.168.128.4:51820",
+          "192.168.176.4:51820",
           "203.0.113.10:51820"
         ],
         "build_concurrency": null,
-        "id": "a5c34610152840faa932bd5a5878ddb4",
+        "id": "4a7ee27bc2314a228ba3dc6a7c3742e1",
         "labels": {
           "region": "default"
         },
         "name": "gamma",
         "public_ip": "203.0.113.10",
-        "public_key": "wGSRMaHzZo3zuSjpX4X0xdiqixUb0pN3CUm87pcEeHY=",
+        "public_key": "5jHejOD32Uog0Hu4hJ2AFwDOaCkb59zD1M3fVBX2Jhc=",
         "runtime": {
           "architecture": "x86_64",
           "building": false,
-          "daemon_version": "0.4.0-beta.6",
+          "daemon_version": "0.4.2-beta.1",
           "device_enforcement": true,
           "docker_disk_flags": {
             "nearly_full": false,
             "under_build_floor": true
           },
           "docker_version": "29.1.3",
-          "hostname": "0e21907c0b31",
+          "hostname": "9fce2aa4a5d2",
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
-          "management_identity": "9d41c8bbe616842f786ebc6e0bbe7c8e1186b2b692571a4bc723f46463409a9d",
+          "management_identity": "a14aac2d91c4144bba0810754bc9ba0ea57025b0c269e05381a09ccaed49d55a",
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
           "storage": {
-            "observed_at_unix_seconds": 1796450781,
+            "observed_at_unix_seconds": 1796836422,
             "storage": {
               "state": "stateless"
             }
@@ -261,8 +262,8 @@ stdout:
         "mtu": 1420
       },
       "rtt": {
-        "median_ns": 1431997,
-        "population_stddev_ns": 627007
+        "median_ns": 438202,
+        "population_stddev_ns": 617393
       },
       "selected_endpoint": null,
       "storage": {
@@ -304,9 +305,9 @@ $ ployz ps
 stdout:
 ```
 SERVICE	SERVER	STATE	RESTARTS	UP
-web	beta	running	0	2m
+api	beta	running	0	44s
 web	alpha	running	0	2m
-api	gamma	unknown (gamma not answering)	-	-
+web	gamma	unknown (gamma not answering)	-	-
 ```
 
 stderr:
@@ -326,29 +327,31 @@ stdout:
 {
   "containers": [
     {
-      "address": "10.210.1.4",
+      "address": "10.210.1.5",
       "admission": "signed",
-      "container_id": "b41ee576a7778eda00ba91ad630af3f3e3bd9d92c28b100d349a04b4537be9be",
-      "created_at_unix_nanos": 1796450828349855489,
-      "display_name": "web-1cabc80f198d",
+      "container_id": "661912d21feee0f351306fad0adf3196beb4a194d84e1bc3a4f48fb1fc46880f",
+      "created_at_unix_nanos": 1796836760928648804,
+      "display_name": "api-3459523c9c76",
       "effective_healthcheck": {
         "state": "disabled"
       },
-      "gen": 1839565647592561,
+      "gen": 1839960809144447,
       "kind": "service_container",
       "labels": {
-        "cloud.ployz.service.id": "8b4343a1-39ee-459f-af24-09629169a2ac",
-        "ployz.creation.key": "0a1a2e2b-d20a-4a69-b671-4bb7bd3df8c4:dab348f6c43b01d0:0",
-        "ployz.deployment.id": "0a1a2e2b-d20a-4a69-b671-4bb7bd3df8c4",
-        "ployz.gen": "1839565647592561",
+        "cloud.ployz.service.id": "315162d8-450d-484a-acb6-827829622b7f",
+        "ployz.creation.key": "c1f0dbc4-971b-4d05-a27d-b7bc43d670ba:7d9f105fd8da684c:0",
+        "ployz.deployment.id": "c1f0dbc4-971b-4d05-a27d-b7bc43d670ba",
+        "ployz.gen": "1839960809144447",
         "ployz.managed": "",
         "ployz.namespace": "shop-production",
         "ployz.network.ipv6": "true",
-        "ployz.service.id": "abe3af9a63cd4f7a982e1003532de074",
-        "ployz.service.name": "web"
+        "ployz.origins": "{\"shop-production_vol-49fccc05-9708-4e3e-abfa-391c0781da11\":\"2a9bf88a00822d06cb7a6ca5846c10f204328c6ec166517f6f675d2e2cc3977a\"}",
+        "ployz.service.id": "161fde8a5eb74619b34ff2599a4bcf3e",
+        "ployz.service.name": "api",
+        "ployz.shared-writes": "shop-production_vol-49fccc05-9708-4e3e-abfa-391c0781da11"
       },
       "log_driver": "json-file",
-      "machine_id": "fd7e32fc1b0e4c44af605bb3a25adacd",
+      "machine_id": "33295477ffc144f7a12803048a4cdca1",
       "namespace": "shop-production",
       "resolved_spec": {
         "configs": [],
@@ -360,10 +363,10 @@ stdout:
           "entrypoint": [
             "sh",
             "-c",
-            "echo started; while true; do echo tick; sleep 2; done"
+            "echo api up; sleep 100000"
           ],
           "environment": {
-            "GREETING": "<redacted>",
+            "MODE": "<redacted>",
             "PORT": "<redacted>"
           },
           "extra_hosts": [],
@@ -374,7 +377,7 @@ stdout:
           "image": "alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659",
           "init": null,
           "labels": {
-            "cloud.ployz.service.id": "8b4343a1-39ee-459f-af24-09629169a2ac"
+            "cloud.ployz.service.id": "315162d8-450d-484a-acb6-827829622b7f"
           },
           "open_stdin": false,
           "pid_mode": null,
@@ -392,6 +395,9 @@ stdout:
           "restart": {
             "name": "unless-stopped"
           },
+          "shared_writes": [
+            "vol-49fccc05-9708-4e3e-abfa-391c0781da11"
+          ],
           "stop_signal": "SIGTERM",
           "stop_timeout_secs": 30,
           "sysctls": {},
@@ -401,10 +407,18 @@ stdout:
         },
         "mode": {
           "mode": "replicated",
-          "replicas": 2
+          "replicas": 1
         },
-        "mounts": [],
-        "name": "web",
+        "mounts": [
+          {
+            "no_copy": false,
+            "read_only": false,
+            "subpath": null,
+            "target": "/data",
+            "volume": "vol-49fccc05-9708-4e3e-abfa-391c0781da11"
+          }
+        ],
+        "name": "api",
         "placement": {
           "constraints": [
             "node.labels.region==default"
@@ -412,17 +426,40 @@ stdout:
         },
         "ports": [],
         "pre_deploy": null,
-        "service_id": "abe3af9a63cd4f7a982e1003532de074",
+        "service_id": "161fde8a5eb74619b34ff2599a4bcf3e",
         "update": {
           "monitor_millis": null,
-          "order": "start_first"
+          "order": "stop_first"
         },
-        "volumes": []
+        "volumes": [
+          {
+            "reference": "vol-49fccc05-9708-4e3e-abfa-391c0781da11",
+            "source": {
+              "birth": {
+                "made_at": 1796836723302,
+                "name": "data",
+                "namespace": "shop-production",
+                "nonce": "e55b9b21732afc2a43039a671207d046"
+              },
+              "driver": {
+                "name": "local",
+                "options": {}
+              },
+              "kind": "ordinary",
+              "labels": {},
+              "name": "shop-production_vol-49fccc05-9708-4e3e-abfa-391c0781da11",
+              "scope": {
+                "logical_name": "vol-49fccc05-9708-4e3e-abfa-391c0781da11",
+                "namespace": "shop-production"
+              }
+            }
+          }
+        ]
       },
       "rotation": "in",
       "run": {
         "restart_count": 0,
-        "started_at_unix_nanos": 1796451041981130659
+        "started_at_unix_nanos": 1796836761437544771
       },
       "runtime": {
         "health": "not_configured",
@@ -432,27 +469,27 @@ stdout:
     {
       "address": "10.210.0.4",
       "admission": "signed",
-      "container_id": "e7ffa1aa61629a822893774c0905e2948ebc73e40419efcd9654ac9d43e9c65f",
-      "created_at_unix_nanos": 1796450828297978674,
-      "display_name": "web-3b18a8ccf20d",
+      "container_id": "8fb8a3ff451b11a67394ff026ad502b34069da623d3bc64328ab44f3d9f4fc58",
+      "created_at_unix_nanos": 1796836486142706867,
+      "display_name": "web-abcc8c7dec60",
       "effective_healthcheck": {
         "state": "disabled"
       },
-      "gen": 1839565647592561,
+      "gen": 1839960561485921,
       "kind": "service_container",
       "labels": {
-        "cloud.ployz.service.id": "8b4343a1-39ee-459f-af24-09629169a2ac",
-        "ployz.creation.key": "0a1a2e2b-d20a-4a69-b671-4bb7bd3df8c4:dab348f6c43b01d0:1",
-        "ployz.deployment.id": "0a1a2e2b-d20a-4a69-b671-4bb7bd3df8c4",
-        "ployz.gen": "1839565647592561",
+        "cloud.ployz.service.id": "d1415329-5cea-4941-80df-4c5b55456fa8",
+        "ployz.creation.key": "b847140a-41ba-44b5-bf58-fcd1a3bde886:1dcf894c3395d700:1",
+        "ployz.deployment.id": "b847140a-41ba-44b5-bf58-fcd1a3bde886",
+        "ployz.gen": "1839960561485921",
         "ployz.managed": "",
         "ployz.namespace": "shop-production",
         "ployz.network.ipv6": "true",
-        "ployz.service.id": "abe3af9a63cd4f7a982e1003532de074",
+        "ployz.service.id": "094c6b731b3f464b9e9ac0e0f909023d",
         "ployz.service.name": "web"
       },
       "log_driver": "json-file",
-      "machine_id": "f73a7d5f15ed40db8cdb3b0766344083",
+      "machine_id": "5c24d23080464796ae26a20a87ea1dc3",
       "namespace": "shop-production",
       "resolved_spec": {
         "configs": [],
@@ -478,7 +515,7 @@ stdout:
           "image": "alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659",
           "init": null,
           "labels": {
-            "cloud.ployz.service.id": "8b4343a1-39ee-459f-af24-09629169a2ac"
+            "cloud.ployz.service.id": "d1415329-5cea-4941-80df-4c5b55456fa8"
           },
           "open_stdin": false,
           "pid_mode": null,
@@ -516,7 +553,7 @@ stdout:
         },
         "ports": [],
         "pre_deploy": null,
-        "service_id": "abe3af9a63cd4f7a982e1003532de074",
+        "service_id": "094c6b731b3f464b9e9ac0e0f909023d",
         "update": {
           "monitor_millis": null,
           "order": "start_first"
@@ -526,7 +563,7 @@ stdout:
       "rotation": "in",
       "run": {
         "restart_count": 0,
-        "started_at_unix_nanos": 1796451006354381050
+        "started_at_unix_nanos": 1796836674532026485
       },
       "runtime": {
         "health": "not_configured",
@@ -534,9 +571,9 @@ stdout:
       }
     },
     {
-      "machine_id": "a5c34610152840faa932bd5a5878ddb4",
+      "machine_id": "4a7ee27bc2314a228ba3dc6a7c3742e1",
       "server": "not_answering",
-      "service": "shop-production/api"
+      "service": "shop-production/web"
     }
   ],
   "failures": [
@@ -549,7 +586,7 @@ stdout:
         },
         "message": "target Machine RPC timed out"
       },
-      "machine_id": "a5c34610152840faa932bd5a5878ddb4"
+      "machine_id": "4a7ee27bc2314a228ba3dc6a7c3742e1"
     }
   ],
   "omitted": []
@@ -570,7 +607,7 @@ $ ployz logs web -n 1
 
 stdout:
 ```
-2026-12-05T06:13:16.843656221+00:00 alpha web/e7ffa1aa6162 | tick
+2026-12-09T17:20:16.795583486+00:00 alpha web/8fb8a3ff451b | tick
 ```
 
 stderr:
@@ -587,8 +624,8 @@ $ ployz server logs -n 1
 
 stdout:
 ```
-2026-12-05T06:13:17+00:00 alpha ployz | ployz testkit journal entry
-2026-12-05T06:13:17+00:00 beta ployz | ployz testkit journal entry
+2026-12-09T17:20:18+00:00 alpha ployz | ployz testkit journal entry
+2026-12-09T17:20:18+00:00 beta ployz | ployz testkit journal entry
 ```
 
 stderr:
@@ -605,7 +642,6 @@ $ ployz service restart web
 
 stdout:
 ```
-Restarted shop-production/web on beta.
 Restarted shop-production/web on alpha.
 ```
 

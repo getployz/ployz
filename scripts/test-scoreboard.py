@@ -6,7 +6,7 @@
   mutants-baseline FILE [NEXTEST_ARGS...]   freeze the caught-mutant set for one core source file
   mutants-check FILE [NEXTEST_ARGS...]      re-run it; exit 1 if any frozen mutant now survives
 
-NEXTEST_ARGS narrow the tests run per mutant (e.g. -E 'binary_id(ployz::deploy_plan)');
+NEXTEST_ARGS narrow the tests run per mutant (e.g. -E 'binary_id(ployz::integration) & test(/^deploy_plan::/)');
 pass the same ones to baseline and check. Mutation runs in place, so don't edit the tree meanwhile.
 
 Ignored Rust tests (real-infra rungs) are out of scope; they neither count nor run.

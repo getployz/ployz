@@ -1,4 +1,4 @@
-import { auto_deploy_rule_end_body, commit_approval_body, confirmation_step, copy_step, device_code, install_key, mirror_stop_step, passkey_check_code, passkey_code, passkey_device_step, passkey_join_step, passkey_recover_body, preview_rule_body, private_access_approval_body, recovery_declaration_body, removal_approval_body, retire_step, seal_login, seal_platform, seal_value, sealed_value_problem, reopens as reopens_branch, source_need, trash_approval_body, version_steps } from '#wasm';
+import { auto_deploy_rule_end_body, bucket_record_body, commit_approval_body, confirmation_step, copy_step, device_code, end_session_body, install_key, login_approval_body, mirror_stop_step, passkey_check_code, passkey_code, passkey_device_step, passkey_join_step, passkey_passkey_step, passkey_removal_steps, recover_body, preview_rule_body, private_access_approval_body, recovery_declaration_body, removal_approval_body, retire_step, seal_login, session_grant_body, seal_platform, seal_value, sealed_value_problem, reopens as reopens_branch, source_need, trash_approval_body, trash_into_approval_body, version_steps } from '#wasm';
 
 export function autoDeployRuleEndBody(view, terms) {
   return JSON.parse(auto_deploy_rule_end_body(JSON.stringify({ view, rule: terms.rule, issued_at: terms.issued_at, signer: terms.signer })));
@@ -26,32 +26,52 @@ export function trashApprovalBody(terms) {
   return trash_approval_body(JSON.stringify(terms));
 }
 
+export function trashIntoApprovalBody(terms) {
+  return trash_into_approval_body(JSON.stringify(terms));
+}
+
 export function removalApprovalBody(terms) {
   return removal_approval_body(JSON.stringify(terms));
 }
 
-export function mirrorStopStep(terms) {
-  return JSON.parse(mirror_stop_step(JSON.stringify(terms)));
+export function loginApprovalBody(terms) {
+  return login_approval_body(JSON.stringify(terms));
 }
 
-export function confirmationStep(terms) {
-  return JSON.parse(confirmation_step(JSON.stringify(terms)));
+export function endSessionBody(grant) {
+  return end_session_body(JSON.stringify(grant));
 }
 
-export function retireStep(terms) {
-  return JSON.parse(retire_step(JSON.stringify(terms)));
+export function sessionGrantBody(terms) {
+  return session_grant_body(JSON.stringify(terms));
 }
 
-export function copyStep(terms) {
-  return JSON.parse(copy_step(JSON.stringify(terms)));
+export function mirrorStopStep(terms, signer = "passkey") {
+  return JSON.parse(mirror_stop_step(JSON.stringify(terms), JSON.stringify(signer)));
+}
+
+export function confirmationStep(terms, signer = "passkey") {
+  return JSON.parse(confirmation_step(JSON.stringify(terms), JSON.stringify(signer)));
+}
+
+export function retireStep(terms, signer = "passkey") {
+  return JSON.parse(retire_step(JSON.stringify(terms), JSON.stringify(signer)));
+}
+
+export function copyStep(terms, signer = "passkey") {
+  return JSON.parse(copy_step(JSON.stringify(terms), JSON.stringify(signer)));
 }
 
 export function recoveryDeclarationBody(declaration) {
   return recovery_declaration_body(JSON.stringify(declaration));
 }
 
-export function passkeyRecoverBody(recover) {
-  return passkey_recover_body(JSON.stringify(recover));
+export function recoverBody(recover) {
+  return recover_body(JSON.stringify(recover));
+}
+
+export function bucketRecordBody(record) {
+  return bucket_record_body(JSON.stringify(record));
 }
 
 export function passkeyJoinStep(join, operation, issuedAt, expiresAt) {
@@ -60,6 +80,14 @@ export function passkeyJoinStep(join, operation, issuedAt, expiresAt) {
 
 export function passkeyDeviceStep(asked) {
   return JSON.parse(passkey_device_step(JSON.stringify(asked)));
+}
+
+export function passkeyPasskeyStep(asked) {
+  return JSON.parse(passkey_passkey_step(JSON.stringify(asked)));
+}
+
+export function passkeyRemovalSteps(asked) {
+  return JSON.parse(passkey_removal_steps(JSON.stringify(asked)));
 }
 
 export function versionSteps(asked) {

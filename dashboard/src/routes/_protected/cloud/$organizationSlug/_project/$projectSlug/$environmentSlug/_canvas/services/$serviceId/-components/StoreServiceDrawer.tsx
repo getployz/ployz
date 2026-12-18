@@ -1,11 +1,10 @@
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { StoreRefused } from "#/lib/refusal";
-import { Suspense, useState, type ComponentProps, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from "react";
 import { useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
-import type { Change, EnvironmentRef, JsonValue, SealedLogin, ServiceListing, ServiceSettingChange, SettingRow } from "@ployz/sdk";
-import { sealLogin } from "@ployz/sdk/authority";
+import type { Change, EnvironmentRef, EnvironmentView, JsonValue, SealedLogin, ServiceListing, ServiceSettingChange, SettingRow, TemplateIndexEntry, VolumeListing } from "@ployz/sdk";
 import { replicaRows } from "#/modules/config-store/replica-rows";
 import { effectiveVolumes } from "#/modules/config-store/store-volumes";
 import { useRegionOptions } from "#/modules/machines/server-regions.hooks";
@@ -23,9 +22,10 @@ import { sourceText } from "#/modules/config-store/store-branches";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { scalarSetting, serviceSetting, settingChange, settingError, type ServiceSettingName, type SettingSchema } from "#/modules/config-store/catalog";
-import { templateLabel } from "#/modules/config-store/database-presets";
-import { changedProps, deployedVcpuLimit, serviceChanges, serviceSettingRows, settingText } from "#/modules/config-store/store-services";
-import { diffQuery, environmentSettingsQuery, namespaceQuery, requireView, servicesQuery, useStoreViews, volumesQuery } from "#/modules/config-store/store-view.queries";
+import { isDatabaseTemplate, templateLabel } from "#/modules/template-catalog/template-catalog";
+import { useCatalogTemplates } from "#/modules/template-catalog/template-catalog.queries";
+import { changedProps, deployedVcpuLimit, serviceChanges, serviceSettingRows, settingRowsByService, settingText } from "#/modules/config-store/store-services";
+import { canvasQuery, domainsQuery, requireView, useCachedStoreView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter, type Write } from "#/modules/config-store/store-write";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import { useStorePendingName, useStorePendingNodes } from "#/modules/config-store/store-pending";
@@ -46,8 +46,10 @@ import { SealError } from "#/modules/sealing/seal-error";
 import { useSealing } from "#/modules/sealing/use-sealing";
 import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
 import { ServiceCommandField } from "./ServiceCommandField";
+import { StorePreDeployCommand, StoreStartAfter, StoreStartCommand } from "./StoreCommandFields";
 import { HealthcheckSettings } from "./HealthcheckField";
 import { StoreSourceRunning, StoreSourceStrip } from "./StoreSourceStrip";
+import { stagedUpdate } from "#/modules/config-store/store-freshness";
 import { DeployVersionDialog, StoreBranchField, StoreDockerfileField, StorePreferredBuilderField, useRepositoryRef } from "./StoreGitFields";
 import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
@@ -55,7 +57,6 @@ import { deploymentDestination } from "#/modules/config-store/deployments/run-se
 import { SERVICE_SETTINGS_SECTIONS, type ServiceSettingsSectionId } from "./service-settings-sections";
 import { useRemoveStoreService } from "./useRemoveStoreService";
 import { ConfirmDialog } from "#/components/confirm-dialog";
-import { StoreServiceVariablesTab } from "./StoreServiceVariablesTab";
 import { StoreNetworkingSection } from "./StoreNetworkingSection";
 import { CappedHint, StoreReplicasRows } from "./StoreReplicasRows";
 import { deployedServiceIdentity, useServiceRuntime } from "./useServiceRuntime";
@@ -74,6 +75,8 @@ import { MonitoringTab } from "./monitoring/MonitoringTab";
 import { StoreAutoDeploy } from "./StoreAutoDeploy";
 import { useGithubWebOrigin } from "#/modules/github/github.queries";
 
+const StoreServiceVariablesTab = lazy(() => import("./StoreServiceVariablesTab").then(({ StoreServiceVariablesTab }) => ({ default: StoreServiceVariablesTab })));
+
 export type StoreService = {
   organizationSlug: string;
   environment: EnvironmentRef;
@@ -89,6 +92,8 @@ export type StoreService = {
   /** Edits it at once, saved in the background; with `prepare`, `change` shows and `prepare`'s is sent. */
   edit: (change: Change | Change[], prepare?: () => Promise<Change>) => Write;
   set: (name: string, value: JsonValue | null) => Write;
+  /** The template catalog, once read: names the template a Service came from. */
+  catalog?: readonly TemplateIndexEntry[];
 };
 
 /** A Service's source as its Settings say, pending edits included; an upload only while it has none of its own. */
@@ -129,21 +134,23 @@ function nameSchema(service: ServiceListing, services: readonly ServiceListing[]
 export function StoreServiceDrawer({ params }: { params: { organizationSlug: string; projectSlug: string; environmentSlug: string; serviceId: string } }) {
   const { store, environmentId } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const { organizationSlug } = params;
-  const views = useStoreViews(organizationSlug,
-    [servicesQuery(store), environmentSettingsQuery(store), diffQuery(store), volumesQuery(store), namespaceQuery(store)] as const);
-  const services = requireView(views[0]).services;
-  const settings = requireView(views[1]);
-  const diff = requireView(views[2]);
-  const volumes = effectiveVolumes(requireView(views[3]).volumes, services, settings);
-  const namespace = views[4].ok ? views[4].value.namespace : null;
-  const writer = useStoreWriter(organizationSlug);
+  const canvas = requireView(useStoreView(organizationSlug, canvasQuery(store)));
   const { tab, from = DEFAULT_RANGE.from, to = DEFAULT_RANGE.to } = useSearch({ from: SERVICE_ROUTE_FROM });
+  const activeTab = tab ?? "settings";
+  const domainsView = useCachedStoreView(organizationSlug, activeTab === "variables" ? domainsQuery(store) : null);
+  const services = canvas.services.services;
+  const settings = canvas.settings;
+  const diff = canvas.diff;
+  const volumes = effectiveVolumes(canvas.volumes.volumes, services, settings);
+  const namespace = canvas.namespace.namespace;
+  const domains = domainsView?.ok ? domainsView.value.domains : [];
+  const writer = useStoreWriter(organizationSlug);
   const range = { from, to };
   const prefetchUptime = usePrefetchServiceUptime({ organizationSlug, environmentId }, params.serviceId);
   const uptimeEnabled = useUptimeEnabled(organizationSlug);
   const navigate = useNavigate({ from: ENVIRONMENT_SERVICE_ROUTE_TO });
   const service = services.find((candidate) => candidate.id === params.serviceId);
-  const { machines, volumeCopies } = useRuntimeLens(organizationSlug);
+  const catalog = useCatalogTemplates();
   const act = useServiceAct({ organizationSlug, environmentId, service: service?.name ?? "" });
   const move = useServiceMove({ organizationSlug, environmentId, service: service?.name ?? "" });
   const shownName = useStorePendingName(organizationSlug, store, "service", service?.name ?? "");
@@ -165,68 +172,25 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     path,
     edit,
     set: (name, value) => edit(value === null ? { op: "unset", path: path(name) } : { op: "set", path: path(name), value }),
+    catalog,
   };
-  const database = service.template != null;
-  const replicasOf = (name: string) => replicaCount(serviceSettingRows(settings, name).get("replicas"));
-  const home = settings.region ?? DEFAULT_REGION;
-  // A volume without shared writes holds this service to one replica. More than one already (from before the rule)
-  // isn't capped: its volume's writers warning says so, with the fix.
-  const cap = replicaCap(service.name, volumes);
-  const capped = cap && replicasOf(service.name) <= 1 ? cap : null;
-  const hasVolume = volumes.some((volume) => volume.mounts.some((mount) => mount.service === service.name));
-  const managedVolume = volumes.find((volume) => volume.storage.kind === "provisioned" && volume.mounts.some((mount) => mount.service === service.name)) ?? null;
-  const serviceIdentity = deployedServiceIdentity(state, namespace);
-  const vcpuLimit = deployedVcpuLimit(rows, state.changes);
+  const serviceIdentity = activeTab === "logs" ? deployedServiceIdentity(state, namespace) : null;
+  const managedVolume = activeTab === "monitoring"
+    ? volumes.find((volume) => volume.storage.kind === "provisioned" && volume.mounts.some((mount) => mount.service === service.name)) ?? null
+    : null;
+  const vcpuLimit = activeTab === "monitoring" ? deployedVcpuLimit(rows, state.changes) : null;
   const rename = state.changes.get("name");
-  const restartPolicy = state.rows.get("restartPolicy");
-  const buildMethod = settingText(state.rows.get("buildMethod")?.value ?? state.rows.get("buildMethod")?.default);
-  const field = (name: ServiceSettingName) => <StoreSettingField key={name} state={state} name={name} />;
   const healthcheck = {
     value: state.rows.get("healthcheck")?.value, change: state.changes.get("healthcheck"),
     set: (value: JsonValue | null) => state.set("healthcheck", value),
   };
-  const bodies = {
-    source: <StoreSourceSection state={state} services={services}
-      consumers={services.filter((other) => settingText(serviceSettingRows(settings, other.name).get("imageFrom")?.value) === service.name).map(({ name }) => name)} />,
-    networking: (
-      <StoreNetworkingSection state={state} privateFirst={database}
-        validatePrivateDns={(raw) => raw === "" ? null : settingError(serviceSetting("privateDns"), raw)
-          ?? (taken(service, services, raw) ? `A service here is already reached as ${raw}.` : null)} />
-    ),
-    storage: database && !hasVolume ? <SettingsRow label="Volume" commit="none"><RowWarning>No volume. Data is lost on redeploy.</RowWarning></SettingsRow> : null,
-    scale: <>
-      <StoreReplicas state={state} home={home} oneRegion={hasVolume}
-        sharing={sharedRegion(service.name, { home, volumes, copies: volumeCopies, servers: machines,
-          services: services.map(({ name }) => ({ name, replicas: replicasValue(serviceSettingRows(settings, name).get("replicas")) })) })}
-        capped={capped ? <CappedHint params={params} volume={capped} /> : undefined} />
-      <StorePlacement value={state.rows.get("placement")?.value} deployed={state.changes.get("placement")?.before ?? state.rows.get("placement")?.value}
-        onChange={(next) => state.set("placement", next)} />
-      <StoreResourceLimits state={state} />
-    </>,
-    build: state.source === "git" ? <>
-      {field("buildMethod")}
-      {buildMethod === "dockerfile" ? <StoreDockerfile state={state} /> : field("buildCommand")}
-      <StorePreferredBuilderField organizationSlug={organizationSlug} value={policyText(state.rows.get("preferredBuilder")?.value)}
-        onSet={(builder) => state.set("preferredBuilder", builder)} />
-    </> : null,
-    deploy: <>
-      {field("startCommand")}
-      <StoreOptionalField state={state} name="preDeployCommand" addLabel="Pre-deploy command" />
-      <HealthcheckSettings {...healthcheck} />
-      {field("restartPolicy")}
-      {(restartPolicy?.value ?? restartPolicy?.default) === "on-failure" ? field("maxRetries") : null}
-      {field("updateOrder")}
-      {field("stopSignal")}
-      {field("stopGracePeriod")}
-    </>,
-    danger: <StoreDangerSection state={state} />,
-  } satisfies Record<ServiceSettingsSectionId, ReactNode>;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <CanvasInspectorHeader params={params}
-        actions={<ServiceActions state={state} namespace={namespace} act={act} move={move} environmentId={environmentId} />}>
+        actions={<ServiceActions key={service.id} state={state} namespace={namespace} act={act} move={move} environmentId={environmentId} />}>
         <div className="min-w-0"><CanvasInspectorNameEditor
+          key={service.id}
           value={shownName}
           schema={nameSchema(service, services)}
           editTitle="Edit service name"
@@ -239,9 +203,9 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
       <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
         <ServiceActAlert act={act} />
         <ServiceMoveAlert move={move} />
-        <Tabs value={tab ?? "settings"}
+        <Tabs value={activeTab}
           onValueChange={(value) => {
-            if (Schema.is(servicePageSchema)(value)) void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true });
+            if (Schema.is(servicePageSchema)(value)) void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true, resetScroll: false });
           }}
           className="flex min-h-0 flex-1 flex-col overflow-visible sm:overflow-clip">
           <TabsList variant="line" className="-mx-4 max-w-none shrink-0 overflow-x-auto sm:mx-0 sm:max-w-full">
@@ -261,37 +225,146 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
           </TabsContent>
           <TabsContent value="logs" className="mt-4 flex min-h-0 flex-1 flex-col">
             {serviceIdentity === null ? <Skeleton className="h-16 w-full" />
-              : <ContainerLogs selection={{ organizationSlug, projectSlug: params.projectSlug, environmentSlug: params.environmentSlug, serviceId: service.id, serviceIdentity }} />}
+              : <ContainerLogs key={service.id} selection={{ organizationSlug, projectSlug: params.projectSlug, environmentSlug: params.environmentSlug, serviceId: service.id, serviceIdentity }} />}
           </TabsContent>
           <TabsContent value="monitoring" className="mt-3 min-h-0 flex-1 overflow-clip">
             <div className="h-full overflow-y-auto pr-1 pb-8">
               <div className="mx-auto w-full max-w-2xl">
-                <ServiceMonitoring state={state} namespace={namespace} organizationSlug={organizationSlug} checksUptime={uptimeEnabled} service={service} range={range}
-                  vcpuLimit={vcpuLimit} volume={managedVolume}
-                  onRange={(next) => {
-                    const fallback = next.from === DEFAULT_RANGE.from && next.to === DEFAULT_RANGE.to;
-                    void navigate({ search: (prev) => ({ ...prev, from: fallback ? undefined : next.from, to: fallback ? undefined : next.to }), replace: true });
-                  }}
-                  healthcheck={healthcheck} />
+                {activeTab === "monitoring" ? (
+                  <ServiceMonitoring key={service.id} state={state} namespace={namespace} organizationSlug={organizationSlug} checksUptime={uptimeEnabled} service={service} range={range}
+                    vcpuLimit={vcpuLimit} volume={managedVolume}
+                    onRange={(next) => {
+                      const fallback = next.from === DEFAULT_RANGE.from && next.to === DEFAULT_RANGE.to;
+                      void navigate({ search: (prev) => ({ ...prev, from: fallback ? undefined : next.from, to: fallback ? undefined : next.to }), replace: true, resetScroll: false });
+                    }}
+                    healthcheck={healthcheck} />
+                ) : null}
               </div>
             </div>
           </TabsContent>
           <TabsContent value="settings" className="mt-3 min-h-0 flex-1 overflow-clip">
-            <div className="h-full overflow-y-auto pr-1 pb-8">
-              <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
-                {SERVICE_SETTINGS_SECTIONS.flatMap((section) => {
-                  const body = bodies[section.id];
-                  return body ? [(
-                    <SettingsSection key={section.id} id={section.id} title={section.label}>
-                      {body}
-                    </SettingsSection>
-                  )] : [];
-                })}
-              </div>
-            </div>
+            {activeTab === "settings" ? (
+              <StoreServiceSettingsTab
+                params={params}
+                state={state}
+                services={services}
+                settings={settings}
+                volumes={volumes}
+                catalog={catalog}
+                healthcheck={healthcheck}
+              />
+            ) : null}
           </TabsContent>
-          <StoreServiceVariablesTab organizationSlug={organizationSlug} environment={store} service={service} services={services} settings={settings} changes={state.changes} broken={diff.broken ?? []} />
+          <TabsContent value="variables" className="mt-4 overflow-y-auto">
+            {activeTab === "variables" ? (
+              <Suspense fallback={<Skeleton className="h-16 w-full" />}>
+                <StoreServiceVariablesTab key={service.id} organizationSlug={organizationSlug} environment={store} service={service} services={services} settings={settings} changes={state.changes} broken={diff.broken ?? []} domains={domains} />
+              </Suspense>
+            ) : null}
+          </TabsContent>
         </Tabs>
+      </div>
+    </div>
+  );
+}
+
+function StoreServiceSettingsTab({
+  params,
+  state,
+  services,
+  settings,
+  volumes,
+  catalog,
+  healthcheck,
+}: {
+  params: { organizationSlug: string; projectSlug: string; environmentSlug: string; serviceId: string };
+  state: StoreService;
+  services: readonly ServiceListing[];
+  settings: EnvironmentView;
+  volumes: readonly VolumeListing[];
+  catalog: readonly TemplateIndexEntry[] | undefined;
+  healthcheck: { value: JsonValue | undefined; change: ServiceSettingChange | undefined; set: (value: JsonValue | null) => Write };
+}) {
+  const { organizationSlug } = params;
+  const { service } = state;
+  const { machines, volumeCopies } = useRuntimeLens(organizationSlug);
+  const database = isDatabaseTemplate(service.template, catalog);
+  const explicitByService = settingRowsByService(settings);
+  const replicasOf = (name: string) => replicaCount(explicitByService.get(name)?.get("replicas"));
+  const home = settings.region ?? DEFAULT_REGION;
+  // A volume without shared writes holds this service to one replica. More than one already (from before the rule)
+  // isn't capped: its volume's writers warning says so, with the fix.
+  const cap = replicaCap(service.name, volumes);
+  const capped = cap && replicasOf(service.name) <= 1 ? cap : null;
+  const hasVolume = volumes.some((volume) => volume.mounts.some((mount) => mount.service === service.name));
+  const hasSharedVolume = hasVolume && volumes.some((volume) =>
+    volume.mounts.length > 1 && volume.mounts.some((mount) => mount.service === service.name));
+  const restartPolicy = state.rows.get("restartPolicy");
+  const buildMethod = settingText(state.rows.get("buildMethod")?.value ?? state.rows.get("buildMethod")?.default);
+  const field = (name: ServiceSettingName) => <StoreSettingField key={`${service.id}:${name}`} state={state} name={name} />;
+  const consumers = services
+    .filter((other) => settingText(explicitByService.get(other.name)?.get("imageFrom")?.value) === service.name)
+    .map(({ name }) => name);
+  const sharing = hasSharedVolume
+    ? sharedRegion(service.name, {
+      home,
+      volumes,
+      copies: volumeCopies,
+      servers: machines,
+      services: services.map(({ name }) => ({ name, replicas: replicasValue(explicitByService.get(name)?.get("replicas")) })),
+    })
+    : null;
+  const bodies = {
+    source: <StoreSourceSection key={service.id} state={state} services={services} consumers={consumers} />,
+    networking: (
+      <StoreNetworkingSection key={service.id} state={state} privateFirst={database}
+        validatePrivateDns={(raw) => raw === "" ? null : settingError(serviceSetting("privateDns"), raw)
+          ?? (taken(service, services, raw) ? `A service here is already reached as ${raw}.` : null)} />
+    ),
+    storage: database && !hasVolume ? <SettingsRow label="Volume" commit="none"><RowWarning>No volume. Data is lost on redeploy.</RowWarning></SettingsRow> : null,
+    scale: <>
+      <StoreReplicas state={state} home={home} oneRegion={hasVolume}
+        sharing={sharing}
+        capped={capped ? <CappedHint params={params} volume={capped} /> : undefined} />
+      <StorePlacement key={service.id} value={state.rows.get("placement")?.value} deployed={state.changes.get("placement")?.before ?? state.rows.get("placement")?.value}
+        onChange={(next) => state.set("placement", next)} />
+      <StoreResourceLimits key={service.id} state={state} />
+    </>,
+    build: state.source === "git" ? <>
+      {field("buildMethod")}
+      {buildMethod === "dockerfile" ? <StoreDockerfile key={service.id} state={state} /> : field("buildCommand")}
+      <StorePreferredBuilderField key={service.id} organizationSlug={organizationSlug} value={policyText(state.rows.get("preferredBuilder")?.value)}
+        onSet={(builder) => state.set("preferredBuilder", builder)} />
+    </> : null,
+    deploy: <>
+      <StoreStartCommand key={service.id} state={state} railpack={state.source === "git" && buildMethod !== "dockerfile"} />
+      <StorePreDeploy key={service.id} state={state} />
+      <HealthcheckSettings key={service.id} {...healthcheck} />
+      <StoreStartAfter key={service.id} state={state} services={services} />
+      <SettingsGroup label="Restarts" commit="none">
+        <StoreSettingField key={`${service.id}:restartPolicy`} state={state} name="restartPolicy" groupLabel="Policy" />
+        {(restartPolicy?.value ?? restartPolicy?.default) === "on-failure" ? <StoreSettingField key={`${service.id}:maxRetries`} state={state} name="maxRetries" groupLabel="Max retries" /> : null}
+      </SettingsGroup>
+      {field("updateOrder")}
+      <SettingsGroup label="Stopping" commit="none">
+        <StoreSettingField key={`${service.id}:stopSignal`} state={state} name="stopSignal" groupLabel="Signal" />
+        <StoreSettingField key={`${service.id}:stopGracePeriod`} state={state} name="stopGracePeriod" groupLabel="Grace period" />
+      </SettingsGroup>
+    </>,
+    danger: <StoreDangerSection key={service.id} state={state} />,
+  } satisfies Record<ServiceSettingsSectionId, ReactNode>;
+
+  return (
+    <div className="h-full overflow-y-auto pr-1 pb-8">
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
+        {SERVICE_SETTINGS_SECTIONS.flatMap((section) => {
+          const body = bodies[section.id];
+          return body ? [(
+            <SettingsSection key={section.id} id={section.id} title={section.label}>
+              {body}
+            </SettingsSection>
+          )] : [];
+        })}
       </div>
     </div>
   );
@@ -300,8 +373,6 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
 /** Optional Settings a blank input leaves unset: commands, and the root directory (whose `/` is the default). */
 const COMMANDS = new Map<ServiceSettingName, { placeholder: string; unset?: string }>([
   // Placeholders say what happens while unset, never a guess at this Service's stack.
-  ["startCommand", { placeholder: "Image default" }],
-  ["preDeployCommand", { placeholder: "None" }],
   ["buildCommand", { placeholder: "Detected by Railpack" }],
   ["rootDir", { placeholder: "/apps/api", unset: "/" }],
 ]);
@@ -311,8 +382,6 @@ const COMMANDS = new Map<ServiceSettingName, { placeholder: string; unset?: stri
 const HINTS = new Map<ServiceSettingName, string | undefined>([
   ["cpuLimit", undefined],
   ["memLimit", undefined],
-  ["startCommand", undefined],
-  ["preDeployCommand", undefined],
   ["restartPolicy", undefined],
   ["updateOrder", undefined],
   ["stopGracePeriod", undefined],
@@ -320,12 +389,12 @@ const HINTS = new Map<ServiceSettingName, string | undefined>([
 const hint = (name: ServiceSettingName, setting: SettingSchema) => HINTS.has(name) ? HINTS.get(name) : setting.description;
 /** What an unset limit means, shown in its empty field. */
 const UNSET = new Map<ServiceSettingName, string>([
-  ["cpuLimit", "No limit"], ["memLimit", "No limit"], ["updateOrder", "Automatic"], ["stopSignal", "Auto"], ["stopGracePeriod", "30"],
+  ["cpuLimit", "No limit"], ["memLimit", "No limit"], ["updateOrder", "Automatic"], ["stopSignal", "Auto"], ["stopGracePeriod", "30"], ["preDeployTimeout", "300"],
 ]);
 /** The choice that unsets a Setting whose empty value means something, such as an automatic update order. */
 const UNSET_CHOICE = "unset";
 
-const SUFFIXES = new Map<ServiceSettingName, string>([["memLimit", "GB"], ["cpuLimit", "vCPUs"], ["stopGracePeriod", "s"]]);
+const SUFFIXES = new Map<ServiceSettingName, string>([["memLimit", "GB"], ["cpuLimit", "vCPUs"], ["stopGracePeriod", "s"], ["preDeployTimeout", "s"]]);
 
 /** What the unset choice does, shown under it. */
 const UNSET_HELP = new Map<ServiceSettingName, string>([["updateOrder", "Stop first with a volume, else start first."]]);
@@ -383,7 +452,7 @@ function StoreSettingInput({ state, name, setting, row, onCommit }: {
 }
 
 /** One scalar Setting as the catalog describes it: its title, help, bounds and choices. */
-function StoreSettingField({ state, name }: { state: StoreService; name: ServiceSettingName }) {
+function StoreSettingField({ state, name, groupLabel }: { state: StoreService; name: ServiceSettingName; groupLabel?: string }) {
   const { setting, refusal, edit } = useSettingEdit(state, name);
   const row = state.rows.get(name);
   const [current, hold] = useCommitHold(settingText(row?.value ?? row?.default));
@@ -401,7 +470,7 @@ function StoreSettingField({ state, name }: { state: StoreService; name: Service
   const command = COMMANDS.get(name);
   if (command) {
     return (
-      <ServiceCommandField label={setting.title} description={hint(name, setting)} placeholder={command.placeholder}
+      <ServiceCommandField label={setting.title} groupLabel={groupLabel} description={hint(name, setting)} placeholder={command.placeholder}
         value={row.value === null || settingText(row.value) === command.unset ? null : settingText(row.value)}
         {...changedProps(change)}
         validate={(raw) => settingError(setting, raw)} onCommit={(value) => edit(value === null || value === command.unset ? "" : value)} />
@@ -410,10 +479,10 @@ function StoreSettingField({ state, name }: { state: StoreService; name: Service
 
   // The input says a refused write itself, with Retry, so only the Select below needs the refusal here.
   if (!setting.enum) {
-    return (
-      <SettingsRow label={setting.title} hint={hint(name, setting)} commit="confirm"
-        control={<StoreSettingInput state={state} name={name} setting={setting} row={row} onCommit={edit} />} />
-    );
+    const control = <StoreSettingInput state={state} name={name} setting={setting} row={row} onCommit={edit} />;
+    return groupLabel
+      ? <SettingsField label={groupLabel} commit="confirm" control={control} />
+      : <SettingsRow label={setting.title} hint={hint(name, setting)} commit="confirm" control={control} />;
   }
   const unset = UNSET.get(name);
   const options = unset ? [UNSET_CHOICE, ...setting.enum] : setting.enum;
@@ -421,8 +490,7 @@ function StoreSettingField({ state, name }: { state: StoreService; name: Service
   const label = (option: string) => option === UNSET_CHOICE && unset ? unset : OPTION_LABELS.get(option) ?? option;
   const help = (option: string) => option === UNSET_CHOICE ? UNSET_HELP.get(name) : OPTION_HELP.get(option);
   const shown = choice(current);
-  return (
-    <SettingsRow label={setting.title} hint={hint(name, setting)} commit="change" control={
+  const control = (
       <Select value={shown} onValueChange={(next) => {
         if (next === null || next === shown) return;
         const raw = next === UNSET_CHOICE ? "" : next;
@@ -450,10 +518,11 @@ function StoreSettingField({ state, name }: { state: StoreService; name: Service
           </SelectGroup>
         </SelectContent>
       </Select>
-    }>
-      {refusal ? <FieldError>{refusal}</FieldError> : null}
-    </SettingsRow>
   );
+  const error = refusal ? <FieldError>{refusal}</FieldError> : null;
+  return groupLabel
+    ? <SettingsField label={groupLabel} commit="change" control={control}>{error}</SettingsField>
+    : <SettingsRow label={setting.title} hint={hint(name, setting)} commit="change" control={control}>{error}</SettingsRow>;
 }
 
 /** Whether Setting `name` holds a value other than the one that means unset. */
@@ -495,6 +564,29 @@ function StoreReplicas({ state, home, capped, oneRegion, sharing }: {
     <StoreReplicasRows options={options} servers={machines} home={home} capped={capped} oneRegion={oneRegion} sharing={sharing}
       value={value} deployed={change ? change.before ?? unset : value} changed={change !== undefined}
       onChange={(next) => state.set("replicas", deployedUnset && next === unset ? null : next)} />
+  );
+}
+
+function StorePreDeploy({ state }: { state: StoreService }) {
+  const configured = isSet(state, "preDeployCommand");
+  return (
+    <SettingsDisclosure label="Pre-deploy command" addLabel="Pre-deploy command" configured={configured}>
+      {(close) => (
+        <SettingsGroup label="Pre-deploy command" commit="change" control={
+          <Button type="button" variant="ghost" size="icon-sm" aria-label="Remove pre-deploy command"
+            onClick={() => {
+              const set = (["preDeployCommand", "preDeployTimeout"] as const).filter((name) => isSet(state, name, UNSET.get(name)));
+              if (set.length === 0) return close();
+              state.edit(set.map((name) => ({ op: "unset", path: state.path(name) })));
+            }}>
+            <XIcon />
+          </Button>
+        }>
+          <StorePreDeployCommand state={state} groupLabel="Command" />
+          <StoreSettingField state={state} name="preDeployTimeout" groupLabel="Timeout" />
+        </SettingsGroup>
+      )}
+    </SettingsDisclosure>
   );
 }
 
@@ -688,7 +780,8 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
           : <span className={kind === "image" ? "truncate font-mono" : "truncate"} title={change ? deployed : undefined}>{value}</span>}
         hint={connecting ? "Connects on your next deploy." : (
           <StoreSourceRunning organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id}
-            fallback={state.service.template ? `From the ${templateLabel(state.service.template)} template.` : undefined} />
+            staged={stagedUpdate(state.changes.get("update")?.after)}
+            fallback={state.service.template ? `From the ${templateLabel(state.service.template, state.catalog)} template.` : undefined} />
         )}
         tone={connecting ? "new" : change ? "changed" : undefined}
         commit="change"
@@ -751,8 +844,9 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
           </DropdownMenu>
         </>} />
     </SettingsList>
-    {change || state.changes.has("source") || state.changes.has("branch") ? null : (
-      <StoreSourceStrip organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id} />
+    {change || ["source", "branch", "update"].some((name) => state.changes.has(name)) || state.service.rollout ? null : (
+      <StoreSourceStrip organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id}
+        onUpdate={(update) => void state.set("update", update)} />
     )}
     {kind === "repository" ? (
       <>
@@ -794,12 +888,12 @@ function DeployVersion({ state, consumers, repository, gitRef, onDone }: {
     onDone();
     if (started) void navigate(deploymentDestination(params, id));
   };
-  return <>
-    <DeployVersionDialog open={picking || tap.preparing} onOpenChange={(open) => { if (!open && !tap.preparing) onDone(); }}
-      preparingSha={tap.preparing ? picked : null} organizationSlug={state.organizationSlug}
+  const working = tap.preparing || tap.signing;
+  return (
+    <DeployVersionDialog open={picking || working} onOpenChange={(open) => { if (!open && !working) onDone(); }}
+      preparingSha={working ? picked : null} organizationSlug={state.organizationSlug}
       repository={repository} gitRef={gitRef} branch={branch} onPick={(commit) => void deploy(commit)} />
-    {tap.sheet}
-  </>;
+  );
 }
 
 /**
@@ -830,6 +924,7 @@ function StoreRegistryCredentials({ state, image, opened, onClose }: { state: St
           const { publicKey } = await sealer();
           let login: SealedLogin;
           try {
+            const { sealLogin } = await import("@ployz/sdk/authority");
             login = sealLogin(publicKey, getRegistryHostFromImageReference(image), username === null ? { password: secret } : { username, password: secret });
           } catch {
             throw new SealError(UNSEALED_LOGIN);
