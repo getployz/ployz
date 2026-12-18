@@ -1,6 +1,14 @@
 ---
 name: verify-drain-copy
 description: Model-check a drain's start of its new copy on the destination Server (slot key minted once, handler plan, recovery of a half-made Container, create or adopt, image check by ID, start and final read, other ensure.v1 callers in `move:{old}` and a second drain's slot, Machine restore, and cancel, resend, Gone by key, and report) via core/crates/ployz-verify/src/drain_copy.rs. Use when a change touches converge_now, create_and_start, create_refusal, image_differs or pinned in core/crates/ployzd-core/src/machine/local_machine/container.rs, matching_creation, create_with_admission or create_admitted in core/crates/ployzd-core/src/docker/lifecycle.rs, ensure, ensure_pinned_container or pinned_shape in core/crates/ployzd-api/src/machine_api/local.rs, move_container, Started, emptied or MoveEnd in core/crates/ployz-client/src/deploy/exec/start.rs, ensure_new in core/crates/ployz-client/src/deploy/machine_calls.rs, or RestartTolerant, Outstanding, ensure_new_noting or the ensure_new row in core/crates/ployz/src/deploy/machine_calls/transport.rs.
+covers:
+  - core/crates/ployz-client/src/deploy/exec/start.rs
+  - core/crates/ployz-client/src/deploy/machine_calls.rs
+  - core/crates/ployz-client/src/deploy/machine_calls/transport.rs
+  - core/crates/ployzd-api/src/machine_api/local.rs
+  - core/crates/ployzd-core/src/docker/lifecycle.rs
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs
+sync: 65d9e5c65af3dfc72cbe97cd9e2aa3d9563b9882
 ---
 
 # Verify drain copy
@@ -68,4 +76,4 @@ The model leaves these out:
 
 A send still out when the Gone runs can make its Container after it. The model reaches that case, exempts that Container from "nothing of ours is left", and the drain's report says it may still be there.
 
-Sync point: main at `65d9e5c65a`, plus the change that mints the move's key once and cleans up with one Gone by it.
+The header's `sync:` commit is the main this model was checked against, plus the change that mints the move's key once and cleans up with one Gone by it.

@@ -1,6 +1,17 @@
 ---
 name: verify-acme-issuance
 description: Model-check when each Machine's certificate loop pushes an Ingress Hostname with no Certificate Material to to_order, the rank delay that staggers Machines, against the shared backoff clock in the replicated certificate row, each Machine's own Hostname Verdict, a Certificate Policy that is refused or has no directory, a Public Door closed for the Tunnel Door on one Server or every one, an Err before the gate, failed orders, lost records and daemon restarts, with the Stateright model in core/crates/ployz-verify/src/acme_issuance.rs. Use when a change touches core/crates/ployzd-core/src/certificates.rs (run, read_pass, issue_wanted, Host, held, advance, obtain, door_standing, ordering_machines), core/crates/ployz-decide/src/issuance.rs (Issuance, step, wake, issued, action_due, rank_delay, issuance_step, machine_rank, records_refusal, RANK_STEP, Held, Pass, Prev), core/crates/ployz-model/src/domain/issuance.rs (issuance_gate, IssuanceGate, issuance_failure_clock, issuance_backoff, IssuanceClock), the ACME writers in core/crates/ployzd-core/src/corrosion/store.rs (acme_row, write_acme_row, publish_certificate, publish_certificate_challenge, record_order_failure, record_renewal_failure, record_certificate_error), CertificateRow's issued, with_backoff, with_error and with_challenge in core/crates/ployzd-core/src/corrosion/certificate.rs, or CertificateHold in core/crates/ployz-model/src/domain/certificate.rs.
+covers:
+  - core/crates/ployz-decide/src/issuance.rs
+  - core/crates/ployz-model/src/domain/certificate.rs
+  - core/crates/ployz-model/src/domain/certificate_policy.rs
+  - core/crates/ployz-model/src/domain/issuance.rs
+  - core/crates/ployzd-api/src/daemon.rs
+  - core/crates/ployzd-api/src/daemon/planes.rs
+  - core/crates/ployzd-core/src/certificates.rs
+  - core/crates/ployzd-core/src/corrosion/certificate.rs
+  - core/crates/ployzd-core/src/corrosion/store.rs
+sync: 48582970f957293b4e37d63c7620a5d620b4a24b
 ---
 
 # Verify ACME issuance scheduling
@@ -443,7 +454,7 @@ When a change alters when a pass pushes a hostname, what it records, or what `ob
 3. If the change fixes a finding, model it as the code writes it and make it the default. Then add the old code as `Broken` flags, and keep the finding tests as replays on that model, since their printed paths are the record of what the fix keeps out.
 4. If the change adds a branch, add a `COVERAGE` row whose predicate requires the branch it names and reads the field the name claims, and give it the `on` of the models that take it, `everywhere` for every model.
 5. Every `State` field is read: `row`, `policy`, each Machine's `verdict`, `closed` (by `rank` and the door arms), `orderable_since`, `obtaining` and `unblocked` (by `RANK_DELAY_KEPT`), and `took` (by the properties and rows). A field that is only written still splits states, so remove one that nothing reads.
-6. Move the sync commit below forward only after you confirmed each covered function still reads as the model says.
+6. Move the header's `sync:` forward only after you confirmed each covered function still reads as the model says.
 
 ## Coverage
 
@@ -459,4 +470,4 @@ Each model step is a copy of code at the sync commit, or a call into `ployz-deci
 - `core/crates/ployzd-api/src/daemon.rs`: the certificate loop's start after `Participation::wait` (in `daemon/planes.rs`).
 - `core/crates/ployzd-core/src/corrosion/certificate.rs`: `CertificateRow::observation`.
 
-Sync commit: `main` at `48582970f957293b4e37d63c7620a5d620b4a24b`. Every function in the list above was reread at it, and the model was brought in line with the Tunnel Door code that `read_pass` gained on 8 November (922ccad05d), after the change that introduced `Host`.
+The header's `sync:` commit is the `main` every function in the list above was reread at, and the model was brought in line with the Tunnel Door code that `read_pass` gained on 8 November (922ccad05d), after the change that introduced `Host`.

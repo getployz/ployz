@@ -1,6 +1,18 @@
 ---
 name: verify-volume-delete
 description: Model-check a delete of one Docker Volume by the copy an operator observed (the operator's live or lagging read, the delete resent and landing late, the exact route and the by-name fallback, the Machine's read and removal under the Switch) while the name is made again under it by a fresh create or mirror promote, a Trash restore or a Move away and back, and the daemon is rolled back and upgraded, with the Stateright model in core/crates/ployz-verify/src/volume_delete.rs, which calls ployz_decide::volume_delete. Use when a change touches core/crates/ployz-decide/src/volume_delete.rs, Work::VolumeDelete in ployz-decide's order.rs, LocalMachine::remove_volume_exact or finish_volume_delete in ployzd, Volumes::designated or the incarnation read in ployzd's docker/volume.rs, VolumeStorage::incarnation in ployzd's volume_plugin/removal.rs, Marks::raise_generation or its callers (promote_slot, a seed's landing), Client::remove_volume_on in ployz-connect's cluster.rs, VolumeSnapshot::observed, or ObservedDataLoss::require.
+covers:
+  - core/crates/ployz-client/src/deploy.rs
+  - core/crates/ployz-connect/src/cluster.rs
+  - core/crates/ployz-core/src/data_loss.rs
+  - core/crates/ployz-decide/src/order.rs
+  - core/crates/ployz-decide/src/volume_delete.rs
+  - core/crates/ployzd-core/src/docker/volume.rs
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs
+  - core/crates/ployzd-core/src/machine/local_machine/turns.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/marks.rs
+  - core/crates/ployzd-volplugin/src/volume_plugin/removal.rs
+sync:
 ---
 
 # Verify a Volume delete by its copy

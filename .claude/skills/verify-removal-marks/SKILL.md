@@ -1,6 +1,24 @@
 ---
 name: verify-removal-marks
 description: Model-check the Config Store's removal mark lifecycle (remove, sweep, cancel and restore, Trash and its deadline, Delete now, pull-request close, the removal Deployment ending) on Postgres and SQLite with the Stateright model in core/crates/ployz-verify. Use when a change touches core/crates/ployz-store/src/removal/ (due.rs sweep, settle, finish, close; mark.rs unfinished, of, save, trash, finish, expire; mod.rs cancel_removal, delete_now, stop), the mark SQL spliced into pull_request/, the row locks and purge in scope.rs, on_servers and ran in deployment/history.rs, the Deployment record path in deployment/lifecycle.rs and deployment/record.rs, the transaction isolation in storage/pg.rs or storage/sqlite.rs, or Cloud's sweep triggers in dashboard/src/modules/config-store/.
+covers:
+  - core/crates/ployz-store/src/automation.rs
+  - core/crates/ployz-store/src/branch/sync.rs
+  - core/crates/ployz-store/src/deployment/history.rs
+  - core/crates/ployz-store/src/deployment/lifecycle.rs
+  - core/crates/ployz-store/src/deployment/record.rs
+  - core/crates/ployz-store/src/deployment/status.rs
+  - core/crates/ployz-store/src/pull_request/mod.rs
+  - core/crates/ployz-store/src/pull_request/preview.rs
+  - core/crates/ployz-store/src/removal/due.rs
+  - core/crates/ployz-store/src/removal/mark.rs
+  - core/crates/ployz-store/src/removal/mod.rs
+  - core/crates/ployz-store/src/scope.rs
+  - core/crates/ployz-store/src/storage/pg.rs
+  - core/crates/ployz-store/src/storage/sqlite.rs
+  - dashboard/src/modules/config-store/store-deployment.inngest.ts
+  - dashboard/src/modules/config-store/store-github.inngest.ts
+sync: 6612db03c51c3d5850efa1314d9d39adce0889de
 ---
 
 # Verify removal marks
@@ -64,7 +82,7 @@ When a change intentionally alters the lifecycle (a new guard, a new statement, 
 2. If the change adds a guard, add a `Broken` flag that removes it and a `breaks` test naming the property it keeps. A guard with no failing variant is untested.
 3. If the change fixes a finding, flip its finding test into a `Broken` flag that restores the old code and a `breaks` test, as `finish_needs_its_conditional_save` did. Do not delete it: its printed path is the record of what the fix keeps out.
 4. If a property's meaning changes, change its text and say why in the PR body. Narrow a property only when the code is right and the property was wrong about the design.
-5. Move the sync commit below forward only after you confirmed each covered function still reads as the model says.
+5. Move the header's `sync:` forward only after you confirmed each covered function still reads as the model says.
 
 ## Bounds and blind spots
 
@@ -92,4 +110,4 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployz-store/src/automation.rs`: its call to `mark::clear_tombstone` when a push brings back a Branch whose removal someone cancelled.
 - `dashboard/src/modules/config-store/store-github.inngest.ts` and `store-deployment.inngest.ts`: when Cloud sweeps.
 
-Sync commit: `6612db03c51c3d5850efa1314d9d39adce0889de` (ploy185/trash), the tree each function above was reread against. Code in the list above that changed after it has not been rechecked.
+The header's `sync:` commit (ploy185/trash) is the tree each function above was reread against. Code in the list above that changed after it has not been rechecked.
