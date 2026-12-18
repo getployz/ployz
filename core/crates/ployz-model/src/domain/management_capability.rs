@@ -77,14 +77,6 @@ impl ManagementProof {
     }
 
     #[must_use]
-    pub fn to_bytes(&self) -> [u8; Self::LEN] {
-        let mut bytes = [0; Self::LEN];
-        bytes[..32].copy_from_slice(self.client.as_bytes());
-        bytes[32..].copy_from_slice(&self.signature);
-        bytes
-    }
-
-    #[must_use]
     pub fn from_bytes(bytes: &[u8; Self::LEN]) -> Self {
         let (client, signature) = bytes.split_at(32);
         Self {
