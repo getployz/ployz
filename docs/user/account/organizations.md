@@ -154,16 +154,6 @@ How you say yes depends on where the change starts:
   `ployz project rm`, prints the link and exits 4 with `approval_required`. `ployz approval wait
   <id>` waits for the decision.
 
-To answer from a terminal instead of the card, approve it by ID:
-
-```sh
-ployz approval approve 0b6f1c2e-4a7d-4c1e-9a55-0b8f1e2d3c4a
-```
-
-`approval approve` shows each step and what it destroys, asks yes or no, and approves with this
-computer's device key; a deploy in it is signed here, as `ployz deploy` signs one, and so is a server's removal. Only a person
-answers: an agent never approves.
-
 Which commands ask:
 
 - `ployz deploy`, `ployz deploy --skip-deploy` and `ployz deployment redeploy` ask
@@ -171,9 +161,8 @@ Which commands ask:
   removing a service or a domain never asks. A redeploy that rolls back later deploys asks about
   that too.
 - `ployz project rm`, `ployz env rm` and `ployz env shutdown` ask when they would take something
-  off the servers. `ployz org rm`, `ployz server forget` with no server named and
-  renaming the cluster with `ployz cluster name NAME` always ask. So do removing a member and
-  changing a member's role.
+  off the servers. `ployz org rm` and `ployz server forget` with no server named always ask. So
+  do removing a member and changing a member's role.
 - `ployz server rm` and `ployz server forget SERVER` always ask. `ployz server clean` asks when it
   would stop a service or delete volume data. `ployz volume mirror rm` and
   `ployz volume restore` always ask.

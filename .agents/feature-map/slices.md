@@ -545,7 +545,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [NET-19](networking.md#net-19-turn-a-servers-web-traffic-off-and-on-in-the-dashboard) Turn a Server's web traffic off and on in the dashboard
 - [NET-30](networking.md#net-30-a-custom-domain-behind-the-cloudflare-tunnel) A custom domain behind the Cloudflare Tunnel
 - [NET-38](networking.md#net-38-change-a-services-private-name) Change a Service's private name
-- [NET-40](networking.md#net-40-rename-the-cluster-through-ployz-cloud) Rename the Cluster through Ployz Cloud
 - [NET-42](networking.md#net-42-connect-tailscale-from-the-dashboard) Connect Tailscale from the dashboard
 
 ## C12

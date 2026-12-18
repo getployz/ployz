@@ -65,7 +65,6 @@ replied. It can:
 - Roll a volume back to one of its snapshots (**volume restore**). This always waits for you: the
   agent gives you a link, and you approve it in the dashboard. The service runs on the rolled-back
   data after the next deploy.
-- Rename the cluster (**cluster name**).
 - Read a connected GitHub repository, or tell you how to connect one (**github ls**,
   **github connect**).
 

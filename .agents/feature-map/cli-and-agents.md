@@ -103,8 +103,8 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 
 ### CLI-12 Commands published by Ployz Cloud
 - **Surface:** CLI
-- **Reach:** signed in: `ployz --help`, `ployz --json schema | jq '.. | objects | select(.origin? == "cloud")'`, `ployz uptime web`; then with Cloud unreachable `ployz --help`; then a command Cloud dropped. Cloud publishes `cluster name`, `cluster private-access`, `cluster web-traffic`, `org invite ls/revoke`, `org leave`, `org member invite/ls/rm/role`, `server upgrade-policy show/set` and `uptime` (`dashboard/src/modules/*/*.commands.server.ts`)
-- **Proof:** `--help` lists `server upgrade-policy`, `org member`, `org invite`, `uptime`, `cluster rename`; schema marks them `"origin": "cloud"`; offline `--help` still lists them from the cache; a dropped one fails `unknown_command`; signed out (Standalone) none exist
+- **Reach:** signed in: `ployz --help`, `ployz --json schema | jq '.. | objects | select(.origin? == "cloud")'`, `ployz uptime web`; then with Cloud unreachable `ployz --help`; then a command Cloud dropped. Cloud publishes `cluster private-access`, `org invite ls/revoke`, `org leave`, `org member invite/ls/rm/role` and `uptime` (`dashboard/src/modules/*/*.commands.server.ts`)
+- **Proof:** `--help` lists `org member`, `org invite`, `uptime`, `cluster private-access`; schema marks them `"origin": "cloud"`; offline `--help` still lists them from the cache; a dropped one fails `unknown_command`; signed out (Standalone) none exist
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** CLI→Cloud: 0.3.19 has the manifest route too; check a 0.3.19 CLI lists main Cloud's commands and runs `uptime`

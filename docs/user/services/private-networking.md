@@ -148,14 +148,8 @@ The namespace is the project and environment, joined by a hyphen. It answers the
 `postgres.internal`, so the long name still works when a lookup reaches the cluster from outside it.
 
 A cluster you add through Ployz Cloud is named after your organization's slug, cut to 63
-characters. To rename it, owners and admins open **Servers → Private networking**, click **Edit**
-beside the cluster's **Name**, click **Save**, and confirm. A spinner shows while your servers take
-the new name. If none is online, it applies when one is back. `ployz cluster name acme` shows the addresses your servers answer now and asks
-[yes or no](../account/organizations.md#destructive-actions-ask-first) first, since every
-service's long address changes. An agent can't rename the cluster.
-
-Without Ployz Cloud, name the cluster when you add its first server with `--cluster-name`. Rename
-it at any time, with no approval, with:
+characters. Without Ployz Cloud, name the cluster when you add its first server with
+`--cluster-name`. Rename it at any time with:
 
 ```sh
 ployz cluster name acme

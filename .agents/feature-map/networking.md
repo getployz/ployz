@@ -326,15 +326,6 @@ How visitors and services reach each other: generated and custom domains, their 
 - **Compat:** CLI→daemon: 0.3.19's CLI has no `cluster name`
 - **Docs:** services/private-networking.md#name-your-cluster
 
-### NET-40 Rename the Cluster through Ployz Cloud
-- **Surface:** dashboard
-- **Reach:** `/cloud/ada/~/settings?section=network`, **Cluster name** → **Edit** → **Save** (owner or admin); also `ployz cluster name acme2` signed in (answer y, or `--yes`)
-- **Proof:** the row reads **Pending** until a Server is online, then the new name; the CLI prints the addresses the Servers answer now and asks yes or no before renaming; an agent's rename is refused
-- **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-dashboard SERVERS=1
-- **Compat:** Cloud→Server: a Cluster added through Cloud is named after the org slug; check 0.3.19 Servers take the rename
-- **Docs:** services/private-networking.md#name-your-cluster
-
 ### NET-41 Reach the private network from Tailscale with the CLI
 - **Surface:** CLI
 - **Reach:** `ployz device pin --connect ssh://<user>@<ip>` once, then `ployz private-access on --auth-key-stdin < auth-key.txt`; `ployz private-access` (`--json`)

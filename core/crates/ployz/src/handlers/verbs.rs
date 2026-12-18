@@ -8,9 +8,9 @@ use serde::Serialize;
 #[cfg(feature = "verify-faults")]
 use super::debug;
 use super::{
-    Error, account, approval, backup, build, catalog, cloud, cluster, completion, config,
-    config_item, context, deploy, device, docs, domain, env, events, github, github_rule, ingress,
-    key, link, login, mcp, metrics, open, operator, permissions, preview, private_access, project,
+    Error, account, backup, build, catalog, cloud, cluster, completion, config, config_item,
+    context, deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link,
+    login, mcp, metrics, open, operator, permissions, preview, private_access, project,
     project_file, project_init, recovery, region, review, server, service, template, trash, up,
     volume,
 };
@@ -178,14 +178,6 @@ struct Group {
     command: fn(Command) -> Command,
 }
 
-pub(crate) const APPROVAL_APPROVE: Verb = Verb::cloud(
-    "approval approve",
-    Depends,
-    approval::approve_command,
-    Run::Result(approval::approve),
-)
-.docs("account/organizations.md")
-.needs(Permission::ApprovalsAnswer);
 pub(crate) const APPROVAL_WAIT: Verb = Verb::cloud(
     "approval wait",
     Never,
@@ -203,7 +195,7 @@ pub(crate) const CLOUD_RESET: Verb = Verb::cloud(
 );
 pub(crate) const CLUSTER_NAME: Verb = Verb::cloud(
     "cluster name",
-    Depends,
+    Never,
     cluster::name_command,
     Run::Result(cluster::name),
 )
@@ -1024,13 +1016,6 @@ pub(crate) const SERVER_VOLUMES: Verb = Verb::cloud(
     Run::Result(server::volumes::volumes),
 )
 .docs("troubleshooting/servers.md");
-pub(crate) const SERVER_UPGRADE_POLICY_SET: Verb = Verb::cloud(
-    "server upgrade-policy set",
-    Never,
-    server::upgrade_policy::set_command,
-    Run::Result(server::upgrade_policy::set),
-)
-.docs("servers/upgrade-servers.md");
 pub(crate) const SERVICE_ADD: Verb = Verb::cloud(
     "service add",
     Never,
@@ -1297,7 +1282,6 @@ pub(crate) const VOLUME_SET: Verb = Verb::cloud(
 
 pub(crate) const VERBS: &[Verb] = &[
     APPLY,
-    APPROVAL_APPROVE,
     APPROVAL_WAIT,
     BACKUP_ADD,
     BACKUP_ADOPT,
@@ -1426,7 +1410,6 @@ pub(crate) const VERBS: &[Verb] = &[
     SERVER_SET,
     SERVER_SHOW,
     SERVER_UPGRADE,
-    SERVER_UPGRADE_POLICY_SET,
     SERVER_VOLUMES,
     SERVICE_ADD,
     SERVICE_INSPECT,
@@ -1542,10 +1525,6 @@ const GROUPS: &[Group] = &[
     Group {
         path: "server",
         command: server::group,
-    },
-    Group {
-        path: "server upgrade-policy",
-        command: server::upgrade_policy::group,
     },
     Group {
         path: "service",
