@@ -274,7 +274,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 ### AGT-13 `ployz mcp` stops a call after 30 minutes
 - **Surface:** MCP
 - **Reach:** a `volume_move` or `deploy` that outlasts 30 minutes (large Volume, or a held runner)
-- **Proof:** the call errors naming the tool that shows where it stands; the run continues in Cloud (`ployz deployment show` / `ployz volume show`); a call stopped before Cloud answered says the change may have landed
+- **Proof:** the call errors naming the tool that shows where it stands; the run continues in Cloud (`ployz deployment show` / `ployz volume inspect`); a call stopped before Cloud answered says the change may have landed
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
 - **Compat:** none
@@ -292,7 +292,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 ### AGT-15 The agent tool list follows Ployz Cloud
 - **Surface:** MCP
 - **Reach:** with `ployz mcp` running, `tools/list`; change the Cloud's published command set (or point at a Cloud with a different manifest); `tools/list` again
-- **Proof:** published tools with `agents: true` appear (`uptime`, `org_approval_ls`), those with `agents: false` don't (`org_approval_approve`, `org_member_invite`, `org_leave`); the list changes without restarting `ployz mcp`
+- **Proof:** published tools with `agents: true` appear (`uptime`), those with `agents: false` don't (`approval_ls`, `org_member_invite`, `org_leave`); the list changes without restarting `ployz mcp`
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** CLI→Cloud

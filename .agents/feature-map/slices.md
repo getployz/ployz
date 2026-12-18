@@ -248,10 +248,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 **Install paths on bare hosts.** Setup: `verify-cluster up --bare --machines 2 --daemon checkout` (and `--distro debian-12`); a published install line needs Phase A assets (soak Release phases). Drive: verify-server (Bare hosts).
 
 - [INS-01](install.md#ins-01-install-or-upgrade-the-cli-with-one-line) Install or upgrade the CLI with one line
-- [INS-03](install.md#ins-03-install-a-server-with-a-fleet-token-at-a-hidden-prompt) Install a server with a Fleet Token at a hidden prompt
-- [INS-04](install.md#ins-04-the-install-line-carries-the-key-the-server-trusts-first) The install line carries the key the server trusts first
-- [INS-05](install.md#ins-05-install-from-cloud-init-user-data) Install from cloud-init user data
-- [INS-06](install.md#ins-06-fleet-token-install-outcomes-and-reruns) Fleet Token install outcomes and reruns
+- [INS-03](install.md#ins-03-an-old-fleet-token-install-line-stops-before-installing) An old Fleet Token install line stops before installing
 - [INS-07](install.md#ins-07-point-an-install-or-the-cli-at-your-own-cloud) Point an install or the CLI at your own Cloud
 - [INS-08](install.md#ins-08-install-without-zfs-docker-only) Install without ZFS (Docker only)
 - [INS-09](install.md#ins-09-put-managed-volumes-on-an-empty-spare-disk) Put managed volumes on an empty spare disk
@@ -477,15 +474,6 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [SRV-09](servers.md#srv-09-approve-a-device-on-the-first-server) Approve a device on the first server
 - [SRV-10](servers.md#srv-10-get-an-install-command-for-the-first-server-from-the-dashboard) Get an install command for the first server from the dashboard
 - [SRV-11](servers.md#srv-11-name-the-cluster-and-start-it-behind-cloudflare-tunnel) Name the Cluster and start it behind Cloudflare Tunnel
-- [SRV-12](servers.md#srv-12-make-list-and-revoke-fleet-tokens) Make, list and revoke Fleet Tokens
-- [SRV-13](servers.md#srv-13-add-servers-dialog-with-shell-and-cloud-init-lines) Add servers dialog with Shell and cloud-init lines
-- [SRV-14](servers.md#srv-14-review-servers-waiting-to-join) Review servers waiting to join
-- [SRV-15](servers.md#srv-15-enroll-waiting-servers-with-the-enroll-sheet) Enroll waiting servers with the Enroll sheet
-- [SRV-16](servers.md#srv-16-follow-cancel-and-retry-enrollments) Follow, cancel and retry enrollments
-- [SRV-17](servers.md#srv-17-enroll-servers-on-arrival) Enroll servers on arrival
-- [SRV-18](servers.md#srv-18-list-and-inspect-waiting-servers-from-the-cli) List and inspect waiting servers from the CLI
-- [SRV-19](servers.md#srv-19-enroll-waiting-servers-from-the-cli) Enroll waiting servers from the CLI
-- [SRV-20](servers.md#srv-20-reject-waiting-or-enrolling-servers-from-the-cli) Reject waiting or enrolling servers from the CLI
 - [SRV-24](servers.md#srv-24-members-are-refused-server-access-through-cloud) Members are refused Server access through Cloud
 - [SRV-25](servers.md#srv-25-request-and-approve-a-device) Request and approve a device
 - [SRV-27](servers.md#srv-27-pin-your-clusters-key-before-sealing-through-cloud) Pin your Cluster's key before sealing through Cloud

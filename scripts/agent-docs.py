@@ -34,6 +34,11 @@ SYMBOL = re.compile(r"`([a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+|[a-z][a-z0-9]*(?:_[a-z
 SKILL_SCRATCH_TEST_PREFIX = "scratch_"
 BETTER_AUTH_SYMBOLS = {"consumeOne", "createSession"}
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
+CODE = re.compile(r"```.*?```|`[^`\n]+`", re.S)
+CALL = re.compile(r"(?:^|(?<=[`$|&;(])|(?<=[$|&;(] )|(?<=sudo )|(?<=next: ))ployz((?: +[a-z][a-z0-9-]*(?=$|[\s`\"),;]))+)", re.M)
+VERB = re.compile(r":\s*Verb\s*=\s*Verb::\w+\(\s*\"([^\"]+)\"")
+PUBLISHED = re.compile(r"path: \[[^]]+\]")
+GONE = re.compile(r"\"(ployz )?([a-z][a-z-]*( [a-z][a-z-]*)*)( --[a-z-]+)? is gone")
 
 
 def tracked(root: Path) -> list[str]:
@@ -78,6 +83,40 @@ def symbols_in_code(root: Path, names: set[str]) -> set[str]:
     return found
 
 
+def commands(root: Path) -> set[str]:
+    """Every `ployz` path: compiled verbs, Cloud's published commands, and removed ones that still name their replacement."""
+    def grep(pattern: re.Pattern, *paths: str) -> list[str]:
+        return subprocess.run(["git", "grep", "-hoE", pattern.pattern, "--", *paths], cwd=root,
+                              capture_output=True, text=True).stdout.splitlines()
+    verbs = root / "core/crates/ployz/src/handlers/verbs.rs"
+    found = set(VERB.findall(verbs.read_text())) if verbs.exists() else set()
+    found.add("help")
+    found |= {" ".join(re.findall(r'"([^"]+)"', line)) for line in grep(PUBLISHED, "dashboard/src/*.commands.server.ts")}
+    gone = {GONE.search(line).group(2) for line in grep(GONE, "core/crates/*.rs")}
+    return found | {path for path in gone if path.split()[0] in {p.split()[0] for p in found}}
+
+
+def unknown_calls(text: str, paths: set[str]) -> list[str]:
+    groups = {" ".join(p.split()[:i]) for p in paths for i in range(1, len(p.split()))}
+    bad = {}
+    for code in CODE.finditer(text):
+        for call in CALL.finditer(code.group()):
+            parent = ""
+            for word in call.group(1).split():
+                path = f"{parent} {word}".strip()
+                if path in paths:
+                    break
+                if path in groups:
+                    parent = path
+                    continue
+                line = text.count("\n", 0, code.start() + call.start()) + 1
+                children = sorted({p.split()[len(parent.split())] for p in paths | groups if p.startswith(f"{parent} ")})
+                takes = f"; `ployz {parent}` takes {', '.join(children)}" if parent else ""
+                bad[line, path] = f"{line}: `ployz {path}` is not a command{takes}"
+                break
+    return list(bad.values())
+
+
 def frontmatter(text: str) -> dict[str, str]:
     m = re.match(r"---\n(.*?)\n---\n", text, re.S)
     fields = {}
@@ -99,9 +138,11 @@ def check(root: Path) -> list[str]:
              if f and (root / f).exists()}
     dirs = {str(Path(f).parents[i]) for f in files if f for i in range(len(Path(f).parents) - 1)}
     symbol_refs: dict[str, list[str]] = {}
+    known = commands(root)
     for rel in docs:
         doc = root / rel
         text = doc.read_text()
+        problems += [f"{rel}:{bad}" for bad in unknown_calls(text, known)]
         bare = re.sub(r"```.*?```", "", text, flags=re.S)
         for n, line in enumerate(bare.splitlines(), 1):
             for ref in LINK.findall(line):

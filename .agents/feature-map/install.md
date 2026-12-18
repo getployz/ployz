@@ -1,6 +1,6 @@
 # Install (INS)
 
-Getting Ployz onto machines: the `ployz` CLI install line, the server install script (`core/install.sh`: version or channel argument, `--enroll`, `--key`, `PLOYZ_FLEET_TOKEN`, `PLOYZ_CLOUD_URL`, `PLOYZ_SKIP_ZFS`, the download mirrors), cloud-init user data, storage choices at install (ZFS on the main disk, a spare disk, Docker only), the host checks the installer and daemon refuse on (Docker, nftables, firewalld, UDP 51820, OS, disk), `ployz-uninstall`, and self-hosted Ployz Cloud (`dashboard/self-host/compose.yml`: configure, start, upgrade, the optional `observe` profile). Joining, enrolling and approving after the install are in [servers.md](servers.md). Verifiers start on `scripts/verify-cluster up --bare` hosts (fresh Ubuntu 24.04 Boat sandboxes, UFW on, nothing installed; `--distro debian-12` for the ZFS build path); a published install line keeps a staged `ployzd` whose version matches (`ployzd <version> retained`). Compat facts used below: `install.sh --key` breaks only when passed with a 0.3 version; `ENROLL_MIN_CLI_VERSION = 0.3.0-beta.6`; Release Channels (`v0/stable`, `v0/beta`) stay on 0.3.x, so `curl … | sh` and `sh -s -- beta` install 0.3.x until promotion; the self-host Cloud database crosses migrations 0047–0059 and a beta.3 → beta.2 rollback likely breaks on 0057.
+Getting Ployz onto machines: the `ployz` CLI install line, the server install script (`core/install.sh`: version or channel argument, `PLOYZ_CLOUD_URL`, `PLOYZ_SKIP_ZFS`, the download mirrors), cloud-init user data, storage choices at install (ZFS on the main disk, a spare disk, Docker only), the host checks the installer and daemon refuse on (Docker, nftables, firewalld, UDP 51820, OS, disk), `ployz-uninstall`, and self-hosted Ployz Cloud (`dashboard/self-host/compose.yml`: configure, start, upgrade, the optional `observe` profile). Joining, enrolling and approving after the install are in [servers.md](servers.md). Verifiers start on `scripts/verify-cluster up --bare` hosts (fresh Ubuntu 24.04 Boat sandboxes, UFW on, nothing installed; `--distro debian-12` for the ZFS build path); a published install line keeps a staged `ployzd` whose version matches (`ployzd <version> retained`). Compat facts used below: Release Channels (`v0/stable`, `v0/beta`) stay on 0.3.x, so `curl … | sh` and `sh -s -- beta` install 0.3.x until promotion; the self-host Cloud database crosses migrations 0047–0059 and a beta.3 → beta.2 rollback likely breaks on 0057.
 
 ### INS-01 Install or upgrade the CLI with one line
 - **Surface:** install
@@ -11,46 +11,19 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 - **Compat:** upgrade: `stable` and `beta` resolve through `ployz.sh` channel pointers that stay on 0.3.x until promotion; releases up to 0.3.0-beta.2 are unsigned and refused
 - **Docs:** cli/overview.md#install-the-cli
 
-### INS-03 Install a server with a Fleet Token at a hidden prompt
+### INS-03 An old Fleet Token install line stops before installing
 - **Surface:** install
-- **Reach:** on the Server: `curl -fsSL https://ployz.sh | sudo sh -s -- <version> --enroll [--key pk1_…]`, paste `pflt_…` at `Fleet Token (from Servers in Ployz Cloud):`
-- **Proof:** prints `Installs Docker and Ployz.`, installs the CLI, runs `ployz server checkin --install`, and ends `Waiting for approval` within seconds; `/etc/ployz/fleet-token` is mode 0600 root; `systemctl is-active ployz-checkin` is active; the Server appears under **Waiting to join** at once; the token is in no `ps`, sudo log or shell history; a malformed token ends `A Fleet Token is pflt_ and 43 more letters, digits, - or _; this one is N characters. Copy it again.` with nothing installed; not root ends `Run it as root: …`
-- **Needs:** 1 Machine (`--bare`) · Volumes: none · Cloud: local Cloud
+- **Reach:** `curl -fsSL https://ployz.sh | sudo sh -s -- <version> --enroll`; the same with `PLOYZ_FLEET_TOKEN=pflt_…`; `PLOYZ_ENROLL_TOKEN=pflt_…`
+- **Proof:** each ends `Ployz Cloud no longer adds Servers from a Fleet Token. Run \`ployz server add --command\` where you're signed in, or choose Add server in Ployz Cloud, and run the line it prints on this server.` (the last prefixed `PLOYZ_ENROLL_TOKEN holds a Fleet Token.`) with nothing installed
+- **Needs:** 1 Machine (`--bare`) · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server `--bare`
-- **Compat:** check-in→Cloud: enrollment needs a `ployz` ≥ 0.3.0-beta.6
-- **Docs:** servers/add-a-server.md#install-with-a-fleet-token
-
-### INS-04 The install line carries the key the server trusts first
-- **Surface:** install
-- **Reach:** `curl -fsSL https://ployz.sh | sudo sh -s -- <version> --enroll --key pk1_…` (or `--key=pk1_…`); `--key` with no value
-- **Proof:** `/var/lib/ployz-first-key.json` holds the key after the install; `--key` with nothing after it ends `--key needs the key from your install command after it.`; a different key on a rerun asks at the terminal (see SRV-07)
-- **Needs:** 1 Machine (`--bare`) · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-server `--bare`
-- **Compat:** install line→CLI: `--key` with a 0.3.x version fails, since 0.3 `ployz server checkin` has no `--key`
-- **Docs:** servers/add-a-server.md#the-key-on-an-install-line
-
-### INS-05 Install from cloud-init user data
-- **Surface:** install
-- **Reach:** the **cloud-init** tab's `#cloud-config` `runcmd: - curl -fsSL https://ployz.sh | [PLOYZ_CLOUD_URL='…'] PLOYZ_FLEET_TOKEN=pflt_… sh -s -- <version> [--key pk1_…]` (lines built by `dashboard/src/modules/machines/installer.ts`); in the lab run the same line as root over `ssh host '…'` with no TTY
-- **Proof:** with no terminal the install checks in and ends `Waiting for approval`; `PLOYZ_FLEET_TOKEN` is unset before `ployz` runs (absent from `/proc/<pid>/environ`); without the variable and without a terminal it ends `No terminal to read the Fleet Token from. Set PLOYZ_FLEET_TOKEN in the root environment instead, as cloud-init does.`; a Fleet Token in `PLOYZ_ENROLL_TOKEN` is refused naming `PLOYZ_FLEET_TOKEN`
-- **Needs:** 1 Machine (`--bare`) · Volumes: none · Cloud: local Cloud · External: real cloud-init user data at a provider (the lab simulates it over SSH)
-- **Drive:** verify-server `--bare`
-- **Compat:** Cloud→install line: the line pins the release Cloud's SDK speaks
-- **Docs:** servers/add-a-server.md#install-with-a-fleet-token
-
-### INS-06 Fleet Token install outcomes and reruns
-- **Surface:** install
-- **Reach:** rerun the INS-03 line: with Cloud unreachable; with a different token; with an expired or revoked token; with a token whose waiting limit is full; with `PLOYZ_CLOUD_URL` pointing at a non-Cloud page; with `/etc/ployz/fleet-token` unreadable
-- **Proof:** unreachable Cloud prints the reason and `The check-in service keeps trying.` and exits 0; held back prints `Cloud held this check-in back:` and Cloud's message; a different token while Cloud is down ends `Until Cloud takes the new Fleet Token, this install keeps /etc/ployz/fleet-token and changes nothing else. Run the install again.`; expired prints `Token expired.`; unknown ends `Cloud at … refused this Fleet Token.`; a wrong URL ends `…isn't how Ployz Cloud answers. A proxy or firewall in between may have answered instead`; unreadable file ends `Could not read /etc/ployz/fleet-token`; a joined Server ends `Already joined`; a blocked one prints `Blocked.` per reason
-- **Needs:** 1 Machine (`--bare`) · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-server `--bare`
-- **Compat:** check-in→Cloud
-- **Docs:** servers/add-a-server.md#install-with-a-fleet-token
+- **Compat:** install line→CLI: lines Cloud printed before Fleet Tokens went
+- **Docs:** troubleshooting/servers.md#a-server-that-waited-with-a-fleet-token-never-joins
 
 ### INS-07 Point an install or the CLI at your own Cloud
 - **Surface:** install
-- **Reach:** `curl -fsSL https://ployz.sh | sudo PLOYZ_CLOUD_URL=https://cloud.example.com sh -s -- <version> --enroll`; `ployz login --cloud-url https://cloud.example.com`; `ployz server add --cloud-url …`
-- **Proof:** the Server checks in with that Cloud and appears on its **Servers** page; `ployz status` names that Cloud; a URL with a user, password, query or fragment is refused by `login`, `server add` and `server checkin` before anything is stored or sent; a URL that answers but isn't Cloud ends with an error naming the URL
+- **Reach:** `ployz login --cloud-url https://cloud.example.com`; `ployz server add --cloud-url …`
+- **Proof:** the Server joins that Cloud and appears on its **Servers** page; `ployz status` names that Cloud; a URL with a user, password, query or fragment is refused by `login` and `server add` before anything is stored or sent; a URL that answers but isn't Cloud ends with an error naming the URL
 - **Needs:** 1 Machine (`--bare`) · Volumes: none · Cloud: local Cloud (the lab Cloud stands in for a self-hosted one)
 - **Drive:** verify-server `--bare --cloud`
 - **Compat:** CLI→Cloud
@@ -58,7 +31,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 
 ### INS-08 Install without ZFS (Docker only)
 - **Surface:** install
-- **Reach:** `curl -fsSL https://ployz.sh | sudo PLOYZ_SKIP_ZFS=1 sh -s -- <version> --enroll`; `ployz server add --storage none`; Enroll sheet **Volumes → Docker only**
+- **Reach:** `ployz server add --storage none`; `curl -fsSL https://ployz.sh | sudo PLOYZ_SKIP_ZFS=1 sh -s -- <version>`
 - **Proof:** the Server reads **Docker only** on the Servers page; `zpool list` shows no `ployz` pool; a Volume deploy fails until **Use a plain Docker volume (not recommended)** is ticked
 - **Needs:** 1 Machine (`--bare`) · Volumes: Docker · Cloud: local Cloud
 - **Drive:** verify-server `--bare`; verify-dashboard SERVERS=1 for the badge
@@ -67,7 +40,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 
 ### INS-09 Put managed volumes on an empty spare disk
 - **Surface:** install
-- **Reach:** `sudo ployz server add --storage zfs:/dev/disk/by-id/virtio-data` (or `zfs:/dev/vdb`); `sudo ployzd install --storage zfs:/dev/vdb`; Enroll on arrival and `ployz server enroll` pick a spare disk unless `--no-spare-disk`
+- **Reach:** `sudo ployz server add --storage zfs:/dev/disk/by-id/virtio-data` (or `zfs:/dev/vdb`); `sudo ployzd install --storage zfs:/dev/vdb`
 - **Proof:** `zpool list` shows `ployz-device` on that disk; a disk with a filesystem, partitions or mounts is refused; after a reboot a volume mount re-imports the pool; with the disk detached, storage requests fail instead of creating a pool on the main disk; a missing previously owned pool makes preparation refuse
 - **Needs:** 1 Machine with a second empty disk · Volumes: Managed (ZFS) · Cloud: no (Standalone) · External: a second disk (Incus provider if Boat can't attach one)
 - **Drive:** verify-server; verify-pool-ownership
@@ -76,7 +49,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 
 ### INS-10 Build ZFS where the distribution doesn't ship it
 - **Surface:** install
-- **Reach:** install on Debian 12/13 or Amazon Linux 2023 (`verify-cluster up --bare --distro debian-12`), with a Fleet Token or `ployz server add --storage zfs`
+- **Reach:** install on Debian 12/13 or Amazon Linux 2023 (`verify-cluster up --bare --distro debian-12`), with `ployz server add --storage zfs`
 - **Proof:** the waiting row shows **Building ZFS** under **Ready** until done, and a ZFS enrollment waits for it; afterwards `modinfo zfs` loads and `zpool list` works after the first managed Volume; Secure Boot on ends `Secure Boot is on, so this Server can't load the ZFS module…`; an unsupported distro ends `Managed volumes need Ubuntu LTS, Debian 12–13 or Amazon Linux 2023…`
 - **Needs:** 1 Machine (`--bare --distro debian-12`) · Volumes: Managed (ZFS) · Cloud: local Cloud for the waiting row
 - **Drive:** verify-server `--bare`
@@ -85,8 +58,8 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 
 ### INS-11 Refuse a host that can't run Ployz
 - **Surface:** install
-- **Reach:** install on a non-systemd host, a non-Linux host with `--enroll`, a disk under 30 GiB, a server without `sudo`
-- **Proof:** `A Fleet Token needs a server that runs systemd.` / `A Fleet Token needs a Linux server.`; `Unsupported platform` or `Ployz requires systemd` from `ployz server add`; a small disk is **Blocked** with `Disk is 20 GiB. Ployz needs 30 GiB.`; root without sudo gets `sudo: command not found` and `ployz server add` works without it
+- **Reach:** install on a non-systemd host, a non-Linux host, a disk under 30 GiB, a server without `sudo`
+- **Proof:** `Unsupported platform` or `Ployz requires systemd` from `ployz server add`; a small disk is **Blocked** with `Disk is 20 GiB. Ployz needs 30 GiB.`; root without sudo gets `sudo: command not found` and `ployz server add` works without it
 - **Needs:** 1 Machine (`--bare`, Incus for a small disk) · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server `--bare` (`--provider incus` for odd hosts)
 - **Compat:** none
@@ -121,7 +94,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 
 ### INS-15 Block a server while another program holds UDP 51820
 - **Surface:** install
-- **Reach:** hold UDP 51820 (`socat -u UDP-RECV:51820 -` or a `wg-quick` tunnel) on a host, then install with a Fleet Token or `ployz server add`
+- **Reach:** hold UDP 51820 (`socat -u UDP-RECV:51820 -` or a `wg-quick` tunnel) on a host, then `ployz server add`
 - **Proof:** the waiting row reads **Blocked** with `UDP port 51820 is in use by socat (pid N).` and can't be selected; `ployz status` lists it under `blocked`; on a joined Server `journalctl -u ployz` says `…so WireGuard can't listen` and Ployz keeps restarting; freeing the port clears it on the next check-in or restart
 - **Needs:** 1 Machine (`--bare`) · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server `--bare`
@@ -166,8 +139,8 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 
 ### INS-20 Add a server to a self-hosted Cloud
 - **Surface:** install
-- **Reach:** self-hosted Cloud → **Add servers** line (already carries `PLOYZ_CLOUD_URL`), or `ployz server token create` from a CLI signed in with `ployz login --cloud-url …`
-- **Proof:** the Server checks in on that Cloud's Servers page and joins; the dashboard line installs Cloud's release, the CLI's line its own release; Cloud reaches the Server through `relay.ployz.dev`
+- **Reach:** self-hosted Cloud → **Add servers** line (already carries `PLOYZ_CLOUD_URL`), or `ployz server add --command` from a CLI signed in with `ployz login --cloud-url …`
+- **Proof:** the Server appears on that Cloud's Servers page and joins; the dashboard line installs Cloud's release, the CLI's line its own release; Cloud reaches the Server through `relay.ployz.dev`
 - **Needs:** 1 Machine · Volumes: none · Cloud: self-hosted (the `--cloud` lab Cloud stands in) · External: the production relay for the hosted path
 - **Drive:** verify-server `--cloud`
 - **Compat:** CLI→Cloud, Cloud→Server: a CLI and Cloud on different releases install different Server releases
