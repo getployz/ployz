@@ -184,15 +184,15 @@ impl Tool for Docs {
         json!({ "query": "add a custom domain" })
     }
 
-    fn plan(self) -> Result<Value, Refusal> {
+    fn plan(self) -> Result<Value, Box<Refusal>> {
         match lookup(&self.query) {
             Lookup::Search(found) => Ok(json!(found)),
             Lookup::Page(page) => Ok(json!(page)),
-            Lookup::Missing { path, closest } => {
-                Err(Refusal::not_found(format!("No docs page {path}"))
+            Lookup::Missing { path, closest } => Err(Box::new(
+                Refusal::not_found(format!("No docs page {path}"))
                     .with_did_you_mean(closest)
-                    .with_valid(pages()))
-            }
+                    .with_valid(pages()),
+            )),
         }
     }
 }

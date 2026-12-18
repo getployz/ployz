@@ -67,7 +67,7 @@ pub(crate) trait Tool: DeserializeOwned + JsonSchema {
     fn example() -> Value;
 
     /// The answer, read without asking anything.
-    fn plan(self) -> Result<Value, Refusal>;
+    fn plan(self) -> Result<Value, Box<Refusal>>;
 }
 
 /// What a model is told about one tool.
@@ -90,7 +90,7 @@ pub(crate) struct Entry {
     pub(crate) name: &'static str,
     pub(crate) def: fn() -> ToolDef,
     pub(crate) example: fn() -> Value,
-    run: fn(&Value) -> Result<Value, Refusal>,
+    run: fn(&Value) -> Result<Value, Box<Refusal>>,
 }
 
 pub(crate) const fn entry<T: Tool>() -> Entry {
@@ -119,24 +119,27 @@ fn def<T: Tool>() -> ToolDef {
     }
 }
 
-fn run<T: Tool>(input: &Value) -> Result<Value, Refusal> {
+fn run<T: Tool>(input: &Value) -> Result<Value, Box<Refusal>> {
     if let Some((field, reason)) = schema::out_of_range(&schema::input::<T>(), input) {
-        return Err(Refusal::invalid(
+        return Err(Box::new(Refusal::invalid(
             format!("This input does not fit: {reason}"),
             &field.to_string(),
-        ));
+        )));
     }
     let decoded =
         decode::<T>(input).map_err(|error| match unknown_tool_key::<T>(&error, input) {
             Some(key) => {
                 let named = format!("unknown field {key}");
                 let reason = error.reason().replacen("unknown field", &named, 1);
-                Refusal::invalid(format!("This input does not fit: {reason}"), &key)
+                Box::new(Refusal::invalid(
+                    format!("This input does not fit: {reason}"),
+                    &key,
+                ))
             }
-            None => Refusal::invalid(
+            None => Box::new(Refusal::invalid(
                 format!("This input does not fit: {}", error.reason()),
                 &declared(&schema::input::<T>(), error.path().unwrap_or_default()).to_string(),
-            ),
+            )),
         })?;
     decoded.plan()
 }
@@ -320,7 +323,7 @@ fn advance(mut state: State) -> (Step, State) {
             state,
         ),
         Err(refusal) => {
-            let refusal = finish(refusal, entry, &call, &state.call_key);
+            let refusal = finish(*refusal, entry, &call, &state.call_key);
             (
                 Step::Done {
                     result: ToolResult::from_refusal(refusal),
