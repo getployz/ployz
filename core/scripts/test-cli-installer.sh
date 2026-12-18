@@ -271,10 +271,12 @@ for routes in ipv6-only dual-stack; do
         exit 1
     fi
     case $routes in
-        ipv6-only) expected="ERROR: Can't reach github.com, which serves Ployz releases: this server has no IPv4 route, and github.com has no IPv6 address. Give the server outbound IPv4, or NAT64 and DNS64: https://ployz.dev/docs/servers/add-a-server#ipv6-only-servers" ;;
-        dual-stack) expected="ERROR: Can't reach github.com, which serves Ployz releases. Check this server's outbound internet access." ;;
+        ipv6-only) expected="  This server has no IPv4 route, and github.com has no IPv6 address. Give the server outbound IPv4, or NAT64 and DNS64: https://ployz.dev/docs/servers/add-a-server#ipv6-only-servers" ;;
+        dual-stack) expected="  Check this server's outbound internet access." ;;
     esac
     grep -Fqx "$expected" "$TMP/error" || { cat "$TMP/error" >&2; exit 1; }
+    grep -Fqx "ERROR: Couldn't reach GitHub or ployz.sh. Run the command again" "$TMP/error" \
+        || { cat "$TMP/error" >&2; exit 1; }
 done
 
 install_fails() {

@@ -117,6 +117,9 @@ pub fn write(
         )?;
     }
     for hint in hints {
+        if matches!(hint, Hint::Next(command) if message.contains(command.as_str())) {
+            continue;
+        }
         write_hint(out, hint)?;
     }
     Ok(())
@@ -143,6 +146,22 @@ mod tests {
         assert_eq!(
             String::from_utf8(out.into_inner()).unwrap(),
             "error: Could not create the Container.\n  cause: error from registry: denied; denied\n"
+        );
+    }
+
+    #[test]
+    fn a_next_command_the_message_already_shows_is_not_repeated() {
+        let mut out = anstream::StripStream::new(Vec::new());
+        write(
+            &mut out,
+            "Docker on this server is too old\nFix: sudo ployz server add --code c --replace-docker",
+            None,
+            &[Hint::Next("sudo ployz server add --code c --replace-docker".into())],
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(out.into_inner()).unwrap(),
+            "error: Docker on this server is too old\nFix: sudo ployz server add --code c --replace-docker\n"
         );
     }
 
